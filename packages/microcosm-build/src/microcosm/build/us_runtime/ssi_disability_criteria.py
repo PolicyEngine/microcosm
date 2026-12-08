@@ -44,6 +44,11 @@ import pandas as pd
 
 from microcosm.build.gates import GateResult
 from microcosm.build.source_manifest import SourceStageSpec, load_source_manifest
+from microcosm.build.us_runtime.sipp_december_person_rows import (
+    SIPP_PERSON_FILE_CHUNK_ROWS,
+    SippDecemberPersonRows,
+    read_sipp_december_person_rows,
+)
 from microcosm.build.us_runtime.support_provenance import (
     has_support_role_metadata,
     support_clone_index_column,
@@ -77,6 +82,7 @@ __all__ = [
     "US_SSI_DISABILITY_CRITERIA_NONCONSTANT_PERSON_COLUMNS",
     "US_SSI_DISABILITY_CRITERIA_OUTPUT_COLUMNS",
     "US_SSI_DISABILITY_CRITERIA_STAGE_NAME",
+    "build_sipp_2023_ssi_disability_donor",
     "fetch_sipp_2023_ssi_disability_donor",
     "impute_us_ssi_disability_criteria",
     "load_sipp_2023_ssi_disability_donor",
@@ -353,16 +359,6 @@ def us_ssi_disability_criteria_stage_spec() -> SourceStageSpec:
     return spec
 
 
-def _sha256_file(path: Path) -> str:
-    import hashlib
-
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(8 * 1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def fetch_sipp_2023_ssi_disability_donor(
     cache_dir: str | Path | None = None,
     *,
@@ -524,48 +520,31 @@ def load_sipp_2023_ssi_disability_donor(
     *,
     expected_sha256: str | None = None,
     expected_size_bytes: int | None = SIPP_2023_SSI_DISABILITY_DONOR_SIZE_BYTES,
-    chunksize: int = 100_000,
+    chunksize: int = SIPP_PERSON_FILE_CHUNK_ROWS,
+    time_period: int = 2024,
+) -> pd.DataFrame:
+    """Read the SIPP file and build the SSI disability training frame from it."""
+
+    return build_sipp_2023_ssi_disability_donor(
+        read_sipp_december_person_rows(
+            path,
+            columns=SIPP_SSI_DISABILITY_SOURCE_COLUMNS,
+            expected_sha256=expected_sha256,
+            expected_size_bytes=expected_size_bytes,
+            chunksize=chunksize,
+        ),
+        time_period=time_period,
+    )
+
+
+def build_sipp_2023_ssi_disability_donor(
+    person_rows: SippDecemberPersonRows,
+    *,
     time_period: int = 2024,
 ) -> pd.DataFrame:
     """Build the exact observed/candidate SIPP SSI disability training frame."""
 
-    source_path = Path(path)
-    actual_size = source_path.stat().st_size
-    if expected_size_bytes is not None and actual_size != expected_size_bytes:
-        raise ValueError(
-            "SIPP 2023 SSI disability donor failed byte-length verification: "
-            f"expected {expected_size_bytes}, got {actual_size}."
-        )
-    if expected_sha256 is not None:
-        actual_sha256 = _sha256_file(source_path)
-        if actual_sha256 != expected_sha256:
-            raise ValueError(
-                "SIPP 2023 SSI disability donor failed sha-256 verification: "
-                f"expected {expected_sha256}, got {actual_sha256}."
-            )
-    if chunksize < 1:
-        raise ValueError("chunksize must be a positive integer")
-
-    header = pd.read_csv(source_path, delimiter="|", nrows=0)
-    missing = sorted(set(SIPP_SSI_DISABILITY_SOURCE_COLUMNS) - set(header.columns))
-    if missing:
-        raise ValueError(f"SIPP SSI disability donor missing column(s): {missing}.")
-
-    parts: list[pd.DataFrame] = []
-    for chunk in pd.read_csv(
-        source_path,
-        delimiter="|",
-        usecols=list(SIPP_SSI_DISABILITY_SOURCE_COLUMNS),
-        chunksize=int(chunksize),
-        low_memory=False,
-    ):
-        month = _numeric(chunk["MONTHCODE"])
-        december = chunk.loc[month.eq(12.0)].copy()
-        if not december.empty:
-            parts.append(december)
-    if not parts:
-        raise ValueError("SIPP SSI disability donor has no December rows.")
-    frame = pd.concat(parts, ignore_index=True)
+    frame = person_rows.source_table(SIPP_SSI_DISABILITY_SOURCE_COLUMNS)
 
     for column in SIPP_SSI_DISABILITY_SOURCE_COLUMNS:
         if column == "SSUID":
@@ -685,7 +664,7 @@ def load_sipp_2023_ssi_disability_donor(
         "time_period": int(time_period),
     }
     pinned_transform = (
-        actual_size == SIPP_2023_SSI_DISABILITY_DONOR_SIZE_BYTES
+        person_rows.file_size_bytes == SIPP_2023_SSI_DISABILITY_DONOR_SIZE_BYTES
         and int(time_period) == 2024
     )
     audit["pinned_transform"] = pinned_transform
@@ -816,7 +795,16 @@ def _reported_ssi_anchor(person: pd.DataFrame, *, age: np.ndarray) -> np.ndarray
 def _person_ssi_disability_predictors(frame: Frame) -> pd.DataFrame:
     """Build the exact nineteen predictors on every recipient support row."""
 
-    person = frame.table("person")
+    return _person_table_ssi_disability_predictors(frame.table("person"))
+
+
+def _person_table_ssi_disability_predictors(person: pd.DataFrame) -> pd.DataFrame:
+    """The nineteen predictors from one person table.
+
+    Shared with the ACS local lane, which builds a CPS-named view of its ACS
+    rows (:mod:`~microcosm.build.us_runtime.acs_local_ssi_disability`).
+    """
+
     required = {
         "person_household_id",
         "bank_account_assets",
@@ -982,6 +970,75 @@ def _weighted_replacement_sample(donor: pd.DataFrame) -> pd.DataFrame:
     return donor.iloc[selected].reset_index(drop=True)
 
 
+def _ssi_disability_training_sample(donor: pd.DataFrame) -> pd.DataFrame:
+    """Validate the SIPP donor and draw the archived weighted training sample."""
+
+    required = {
+        *SIPP_SSI_DISABILITY_MODEL_PREDICTORS,
+        _OUTPUT,
+        _DONOR_WEIGHT_COLUMN,
+    }
+    missing = sorted(required - set(donor.columns))
+    if missing:
+        raise ValueError(f"SIPP SSI disability donor missing column(s): {missing}.")
+
+    training = donor.loc[
+        :, [*SIPP_SSI_DISABILITY_MODEL_PREDICTORS, _OUTPUT, _DONOR_WEIGHT_COLUMN]
+    ].copy()
+    for column in [*SIPP_SSI_DISABILITY_MODEL_PREDICTORS, _DONOR_WEIGHT_COLUMN]:
+        training[column] = pd.to_numeric(training[column], errors="coerce")
+    values = training.loc[
+        :, [*SIPP_SSI_DISABILITY_MODEL_PREDICTORS, _DONOR_WEIGHT_COLUMN]
+    ].to_numpy(dtype=np.float64)
+    if not np.isfinite(values).all():
+        raise ValueError("SIPP SSI disability donor predictors/weights must be finite.")
+    target = pd.to_numeric(training[_OUTPUT], errors="coerce").to_numpy(
+        dtype=np.float64
+    )
+    if not (np.isfinite(target) & np.isin(target, [0.0, 1.0])).all():
+        raise ValueError("SIPP SSI disability donor target must be boolean.")
+    if np.unique(target).size != 2:
+        raise ValueError("SIPP SSI disability donor target must contain both classes.")
+    training[_OUTPUT] = target
+    return _weighted_replacement_sample(training)
+
+
+def _fit_ssi_disability_model(training: pd.DataFrame, *, n_estimators: int) -> Any:
+    """Fit the archived forest (fixed model seed) on the training sample."""
+
+    global QRF
+    if QRF is None:
+        from importlib import import_module
+
+        QRF = import_module("microcosm.fit").QRF
+    return QRF(n_estimators=int(n_estimators), seed=_ARCHIVED_MODEL_SEED).fit(
+        training,
+        predictors=list(SIPP_SSI_DISABILITY_MODEL_PREDICTORS),
+        targets=[_OUTPUT],
+        weights="none",
+    )
+
+
+def _archived_disability_signal(receiver: pd.DataFrame) -> np.ndarray:
+    """The archived post-prediction screen.
+
+    A QRF positive is kept only for a person with a measured difficulty,
+    positive Social Security disability, or other disability income.
+    """
+
+    difficulty_signal = (
+        receiver.loc[:, list(SIPP_SSI_DISABILITY_DIFFICULTY_PREDICTORS)]
+        .astype(bool)
+        .any(axis=1)
+        .to_numpy()
+    )
+    return (
+        difficulty_signal
+        | (receiver["social_security_disability"].to_numpy(dtype=np.float64) > 0.0)
+        | receiver["has_disability_income"].to_numpy(dtype=np.float64).astype(bool)
+    )
+
+
 def impute_us_ssi_disability_criteria(
     frame: Frame,
     donor: pd.DataFrame,
@@ -1002,41 +1059,12 @@ def impute_us_ssi_disability_criteria(
     del seed  # The archived model fixed both its source draw and forest seed.
     if n_estimators < 1:
         raise ValueError("n_estimators must be positive")
-
-    training = donor.loc[
-        :, [*SIPP_SSI_DISABILITY_MODEL_PREDICTORS, _OUTPUT, _DONOR_WEIGHT_COLUMN]
-    ].copy()
-    for column in [*SIPP_SSI_DISABILITY_MODEL_PREDICTORS, _DONOR_WEIGHT_COLUMN]:
-        training[column] = pd.to_numeric(training[column], errors="coerce")
-    values = training.loc[
-        :, [*SIPP_SSI_DISABILITY_MODEL_PREDICTORS, _DONOR_WEIGHT_COLUMN]
-    ].to_numpy(dtype=np.float64)
-    if not np.isfinite(values).all():
-        raise ValueError("SIPP SSI disability donor predictors/weights must be finite.")
-    target = pd.to_numeric(training[_OUTPUT], errors="coerce").to_numpy(
-        dtype=np.float64
-    )
-    if not (np.isfinite(target) & np.isin(target, [0.0, 1.0])).all():
-        raise ValueError("SIPP SSI disability donor target must be boolean.")
-    if np.unique(target).size != 2:
-        raise ValueError("SIPP SSI disability donor target must contain both classes.")
-    training[_OUTPUT] = target
-    training = _weighted_replacement_sample(training)
+    training = _ssi_disability_training_sample(donor)
 
     person = frame.table("person")
     _validate_support_provenance(person)
     receiver = _person_ssi_disability_predictors(frame)
-    global QRF
-    if QRF is None:
-        from importlib import import_module
-
-        QRF = import_module("microcosm.fit").QRF
-    fitted = QRF(n_estimators=int(n_estimators), seed=_ARCHIVED_MODEL_SEED).fit(
-        training,
-        predictors=list(SIPP_SSI_DISABILITY_MODEL_PREDICTORS),
-        targets=[_OUTPUT],
-        weights="none",
-    )
+    fitted = _fit_ssi_disability_model(training, n_estimators=int(n_estimators))
     if not has_support_role_metadata(person, entity="person"):
         prediction = fitted.predict(receiver)
         if _OUTPUT not in prediction:
@@ -1066,18 +1094,7 @@ def impute_us_ssi_disability_criteria(
             predicted[mask] = _coerce_boolean_predictions(prediction[_OUTPUT])
             del channel_model
 
-    difficulty_signal = (
-        receiver.loc[:, list(SIPP_SSI_DISABILITY_DIFFICULTY_PREDICTORS)]
-        .astype(bool)
-        .any(axis=1)
-        .to_numpy()
-    )
-    disability_signal = (
-        difficulty_signal
-        | (receiver["social_security_disability"].to_numpy(dtype=np.float64) > 0.0)
-        | receiver["has_disability_income"].to_numpy(dtype=np.float64).astype(bool)
-    )
-    result = predicted & disability_signal
+    result = predicted & _archived_disability_signal(receiver)
 
     # The archived direct-CPS pass preserves measured SSI reporters.  Its PUF
     # clone override does not, even though raw ASEC columns were duplicated.
@@ -1203,9 +1220,7 @@ def us_ssi_disability_criteria_summary(frame: Frame) -> dict[str, object]:
             clone_divergence_source_people = int((unique > 1).sum())
 
     age_column = "age" if "age" in person else "A_AGE"
-    age = pd.to_numeric(person[age_column], errors="coerce").to_numpy(
-        dtype=np.float64
-    )
+    age = pd.to_numeric(person[age_column], errors="coerce").to_numpy(dtype=np.float64)
     reported = _reported_ssi_anchor(person, age=age) > 0.0
     native_role = np.ones(len(person), dtype=bool)
     if channel_values is not None:

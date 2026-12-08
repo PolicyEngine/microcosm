@@ -1,6 +1,9 @@
 """Tests split from packages/microcosm-build/tests/test_us_spec_bundle.py."""
 
 # ruff: noqa: F403, F405
+from microcosm.build.us_runtime.stacked_spine import (
+    PRIMARY_PUF_EXECUTION_CONFIG_SCHEMA_VERSION,
+)
 from test_support.microcosm_build.us_spec_bundle import *
 
 
@@ -147,7 +150,8 @@ def test_typed_domains_are_exact_legacy_compatibility_projections(
 ) -> None:
     __import__("policyengine_us")
     documents = {
-        f"{kind}.yaml": _domain(resolved_us_spec, kind) for kind in TYPED_DOMAIN_KINDS
+        f"{kind}.yaml": _domain(resolved_us_spec, kind)
+        for kind in GENERATED_DOMAIN_KINDS
     }
     projections = generator.legacy_compatibility_projections(documents)
     for name, projection in projections.items():
@@ -291,12 +295,14 @@ def test_authored_imputation_sha256_fields_are_assets_or_policy_identity(
     assert graph["execution_receipt_contract"]["version"] == 4
     assert graph["execution_receipt_contract"]["transition_authority"]["version"] == 2
     assert graph["resource_semantics"]["schema_version"] == 2
-    assert primary_binding["schema_version"] == 5
+    assert primary_binding["schema_version"] == (
+        PRIMARY_PUF_EXECUTION_CONFIG_SCHEMA_VERSION
+    )
     assert primary_binding["qrf"]["worker_execution"] == {
         "surface": "execution_profile",
         "resolve_as": "worker_execution",
         "template": {
-            "schema_version": 1,
+            "schema_version": 2,
             "semantic_identity": {
                 "resolver_op": "primary_qrf_worker_semantic_identity"
             },
@@ -304,6 +310,9 @@ def test_authored_imputation_sha256_fields_are_assets_or_policy_identity(
                 "resolver_op": "primary_qrf_worker_semantic_identity_sha256"
             },
             "audit_aliases": {"resolver_op": "primary_qrf_worker_audit_aliases"},
+            "audit_thread_controls": {
+                "resolver_op": "primary_qrf_worker_audit_thread_controls"
+            },
         },
     }
     runtime_bands = primary_binding["capital_gains_tail"]["soi_e19200_agi_bands"][
@@ -434,7 +443,11 @@ def test_generator_reproduces_every_checked_in_bundle_byte(
     generated_documents: dict[str, dict[str, object]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    assert set(generated_documents) == {f"{kind}.yaml" for kind in TYPED_DOMAIN_KINDS}
+    assert set(generated_documents) == {
+        f"{kind}.yaml" for kind in GENERATED_DOMAIN_KINDS
+    }
+    assert set(generator.AUTHORED_DOMAIN_KINDS) == AUTHORED_DOMAIN_KINDS
+    assert set(generator.DOMAIN_KINDS) == GENERATED_DOMAIN_KINDS
     for filename, expected in generated_documents.items():
         path = US_SPEC_ROOT / filename
         assert load_yaml12_file(path) == expected

@@ -8,6 +8,10 @@ from pathlib import Path
 
 import pytest
 
+from test_support.microcosm_build.published_target_surfaces import (
+    published_national_build_ids,
+    published_national_target_surfaces,
+)
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -31,7 +35,7 @@ def _config_payload(
     release_id: str = "populace-us-2024-k8-fixture",
 ) -> dict[str, object]:
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "pool": {
             "release_id": "fixture-publication",
             "manifest_sha256": pool_manifest_sha256,
@@ -43,7 +47,8 @@ def _config_payload(
             "ledger_manifest_sha256": "c" * 64,
             "incumbent_diagnostics": "incumbent.json",
             "incumbent_diagnostics_sha256": "d" * 64,
-            "target_surface_sha256": "e" * 64,
+            "target_names_sha256": "e" * 64,
+            "target_values_sha256": "f" * 64,
         },
         "calibration": {
             "epochs": 3,
@@ -66,6 +71,31 @@ def _write_config(tmp_path: Path, payload: dict[str, object]) -> Path:
     return path
 
 
+def _incumbent_diagnostics_json(
+    *, names_sha256: str = "e" * 64, values_sha256: str = "f" * 64
+) -> str:
+    """An earlier release's diagnostics whose full target-set hash matches no
+    recorded value: the launcher compares only target names and values."""
+
+    return json.dumps(
+        {
+            "target_surface": {
+                "sha256": "0" * 64,
+                "names_sha256": names_sha256,
+                "values_sha256": values_sha256,
+            }
+        }
+    )
+
+
+def _pool_manifest_with_eight_households(_, **_kwargs) -> dict[str, object]:
+    return {
+        "publication_run_id": "fixture-publication",
+        "agreement_gate": {"passed": True},
+        "provenance_counts": {"household": {"rows": 8}},
+    }
+
+
 def test_config_requires_explicit_seed_and_ratified_k(tmp_path: Path) -> None:
     launcher = _launcher_module()
     missing_seed = _config_payload()
@@ -85,6 +115,37 @@ def test_config_requires_explicit_seed_and_ratified_k(tmp_path: Path) -> None:
     path = _write_config(tmp_path, unpinned_retry)
     with pytest.raises(ValueError, match="and its SHA-256 pin"):
         launcher._read_config(path)
+
+
+def test_config_schema_version_1_is_refused(tmp_path: Path) -> None:
+    """Version 1 recorded the full target-set hash; version 2 records the
+    target name and value hashes instead."""
+    launcher = _launcher_module()
+    payload = _config_payload()
+    payload["schema_version"] = 1
+
+    with pytest.raises(ValueError, match="schema_version must be 2, got 1") as refusal:
+        launcher._read_config(_write_config(tmp_path, payload))
+
+    # The refusal says how to update the config.
+    message = str(refusal.value)
+    assert "targets.target_names_sha256" in message
+    assert "targets.target_values_sha256" in message
+    assert "remove targets.target_surface_sha256" in message
+
+
+@pytest.mark.parametrize(
+    "recorded_hash", ("target_names_sha256", "target_values_sha256")
+)
+def test_config_requires_both_recorded_target_hashes(
+    tmp_path: Path, recorded_hash: str
+) -> None:
+    launcher = _launcher_module()
+    payload = _config_payload()
+    del payload["targets"][recorded_hash]
+
+    with pytest.raises(ValueError, match=rf"missing=\['{recorded_hash}'\]"):
+        launcher._read_config(_write_config(tmp_path, payload))
 
 
 def test_config_rejects_k_larger_than_manifest_pool(
@@ -143,7 +204,7 @@ def test_n_resolves_to_realized_pool_size_with_valid_pins(
     (tmp_path / "ledger").mkdir()
     incumbent = tmp_path / "incumbent.json"
     incumbent.write_text(
-        json.dumps({"target_surface": {"sha256": "e" * 64}}),
+        _incumbent_diagnostics_json(),
         encoding="utf-8",
     )
     payload = _config_payload(pool_manifest_sha256=_sha256(manifest))
@@ -178,7 +239,20 @@ def test_n_resolves_to_realized_pool_size_with_valid_pins(
     ("bad_pin", "message"),
     (
         ("incumbent_sha", "Incumbent diagnostics SHA-256 mismatch"),
-        ("target_surface", "target-surface SHA-256 mismatch"),
+        ("target_names", r"names_sha256 differs: recorded 1{64}, incumbent e{64}"),
+        ("target_values", r"values_sha256 differs: recorded 1{64}, incumbent f{64}"),
+        (
+            "incumbent_without_values",
+            r"target_surface\.values_sha256 must be 64 lowercase hexadecimal",
+        ),
+        (
+            "incumbent_with_uppercase_names",
+            r"target_surface\.names_sha256 must be 64 lowercase hexadecimal",
+        ),
+        (
+            "incumbent_with_short_values",
+            r"target_surface\.values_sha256 must be 64 lowercase hexadecimal",
+        ),
         ("ssi_prior_basis", "prior-weight basis SHA-256 mismatch"),
     ),
 )
@@ -194,7 +268,7 @@ def test_incumbent_and_target_surface_pins_fail_closed(
     (tmp_path / "ledger").mkdir()
     incumbent = tmp_path / "incumbent.json"
     incumbent.write_text(
-        json.dumps({"target_surface": {"sha256": "e" * 64}}),
+        _incumbent_diagnostics_json(),
         encoding="utf-8",
     )
     payload = _config_payload(pool_manifest_sha256=_sha256(manifest))
@@ -203,8 +277,27 @@ def test_incumbent_and_target_surface_pins_fail_closed(
     prior_basis.write_text("{}", encoding="utf-8")
     if bad_pin == "incumbent_sha":
         payload["targets"]["incumbent_diagnostics_sha256"] = "d" * 64
-    elif bad_pin == "target_surface":
-        payload["targets"]["target_surface_sha256"] = "f" * 64
+    elif bad_pin == "target_names":
+        payload["targets"]["target_names_sha256"] = "1" * 64
+    elif bad_pin == "target_values":
+        payload["targets"]["target_values_sha256"] = "1" * 64
+    elif bad_pin.startswith("incumbent_with"):
+        incumbent_surfaces = {
+            "incumbent_without_values": {"names_sha256": "e" * 64},
+            "incumbent_with_uppercase_names": {
+                "names_sha256": "E" * 64,
+                "values_sha256": "f" * 64,
+            },
+            "incumbent_with_short_values": {
+                "names_sha256": "e" * 64,
+                "values_sha256": "f" * 63,
+            },
+        }
+        incumbent.write_text(
+            json.dumps({"target_surface": incumbent_surfaces[bad_pin]}),
+            encoding="utf-8",
+        )
+        payload["targets"]["incumbent_diagnostics_sha256"] = _sha256(incumbent)
     else:
         payload["targets"]["ssi_take_up_prior_weight_basis"] = "ssi.json"
         payload["targets"]["ssi_take_up_prior_weight_basis_sha256"] = "1" * 64
@@ -219,11 +312,14 @@ def test_incumbent_and_target_surface_pins_fail_closed(
         },
     )
 
-    with pytest.raises(ValueError, match=message):
+    with pytest.raises(ValueError, match=message) as refusal:
         launcher._validate_pins_and_resolve_k(
             config=config,
             pool_manifest_path=manifest,
         )
+    if bad_pin.startswith(("target_", "incumbent_with")):
+        # A refusal of the earlier release's target hashes names its file.
+        assert str(incumbent) in str(refusal.value)
 
 
 def test_launcher_arguments_are_accepted_by_the_house_builder_parser(
@@ -248,9 +344,12 @@ def test_launcher_arguments_are_accepted_by_the_house_builder_parser(
 
     assert parsed.exact_k == 20_000
     assert parsed.seed == 17
+    assert parsed.frozen_target_names_sha256 == "e" * 64
+    assert parsed.frozen_target_values_sha256 == "f" * 64
     assert parsed.pool_release_id == "fixture-publication"
     assert parsed.release_id == "populace-us-2024-k20000-fixture"
-    assert parsed.no_staging is True
+    # An exact-count build stages like any other build (microcosm#933).
+    assert parsed.no_staging is False
     assert parsed.ssi_take_up_prior_weight_basis == tmp_path / "ssi.json"
     assert parsed.ssi_take_up_prior_weight_basis_sha256 == "1" * 64
 
@@ -283,25 +382,48 @@ def test_launcher_delegates_to_house_builder_and_never_publishes(
         release_builder=fake_builder,
     )
 
+    from microcosm.data.build_folder_manifests import publication_commands
+
     assert captured[captured.index("--exact-k") + 1] == "N"
     assert captured[captured.index("--seed") + 1] == "17"
-    assert "--no-staging" in captured
+    assert captured[captured.index("--frozen-target-names-sha256") + 1] == "e" * 64
+    assert captured[captured.index("--frozen-target-values-sha256") + 1] == "f" * 64
+    assert "--no-staging" not in captured
     assert captured[captured.index("--pool-manifest-sha256") + 1] == _sha256(manifest)
-    assert result["automatic_publish"] is False
-    assert result["release_dir"] == str(
-        tmp_path / "out" / "releases" / "populace-us-2024-k8-fixture"
+    assert captured[captured.index("--release-id") + 1] == "populace-us-2024-k8-fixture"
+    # An exact-k run is a build of the national release (microcosm#1570): the
+    # build keeps its ID and the release directory is named after the release.
+    release_dir = tmp_path / "out" / "releases" / "microcosm-us-2024-national"
+    artifact_root = tmp_path / "out" / "artifacts"
+    assert result["release"] == "microcosm-us-2024-national"
+    assert result["build"] == "populace-us-2024-k8-fixture"
+    # A build has no tier: its own files are in build/, and certification
+    # places it in the national release, since an exact-k build is never
+    # evidence (microcosm#1585 item 11).
+    assert result["build_dir"] == str(tmp_path / "out" / "build")
+    assert result["release_dir"] == str(release_dir)
+    assert result["artifact_root"] == str(artifact_root)
+    # The build is not certified: the receipt carries the command that
+    # certifies it (microcosm#1585 item 11, PR 4a).
+    assert result["certified"] is False
+    assert result["certify_command"].endswith(
+        f"tools/certify_us_national_build.py {tmp_path / 'out'}"
     )
-    assert result["artifact_root"] == str(tmp_path / "out" / "artifacts")
-    assert result["pointer_update"] is False
-    assert result["pointer_updates"]["production"]["pointer_update"] is False
-    assert result["pointer_updates"]["staging"]["pointer_update"] is False
-    assert result["publish_argv"][-3:] == [
-        "--create-tag",
-        "--no-latest",
-        "--tag-only",
-    ]
-    assert "--artifact-root" in result["publish_argv"]
-    assert "--repo-id policyengine/populace-us" in result["publish_command"]
+    # The launcher neither publishes the build nor makes it current: it prints
+    # the commands that do, and says what promoting does.
+    assert result["automatic_publish"] is False
+    assert result["makes_current"] is False
+    commands = publication_commands(
+        release_dir, repo_id="policyengine/populace-us", artifact_root=artifact_root
+    )
+    assert result["publish_command"] == commands["publish_command"]
+    assert result["promote_command"] == commands["promote_command"]
+    assert "US default" in result["promotion"]
+    assert "microcosm-us-2024-national" in result["promotion"]
+    for command in (result["publish_command"], result["promote_command"]):
+        assert "publish_release.sh" not in command
+        assert "--tag-only" not in command
+    assert "publish_argv" not in result
     assert json.loads((tmp_path / "out" / "package_result.json").read_text()) == (
         result
     )
@@ -317,7 +439,7 @@ def test_pool_release_id_must_match_authenticated_manifest_identity(
     (tmp_path / "ledger").mkdir()
     incumbent = tmp_path / "incumbent.json"
     incumbent.write_text(
-        json.dumps({"target_surface": {"sha256": "e" * 64}}),
+        _incumbent_diagnostics_json(),
         encoding="utf-8",
     )
     payload = _config_payload(pool_manifest_sha256=_sha256(manifest))
@@ -344,30 +466,23 @@ def test_pool_release_id_must_match_authenticated_manifest_identity(
         )
 
 
-def test_staging_credentials_cannot_enable_pointer_writes(
+def test_an_exact_count_build_stages_under_its_build_id(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """A version 2 staging run writes no pointer file, so an exact-count build
+    stages in a run of its own, named for its build, and publishes nothing."""
+    from microcosm.build.staging_v2 import validate_staging_bundle
+    from microcosm.build.telemetry_emitter import TelemetryRun
+    from test_support.microcosm_build.telemetry import FakeTelemetryEmitter
+
     launcher = _launcher_module()
     payload = _config_payload(
         requested_k=20_000,
         release_id="populace-us-2024-k20000-fixture",
     )
     config = launcher._read_config(_write_config(tmp_path, payload))
-    monkeypatch.setenv("HF_TOKEN", "credentialed-fixture")
     monkeypatch.setenv("POPULACE_STAGING_REPO_ID", "fixture/staging")
-    constructed = False
-
-    class UnexpectedTelemetry:
-        def __init__(self, **kwargs):
-            nonlocal constructed
-            constructed = True
-
-    monkeypatch.setattr(
-        launcher.fiscal_release,
-        "StagingRunBundleWriter",
-        UnexpectedTelemetry,
-    )
     argv = launcher._builder_argv(
         config=config,
         pool_manifest=tmp_path / "pool.manifest.json",
@@ -375,28 +490,96 @@ def test_staging_credentials_cannot_enable_pointer_writes(
         k=20_000,
     )
     parsed = launcher.fiscal_release._parse_args(argv)
-
-    class Emitter:
-        def transition_stage(self, *args, **kwargs):
-            pass
-
-        def transition_calibration_progress(self, *args, **kwargs):
-            pass
-
-        def fail(self, *args, **kwargs):
-            pass
-
-        def complete(self):
-            pass
+    emitter = FakeTelemetryEmitter(
+        TelemetryRun(config.release_id, "US", "us_fiscal_refresh")
+    )
 
     progress = launcher.fiscal_release._build_progress(
         parsed,
         release_root=tmp_path / "out",
         release_id=config.release_id,
-        emitter=Emitter(),
+        emitter=emitter,
+    )
+    progress.complete()
+
+    assert parsed.no_staging is False
+    assert progress.run_id == config.release_id
+    documents = validate_staging_bundle(tmp_path / "out" / "staging", config.release_id)
+    assert documents["run_manifest"]["candidate_id"] == config.release_id
+    assert {request.repository for request in emitter.client.run_file_requests} == {
+        "fixture/staging"
+    }
+    assert emitter.client.release_requests == []
+
+
+def test_the_launcher_passes_an_explicit_staging_opt_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Exact-count builds stage by default; --no-staging still opts one out."""
+    launcher = _launcher_module()
+    manifest = tmp_path / "pool.manifest.json"
+    manifest.write_text("fixture", encoding="utf-8")
+    config_path = _write_config(
+        tmp_path,
+        _config_payload(pool_manifest_sha256=_sha256(manifest)),
+    )
+    monkeypatch.setattr(launcher, "_validate_pins_and_resolve_k", lambda **_: (8, {}))
+    argv = [
+        "--pool-manifest",
+        str(manifest),
+        "--config",
+        str(config_path),
+        "--out",
+        str(tmp_path / "out"),
+    ]
+    assert getattr(launcher._parse_args(argv), "no_staging", None) is False
+    parsed = launcher._parse_args([*argv, "--no-staging"])
+    assert getattr(parsed, "no_staging", None) is True
+    captured: list[str] = []
+
+    try:
+        launcher.launch(
+            pool_manifest=manifest,
+            config_path=config_path,
+            out=tmp_path / "out",
+            release_builder=captured.extend,
+            no_staging=True,
+        )
+    except TypeError:
+        pytest.fail("the launcher cannot pass --no-staging to the build")
+
+    assert captured.count("--no-staging") == 1
+
+
+@pytest.mark.parametrize("build", published_national_build_ids())
+def test_published_national_diagnostics_pass_the_launchers_target_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, build: str
+) -> None:
+    """A config recording a published build's target names and values accepts
+    that build's diagnostics file as the earlier release."""
+    launcher = _launcher_module()
+    published_surface = published_national_target_surfaces()[build]
+    manifest = tmp_path / "pool.manifest.json"
+    manifest.write_text("fixture", encoding="utf-8")
+    (tmp_path / "ledger").mkdir()
+    incumbent = tmp_path / "incumbent.json"
+    incumbent.write_text(
+        json.dumps({"target_surface": dict(published_surface)}), encoding="utf-8"
+    )
+    payload = _config_payload(pool_manifest_sha256=_sha256(manifest))
+    payload["targets"]["incumbent_diagnostics_sha256"] = _sha256(incumbent)
+    payload["targets"]["target_names_sha256"] = published_surface["names_sha256"]
+    payload["targets"]["target_values_sha256"] = published_surface["values_sha256"]
+    config = launcher._read_config(_write_config(tmp_path, payload))
+    monkeypatch.setattr(
+        launcher,
+        "load_simulation_ready_us_multispine_pool_manifest",
+        _pool_manifest_with_eight_households,
     )
 
-    assert parsed.no_staging is True
-    assert progress.staging_bundle is None
-    assert constructed is False
-    assert not (tmp_path / "out" / "staging").exists()
+    resolved_k, _ = launcher._validate_pins_and_resolve_k(
+        config=config,
+        pool_manifest_path=manifest,
+    )
+
+    assert resolved_k == 8

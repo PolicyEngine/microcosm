@@ -17,7 +17,6 @@ from microcosm.build.source_manifest import (
 )
 from microcosm.build.stochastic_assignment import stable_identity_uniforms
 from microcosm.build.uk_runtime.frs_brma import (
-    UKFRSBRMAStageTransform,
     assign_brma_by_cell,
     collapse_benunit_brma_to_household,
 )
@@ -69,6 +68,8 @@ class _Contract:
         "universal_credit": 0.5,
         "tax_free_childcare": 0.5,
         "extended_childcare": 0.5,
+        "extended_childcare_age_0_usage": 0.5,
+        "extended_childcare_age_1_usage": 0.5,
         "universal_childcare": 0.5,
         "targeted_childcare": 0.5,
         "uc_childcare_single": 0.5,
@@ -81,6 +82,7 @@ class _Contract:
         "first_time_buyer_rate": 0.5,
         "property_purchase_rate": 0.5,
         "tax_free_childcare_spend_routed_share": 0.593,
+        "apprentice_stock_19_to_24": 0.06,
     }
 
     def rate(self, key: str, build_year: int | None = None) -> float:
@@ -97,18 +99,6 @@ class _Contract:
     build_year = 2024
 
 
-class _FakeEngine:
-    country = "uk"
-
-    def __init__(self, lha_category):
-        self.lha_category = lha_category
-
-    def materialize(self, frame, variables, period):
-        assert tuple(variables) == ("LHA_category",)
-        assert period == "2024"
-        return {"LHA_category": self.lha_category}
-
-
 def _frame() -> object:
     person = pd.DataFrame(
         {
@@ -116,6 +106,12 @@ def _frame() -> object:
             "person_benunit_id": [10, 10, 20, 30],
             "person_household_id": [1, 1, 1, 2],
             "age": [5, 6, 40, 70],
+            "employment_status": ["CHILD", "CHILD", "FT_EMPLOYED", "RETIRED"],
+            # frs_person_draws never draws a full-time student as an apprentice
+            # (nit 3 of #1535's review), so the stage needs the flag.
+            "is_in_full_time_education": [False] * 4,
+            "months_since_last_birthday": [0.0] * 4,
+            "is_uc_claimant": [False, False, True, True],
             "child_benefit_reported": [0, 10, 0, 0],
             "pension_credit_reported": [0, 0, 0, 5],
             "universal_credit_reported": [0, 0, 20, 0],

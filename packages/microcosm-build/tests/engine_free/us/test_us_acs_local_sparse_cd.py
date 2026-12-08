@@ -21,10 +21,16 @@ import pandas as pd
 import pytest
 from scipy import sparse
 
-from microcosm.calibrate import TargetSpec
+from microcosm.calibrate import TargetRegistry, TargetSpec
 from microcosm.calibrate.matrix import build_constraint_matrix
 from microcosm.calibrate.target import TargetSet
-from microcosm.frame import US_SCHEMA, Frame
+from microcosm.frame import (
+    US_SCHEMA,
+    Frame,
+    SharedColumnChangedError,
+    WeightKind,
+    Weights,
+)
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -52,6 +58,19 @@ def _load_fixtures():
     assert spec.loader is not None
     spec.loader.exec_module(fixtures)
     return fixtures
+
+
+def _load_release_tool_tests():
+    """The release-tool tests, for their record of a current materialization."""
+
+    spec = importlib.util.spec_from_file_location(
+        "acs_local_release_tool_tests",
+        Path(__file__).with_name("test_us_acs_local_release_tool.py"),
+    )
+    tests = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(tests)
+    return tests
 
 
 def _district_hierarchy(name: str, district: str):
@@ -164,10 +183,24 @@ def _identity(digests: dict, *, households: int) -> dict:
     }
 
 
+def _install_fake_materialization(module, fixtures, release, monkeypatch):
+    """The fake engine, with the projection and null fill as no-ops.
+
+    Returns the fake engine's ledger of the engines it builds.
+    """
+
+    ledger = fixtures._install_fake_engine(
+        release, monkeypatch, reform_specs=fixtures._REFORMS
+    )
+    monkeypatch.setattr(
+        module, "project_input_only", lambda frame, **options: (frame, {})
+    )
+    monkeypatch.setattr(module, "fill_reviewed_nulls", lambda *args, **options: None)
+    return ledger
+
+
 def _materialize(module, fixtures, release, monkeypatch, tmp_path, specs, hh_chunk):
-    fixtures._install_fake_engine(release, monkeypatch, reform_specs=fixtures._REFORMS)
-    monkeypatch.setattr(module, "project_input_only", lambda frame, **kw: (frame, {}))
-    monkeypatch.setattr(module, "fill_reviewed_nulls", lambda *args, **kw: None)
+    _install_fake_materialization(module, fixtures, release, monkeypatch)
     return module.materialize_chunked(
         fixtures._nested_frame(),
         specs,
@@ -411,7 +444,7 @@ def _parented_surface_specs(fixtures) -> tuple:
                 spec,
                 metadata={
                     **spec.metadata,
-                    "state_cd_parent_target_name": parents[state].name,
+                    "cross_grain_parent": parents[state].name,
                 },
             )
         specs.append(spec)
@@ -533,19 +566,334 @@ def test_other_modes_check_each_district_row_against_a_same_concept_state_row(
         )
 
 
+# ---------------------------------------------------------------------------
+# Chunk independence: every chunk and batch size gives the one-chunk matrix
+# ---------------------------------------------------------------------------
+
+#: Copies of the nested fixture's five households in :func:`_copied_frame`.
+_COPIES = 3
+#: An id ``k`` of the fixture becomes ``_ID_STRIDE * k + copy``.
+_ID_STRIDE = 4
+_COPIED_HOUSEHOLDS = 5 * _COPIES
+#: Copy 1 of the fixture's Maryland household 4 moves to New York district
+#: 3601, which then has the most households of any district.
+_MOVED_HOUSEHOLD_ID = _ID_STRIDE * 4 + 1
+#: Declared rows that hold no value in the reference: no household lives in
+#: Texas, and no Maryland tax unit of the fixture files jointly with wages.
+_EMPTY_ROWS = {"cd_4801_agi", "cd_2401_joint_wages"}
+#: A target whose engine variable the fake engine does not define, so it does
+#: not compile and ``materialize_chunked`` drops its row (``sparse_rows``).
+_UNCOMPILED_TARGET = "unmodelled_benefit_total"
+
+
+def _copied_frame(fixtures) -> Frame:
+    """Fifteen households: three copies of the nested fixture, ids interleaved.
+
+    - Every id ``k`` of the fixture becomes ``4k + copy``. The fake engine
+      computes each value from its record's own id, so the copies' values
+      differ.
+    - Group tables stay sorted by id, as ``Frame`` requires, so household rows
+      cycle through the copies, and a chunk boundary can fall inside a state
+      or a district.
+    - The person rows are in a fixed shuffled order, so a household's people
+      are not adjacent rows.
+    - One copied Maryland household moves to New York district 3601. 3601 then
+      has the most households, so chunk 0's direct check of one district row
+      per carrier picks 3601 rows in a one-chunk run (except for the
+      ``cd_0601_wages`` carrier, which has only a 0601 row), but 0601 rows
+      for every carrier in a chunk 0 of at most ten households.
+    """
+
+    base = fixtures._nested_frame()
+    tables = {}
+    for entity in base.entities:
+        copies = []
+        for copy_number in range(_COPIES):
+            table = base.table(entity).copy()
+            id_columns = [
+                column
+                for column in table.columns
+                if column == f"{entity}_id"
+                or (entity == "person" and column.startswith("person_"))
+            ]
+            table[id_columns] = _ID_STRIDE * table[id_columns] + copy_number
+            copies.append(table)
+        combined = pd.concat(copies, ignore_index=True)
+        if entity == "person":
+            order = np.random.default_rng(0).permutation(len(combined))
+            combined = combined.iloc[order]
+        else:
+            combined = combined.sort_values(f"{entity}_id")
+        tables[entity] = combined.reset_index(drop=True)
+    household = tables["household"]
+    moved = household["household_id"] == _MOVED_HOUSEHOLD_ID
+    assert int(moved.sum()) == 1
+    household.loc[moved, "state_fips"] = 36
+    household.loc[moved, "congressional_district_geoid"] = "3601"
+    weights = household["household_id"].to_numpy(dtype=np.float64)
+    assert len(weights) == _COPIED_HOUSEHOLDS
+    return Frame(tables, US_SCHEMA, {"household": Weights(weights, WeightKind.DESIGN)})
+
+
+#: Fake-engine variables whose values stay whole: statuses, flags, counts, ages.
+_WHOLE_VALUED_VARIABLES = frozenset(
+    {"filing_status", "tax_unit_itemizes", "eitc_child_count", "age"}
+)
+
+
+def _with_fractional_fake_values(monkeypatch) -> None:
+    """Divide the fake engine's amounts by 7, so most are not whole numbers.
+
+    The fake engine's own values are whole, and float32 holds those exactly;
+    sevenths make the float64-to-float32 conversion round. Call it once per
+    test: a second call would divide by 7 again.
+    """
+
+    from test_support.microcosm_build import (
+        us_batched_target_materialization as fake_engine,
+    )
+
+    whole_value = fake_engine._record_value
+
+    def fractional_value(variable: str, record_id: int):
+        value = whole_value(variable, record_id)
+        if variable in _WHOLE_VALUED_VARIABLES:
+            return value
+        return value / 7.0
+
+    monkeypatch.setattr(fake_engine, "_record_value", fractional_value)
+
+
+def _materialize_layout(
+    module,
+    fixtures,
+    release,
+    monkeypatch,
+    tmp_path,
+    *,
+    hh_chunk,
+    batch,
+):
+    """``materialize_chunked`` on :func:`_copied_frame`, with its engine ledger."""
+
+    ledger = _install_fake_materialization(module, fixtures, release, monkeypatch)
+    specs = (
+        *_parented_surface_specs(fixtures),
+        fixtures._variable(_UNCOMPILED_TARGET, base_variable="unmodelled_benefit"),
+    )
+    materialized = module.materialize_chunked(
+        _copied_frame(fixtures),
+        specs,
+        hh_chunk=hh_chunk,
+        batch=batch,
+        summary_path=tmp_path / "summary.json",
+    )
+    return materialized, ledger
+
+
+def _engine_runs(household_ids, chunk_sizes, batch) -> list[tuple]:
+    """Each engine the fake engine should build, in order: its pass and its
+    household ids.
+
+    Each chunk runs the base pass, then the one JCT reform family, each over
+    consecutive batches of at most ``batch`` of the chunk's households.
+    """
+
+    runs = []
+    low = 0
+    for chunk in chunk_sizes:
+        chunk_ids = tuple(int(value) for value in household_ids[low : low + chunk])
+        batches = [chunk_ids[start : start + batch] for start in range(0, chunk, batch)]
+        runs += [("base", ids) for ids in batches]
+        runs += [("reform", ids) for ids in batches]
+        low += chunk
+    return runs
+
+
+def _ledger_runs(ledger) -> list[tuple]:
+    """The engines the fake engine built: their pass and household ids."""
+
+    return [
+        ("base" if run["reform"] is None else "reform", run["households"])
+        for run in ledger.constructions
+    ]
+
+
+def _compiled_names(materialized) -> list[str]:
+    return [spec.name for spec in materialized.compiled_specs]
+
+
+def _directly_checked_districts(materialized) -> set[str]:
+    """Districts of the rows chunk 0 materialized directly, one per carrier."""
+
+    return {
+        entry["target"].split("_")[1] for entry in materialized.carrier_check["checked"]
+    }
+
+
+#: (hh_chunk, batch, chunk sizes) over the fifteen households.
+_CHUNK_LAYOUTS = {
+    "one-chunk-several-batches": (15, 4, (15,)),
+    "chunk-larger-than-the-frame": (24, 6, (15,)),
+    "three-equal-chunks": (5, 5, (5, 5, 5)),
+    "five-equal-chunks-one-household-batches": (3, 1, (3,) * 5),
+    "uneven-last-chunk": (4, 3, (4, 4, 4, 3)),
+    "last-chunk-of-one-household": (7, 2, (7, 7, 1)),
+    "uneven-batches-in-uneven-chunks": (6, 4, (6, 6, 3)),
+    "one-household-per-chunk": (1, 1, (1,) * 15),
+}
+
+
+@pytest.mark.parametrize(
+    ("hh_chunk", "batch", "chunk_sizes"),
+    list(_CHUNK_LAYOUTS.values()),
+    ids=list(_CHUNK_LAYOUTS),
+)
+def test_every_chunk_and_batch_size_gives_the_one_chunk_target_matrix(
+    monkeypatch, tmp_path, hh_chunk, batch, chunk_sizes
+) -> None:
+    """The matrix ``materialize_chunked`` returns does not depend on
+    ``--hh-chunk`` or ``--batch``.
+
+    The reference is one chunk in one engine batch. Each layout must give the
+    same compiled target names in order and the same CSR matrix bit for bit:
+    type, shape, and the dtype and bytes of ``data``, ``indices`` and
+    ``indptr``, so also the same bytes from ``save_target_matrix``.
+
+    The surface holds district SOI rows split from geography-free carriers
+    under state parents, one district row with no state (the split that does
+    not mask by state), and a target that does not compile. Chunk 0 also
+    materializes one district row per carrier directly, and in a layout of
+    several chunks it picks other rows than the reference does.
+
+    This shows that the assembly does not depend on the chunk or batch size.
+    The fake engine computes each value from its own record, so it cannot
+    show whether policyengine-us formulas read other households;
+    ``engine_workflow/us/test_us_acs_local_materialize_chunks.py`` runs the
+    real engine on a small frame.
+    """
+
+    from test_support.microcosm_build.us_local_materialize_chunks import (
+        assert_same_surface,
+    )
+
+    module = _load_tool_module()
+    import build_us_fiscal_refresh_release as release
+
+    fixtures = _load_fixtures()
+    _with_fractional_fake_values(monkeypatch)
+    reference, reference_ledger = _materialize_layout(
+        module,
+        fixtures,
+        release,
+        monkeypatch,
+        tmp_path,
+        hh_chunk=_COPIED_HOUSEHOLDS,
+        batch=_COPIED_HOUSEHOLDS,
+    )
+    materialized, ledger = _materialize_layout(
+        module, fixtures, release, monkeypatch, tmp_path, hh_chunk=hh_chunk, batch=batch
+    )
+
+    # The reference ran one chunk, each engine over every household; the
+    # layout ran its chunks, each engine over one batch of a chunk.
+    household_ids = _copied_frame(fixtures).table("household")["household_id"]
+    assert [stat["households"] for stat in reference.chunk_stats] == [15]
+    assert _ledger_runs(reference_ledger) == _engine_runs(
+        household_ids, (15,), _COPIED_HOUSEHOLDS
+    )
+    assert [stat["households"] for stat in materialized.chunk_stats] == list(
+        chunk_sizes
+    )
+    assert _ledger_runs(ledger) == _engine_runs(household_ids, chunk_sizes, batch)
+    # Chunk 0's direct check covered other rows than the reference's when the
+    # layout has several chunks (0601 against 3601).
+    assert "3601" in _directly_checked_districts(reference)
+    if len(chunk_sizes) > 1:
+        assert _directly_checked_districts(materialized) == {"0601"}
+    assert materialized.carrier_check["all_equal"] is True
+    assert materialized.carrier_check["parent_blocks_checked"] == 3 * len(chunk_sizes)
+
+    # No part of the comparison is empty: every household holds a value, every
+    # declared row but the two of _EMPTY_ROWS holds one, the uncompiled target
+    # is dropped, and float32 rounding changed some values.
+    assert np.all(np.diff(reference.matrix.tocsc().indptr) > 0)
+    assert _UNCOMPILED_TARGET not in _compiled_names(reference)
+    empty = {
+        name
+        for row, name in enumerate(_compiled_names(reference))
+        if reference.matrix[[row]].nnz == 0
+    }
+    assert empty == _EMPTY_ROWS
+    assert np.any(reference.matrix.data % 1 != 0)
+
+    assert_same_surface(
+        reference, materialized, label=f"hh_chunk={hh_chunk}, batch={batch}"
+    )
+    save = module.cd_surface.save_target_matrix
+    assert save(tmp_path / "layout.npz", materialized.matrix) == save(
+        tmp_path / "reference.npz", reference.matrix
+    )
+
+
+def test_the_chunk_comparison_reports_a_value_read_from_other_households(
+    monkeypatch, tmp_path
+) -> None:
+    """A control: a column that adds how many households its engine holds
+    differs between chunk sizes, and the comparison names the column, how
+    many households differ, by how much, and the first of them."""
+
+    from test_support.microcosm_build.us_local_materialize_chunks import (
+        assert_same_surface,
+    )
+
+    module = _load_tool_module()
+    import build_us_fiscal_refresh_release as release
+
+    fixtures = _load_fixtures()
+    own_columns = release._base_simulation_household_columns
+
+    def columns_reading_the_whole_batch(frame, target_specs, *, simulation, system):
+        columns = own_columns(frame, target_specs, simulation=simulation, system=system)
+        columns["tanf"] = columns["tanf"] + frame.n("household")
+        return columns
+
+    monkeypatch.setattr(
+        release, "_base_simulation_household_columns", columns_reading_the_whole_batch
+    )
+
+    def run(hh_chunk):
+        materialized, _ = _materialize_layout(
+            module,
+            fixtures,
+            release,
+            monkeypatch,
+            tmp_path,
+            hh_chunk=hh_chunk,
+            batch=hh_chunk,
+        )
+        return materialized
+
+    reference, chunked = run(_COPIED_HOUSEHOLDS), run(5)
+
+    with pytest.raises(
+        AssertionError,
+        match=(
+            r"three chunks: the target matrix differs from the reference run\.\n"
+            r"1 target\(s\) hold different values:\n  tanf: 15 household\(s\), "
+            r"largest absolute difference 10\.0 \(household 0: "
+        ),
+    ):
+        assert_same_surface(reference, chunked, label="three chunks")
+
+
 def test_a_state_cd_row_without_a_compiled_parent_is_refused() -> None:
     """Otherwise its per-chunk check would silently check nothing."""
 
     module = _load_tool_module()
     fixtures = _load_fixtures()
-    specs = []
-    for spec in _parented_surface_specs(fixtures):
-        if spec.name == "cd_0601_agi":
-            spec = dataclasses.replace(
-                spec,
-                metadata={**spec.metadata, "state_cd_vintage_rule": "fixture"},
-            )
-        specs.append(spec)
+    # Each district row of the fixture names its parent (``cross_grain_parent``).
+    specs = list(_parented_surface_specs(fixtures))
     plan = module.cd_surface.plan_carriers(specs)
     compiled = {spec.name for spec in plan.engine_specs}
     parents, _unchecked = module.cd_surface.district_row_parents(plan, compiled)
@@ -598,7 +946,7 @@ def test_calibration_never_sees_a_held_out_target(monkeypatch, tmp_path) -> None
         if record.get("geography_level") is None and record["family"] == "irs_soi":
             if record.get("congressional_district_geoid"):
                 record["geography_level"] = "congressional_district"
-                record["state_cd_parent_target_name"] = "agi_amount"
+                record["cross_grain_parent"] = "agi_amount"
     module.cd_surface.assign_target_roles(records, fraction=0.5)
     held = {record["name"] for record in records if record["role"] == "holdout"}
     assert held, "the fixture must hold something out at 0.5"
@@ -710,9 +1058,68 @@ def test_checkpoint_refuses_changed_bytes_and_dense_predecessors(tmp_path) -> No
         )
     with pytest.raises(ValueError, match="row-aligned"):
         module.write_lean_checkpoint(struct, matrix, specs, records[::-1], checkpoint)
+    # Targets that older code saved (before microcosm#1760) carry the retired
+    # nesting keys. This code would read no parent from them: refuse them.
+    roles_path = checkpoint / module.TARGET_ROLES_FILENAME
+    registry_path = checkpoint / "target_registry.json"
+    saved_roles, saved_registry = roles_path.read_text(), registry_path.read_text()
+    old_roles = json.loads(saved_roles)
+    old_roles[1]["state_cd_parent_target_name"] = "t0"
+    roles_path.write_text(json.dumps(old_roles))
+    with pytest.raises(SystemExit, match="target_roles.json holds the metadata key"):
+        module.load_checkpoint_surface(checkpoint)
+    roles_path.write_text(saved_roles)
+    TargetRegistry(
+        [
+            specs[0],
+            dataclasses.replace(specs[1], metadata={"state_county_share": "0.5"}),
+        ],
+        country="us",
+    ).to_json(registry_path)
+    with pytest.raises(SystemExit, match="target_registry.json holds the metadata key"):
+        module.load_checkpoint_surface(checkpoint)
+    registry_path.write_text(saved_registry)
+    module.load_checkpoint_surface(checkpoint, identity)
     (checkpoint / module.TARGET_MATRIX_FILENAME).unlink()
     with pytest.raises(SystemExit, match="predates the sparse target matrix"):
         module.load_checkpoint_surface(checkpoint, identity)
+
+
+def test_targets_and_receipts_of_older_code_are_refused() -> None:
+    """A stage that resumes on files of older code must not read them in silence."""
+
+    module = _load_tool_module()
+    cd_surface = module.cd_surface
+    record = {"name": "cd_0601_agi", "family": "irs_soi", "role": "train"}
+    spec = TargetSpec(
+        name="county_15009__agi",
+        entity="household",
+        measure="county_15009__agi",
+        value=1.0,
+        source="x",
+        metadata={"county_fips": "15009", "cross_grain_parent": "agi"},
+    )
+    # Records and specs of this code pass.
+    cd_surface.refuse_targets_of_older_code([record, spec], where="targets")
+    for key in (
+        "state_cd_parent_target_name",
+        "state_cd_cd_file_value",
+        "state_county_parent_target_name",
+        "state_county_cell_members",
+    ):
+        old_spec = dataclasses.replace(spec, metadata={**spec.metadata, key: "x"})
+        for target in ({**record, key: "x"}, old_spec):
+            with pytest.raises(SystemExit, match=f"holds the metadata key '{key}'"):
+                cd_surface.refuse_targets_of_older_code([record, target], where="t")
+    # The district receipt of older code names its factors under other fields.
+    new_receipt = {"soi_mode": "state_cd", "soi_surface": {"factor_by_measure": {}}}
+    assert module.state_cd_reviewed_limitations(new_receipt)
+    for field in cd_surface.RETIRED_SURFACE_RECEIPT_FIELDS:
+        old_receipt = {"soi_mode": "state_cd", "soi_surface": {field: {}}}
+        with pytest.raises(SystemExit, match="materialized by older code"):
+            module.state_cd_reviewed_limitations(old_receipt)
+    # Another mode has no district receipt to read.
+    assert module.state_cd_reviewed_limitations({"soi_mode": "state"}) == []
 
 
 def test_holdout_scoring_against_the_pro_rata_baseline() -> None:
@@ -729,7 +1136,7 @@ def test_holdout_scoring_against_the_pro_rata_baseline() -> None:
                 "state_fips": "06",
                 "congressional_district_geoid": d,
                 "source_measure_id": "adjusted_gross_income",
-                "state_cd_parent_target_name": "state_agi",
+                "cross_grain_parent": "state_agi",
                 "cd_population": population,
                 "state_population": 100.0,
             }
@@ -889,10 +1296,14 @@ def test_pinned_feed_state_cd_surface_matches_its_contract() -> None:
     """On the pinned feed the ``state_cd`` surface has the documented shape.
 
     Counts are docs/us-acs-local-soi-target-surface.md's; every district
-    block adds up to its state parent; each state concept has one vintage;
-    every district of North Carolina is bound and no defective district-file
-    column is.
+    block adds up to its Historic Table 2 state parent; each state concept has
+    one vintage; every district of North Carolina is bound, and no district
+    measure that the compile defers is (microcosm#1760, feed at 13294b93).
     """
+
+    from microcosm.build.us_runtime.fiscal_targets import (
+        US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES,
+    )
 
     feed = _pinned_feed()
     module = _load_tool_module()
@@ -903,19 +1314,16 @@ def test_pinned_feed_state_cd_surface_matches_its_contract() -> None:
     receipt = surface.soi_receipt
     soi = [spec for spec in specs if spec.family == "irs_soi"]
     assert receipt["counts"] == {
-        "historic_table_2_state": 4227,
-        "cd_file_state": 302,
-        "congressional_district": 21743,
-        "congressional_district_by_parent_basis": {
-            "historic_table_2": 19181,
-            "cd_file_state_total_bridged": 2562,
-        },
-        "total": 26272,
+        "historic_table_2_state": 4431,
+        "cd_file_state": 0,
+        "congressional_district": 20879,
+        "congressional_district_by_parent_basis": {"historic_table_2": 20879},
+        "total": 25310,
     }
-    assert len(soi) == 26272
-    assert len(specs) == 26272 + 102 + 51
+    assert len(soi) == 25310
+    assert len(specs) == 25310 + 102 + 51
     reconciliation = module.cd_surface.state_parent_reconciliation(soi)
-    assert len(reconciliation) == 2189
+    assert len(reconciliation) == 2102
     assert all(block["ok"] for block in reconciliation)
     state_rows = [
         spec for spec in soi if spec.metadata.get("ledger_geography_level") == "state"
@@ -933,65 +1341,53 @@ def test_pinned_feed_state_cd_surface_matches_its_contract() -> None:
     # North Carolina's 14 districts are bound since #1043's crosswalk.
     assert (
         len([spec for spec in districts if spec.metadata["state_fips"] == "37"])
-        == 14 * 51
+        == 14 * 49
     )
-    defective = set(module.cd_surface.STATE_CD_DEFECTIVE_CD_FILE_MEASURES)
     assert not [
         spec.name
-        for spec in soi
-        if module.cd_surface.is_cd_file_spec(spec)
-        and spec.metadata["source_measure_id"] in defective
+        for spec in districts
+        if spec.metadata["source_measure_id"]
+        in US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES
     ]
-    assert all(spec.metadata.get("state_cd_parent_target_name") for spec in districts)
+    by_name = {spec.name: spec for spec in soi}
+    parents = {spec.metadata["cross_grain_parent"] for spec in districts}
+    assert all(
+        "historic_table_2" in by_name[parent].metadata["ledger_layout_record_set_id"]
+        for parent in parents
+    )
     assert receipt["sigma"]["targets_with_sigma"] == 0
-    # The factor band drops these (state, measure) pairs, and only these:
-    # four district blocks whose two publications disagree about the state,
-    # and the itemized bridge of two at-large states (no district rows).
-    # The district file agrees with itself in every block, to float precision.
-    internal = receipt["internal_consistency"]
-    assert internal["blocks_checked"] == 2193
-    assert internal["max_relative_gap"] < 1e-12
-    band = receipt["factor_band"]
-    assert band["tolerance"] == module.cd_surface.STATE_CD_FACTOR_BAND == 1.25
-    assert {
-        (row["state_fips"], row["measure"], row["basis"].split(":")[0])
-        for row in band["out_of_band"]
-    } == {
-        ("15", "ordinary_dividends_amount", "rebase"),
-        ("15", "qualified_dividends_amount", "rebase"),
-        ("36", "rental_royalty_income_amount", "rebase"),
-        ("49", "tax_exempt_interest_amount", "rebase"),
-        ("46", "charitable_amount", "level_bridge"),
-        ("46", "interest_paid_deduction_amount", "level_bridge"),
-        ("56", "charitable_amount", "level_bridge"),
-        ("56", "interest_paid_deduction_amount", "level_bridge"),
+    # The bridge's bound is measured from each concept's median factor. It
+    # unbinds these five district blocks, and only these: the two publications
+    # disagree about the state.
+    bridge = receipt["bridge"]
+    assert bridge["bridge_id"] == "historic_table_2_state_vs_district_file"
+    assert bridge["max_factor_shift"] == 0.25
+    assert bridge["min_factor_shift"] == -0.2
+    assert (bridge["shift_around"], bridge["out_of_bound"]) == ("median", "unbind")
+    assert module.cd_surface.STATE_CD_FACTOR_BAND == 1.25
+    banded = {
+        ("15", "ordinary_dividends_amount"),
+        ("15", "qualified_dividends_amount"),
+        ("36", "rental_royalty_income_amount"),
+        ("49", "tax_exempt_interest_amount"),
+        ("53", "charitable_amount"),
+    }
+    assert {(row["state_fips"], row["concept"]) for row in bridge["unbound"]} == banded
+    # The QBI deduction pairs across the two files' ids.
+    assert receipt["paired_measure_ids"] == {
+        "qbi_amount": "qualified_business_income_deduction_amount",
+        "qbi_claims": "qualified_business_income_deduction_returns",
     }
     # 43 states carry district rows (51 minus the 8 at-large on the 117th
-    # plan), less the band's four blocks.
+    # plan), less the bridge's five unbound blocks.
     rebase_n = {
-        measure: entry["n"]
-        for measure, entry in receipt["rebase_factor_by_measure"].items()
+        measure: entry["n"] for measure, entry in receipt["factor_by_measure"].items()
     }
-    banded = {
-        "ordinary_dividends_amount",
-        "qualified_dividends_amount",
-        "rental_royalty_income_amount",
-        "tax_exempt_interest_amount",
+    assert len(rebase_n) == 49
+    assert {measure for measure, n in rebase_n.items() if n == 42} == {
+        concept for _state, concept in banded
     }
-    assert {measure for measure, n in rebase_n.items() if n == 42} == banded
     assert set(rebase_n.values()) == {42, 43}
-    # Every district-file-only state level is bridged, in all 51 states but
-    # the band's two itemized outliers.
-    bridges = receipt["level_bridge_factor_by_measure"]
-    assert set(bridges) == set(module.cd_surface.STATE_CD_LEVEL_BRIDGES)
-    assert {measure: entry["n"] for measure, entry in bridges.items()} == {
-        "charitable_amount": 49,
-        "charitable_returns": 51,
-        "interest_paid_deduction_amount": 49,
-        "interest_paid_deduction_returns": 51,
-        "qualified_business_income_deduction_amount": 51,
-        "qualified_business_income_deduction_returns": 51,
-    }
     assert json.dumps(receipt)  # the receipt is manifest-serializable
 
 
@@ -1123,6 +1519,8 @@ def test_calibration_outputs_are_bound_to_the_materialization(tmp_path) -> None:
         "weights_latest.npz",
         "calibration_summary.json",
         "calibration_diagnostics.json",
+        "county_reliability.json",
+        "county_reliability.csv",
         "consumer_export.json",
         "consumer_reviewed_null_fills.json",
         "spine_qa.json",
@@ -1198,6 +1596,7 @@ def test_resume_refuses_weights_without_the_run_identity_stamp(
     monkeypatch.setattr(module.cd_surface, "calibration_target_set", lambda *a, **k: [])
     args = SimpleNamespace(
         checkpoint_dir=checkpoint,
+        staging_summary=tmp_path / "staging.summary.json",
         resume=True,
         epochs=10,
         epoch_batch=5,
@@ -1209,6 +1608,9 @@ def test_resume_refuses_weights_without_the_run_identity_stamp(
         seed=0,
         target_family_loss_multipliers={},
     )
+    # A current materialization, so the stack's pre-solve refusals pass
+    # and the stamp checks below are what refuse.
+    _load_release_tool_tests()._record_current_materialization(module, args, identity)
     settings = module._solver_settings(
         args, module.release_target_loss_weights(args, [])[1]
     )
@@ -1282,4 +1684,21 @@ def test_resume_refuses_weights_without_the_run_identity_stamp(
     monkeypatch.setattr(module, "calibrate_surface", interrupted)
     with pytest.raises(RuntimeError, match="interrupted"):
         module.do_calibrate(SimpleNamespace(**{**vars(args), "resume": False}))
-    assert sorted(path.name for path in checkpoint.iterdir()) == ["weights_latest.npz"]
+    # The recorded SSI/Medicaid assignment is a materialize output, so it stays.
+    assert sorted(path.name for path in checkpoint.iterdir()) == sorted(
+        ["weights_latest.npz", module.ACS_SSI_MEDICAID_TAKE_UP_FILENAME]
+    )
+
+
+def test_struct_extraction_refuses_a_frame_whose_shared_column_changed() -> None:
+    """The extracted tables are copies, so a later check could not see the change."""
+
+    module = _load_tool_module()
+    source = _load_fixtures()._nested_frame()
+    shared = source.replace_tables()
+    np.add.at(source.table("household")["household_id"].to_numpy(), [0], 1)
+
+    with pytest.raises(SharedColumnChangedError) as raised:
+        module.extract_struct_tables(shared)
+
+    assert raised.value.changed_columns == (("household", "household_id"),)

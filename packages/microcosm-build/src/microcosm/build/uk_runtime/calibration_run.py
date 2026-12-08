@@ -1,25 +1,23 @@
-"""The UK national calibration seam's contracts: scopes, sidecars, signing.
+"""The UK national calibration seam's contracts: scopes, sidecars, reports.
 
 The seam's in-process runner (``run_uk_calibration``, the attempt runner and
 its gate battery) retired when the national release role moved onto the
 shared executable graph (:mod:`.graph_national`, the driver's national path
 in :mod:`.full_build_cli`). What stays here is what both lines and the
 release-cut certifier still consume: the Logbook pipeline and attempt-id
-prefix, the four gate scopes and their closed-world exclusions, the bound
-spine sidecar and checkpoint authentication, the spine provenance blocks,
-the scoped gate manifest, the CGT projection and admin-anchor artifacts,
-the Ledger and runtime provenance blocks, the register census and doctrine
-payloads, and the scoped-report signing.
+prefix, the gate scopes and their closed-world exclusions, the bound spine
+sidecar and checkpoint authentication, the spine provenance blocks, the CGT
+projection and admin-anchor artifacts, the Ledger and runtime provenance
+blocks, the register census and doctrine payloads, and the scoped-report
+fields. The spine and local gate scopes and the scoped gate manifest live
+in :mod:`.gate_scopes`, which the full build's gate battery hashes for them
+in place of this module, and are re-exported here.
 """
 
 from __future__ import annotations
 
-import base64
-import binascii
 import hashlib
-import hmac
 import json
-import os
 import platform
 import uuid
 from collections.abc import Mapping
@@ -31,12 +29,6 @@ from typing import Any
 import numpy as np
 
 from microcosm.build.country_spec import GatesManifest, load_country_spec
-from microcosm.build.gate_battery import (
-    _canonical_json_bytes as gate_battery_canonical_json_bytes,
-)
-from microcosm.build.gate_battery import (
-    gate_signing_key_env,
-)
 from microcosm.build.uk_runtime.cgt_projection import (
     UKCGTProjection,
     uk_cgt_projection,
@@ -45,6 +37,28 @@ from microcosm.build.uk_runtime.cgt_projection import (
 )
 from microcosm.build.uk_runtime.etb_services import (
     UK_NHS_SPENDING_COMPONENT_COLUMNS,
+)
+
+# Moved to gate_scopes, which the full build's gate battery hashes, so the
+# full gate kernels' own hashes and the preflight's own code leave this
+# module out (microcosm#931, as microcosm#1492 moved the two functions
+# below): in the in-graph build an edit elsewhere in it re-keys only the
+# calibrated gates and what follows them. On a bound spine the checkpoint,
+# whose kernel hashes this module, still re-keys the preflight and the solve.
+# Kept importable from here for this module's other callers.
+from microcosm.build.uk_runtime.gate_scopes import (
+    UK_LOCAL_GATE_SCOPE,
+    UK_SPINE_GATE_SCOPE,
+    uk_scoped_gate_manifest,
+)
+from microcosm.build.uk_runtime.geographic_clones import geographic_clone_count
+
+# Moved to ledger_surface, which the UK target kernels hash, so an edit
+# elsewhere in this module no longer re-keys them (microcosm#1492). Kept
+# importable from here for this module's other callers.
+from microcosm.build.uk_runtime.ledger_surface import (  # noqa: F401
+    _ledger_provenance,
+    _validate_band_edge_registry,
 )
 from microcosm.build.uk_runtime.national_frame import (
     uk_household_weight_kind,
@@ -67,6 +81,10 @@ _PIPELINE = UK_CALIBRATION_PIPELINE
 
 UK_CALIBRATION_GATE_SCOPE = (
     "uk_target_fit",
+    # Universal Credit benefit units and spend within ten percent of the
+    # figures the build calibrates to, read from the same relative errors as
+    # uk_target_fit; no reviewed exclusion applies.
+    "uk_universal_credit_coverage",
     # The projection fence over sub-exempt gainers is a property of the
     # calibrated frame under the engine's uprating; the seam owns it and the
     # release cut inherits the seam's verdict (microcosm#970).
@@ -78,64 +96,19 @@ UK_CALIBRATION_GATE_SCOPE = (
     "uk_calibration_reference_coverage",
 )
 
-UK_LOCAL_GATE_SCOPE = (
-    "uk_local_geography_ladder_post_calibration",
-    "uk_local_area_support",
-    "uk_local_target_fit",
-    "uk_local_per_family_fit",
-    "uk_local_weight_ratio",
-    "uk_local_weight_ess",
-)
-
-UK_SPINE_GATE_SCOPE = (
-    "uk_stage_was_wealth_support",
-    "uk_stage_was_wealth_coherence",
-    "uk_stage_was_lisa_support",
-    "uk_stage_nts_bus_travel_support",
-    "uk_stage_nts_bus_travel_facts",
-    "uk_stage_uc_deduction_attributes",
-    "uk_stage_lcfs_consumption_support",
-    "uk_stage_lcfs_consumption_energy_rake",
-    "uk_stage_lcfs_consumption_bus_pricing",
-    "uk_stage_etb_vat_support",
-    "uk_stage_etb_services_support",
-    "uk_stage_etb_services_support_pricing",
-    "uk_stage_frs_hmrc_spine_leaves_signal",
-    "uk_stage_spi_support_channel_mass",
-    "uk_stage_hmrc_spi_income_spine_identity",
-    "uk_stage_spi_benefit_coherence",
-    "uk_stage_pension_credit_take_up",
-    "uk_stage_child_benefit_take_up",
-    "uk_stage_cgt_incidence_clone_mass",
-    "uk_stage_cgt_support_split_mass",
-    "uk_stage_cgt_residential_split_mass",
-    "uk_stage_spi_income_band_donors_support",
-    "uk_stage_hmrc_cgt_gains_spine_summary",
-    "uk_stage_hmrc_cgt_asset_type_spine_summary",
-    "uk_stage_cgt_incidence_anchor_composition",
-    "uk_stage_salary_sacrifice_realization",
-    "uk_stage_student_loans_realization",
-    "uk_stage_age_tail_targets",
-    "uk_stage_frs_relationships_composition",
-    # Weight-independent like the BRMA enum below, and its column exists from
-    # frs_relationships onward (#791).
-    "uk_ons_household_type_enum_domain",
-    # Weight-independent; the column exists only from hmrc_cgt_asset_type_spine
-    # onward, so it is checked at the transferred boundary, and its domain is
-    # declared by the stage module (microcosm#725).
-    "uk_capital_gains_asset_type_enum_domain",
-    # Weight-independent, and its column exists from frs_brma onward, so the
-    # spine checks it at the assembled boundary instead of the release end.
-    "uk_brma_enum_domain",
+#: Report-only gates the dense battery evaluates on the calibrated pool beside
+#: the local battery; they are excluded from certification like the local scope.
+UK_LOCAL_DIAGNOSTIC_GATE_SCOPE = (
+    "uk_high_value_homes_benchmarks",
+    "uk_high_value_homes_support",
 )
 
 UK_NATIONAL_GATE_SCOPE = (
     "uk_release_input_coverage_manifest_current",
     "uk_release_family_build_stages",
-    "uk_ledger_compile_parity_production_2023",
     "uk_ledger_compile_parity_incumbent_2025",
     # The local-surface compile gates live with the same owner as the national
-    # parity pair: the release-cut certification producer
+    # parity gate: the release-cut certification producer
     # (tools/certify_uk_release_cut.py) compiles and supplies both registry
     # artifacts — never the seam.
     "uk_ledger_compile_parity_local_incumbent_2025",
@@ -150,9 +123,14 @@ UK_NATIONAL_GATE_SCOPE = (
     "uk_export_surface",
     "uk_take_up_signal",
     "uk_student_loan_plan_enum_domain",
+    "uk_soc2020_major_group_enum_domain",
+    "uk_soc2020_sub_major_group_enum_domain",
+    # The spine checks council_tax_band at the transferred boundary; this
+    # instance checks the release frame, after any later step that writes the
+    # band (microcosm#1278).
+    "uk_council_tax_band_domain_terminal",
     "uk_target_surface",
     "uk_input_mass_parity",
-    "uk_qrf_tail_concentration",
     "uk_weights_audit",
 )
 
@@ -209,8 +187,13 @@ def _scope_exclusions() -> dict[str, str]:
         elif gate_id in local:
             reason = (
                 "local-candidate gate; owned by the rowwise candidate's "
-                "scoped battery and excluded from national certification "
-                "until microcosm#146."
+                "scoped battery and certified on the local line, not the "
+                "national one (microcosm#146 shipped the local variant)."
+            )
+        elif gate_id in UK_LOCAL_DIAGNOSTIC_GATE_SCOPE:
+            reason = (
+                "local diagnostic gate; report-only on the dense battery's "
+                "calibrated pool and excluded from certification (microcosm#1240)."
             )
         elif "parity" in gate_id or gate_id in _SWAP_ACCEPTANCE_GATE_IDS:
             reason = "swap-acceptance evidence; produced by the swap lane, not the calibration seam."
@@ -238,6 +221,11 @@ def uk_local_gate_scope_exclusions() -> dict[str, str]:
             reason = "national calibration-seam gate; outside the local candidate."
         elif gate_id in UK_NATIONAL_GATE_SCOPE:
             reason = "national release-cut gate; outside the local candidate."
+        elif gate_id in UK_LOCAL_DIAGNOSTIC_GATE_SCOPE:
+            reason = (
+                "local diagnostic gate; evaluated by the dense battery but outside "
+                "the six-gate local release contract (microcosm#1240, #1262, #931)."
+            )
         else:  # pragma: no cover - _scope_exclusions enforces closed-world ownership
             raise RuntimeError(f"UK gate {gate_id!r} belongs to no declared scope.")
         exclusions[gate_id] = reason
@@ -259,45 +247,6 @@ def new_uk_calibration_attempt_id(*, timestamp: datetime) -> str:
 _new_calibration_attempt_id = new_uk_calibration_attempt_id
 
 
-def _validate_band_edge_registry(
-    *,
-    register_registry: TargetRegistry,
-    band_edge_registry: TargetRegistry,
-    exclusion_receipt: Mapping[str, Mapping[str, str]],
-) -> None:
-    """Require the band-edge register to reconstitute the compiled roster.
-
-    The reconciliation always runs — an empty receipt is a claim that nothing
-    was pruned, so the two rosters must then be name-identical; it is never
-    permission to skip the check. Receipt keys are spec names by the
-    applier's construction: ``apply_uk_calibration_measure_exclusions``
-    builds the receipt from the matched ``spec.name`` set and raises on any
-    exclusion matching zero registry specs, so ``pruned + receipt keys ==
-    compiled`` is an exact identity, not a heuristic.
-    """
-
-    register_names = _registry_spec_names(register_registry)
-    edge_names = _registry_spec_names(band_edge_registry)
-    excluded_names = {str(name) for name in exclusion_receipt}
-    if not register_names <= edge_names:
-        missing = sorted(register_names - edge_names)
-        raise ValueError(
-            "band-edge register must include every materialized registry spec; "
-            f"missing={missing}."
-        )
-    extra = edge_names - register_names
-    if extra != excluded_names:
-        raise ValueError(
-            "band-edge register extra spec names must match the measure "
-            f"exclusion receipt; extra={sorted(extra)}, "
-            f"receipt={sorted(excluded_names)}."
-        )
-
-
-def _registry_spec_names(registry: TargetRegistry) -> set[str]:
-    return {str(spec.name) for spec in registry.specs}
-
-
 def load_bound_spine_sidecar(path: Path, frame: Frame) -> dict[str, object]:
     if not path.is_file():
         raise ValueError(f"input H5 build sidecar absent: {path}")
@@ -310,6 +259,29 @@ def load_bound_spine_sidecar(path: Path, frame: Frame) -> dict[str, object]:
     _assert_spine_sidecar_binds_frame(sidecar, frame)
     _assert_spine_gate_report_passed(_spine_gate_report_path(path), sidecar)
     return sidecar
+
+
+def _assert_spine_engine_is_pinned(sidecar: Mapping[str, object]) -> None:
+    """Refuse a spine built on a policyengine-uk other than the pinned one.
+
+    The engine freeze holds the build's own engine (microcosm#1095); this
+    holds the spine it binds. A sidecar that records no engine version, or
+    "unavailable" as a synthetic one does, is left to the preflight's stage
+    roster, which already refuses a spine built before the freeze.
+    """
+
+    from microcosm.build.uk_runtime.hmrc_uprating import pinned_engine_version
+
+    recorded = sidecar.get("rules_engine")
+    version = recorded.get("version") if isinstance(recorded, Mapping) else None
+    if version in (None, "", "unavailable"):
+        return
+    pinned = pinned_engine_version()
+    if str(version) != pinned:
+        raise ValueError(
+            f"Spine checkpoint was built on policyengine-uk {version}, but the UK "
+            f"build is pinned to {pinned}: rebuild the spine on the pinned engine."
+        )
 
 
 def load_bound_spine_checkpoint(
@@ -338,6 +310,7 @@ def load_bound_spine_checkpoint(
     if not isinstance(sidecar, dict):
         raise ValueError(f"input H5 build sidecar must be a JSON object: {path}")
     _assert_spine_sidecar_binds_frame(sidecar, frame)
+    _assert_spine_engine_is_pinned(sidecar)
     recorded = sidecar.get("output")
     if (
         input_sha256 is not None
@@ -447,6 +420,14 @@ def _assert_spine_sidecar_binds_frame(
     sidecar: Mapping[str, object],
     frame: Frame,
 ) -> None:
+    """Refuse a sidecar that describes another frame than the one bound.
+
+    The row counts, the household weight kind and total, and the geographic
+    clone count K (microcosm#931): a sidecar written before the spine recorded
+    its K describes a spine of one clone, and the frame's K is counted from
+    its clone index (``geographic_clone_count``). The refusals print counts,
+    the weight kind and total and K, never an id or a value of a row.
+    """
     expected_counts = sidecar.get("entity_row_counts")
     actual_counts = {entity: int(len(frame.table(entity))) for entity in frame.entities}
     if expected_counts != actual_counts:
@@ -469,6 +450,15 @@ def _assert_spine_sidecar_binds_frame(
         raise ValueError(
             "input H5 build sidecar household_weight_total mismatch: "
             f"sidecar {expected_total!r}, frame {actual_total!r}"
+        )
+    expected_clones = sidecar.get("geographic_clone_count", 1)
+    actual_clones = geographic_clone_count(
+        frame.table("household"), stage="The bound spine"
+    )
+    if type(expected_clones) is not int or expected_clones != actual_clones:
+        raise ValueError(
+            "input H5 build sidecar geographic_clone_count mismatch: "
+            f"sidecar {expected_clones!r}, frame {actual_clones!r}"
         )
 
 
@@ -557,6 +547,19 @@ def spine_provenance_from_sidecar(
         "rules_engine": dict(sidecar.get("rules_engine", {})),
         "source_vintages": dict(sidecar.get("source_vintages", {})),
         "stochastic_contract_sha256": sidecar.get("stochastic_contract_sha256"),
+        # Empty for a spine built before the marker; the release assemblers
+        # rederive it from the stages either way (microcosm#1095).
+        "spi_public_use_tape": dict(sidecar.get("spi_public_use_tape") or {}),
+        # What the dense line takes from the spine it binds (microcosm#931):
+        # its clone count K (one where a sidecar predates the record), its
+        # geography binding (empty before the spine assigned areas), its
+        # sampling receipt (none at f100) and its release posture.
+        "geographic_clone_count": sidecar.get("geographic_clone_count", 1),
+        "geography": dict(sidecar.get("geography") or {}),
+        "sampling": (
+            None if sidecar.get("sampling") is None else dict(sidecar["sampling"])
+        ),
+        "release_posture": sidecar.get("release_posture"),
     }
 
 
@@ -565,36 +568,6 @@ def _calibration_gate_manifest() -> GatesManifest:
         UK_CALIBRATION_GATE_SCOPE,
         phases=("terminal",),
         policy_suffix="calibration_seam_scope",
-    )
-
-
-def uk_scoped_gate_manifest(
-    scope: tuple[str, ...] | frozenset[str],
-    *,
-    phases: tuple[str, ...],
-    policy_suffix: str,
-    source: GatesManifest | None = None,
-) -> GatesManifest:
-    """Filter the declared UK gate spec to one battery's scope.
-
-    The one scope-filtering implementation every scoped producer shares
-    (spine build, calibration seam, release cut). ``source`` lets a caller
-    that already holds a loaded spec — or a hermetic test that stubs one —
-    supply it; the default is the committed package spec.
-    """
-
-    if source is None:
-        source = load_country_spec("uk").gates
-    entries = tuple(entry for entry in source.gates if entry.id in scope)
-    missing = sorted(set(scope) - {entry.id for entry in entries})
-    if missing:
-        raise RuntimeError(f"UK gate scope names undeclared gate id(s): {missing}.")
-    return GatesManifest(
-        country=source.country,
-        version=source.version,
-        policy=f"{source.policy}; {policy_suffix}",
-        phases=phases,
-        gates=entries,
     )
 
 
@@ -759,72 +732,7 @@ def uk_aggregate_admin_totals(
     return totals, receipt
 
 
-#: The manifest fields the UK run seals into ``run_config``. Narrower than
-#: the artifact's whole manifest on purpose: the identity digest should name
-#: *which* published artifact was compiled, not re-hash its manifest.
-_LEDGER_MANIFEST_IDENTITY_FIELDS = (
-    "artifact_id",
-    "profile",
-    "schema_version",
-    "generated_at",
-)
-
-#: Epoch witnesses :meth:`LedgerConsumerArtifact.provenance` supplies, split
-#: by shape. Named here so the delegation below cannot quietly drop one: a
-#: run that compiled a chronicle-era or mixed-epoch feed has to say so in its
-#: own evidence, not only in the loader's return value
-#: (PolicyEngine/chronicle#143).
-_LEDGER_EPOCH_WITNESS_SCALARS = ("schema_epoch",)
-_LEDGER_EPOCH_WITNESS_LISTS = (
-    "fact_key_epochs",
-    "undeclared_fact_key_domains",
-    "fact_schema_versions",
-)
-
-
-def _ledger_provenance(artifact: Any) -> dict[str, object]:
-    """The verified identity of the Chronicle consumer feed this run compiled.
-
-    Delegates to :meth:`microcosm.build.ledger_artifact.LedgerConsumerArtifact.provenance`
-    rather than rebuilding the block field by field. Rebuilding it is how the
-    epoch witnesses went missing here in the first place: the loader learned
-    which era resolved the targets and the UK run kept reporting only the
-    hashes. Anything the shared block gains, this block gains.
-
-    The whole block is sealed into ``run_config`` and so into the run's
-    identity digest: the epoch witnesses enter it beside the hashes, which is
-    why this delegation is a change to the digest of an otherwise identical
-    configuration, once. Only the manifest sub-block is UK-shaped, and it
-    stays narrow so the digest names the artifact rather than re-hashing its
-    whole manifest.
-
-    A bare ``consumer_facts.jsonl`` feed carries no manifest, so its
-    Chronicle-side provenance is recorded as absent rather than invented. So
-    is a stand-in that predates the shared block: the fields it cannot supply
-    are recorded ``None``/empty rather than fabricated.
-    """
-
-    shared = getattr(artifact, "provenance", None)
-    block: Mapping[str, Any] = shared() if callable(shared) else {}
-    provenance: dict[str, object] = {
-        field: block.get(field, getattr(artifact, field, None))
-        for field in ("facts_sha256", "fact_row_count", "manifest_sha256")
-    }
-    for field in _LEDGER_EPOCH_WITNESS_SCALARS:
-        provenance[field] = block.get(field)
-    for field in _LEDGER_EPOCH_WITNESS_LISTS:
-        provenance[field] = list(block.get(field) or ())
-    manifest = getattr(artifact, "manifest", None)
-    if isinstance(manifest, Mapping):
-        provenance["manifest"] = {
-            key: manifest.get(key)
-            for key in _LEDGER_MANIFEST_IDENTITY_FIELDS
-            if manifest.get(key) is not None
-        }
-    return provenance
-
-
-#: Packages whose versions the seam pins into the signed diagnostics build
+#: Packages whose versions the seam pins into the diagnostics build
 #: block. The release assembler treats these as the only legitimate source
 #: for manifest runtime/compatibility pins.
 _RUNTIME_PROVENANCE_PACKAGES = (
@@ -902,55 +810,21 @@ def finalize_uk_scoped_gate_report(
     posture: str,
     scope_exclusions: Mapping[str, str],
     aggregate_admin_measurement: object,
-    resign: bool = True,
 ) -> None:
-    """Graft the scoped-report trio onto a battery payload and re-sign it.
+    """Graft the scoped-report trio onto a battery payload.
 
     Every scoped UK producer (the calibration seam, the release-cut
     certification, the dense line's local battery) declares its posture,
     the rationale for each gate it does not run, and its admin-anchor
-    measurement receipt, then signs the augmented bytes. One
-    implementation, shared, so the parts the certification composes over
-    cannot drift apart in shape. ``resign=False`` grafts the trio onto a
-    report that stays unsigned (its attestation keeps ``signing_error``).
+    measurement receipt. One implementation, shared, so the parts the
+    certification composes over cannot drift apart in shape. The report
+    carries no signature: the certification and the release manifest record
+    the SHA-256 of the bytes written.
     """
 
     payload["posture"] = posture
     payload["scope_exclusions"] = dict(scope_exclusions)
     payload["aggregate_admin_measurement"] = aggregate_admin_measurement
-    if resign:
-        resign_uk_gate_report(payload)
-
-
-def resign_uk_gate_report(payload: dict[str, object]) -> None:
-    attestation = payload.get("attestation")
-    if not isinstance(attestation, dict):
-        raise RuntimeError("gate report has no attestation block.")
-    env = gate_signing_key_env("uk")
-    encoded = os.environ.get(env)
-    if not encoded:
-        raise RuntimeError(
-            f"{env} must be set; unsigned full-scale calibration runs refuse to stage."
-        )
-    try:
-        key = base64.b64decode(encoded, validate=True)
-    except (binascii.Error, ValueError) as exc:
-        raise RuntimeError(f"{env} must be valid base64.") from exc
-    if len(key) != 32:
-        raise RuntimeError(f"{env} must decode to exactly 32 bytes.")
-    attestation.pop("signing_error", None)
-    attestation["signing_key_sha256"] = hashlib.sha256(key).hexdigest()
-    attestation["signature"] = None
-    # Sign with the gate battery's canonical form — the one the battery used
-    # for the original signature and the one every verifier (the data
-    # contract's terminal and dense checks) recomputes. The Logbook's
-    # canonical form renders integral floats without the ".0" (50.0 -> 50),
-    # so a report re-signed with it cannot be authenticated wherever a gate
-    # detail carries an integral float (microcosm#762 R17: the local
-    # battery's ESS floor 50.0).
-    attestation["signature"] = hmac.new(
-        key, gate_battery_canonical_json_bytes(payload), hashlib.sha256
-    ).hexdigest()
 
 
 def _sha256_file(path: Path) -> str:

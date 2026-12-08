@@ -189,19 +189,14 @@ def test_modeled_premiums_batch_by_household_and_realign_tax_units(
     )
     frame.table("person")["person_tax_unit_id"] = person_tax_unit_ids
     calls: list[np.ndarray] = []
+    engines: list[_StandInPremiumEngine] = []
 
-    class IdPremiumEngine:
-        def materialize(
-            self,
-            batch: Frame,
-            variables: list[str],
-            *,
-            period: int,
-        ) -> dict[str, np.ndarray]:
-            assert period == 2024
-            assert variables == list(
-                module.US_OTHER_HEALTH_INSURANCE_MODELED_PREMIUM_VARIABLES
-            )
+    class IdPremiumEngine(_StandInPremiumEngine):
+        def __init__(self) -> None:
+            super().__init__()
+            engines.append(self)
+
+        def premiums(self, batch: Frame) -> dict[str, np.ndarray]:
             tax_unit_ids = batch.table("tax_unit")["tax_unit_id"].to_numpy()
             calls.append(tax_unit_ids.copy())
             factor = tax_unit_ids.astype(np.float64) - 200.0
@@ -222,6 +217,10 @@ def test_modeled_premiums_batch_by_household_and_realign_tax_units(
 
     assert [len(call) for call in calls] == [3, 3, 3, 1]
     assert set(np.concatenate(calls)) == set(range(201, 211))
+    # One adapter for the stage; each batch engine was released.
+    (engine,) = engines
+    assert len(engine.simulations) == 4
+    assert all(simulation.populations == {} for simulation in engine.simulations)
     expected_modeled = (person_tax_unit_ids - 200.0) * 6.0
     np.testing.assert_allclose(
         result.table("person")[_OTHER],
@@ -229,6 +228,77 @@ def test_modeled_premiums_batch_by_household_and_realign_tax_units(
     )
     gate = us_other_health_insurance_signal_gate(result)
     assert gate.passed, gate.failures
+
+
+def test_premium_batches_collect_garbage_like_the_release_tools_loops(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Automatic collection is off inside each batch, a youngest-generation
+    collection follows each batch, and one full collection ends the pass."""
+
+    import gc
+
+    automatic_collection_in_batches: list[bool] = []
+    collections: list[tuple] = []
+
+    class RecordingEngine(_ZeroPremiumEngine):
+        def premiums(self, batch: Frame) -> dict[str, np.ndarray]:
+            automatic_collection_in_batches.append(gc.isenabled())
+            return super().premiums(batch)
+
+    monkeypatch.setattr(module, "PolicyEngineUSEngine", RecordingEngine)
+    monkeypatch.setattr(gc, "collect", lambda *args: collections.append(args) or 0)
+    assert gc.isenabled()
+
+    module._materialize_modeled_premiums(
+        _frame(), time_period=2024, maximum_microsim_batch_size=3
+    )
+
+    assert automatic_collection_in_batches == [False] * 4
+    assert collections == [(0,)] * 4 + [()]
+    assert gc.isenabled()
+
+
+@pytest.mark.parametrize("refuse_population_aggregates", [None, True])
+def test_stage_passes_the_refusal_switch_to_its_premium_batches(
+    monkeypatch: pytest.MonkeyPatch, refuse_population_aggregates
+) -> None:
+    """One batch holds the whole pool, so by default its engine may hold a
+    population aggregate; a caller that switches the refusal on through the
+    stage gets it refused."""
+
+    class AggregateEngine(_ZeroPremiumEngine):
+        def build_microsimulation(self, frame: Frame, period: int):
+            simulation = super().build_microsimulation(frame, period)
+            simulation.get_holder = lambda variable: SimpleNamespace(
+                get_known_periods=lambda: (
+                    ["2024"] if variable == "medicaid_slcsp_state_denominator" else []
+                )
+            )
+            return simulation
+
+    monkeypatch.setattr(module, "PolicyEngineUSEngine", AggregateEngine)
+
+    def run_stage():
+        return with_us_other_health_insurance_inputs(
+            _frame(),
+            seed=0,
+            time_period=2024,
+            refuse_population_aggregates=refuse_population_aggregates,
+        )
+
+    if refuse_population_aggregates:
+        with pytest.raises(
+            ValueError,
+            match=(
+                "^The other-health-insurance premium pass is not batch-invariant: "
+                "the engine for household batch 1/1 computed "
+                "medicaid_slcsp_state_denominator@2024"
+            ),
+        ):
+            run_stage()
+    else:
+        run_stage()
 
 
 def test_joint_qrf_replaces_only_puf_and_does_not_invent_clipping(
@@ -561,77 +631,45 @@ def test_legacy_two_column_surface_is_rebuilt_or_refused(
         )
 
 
-def test_esi_exclusion_pins_complete_hermetic_source_unavailability_evidence() -> None:
+def test_esi_employer_premium_is_owned_by_its_own_stage_not_proxied_here() -> None:
+    """microcosm#454 closed the source-unavailability gap this test once pinned.
+
+    The retired derivation's NOW_* fields are restored from the pinned Census
+    person files and the ``meps_esi_premiums`` stage reads them. This stage
+    still never proxies the employer premium, and neither stage may fall back
+    on ``has_esi`` or ``NOW_GRP``.
+    """
+
     payload = json.loads(
         files("microcosm.build.us").joinpath("ecps_parity_known_gaps.json").read_text()
     )
-    entry = payload["known_gaps"]["employer_sponsored_insurance_premiums"]
-    evidence = entry["evidence"]
-
-    assert entry["reason"].startswith("SOURCE UNAVAILABILITY WITH EVIDENCE:")
-    assert evidence["classification"] == "source_unavailability"
-    assert evidence["retired_derivation"] == {
-        "repository_owner": "PolicyEngine",
-        "repository_name_parts": ["policyengine-", "us-data"],
-        "commit": "42ed5d45c56df80d754fbe24cce21cfeb8d05cbe",
-        "path_parts": ["policyengine_", "us_data", "datasets", "cps", "cps.py"],
-        "lines": "197-271,1575-1581",
-    }
-    assert evidence["optional_source_fields"]["lines"] == "13-55"
-    assert evidence["required_columns"] == [
-        "NOW_OWNGRP",
-        "NOW_HIPAID",
-        "NOW_GRPFTYP",
-        "PHIP_VAL",
-    ]
-    evidence_hashes = {
-        item["filename"]: item["sha256"] for item in evidence["hermetic_inputs"]
-    }
-    build_summary = json.loads(
-        (ROOT / "experiments/build_j_recert/base_j.summary.json").read_text()
-    )
-    recorded_hashes = {
-        Path(item["path"]).name: item["sha256"]
-        for item in build_summary["base_source"]["sources"]
-    }
-    assert evidence_hashes == recorded_hashes
-    assert set(evidence_hashes) == {
-        "census_cps_2022.h5",
-        "census_cps_2023.h5",
-        "census_cps_2024.h5",
-    }
-    for item in evidence["hermetic_inputs"]:
-        assert item["present_columns"] == ["PHIP_VAL"]
-        assert item["missing_columns"] == [
-            "NOW_OWNGRP",
-            "NOW_HIPAID",
-            "NOW_GRPFTYP",
-        ]
-    assert "buildj_base.sh lines 65-69" in evidence["hermetic_build_contract"]
-    assert "base_j.summary.json lines 55-75" in evidence["hermetic_build_contract"]
-    build_script = (ROOT / "experiments/build_j_recert/buildj_base.sh").read_text()
-    for year in (2022, 2023, 2024):
-        assert f'--asec-h5 {year}="$USD/census_cps_{year}.h5"' in build_script
+    assert "employer_sponsored_insurance_premiums" not in payload["known_gaps"]
 
     esi_stage = US_SOURCE_MANIFEST.stage_map()["meps_esi_premiums"]
-    assignment = next(
-        operation
-        for operation in esi_stage.operations
-        if operation.kind == "assign_by_plan_type"
+    assert "employer_sponsored_insurance_premiums" in esi_stage.outputs
+    assert "employer_sponsored_insurance_premiums" not in (
+        us_other_health_insurance_stage_spec().outputs
     )
-    assert assignment.parameters["inputs"] == [
+    microdata = next(
+        artifact
+        for artifact in esi_stage.artifacts
+        if artifact["kind"] == "public_microdata"
+    )
+    source_columns = set(microdata["source_columns"])
+    assert {
         "NOW_OWNGRP",
         "NOW_HIPAID",
         "NOW_GRPFTYP",
-        "PHIP_VAL",
-    ]
-    assert assignment.parameters["source_unavailable_when_missing"] == [
-        "NOW_OWNGRP",
-        "NOW_HIPAID",
-        "NOW_GRPFTYP",
-    ]
-    forbidden_proxies = {"has_esi", "is_esi_dependent", "tax_unit_size", "state_fips"}
-    assert forbidden_proxies.isdisjoint(assignment.parameters["inputs"])
+        "NOW_GRPFTYP2",
+    } <= source_columns
+    # The employer premium never reads the reported premium: PHIP_VAL stays
+    # this stage's source alone.
+    assert "PHIP_VAL" not in source_columns
+    forbidden_proxies = {"has_esi", "NOW_GRP", "is_esi_dependent", "tax_unit_size"}
+    assert forbidden_proxies.isdisjoint(source_columns)
+    assert not any(
+        operation.kind == "assign_by_plan_type" for operation in esi_stage.operations
+    )
 
 
 def test_shipped_se_health_premium_neutralization_probe() -> None:

@@ -19,8 +19,12 @@ consumers, writers and file names:
 3. ``take_up_participation``: ``us_take_up_participation_diagnostics`` and the
    stale count-calibrated check ``_main`` raises on.
 4. ``reform_coverage_smoke``: the release's smoke consumer on the
-   household-batched scorer (``_HouseholdBatchedPostExportScorer``), from the
-   baseline plan the engine-free dry run records.
+   household-batched scorer, from the plan the engine-free dry run records:
+   with the reform passes in the shared worker pool and the baseline passes
+   in this process (``_PooledPostExportScorer``), as the command scores by
+   default, or every pass in this process
+   (``_HouseholdBatchedPostExportScorer``, with
+   ``MICROCOSM_POST_EXPORT_WORKERS=serial``).
 5. ``reform_validation``: ``_reform_validation_consumer``. With the build's
    ``calibration_diagnostics.json`` its in-sample JCT rows come from the fit,
    as in the release; without it they are simulated (one extra reform pass
@@ -31,7 +35,15 @@ consumers, writers and file names:
    ``--target-surface`` says otherwise).
 
 The engine stages run in ``_main``'s order (smoke, validation, demographics on
-one scorer, then source coverage). The frame-based stages (1-3) run first,
+one scorer, then source coverage). As in certification, the scorer registers
+every engine stage's recorded baseline plan, so one shared baseline pass, run
+when the first stage opens, serves them all; with the release tool's
+``_PostExportPooling`` (``ExportProbe(post_export_pooling=...)``) the baseline
+passes run in this process and the stages' recorded reform passes in the
+shared worker pool, as certification scores them. The command does so by default, with certification's worker
+settings, unless ``MICROCOSM_POST_EXPORT_WORKERS=serial``, and the report
+records the probe's resource plan with the workers it chose
+(``ExportProbe(resource_plan=...)``, tracker task 1.8 · 4). The frame-based stages (1-3) run first,
 while the loaded frame is held, instead of after the scorer as in ``_main``:
 they read only the frame, so the order changes no verdict. Unlike the
 release, a stage that raises is recorded with its traceback and the next
@@ -78,7 +90,9 @@ authority only to a variance estimate that at least
 ``--min-effective-households`` households effectively carry
 (``(sum q)^2 / sum q^2`` over their variance terms).
 
-``--reference-release-dir`` (a full-size build's ``releases/<id>/``) adds each
+``--reference-release-dir`` (a full-size build's release directory: the
+builder's ``releases/<release>/`` since microcosm#1570, or an older build's
+``releases/<build id>/``) adds each
 smoke probe's full-scale effect and z-score, a row-by-row validation
 comparison, the build's target surface, its QRF register and its in-sample
 fit, and two fidelity checks: the probe's baseline plans and reform pass
@@ -90,14 +104,31 @@ take-up diagnostics and geography record counts, read column by column.
 
 Every stage records wall time, CPU time and peak resident memory (sampled
 every 0.5 s with psutil, else the process peak); every batch-outer scoring
-pass is one line of ``passes.jsonl``.
+pass is one line of ``passes.jsonl``, naming the process that ran it. With
+pooled scoring the baseline passes run in this process, before the pool
+starts, and are written as in the serial path; after a failed merged pass,
+though, every registered stage's own pass runs then (the held-out reports'
+too, which the probe never opens), all under the first stage. A reform pass
+is one pass a pool worker ran, with the worker's process ID, its wall and CPU
+time, and the worker's memory footprint and peak resident memory. Each stage
+records the CPU time of the worker passes whose results reached it
+(``worker_cpu_seconds``), and the report's ``post_export_scoring.execution``
+holds the pool's settings and report (worker starts, failed attempts, peak
+worker memory) and each baseline pass run here. A worker's line is written
+when the pass's results reach this process, so a pass whose results never do
+(the stage stopped, or the scorer closed first) has none, and the remaining
+passes of a stage that stopped early are written, and counted, under the stage
+that passes over them. A unit that fails on every attempt fails the stage that
+asks for it, and the pool goes on with the other units in fresh workers; if
+no worker can start, each later stage that needs the pool records that it
+could not run as the probe's own failure, not the release's.
 
 Usage::
 
     .venv/bin/python tools/probe_us_post_export.py \\
         --export <subsample dir>/populace_us_2024.h5 --out <dir> \\
         [--sample-receipt <subsample dir>/sample_receipt.json] \\
-        [--reference-release-dir <release dir>/releases/<release id>]
+        [--reference-release-dir <build out>/releases/<release>]
 
 writes ``<dir>/probe_report.json``, ``<dir>/passes.jsonl`` and each stage's
 artifact under the release tool's file name (``reform_coverage_smoke.json``,
@@ -112,9 +143,12 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import linecache
 import math
 import os
 import platform
+import stat
+import subprocess
 import sys
 import threading
 import time
@@ -125,11 +159,400 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-import numpy as np
-import pandas as pd
+# ---------------------------------------------------------------------------
+# What this run is made of, read before the heavy imports below
+# ---------------------------------------------------------------------------
 
-#: Bump with any change to the report layout or the authority rules.
-PROBE_REPORT_SCHEMA_VERSION = 1
+#: The repository paths whose state a receipt or report records: the tools and
+#: the editable microcosm packages they import.
+WATCHED_PATHS = ("tools", "packages")
+#: Reads of a file that keeps changing while it is read, before it is
+#: recorded as unstable.
+_STABLE_READ_ATTEMPTS = 3
+#: Opening a path never blocks (a FIFO put there after the lstat) and never
+#: follows a link put there; what was opened is checked before it is read.
+_READ_FLAGS = (
+    os.O_RDONLY
+    | getattr(os, "O_NONBLOCK", 0)
+    | getattr(os, "O_NOFOLLOW", 0)
+    | getattr(os, "O_CLOEXEC", 0)
+)
+#: What a directory that is not the top of a git repository is recorded as.
+_PLAIN_DIRECTORY = ("040000", "", "directory, not read")
+
+
+def _nested_repository(path: Path) -> tuple[str, str]:
+    """What the directory ``path`` holds, as ``(kind, detail)``:
+
+    - ``("repository", commit)`` at the top of a git repository with a
+      commit checked out (a submodule, or a clone left under a watched path);
+    - ``("directory", "")`` with no ``.git`` entry (so also a submodule that
+      is not checked out);
+    - ``("unidentified", why)`` with a ``.git`` entry git does not resolve to
+      a commit checked out at ``path``: a broken or unborn repository, a
+      ``.git`` below the top of one, or a lookup that failed.
+
+    Git's output is parsed as bytes, so no path is decoded or resolved.
+    """
+    try:
+        os.lstat(path / ".git")
+    except FileNotFoundError:
+        return ("directory", "")
+    except OSError as error:
+        return ("unidentified", f"errno {error.errno}")
+    try:
+        run = subprocess.run(
+            [
+                "git",
+                "--no-optional-locks",
+                "-C",
+                str(path),
+                "rev-parse",
+                "--show-prefix",
+                "--verify",
+                "HEAD",
+            ],
+            capture_output=True,
+        )
+    except OSError as error:
+        return ("unidentified", f"errno {error.errno}")
+    if run.returncode:
+        return ("unidentified", f"git exit {run.returncode}")
+    prefix, _, head = run.stdout.partition(b"\n")
+    if prefix:
+        return ("unidentified", "not the top of its repository")
+    try:
+        return ("repository", head.strip().decode("ascii"))
+    except UnicodeDecodeError:
+        return ("unidentified", "HEAD not ascii")
+
+
+def _spelled(root: Path, path: bytes, listings: dict) -> bytes | None:
+    """``path`` as the directory entries on disk spell it, or ``None`` when
+    a directory above it exists but cannot be listed.
+
+    On a case-insensitive file system ``tools/A.py`` opens the entry
+    ``tools/a.py``, and git may list either spelling, by what HEAD and the
+    index hold. Naming what is there makes a case-only rename a difference
+    whatever git lists or has staged. A component with no entry of its exact
+    spelling takes the entry it opens (the same device and inode; one equal
+    ignoring case first, then in byte order). An absent path is returned as
+    given. Names that differ only in Unicode normalization are different
+    names here, as they are on disk. A directory whose permissions let known
+    names be opened but not the directory be read (execute without read)
+    leaves the spelling unknown, so ``None``: the caller records the path as
+    unreadable, never as HEAD's. ``listings`` caches each directory's entries
+    for one state.
+    """
+    spelled: list[bytes] = []
+    parent = os.fsencode(root)
+    for part in path.split(b"/"):
+        if parent not in listings:
+            try:
+                listings[parent] = frozenset(os.listdir(parent))
+            except (FileNotFoundError, NotADirectoryError):
+                listings[parent] = None  # nothing is below it
+            except OSError:
+                listings[parent] = False  # there, but it cannot be listed
+        names = listings[parent]
+        if names is False:
+            return None
+        if names is not None and part not in names:
+            try:
+                target = os.lstat(os.path.join(parent, part))
+            except OSError:
+                return path  # nothing there by any spelling
+            folded = os.fsdecode(part).casefold()
+            for name in sorted(
+                names, key=lambda name: (os.fsdecode(name).casefold() != folded, name)
+            ):
+                try:
+                    info = os.lstat(os.path.join(parent, name))
+                except OSError:
+                    continue
+                if (info.st_dev, info.st_ino) == (target.st_dev, target.st_ino):
+                    part = name
+                    break
+        spelled.append(part)
+        parent = os.path.join(parent, part)
+    return b"/".join(spelled)
+
+
+def _worktree_entry(path: Path, object_format: str) -> tuple[str, str, str] | None:
+    """A working-tree path's git mode, git object id and content (the sha256
+    of a file's bytes or a link's target), or ``None`` if nothing is there.
+
+    - A file is read in chunks, so a large one does not raise the process's
+      peak memory. If its inode, device, size, mode or modification time
+      changes while it is read (an edit, or a replacement by rename), it is
+      read again; after :data:`_STABLE_READ_ATTEMPTS` reads it is recorded as
+      ``unstable``, which never matches HEAD. A change within one timestamp
+      tick that keeps the inode and the size is not detected.
+    - A path replaced after its lstat (by a FIFO, a socket, a device or a
+      link) is never read as a file: it is opened without blocking or
+      following a link, the opened descriptor's type is checked before any
+      read, and the path is read again as what it now is.
+    - A directory is recorded as a repository (mode ``160000``, the commit
+      checked out, as a submodule is compared with HEAD), a plain directory
+      or an unidentified repository (:func:`_nested_repository`); its files
+      are not read.
+    - A FIFO, socket or device is recorded by its type and never read.
+    - A path that cannot be read is recorded by its errno, size and
+      modification time, never as matching HEAD; its bytes are not covered.
+    """
+
+    def signature(info) -> tuple:
+        return (info.st_ino, info.st_dev, info.st_size, info.st_mode, info.st_mtime_ns)
+
+    for _ in range(_STABLE_READ_ATTEMPTS):
+        try:
+            before = path.lstat()
+        except FileNotFoundError:
+            return None
+        except OSError as error:
+            return ("unreadable", "", f"errno {error.errno}")
+        if stat.S_ISDIR(before.st_mode):
+            kind, detail = _nested_repository(path)
+            if kind == "repository":
+                return ("160000", detail, f"repository at {detail}")
+            if kind == "directory":
+                return _PLAIN_DIRECTORY
+            return ("040000", "", f"repository unidentified: {detail}")
+        if not (stat.S_ISREG(before.st_mode) or stat.S_ISLNK(before.st_mode)):
+            return ("special", "", f"file type {stat.S_IFMT(before.st_mode):o}")
+        blob = hashlib.new(object_format)
+        plain = hashlib.sha256()
+        try:
+            if stat.S_ISLNK(before.st_mode):
+                mode, target = "120000", os.fsencode(os.readlink(path))
+                blob.update(b"blob %d\0" % len(target) + target)
+                plain.update(target)
+                opened = finished = before
+                complete = True
+            else:
+                mode = "100755" if before.st_mode & stat.S_IXUSR else "100644"
+                with open(os.open(path, _READ_FLAGS), "rb") as handle:
+                    opened = os.fstat(handle.fileno())
+                    if not stat.S_ISREG(opened.st_mode):
+                        continue  # replaced since the lstat: read what is there
+                    blob.update(b"blob %d\0" % opened.st_size)
+                    size = 0
+                    while chunk := handle.read(1 << 20):
+                        size += len(chunk)
+                        blob.update(chunk)
+                        plain.update(chunk)
+                    finished = os.fstat(handle.fileno())
+                complete = size == opened.st_size
+            after = path.lstat()
+        except FileNotFoundError:
+            continue  # removed while read: the next attempt sees what is there
+        except OSError as error:
+            try:
+                replaced = signature(path.lstat()) != signature(before)
+            except OSError:
+                replaced = True
+            if replaced:
+                continue  # replaced while read (a link put there refuses the open)
+            return (
+                "unreadable",
+                "",
+                f"errno {error.errno} size {before.st_size} mtime {before.st_mtime_ns}",
+            )
+        if (
+            complete
+            and len({signature(i) for i in (before, opened, finished, after)}) == 1
+        ):
+            return (mode, blob.hexdigest(), plain.hexdigest())
+    return ("unstable", "", "changed while read")
+
+
+def _git_state(root: Path | None = None) -> tuple[str | None, bool | None, str | None]:
+    """The repository's state under :data:`WATCHED_PATHS`: HEAD; whether the
+    working tree there differs from HEAD's tree; and a sha256 of the
+    differences, ``None`` when there are none. ``(None, None, None)``
+    outside a git checkout or without git.
+
+    Every path in HEAD's tree, every index entry and every untracked,
+    unignored file git lists under those paths (regular files and links; git
+    lists no FIFO, socket or device it cannot track) is named as the
+    directory entries spell it (:func:`_spelled`) and compared with HEAD by
+    content: its mode and git object id, computed from the working tree here
+    (:func:`_worktree_entry`), never taken from the index's cached stat
+    data. So staging, a same-bytes rewrite, the assume-unchanged bit,
+    ``core.filemode`` and ``core.ignorecase`` change nothing, a case-only
+    rename is a difference, and a file staged while this runs is still seen:
+    one ``ls-files`` call lists the index and the untracked files together.
+    A path below a directory that cannot be listed is recorded as
+    unreadable, as its spelling cannot be checked (the digest then also
+    depends on which names git lists there). A skip-worktree entry missing
+    from the working tree (a sparse checkout) counts as unchanged, as git
+    counts it. A submodule counts as unchanged
+    when its directory is at the commit HEAD records or is not checked out
+    (no ``.git``), and as a difference when it is missing, replaced by a
+    file, at another commit or unidentified, as git counts it.
+
+    HEAD is resolved once and every read uses it. Only plumbing runs
+    (``rev-parse``, ``ls-tree``, ``ls-files``), none of which writes the
+    index, so these reads never hold the lock a concurrent ``git add``
+    needs. No diff text is hashed, so the user's git configuration cannot
+    change the digest. Every watched file is read: on this repository
+    (1,651 files, 111 MB on 2026-10-10) a read took 0.2 to 3 s.
+    """
+    root = Path(__file__).resolve().parents[1] if root is None else Path(root)
+
+    def git(*args: str) -> list[bytes]:
+        out = subprocess.run(
+            ["git", "--no-optional-locks", "-C", str(root), *args],
+            capture_output=True,
+            check=True,
+        ).stdout
+        return [item for item in out.split(b"\0") if item]
+
+    try:
+        head = git("rev-parse", "--verify", "-z", "HEAD")[0].strip().decode("ascii")
+        object_format = (
+            git("rev-parse", "--show-object-format")[0].strip().decode("ascii")
+        )
+        committed: dict[bytes, tuple[str, str]] = {}
+        for entry in git("ls-tree", "-r", "-z", head, "--", *WATCHED_PATHS):
+            meta, _, path = entry.partition(b"\t")
+            mode, _kind, oid = meta.split(b" ")
+            committed[path] = (mode.decode("ascii"), oid.decode("ascii"))
+        listed: set[bytes] = set()
+        skip_worktree: set[bytes] = set()
+        for entry in git(
+            "ls-files",
+            "-z",
+            "-t",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "--",
+            *WATCHED_PATHS,
+        ):
+            tag, path = entry[:1], entry[2:]
+            listed.add(path)
+            if tag == b"S":
+                skip_worktree.add(path)
+    except (
+        OSError,
+        subprocess.CalledProcessError,
+        IndexError,
+        UnicodeDecodeError,
+        ValueError,
+    ):
+        return None, None, None
+    # What is there, by the spelling on disk: a committed path whose entry is
+    # spelled otherwise is absent by its own spelling.
+    worktree: dict[bytes, tuple[str, str, str] | None] = {}
+    listings: dict = {}
+    for path in set(committed) | listed:
+        spelled = _spelled(root, path, listings)
+        if spelled is None:
+            worktree[path] = ("unreadable", "", "in a directory that cannot be listed")
+        elif spelled not in worktree:
+            worktree[spelled] = _worktree_entry(
+                root / os.fsdecode(spelled), object_format
+            )
+    digest = hashlib.sha256()
+    differences = 0
+    for path in sorted(set(committed) | set(worktree)):
+        expected = committed.get(path)
+        entry = worktree.get(path)
+        if entry is None:
+            if expected is None or path in skip_worktree:
+                continue  # staged then deleted, or outside a sparse checkout
+            record = b"deleted"
+        elif expected is not None and (
+            expected == entry[:2]
+            or (expected[0] == "160000" and entry == _PLAIN_DIRECTORY)
+        ):
+            continue  # HEAD's bytes and mode; a submodule not checked out
+        else:
+            record = f"{entry[0]} {entry[2]}".encode()
+        differences += 1
+        digest.update(path + b"\0" + record + b"\0")
+    if not differences:
+        return head, False, None
+    return head, True, digest.hexdigest()
+
+
+def _installed_distributions() -> dict[str, object]:
+    """The installed distributions' names and versions: a count and a sha256
+    of the sorted ``name==version`` lines. It is an inventory, so equal
+    digests mean the same names and versions, not the same installed bytes.
+    A distribution whose metadata cannot be read is listed by its location
+    (or ``unknown location``) and error type and counted under
+    ``unreadable``. Lines are encoded with ``surrogatepass``, so a name or
+    location that is not valid UTF-8 (a surrogate-escaped path) is hashed,
+    one-to-one, not raised. No ``Exception`` escapes."""
+    import importlib.metadata as metadata
+
+    try:
+        distributions = list(metadata.distributions())
+    except Exception as error:  # the inventory must never stop a run
+        try:
+            why = f"{type(error).__name__}: {error}"
+        except Exception:
+            why = type(error).__name__
+        return {"count": None, "sha256": None, "unreadable": None, "error": why}
+    lines: set[str] = set()
+    unreadable = 0
+    for dist in distributions:
+        try:
+            lines.add(f"{str(dist.metadata['Name'] or '').lower()}=={dist.version}")
+        except Exception as error:  # one bad record costs only itself
+            unreadable += 1
+            try:
+                where = str(getattr(dist, "_path", None))
+            except Exception:
+                where = "unknown location"
+            lines.add(f"!unreadable {where}: {type(error).__name__}")
+    ordered = sorted(lines)
+    return {
+        "count": len(ordered),
+        "sha256": hashlib.sha256(
+            "\n".join(ordered).encode("utf-8", "surrogatepass")
+        ).hexdigest(),
+        "unreadable": unreadable,
+    }
+
+
+def _pin_traceback_source(paths, source: bytes) -> None:
+    """Make tracebacks through ``paths`` quote ``source``, the bytes that
+    ran: linecache keeps an entry with no modification time as it is."""
+    text = importlib.util.decode_source(source)
+    lines = text.splitlines(True)
+    for path in {str(path) for path in paths}:
+        linecache.cache[path] = (len(text), None, lines, path)
+
+
+# This file's bytes and the repository state, read before the heavy imports
+# below. The bytes are the ones a loader that read this file once handed over
+# (the probe's _load_tool), or else this file read now, milliseconds after
+# Python read it to compile what runs; tracebacks from this file quote them.
+# The packages imported later come from whatever the tree holds then:
+# _tool_source_record compares.
+_SOURCE_AT_LOAD = globals().pop("__loaded_source__", None)
+if _SOURCE_AT_LOAD is None:
+    _SOURCE_AT_LOAD = Path(__file__).read_bytes()
+_pin_traceback_source((__file__, sys._getframe(0).f_code.co_filename), _SOURCE_AT_LOAD)
+_STATE_AT_LOAD = _git_state()
+_TOOL_SOURCE: dict[str, object] = {
+    "commit": _STATE_AT_LOAD[0],
+    "dirty": _STATE_AT_LOAD[1],
+    "changes_sha256": _STATE_AT_LOAD[2],
+    "sha256": hashlib.sha256(_SOURCE_AT_LOAD).hexdigest(),
+    "installed_distributions": _installed_distributions(),
+}
+
+
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+
+#: Bump with any change to the report layout or the authority rules. 3 added
+#: the probe's resource plan (``resource_plan``, tracker task 1.8 · 4).
+PROBE_REPORT_SCHEMA_VERSION = 3
 REPORT_FILENAME = "probe_report.json"
 PASSES_FILENAME = "passes.jsonl"
 #: Route A's ``--maximum-microsim-batch-size``; the per-batch cost then
@@ -211,9 +634,21 @@ def _load_tool(module_name: str, filename: str):
     if spec is None or spec.loader is None:
         raise ImportError(f"cannot load {filename}")
     module = importlib.util.module_from_spec(spec)
+    # Read the file once and execute those bytes, so the report's hash is of
+    # the code that ran (the loader would read the file again). Tracebacks
+    # quote the same bytes: linecache keeps an entry with no mtime as is. A
+    # tool that records its own bytes (the sampler) takes these from
+    # ``__loaded_source__`` instead of reading its file again.
+    path = str(_TOOLS / filename)
+    source = (_TOOLS / filename).read_bytes()
+    module.__loaded_sha256__ = hashlib.sha256(source).hexdigest()
+    module.__loaded_source__ = source
+    _pin_traceback_source((path,), source)
     sys.modules[module_name] = module
     try:
-        spec.loader.exec_module(module)
+        exec(  # the loader's exec_module, minus its second read of the file
+            compile(source, path, "exec", dont_inherit=True), module.__dict__
+        )
     except BaseException:
         sys.modules.pop(module_name, None)
         raise
@@ -243,7 +678,7 @@ def choose_batch_size(
 ) -> int:
     """The largest batch size up to ``requested`` giving ``minimum_batches``.
 
-    ``_household_position_batches`` cuts ``n`` households into
+    ``household_batches.household_position_batches`` cuts ``n`` households into
     ``ceil(n / size)`` batches, which is at least ``m`` exactly when
     ``size < n / (m - 1)``; the largest such size is ``ceil(n / (m - 1)) - 1``
     (``n`` itself when ``m`` is 1). ``ceil(n / m)`` is not enough: four
@@ -584,9 +1019,13 @@ class HouseholdRowMap:
     """
 
     def __init__(self, batch_frames: Sequence[Any], *, sampler) -> None:
-        self._batches = tuple(batch_frames)
+        # The sequence itself, not a tuple of its items: the scorer's batches
+        # are files, read one at a time as they are indexed, so the map holds
+        # one batch frame at a time, as certification's scorer does.
+        self._batches = batch_frames
         self._sampler = sampler
         self._cache: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+        self._row_counts: dict[str, int] = {}
 
     def _build(self, entity: str) -> tuple[np.ndarray, np.ndarray]:
         if entity not in self._cache:
@@ -618,7 +1057,12 @@ class HouseholdRowMap:
         return self._build(entity)[1]
 
     def n_rows(self, entity: str) -> int:
-        return int(sum(batch.n(entity) for batch in self._batches))
+        # Each batch is read from its file, so count once per entity.
+        if entity not in self._row_counts:
+            self._row_counts[entity] = int(
+                sum(batch.n(entity) for batch in self._batches)
+            )
+        return self._row_counts[entity]
 
 
 def row_weight_scale(engine_weights, household_weights) -> float | None:
@@ -960,7 +1404,11 @@ def compare_qrf_tail(
 ) -> dict[str, Any]:
     """The probe's source-export QRF tail result against a release's
     ``qrf_tail_concentration.json`` (same frame columns and weights, so the
-    shares must agree to rounding)."""
+    shares must agree to rounding).
+
+    It compares the single-record measurements, and the reason behind each
+    unmeasured output, when the release recorded them, and none against a
+    release built before its surface carried them."""
     differences: list[str] = []
     tail = reference["tail_concentration"]
     if bool(tail["passed"]) != bool(result["passed"]):
@@ -984,7 +1432,51 @@ def compare_qrf_tail(
             continue
         if not math.isclose(float(left), float(right), rel_tol=1e-9, abs_tol=1e-12):
             differences.append(f"{column}: top share {left!r} vs {right!r}")
-    return {"differences": differences, "columns_compared": len(shares)}
+    block = _single_record_block(result["surface"])
+    reference_block = _single_record_block(reference["surface"])
+    if block is None or reference_block is None:
+        block = reference_block = {"columns": {}, "unmeasured": {}}
+    measured, recorded = block["columns"], reference_block["columns"]
+    if sorted(measured) != sorted(recorded):
+        differences.append(
+            "single-record columns differ: only probe "
+            f"{sorted(set(measured) - set(recorded))}, only release "
+            f"{sorted(set(recorded) - set(measured))}"
+        )
+    compared = sorted(set(measured) & set(recorded))
+    for column in compared:
+        for field in ("carriers", "top_1_share", "top_1_weight", "top_k_share"):
+            left, right = measured[column].get(field), recorded[column].get(field)
+            if left is None or right is None:
+                if left != right:
+                    differences.append(f"{column}: {field} {left} vs {right}")
+                continue
+            if not math.isclose(float(left), float(right), rel_tol=1e-9, abs_tol=1e-12):
+                differences.append(f"{column}: {field} {left!r} vs {right!r}")
+    skipped, recorded_skipped = block["unmeasured"], reference_block["unmeasured"]
+    if sorted(skipped) != sorted(recorded_skipped):
+        differences.append(
+            "unmeasured columns differ: only probe "
+            f"{sorted(set(skipped) - set(recorded_skipped))}, only release "
+            f"{sorted(set(recorded_skipped) - set(skipped))}"
+        )
+    for column in sorted(set(skipped) & set(recorded_skipped)):
+        if skipped[column] != recorded_skipped[column]:
+            differences.append(
+                f"{column}: unmeasured as {skipped[column]!r} vs "
+                f"{recorded_skipped[column]!r}"
+            )
+    return {
+        "differences": differences,
+        "columns_compared": len(shares),
+        "single_record_columns_compared": len(compared),
+    }
+
+
+def _single_record_block(surface: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """A tail surface's single-record block (``columns`` and ``unmeasured``),
+    if it has one."""
+    return surface.get("single_record_concentration")
 
 
 def compare_post_export_plans(
@@ -1090,14 +1582,31 @@ def _gib(value: float) -> float:
 
 
 class StageClock:
-    """Runs each stage, recording wall/CPU/peak RSS and any exception."""
+    """Runs each stage, recording wall/CPU/peak RSS and any exception.
+
+    With pooled scoring, the CPU time of the passes pool workers ran, whose
+    results reached this process during a stage, is that stage's
+    ``worker_cpu_seconds`` (:meth:`add_worker_pass`); ``cpu_seconds`` is this
+    process's alone.
+    """
 
     def __init__(self, sampler: RssSampler | None) -> None:
         self.sampler = sampler
         self.current = "setup"
+        self._worker_cpu = 0.0
+        self._worker_passes = 0
+        #: The exception the last stage raised, if it raised.
+        self.last_error: Exception | None = None
+
+    def add_worker_pass(self, cpu_seconds: float) -> None:
+        self._worker_cpu += float(cpu_seconds)
+        self._worker_passes += 1
 
     def run(self, name: str, fn: Callable[[], Mapping[str, Any]]) -> dict[str, Any]:
         self.current = name
+        self._worker_cpu = 0.0
+        self._worker_passes = 0
+        self.last_error = None
         before = self.sampler.reset() if self.sampler else 0
         wall = time.perf_counter()
         cpu = time.process_time()
@@ -1105,6 +1614,7 @@ class StageClock:
         try:
             record = {"status": "completed", **dict(fn() or {})}
         except Exception as error:  # every stage failure is a finding
+            self.last_error = error
             record = {
                 "status": "error",
                 "error": f"{type(error).__name__}: {error}",
@@ -1115,6 +1625,8 @@ class StageClock:
             "cpu_seconds": round(time.process_time() - cpu, 3),
             "rss_before_gib": _gib(before),
             "peak_rss_gib": _gib(self.sampler.peak()) if self.sampler else None,
+            "worker_passes": self._worker_passes,
+            "worker_cpu_seconds": round(self._worker_cpu, 3),
         }
         print(
             f"[probe] {name}: {record['status']} in "
@@ -1124,19 +1636,27 @@ class StageClock:
         return record
 
 
-def _timed_scorer_class(builder, passes_path: Path, clock: StageClock):
-    """The release scorer, with one ``passes.jsonl`` line per scoring pass."""
+def _timed_scorer_class(builder, passes_path: Path, clock: StageClock, base=None):
+    """The release scorer (``base``, the serial one unless given), with one
+    ``passes.jsonl`` line per scoring pass it runs in this process."""
 
-    base = builder._HouseholdBatchedPostExportScorer
+    base = base or builder._HouseholdBatchedPostExportScorer
 
     class TimedScorer(base):
-        def _score(self, keys, *, label, reform_system=None):
+        def _score(self, keys, *, label, reform_system=None, **options):
+            # ``options`` is whatever else the release scorer takes, such as a
+            # reform pass's outer progress counter.
             sampler = clock.sampler
             before = sampler.reset() if sampler else 0
             wall = time.perf_counter()
             cpu = time.process_time()
+            failed = True
             try:
-                return super()._score(keys, label=label, reform_system=reform_system)
+                values = super()._score(
+                    keys, label=label, reform_system=reform_system, **options
+                )
+                failed = False
+                return values
             finally:
                 row = {
                     "stage": clock.current,
@@ -1144,6 +1664,8 @@ def _timed_scorer_class(builder, passes_path: Path, clock: StageClock):
                     "keys": len(keys),
                     "reform": reform_system is not None,
                     "batches": self.n_batches,
+                    "process": "certifying process",
+                    "failed": failed,
                     "wall_seconds": round(time.perf_counter() - wall, 3),
                     "cpu_seconds": round(time.process_time() - cpu, 3),
                     "rss_before_gib": _gib(before),
@@ -1258,35 +1780,57 @@ def _verdict(
     }
 
 
-def _tool_source() -> dict[str, object]:
-    import subprocess
+def _moved(commit, changes) -> bool | None:
+    """Whether the repository state differs from the one at load; ``None``
+    when either moment has no git state."""
+    if commit is None or _TOOL_SOURCE["commit"] is None:
+        return None
+    return (commit, changes) != (_TOOL_SOURCE["commit"], _TOOL_SOURCE["changes_sha256"])
 
-    root = _TOOLS.parent
+
+def _file_sha256(path: str | Path) -> str:
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def _module_sha256(module: Any) -> dict[str, str | None]:
+    """A sibling tool's sha256, the file it was taken from and when:
+    ``"at load"`` for a module :func:`_load_tool` loaded (the bytes it
+    executed); ``"at write"`` for one passed in (its file when the record is
+    written, which may be newer than the code that ran); ``None`` when there
+    is no file to read."""
+    loaded = getattr(module, "__loaded_sha256__", None)
+    path = getattr(module, "__file__", None)
+    if loaded is not None:
+        return {"sha256": loaded, "file": path, "hashed": "at load"}
+    if path is None:
+        return {"sha256": None, "file": None, "hashed": None}
     try:
-        head = subprocess.run(
-            ["git", "-C", str(root), "rev-parse", "HEAD"],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
-        dirty = subprocess.run(
-            [
-                "git",
-                "-C",
-                str(root),
-                "status",
-                "--porcelain",
-                "--",
-                "tools",
-                "packages",
-            ],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
-    except (OSError, subprocess.CalledProcessError):
-        return {"commit": None, "dirty": None}
-    return {"commit": head, "dirty": bool(dirty)}
+        return {"sha256": _file_sha256(path), "file": path, "hashed": "at write"}
+    except OSError as error:
+        return {
+            "sha256": None,
+            "file": path,
+            "hashed": f"unreadable at write ({error})",
+        }
+
+
+def _tool_source_record(tools: Mapping[str, Any]) -> dict[str, object]:
+    """``_TOOL_SOURCE``, each sibling tool's sha256 (:func:`_module_sha256`)
+    and the repository state when the record is written.
+
+    ``moved_since_load`` is true when HEAD or the differences from it under
+    :data:`WATCHED_PATHS` changed since this file loaded; modules imported in
+    between may then come from either state.
+    """
+    commit, dirty, changes = _git_state()
+    return {
+        **_TOOL_SOURCE,
+        "tools": {name: _module_sha256(module) for name, module in tools.items()},
+        "commit_at_write": commit,
+        "dirty_at_write": dirty,
+        "changes_sha256_at_write": changes,
+        "moved_since_load": _moved(commit, changes),
+    }
 
 
 def _package_versions() -> dict[str, str | None]:
@@ -1341,6 +1885,8 @@ class ExportProbe:
         builder=None,
         sampler=None,
         scorer_options: Mapping[str, Any] | None = None,
+        post_export_pooling=None,
+        resource_plan: Mapping[str, Any] | None = None,
         load_frame: Callable[..., Any] | None = None,
         measure_entity: Callable[[str], str | None] | None = None,
         sample_rss: bool = True,
@@ -1413,6 +1959,18 @@ class ExportProbe:
             probes = us_release_reform_coverage_probes()
         self.probes = tuple(probes)
         self.scorer_options = dict(scorer_options or {})
+        # The release tool's ``_PostExportPooling``: with it the engine
+        # stages' reform passes run in the shared worker pool, as
+        # certification runs them; without it every pass runs in this process. The pool settings name
+        # the workers' engine, so one given to the scorer as well is refused.
+        if post_export_pooling is not None and self.scorer_options:
+            raise ValueError(
+                "post_export_pooling names the workers' engine; scorer_options "
+                f"({', '.join(sorted(self.scorer_options))}) would be dropped. "
+                "Give the engine in the pool settings instead."
+            )
+        self.post_export_pooling = post_export_pooling
+        self.resource_plan = None if resource_plan is None else dict(resource_plan)
         self.load_frame = load_frame
         self.measure_entity = measure_entity
         self.chunk_bytes = int(chunk_bytes or self.sampler.DEFAULT_CHUNK_BYTES)
@@ -1421,6 +1979,9 @@ class ExportProbe:
         self.passes_path = self.out_dir / PASSES_FILENAME
         self.frame = None
         self.scorer = None
+        self.scoring_plan = None
+        self.stage_request_errors: dict[str, Exception] = {}
+        self.n_households: int | None = None
         self.sha256: str | None = None
         self.design: SampleDesign | None = None
         self.design_problems: list[str] = []
@@ -1436,13 +1997,16 @@ class ExportProbe:
         return {
             "schema_version": PROBE_REPORT_SCHEMA_VERSION,
             "tool": "tools/probe_us_post_export.py",
-            "tool_source": _tool_source(),
+            "tool_source": self._tool_source(),
             "packages": _package_versions(),
             "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
             "host": {
                 "platform": platform.platform(),
                 "python": sys.version.split()[0],
             },
+            # The plan the probe ran under: its budget, threads, batch size
+            # and post-export workers (tracker task 1.8 · 4).
+            "resource_plan": self.resource_plan,
             "classification": "probe diagnostics (not release evidence)",
             "export": str(self.export_path),
             "stages_requested": list(self.stages),
@@ -1496,11 +2060,26 @@ class ExportProbe:
             "verdicts": self.verdicts,
         }
 
+    def _tool_source(self) -> dict[str, object]:
+        return _tool_source_record(
+            {
+                "tools/build_us_fiscal_refresh_release.py": self.builder,
+                "tools/sample_us_export_households.py": self.sampler,
+            }
+        )
+
     def _write_report(self) -> None:
+        self.report["tool_source"] = self._tool_source()
+        self.out_dir.mkdir(parents=True, exist_ok=True)
         _write_json(self.out_dir / REPORT_FILENAME, self.report)
 
     def _stage(self, name: str, fn: Callable[[], Mapping[str, Any]], consequence):
         record = self.clock.run(name, fn)
+        stopped = getattr(self.builder, "PostExportPoolStoppedError", None)
+        if stopped is not None and isinstance(self.clock.last_error, stopped):
+            # The pool stopped in an earlier stage, whose record names why;
+            # this stage was not scored, which is not a release failure.
+            consequence = "probe integrity"
         self.report["stages"][name] = record
         if record["status"] == "error":
             self.verdicts.append(
@@ -1589,6 +2168,9 @@ class ExportProbe:
                 self._stage("source_coverage", self._source_coverage, "recorded")
         self.report["summary"] = _summary(self.report, self.receipt)
         self.report["process_peak_rss_gib"] = _gib(_lifetime_peak_rss())
+        self.report["process_peak_rss_source"] = (
+            "resource.getrusage(RUSAGE_SELF).ru_maxrss (the process's lifetime peak)"
+        )
         self.report["rss_source"] = (
             None if self.clock.sampler is None else self.clock.sampler.source
         )
@@ -1682,6 +2264,7 @@ class ExportProbe:
             )
         self._verify_source()
         n = int(frame.n("household"))
+        self.n_households = n
         self.batch_size = choose_batch_size(n, self.batch_size_requested)
         for probe in self.probes:
             self.carriers_by_probe[str(probe.id)] = probe_carrier_households(
@@ -1824,7 +2407,12 @@ class ExportProbe:
                     "pass" if not comparison["differences"] else "fail",
                     AUTHORITATIVE,
                     "; ".join(comparison["differences"])
-                    or "same verdict, columns and top-k shares",
+                    or (
+                        "same verdict, columns, top-k shares and single-record "
+                        "measurements"
+                        if comparison["single_record_columns_compared"]
+                        else "same verdict, columns and top-k shares"
+                    ),
                     "fidelity of this probe to the release",
                 )
         _write_json(self.out_dir / "qrf_tail_concentration.json", record)
@@ -1961,14 +2549,96 @@ class ExportProbe:
 
     # ---- the household-batched scorer ----------------------------------------
 
+    def _engine_consumers(self) -> dict[str, Callable[[], Any]]:
+        """The consumers whose plans the scorer registers, in ``_main``'s
+        order: for each, a function that returns its consumer (a function of
+        the ``simulate`` seam).
+
+        The engine stages to run, and the held-out reports certification
+        always registers (``_post_export_holdout_consumers``, so the probe
+        names no held-out module itself): the probe does not report them, but
+        their keys are in certification's merged baseline pass, so the
+        probe's merged pass is that pass (its keys, its time and memory, and
+        its failure and fallback when a held-out report's key fails).
+        """
+        builder = self.builder
+        makers: dict[str, Callable[[], Any]] = {
+            "reform_coverage_smoke": self._smoke_consumer,
+            "reform_validation": lambda: self._validation_consumer()[0],
+            "demographics": lambda: builder._demographics_consumer,
+        }
+        consumers = {name: make for name, make in makers.items() if name in self.stages}
+        for name, consumer in builder._post_export_holdout_consumers().items():
+            consumers[name] = lambda consumer=consumer: consumer
+        return consumers
+
+    def _record_stage_requests(self) -> dict[str, Any]:
+        """Each engine stage's recorded requests, from its own dry run.
+
+        A stage whose consumer cannot be made, or whose dry run raises, is
+        left out of the plan, and its own stage raises that error, so the
+        other stages still run (the release would refuse the plan before its
+        export instead).
+        """
+        requests: dict[str, Any] = {}
+        self.stage_request_errors = {}
+        for name, make in self._engine_consumers().items():
+            try:
+                requests[name] = self.builder._record_post_export_consumer_requests(
+                    name, make()
+                )
+            except Exception as error:
+                self.stage_request_errors[name] = error
+        return requests
+
     def _open_scorer(self) -> dict[str, Any]:
-        scorer_cls = _timed_scorer_class(self.builder, self.passes_path, self.clock)
-        scorer = scorer_cls(
-            self.export_path,
-            maximum_microsim_batch_size=self.batch_size,
-            load_frame=self.load_frame,
-            **self.scorer_options,
+        """Record the engine stages' plan and open the scorer it registers.
+
+        As in certification, every stage's baseline plan is registered, so
+        one merged baseline pass serves them all; with ``post_export_pooling``
+        the baseline passes run here and the recorded reform passes in the
+        shared worker pool, and each pass a worker ran is one line of
+        ``passes.jsonl``, as is each pass run here.
+        """
+        builder = self.builder
+        requests = self._record_stage_requests()
+        plan = builder._PostExportScoringPlan(
+            n_households=int(self.n_households or 0),
+            maximum_batch_size=self.batch_size,
+            baseline_plans={
+                name: recorded.baseline_plan for name, recorded in requests.items()
+            },
+            reform_passes={
+                name: len(recorded.reform_passes) for name, recorded in requests.items()
+            },
+            consumer_requests=requests,
         )
+        self.scoring_plan = plan
+        if self.post_export_pooling is not None:
+            # Its baseline passes run here, each timed as in the serial path.
+            scorer_cls = _timed_scorer_class(
+                builder,
+                self.passes_path,
+                self.clock,
+                base=builder._PooledPostExportScorer,
+            )
+            scorer = scorer_cls(
+                self.export_path,
+                maximum_microsim_batch_size=self.batch_size,
+                consumer_requests=plan.consumer_requests,
+                pooling=self.post_export_pooling,
+                load_frame=self.load_frame,
+            )
+            scorer.pass_timing_listener = self._record_worker_pass
+        else:
+            scorer_cls = _timed_scorer_class(builder, self.passes_path, self.clock)
+            scorer = scorer_cls(
+                self.export_path,
+                maximum_microsim_batch_size=self.batch_size,
+                load_frame=self.load_frame,
+                baseline_plans=plan.baseline_plans,
+                **self.scorer_options,
+            )
         if scorer.dataset_sha256 != self.sha256:
             scorer.close()
             raise ValueError("The scorer loaded different bytes than the probe.")
@@ -1979,12 +2649,71 @@ class ExportProbe:
                 f"at least {MINIMUM_BATCHES}."
             )
         self.scorer = scorer
+        # A held-out report has no stage here to raise its dry run's error, so
+        # the probe's merged pass then differs from certification's (whose
+        # plan would fail before its export).
+        unregistered = {
+            name: f"{type(error).__name__}: {error}"
+            for name, error in self.stage_request_errors.items()
+            if name not in self.stages
+        }
+        for name, error in unregistered.items():
+            self._add(
+                "open_scorer",
+                f"{name}'s plan is registered as in certification",
+                "error",
+                AUTHORITATIVE,
+                f"its engine-free dry run failed ({error}), so the probe's merged "
+                "baseline pass leaves out its keys; the release's plan would "
+                "fail before its export",
+                "fidelity of this probe to the release",
+            )
         return {
+            "mode": "serial" if self.post_export_pooling is None else "pooled",
             "n_households": scorer.n_households,
             "n_batches": scorer.n_batches,
             "max_batch_households": scorer.max_batch_households,
             "maximum_batch_size": scorer.maximum_batch_size,
+            "registered_consumers": list(plan.baseline_plans),
+            "unregistered_consumers": unregistered,
         }
+
+    def _record_worker_pass(self, row: Mapping[str, Any]) -> None:
+        """One line of ``passes.jsonl`` per pass a pool worker ran, written as
+        its results reach this process, under the stage running then."""
+        self.clock.add_worker_pass(row["cpu_seconds"])
+        footprint = row.get("footprint_bytes")
+        line = {
+            "stage": self.clock.current,
+            "label": row["label"],
+            "keys": row["keys"],
+            "reform": row["reform"],
+            "batches": row["batches"],
+            "batch_start": row["batch_start"],
+            "process": "pool worker",
+            "worker_pid": row["worker_pid"],
+            "failed": row["failed"],
+            "wall_seconds": row["wall_seconds"],
+            "cpu_seconds": row["cpu_seconds"],
+            "worker_footprint_gib": None if footprint is None else _gib(footprint),
+            "worker_peak_rss_gib": _gib(row["peak_rss_bytes"]),
+        }
+        with self.passes_path.open("a") as handle:
+            handle.write(json.dumps(line) + "\n")
+
+    def _scoring(self, name: str):
+        """Open ``name`` on the scorer with its registered plan."""
+        error = self.stage_request_errors.get(name)
+        if error is not None:
+            # The stage fails with its own dry run's error, as it would if it
+            # had recorded its plan itself.
+            raise error
+        plan = self.scoring_plan
+        return self.scorer.open_consumer(
+            name,
+            plan.baseline_plan(name),
+            planned_reform_passes=plan.planned_reform_passes(name),
+        )
 
     def _resolve_entity(self, variable: str) -> str | None:
         if self.measure_entity is not None:
@@ -2001,23 +2730,25 @@ class ExportProbe:
 
     # ---- 2. reform-coverage smoke ----------------------------------------------
 
-    def _smoke(self) -> dict[str, Any]:
+    def _smoke_consumer(self) -> Callable[[Callable[[Any], Any]], Any]:
         builder = self.builder
         probes = self.probes
-
-        if self.custom_probes:
-
-            def gate_for(simulate):
-                return builder.us_reform_coverage_smoke_gate(
-                    simulate=simulate, probes=probes, period=builder.PERIOD
-                )
-
-        else:
+        if not self.custom_probes:
             # The release's own consumer: the shipped probes, in its order.
-            gate_for = builder._reform_coverage_smoke_consumer
+            return builder._reform_coverage_smoke_consumer
 
-        plan = builder._record_post_export_baseline_plan(gate_for)
-        scoring = self.scorer.open_consumer("reform_coverage_smoke", plan)
+        def gate_for(simulate):
+            return builder.us_reform_coverage_smoke_gate(
+                simulate=simulate, probes=probes, period=builder.PERIOD
+            )
+
+        return gate_for
+
+    def _smoke(self) -> dict[str, Any]:
+        probes = self.probes
+        gate_for = self._smoke_consumer()
+        scoring = self._scoring("reform_coverage_smoke")
+        plan = self.scoring_plan.baseline_plan("reform_coverage_smoke")
         recorder = SimulateRecorder(scoring.simulate)
         gate = gate_for(recorder)
         scoring_record = self.scorer.finish_consumer(scoring)
@@ -2258,7 +2989,8 @@ class ExportProbe:
 
     # ---- 3. reform validation -----------------------------------------------
 
-    def _validation(self) -> dict[str, Any]:
+    def _validation_consumer(self):
+        """Reform validation's consumer and how its in-sample rows are scored."""
         builder = self.builder
         if self.calibration_diagnostics is None:
             result = SimpleNamespace(
@@ -2279,8 +3011,13 @@ class ExportProbe:
         payload_for = builder._reform_validation_consumer(
             result=result, release_id=self._release_id()
         )
-        plan = builder._record_post_export_baseline_plan(payload_for)
-        scoring = self.scorer.open_consumer("reform_validation", plan)
+        return payload_for, in_sample
+
+    def _validation(self) -> dict[str, Any]:
+        builder = self.builder
+        payload_for, in_sample = self._validation_consumer()
+        scoring = self._scoring("reform_validation")
+        plan = self.scoring_plan.baseline_plan("reform_validation")
         payload = payload_for(scoring.simulate)
         scoring_record = self.scorer.finish_consumer(scoring)
         builder.write_reform_validation(
@@ -2321,8 +3058,7 @@ class ExportProbe:
 
     def _demographics(self) -> dict[str, Any]:
         builder = self.builder
-        plan = builder._record_post_export_baseline_plan(builder._demographics_consumer)
-        scoring = self.scorer.open_consumer("demographics", plan)
+        scoring = self._scoring("demographics")
         ages, weights = builder._demographics_consumer(scoring.simulate)
         self.scorer.finish_consumer(scoring)
         payload = builder.demographics_payload(
@@ -2550,7 +3286,8 @@ def _summary(report: Mapping[str, Any], receipt) -> dict[str, Any]:
     return summary
 
 
-#: Files of a release directory (``releases/<release id>/``) the probe reads.
+#: Files of a release directory (``releases/<release>/``, or an older build's
+#: ``releases/<build id>/``) the probe reads.
 REFERENCE_FILES = {
     "smoke": "reform_coverage_smoke.json",
     "validation": "reform_validation.json",
@@ -2565,14 +3302,33 @@ def resolve_target_surface(
     flag: str | None,
     dropped: int | None,
     release_manifest: Mapping[str, Any] | None,
+    build_record: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """The build's target surface: the flag, else the release manifest's
-    ``build.target_surface_selection``, else ``full``."""
-    selection = (
-        None
-        if release_manifest is None
-        else (release_manifest.get("build") or {}).get("target_surface_selection")
-    )
+    """The build's target surface: the flag, else the reference release
+    manifest's ``target_surface_selection``, else, for a build not yet
+    certified, its ``build_record.json``'s, else ``full``.
+
+    A manifest in the build-folder layout (microcosm#1570) names its build in
+    ``build`` and records the selection at its top level; one in the tagged
+    layout records it in its ``build`` object. A build that has not been
+    certified has no manifest; its record carries the selection under
+    ``manifest`` (microcosm#1585 item 11, PR 4a).
+    """
+    build = None if release_manifest is None else release_manifest.get("build")
+    tagged = isinstance(build, Mapping)
+    details = build if tagged else release_manifest or {}
+    selection = details.get("target_surface_selection")
+    field = "build.target_surface_selection" if tagged else "target_surface_selection"
+    source = f"reference release_manifest.json {field}"
+    if release_manifest is None and build_record is not None:
+        selection = (build_record.get("manifest") or {}).get("target_surface_selection")
+        source = "reference build_record.json manifest.target_surface_selection"
+        if not selection and flag is None:
+            return {
+                "mode": "full",
+                "dropped_congressional_district_targets": dropped,
+                "source": source,
+            }
     if flag is not None:
         return {
             "mode": flag,
@@ -2587,7 +3343,7 @@ def resolve_target_surface(
                 if dropped is not None
                 else selection.get("dropped_congressional_district_targets")
             ),
-            "source": "reference release_manifest.json build.target_surface_selection",
+            "source": source,
         }
     return {
         "mode": "full",
@@ -2612,6 +3368,95 @@ def reference_paths(
 
 def _read_json(path: Path | None):
     return None if path is None else json.loads(Path(path).read_text())
+
+
+def reference_build_record(release_dir: Path | None) -> Path | None:
+    """The record of the build whose directory is the reference.
+
+    A build writes ``build_record.json`` in its ``--out`` directory: one
+    level above the build's own directory, ``build/``, and two above the
+    release directory certification places the build in,
+    ``releases/<release>/`` (microcosm#1585 item 11).
+    """
+    if release_dir is None:
+        return None
+    resolved = Path(release_dir).resolve()
+    for root in (resolved.parent, resolved.parent.parent):
+        candidate = root / "build_record.json"
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+#: The stages that score the export on the engine, in ``_main``'s order.
+ENGINE_STAGES = ("reform_coverage_smoke", "reform_validation", "demographics")
+
+
+def post_export_worker_plan_for(
+    stages: Sequence[str], builder=None, *, maximum_batch_size: int | None = None
+):
+    """Certification's post-export worker plan for a run of ``stages``, or
+    ``None``.
+
+    Read from ``MICROCOSM_POST_EXPORT_WORKERS`` and this machine as
+    certification reads it (``_post_export_worker_plan_from_environment``),
+    each worker planned for batches of up to ``maximum_batch_size``
+    households (the probe's ``--batch-size``), and only when an engine stage
+    runs: a probe of the frame-based stages alone chooses no workers, so it
+    runs on any machine.
+    """
+    if not any(stage in ENGINE_STAGES for stage in stages):
+        return None
+    return (builder or load_builder())._post_export_worker_plan_from_environment(
+        maximum_batch_size=maximum_batch_size
+    )
+
+
+def post_export_pool_for(post_export_workers, builder=None):
+    """The pool ``post_export_workers`` starts, as certification starts it;
+    ``None`` without a plan, or for a serial one."""
+    if post_export_workers is None:
+        return None
+    return (builder or load_builder())._post_export_pooling(post_export_workers)
+
+
+def probe_resource_plan(post_export_workers, *, batch_size: int | None) -> dict:
+    """The probe's resource plan, which its report records (tracker task
+    1.8 · 4): the budget its worker plan read, or this machine's for a probe
+    of the frame-based stages alone, its ``--batch-size`` and the post-export
+    workers it chose, if any.
+
+    A probe of the frame-based stages alone reads no budget for its work, so
+    a budget it cannot read (a setting above the machine's memory, say) is
+    recorded as the plan's ``error`` and stops nothing; one with an engine
+    stage has already stopped on it, as certification does.
+    """
+    from microcosm.build import host_resources
+    from microcosm.build.resource_plan import (
+        RESOURCE_PLAN_SCHEMA_VERSION,
+        BatchSize,
+        resource_plan,
+    )
+
+    batch = BatchSize("--batch-size", batch_size)
+    if post_export_workers is None:
+        try:
+            budget = host_resources.resource_budget()
+        except host_resources.HostResourcesError as error:
+            return {
+                "schema_version": RESOURCE_PLAN_SCHEMA_VERSION,
+                "error": str(error),
+                "batch_size": batch.record(),
+            }
+    else:
+        budget = post_export_workers.budget
+    return resource_plan(
+        budget,
+        batch_size=batch,
+        post_export_workers=(
+            None if post_export_workers is None else post_export_workers.record()
+        ),
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -2651,9 +3496,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--reference-release-dir",
         type=Path,
         default=None,
-        help="a full-size build's release directory (releases/<release id>/): "
+        help="a full-size build's release directory (releases/<release>/, or "
+        "an older build's releases/<build id>/): "
         "defaults --reference-smoke, --reference-validation, "
-        "--reference-build-manifest and --calibration-diagnostics to its files",
+        "--reference-build-manifest and --calibration-diagnostics to its files. "
+        "A build not yet certified works too, as its own build/ directory: "
+        "its target surface then comes from the build_record.json in its "
+        "--out directory. A build whose release gates failed is refused, "
+        "unless it is certified at the evidence tier",
     )
     parser.add_argument(
         "--reference-smoke",
@@ -2708,6 +3558,39 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="rows per chunked source read (default: sized from 128 MiB)",
     )
     args = parser.parse_args(argv)
+    # A failed build keeps its H5 to be evaluated, which the probe may score
+    # as --export, but it is no reference (microcosm#1585 item 11): neither
+    # its directories nor any of its files given as one (review of #1681).
+    # --calibration-diagnostics is the scored build's own fit, so a failed
+    # build's goes with its export.
+    # A sample build (--sample-receipt) ran on a sample of its base's
+    # households, so it is no reference either (tracker task 1.9 · 2).
+    for flag, reference in (
+        ("--reference-release-dir", args.reference_release_dir),
+        ("--reference-smoke", args.reference_smoke),
+        ("--reference-validation", args.reference_validation),
+        ("--reference-build-manifest", args.reference_build_manifest),
+    ):
+        sample_build = (
+            None
+            if reference is None
+            else load_builder()._sample_build_holding(reference)
+        )
+        if sample_build is not None:
+            parser.error(
+                f"{flag} {reference} belongs to {sample_build}. A sample build "
+                "can be scored as --export, but not taken as the reference."
+            )
+        failed = (
+            None
+            if reference is None
+            else load_builder()._failed_build_holding(reference)
+        )
+        if failed is not None:
+            parser.error(
+                f"{flag} {reference} belongs to {failed}. A failed build can be "
+                "scored as --export, but not taken as the reference."
+            )
 
     receipt_path = args.sample_receipt
     if receipt_path is None:
@@ -2725,12 +3608,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         args.target_surface,
         args.dropped_congressional_district_targets,
         _read_json(references["release_manifest"]),
+        _read_json(reference_build_record(args.reference_release_dir)),
     )
     register = None
     if args.qrf_tail_register is not None:
         register = load_builder()._load_qrf_tail_concentration_exclusions(
             args.qrf_tail_register
         )
+    # As certification: pooled scoring unless MICROCOSM_POST_EXPORT_WORKERS
+    # says serial; a bad setting, or a machine too small for one worker,
+    # stops here, before the export is loaded.
+    stages = tuple(stage.strip() for stage in args.stages.split(",") if stage)
+    post_export_workers = post_export_worker_plan_for(
+        stages, maximum_batch_size=args.batch_size
+    )
+    post_export_pooling = post_export_pool_for(post_export_workers)
     report = probe_export(
         args.export,
         args.out,
@@ -2738,7 +3630,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         receipt_path=receipt_path,
         source_export=args.source_export,
         source_settlement=not args.no_source_settlement,
-        stages=tuple(stage.strip() for stage in args.stages.split(",") if stage),
+        stages=stages,
         batch_size=args.batch_size,
         target_surface=surface["mode"],
         target_surface_source=surface["source"],
@@ -2759,6 +3651,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         min_effective_households=args.min_effective_households,
         release_id=args.release_id,
         census=args.census,
+        post_export_pooling=post_export_pooling,
+        resource_plan=probe_resource_plan(
+            post_export_workers, batch_size=args.batch_size
+        ),
     )
     summary = report["summary"]
     print(

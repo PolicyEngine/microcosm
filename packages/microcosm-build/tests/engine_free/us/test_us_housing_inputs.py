@@ -1,6 +1,9 @@
 """Tests split from packages/microcosm-build/tests/test_us_housing_inputs.py."""
 
 # ruff: noqa: F403, F405
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
 from test_support.microcosm_build.us_housing_inputs import *
 
 
@@ -17,12 +20,10 @@ def test_stage_manifest_pins_exact_archived_sources_and_two_qrfs() -> None:
     ]
     rent_fit = spec.operations[2]
     assert tuple(rent_fit.parameters["predictors"]) == module.ACS_RENT_PREDICTORS
+    assert "tenure_type" not in module.ACS_RENT_PREDICTORS
+    assert rent_fit.parameters["tenure_filter"] == "RENTED"
+    assert rent_fit.parameters["allocation_flag"] == "rent_is_allocated"
     assert rent_fit.parameters["max_train_samples"] == 10_000
-    assert rent_fit.parameters["shared_sample_targets"] == [
-        "rent",
-        "real_estate_taxes",
-    ]
-    assert rent_fit.parameters["per_target_initial_cap"] == 5_000
     assert rent_fit.parameters["weight"] == "household_weight"
     puf_fit = spec.operations[3]
     assert puf_fit.parameters["max_train_samples"] == 5_000
@@ -119,18 +120,24 @@ def test_materialization_places_rent_only_on_renter_heads(
     assert gate.passed, gate.failures
 
 
-def test_rent_fit_replays_archived_joint_target_sample(
+def test_rent_fit_conditions_training_and_prediction_strictly_on_renters(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    donor = _donor(12_000)
-    positions = np.arange(len(donor))
-    donor["rent_is_allocated"] = positions >= 6_000
-    donor["real_estate_taxes_is_allocated"] = positions < 6_000
+    donor = _donor(18_000)
+    # 6,000 RENTED rows (every 3rd row); mark half of renters allocated -> 3,000
+    # unallocated renters. Owners are unallocated and must never enter training.
+    renter_positions = np.flatnonzero(donor["tenure_type"].eq("RENTED").to_numpy())
+    donor["rent_is_allocated"] = False
+    donor.loc[renter_positions[3_000:], "rent_is_allocated"] = True
     captured: dict[str, object] = {}
 
     class Fitted:
         def predict(self, test: pd.DataFrame, **kwargs) -> pd.DataFrame:
-            return pd.DataFrame({"rent": np.zeros(len(test))}, index=test.index)
+            captured["predict_rows"] = len(test)
+            captured["predict_index"] = test.index.tolist()
+            return pd.DataFrame(
+                {"rent": np.full(len(test), 12_000.0)}, index=test.index
+            )
 
     class QRF:
         def __init__(self, **_kwargs: object) -> None:
@@ -151,17 +158,49 @@ def test_rent_fit_replays_archived_joint_target_sample(
             return Fitted()
 
     monkeypatch.setattr(module, "QRF", QRF)
-    module.impute_us_pre_subsidy_rent(derive_us_housing_inputs(_frame()), donor, seed=0)
+    frame = derive_us_housing_inputs(_frame())
+    rent = module.impute_us_pre_subsidy_rent(frame, donor, seed=0)
 
-    # The retired shared cap first draws 5,000 rent rows and 5,000 disjoint
-    # real-estate-tax rows.  Only the rent-filtered half trains this first
-    # chained target; sampling 10,000 rent rows directly would violate parity.
-    assert len(captured["training"]) == 5_000
+    # Only unallocated RENTED donor rows enter training (no owner rows).
+    assert len(captured["training"]) == 3_000
+    assert (captured["training"]["rent"] > 0.0).all()
+    assert not any(col.startswith("tenure_type") for col in captured["predictors"])
     assert captured["targets"] == ["rent"]
     assert captured["weights"] == "household_weight"
+    # Only the 4 CPS renter heads enter predict(); owners never reach the QRF.
+    assert captured["predict_rows"] == 4
+    assert captured["predict_index"] == [1, 2, 3, 4]
+    assert rent[:4].tolist() == [12_000.0] * 4
+    assert (rent[4:] == 0.0).all()
 
 
-def test_signal_gate_preserves_archived_qrf_rent_outside_renter_household(
+def test_rent_fit_caps_renter_training_sample_at_max_train_samples(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    donor = _donor(45_000)  # 15,000 unallocated RENTED rows
+    captured: dict[str, int] = {}
+
+    class Fitted:
+        def predict(self, test: pd.DataFrame, **kwargs) -> pd.DataFrame:
+            return pd.DataFrame(
+                {"rent": np.full(len(test), 12_000.0)}, index=test.index
+            )
+
+    class QRF:
+        def __init__(self, **_kwargs: object) -> None:
+            pass
+
+        def fit(self, training: pd.DataFrame, **_kwargs: object) -> Fitted:
+            captured["n_train"] = len(training)
+            return Fitted()
+
+    monkeypatch.setattr(module, "QRF", QRF)
+    module.impute_us_pre_subsidy_rent(derive_us_housing_inputs(_frame()), donor, seed=0)
+
+    assert captured["n_train"] == 10_000
+
+
+def test_signal_gate_fails_rent_outside_renter_household(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(module, "QRF", _RentQRF)
@@ -172,8 +211,73 @@ def test_signal_gate_preserves_archived_qrf_rent_outside_renter_household(
 
     gate = us_housing_inputs_signal_gate(result)
 
-    assert gate.passed, gate.failures
+    assert not gate.passed
+    assert gate.failures == ("positive rent outside renter households: 1.",)
     assert gate.details["positive_rent_nonrenter"] == 1
+
+
+def _with_rent_in_person_order(frame: Frame) -> tuple[Frame, int]:
+    """Write one draw per household to heads in person order, as before #1444.
+
+    Returns the frame and the number of heads outside renter households that
+    end up holding a renter's draw.
+    """
+
+    household = frame.table("household")
+    tenure = household["tenure_type"].to_numpy()
+    draws = np.where(tenure == "RENTED", 12_000.0, 0.0)
+    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
+    person = tables["person"]
+    head = person["is_household_head"].to_numpy()
+    rent = np.zeros(len(person), dtype=np.float64)
+    rent[head] = draws
+    person["pre_subsidy_rent"] = rent
+    head_tenure = (
+        person.loc[head, "person_household_id"]
+        .map(pd.Series(tenure, index=household["household_id"].to_numpy()))
+        .to_numpy()
+    )
+    moved = int(np.count_nonzero((draws > 0.0) & (head_tenure != "RENTED")))
+    return (
+        Frame(
+            tables,
+            frame.schema,
+            {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
+        ),
+        moved,
+    )
+
+
+def test_signal_gate_fails_rent_written_in_person_order_and_redraws_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(module, "QRF", _RentQRF)
+    frame = derive_us_housing_inputs(_frame())
+    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
+    tables["person"] = tables["person"].iloc[::-1].reset_index(drop=True)
+    reordered = Frame(
+        tables,
+        frame.schema,
+        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
+    )
+    misplaced, moved = _with_rent_in_person_order(reordered)
+
+    gate = us_housing_inputs_signal_gate(misplaced)
+
+    # The four renter draws land on the heads of households 20 to 17, all owners.
+    assert moved == 4
+    assert not gate.passed
+    assert gate.failures == ("positive rent outside renter households: 4.",)
+
+    redrawn = with_us_housing_inputs(
+        misplaced, seed=0, time_period=2024, acs_rent_donor=_donor()
+    )
+
+    assert us_housing_inputs_signal_gate(redrawn).passed
+    person = redrawn.table("person")
+    rent = person.set_index("person_household_id")["pre_subsidy_rent"]
+    assert (rent.loc[[1, 2, 3, 4]] == 12_000.0).all()
+    assert (rent.drop([1, 2, 3, 4]) == 0.0).all()
 
 
 def test_puf_half_reimputes_only_housing_assistance(
@@ -354,3 +458,266 @@ def test_release_wiring_promotes_all_five_inputs_and_probes() -> None:
     ]
     assert contract.populace_treatment == "out_of_scope"
     assert contract.rate == {"status": "not_used_measured_source"}
+
+
+def test_rent_reaches_its_own_household_when_person_order_differs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(module, "QRF", _RentQRF)
+    frame = _frame()
+    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
+    tables["person"] = tables["person"].iloc[::-1].reset_index(drop=True)
+    reordered = Frame(
+        tables,
+        frame.schema,
+        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
+    )
+
+    result = with_us_housing_inputs(
+        reordered, seed=0, time_period=2024, acs_rent_donor=_donor()
+    )
+
+    person = result.table("person")
+    rent_by_household = person.set_index("person_household_id")["pre_subsidy_rent"]
+    tenure_by_household = result.table("household").set_index("household_id")[
+        "tenure_type"
+    ]
+    renters = tenure_by_household.index[tenure_by_household == "RENTED"]
+    others = tenure_by_household.index[tenure_by_household != "RENTED"]
+    assert (rent_by_household.loc[renters] == 12_000.0).all()
+    assert (rent_by_household.loc[others] == 0.0).all()
+
+
+class _OneDrawPerHouseholdFitted:
+    def predict(self, test: pd.DataFrame, **kwargs) -> pd.DataFrame:
+        return pd.DataFrame(
+            {"rent": 1_000.0 * np.arange(1, len(test) + 1)}, index=test.index
+        )
+
+
+class _OneDrawPerHouseholdQRF:
+    def __init__(self, **_kwargs: object) -> None:
+        pass
+
+    def fit(self, *_args: object, **_kwargs: object) -> _OneDrawPerHouseholdFitted:
+        return _OneDrawPerHouseholdFitted()
+
+
+def test_rent_drawn_for_owner_and_no_cash_rent_heads_is_zeroed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The stub draws positive rent for every household, as the real QRF can for
+    # owners: its zero-or-positive classifier never gives them probability 0.
+    monkeypatch.setattr(module, "QRF", _OneDrawPerHouseholdQRF)
+
+    result = with_us_housing_inputs(
+        _frame(), seed=0, time_period=2024, acs_rent_donor=_donor()
+    )
+
+    rent = result.table("person").set_index("person_household_id")["pre_subsidy_rent"]
+    assert rent.loc[[1, 2, 3, 4]].tolist() == [1_000.0, 2_000.0, 3_000.0, 4_000.0]
+    assert (rent.drop([1, 2, 3, 4]) == 0.0).all()
+    gate = us_housing_inputs_signal_gate(result)
+    assert gate.details["positive_rent_nonrenter"] == 0
+    assert gate.passed, gate.failures
+
+
+def _frame_with_members(
+    extra_members: list[int], *, order_seed: int, shuffle: bool = True
+) -> Frame:
+    frame = derive_us_housing_inputs(_frame())
+    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
+    heads = tables["person"]
+    members = heads.loc[np.repeat(heads.index.to_numpy(), extra_members)].copy()
+    members["person_id"] = heads["person_id"].max() + np.arange(1, len(members) + 1)
+    members["is_household_head"] = False
+    members["tax_unit_role_input"] = "DEPENDENT"
+    person = pd.concat([heads, members], ignore_index=True)
+    # Unshuffled, heads come first in household order.
+    order = (
+        np.random.default_rng(order_seed).permutation(len(person))
+        if shuffle
+        else np.arange(len(person))
+    )
+    tables["person"] = person.iloc[order].reset_index(drop=True)
+    return Frame(
+        tables,
+        frame.schema,
+        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
+    )
+
+
+@settings(max_examples=40, deadline=None)
+@given(
+    extra_members=st.lists(st.integers(0, 3), min_size=20, max_size=20),
+    order_seed=st.integers(0, 2**32 - 1),
+)
+def test_each_renter_head_holds_its_households_draw_under_any_person_order(
+    extra_members: list[int], order_seed: int
+) -> None:
+    frame = _frame_with_members(extra_members, order_seed=order_seed)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(module, "QRF", _OneDrawPerHouseholdQRF)
+        rent = module.impute_us_pre_subsidy_rent(frame, _donor(), seed=0)
+
+    person = frame.table("person")
+    household = frame.table("household")
+    renter = household["tenure_type"].eq("RENTED").to_numpy()
+    expected = np.zeros(frame.n("household"), dtype=np.float64)
+    expected[renter] = 1_000.0 * np.arange(1, int(renter.sum()) + 1)
+    draws = pd.Series(
+        expected,
+        index=household["household_id"].to_numpy(),
+    )
+    is_head = person["is_household_head"].to_numpy()
+    assert (
+        rent[is_head]
+        == draws.loc[person.loc[is_head, "person_household_id"]].to_numpy()
+    ).all()
+    assert (rent[~is_head] == 0.0).all()
+    assert rent.sum() == draws.sum()
+
+
+@settings(max_examples=40, deadline=None)
+@given(
+    extra_members=st.lists(st.integers(0, 3), min_size=20, max_size=20),
+    order_seed=st.integers(0, 2**32 - 1),
+    shuffle=st.booleans(),
+)
+def test_gate_flags_exactly_the_draws_person_order_moves_off_renters(
+    extra_members: list[int], order_seed: int, shuffle: bool
+) -> None:
+    frame = _frame_with_members(extra_members, order_seed=order_seed, shuffle=shuffle)
+    misplaced, moved = _with_rent_in_person_order(frame)
+    if not shuffle:
+        assert moved == 0
+
+    gate = us_housing_inputs_signal_gate(misplaced)
+
+    assert gate.details["positive_rent_nonrenter"] == moved
+    flagged = [f for f in gate.failures if "outside renter households" in f]
+    expected = [f"positive rent outside renter households: {moved}."] if moved else []
+    assert flagged == expected
+
+
+@settings(max_examples=40, deadline=None)
+@given(
+    extra_members=st.lists(st.integers(0, 3), min_size=20, max_size=20),
+    order_seed=st.integers(0, 2**32 - 1),
+)
+def test_drawn_rent_passes_the_renter_check_when_the_model_gives_owners_rent(
+    extra_members: list[int], order_seed: int
+) -> None:
+    frame = _frame_with_members(extra_members, order_seed=order_seed)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(module, "QRF", _OneDrawPerHouseholdQRF)
+        result = with_us_housing_inputs(
+            frame, seed=0, time_period=2024, acs_rent_donor=_donor()
+        )
+
+    gate = us_housing_inputs_signal_gate(result)
+
+    assert gate.details["positive_rent_nonrenter"] == 0
+    assert gate.passed, gate.failures
+
+
+@settings(max_examples=60, deadline=None)
+@given(rent=st.lists(st.sampled_from([0.0, 1.0, 12_000.0]), min_size=20, max_size=20))
+def test_gate_counts_every_positive_rent_outside_renter_households(
+    rent: list[float],
+) -> None:
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(module, "QRF", _RentQRF)
+        result = with_us_housing_inputs(
+            _frame(), seed=0, time_period=2024, acs_rent_donor=_donor()
+        )
+    person = result.table("person")
+    person["pre_subsidy_rent"] = rent
+    household = result.table("household")
+    renters = set(household.loc[household["tenure_type"] == "RENTED", "household_id"])
+    expected = sum(
+        1
+        for value, household_id in zip(rent, person["person_household_id"], strict=True)
+        if value > 0.0 and household_id not in renters
+    )
+
+    gate = us_housing_inputs_signal_gate(result)
+
+    assert gate.details["positive_rent_nonrenter"] == expected
+    flagged = [f for f in gate.failures if "outside renter households" in f]
+    expected_failures = (
+        [f"positive rent outside renter households: {expected}."] if expected else []
+    )
+    assert flagged == expected_failures
+
+
+def test_rent_fit_allows_single_state_renter_sample_and_rejects_unsupported_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    donor = _donor(60)
+    donor["state_code_str"] = "06"
+    captured: dict[str, object] = {}
+
+    class Fitted:
+        def predict(self, test: pd.DataFrame, **kwargs) -> pd.DataFrame:
+            return pd.DataFrame(
+                {"rent": np.full(len(test), 15_000.0)}, index=test.index
+            )
+
+    class QRF:
+        def __init__(self, **_kwargs: object) -> None:
+            pass
+
+        def fit(
+            self,
+            training: pd.DataFrame,
+            *,
+            predictors: list[str],
+            targets: list[str],
+            weights: str,
+        ) -> Fitted:
+            captured["predictors"] = predictors
+            return Fitted()
+
+    monkeypatch.setattr(module, "QRF", QRF)
+    frame = derive_us_housing_inputs(_frame())
+    rent = module.impute_us_pre_subsidy_rent(frame, donor, seed=0)
+    assert not any(col.startswith("state_code_str__") for col in captured["predictors"])
+    assert rent[:4].tolist() == [15_000.0] * 4
+    assert (rent[4:] == 0.0).all()
+
+    # Recipient renter in state "36" with CA-only renter donor must still raise.
+    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
+    tables["household"].loc[0, "state_fips"] = 36
+    ny_renter = Frame(
+        tables,
+        frame.schema,
+        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
+    )
+    with pytest.raises(ValueError, match="donor-unsupported value"):
+        module.impute_us_pre_subsidy_rent(ny_renter, donor, seed=0)
+
+
+def test_rent_fit_returns_zero_for_all_nonrenter_frame_without_renter_donors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    frame = derive_us_housing_inputs(_frame())
+    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
+    tables["household"]["tenure_type"] = "OWNED_WITH_MORTGAGE"
+    owners_only = Frame(
+        tables,
+        frame.schema,
+        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
+    )
+    donor = _donor(30)
+    donor["rent_is_allocated"] = True  # No unallocated renter donors
+
+    class FailIfCalledQRF:
+        def __init__(self, **_kwargs: object) -> None:
+            raise AssertionError(
+                "QRF must not be instantiated when there are no renters"
+            )
+
+    monkeypatch.setattr(module, "QRF", FailIfCalledQRF)
+    rent = module.impute_us_pre_subsidy_rent(owners_only, donor, seed=0)
+    assert (rent == 0.0).all()

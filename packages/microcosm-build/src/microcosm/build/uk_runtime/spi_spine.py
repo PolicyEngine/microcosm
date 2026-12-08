@@ -12,10 +12,16 @@ import pandas as pd
 
 from microcosm.build.gates import FitWeightRecord
 from microcosm.build.source_manifest import SourceStageSpec
+from microcosm.build.uk_runtime.annuity_trust_column import (
+    ANNUITY_AND_TRUST_INCOME_COLUMN,
+)
 from microcosm.build.uk_runtime.employer_pension_contributions import (
     draw_employer_pension_contributions,
     employer_scheme_and_sector,
     load_ashe_employer_rates,
+)
+from microcosm.build.uk_runtime.frs_annual_income import (
+    FRS_ANNUAL_INCOME_OUTPUT_COLUMNS,
 )
 from microcosm.build.uk_runtime.frs_hmrc_source import (
     FRS_HMRC_INCPBEN_COLUMN,
@@ -27,6 +33,7 @@ from microcosm.build.uk_runtime.frs_hmrc_source import (
     _read_raw_frs_table,
 )
 from microcosm.build.uk_runtime.frs_take_up import uk_take_up_population_policy
+from microcosm.build.uk_runtime.geographic_clones import ladder_clone_index_column
 from microcosm.build.uk_runtime.hmrc_income import (
     HMRCIncomeTargetSet,
     materialize_hmrc_spi_income_band_targets,
@@ -39,12 +46,20 @@ from microcosm.build.uk_runtime.hmrc_replay import (
 from microcosm.build.uk_runtime.hmrc_source_contract import (
     HMRC_DISTRIBUTIONAL_INPUTS,
 )
+from microcosm.build.uk_runtime.household_lineage import GEOGRAPHIC_FOLD_EVIDENCE
 from microcosm.build.uk_runtime.national_frame import (
     uk_household_weight_kind,
     uk_national_frame,
     uk_time_period,
     validate_uk_national_frame,
 )
+from microcosm.build.uk_runtime.qrf_gates import (
+    UK_GATE_LEVELS_EVIDENCE,
+    UK_GATE_OUTCOMES_EVIDENCE,
+    declared_gate_calibration,
+    declared_gate_level_columns,
+)
+from microcosm.build.uk_runtime.receipt_counts import floored_share, rounded_count
 from microcosm.build.uk_runtime.release_input_coverage import (
     DEFAULT_MINIMUM_NONDEFAULT_MASS_SHARE,
 )
@@ -58,20 +73,40 @@ from microcosm.build.uk_runtime.spi_income import (
     SPI_DONOR_AGE_DRAW_METHOD,
     SPI_DONOR_AGE_POPULATION_PERIOD,
     SPI_DONOR_AGE_POPULATION_RESOURCE,
+    SPI_DONOR_FRAME_DESIGNS,
+    SPI_DONOR_FRAME_FACT_BOOTSTRAP,
+    SPI_DONOR_FRAME_FIT_WEIGHT,
     SPI_DONOR_INCOME_YEAR,
+    SPI_EMPLOYMENT_PAY_FLOOR_ANNUAL_RULE,
+    SPI_EMPLOYMENT_PAY_FLOOR_EMPLOYEE_STATUSES,
+    SPI_EMPLOYMENT_PAY_FLOOR_PARAMETER,
+    SPI_EMPLOYMENT_PAY_FLOOR_WEEKS,
     SPI_INCOME_BAND_CARRIER_KEY_COLUMN,
     SPI_INCOME_BAND_DONOR_LEAF_DRAW_SALT,
+    SPI_INCOME_RECIPIENT_COLUMN,
     SPI_INCOME_UPRATING_VARIABLES,
     SPI_MINIMUM_RECIPIENT_AGE,
     SPI_RECIPIENT_ROLE_COLUMN,
+    SPI_RECIPIENT_UNEARNED_INCOME_FLOOR_GBP,
     SPI_SOURCE_TI_FORMULA,
+    SPI_STAGE1_CATEGORICAL_PREDICTORS,
+    SPI_STAGE1_PREDICTOR_COLUMNS,
     SPI_STAGE2_REVIEWED_ABSENT_OUTPUTS,
     UKSPIIncomeImputationResult,
     UKSPIStatePensionAgeGuard,
     assert_frs_hmrc_auxiliary_crosswalk_available,
     impute_uk_spi_income_support,
     load_spi_donor_age_model,
+    load_spi_employment_pay_floor,
     verify_spi_donor_identity,
+)
+from microcosm.build.uk_runtime.spi_rank_transport import (
+    SPI_STAGE1_ANALOGUE_COLUMNS,
+    SPI_TRANSPORT_DRAW,
+    SPI_TRANSPORT_FOLDS,
+    SPI_TRANSPORT_KEY_COLUMN,
+    SPI_TRANSPORT_SALT,
+    SPI_TRANSPORT_SEED_OFFSET,
 )
 from microcosm.build.uk_runtime.spi_support import (
     DEFAULT_SPI_PRIOR_MASS_SHARE,
@@ -89,6 +124,9 @@ from microcosm.build.uk_runtime.spi_support import (
     SPI_HMRC_TOTAL_EARNED_INCOME_COLUMN,
     SPI_HMRC_TOTAL_INVESTMENT_INCOME_COLUMN,
     SPI_INCOME_QRF_OUTPUT_COLUMNS,
+    SPI_SHARE_GATE_RULE,
+    SPI_SUPPORT_ID_REMAPPING,
+    SPI_SUPPORT_INCLUSION_SALT,
     SPI_SYNTHETIC_SUPPORT_CHANNEL,
     UKSPISupportResult,
     build_uk_spi_support_channel,
@@ -98,9 +136,6 @@ from microcosm.build.uk_runtime.spi_support import (
 )
 from microcosm.build.uk_runtime.spi_support import (
     _spi_prior_mass_change_reason as _support_mass_change_reason,
-)
-from microcosm.build.uk_runtime.terminal_gates import (
-    UKZeroWeightStratumDeclaration,
 )
 from microcosm.frame import Frame, WeightKind, engine_tables
 
@@ -147,11 +182,66 @@ SPI_SPINE_STATE_PENSION_AGE_GUARD: Mapping[str, object] = {
     "state_pension_age": SPI_SPINE_STATE_PENSION_AGE_SOURCE,
     "receipt": "rows, weighted people and amounts removed per column and step",
 }
+#: Reviewed declaration of the employment pay floor (spi_income's
+#: SPI_EMPLOYMENT_PAY_FLOOR_* notes give the reasons).
+SPI_SPINE_EMPLOYMENT_PAY_FLOOR: Mapping[str, object] = {
+    "column": "hmrc_spi_pay",
+    "hours_column": "hours_worked",
+    "hours_basis": (
+        "annual usual hours: the FRS adult's usual weekly hours in all jobs "
+        "(TOTHOURS) times 52, read back to weekly hours"
+    ),
+    "weeks_in_year": SPI_EMPLOYMENT_PAY_FLOOR_WEEKS,
+    "hourly_rate": (
+        f"the lower of policyengine-uk {SPI_EMPLOYMENT_PAY_FLOOR_PARAMETER} by the "
+        "twin's age, read as the engine reads the build year (30 April), and the "
+        "twin's own hourly pay (its employment income before the draw over its "
+        "annual hours)"
+    ),
+    "employee_statuses": list(SPI_EMPLOYMENT_PAY_FLOOR_EMPLOYEE_STATUSES),
+    "rows": (
+        "drawn recipients other than reserved band carriers, whose twin has no "
+        "trade (has_trade 0), an employee main job and usual hours above zero, "
+        "and whose drawn PAY is positive; FRS rows, undrawn copies and every "
+        "other leaf keep their values"
+    ),
+    "pay_basis": (
+        "tape PAY is taxable pay, net of net-pay pension contributions and "
+        "salary sacrifice; the minimum wage binds gross pay, and the engine "
+        "reads employment_income (PAY + EPB + TAXTERM) as gross pay, so PAY "
+        "alone is compared with the gross minimum and a twin at the minimum "
+        "wage who pays net-pay contributions can be lifted by up to them"
+    ),
+    "reason": (
+        "stage 1 draws annual tape pay without hours and the tape holds "
+        "part-year workers, so a twin reporting usual employee hours could "
+        "draw a year's pay below what those hours earn at the minimum wage "
+        "(uk-data#629)"
+    ),
+    "annual_income": SPI_EMPLOYMENT_PAY_FLOOR_ANNUAL_RULE,
+    "receipt": (
+        "eligible and floored source households (rounded), weighted people, "
+        "the weighted share floored, the weighted mean uplift and the amount "
+        "added; figures on one or two source households are <3, and the "
+        "floored weight, share and amount are given only where neither the "
+        "floored nor the unfloored side rests on one or two; the hourly-pay "
+        "check gives the weighted shares of the drawn employees below the "
+        "minimum wage for their age before and after the floor, beside the FRS "
+        "employees' share, each withheld beside a side on one or two, and the "
+        "source households of the eligible rows still below their floor, over "
+        "every clone (banded, zero exact)"
+    ),
+}
 
 UK_FRS_HMRC_SPINE_LEAF_OUTPUT_COLUMNS = (
     *FRS_HMRC_RETAINED_LEAF_COLUMNS,
     EMPLOYER_PENSION_CONTRIBUTIONS_COLUMN,
 )
+#: The support channel's own columns. The households' source columns
+#: (source_household_id, source_year, source_household_key) come from
+#: geographic_expand, which writes them on every household of the
+#: clone-first spine before this stage runs, so the stage reads them and its
+#: copies inherit them; it no longer declares them (microcosm#931).
 UK_SPI_SUPPORT_CHANNEL_OUTPUT_COLUMNS = (
     HOUSEHOLD_IS_SPI_SYNTHETIC_COLUMN,
     support_channel_column("person"),
@@ -163,14 +253,14 @@ UK_SPI_SUPPORT_CHANNEL_OUTPUT_COLUMNS = (
     support_channel_column("household"),
     support_clone_index_column("household"),
     support_source_id_column("household"),
-    "source_household_id",
-    "source_year",
-    "source_household_key",
 )
 UK_SPI_INCOME_SPINE_OUTPUT_COLUMNS = (
-    "other_investment_income",
     "gift_aid",
     "charitable_investment_gifts",
+    # Restricted residential finance costs: the SPI channel's tape draw; the
+    # FRS channel starts at zero and property_components imputes its
+    # landlords (microcosm#1106).
+    "property_finance_costs",
     SPI_HMRC_EMPLOYMENT_BENEFITS_COLUMN,
     SPI_HMRC_EMPLOYMENT_EXPENSES_COLUMN,
     SPI_HMRC_OTHER_SOCIAL_SECURITY_INCOME_COLUMN,
@@ -179,24 +269,34 @@ UK_SPI_INCOME_SPINE_OUTPUT_COLUMNS = (
     SPI_HMRC_OTHER_INCOME_COLUMN,
     SPI_HMRC_STATE_PENSION_INCOME_COLUMN,
     *SPI_HMRC_DERIVED_AUXILIARY_COLUMNS,
+    # The rows stage 1 drew, for the later stages that tell tape-concept rows
+    # from FRS-concept ones (microcosm#840).
+    SPI_INCOME_RECIPIENT_COLUMN,
 )
 UK_SPI_INCOME_SPINE_NONNEGATIVE_OUTPUT_COLUMNS = tuple(
     column
     for column in UK_SPI_INCOME_SPINE_OUTPUT_COLUMNS
-    if column != SPI_HMRC_MISCELLANEOUS_EMPLOYMENT_INCOME_COLUMN
+    if column
+    not in (
+        SPI_HMRC_MISCELLANEOUS_EMPLOYMENT_INCOME_COLUMN,
+        SPI_INCOME_RECIPIENT_COLUMN,
+    )
 )
 UK_SPI_INCOME_SPINE_REWRITE_COLUMNS = (
     "employment_income",
     "self_employment_income",
     "savings_interest_income",
     "dividend_income",
+    # The tape's OTHERINV on SPI rows; FRS rows carry their own gilt interest
+    # from frs_spine (microcosm#1418), NS&I being interest (microcosm#1428).
+    "other_investment_income",
     "private_pension_income",
     "property_income",
     "employee_pension_contributions",
     EMPLOYER_PENSION_CONTRIBUTIONS_COLUMN,
     "personal_pension_contributions",
     "pension_contributions_via_salary_sacrifice",
-    "tax_free_savings_income",
+    "individual_savings_account_interest_income",
     "universal_credit_reported",
     "pension_credit_reported",
     "child_benefit_reported",
@@ -215,15 +315,37 @@ UK_SPI_INCOME_SPINE_REWRITE_COLUMNS = (
     "iidb_reported",
     "afcs_reported",
     "bsp_reported",
+    "war_widows_pension_reported",
+    "widowed_parents_allowance_reported",
     "winter_fuel_allowance_reported",
     "council_tax_benefit_reported",
     "jsa_contrib_reported",
     "jsa_income_reported",
     "esa_contrib_reported",
     "esa_income_reported",
+    # The stage-2 fill's trading loss (uk-data#528, microcosm#1095).
+    "trading_loss",
+    # The tape's losses brought forward, moved out of the profit (microcosm#1095).
+    "loss_relief",
+    "ni_class_4_losses_brought_forward",
+    # The stage-2 fill's owner-manager inputs (microcosm#1095).
+    "stands_as_sole_owner_or_partner_of_company",
+    "is_engaged_in_owned_company_trade",
+    "owned_company_is_main_employment",
+    "owned_company_carries_on_trade",
+    "owned_company_carries_on_property_business",
+    "owned_company_income_share",
     FRS_HMRC_PAY_COLUMN,
     FRS_HMRC_UBISJA_COLUMN,
     FRS_HMRC_INCPBEN_COLUMN,
+    # The annual income descriptors follow a drawn row's drawn incomes: the
+    # tape's income is the tax year's, so each share is 1, and the twin's
+    # other spells stay only where the tape drew none of that income.
+    *FRS_ANNUAL_INCOME_OUTPUT_COLUMNS,
+    # A drawn row's private pension is the tape's, which books annuity and
+    # trust payments as other income, so its descriptor of them is zero
+    # (microcosm#1428).
+    ANNUITY_AND_TRUST_INCOME_COLUMN,
 )
 
 # Reviewed constants for every load-bearing manifest parameter the spine
@@ -233,7 +355,18 @@ UK_SPI_INCOME_SPINE_REWRITE_COLUMNS = (
 # applies to every declared parameter: it needs (1) a drift assert and (2) an
 # executed-effect receipt, or an explicit absence statement. Seeded draws use
 # twin-build determinism as their executed-effect receipt.
-SPI_SPINE_STAGE1_PREDICTORS = ("age", "gender", "region")
+#: The SPI age band (uk-data#628), gender and region, then the four bridge
+#: predictors the tape and the twin derive from their own leaves (microcosm#840).
+SPI_SPINE_STAGE1_PREDICTORS = SPI_STAGE1_PREDICTOR_COLUMNS
+SPI_SPINE_STAGE1_CATEGORICAL_PREDICTORS = SPI_STAGE1_CATEGORICAL_PREDICTORS
+#: The stage-1 draw: each drawn recipient's twin is located on the FRS
+#: reference forest and the tape forest draws at those uniforms.
+SPI_SPINE_STAGE1_DRAW = SPI_TRANSPORT_DRAW
+SPI_SPINE_REFERENCE_POPULATION = (
+    "uk_frs_raw_spine_base_support_channel claimants and partners "
+    "(is_uc_claimant) aged 16 and over with taxable income under "
+    "recipient_income_rule"
+)
 SPI_SPINE_STAGE2_PREDICTORS = (
     "age",
     "gender",
@@ -246,7 +379,19 @@ SPI_SPINE_STAGE2_OUTPUT_COLUMNS = tuple(
     for column in UK_SPI_INCOME_SPINE_REWRITE_COLUMNS
     if column not in FRS_ONLY_SPI_FILL_INCOME_PREDICTOR_COLUMNS
     and column
-    not in (FRS_HMRC_PAY_COLUMN, FRS_HMRC_UBISJA_COLUMN, FRS_HMRC_INCPBEN_COLUMN)
+    not in (
+        FRS_HMRC_PAY_COLUMN,
+        FRS_HMRC_UBISJA_COLUMN,
+        FRS_HMRC_INCPBEN_COLUMN,
+        # Written from the stage-1 loss draws, not drawn by stage 2.
+        "loss_relief",
+        "ni_class_4_losses_brought_forward",
+        # A stage-1 tape draw, not drawn by stage 2 (microcosm#1418).
+        "other_investment_income",
+    )
+    # Held to the drawn incomes by rule, not drawn by stage 2.
+    and column not in FRS_ANNUAL_INCOME_OUTPUT_COLUMNS
+    and column != ANNUITY_AND_TRUST_INCOME_COLUMN
 )
 #: Both forests are queried over every SPI-channel person aged 16 and over,
 #: and the dependants' rows are discarded (uk-data#504, microcosm#1095).
@@ -259,7 +404,16 @@ SPI_SPINE_FRS_CHANNEL_INITIALIZATION = {
     "charitable_investment_gifts": 0.0,
 }
 SPI_SPINE_SUPPORT_CHANNELS = {"base": "frs", "synthetic": SPI_SYNTHETIC_SUPPORT_CHANNEL}
-SPI_SPINE_PRECLONE_GATE_NAME = "e7_spi_synthetic_preclone"
+#: The support channel's draw, as the manifest restates it: a keyed Bernoulli
+#: share whose numerator is the declared count (microcosm#931).
+SPI_SPINE_SUPPORT_DRAW = (
+    "keyed_bernoulli_share: stable_identity_uniforms(household_id, seed, salt) "
+    "< min(1, count x sample fraction / distinct source households)"
+)
+SPI_SPINE_SHARE_GATE_NAME = "e7_spi_synthetic_share"
+#: The share gate's bound: the repo's four-sigma binomial band above the
+#: share (the latent-attribute receipts' sigma; ruled 2026-11-07).
+SPI_SPINE_SHARE_GATE_RULE = {"rule": SPI_SHARE_GATE_RULE, "sigma": 4.0}
 #: The reviewed SPI-channel prior share of households with a member at or over
 #: State Pension age, and the stratum rule the manifest declares beside it
 #: (microcosm#1069 c6). The channel's households are drawn unweighted with one
@@ -303,7 +457,7 @@ class UKSPIIncomeSpineResult:
     post_draw_identity_rows: int
 
     def evidence(self) -> dict[str, object]:
-        return {
+        evidence: dict[str, object] = {
             "stage": UK_HMRC_SPI_INCOME_SPINE_STAGE_NAME,
             "source_vintages": {
                 "spi_donor": "2022-23",
@@ -322,11 +476,26 @@ class UKSPIIncomeSpineResult:
             "recipient_minimum_age": SPI_MINIMUM_RECIPIENT_AGE,
             "recipient_role_column": SPI_RECIPIENT_ROLE_COLUMN,
             "recipient_domain": self.imputation.recipient_domain,
+            "state_pension_age": self.imputation.state_pension_age,
+            "bridge_validation": self.imputation.bridge_validation,
+            "stage1_transport": self.imputation.stage1_transport,
+            "reference_training_rows": self.imputation.reference_training_rows,
             "pension_receipt_bridge": self.imputation.pension_receipt_bridge,
             "income_uprating": self.imputation.income_uprating,
             "band_donor_resample": self.imputation.band_donor_resample,
             "donor_age_draw": self.imputation.donor_age_draw,
+            "donor_property_finance_costs": (
+                self.imputation.donor_property_finance_costs
+            ),
+            "gainful_self_employment_refresh": (
+                self.imputation.gainful_self_employment_refresh
+            ),
+            "carer_link_refresh": self.imputation.carer_link_refresh,
+            "pension_coherence": self.imputation.pension_coherence,
+            "gift_anchor": self.imputation.gift_anchor,
             "state_pension_age_guard": list(self.imputation.state_pension_age_guard),
+            "employment_pay_floor": self.imputation.employment_pay_floor,
+            "employed_income_floor": self.imputation.employed_income_floor,
             "targets": {
                 "count": len(self.source_targets.targets),
                 "classification": dict(self.replay_report.summary),
@@ -343,6 +512,17 @@ class UKSPIIncomeSpineResult:
                 "exact": True,
             },
         }
+        if self.imputation.gate_outcomes:
+            evidence[UK_GATE_OUTCOMES_EVIDENCE] = dict(self.imputation.gate_outcomes)
+        if self.imputation.donor_frame:
+            evidence["donor_frame"] = dict(self.imputation.donor_frame)
+        if self.imputation.gate_levels:
+            evidence[UK_GATE_LEVELS_EVIDENCE] = dict(self.imputation.gate_levels)
+        # How the two forests' fold met their survey records, on a frame of
+        # more than one geographic clone only (microcosm#931).
+        if self.imputation.geographic_fold is not None:
+            evidence[GEOGRAPHIC_FOLD_EVIDENCE] = dict(self.imputation.geographic_fold)
+        return evidence
 
 
 @dataclass(frozen=True)
@@ -370,13 +550,21 @@ class UKFRSHMRCSpineLeavesStageTransform:
     def __call__(self, frame: Frame) -> Frame:
         validate_uk_national_frame(frame)
         artifacts = _artifact_by_table(
-            self.stage, expected=("adult", "benefits", "job", "penprov")
+            self.stage, expected=("adult", "benefits", "child", "job", "penprov")
         )
         adult, adult_identity = _read_raw_frs_table(
             self.frs_raw_dir / str(artifacts["adult"]["locator"]),
             expected_filename="adult.tab",
             source_vintage=str(artifacts["adult"].get("vintage", "unspecified")),
             required_columns=("sernum", "person", "inearns"),
+        )
+        # A dependent child's pay, CHILD.CHEARNS, for the HMRC pay leaf
+        # (PolicyEngine/microcosm#1663).
+        child, child_identity = _read_raw_frs_table(
+            self.frs_raw_dir / str(artifacts["child"]["locator"]),
+            expected_filename="child.tab",
+            source_vintage=str(artifacts["child"].get("vintage", "unspecified")),
+            required_columns=("sernum", "person", "chearns"),
         )
         benefits, benefits_identity = _read_raw_frs_table(
             self.frs_raw_dir / str(artifacts["benefits"]["locator"]),
@@ -397,6 +585,7 @@ class UKFRSHMRCSpineLeavesStageTransform:
             required_columns=("sernum", "person", "jobsect"),
         )
         _assert_identity_matches_artifact(adult_identity.evidence(), artifacts["adult"])
+        _assert_identity_matches_artifact(child_identity.evidence(), artifacts["child"])
         _assert_identity_matches_artifact(
             benefits_identity.evidence(), artifacts["benefits"]
         )
@@ -404,13 +593,13 @@ class UKFRSHMRCSpineLeavesStageTransform:
             penprov_identity.evidence(), artifacts["penprov"]
         )
         _assert_identity_matches_artifact(job_identity.evidence(), artifacts["job"])
-        source_leaves = _materialize_source_leaves(adult, benefits)
+        source_leaves = _materialize_source_leaves(adult, benefits, child)
         person = frame.table("person").copy()
         missing_ids = sorted(set(source_leaves.index) - set(person["person_id"]))
         if missing_ids and not self.sampled_rung:
             raise ValueError(
-                "Raw FRS retained leaves contain person identity value(s) absent "
-                f"from the raw spine: {missing_ids[:5]}."
+                f"Raw FRS retained leaves contain {len(missing_ids)} person "
+                "identity value(s) absent from the raw spine."
             )
         if missing_ids:
             # A rung sample deliberately drops most source people; restrict
@@ -488,9 +677,9 @@ class UKFRSHMRCSpineLeavesStageTransform:
 class UKSPISupportChannelStageTransform:
     stage: SourceStageSpec
     seed: int = 42
-    # A #627 scale-ladder receipt build: scale the declared synthetic stack
-    # by the survey-side sample fraction so the prior-mass pairing holds at
-    # every rung (f100 keeps the declared count exactly).
+    # A #627 scale-ladder receipt build: the declared count times the
+    # survey-side sample fraction is the share's expected copy count, so the
+    # prior-mass pairing holds at every rung in expectation (microcosm#931).
     sample_fraction: float = 1.0
     # The engine's State Pension age at the build instant; None reads it from
     # policyengine-uk (tests without the engine pass it).
@@ -504,8 +693,10 @@ class UKSPISupportChannelStageTransform:
         count, share, strata, declarations, pension_age_share = (
             _support_stage_parameters(self.stage, seed=self.seed)
         )
-        if self.sample_fraction != 1.0 and count is not None:
-            count = max(1, int(round(count * self.sample_fraction)))
+        # The declared count is the share's numerator: each household is
+        # copied with probability min(1, count x sample fraction / distinct
+        # source households), computed by the builder (microcosm#931).
+        expected = float(count) * float(self.sample_fraction)
         state_pension_age = None
         if pension_age_share is not None:
             state_pension_age = (
@@ -519,7 +710,7 @@ class UKSPISupportChannelStageTransform:
             tables["person"],
             tables["benunit"],
             tables["household"],
-            spi_household_count=count,
+            expected_spi_households=expected,
             seed=self.seed,
             source_year=int(uk_time_period(frame)),
             spi_prior_mass_share=share,
@@ -562,27 +753,80 @@ class UKSPISupportChannelStageTransform:
     def checkpoint_metadata(self) -> dict[str, object]:
         if self.last_result is None:
             raise RuntimeError("checkpoint metadata requires a completed stage run.")
+        result = self.last_result
+        if (
+            result.spi_inclusion_probability is None
+            or result.spi_source_households is None
+        ):
+            raise RuntimeError("The SPI support stage records a drawn share.")
         return {
             "evidence": {
                 "stage": "spi_support_channel",
-                "spi_households": self.last_result.n_spi_households,
-                "spi_prior_mass_share": self.last_result.spi_prior_mass_share,
-                "pension_age_spi_prior_mass_share": (
-                    self.last_result.pension_age_spi_prior_mass_share
+                # The frame's geographic clone count (microcosm#931).
+                "clone_count": result.clone_count,
+                # The copy count is exact: the stage gate reads it, and it
+                # counts a draw over every household, not an attribute cell.
+                "spi_households": result.n_spi_households,
+                # The share (microcosm#931): its expected count is the declared
+                # count times the sample fraction; the probability and the
+                # source households it divides by follow the receipts'
+                # disclosure rules, since an exact probability gives the
+                # source count back; and the gate's bound is recorded as its
+                # rule, not the maximum it resolved to.
+                "expected_spi_households": result.expected_spi_households,
+                "inclusion_probability": floored_share(
+                    result.spi_inclusion_probability
                 ),
-                "state_pension_age": self.last_result.state_pension_age,
-                "pension_age_allocation": (
-                    None
-                    if self.last_result.pension_age_allocation is None
-                    else dict(self.last_result.pension_age_allocation)
+                "source_households": rounded_count(result.spi_source_households),
+                "zero_weight_gate": {
+                    "name": SPI_SPINE_SHARE_GATE_NAME,
+                    **SPI_SPINE_SHARE_GATE_RULE,
+                },
+                "spi_prior_mass_share": result.spi_prior_mass_share,
+                "pension_age_spi_prior_mass_share": (
+                    result.pension_age_spi_prior_mass_share
+                ),
+                "state_pension_age": result.state_pension_age,
+                "pension_age_allocation": _pension_age_allocation_receipt(
+                    result.pension_age_allocation
                 ),
                 "household_weight_kind": (
-                    self.last_result.household_weight_kind.value
-                    if self.last_result.household_weight_kind is not None
+                    result.household_weight_kind.value
+                    if result.household_weight_kind is not None
                     else None
                 ),
             }
         }
+
+
+#: The pension-age allocation's counts of survey households, which the stage's
+#: receipt rounds: the pension-age base households' distinct sources and clone
+#: 0's pension-age SPI copies' (microcosm#931).
+_PENSION_AGE_ALLOCATION_COUNTS = (
+    "pension_age_households",
+    "pension_age_spi_households",
+)
+
+
+def _pension_age_allocation_receipt(
+    allocation: Mapping[str, object] | None,
+) -> dict[str, object] | None:
+    """The pension-age allocation as the receipt gives it.
+
+    Its two counts of distinct source households rounded by the receipts'
+    rule (``receipt_counts.rounded_count``), its masses as they are.
+    """
+
+    if allocation is None:
+        return None
+    return {
+        key: (
+            rounded_count(int(value))
+            if key in _PENSION_AGE_ALLOCATION_COUNTS
+            else value
+        )
+        for key, value in allocation.items()
+    }
 
 
 @dataclass(frozen=True)
@@ -696,6 +940,14 @@ class UKSPIIncomeSpineStageTransform:
             if age_op is not None or guard_op is not None
             else None
         )
+        floor_op = _optional_operation(
+            self.stage, "floor_spi_employment_pay_at_minimum_wage"
+        )
+        employment_pay_floor = (
+            None
+            if floor_op is None
+            else load_spi_employment_pay_floor(uk_time_period(frame))
+        )
         state_pension_age_guard = (
             None
             if guard_op is None or donor_age_model is None
@@ -711,6 +963,9 @@ class UKSPIIncomeSpineStageTransform:
             seed=self.seed,
             n_estimators=self.qrf_estimators,
             donor_sample_size=self.donor_sample_size,
+            # A sampled rung or a synthetic fixture may hold too few predictor
+            # cells to cross-fit the reference; a full build never does.
+            allow_in_sample_reference=self.sampled_rung,
             build_period=uk_time_period(frame),
             verified_donor=donor_identity,
             donor_table=self.donor_table,
@@ -729,6 +984,20 @@ class UKSPIIncomeSpineStageTransform:
             band_donor_resample=band_donor_resample,
             donor_age_model=donor_age_model if age_op is not None else None,
             state_pension_age_guard=state_pension_age_guard,
+            state_pension_age=(
+                None if donor_age_model is None else donor_age_model.state_pension_age
+            ),
+            employment_pay_floor=employment_pay_floor,
+            stage1_gate_calibration=declared_gate_calibration(
+                self.stage, "fit_weighted_qrf_stage1"
+            ),
+            stage2_gate_calibration=declared_gate_calibration(
+                self.stage, "fit_weighted_qrf_stage2"
+            ),
+            donor_frame_design=declared_donor_frame_design(self.stage),
+            stage1_gate_level_columns=declared_gate_level_columns(
+                self.stage, "fit_weighted_qrf_stage1"
+            ),
         )
         result_frame = uk_national_frame(
             person=imputation.person,
@@ -955,8 +1224,16 @@ def _build_spine_replay_report(
             for record in imputation.fit_weight_records
         },
         "donor_rows": imputation.donor_rows,
+        "reference_training_rows": imputation.reference_training_rows,
         "stage2_training_rows": imputation.stage2_training_rows,
         "spi_prediction_rows": imputation.spi_prediction_rows,
+        "stage1_draw": SPI_SPINE_STAGE1_DRAW,
+        "stage1_transport": imputation.stage1_transport,
+        "bridge_validation": imputation.bridge_validation,
+        "recipient_domain": imputation.recipient_domain,
+        "gainful_self_employment_refresh": imputation.gainful_self_employment_refresh,
+        "carer_link_refresh": imputation.carer_link_refresh,
+        "pension_coherence": imputation.pension_coherence,
         "post_draw_identity": {
             "formula": SPI_SOURCE_TI_FORMULA,
             "rows_checked": identity_rows,
@@ -987,9 +1264,17 @@ def _support_stage_parameters(
     int,
     float,
     tuple[str, ...],
-    tuple[UKZeroWeightStratumDeclaration, ...],
+    tuple[Mapping[str, object], ...],
     float | None,
 ]:
+    """The support stage's reviewed parameters, checked against the code.
+
+    Returns the declared count (the share's numerator), the prior-mass share,
+    the allocation strata, the zero-weight gate's one declaration with its
+    maximum rule (resolved after the draw, microcosm#931) and the pension-age
+    share.
+    """
+
     stack = _operation(stage, "stack_zero_weight_donors")
     gate = _operation(stage, "gate_zero_weight_strata")
     allocation = _operation(stage, "allocate_zero_weight_prior_mass")
@@ -997,8 +1282,17 @@ def _support_stage_parameters(
         raise ValueError("SPI support manifest count drifted from the reviewed value.")
     if stack.parameters.get("seed") != seed:
         raise ValueError("SPI support manifest seed drifted from the reviewed value.")
-    if stack.parameters.get("draw") != "uniform_without_replacement":
-        raise ValueError("SPI support manifest must declare a uniform donor draw.")
+    if stack.parameters.get("draw") != SPI_SPINE_SUPPORT_DRAW:
+        raise ValueError(
+            "SPI support manifest must declare the keyed Bernoulli share draw."
+        )
+    if stack.parameters.get("salt") != SPI_SUPPORT_INCLUSION_SALT:
+        raise ValueError("SPI support manifest salt drifted from the reviewed value.")
+    if stack.parameters.get("id_remapping") != SPI_SUPPORT_ID_REMAPPING:
+        raise ValueError(
+            "SPI support manifest id_remapping drifted from the copy-id table's "
+            "spi_support_channel rule."
+        )
     if stack.parameters.get("flag_column") != HOUSEHOLD_IS_SPI_SYNTHETIC_COLUMN:
         raise ValueError("SPI support manifest flag column drifted.")
     if dict(stack.parameters.get("channels", {})) != SPI_SPINE_SUPPORT_CHANNELS:
@@ -1014,6 +1308,13 @@ def _support_stage_parameters(
     strata = tuple(allocation.parameters.get("strata", ()))
     if strata != ("region",):
         raise ValueError("SPI support spine allocation must use strata ['region'].")
+    if allocation.parameters.get(
+        "geographic_clone_stratum"
+    ) != ladder_clone_index_column("household"):
+        raise ValueError(
+            "SPI support allocation must split its strata by geographic clone "
+            f"on {ladder_clone_index_column('household')!r}."
+        )
     pension_age_share = allocation.parameters.get("pension_age_share")
     if pension_age_share is not None:
         if pension_age_share != SPI_SPINE_PENSION_AGE_PRIOR_MASS_SHARE:
@@ -1030,24 +1331,39 @@ def _support_stage_parameters(
             )
     elif "pension_age_stratum" in allocation.parameters:
         raise ValueError("SPI support pension-age stratum declared without a share.")
-    declarations = _coerce_declarations(gate.parameters.get("declarations", ()))
-    if len(declarations) != 1:
-        raise ValueError("SPI support gate must declare exactly one pre-clone stratum.")
-    declaration = declarations[0]
+    declarations = gate.parameters.get("declarations", ())
     if (
-        declaration.name != SPI_SPINE_PRECLONE_GATE_NAME
-        or dict(declaration.selector) != {HOUSEHOLD_IS_SPI_SYNTHETIC_COLUMN: True}
-        or declaration.maximum_zero_weight_rows != DEFAULT_SPI_SUPPORT_HOUSEHOLDS
+        not isinstance(declarations, Sequence)
+        or isinstance(declarations, str | bytes)
+        or len(declarations) != 1
+        or not isinstance(declarations[0], Mapping)
+    ):
+        raise ValueError("SPI support gate must declare exactly one share stratum.")
+    declaration = dict(declarations[0])
+    rule = declaration.get("maximum_zero_weight_rows_rule")
+    reason = declaration.get("reason")
+    if (
+        set(declaration)
+        != {"name", "selector", "maximum_zero_weight_rows_rule", "reason"}
+        or declaration["name"] != SPI_SPINE_SHARE_GATE_NAME
+        or not isinstance(declaration["selector"], Mapping)
+        or dict(declaration["selector"]) != {HOUSEHOLD_IS_SPI_SYNTHETIC_COLUMN: True}
+        or not isinstance(rule, Mapping)
+        or dict(rule) != SPI_SPINE_SHARE_GATE_RULE
+        or not isinstance(reason, str)
+        or not reason.strip()
     ):
         raise ValueError(
-            "SPI support pre-clone gate declaration drifted from the reviewed "
-            "name/selector/maximum."
+            "SPI support share gate declaration drifted from the reviewed "
+            "name/selector/maximum rule."
         )
+    declaration["selector"] = dict(declaration["selector"])
+    declaration["maximum_zero_weight_rows_rule"] = dict(rule)
     return (
         int(stack.parameters["count"]),
         float(allocation.parameters["share"]),
         strata,
-        declarations,
+        (declaration,),
         None if pension_age_share is None else float(pension_age_share),
     )
 
@@ -1069,6 +1385,23 @@ def uk_spi_support_mass_change_reason(stage: SourceStageSpec) -> str:
             None if pension_age_share is None else float(pension_age_share)
         ),
     )
+
+
+def declared_donor_frame_design(stage: SourceStageSpec) -> str:
+    """The stage-1 donor frame design the manifest declares (microcosm#1276).
+
+    An undeclared ``sample_design`` is the FACT-weighted bootstrap.
+    """
+
+    design = _operation(stage, "fit_weighted_qrf_stage1").parameters.get(
+        "sample_design", SPI_DONOR_FRAME_FACT_BOOTSTRAP
+    )
+    if design not in SPI_DONOR_FRAME_DESIGNS:
+        raise ValueError(
+            f"SPI income stage-1 sample_design {design!r} is not one of "
+            f"{SPI_DONOR_FRAME_DESIGNS}."
+        )
+    return str(design)
 
 
 def _assert_income_stage_parameters(
@@ -1100,10 +1433,83 @@ def _assert_income_stage_parameters(
         raise ValueError("SPI income stage-2 estimator count drifted.")
     if stage1.parameters.get("sample_size") != donor_sample_size:
         raise ValueError("SPI income donor sample size drifted.")
-    if stage1.parameters.get("post_sample_fit_weight") != "uniform":
-        raise ValueError("SPI income donor bootstrap must refit at uniform weight.")
+    design = declared_donor_frame_design(stage)
+    if (
+        stage1.parameters.get("post_sample_fit_weight")
+        != SPI_DONOR_FRAME_FIT_WEIGHT[design]
+    ):
+        raise ValueError(
+            f"SPI income donor frame {design!r} must fit at "
+            f"{SPI_DONOR_FRAME_FIT_WEIGHT[design]!r} weight."
+        )
+    if stage1.parameters.get("sample_with_replacement") is not (
+        design == SPI_DONOR_FRAME_FACT_BOOTSTRAP
+    ):
+        raise ValueError(
+            "SPI income donor frame: only the FACT-weighted bootstrap samples "
+            "with replacement."
+        )
     if tuple(stage1.parameters.get("predictors", ())) != SPI_SPINE_STAGE1_PREDICTORS:
         raise ValueError("SPI income stage-1 predictors drifted.")
+    level_columns = declared_gate_level_columns(stage, "fit_weighted_qrf_stage1")
+    if not set(level_columns) <= set(SPI_SPINE_STAGE1_PREDICTORS):
+        raise ValueError(
+            "SPI income stage-1 gate_level_columns must be stage-1 predictors, got "
+            f"{list(level_columns)}."
+        )
+    if (
+        tuple(stage1.parameters.get("categorical_predictors", ()))
+        != SPI_SPINE_STAGE1_CATEGORICAL_PREDICTORS
+    ):
+        raise ValueError("SPI income stage-1 categorical predictors drifted.")
+    bridge = stage1.parameters.get("bridge_predictors")
+    if not isinstance(bridge, Mapping) or set(bridge) != set(
+        SPI_SPINE_STAGE1_PREDICTORS[3:]
+    ):
+        raise ValueError(
+            "SPI income stage-1 bridge predictors drifted from the reviewed set "
+            "(microcosm#840)."
+        )
+    rule = stage1.parameters.get("recipient_income_rule")
+    if (
+        not isinstance(rule, Mapping)
+        or rule.get("unearned_income_floor_gbp")
+        != SPI_RECIPIENT_UNEARNED_INCOME_FLOOR_GBP
+    ):
+        raise ValueError(
+            "SPI income recipient income rule drifted from the reviewed floor "
+            "(microcosm#840)."
+        )
+    if stage1.parameters.get("draw") != SPI_SPINE_STAGE1_DRAW:
+        raise ValueError("SPI income stage-1 draw drifted from the reviewed method.")
+    reference = stage1.parameters.get("reference_model")
+    if not isinstance(reference, Mapping):
+        raise ValueError("SPI income stage-1 reference model is not declared.")
+    if reference.get("seed") != seed + SPI_TRANSPORT_SEED_OFFSET:
+        raise ValueError(
+            "SPI reference forest seed drifted from the reviewed seed + 3 "
+            "derivation convention."
+        )
+    if reference.get("n_estimators") not in (None, qrf_estimators):
+        raise ValueError("SPI reference forest estimator count drifted.")
+    if reference.get("population") != SPI_SPINE_REFERENCE_POPULATION:
+        raise ValueError("SPI reference forest population drifted.")
+    if reference.get("folds") != SPI_TRANSPORT_FOLDS:
+        raise ValueError(
+            "SPI reference forest fold count drifted from the reviewed cross-fit."
+        )
+    if dict(reference.get("analogue_columns", {})) != dict(SPI_STAGE1_ANALOGUE_COLUMNS):
+        raise ValueError(
+            "SPI reference forest analogue columns drifted from the reviewed map."
+        )
+    identity = stage1.parameters.get("identity_uniforms")
+    if (
+        not isinstance(identity, Mapping)
+        or identity.get("key") != SPI_TRANSPORT_KEY_COLUMN
+        or identity.get("seed") != seed
+        or identity.get("salt") != f"{SPI_TRANSPORT_SALT}:<target>:<sign|quantile>"
+    ):
+        raise ValueError("SPI income stage-1 identity uniforms drifted.")
     if stage1.parameters.get("recipient_minimum_age") != SPI_MINIMUM_RECIPIENT_AGE:
         raise ValueError("SPI income recipient age domain drifted.")
     if stage1.parameters.get("recipient_role_column") != SPI_RECIPIENT_ROLE_COLUMN:
@@ -1185,6 +1591,10 @@ def _assert_income_stage_parameters(
             "zero_pension_age_reports_below_state_pension_age",
             SPI_SPINE_STATE_PENSION_AGE_GUARD,
         ),
+        (
+            "floor_spi_employment_pay_at_minimum_wage",
+            SPI_SPINE_EMPLOYMENT_PAY_FLOOR,
+        ),
     ):
         operation = _optional_operation(stage, kind)
         if operation is None:
@@ -1252,19 +1662,6 @@ def _assert_identity_matches_artifact(
             f"FRS tab {artifact['locator']!r} is {evidence['size_bytes']} bytes, "
             f"not the pinned {artifact['size_bytes']}."
         )
-
-
-def _coerce_declarations(
-    values: object,
-) -> tuple[UKZeroWeightStratumDeclaration, ...]:
-    if not isinstance(values, Sequence) or isinstance(values, str | bytes):
-        raise ValueError("zero-weight declarations must be a sequence.")
-    declarations = []
-    for value in values:
-        if not isinstance(value, Mapping):
-            raise ValueError("zero-weight declarations must be mappings.")
-        declarations.append(UKZeroWeightStratumDeclaration(**dict(value)))
-    return tuple(declarations)
 
 
 __all__ = [

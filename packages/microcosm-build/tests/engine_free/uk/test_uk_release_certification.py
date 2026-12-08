@@ -2,25 +2,24 @@
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import importlib.util
 import json
 from datetime import date
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from microcosm.build.country_spec import load_country_spec
-from microcosm.build.gate_battery import gate_signing_key_env
 from microcosm.build.uk_runtime import release_certification
 from microcosm.build.uk_runtime.calibration_run import (
     UK_CALIBRATION_GATE_SCOPE,
+    UK_LOCAL_DIAGNOSTIC_GATE_SCOPE,
     UK_LOCAL_GATE_SCOPE,
     UK_NATIONAL_GATE_SCOPE,
     UK_SHARED_GATE_IDS,
     UK_SPINE_GATE_SCOPE,
-    resign_uk_gate_report,
 )
 from microcosm.build.uk_runtime.cgt_projection import UK_CGT_PROJECTION_PINS_ENGINE
 from microcosm.build.uk_runtime.release_certification import (
@@ -45,17 +44,14 @@ def _load_fixture_module():
 
 
 _FIXTURES = _load_fixture_module()
-_TEST_KEY = _FIXTURES.TEST_KEY
 _green_certification_inputs_fixture = _FIXTURES.green_certification_inputs
 green_score_receipt = _FIXTURES.green_score_receipt
-_signing_key_fixture = _FIXTURES.signing_key
+GREEN_REFERENCE_RECORD = _FIXTURES.GREEN_REFERENCE_RECORD
+GREEN_REFERENCE_LABEL = _FIXTURES.GREEN_REFERENCE_LABEL
 _sha = _FIXTURES.sha256
 _stub_registry = _FIXTURES.stub_registry
 
-_SHARED_FIXTURES = (
-    _green_certification_inputs_fixture,
-    _signing_key_fixture,
-)
+_SHARED_FIXTURES = (_green_certification_inputs_fixture,)
 
 
 def test_scope_exclusions_cover_every_non_national_gate():
@@ -123,23 +119,39 @@ def test_parity_evidence_refuses_bare_name_grain():
     class _Registry:
         specs = ()
 
-    class _Reference:
-        input_entities = {}
-
     with pytest.raises(UKReleaseCertificationError, match="name@period"):
         uk_release_parity_evidence(
             _Frame(),
             diagnostics_targets=[{"name": "dwp.uc.households", "relative_error": 0.1}],
             reference_registry=_Registry(),
-            parity_reference=_Reference(),
         )
     evidence = uk_release_parity_evidence(
         _Frame(),
         diagnostics_targets=[{"name": "dwp.uc.households@2025", "relative_error": 0.1}],
         reference_registry=_Registry(),
-        parity_reference=_Reference(),
     )
+    # The export-surface gate reads the reference's columns from the cut's
+    # reference surface itself (microcosm#1095).
+    assert not hasattr(evidence, "reference_columns")
     assert evidence.candidate_targets == {"dwp.uc.households@2025"}
+    assert evidence.target_relative_errors == {"dwp.uc.households@2025": 0.1}
+    # A run built before María's ruling of 2026-10-26 dropped the withholding
+    # left a thin row's figures blank; the fit gate judges every row, so such
+    # a run is refused rather than certified without the row.
+    thin = "dwp.uc.payment_distribution_single_thin@2025"
+    with pytest.raises(UKReleaseCertificationError, match="withholds its model"):
+        uk_release_parity_evidence(
+            _Frame(),
+            diagnostics_targets=[
+                {"name": "dwp.uc.households@2025", "relative_error": 0.1},
+                {
+                    "name": thin,
+                    "relative_error": None,
+                    "metadata": {"model_figures_withheld": "model figures withheld"},
+                },
+            ],
+            reference_registry=_Registry(),
+        )
 
 
 def test_compose_green_certification(green_certification_inputs):
@@ -155,7 +167,7 @@ def test_compose_green_certification(green_certification_inputs):
         declared
     )
     assert certification["spec"]["certification_excluded_gate_ids"] == sorted(
-        UK_LOCAL_GATE_SCOPE
+        set(UK_LOCAL_GATE_SCOPE) | set(UK_LOCAL_DIAGNOSTIC_GATE_SCOPE)
     )
     assert certification["spec"]["shared_gate_ids"] == sorted(UK_SHARED_GATE_IDS)
     assert certification["doctrine"]["overrides"] == {
@@ -164,31 +176,15 @@ def test_compose_green_certification(green_certification_inputs):
     written = json.loads(
         green_certification_inputs["certification_path"].read_text(encoding="utf-8")
     )
-    assert written["attestation"]["signature"]
-    # The certification's own signature verifies under the release key, over
-    # the gate battery's canonical bytes (the form every signed UK report
-    # and the data contract's verifier share).
-    import hmac as hmac_module
-
-    from microcosm.build.gate_battery import canonical_report_bytes
-
-    unsigned = json.loads(json.dumps(written))
-    unsigned["attestation"]["signature"] = None
-    recomputed = hmac_module.new(
-        base64.b64decode(_TEST_KEY), canonical_report_bytes(unsigned), hashlib.sha256
-    ).hexdigest()
-    assert recomputed == written["attestation"]["signature"]
+    assert written["shippable"] is True
 
 
-def test_compose_verifies_parts_the_battery_signed_over_floats(
-    green_certification_inputs,
-):
+def test_compose_accepts_parts_that_carry_floats(green_certification_inputs):
     """A real battery report carries floats such as 1.0 and 1e-05.
 
-    The battery signs over its own canonical bytes, which render them as
-    Python does; the logbook's #628 form renders them as 1 and 0.00001, so
-    a verifier using it refused every real spine report while agreeing with
-    the float-free synthetic fixtures (the 3 October 2026 certifier run on
+    A verifier that re-rendered them in the logbook's #628 form (1 and
+    0.00001) refused every real spine report while agreeing with the
+    float-free synthetic fixtures (the 3 October 2026 certifier run on
     microcosm#1063's final build). The seam part gets such floats here and
     must still compose.
     """
@@ -200,7 +196,6 @@ def test_compose_verifies_parts_the_battery_signed_over_floats(
         "tiny_share": 1e-05,
         "plain": 0.5,
     }
-    _FIXTURES.resign_uk_gate_report(payload)
     seam_path.write_text(
         json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8"
     )
@@ -208,29 +203,13 @@ def test_compose_verifies_parts_the_battery_signed_over_floats(
         "sha256"
     ] = _sha(seam_path)
     certification = compose_uk_release_certification(**green_certification_inputs)
-    assert certification["attestation"]["signature"]
-
-
-def test_compose_refuses_tampered_part_signature(green_certification_inputs):
-    seam_path = green_certification_inputs["seam_report_path"]
-    payload = json.loads(seam_path.read_text(encoding="utf-8"))
-    payload["release_id"] = "dev-seam-tampered"
-    seam_path.write_text(
-        json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8"
-    )
-    # Keep the build record's byte pin in step so the signature check is
-    # the refusal that fires, not the identity join.
-    green_certification_inputs["build_record"]["artifacts"]["terminal_gate_json"][
-        "sha256"
-    ] = _sha(seam_path)
-    with pytest.raises(UKReleaseCertificationError, match="signature"):
-        compose_uk_release_certification(**green_certification_inputs)
+    assert certification["shippable"] is True
 
 
 def test_compose_refuses_entry_id_gap(green_certification_inputs):
     cut_path = green_certification_inputs["release_cut_report_path"]
     payload = json.loads(cut_path.read_text(encoding="utf-8"))
-    payload["gates"].pop("uk_qrf_tail_concentration")
+    payload["gates"].pop("uk_input_mass_parity")
     cut_path.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
     with pytest.raises(UKReleaseCertificationError, match="entry ids"):
         compose_uk_release_certification(**green_certification_inputs)
@@ -264,13 +243,12 @@ def test_compose_refuses_failing_release_blocking_entry(green_certification_inpu
 
 
 def _rewrite_seam_part(inputs, mutate):
-    """Mutate the seam part, re-sign it and keep the build record's byte pin
-    in step, so the refusal under test is the one that fires."""
+    """Mutate the seam part and keep the build record's byte pin in step, so
+    the refusal under test is the one that fires."""
 
     seam_path = inputs["seam_report_path"]
     payload = json.loads(seam_path.read_text(encoding="utf-8"))
     mutate(payload)
-    resign_uk_gate_report(payload)
     seam_path.write_text(
         json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8"
     )
@@ -279,12 +257,28 @@ def _rewrite_seam_part(inputs, mutate):
     )
 
 
+def test_compose_refuses_a_part_of_an_older_attestation_schema(
+    green_certification_inputs,
+):
+    """A part report written before signatures were removed (attestation
+    schema 6) comes from older code and cannot certify."""
+
+    def to_schema_6(payload):
+        payload["attestation"]["schema_version"] = 6
+
+    _rewrite_seam_part(green_certification_inputs, to_schema_6)
+    with pytest.raises(
+        UKReleaseCertificationError, match="attestation.schema_version must be 7"
+    ):
+        compose_uk_release_certification(**green_certification_inputs)
+
+
 def test_compose_refuses_a_seam_fence_projected_from_the_pins(
     green_certification_inputs,
 ):
     """Without an installed engine the seam states the projection from the
     manifest pins and the fence passes, drift-checked against itself; the
-    signed receipt says so, and that receipt can never certify a cut."""
+    receipt says so, and that receipt can never certify a cut."""
 
     def to_pins(payload):
         payload["gates"]["uk_cgt_projection_entrants"]["details"][
@@ -359,7 +353,7 @@ def test_compose_refuses_score_receipt_scored_on_another_artifact(
             {
                 "artifacts": {
                     "candidate": {"sha256": "8" * 64},
-                    "incumbent": {"sha256": candidate_sha},
+                    "reference": {"sha256": candidate_sha},
                 },
                 "provenance": {"inputs": [candidate_sha]},
             }
@@ -370,30 +364,66 @@ def test_compose_refuses_score_receipt_scored_on_another_artifact(
         compose_uk_release_certification(**green_certification_inputs)
 
 
-def test_compose_refuses_a_score_receipt_whose_verdict_is_not_passed(
+def test_compose_refuses_a_receipt_measured_against_another_reference(
     green_certification_inputs,
 ):
+    """The comparison must be with the cut's own reference (microcosm#1095)."""
     receipt = green_score_receipt(green_certification_inputs["candidate_sha256"])
-    receipt["evaluation"]["verdict"] = "failed"
-    receipt["evaluation"]["rule_1"]["passed"] = False
+    receipt["reference"]["build"] = (
+        "uk-frs-calibration-attempt-20261025T091414Z-a6299504"
+    )
     green_certification_inputs["score_receipt_path"].write_text(
         json.dumps(receipt), encoding="utf-8"
     )
-    with pytest.raises(UKReleaseCertificationError, match="verdict is 'failed'"):
+    with pytest.raises(UKReleaseCertificationError, match="another reference"):
         compose_uk_release_certification(**green_certification_inputs)
+
+    receipt = green_score_receipt(green_certification_inputs["candidate_sha256"])
+    receipt["artifacts"]["reference"]["sha256"] = "7" * 64
+    green_certification_inputs["score_receipt_path"].write_text(
+        json.dumps(receipt), encoding="utf-8"
+    )
+    with pytest.raises(UKReleaseCertificationError, match="another reference"):
+        compose_uk_release_certification(**green_certification_inputs)
+
+
+def test_compose_certifies_a_candidate_that_fits_worse_than_its_reference(
+    green_certification_inputs,
+):
+    """The comparison has no threshold: it is evidence, never a refusal."""
+    receipt = green_score_receipt(green_certification_inputs["candidate_sha256"])
+    receipt["evaluation"]["losses"] = {
+        "candidate_full_loss": 0.5,
+        "reference_full_loss": 0.01,
+    }
+    green_certification_inputs["score_receipt_path"].write_text(
+        json.dumps(receipt), encoding="utf-8"
+    )
+    certification = compose_uk_release_certification(**green_certification_inputs)
+    assert certification["shippable"] is True
+    assert certification["score_receipt"]["evaluation"]["candidate_full_loss"] == 0.5
 
 
 def test_compose_refuses_a_score_receipt_without_an_evaluation(
     green_certification_inputs,
 ):
-    # A receipt from the strict scorer carries the cross-pin but no verdict:
-    # rule 1 was never decided on a closed surface, so it cannot certify.
+    # A receipt without the head-to-head summary, or one scored against the
+    # enhanced FRS under the old strict rule, was not made against the cut's
+    # reference, so it cannot certify.
     receipt = green_score_receipt(green_certification_inputs["candidate_sha256"])
     del receipt["evaluation"]
     green_certification_inputs["score_receipt_path"].write_text(
         json.dumps(receipt), encoding="utf-8"
     )
-    with pytest.raises(UKReleaseCertificationError, match="no evaluation block"):
+    with pytest.raises(UKReleaseCertificationError, match="no schema-2 evaluation"):
+        compose_uk_release_certification(**green_certification_inputs)
+
+    receipt = green_score_receipt(green_certification_inputs["candidate_sha256"])
+    receipt["evaluation"] = {"schema_version": 1, "verdict": "passed"}
+    green_certification_inputs["score_receipt_path"].write_text(
+        json.dumps(receipt), encoding="utf-8"
+    )
+    with pytest.raises(UKReleaseCertificationError, match="no schema-2 evaluation"):
         compose_uk_release_certification(**green_certification_inputs)
 
 
@@ -413,9 +443,9 @@ def test_compose_refuses_a_score_receipt_pruned_through_an_unlisted_measure(
     green_certification_inputs,
 ):
     """Pruning from both arms is doctrine: a measure the scorer pruned must
-    carry a signed entry on the reviewed incumbent-unresolvable register."""
+    carry a signed entry on the reviewed reference-unresolvable register."""
     receipt = green_score_receipt(green_certification_inputs["candidate_sha256"])
-    receipt["incumbent_unresolvable_pruned"].update(
+    receipt["reference_unresolvable_pruned"].update(
         {"n_pruned": 1, "n_scored": 306, "measures": ["benunit.not_reviewed"]}
     )
     receipt["evaluation"]["scored_surface"].update({"n_pruned": 1, "n_scored": 306})
@@ -430,7 +460,7 @@ def test_compose_refuses_a_score_receipt_pruned_through_an_unlisted_measure(
     def _listed(approved_on: str, expires_on: str):
         return {
             "benunit.not_reviewed": UKReviewedExclusion(
-                reason="the incumbent never carried it",
+                reason="the reference never carried it",
                 approved_by="juaristi22",
                 adjudication="microcosm#823 (test)",
                 approved_on=approved_on,
@@ -475,27 +505,123 @@ def test_compose_refuses_a_build_record_without_a_recorded_parent(
         compose_uk_release_certification(**green_certification_inputs)
 
 
-def test_certification_summarises_the_score_receipt_verdict(
+def test_certification_names_its_reference_and_summarises_the_comparison(
     green_certification_inputs,
 ):
     certification = compose_uk_release_certification(**green_certification_inputs)
+    assert certification["schema_version"] == 3
+    assert certification["reference"] == {
+        "release": GREEN_REFERENCE_RECORD["release"],
+        "build": GREEN_REFERENCE_RECORD["build"],
+        "filename": GREEN_REFERENCE_RECORD["filename"],
+        "sha256": GREEN_REFERENCE_RECORD["sha256"],
+        "built_with_model_package": GREEN_REFERENCE_RECORD["built_with_model_package"],
+        "selection": "current",
+    }
+    assert certification["score_receipt"]["filename"] == "score_vs_reference.json"
     assert certification["score_receipt"]["evaluation"] == {
-        "verdict": "passed",
+        "reference": GREEN_REFERENCE_LABEL,
         "n_scored": 307,
         "n_pruned": 0,
         "n_surface": 307,
         "candidate_full_loss": 0.0096,
-        "incumbent_full_loss": 0.211,
+        "reference_full_loss": 0.0101,
+        "candidate_lower_count": 293,
+        "reference_lower_count": 12,
+        "equal_count": 2,
     }
 
 
-def test_compose_refuses_absent_signing_key(green_certification_inputs, monkeypatch):
-    monkeypatch.delenv(gate_signing_key_env("uk"))
-    with pytest.raises(UKReleaseCertificationError, match="must be set"):
-        compose_uk_release_certification(**green_certification_inputs)
+def test_the_certification_records_each_report_digest_and_no_signature(
+    green_certification_inputs,
+):
+    """The certification ties each report to the dataset by SHA-256 alone."""
+
+    compose_uk_release_certification(**green_certification_inputs)
+    written = json.loads(
+        green_certification_inputs["certification_path"].read_text(encoding="utf-8")
+    )
+    assert written["schema_version"] == 3
+    assert "attestation" not in written
+    assert (
+        written["candidate"]["sha256"]
+        == (green_certification_inputs["candidate_sha256"])
+    )
+    for part_name, input_name in (
+        ("spine", "spine_report_path"),
+        ("calibration_seam", "seam_report_path"),
+        ("release_cut", "release_cut_report_path"),
+    ):
+        assert written["parts"][part_name]["sha256"] == _sha(
+            green_certification_inputs[input_name]
+        )
+    assert written["score_receipt"]["sha256"] == _sha(
+        green_certification_inputs["score_receipt_path"]
+    )
 
 
-def test_release_cut_battery_runs_and_signs(tmp_path: Path, monkeypatch):
+def test_compose_needs_no_signing_key(green_certification_inputs, monkeypatch):
+    monkeypatch.delenv("MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY", raising=False)
+    try:
+        certification = compose_uk_release_certification(**green_certification_inputs)
+    except UKReleaseCertificationError as error:
+        pytest.fail(f"certifying asked for a signing key: {error}")
+    assert certification["shippable"] is True
+
+
+def test_finalizing_a_scoped_report_needs_no_signing_key(monkeypatch):
+    from microcosm.build.uk_runtime.calibration_run import (
+        finalize_uk_scoped_gate_report,
+    )
+
+    monkeypatch.delenv("MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY", raising=False)
+    payload = {"attestation": {"schema_version": 7}}
+    try:
+        finalize_uk_scoped_gate_report(
+            payload,
+            posture="release_cut",
+            scope_exclusions={"uk_other_gate": "another part runs it"},
+            aggregate_admin_measurement=None,
+        )
+    except RuntimeError as error:
+        pytest.fail(f"finalizing asked for a signing key: {error}")
+    assert payload == {
+        "attestation": {"schema_version": 7},
+        "posture": "release_cut",
+        "scope_exclusions": {"uk_other_gate": "another part runs it"},
+        "aggregate_admin_measurement": None,
+    }
+
+
+def test_release_cut_battery_refuses_a_compiled_period_with_no_unsupported_report(
+    tmp_path: Path,
+):
+    # The compile-parity gates read an unresolved reference as ledger_absent
+    # only from the compile's own report, so a period that was compiled must
+    # bring its report, empty or not.
+    with pytest.raises(ValueError, match=r"national compile reported no .*\['2025'\]"):
+        run_uk_release_cut_battery(
+            object(),
+            report_path=tmp_path / "release_cut_gates.json",
+            release_id="uk-757-first-certified-cut",
+            diagnostics_sha256="a" * 64,
+            coverage_engine=object(),
+            build_stage_names=("frs_spine",),
+            ledger_registries={2025: object()},
+            local_ledger_registries={2025: object()},
+            ledger_unsupported={},
+            local_ledger_unsupported={2025: ()},
+            parity_evidence=object(),
+            fit_weight_records=None,
+            input_mass_reference={},
+            reference_surface=object(),
+            exclusions_evaluated_on=date(2026, 8, 27),
+            gate_registry=_stub_registry(),
+            spine_frame=object(),
+        )
+
+
+def test_release_cut_battery_runs_and_writes_its_report(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(
         release_certification,
         "uk_aggregate_admin_totals",
@@ -509,11 +635,14 @@ def test_release_cut_battery_runs_and_signs(tmp_path: Path, monkeypatch):
         diagnostics_sha256="a" * 64,
         coverage_engine=object(),
         build_stage_names=("frs_spine",),
-        ledger_registries={2023: object(), 2025: object()},
+        ledger_registries={2025: object()},
         local_ledger_registries={2025: object()},
-        parity_evidence=object(),
+        ledger_unsupported={2025: ()},
+        local_ledger_unsupported={2025: ()},
+        parity_evidence=SimpleNamespace(),
         fit_weight_records=None,
         input_mass_reference={},
+        reference_surface=SimpleNamespace(),
         exclusions_evaluated_on=date(2026, 8, 27),
         gate_registry=_stub_registry(),
         spine_frame=object(),
@@ -527,9 +656,14 @@ def test_release_cut_battery_runs_and_signs(tmp_path: Path, monkeypatch):
         set(UK_SPINE_GATE_SCOPE)
         | set(UK_CALIBRATION_GATE_SCOPE)
         | set(UK_LOCAL_GATE_SCOPE)
+        | set(UK_LOCAL_DIAGNOSTIC_GATE_SCOPE)
     ) - set(UK_NATIONAL_GATE_SCOPE)
     on_disk = json.loads(report_path.read_text(encoding="utf-8"))
-    assert on_disk["attestation"]["signature"] == payload["attestation"]["signature"]
+    assert (
+        on_disk["attestation"]["gate_outcomes_sha256"]
+        == (payload["attestation"]["gate_outcomes_sha256"])
+    )
+    assert "signature" not in on_disk["attestation"]
 
 
 def test_certification_fields_mirror_the_data_contract(green_certification_inputs):
@@ -545,34 +679,356 @@ def test_certification_fields_mirror_the_data_contract(green_certification_input
 
 
 def test_compose_refuses_a_receipt_scored_under_another_register(
-    green_certification_inputs,
+    green_certification_inputs, monkeypatch
 ):
     """Against the committed register of record, the receipt's register
     digest must be the committed one (review A2, second half)."""
-    from datetime import date
+    from microcosm.build.uk_runtime import candidate_score
+    from microcosm.build.uk_runtime.weighted_integrity import UKReviewedExclusion
 
-    from microcosm.build.uk_runtime.candidate_score import (
-        load_uk_incumbent_unresolvable_measures,
-        uk_incumbent_unresolvable_register_digest,
+    measure = "benunit.reviewed_for_this_reference"
+    monkeypatch.setattr(
+        candidate_score,
+        "load_uk_reference_unresolvable_measures",
+        lambda *, reference_label, source=None: (
+            {
+                measure: UKReviewedExclusion(
+                    reason="the reference never carried it",
+                    approved_by="juaristi22",
+                    adjudication="microcosm#1095 (test)",
+                    approved_on="2026-08-01",
+                    expires_on="2027-03-01",
+                )
+            }
+            if reference_label == GREEN_REFERENCE_LABEL
+            else {}
+        ),
     )
-
-    measure = sorted(load_uk_incumbent_unresolvable_measures())[0]
     receipt = green_score_receipt(green_certification_inputs["candidate_sha256"])
-    receipt["incumbent_unresolvable_pruned"].update(
+    receipt["reference_unresolvable_pruned"].update(
         {"n_pruned": 1, "n_scored": 306, "measures": [measure]}
     )
-    receipt["incumbent_unresolvable_pruned"]["reviewed_register"]["sha256"] = "0" * 64
+    receipt["reference_unresolvable_pruned"]["reviewed_register"]["sha256"] = "0" * 64
     receipt["evaluation"]["scored_surface"].update({"n_pruned": 1, "n_scored": 306})
     path = green_certification_inputs["score_receipt_path"]
     path.write_text(json.dumps(receipt), encoding="utf-8")
-    # Inside the committed entries' window (they take force 2026-09-22).
-    green_certification_inputs["exclusions_evaluated_on"] = date(2026, 10, 1)
     with pytest.raises(UKReleaseCertificationError, match="not the committed register"):
         compose_uk_release_certification(**green_certification_inputs)
 
-    receipt["incumbent_unresolvable_pruned"]["reviewed_register"]["sha256"] = (
-        uk_incumbent_unresolvable_register_digest()["sha256"]
+    receipt["reference_unresolvable_pruned"]["reviewed_register"]["sha256"] = (
+        candidate_score.uk_reference_unresolvable_register_digest()["sha256"]
     )
     path.write_text(json.dumps(receipt), encoding="utf-8")
     certification = compose_uk_release_certification(**green_certification_inputs)
     assert certification["score_receipt"]["evaluation"]["n_pruned"] == 1
+
+
+def test_compose_refuses_a_reference_that_is_the_candidate_itself(
+    green_certification_inputs,
+):
+    """The review of microcosm#1574 (S1): after the cut's own promotion,
+    re-resolving would compare the candidate with itself."""
+
+    by_sha = dict(green_certification_inputs)
+    by_sha["reference_record"] = {
+        **by_sha["reference_record"],
+        "sha256": by_sha["candidate_sha256"],
+    }
+    with pytest.raises(UKReleaseCertificationError, match="candidate itself"):
+        compose_uk_release_certification(**by_sha)
+    by_build = dict(green_certification_inputs)
+    by_build["build_record"] = {
+        **by_build["build_record"],
+        "build_id": by_build["reference_record"]["build"],
+    }
+    with pytest.raises(UKReleaseCertificationError, match="candidate itself"):
+        compose_uk_release_certification(**by_build)
+
+
+def test_compose_refuses_a_reference_of_another_line(green_certification_inputs):
+    inputs = dict(green_certification_inputs)
+    inputs["reference_record"] = {
+        **inputs["reference_record"],
+        "release": "microcosm-uk-2024-25-dense",
+    }
+    with pytest.raises(UKReleaseCertificationError, match="national line"):
+        compose_uk_release_certification(**inputs)
+
+
+def test_the_certification_records_the_change_since_the_baseline(
+    green_certification_inputs,
+):
+    """The review of microcosm#1574 (S5): each certification records its
+    change since a fixed baseline, chained from its reference's."""
+
+    mass = _FIXTURES.GREEN_SINCE_BASELINE_MASS
+    coverage = _FIXTURES.GREEN_SINCE_BASELINE_COVERAGE
+
+    certification = compose_uk_release_certification(**green_certification_inputs)
+    assert certification["since_baseline"] == {
+        "baseline": mass["baseline"],
+        # The chain starts at the national line's origin: no restart.
+        "restarted_from": None,
+        "input_mass_ratios": mass["ratios"],
+        # Round 2 of the review: the columns that left the chain stay listed.
+        "input_mass_left": mass["left"],
+        "baseline_inputs": coverage["inputs"],
+        "inputs_dropped": coverage["dropped"],
+    }
+
+
+def _release_cut_since(baseline: str, *, left: dict | None = None) -> dict:
+    mass = {"baseline": baseline, "ratios": {"employment_income": 1.1}}
+    if left is not None:
+        mass["left"] = left
+    return {
+        "gates": {
+            "uk_input_mass_parity": {"details": {"since_baseline": mass}},
+            "uk_release_input_coverage": {
+                "details": {
+                    "since_baseline": {
+                        "baseline": baseline,
+                        "inputs": ["employment_income"],
+                        "dropped": [],
+                    }
+                }
+            },
+        }
+    }
+
+
+def test_a_chain_that_restarted_says_so():
+    """Round 2 of the review of microcosm#1574: a chain that starts at any
+    build but the national line's origin has restarted, and the
+    certification records where the line's chain began."""
+
+    from microcosm.build.uk_runtime.cut_reference import (
+        UK_NATIONAL_SINCE_BASELINE_ORIGIN,
+    )
+    from microcosm.build.uk_runtime.release_certification import _since_baseline
+
+    origin = _since_baseline(
+        _release_cut_since(UK_NATIONAL_SINCE_BASELINE_ORIGIN, left={})
+    )
+    assert origin["restarted_from"] is None
+    restarted = _since_baseline(
+        _release_cut_since("microcosm-uk-2024-25-national@older", left={})
+    )
+    assert restarted["baseline"] == "microcosm-uk-2024-25-national@older"
+    assert restarted["restarted_from"] == UK_NATIONAL_SINCE_BASELINE_ORIGIN
+
+
+def test_compose_refuses_a_release_cut_with_no_record_since_the_baseline():
+    from microcosm.build.uk_runtime.release_certification import _since_baseline
+
+    with pytest.raises(UKReleaseCertificationError, match="no change since"):
+        _since_baseline({"gates": {"uk_input_mass_parity": {"details": {}}}})
+    # Evidence from before the record listed the columns that leave it.
+    with pytest.raises(UKReleaseCertificationError, match="no change since"):
+        _since_baseline(_release_cut_since("microcosm-uk-2024-25-national@a"))
+    mixed = {
+        "gates": {
+            "uk_input_mass_parity": {
+                "details": {
+                    "since_baseline": {
+                        "baseline": "microcosm-uk-2024-25-national@a",
+                        "ratios": {},
+                        "left": {},
+                    }
+                }
+            },
+            "uk_release_input_coverage": {
+                "details": {
+                    "since_baseline": {
+                        "baseline": "microcosm-uk-2024-25-national@b",
+                        "inputs": [],
+                        "dropped": [],
+                    }
+                }
+            },
+        }
+    }
+    with pytest.raises(UKReleaseCertificationError, match="one national baseline"):
+        _since_baseline(mixed)
+
+
+# ---------------------------------------------------------------------------
+# The certifier's half of the geography binding check (microcosm#931)
+# ---------------------------------------------------------------------------
+
+_GEOGRAPHY_LEAD = (
+    "a national release certifies only a spine of one geographic clone whose "
+    "geography binding is a release's (microcosm#931); "
+)
+
+
+def _geography_refusal(inputs) -> str:
+    """Compose ``inputs``, which the geography check must refuse, and return
+    the refusal past its lead; no certification is written."""
+    with pytest.raises(UKReleaseCertificationError) as refused:
+        compose_uk_release_certification(**inputs)
+    assert not inputs["certification_path"].exists()
+    message = str(refused.value)
+    assert message.startswith(_GEOGRAPHY_LEAD), message
+    return message[len(_GEOGRAPHY_LEAD) :]
+
+
+def _pins(geography: dict, index: int) -> dict:
+    from microcosm.build.uk_runtime.atomic_area_support import SYSTEMS
+
+    return geography["support_pins"][SYSTEMS[index]]
+
+
+def _system(index: int) -> str:
+    from microcosm.build.uk_runtime.atomic_area_support import SYSTEMS
+
+    return SYSTEMS[index]
+
+
+_CONDITIONED = "is not the registered conditioned support"
+
+
+@pytest.mark.parametrize(
+    ("mutate", "failure"),
+    [
+        pytest.param(
+            lambda g: g.update(assignment="uniform"),
+            "assignment is not 'atomic'",
+            id="assignment",
+        ),
+        pytest.param(
+            lambda g: g.update(identity="household_id"),
+            "identity is not 'geography_household_key'",
+            id="identity",
+        ),
+        pytest.param(
+            lambda g: g.update(definition_sha256="f" * 63),
+            "definition_sha256 is not a SHA-256 hex digest",
+            id="definition",
+        ),
+        pytest.param(
+            lambda g: _pins(g, 0).update(sha256="0" * 64),
+            f"support_pins.{_system(0)} {_CONDITIONED}",
+            id="pin-digest",
+        ),
+        pytest.param(
+            lambda g: _pins(g, 1).update(size_bytes=float(_pins(g, 1)["size_bytes"])),
+            f"support_pins.{_system(1)} {_CONDITIONED}",
+            id="pin-size-type",
+        ),
+        pytest.param(
+            lambda g: g["support_pins"].pop(_system(2)),
+            f"support_pins.{_system(2)} {_CONDITIONED}",
+            id="pin-missing",
+        ),
+        pytest.param(
+            lambda g: g["support_pins"].update(extra=dict(_pins(g, 0))),
+            "support_pins names a system the register does not",
+            id="pin-extra-system",
+        ),
+        pytest.param(
+            lambda g: g.update(stream=[*g["stream"][:3], g["stream"][3] + 1]),
+            "stream is not the spine's area stream at its declared seed",
+            id="stream-seed",
+        ),
+        pytest.param(
+            lambda g: g.update(stream=[*g["stream"][:3], float(g["stream"][3])]),
+            "stream is not the spine's area stream at its declared seed",
+            id="stream-type",
+        ),
+        pytest.param(
+            lambda g: g.update(register="synthetic"),
+            "register is not 'sources.yaml'",
+            id="register",
+        ),
+    ],
+)
+def test_compose_refuses_a_spine_binding_a_release_cannot_carry(
+    green_certification_inputs, mutate, failure
+):
+    """The certifier's half of the binding check (microcosm#931): the spine
+    sidecar's geography block is held, at K = 1, to the helper the dense
+    release pre-flight holds a candidate's binding to
+    (country_adapter.uk_spine_geography_binding_failures). One case per
+    failure class of the block's fields; each refusal names the field and
+    never its value, and no certification is written."""
+    mutate(green_certification_inputs["spine_sidecar"]["geography"])
+    assert _geography_refusal(green_certification_inputs) == (
+        f"the spine sidecar's binding fails: {failure}."
+    )
+
+
+@pytest.mark.parametrize("clones", [0, 3, 15, True, 1.0, "1", None])
+def test_compose_refuses_a_spine_of_another_clone_count(
+    green_certification_inputs, clones
+):
+    """The national line certifies a spine of one geographic clone, its count
+    the int one: the binding check's clone-count class (microcosm#931)."""
+    green_certification_inputs["spine_sidecar"]["geographic_clone_count"] = clones
+    assert _geography_refusal(green_certification_inputs) == (
+        "the spine sidecar's binding fails: geographic_clone_count is not K = 1."
+    )
+
+
+def test_compose_reads_a_sidecar_without_a_clone_count_as_one_clone(
+    green_certification_inputs,
+):
+    """A sidecar that records no clone count describes a spine of one clone,
+    as the bound checkpoint reads it (microcosm#931)."""
+    del green_certification_inputs["spine_sidecar"]["geographic_clone_count"]
+    certification = compose_uk_release_certification(**green_certification_inputs)
+    assert certification["shippable"] is True
+
+
+@pytest.mark.parametrize("clones", [1, 15])
+@pytest.mark.parametrize("geography", ["absent", None, {}, "atomic"])
+def test_compose_refuses_a_spine_that_records_no_geography_binding(
+    green_certification_inputs, geography, clones
+):
+    """A spine that runs no area draw writes no geography block, and the
+    certifier refuses it as recording none, naming K too where it is not one
+    (microcosm#931)."""
+    sidecar = green_certification_inputs["spine_sidecar"]
+    sidecar["geographic_clone_count"] = clones
+    if geography == "absent":
+        del sidecar["geography"]
+    else:
+        sidecar["geography"] = geography
+    expected = (
+        "the spine sidecar records no geography binding (a spine that runs no "
+        "area draw writes none)"
+    )
+    if clones != 1:
+        expected += ", and its geographic_clone_count is not K = 1"
+    assert _geography_refusal(green_certification_inputs) == expected + "."
+
+
+def test_compose_refuses_a_binding_off_the_register(
+    green_certification_inputs, monkeypatch
+):
+    """The block's support pins are held to sources.yaml's conditioned
+    register, whatever the sidecar holds: a register whose supports are not
+    the ones the spine's areas were drawn on refuses every system's pin
+    (microcosm#931)."""
+    from test_support.microcosm_build.uk_full_build_cli import (
+        SYNTHETIC_SUPPORT_PINS,
+        patch_support_register,
+    )
+
+    patch_support_register(
+        monkeypatch,
+        pins={
+            system: {
+                "sha256": hashlib.sha256(system.encode()).hexdigest(),
+                "size_bytes": pin["size_bytes"],
+            }
+            for system, pin in SYNTHETIC_SUPPORT_PINS.items()
+        },
+    )
+    assert _geography_refusal(green_certification_inputs) == (
+        "the spine sidecar's binding fails: "
+        + "; ".join(
+            f"support_pins.{system} {_CONDITIONED}" for system in SYNTHETIC_SUPPORT_PINS
+        )
+        + "."
+    )

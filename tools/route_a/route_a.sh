@@ -3,11 +3,41 @@
 # --base-h5 release candidate on the committed labelled Ledger feed, then the
 # release-gate preflight and the publisher's offline --preflight-only check.
 #
-# Builds a release candidate, runs offline preflights, and leaves publication
-# to Max. Release staging telemetry is enabled unless ROUTE_A_STAGING=0.
+# Builds the base and the release's build, and stops there: the build is
+# written, checked by its own gates and recorded, and nothing is publishable.
+# Before the release starts, its gates are dry-run on the fresh base
+# (ROUTE_A_DRY_RUN=1, the default), so a certain failure stops the run in
+# minutes, not hours. A build has no tier. --certify (or ROUTE_A_CERTIFY=1)
+# on the same RUN_ROOT then certifies that build at the tier
+# ROUTE_A_CERTIFY_TIER chooses (the release's post-export checks and its
+# manifests, tools/certify_us_national_build.py), runs the offline
+# preflights, and leaves publication to Max (microcosm#1585 item 11). A build
+# that failed its release gates is kept, and only
+# ROUTE_A_CERTIFY_TIER=evidence, with an owner for each failure, certifies
+# it. Release and certification staging telemetry is enabled unless
+# ROUTE_A_STAGING=0.
 #
-# Usage: ./route_a.sh [--resolve]
-# --resolve fetches refs, hashes inputs, and checks commit pins; no stages run.
+# Usage: ./route_a.sh [--resolve|--rebuild|--probe|--certify|--sample]
+#   (none)     builds: the base, its preflight, the release-gate dry run and
+#              the release, which calibrates, exports and checks the build,
+#              then stops with ROUTE_A_BUILT.json. Accepted stages are skipped.
+# --resolve    fetches refs, hashes inputs, and checks commit pins; no stages.
+# --rebuild    sets the accepted build aside (it stays on disk) and builds the
+#              release again on the accepted base, under a new build ID.
+# --probe      probes the accepted build on a 5% household sample with
+#              certification's own post-export checks (about 10 hours), and
+#              stops. It certifies nothing.
+# --certify    runs every stage, certification included; accepted stages are
+#              skipped, so after a build it certifies that build.
+# --sample     builds no base: draws a household sample (5% by default) of
+#              the base H5 SAMPLE_BASE_H5 names, which SAMPLE_BASE_SHA pins,
+#              with tools/sample_us_base_households.py, dry-runs the release's
+#              gates on it, and builds the release on it with --sample-receipt,
+#              without staging, each stage stopped above 28 GiB of memory.
+#              It stops at the build record with ROUTE_A_SAMPLED.json and
+#              certifies nothing. With SAMPLE_DRAWN_RECEIPT and
+#              SAMPLE_DRAWN_SHA it draws no sample and builds on the one
+#              another run drew (tools/run_us_before_after.py does this).
 # Settings come from ROUTE_A_ENV, defaulting to route_a.env beside this script.
 # Accepted stages are skipped on restart. Live supervisors are waited for;
 # failed attempts are moved aside. Releases use fresh IDs and shared caches.
@@ -22,12 +52,20 @@ TOKEN_WRAPPER=$SCRIPT_DIR/with_hf_token.sh
 GIB=1073741824
 
 MODE=run
+CERTIFY_FLAG=0
+REBUILD=0
+USAGE="usage: $0 [--resolve|--rebuild|--probe|--certify|--sample]"
 case "${1:-}" in
   --resolve|--dry-run) MODE=resolve ;;
+  --certify) CERTIFY_FLAG=1 ;;
+  --rebuild) REBUILD=1 ;;
+  --probe) MODE=probe ;;
+  --sample) MODE=sample ;;
   "") ;;
   -h|--help) sed -n '2,/^set +x$/p' "$0"; exit 0 ;;
-  *) echo "usage: $0 [--resolve]" >&2; exit 64 ;;
+  *) echo "$USAGE" >&2; exit 64 ;;
 esac
+[ $# -le 1 ] || { echo "$USAGE (one mode at a time)" >&2; exit 64; }
 
 [ -f "$ROUTE_A_ENV" ] || { echo "missing settings: $ROUTE_A_ENV (copy route_a.env.example)" >&2; exit 64; }
 # shellcheck source=/dev/null
@@ -39,24 +77,127 @@ esac
 : "${LADDER:?set LADDER}" "${SSI:?set SSI}" "${SCF:?set SCF}"
 : "${AGENT_SECRET:?set AGENT_SECRET}" "${ROUTE_A_STAGING=1}" "${RELEASE_RAM_GIB:=50}"
 case "$ROUTE_A_STAGING" in 0|1) ;; *) echo "ROUTE_A_STAGING must be 0 or 1" >&2; exit 64 ;; esac
+: "${ROUTE_A_CERTIFY=0}"
+[ "$CERTIFY_FLAG" = 1 ] && ROUTE_A_CERTIFY=1
+case "$ROUTE_A_CERTIFY" in 0|1) ;; *) echo "ROUTE_A_CERTIFY must be 0 or 1" >&2; exit 64 ;; esac
+# The tier certification chooses (microcosm#1585 item 11): certified, into the
+# national release, or evidence, into the evidence release, with the per-run
+# owners file ROUTE_A_EVIDENCE_FAILURE_OWNERS (an absolute path) checked ahead
+# of the standing register.
+: "${ROUTE_A_CERTIFY_TIER=certified}" "${ROUTE_A_EVIDENCE_FAILURE_OWNERS=}"
+case "$ROUTE_A_CERTIFY_TIER" in certified|evidence) ;; *) echo "ROUTE_A_CERTIFY_TIER must be certified or evidence" >&2; exit 64 ;; esac
+if [ -n "$ROUTE_A_EVIDENCE_FAILURE_OWNERS" ]; then
+  [ "$ROUTE_A_CERTIFY_TIER" = evidence ] || { echo "ROUTE_A_EVIDENCE_FAILURE_OWNERS needs ROUTE_A_CERTIFY_TIER=evidence" >&2; exit 64; }
+  case "$ROUTE_A_EVIDENCE_FAILURE_OWNERS" in /*) ;; *) echo "ROUTE_A_EVIDENCE_FAILURE_OWNERS must be an absolute path" >&2; exit 64 ;; esac
+fi
+# The release and its dry run run under a memory limit (the supervisor stops a
+# stage whose processes' resident memory passes it), and wait for free memory
+# before they start; the prefetch waits for its own amount.
+RELEASE_RSS_LIMIT_GIB=110
+PREFETCH_RAM_GIB=12
+# --sample: the base H5 it samples, pinned by its sha256, the fraction of its
+# source households it draws and the draw's seed. A sample run stays within a
+# 32 GB machine: every stage it runs is stopped above SAMPLE_MEMORY_LIMIT_GIB.
+# The sampler, the dry run and the release wait for SAMPLE_RAM_GIB of free
+# memory (8 by default), its own setting, so a settings file's RELEASE_RAM_GIB
+# for full builds does not apply, and the prefetch waits for at most that. It
+# never stages and never certifies. SAMPLE_DRAWN_RECEIPT and SAMPLE_DRAWN_SHA,
+# together, name a sample another run drew with these settings, by its
+# sampler's receipt and its sampled H5's sha256: the run draws none and builds
+# on that one, so two commits' builds read the same households.
+SAMPLE_MEMORY_LIMIT_GIB=28
+if [ "$MODE" = sample ]; then
+  [ -n "${SAMPLE_BASE_H5:-}" ] || { echo "--sample needs SAMPLE_BASE_H5, the base H5 it samples" >&2; exit 64; }
+  [[ ${SAMPLE_BASE_SHA:-} =~ ^[0-9a-f]{64}$ ]] || { echo "--sample needs SAMPLE_BASE_SHA, the sha256 of SAMPLE_BASE_H5 in 64 lowercase hexadecimal digits" >&2; exit 64; }
+  : "${SAMPLE_FRACTION:=0.05}" "${SAMPLE_SEED:=0}" "${SAMPLE_RAM_GIB:=8}"
+  : "${SAMPLE_DRAWN_RECEIPT:=}" "${SAMPLE_DRAWN_SHA:=}"
+  if [ -n "$SAMPLE_DRAWN_RECEIPT" ] && [ -z "$SAMPLE_DRAWN_SHA" ]; then
+    echo "SAMPLE_DRAWN_RECEIPT needs SAMPLE_DRAWN_SHA, the sha256 of the sampled H5 its receipt names" >&2; exit 64
+  fi
+  if [ -n "$SAMPLE_DRAWN_SHA" ]; then
+    [ -n "$SAMPLE_DRAWN_RECEIPT" ] || { echo "SAMPLE_DRAWN_SHA needs SAMPLE_DRAWN_RECEIPT, the receipt of the sample another run drew" >&2; exit 64; }
+    [[ $SAMPLE_DRAWN_SHA =~ ^[0-9a-f]{64}$ ]] || { echo "SAMPLE_DRAWN_SHA must be the sha256 of the drawn sample's H5 in 64 lowercase hexadecimal digits" >&2; exit 64; }
+  fi
+  [[ $SAMPLE_FRACTION =~ ^(0?\.[0-9]*[1-9][0-9]*|1(\.0+)?)$ ]] || { echo "SAMPLE_FRACTION must be a decimal above 0 and at most 1, such as 0.05" >&2; exit 64; }
+  [[ $SAMPLE_SEED =~ ^[0-9]+$ ]] || { echo "SAMPLE_SEED must be a whole number" >&2; exit 64; }
+  if ! [[ $SAMPLE_RAM_GIB =~ ^[1-9][0-9]?$ ]] || [ "$SAMPLE_RAM_GIB" -gt "$SAMPLE_MEMORY_LIMIT_GIB" ]; then
+    echo "SAMPLE_RAM_GIB must be a whole number of GiB from 1 to $SAMPLE_MEMORY_LIMIT_GIB" >&2; exit 64
+  fi
+  [ "$ROUTE_A_CERTIFY" = 0 ] || { echo "--sample stops at the build record and certifies nothing: set ROUTE_A_CERTIFY=0" >&2; exit 64; }
+  ROUTE_A_STAGING=0
+  RELEASE_RAM_GIB=$SAMPLE_RAM_GIB
+  RELEASE_RSS_LIMIT_GIB=$SAMPLE_MEMORY_LIMIT_GIB
+  [ "$SAMPLE_RAM_GIB" -lt "$PREFETCH_RAM_GIB" ] && PREFETCH_RAM_GIB=$SAMPLE_RAM_GIB
+fi
 mkdir -p "$RUN_ROOT"
 LOG=$RUN_ROOT/route_a.log
 : "${COMMIT:=}" "${REQUIRE_ON_MAIN:=1}" "${REQUIRE_SPM_ROLE:=1}" "${PREFLIGHT_COMMIT:=}"
 : "${PREFLIGHT_NEW_LINEAGE_ARGS:=}" "${EARLY_START_AFTER_HEAVY:=0}" "${PRUNE_BASE_CHECKPOINTS:=0}"
 : "${RELEASE_DESPITE_PREFLIGHT_FAIL:=0}" "${RELEASE_EXTRA_ARGS:=}" "${EXPORT_MASS_REF_H5:=}"
 : "${RESOURCE_WAIT_HOURS:=12}"
+# 1 stops after the base, the base preflight and the release config, before
+# the multi-day release, so the operator can dry-run the release's gates on
+# this base (tools/dry_run_us_release_gates.py, microcosm#1042; ruled for the
+# next national build on 17 Nov 2026). Rerun with 0 to continue: accepted
+# stages are kept.
+: "${STOP_BEFORE_RELEASE:=0}"
+case "$STOP_BEFORE_RELEASE" in 0|1) ;; *) echo "STOP_BEFORE_RELEASE must be 0 or 1" >&2; exit 64 ;; esac
+# 1, the default, dry-runs the release's gates on the fresh base as a stage
+# of its own before the release starts (tools/dry_run_us_release_gates.py):
+# exit 0 (clean) or 2 (AT-RISK only) lets the release start, and 1, a
+# certain failure, stops the run. 0 skips it.
+: "${ROUTE_A_DRY_RUN:=1}"
+case "$ROUTE_A_DRY_RUN" in 0|1) ;; *) echo "ROUTE_A_DRY_RUN must be 0 or 1" >&2; exit 64 ;; esac
+# uv sync takes the newest installed CPython unless told otherwise, and the
+# lock's torch wheels stop at cp314; a fresh worktree on 3.15 fails to sync.
+: "${UV_SYNC_PYTHON:=3.14}"
+# The base's household location rule (microcosm#1047, #696). legacy, the
+# default, is the published run's: a congressional district drawn from SOI
+# return counts, then a block within it. block_v1 draws one 2020 census block
+# per household within its CPS ASEC source geography and takes every other
+# geography, the district included, from that block. It needs a block ladder
+# that carries each block's PUMA.
+: "${LOCATION_RULE:=legacy}"
+case "$LOCATION_RULE" in
+  legacy|block_v1) ;;
+  *) echo "LOCATION_RULE must be legacy or block_v1" >&2; exit 64 ;;
+esac
+# The release reads these two from its environment. Export a settings-file
+# value so the stages see what --resolve checked.
+[ -z "${MICROCOSM_TELEMETRY_REQUIRED+set}" ] || export MICROCOSM_TELEMETRY_REQUIRED
+[ -z "${MICROCOSM_EMITTER_COMMAND+set}" ] || export MICROCOSM_EMITTER_COMMAND
+# Certification reads its post-export scoring workers from its environment.
+[ -z "${MICROCOSM_POST_EXPORT_WORKERS+set}" ] || export MICROCOSM_POST_EXPORT_WORKERS
+# Every build stage reads its memory budget and core limit from its environment
+# (tools/load_host_resources.py; the build commands' --memory-budget and
+# --max-cores).
+[ -z "${MICROCOSM_MEMORY_BUDGET+set}" ] || export MICROCOSM_MEMORY_BUDGET
+[ -z "${MICROCOSM_MAX_CORES+set}" ] || export MICROCOSM_MAX_CORES
 
 # ---------------------------------------------------------------------------
 # Inputs, resolved and hashed on this machine on 2026-09-23 (see status.md).
+# The ASEC H5 and Census archive rows moved to the default pool on 2026-11-07;
+# their digests and byte counts are the registries' (d2603).
 # Format: role|path|sha256|bytes|where main pins it
 # ---------------------------------------------------------------------------
-FEED_SHA=b85437390021777e746f507c5890305496baf5fc7f2c78ba08ddb090f4839801
+# Preserve the published defaults; a rerun's settings must pin the feed and
+# crosswalk at its chosen commit when those inputs have changed on main.
+: "${FEED_SHA:=b85437390021777e746f507c5890305496baf5fc7f2c78ba08ddb090f4839801}"
+: "${FEED_BYTES:=164603204}"
+# The block ladder's pins default to the published run's ladder, the d713
+# Connecticut-fixed ladder rebuilt at microcosm#1072 (af98853e). A build with
+# another ladder, such as a block_v1 build, sets LADDER, LADDER_SHA and
+# LADDER_BYTES together. Under block_v1, verify_inputs also requires the
+# per-block PUMA array (#1047).
+: "${LADDER_SHA:=6840b990acdfa2003d7723da5595e3cfff7205a4fa3d8d6206ed835c85c3f233}"
+: "${LADDER_BYTES:=18991218}"
 # The base stage reads the feed only for the SOI congressional-district return
 # counts. On 2026-09-23 the pinned feed and the 2026-09-16 base feed
 # (consumer_facts_builde_aging_v5.jsonl, a5d34d4a...) gave the same 436-row
 # distribution through main's congressional_district_distribution_from_ledger_facts;
 # after the vintage crosswalk, 73 weights differ by at most 2.2e-16 relative.
-# The pinned feed is used for both stages so the lineage has one feed identity.
+# Both stages default to this feed. Explicit BASE_LEDGER_FACTS and its SHA can
+# retain a different base feed while the release follows its committed pin.
 BASE_LEDGER_FACTS=${BASE_LEDGER_FACTS:-$FEED}
 BASE_LEDGER_FACTS_SHA=${BASE_LEDGER_FACTS_SHA:-$FEED_SHA}
 # d713 (Max 2026-10-03): the next certified build uses the Connecticut-fixed ladder from microcosm#1072
@@ -67,40 +208,81 @@ BASE_LEDGER_FACTS_SHA=${BASE_LEDGER_FACTS_SHA:-$FEED_SHA}
 # on the export that ships. Set QRF_TAIL_EXCLUSIONS to pass one.
 TAIL=${QRF_TAIL_EXCLUSIONS-}
 SSI_SHA=25fe8af50a99d717f3408b2de7f0849d2307d4f05b1a7d55d2703999002fff0a
+# The pooled ASEC years are main's default pool, income years 2023-2025 (ASEC
+# 2024-2026; asec_sources.ASEC_DEFAULT_POOL_INCOME_YEARS), from d2603 (Max,
+# 2026-11-07). Builds up to the November 2026 certified build pooled 2022-2024
+# and keep the driver of their own commit. Each pin is copied from its registry
+# and written out here, not derived; test_route_a_asec_pool.py fails when the
+# years leave the default pool or a pin leaves its registry.
+ASEC_2025_SHA=4c5a32188b6acfbcfbeb9f5d719d3847873887b72ebdbb19bc402c16e0a64e58
 ASEC_2024_SHA=ec36604cb735a660b51b0b2f90be27d803b5878f3464fb30d0eacead59c1260d
 ASEC_2023_SHA=cb57817327799f42b741caed5f9be94d04021c2e6809c1ad7bd0686da5428d88
-ASEC_2022_SHA=7ccca976284bb47815d84460cc4f75a0a65d26d7754ab0a0f417de351b3d474e
+# The Census survey archive of each pooled income year (asecpubYY+1csv.zip).
+ASEC_EDU_2023_SHA=cdb39cdac34bef99dd0940ab28e306f692404c2eea44d85dfd634214872a0a09
+ASEC_EDU_2024_SHA=318845a2b5e0034eb2973898de1738f4df0025727de38499e7669cb9c0deef0b
+ASEC_EDU_2025_SHA=fe819d0d2fc4470c282e76c247b8aa8b6054811619730307e9f2fe6186707d93
 CROSSWALK_REL=packages/microcosm-build/src/microcosm/build/us_runtime/data/congressional_district_vintage_crosswalk.csv
-CROSSWALK_SHA=c7cb040b1f57ca2ea2adcbfe60cc2b250ca23acbc4b640cd421e766fa54c1aec
+: "${CROSSWALK_SHA:=c7cb040b1f57ca2ea2adcbfe60cc2b250ca23acbc4b640cd421e766fa54c1aec}"
 FEED_PIN_REL=packages/microcosm-build/src/microcosm/build/us/chronicle_feed.json
 ASEC_PIN_REL=packages/microcosm-build/src/microcosm/build/us_runtime/asec_sources.py
+EDU_PIN_REL=packages/microcosm-build/src/microcosm/build/us_runtime/education_assistance_source.py
 SPM_ROLE_REL=packages/microcosm-build/src/microcosm/build/us_runtime/spm_independence_role.py
+EMITTER_FLOOR_REL=packages/microcosm-build/src/microcosm/build/minimum_emitter_version.json
 BASE_FLAGS="--stage --checkpoint-dir --asec-h5 --asec-h5-sha256 --puf-h5 --puf-source-year-csv --acs-h5 --asec-education-source --target-year --seed --n-estimators --ledger-facts --assign-congressional-districts --congressional-district-vintage-crosswalk --congressional-district-seed --block-ladder-artifact --out"
+# block_v1 passes two more flags. Checking them only then keeps a legacy build
+# of a commit from before #1047 free of a blocker.
+[ "$LOCATION_RULE" = block_v1 ] && BASE_FLAGS="$BASE_FLAGS --location-rule --location-seed"
 RELEASE_FLAGS="--base-h5 --ledger-facts --ledger-facts-sha256 --qrf-tail-concentration-exclusions --ssi-take-up-prior-weight-basis --ssi-take-up-prior-weight-basis-sha256 --scf-summary-extract --out --release-id --checkpoint-root --seed"
 [ "$ROUTE_A_STAGING" = 0 ] && RELEASE_FLAGS="$RELEASE_FLAGS --no-staging"
+[ "$MODE" = sample ] && RELEASE_FLAGS="$RELEASE_FLAGS --sample-receipt"
+# --sample's household sampler, and the flags the driver passes it, which its
+# copy at the build commit must declare.
+HOUSEHOLD_SAMPLER=tools/sample_us_base_households.py
+HOUSEHOLD_SAMPLER_FLAGS="--base --fraction --seed --out"
 for extra in $RELEASE_EXTRA_ARGS; do
   case "$extra" in --*) RELEASE_FLAGS="$RELEASE_FLAGS ${extra%%=*}" ;; esac
 done
 PREFLIGHT_FLAGS="--base-h5 --ledger-facts --ledger-facts-sha256 --release-manifest --json-out"
+# The flags certify_command passes beside the build directory, which the
+# certification parser (_certify_parser) at the build commit must declare.
+CERTIFY_FLAGS=
+[ "$ROUTE_A_STAGING" = 0 ] && CERTIFY_FLAGS="--no-staging"
+if [ "$ROUTE_A_CERTIFY_TIER" = evidence ]; then
+  CERTIFY_FLAGS="$CERTIFY_FLAGS --evidence-release"
+  [ -n "$ROUTE_A_EVIDENCE_FAILURE_OWNERS" ] && CERTIFY_FLAGS="$CERTIFY_FLAGS --evidence-failure-owners"
+fi
+# The release tool's exit status for a build that failed release gates once
+# its H5 and record were written (US_BUILD_FAILED_RELEASE_GATES_EXIT): the
+# release stage accepts it, so the build is kept for evaluation and for an
+# evidence-tier certification rather than built again.
+BUILT_FAILED_GATES_RC=3
 
 input_rows() {
   cat <<EOF
+asec_2025_h5|$STORAGE/census_cps_2025.h5|$ASEC_2025_SHA|304753967|us_runtime/asec_sources.py ASEC_SOURCE_ARTIFACTS
 asec_2024_h5|$STORAGE/census_cps_2024.h5|$ASEC_2024_SHA|323994739|us_runtime/asec_sources.py ASEC_SOURCE_ARTIFACTS
 asec_2023_h5|$STORAGE/census_cps_2023.h5|$ASEC_2023_SHA|299036610|us_runtime/asec_sources.py ASEC_SOURCE_ARTIFACTS
-asec_2022_h5|$STORAGE/census_cps_2022.h5|$ASEC_2022_SHA|301129278|us_runtime/asec_sources.py ASEC_SOURCE_ARTIFACTS
 puf_2024_h5|$STORAGE/puf_2024.h5|7669f5b5281f20080e77204f9bd4aabfad0aa101fa283e22caf9ba8d61d4d6df|316939164|us/spec/sources.yaml
 puf_2015_csv|$STORAGE/puf_2015.csv|0a7fd643edb1acc55c507db795914b41d232922be78c149b58d111f4672499df|126034649|us/spec/sources.yaml
 acs_2022_h5|$STORAGE/acs_2022.h5|0b319b496f19a6913066f9c5ea572edfda3d78a187be6f375846617d0b441bd4|472220686|us/source_stages.json, us_runtime/housing_inputs.py
-asec_education_2022_zip|$EDU/asecpub23csv.zip|d2e000250782adfbdd7f29c82b66d866591a30f0d330496698ec19f9c784ce11|150165063|us_runtime/education_assistance_source.py
-asec_education_2023_zip|$EDU/asecpub24csv.zip|cdb39cdac34bef99dd0940ab28e306f692404c2eea44d85dfd634214872a0a09|148664101|us_runtime/education_assistance_source.py
-asec_education_2024_zip|$EDU/asecpub25csv.zip|318845a2b5e0034eb2973898de1738f4df0025727de38499e7669cb9c0deef0b|147271429|us_runtime/education_assistance_source.py
+asec_education_2023_zip|$EDU/asecpub24csv.zip|$ASEC_EDU_2023_SHA|148664101|us_runtime/education_assistance_source.py ASEC_EDUCATION_ASSISTANCE_ARCHIVES
+asec_education_2024_zip|$EDU/asecpub25csv.zip|$ASEC_EDU_2024_SHA|147271429|us_runtime/education_assistance_source.py ASEC_EDUCATION_ASSISTANCE_ARCHIVES
+asec_education_2025_zip|$EDU/asecpub26csv.zip|$ASEC_EDU_2025_SHA|139103894|us_runtime/education_assistance_source.py ASEC_EDUCATION_ASSISTANCE_ARCHIVES
 base_ledger_facts|$BASE_LEDGER_FACTS|$BASE_LEDGER_FACTS_SHA|-|us/chronicle_feed.json when it is the pinned feed
-block_ladder_npz|$LADDER|6840b990acdfa2003d7723da5595e3cfff7205a4fa3d8d6206ed835c85c3f233|18991218|d713: Connecticut-fixed ladder rebuilt at microcosm#1072 (af98853e); _build_artifacts/us-ct-cbsa/verify_vs_route_a.json
-release_ledger_facts|$FEED|$FEED_SHA|164603204|us/chronicle_feed.json facts_sha256 (Chronicle c5e5bf8, bare feed, 39,158 rows)
+block_ladder_npz|$LADDER|$LADDER_SHA|$LADDER_BYTES|LADDER_SHA; default d713: Connecticut-fixed ladder rebuilt at microcosm#1072 (af98853e); _build_artifacts/us-ct-cbsa/verify_vs_route_a.json
+release_ledger_facts|$FEED|$FEED_SHA|$FEED_BYTES|us/chronicle_feed.json facts_sha256
 ${TAIL:+qrf_tail_exclusions|$TAIL|${QRF_TAIL_EXCLUSIONS_SHA:-9bd497dc0d03dd793b53a228979e99408e62fdd2430bdd0d04df5fc7576e6229}|-|operator-supplied register; the release records its sha in diagnostics}
 ssi_take_up_prior_basis|$SSI|$SSI_SHA|4782|--ssi-take-up-prior-weight-basis-sha256
-scf_summary_extract|$SCF|6b8dd2d935a76ed225ddebc80fb2db22a467f0c80d9a1acaa67b4584aa4bafd1|24904185|us/source_stages.json, us_runtime/scf_wealth.py
+scf_summary_extract|$SCF|ab53e33ede4fed467016812f2c6dcd767c5b3838d757eca5c2818797590b174a|34487960|us/source_stages.json, us_runtime/scf_wealth.py (the Fed's 2026-11-18 reissue of its 2026-10-09 republication, microcosm#1368)
+${EXPORT_MASS_REF_H5:+export_input_mass_reference|$EXPORT_MASS_REF_H5|-|-|no pin: read here so the rerun key can hash it (release_inputs_key)}
 EOF
+}
+
+# What --sample reads: the base H5 it samples, then the release's own inputs.
+# It builds no base, so the base stage's raw inputs are not hashed.
+sample_input_rows() {
+  printf 'sample_base_h5|%s|%s|-|SAMPLE_BASE_SHA\n' "$SAMPLE_BASE_H5" "$SAMPLE_BASE_SHA"
+  input_rows | awk -F'|' '$1 == "release_ledger_facts" || $1 == "qrf_tail_exclusions" || $1 == "ssi_take_up_prior_basis" || $1 == "scf_summary_extract" || $1 == "export_input_mass_reference"'
 }
 
 log() { echo "$(date '+%F %T') $*" | tee -a "$LOG"; }
@@ -109,8 +291,19 @@ fail() {
   echo "$(date '+%F %T') $*" > "$RUN_ROOT/ROUTE_A_FAILED"
   exit 1
 }
-sha_of() { openssl dgst -sha256 -r "$1" 2>/dev/null | cut -c1-64; }
-free_bytes() { df -k "$DISK_PATH" | awk 'NR==2 {print $4*1024}'; }
+# The file's sha256, or nothing and status 1 when openssl prints no digest:
+# an unreadable file (in a launchd job on 2026-11-17, /usr/bin/openssl got
+# "Operation not permitted" on an external drive) must not hash as empty.
+sha_of() {
+  local out
+  out=$(openssl dgst -sha256 -r "$1" 2>/dev/null | cut -c1-64)
+  [[ $out =~ ^[0-9a-f]{64}$ ]] || return 1
+  printf '%s\n' "$out"
+}
+# Portable on Linux and macOS: GNU stat takes -c %s and BSD stat -f %z, and
+# df -P keeps each filesystem on one line (Linux wraps a long device name).
+file_bytes() { stat -c %s "$1" 2>/dev/null || stat -f %z "$1"; }
+free_bytes() { df -Pk "$DISK_PATH" | awk 'NR==2 {print $4*1024}'; }
 
 INPUT_PROBLEMS=()
 verify_inputs() {  # fills INPUT_PROBLEMS; writes $RUN_ROOT/inputs.resolved.json
@@ -123,12 +316,13 @@ verify_inputs() {  # fills INPUT_PROBLEMS; writes $RUN_ROOT/inputs.resolved.json
     if [ ! -f "$path" ]; then
       status=missing; INPUT_PROBLEMS+=("$role missing: $path")
     else
-      asize=$(stat -f %z "$path")
+      asize=$(file_bytes "$path")
       if [ "$size" != "-" ] && [ "$asize" != "$size" ]; then
         status=size_mismatch; INPUT_PROBLEMS+=("$role size $asize != $size: $path")
       fi
-      actual=$(sha_of "$path")
-      if [ "$actual" != "$sha" ]; then
+      if ! actual=$(sha_of "$path"); then
+        status=unreadable; INPUT_PROBLEMS+=("$role could not be read to hash it: $path")
+      elif [ "$sha" != "-" ] && [ "$actual" != "$sha" ]; then
         status=sha_mismatch; INPUT_PROBLEMS+=("$role sha256 $actual != $sha: $path")
       fi
     fi
@@ -136,9 +330,34 @@ verify_inputs() {  # fills INPUT_PROBLEMS; writes $RUN_ROOT/inputs.resolved.json
     first=0
     printf '  {"role": "%s", "path": "%s", "expected_sha256": "%s", "observed_sha256": "%s", "bytes": "%s", "status": "%s", "pinned_by": "%s"}' \
       "$role" "$path" "$sha" "$actual" "$asize" "$status" "$pin" >> "$json"
-  done < <(input_rows)
+  done < <(if [ "$MODE" = sample ]; then sample_input_rows; else input_rows; fi)
   printf '\n ]\n}\n' >> "$json"
   mv "$json" "$RUN_ROOT/inputs.resolved.json"
+  if [ "$MODE" != sample ] && [ "$LOCATION_RULE" = block_v1 ] && [ -f "$LADDER" ]; then
+    ladder_has_puma "$LADDER"
+    case $? in
+      0) ;;
+      1) INPUT_PROBLEMS+=("block_ladder_npz has no per-block puma array, which --location-rule block_v1 needs: rebuild it on main with tools/build_us_block_ladder_artifact.py and set LADDER, LADDER_SHA and LADDER_BYTES: $LADDER") ;;
+      *) INPUT_PROBLEMS+=("block_ladder_npz could not be read to list its arrays: $LADDER") ;;
+    esac
+  fi
+}
+
+# 0 when the block ladder NPZ holds the per-block PUMA array (puma.npy) that
+# block_v1's load_us_location_ladder requires; 1 when it does not; 2 when the
+# file cannot be read as an NPZ.
+ladder_has_puma() {
+  "$PYTHON" - "$1" 2>/dev/null <<'PY'
+import sys
+import zipfile
+
+try:
+    with zipfile.ZipFile(sys.argv[1]) as archive:
+        names = archive.namelist()
+except Exception:
+    sys.exit(2)
+sys.exit(0 if "puma.npy" in names else 1)
+PY
 }
 
 COMMIT_BLOCKERS=()
@@ -154,6 +373,25 @@ check_commit() {  # $1 = build ref, $2 = preflight ref; fills COMMIT_BLOCKERS/CO
   else
     COMMIT_NOTES+=("build commit $full is on: $branches")
   fi
+  # The driver loads itself and its helpers from the checkout it was started
+  # in, so that copy must be the build commit's own: another commit's driver
+  # can run other stages under these settings. The untracked settings file is
+  # not compared.
+  local driver_differs='' driver_file driver_files
+  driver_files=$(git -C "$MAIN" ls-tree --name-only "$full" tools/route_a/ 2>/dev/null)
+  if [ -z "$driver_files" ]; then
+    COMMIT_BLOCKERS+=("the build commit $full has no tools/route_a, so this driver ($SCRIPT_DIR) cannot be its own")
+  else
+    while IFS= read -r driver_file; do
+      git -C "$MAIN" show "$full:$driver_file" 2>/dev/null | cmp -s - "$SCRIPT_DIR/${driver_file#tools/route_a/}" \
+        || driver_differs="$driver_differs ${driver_file#tools/route_a/}"
+    done <<< "$driver_files"
+    if [ -n "$driver_differs" ]; then
+      COMMIT_BLOCKERS+=("this driver ($SCRIPT_DIR) is not the build commit's: it differs from tools/route_a at $full in:$driver_differs. Run it from a checkout of that commit (in MAIN: git checkout --detach $full)")
+    else
+      COMMIT_NOTES+=("this driver is the build commit's own (tools/route_a at $full)")
+    fi
+  fi
   if ! git -C "$MAIN" merge-base --is-ancestor "$full" origin/main; then
     if [ "$REQUIRE_ON_MAIN" = 1 ]; then
       COMMIT_BLOCKERS+=("build commit $full is not reachable from origin/main (set REQUIRE_ON_MAIN=0 only for a PR-tree receipt run)")
@@ -164,17 +402,30 @@ check_commit() {  # $1 = build ref, $2 = preflight ref; fills COMMIT_BLOCKERS/CO
   if git -C "$MAIN" show "$full:$FEED_PIN_REL" 2>/dev/null | grep -q "\"facts_sha256\": \"$FEED_SHA\""; then
     COMMIT_NOTES+=("us/chronicle_feed.json at $full pins facts_sha256 $FEED_SHA")
   else
-    COMMIT_BLOCKERS+=("us/chronicle_feed.json at $full does not pin facts_sha256 $FEED_SHA (the release tool would refuse the feed)")
+    local pinned_feed
+    pinned_feed=$(git -C "$MAIN" show "$full:$FEED_PIN_REL" 2>/dev/null | \
+      "$PYTHON" -c 'import json, sys; print(json.load(sys.stdin).get("facts_sha256") or "")' 2>/dev/null)
+    COMMIT_BLOCKERS+=("us/chronicle_feed.json at $full does not pin facts_sha256 $FEED_SHA (the release tool would refuse the feed); it pins ${pinned_feed:-no readable facts_sha256}: set FEED to that feed's file, FEED_SHA to its digest and FEED_BYTES to its size")
   fi
   local s
-  for s in $ASEC_2024_SHA $ASEC_2023_SHA $ASEC_2022_SHA; do
+  for s in $ASEC_2025_SHA $ASEC_2024_SHA $ASEC_2023_SHA; do
     git -C "$MAIN" show "$full:$ASEC_PIN_REL" 2>/dev/null | grep -q "$s" \
       || COMMIT_BLOCKERS+=("asec_sources.py at $full lacks canonical ASEC pin $s (the base would refuse the CLI pin)")
   done
-  if [ "$(git -C "$MAIN" show "$full:$CROSSWALK_REL" 2>/dev/null | openssl dgst -sha256 -r | cut -c1-64)" = "$CROSSWALK_SHA" ]; then
-    COMMIT_NOTES+=("packaged CD vintage crosswalk at $full = $CROSSWALK_SHA")
+  for s in $ASEC_EDU_2023_SHA $ASEC_EDU_2024_SHA $ASEC_EDU_2025_SHA; do
+    git -C "$MAIN" show "$full:$EDU_PIN_REL" 2>/dev/null | grep -q "$s" \
+      || COMMIT_BLOCKERS+=("education_assistance_source.py at $full lacks the Census archive pin $s (the base would refuse that year's archive)")
+  done
+  local crosswalk
+  if ! git -C "$MAIN" cat-file -e "$full:$CROSSWALK_REL" 2>/dev/null; then
+    COMMIT_BLOCKERS+=("no packaged CD vintage crosswalk at $full ($CROSSWALK_REL)")
   else
-    COMMIT_BLOCKERS+=("packaged CD vintage crosswalk at $full is not $CROSSWALK_SHA")
+    crosswalk=$(git -C "$MAIN" show "$full:$CROSSWALK_REL" | openssl dgst -sha256 -r | cut -c1-64)
+    if [ "$crosswalk" = "$CROSSWALK_SHA" ]; then
+      COMMIT_NOTES+=("packaged CD vintage crosswalk at $full = $CROSSWALK_SHA")
+    else
+      COMMIT_BLOCKERS+=("packaged CD vintage crosswalk at $full is $crosswalk, not $CROSSWALK_SHA: set CROSSWALK_SHA to it once the change is reviewed")
+    fi
   fi
   if git -C "$MAIN" show "$full:tools/build_us_fiscal_refresh_release.py" 2>/dev/null | grep -q '_check_committed_us_ledger_feed_pin'; then
     COMMIT_NOTES+=("release tool at $full holds the feed to the committed pin")
@@ -196,6 +447,45 @@ check_commit() {  # $1 = build ref, $2 = preflight ref; fills COMMIT_BLOCKERS/CO
     COMMIT_NOTES+=("release parser at $full declares every flag the driver passes")
   else
     COMMIT_BLOCKERS+=("release parser at $full does not declare every driver flag")
+  fi
+  # The build is certified at this commit (--certify), whatever the tier and
+  # whether or not this run certifies, so a commit that cannot certify is
+  # refused before the build: check_flags.py refuses a source without
+  # _certify_parser even when the tier passes no flag (review of #1681).
+  # shellcheck disable=SC2086 # flags are a whitespace-separated option list
+  if ! git -C "$MAIN" cat-file -e "$full:tools/certify_us_national_build.py" 2>/dev/null; then
+    COMMIT_BLOCKERS+=("tools/certify_us_national_build.py is absent at $full, so its build could not be certified")
+  elif git -C "$MAIN" show "$full:tools/build_us_fiscal_refresh_release.py" | \
+      "$PYTHON" "$SCRIPT_DIR/check_flags.py" --in-function _certify_parser $CERTIFY_FLAGS; then
+    COMMIT_NOTES+=("certification parser at $full declares every flag the driver passes ($ROUTE_A_CERTIFY_TIER tier)")
+  else
+    COMMIT_BLOCKERS+=("certification parser at $full does not declare every flag the $ROUTE_A_CERTIFY_TIER tier passes")
+  fi
+  if [ "$ROUTE_A_DRY_RUN" = 1 ]; then
+    if git -C "$MAIN" cat-file -e "$full:tools/dry_run_us_release_gates.py" 2>/dev/null; then
+      COMMIT_NOTES+=("release-gate dry run (tools/dry_run_us_release_gates.py) present at $full")
+    else
+      COMMIT_BLOCKERS+=("tools/dry_run_us_release_gates.py is absent at $full: set ROUTE_A_DRY_RUN=0 to build without the release-gate dry run")
+    fi
+  fi
+  if [ "$MODE" = probe ]; then
+    for tok in tools/sample_us_export_households.py tools/probe_us_post_export.py; do
+      git -C "$MAIN" cat-file -e "$full:$tok" 2>/dev/null \
+        || COMMIT_BLOCKERS+=("$tok is absent at $full, so --probe cannot run")
+    done
+  fi
+  # --sample runs the commit's household sampler with these flags; the
+  # release's --sample-receipt is in RELEASE_FLAGS, checked above.
+  if [ "$MODE" = sample ]; then
+    # shellcheck disable=SC2086 # flags are a whitespace-separated option list
+    if ! git -C "$MAIN" cat-file -e "$full:$HOUSEHOLD_SAMPLER" 2>/dev/null; then
+      COMMIT_BLOCKERS+=("$HOUSEHOLD_SAMPLER is absent at $full, so --sample cannot run")
+    elif git -C "$MAIN" show "$full:$HOUSEHOLD_SAMPLER" | \
+        "$PYTHON" "$SCRIPT_DIR/check_flags.py" $HOUSEHOLD_SAMPLER_FLAGS 2>/dev/null; then
+      COMMIT_NOTES+=("$HOUSEHOLD_SAMPLER at $full declares every flag the driver passes")
+    else
+      COMMIT_BLOCKERS+=("$HOUSEHOLD_SAMPLER at $full does not declare every flag the driver passes ($HOUSEHOLD_SAMPLER_FLAGS)")
+    fi
   fi
   if git -C "$MAIN" cat-file -e "$full:$SPM_ROLE_REL" 2>/dev/null; then
     COMMIT_NOTES+=("SPM independence role stage (#959) present at $full")
@@ -224,6 +514,27 @@ check_commit() {  # $1 = build ref, $2 = preflight ref; fills COMMIT_BLOCKERS/CO
     git -C "$MAIN" branch -r --contains "$pfull" 2>/dev/null | grep -qv -- '->' \
       || COMMIT_BLOCKERS+=("preflight commit $pfull is on no origin branch")
   fi
+  check_emitter "$full"
+}
+
+check_emitter() {  # $1 = full build sha; adds to COMMIT_NOTES/COMMIT_BLOCKERS
+  # The release starts microcosm-emitter (MICROCOSM_EMITTER_COMMAND, then PATH)
+  # for collector telemetry and staging hand-overs, and never starts one older
+  # than the commit's minimum_emitter_version.json. With
+  # MICROCOSM_TELEMETRY_REQUIRED=1 such an emitter stops the release before it
+  # does any work; otherwise the release runs without telemetry.
+  # check_emitter.py repeats the release's checks without importing microcosm.
+  local full=$1 line
+  if ! git -C "$MAIN" cat-file -e "$full:$EMITTER_FLOOR_REL" 2>/dev/null; then
+    COMMIT_NOTES+=("no $EMITTER_FLOOR_REL at $full; emitter not checked")
+    return
+  fi
+  line=$(git -C "$MAIN" show "$full:$EMITTER_FLOOR_REL" | "$PYTHON" -I "$SCRIPT_DIR/check_emitter.py" 2>&1)
+  case "$line" in
+    "NOTE "*) COMMIT_NOTES+=("${line#NOTE }") ;;
+    "BLOCKER "*) COMMIT_BLOCKERS+=("${line#BLOCKER }") ;;
+    *) COMMIT_BLOCKERS+=("the emitter check at $full failed: ${line:-no output}") ;;
+  esac
 }
 
 refuse_bad_release_args() {
@@ -237,7 +548,8 @@ refuse_bad_release_args() {
       --skip-reform-validation|--allow-unpinned-feed|--selection-source-*|\
       --selection-mass-protection|--evidence-release|--evidence-failure-owners|--allow-*|\
       --skip-reform-coverage-smoke|--skip-out-of-sample-reforms|--no-target-materialization-cache|\
-      --exact-k*|--pool-manifest*|--staging-*|--no-staging|--release-id|--out|--checkpoint-root|--base-h5|--ledger-facts*)
+      --exact-k*|--pool-manifest*|--staging-*|--no-staging|--release-id|--out|--checkpoint-root|--base-h5|--ledger-facts*|\
+      --sample-receipt)
         fail "RELEASE_EXTRA_ARGS may not carry $a (it would make the run not a release, or it is set by the driver)" ;;
     esac
   done
@@ -251,10 +563,45 @@ report_resolution() {  # $1 = label of the ref checked
   for x in ${COMMIT_BLOCKERS[@]+"${COMMIT_BLOCKERS[@]}"}; do log "  BLOCKER ($1): $x"; done
 }
 
+# The base's location arguments for LOCATION_RULE, into BASE_LOCATION_ARGS.
+# Call it once W is set. legacy keeps the published run's flags and order.
+# block_v1 drops the SOI district draw (--ledger-facts,
+# --assign-congressional-districts and its seed), because the base refuses
+# them beside --location-rule block_v1. It keeps the vintage crosswalk, which
+# the release checks, and the block ladder, which the draw samples.
+base_location_args() {
+  if [ "$LOCATION_RULE" = block_v1 ]; then
+    BASE_LOCATION_ARGS=(--congressional-district-vintage-crosswalk "$W/$CROSSWALK_REL"
+      --location-rule block_v1 --location-seed 0 --block-ladder-artifact "$LADDER")
+  else
+    BASE_LOCATION_ARGS=(--ledger-facts "$BASE_LEDGER_FACTS"
+      --assign-congressional-districts --congressional-district-vintage-crosswalk "$W/$CROSSWALK_REL"
+      --congressional-district-seed 0 --block-ladder-artifact "$LADDER")
+  fi
+}
+
+# A new build's ID, in the release tool's default shape:
+# populace-us-2024-[sample-]<base digest>-<commit>-<UTC time>. The release
+# requires "-sample-" in the ID of a build with --sample-receipt and refuses it
+# in any other build's, and the dry run passes this ID on to the release.
+new_release_id() {
+  local sample_segment=
+  if [ "${MODE-}" = sample ]; then
+    sample_segment=sample-
+  fi
+  printf 'populace-us-2024-%s%s-%s-%s\n' "$sample_segment" "${BASE_SHA:0:7}" "${C:0:12}" \
+    "$(date -u +%Y%m%dT%H%M%SZ)"
+}
+
 release_command() {
-  local -a extra=() staging=() launcher=()
+  local -a extra=() staging=() launcher=() sample=()
   # shellcheck disable=SC2206 # retain the driver's word-split extra-args contract
   extra=($RELEASE_EXTRA_ARGS)
+  # --sample: the release reads the sample as its base, with the sampler's
+  # receipt, which its build record then names.
+  if [ "${MODE-}" = sample ]; then
+    sample=(--sample-receipt "$SAMPLE_RECEIPT")
+  fi
   case "${ROUTE_A_STAGING-1}" in
   0)
     staging=(--no-staging)
@@ -272,7 +619,167 @@ release_command() {
     --ssi-take-up-prior-weight-basis "$SSI" --ssi-take-up-prior-weight-basis-sha256 "$SSI_SHA"
     --scf-summary-extract "$SCF"
     --out "$REL_OUT" --release-id "$RID" --checkpoint-root "$REL_CKPT" --seed 0
-    ${staging[@]+"${staging[@]}"} ${extra[@]+"${extra[@]}"})
+    ${sample[@]+"${sample[@]}"} ${staging[@]+"${staging[@]}"} ${extra[@]+"${extra[@]}"})
+}
+
+# --sample's sampler: whole source households drawn from SAMPLE_BASE_H5 into
+# SAMPLE_DIR, beside the receipt the release reads. It reads a local file and
+# stages nothing, so it runs as the probe does, without the HF credentials.
+sample_command() {
+  SAMPLE_ARGV=("${PROBE_LAUNCHER[@]}" "$PY" -B "$HOUSEHOLD_SAMPLER"
+    --base "$SAMPLE_BASE_H5" --fraction "$SAMPLE_FRACTION" --seed "$SAMPLE_SEED"
+    --out "$SAMPLE_DIR")
+}
+
+certify_command() {
+  # Certification stages where its build staged, in a run of its own, so it
+  # needs the release stage's staging credential. Without staging it runs as
+  # the release stage does: online, without the HF tokens (microcosm#1585
+  # item 11, PR 4a). ROUTE_A_CERTIFY_TIER chooses the tier.
+  local -a staging=() launcher=() tier=()
+  case "${ROUTE_A_STAGING-1}" in
+  0)
+    staging=(--no-staging)
+    launcher=(/usr/bin/env -u HF_TOKEN -u HUGGING_FACE_HUB_TOKEN -u HUGGINGFACE_HUB_TOKEN -u HUGGING_FACE_TOKEN_MAX)
+    ;;
+  1)
+    launcher=("$TOKEN_WRAPPER" "$AGENT_SECRET")
+    ;;
+  *) fail "ROUTE_A_STAGING must be 0 or 1" ;;
+  esac
+  case "${ROUTE_A_CERTIFY_TIER-certified}" in
+  certified) ;;
+  evidence)
+    tier=(--evidence-release)
+    [ -n "${ROUTE_A_EVIDENCE_FAILURE_OWNERS-}" ] && tier+=(--evidence-failure-owners "$ROUTE_A_EVIDENCE_FAILURE_OWNERS")
+    ;;
+  *) fail "ROUTE_A_CERTIFY_TIER must be certified or evidence" ;;
+  esac
+  CERTIFY_ARGV=("${launcher[@]}" "$W/.venv/bin/python" -B tools/certify_us_national_build.py
+    "$REL_OUT" ${staging[@]+"${staging[@]}"} ${tier[@]+"${tier[@]}"})
+}
+
+dry_run_command() {
+  # The release's gates, dry-run on this base from the config the release
+  # stage runs (tools/dry_run_us_release_gates.py, microcosm#1042). It starts
+  # the release tool as that stage does, so it gets the same launcher: it
+  # keeps hosted progress reporting and writes no staging run files.
+  local -a launcher=()
+  case "${ROUTE_A_STAGING-1}" in
+  0)
+    launcher=(/usr/bin/env -u HF_TOKEN -u HUGGING_FACE_HUB_TOKEN -u HUGGINGFACE_HUB_TOKEN -u HUGGING_FACE_TOKEN_MAX)
+    ;;
+  1)
+    launcher=("$TOKEN_WRAPPER" "$AGENT_SECRET")
+    ;;
+  *) fail "ROUTE_A_STAGING must be 0 or 1" ;;
+  esac
+  DRY_RUN_ARGV=("${launcher[@]}" "$PY" -B tools/dry_run_us_release_gates.py
+    --release-config "$RUN/release-config.json" --json-out "$RUN/release-dry-run.json")
+}
+
+# The digest of a release command with its build ID taken out: a restart's
+# new ID changes nothing in it, and changed settings do.
+release_settings_key() {  # $1 = build ID, then the release argv
+  "$PY" - "$@" <<'EOF'
+import hashlib
+import json
+import sys
+
+build, *argv = sys.argv[1:]
+named = [argument.replace(build, "<build>") for argument in argv]
+print(hashlib.sha256(json.dumps(named).encode()).hexdigest())
+EOF
+}
+
+# 0 when the accepted stage $1 ran exactly the command that follows it.
+stage_ran() {  # $1 = stage name, then its argv
+  "$PY" - "$RUN/$1-sup/COMMAND.json" "${@:2}" <<'EOF'
+import json
+import sys
+
+recorded, *argv = sys.argv[1:]
+with open(recorded, encoding="utf-8") as handle:
+    sys.exit(0 if json.load(handle).get("argv") == argv else 1)
+EOF
+}
+
+# 0 when the accepted release ran exactly the given release command.
+release_ran() {  # the release argv
+  stage_ran release "$@"
+}
+
+# The digest of what the release reads by path, beside its command: the
+# base H5, the release's pinned inputs (verified against their files before
+# the release starts) and the export input-mass reference, which no setting
+# pins. The command alone cannot tell a file replaced in place under the
+# same path, such as a QRF tail register edited with a new
+# QRF_TAIL_EXCLUSIONS_SHA (review of #1681).
+release_inputs_key() {
+  local reference=none
+  if [ -n "$EXPORT_MASS_REF_H5" ] && [ -f "$EXPORT_MASS_REF_H5" ]; then
+    reference=$(sha_of "$EXPORT_MASS_REF_H5") || return 1
+  fi
+  {
+    printf 'base_h5|%s\n' "$BASE_SHA"
+    input_rows | awk -F'|' '$1 == "release_ledger_facts" || $1 == "qrf_tail_exclusions" || $1 == "ssi_take_up_prior_basis" || $1 == "scf_summary_extract" { print $1 "|" $3 }'
+    printf 'export_input_mass_reference|%s\n' "$reference"
+  } | openssl dgst -sha256 -r | cut -c1-64
+}
+
+# The probe's arguments, one per line, from the build record: the export,
+# then its reference. A build that passed its gates is its own reference
+# (its build directory). A failed build is no reference, nor is one whose
+# certification found gates failing (certification_failures.json, its own
+# attempts only), so their fit and target surface are given instead, which
+# the probe accepts of any build (tools/probe_us_post_export.py; review of
+# #1681).
+probe_record_arguments() {  # $1 = 1 when the build failed its release gates
+  "$PY" - "$REL_OUT/build_record.json" "$1" <<'EOF'
+import json
+import sys
+from pathlib import Path
+
+record_path, failed = Path(sys.argv[1]), sys.argv[2] == "1"
+record = json.loads(record_path.read_text(encoding="utf-8"))
+register = record_path.parent / "certification_failures.json"
+if not failed and register.exists():
+    try:
+        attempts = json.loads(register.read_text(encoding="utf-8"))["attempts"]
+        failed = any(
+            attempt.get("record_sha256") in (None, record.get("record_sha256"))
+            and attempt.get("failures")
+            for attempt in attempts
+        )
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        failed = True
+layout = record["layout"]
+build_dir = record_path.parent / layout["build_dir"]
+lines = [record_path.parent / layout["artifact_root"] / layout["dataset_filename"]]
+if failed:
+    selection = (record.get("manifest") or {}).get("target_surface_selection") or {}
+    lines += ["--calibration-diagnostics", build_dir / "calibration_diagnostics.json"]
+    if selection.get("mode"):
+        lines += ["--target-surface", selection["mode"]]
+    dropped = selection.get("dropped_congressional_district_targets")
+    if dropped is not None:
+        lines += ["--dropped-congressional-district-targets", dropped]
+else:
+    lines += ["--reference-release-dir", build_dir]
+print("\n".join(str(line) for line in lines))
+EOF
+}
+
+probe_commands() {  # $1 = 1 when the build failed its release gates
+  local line
+  local -a found=()
+  while IFS= read -r line; do found+=("$line"); done < <(probe_record_arguments "$1")
+  [ ${#found[@]} -ge 3 ] || fail "cannot read the export and the probe's reference from $REL_OUT/build_record.json"
+  PROBE_SAMPLE_ARGV=("${PROBE_LAUNCHER[@]}" "$PY" -B tools/sample_us_export_households.py
+    --export "${found[0]}" --fraction 0.05 --seed 0 --out "$RUN/probe/subsample")
+  PROBE_ARGV=("${PROBE_LAUNCHER[@]}" "$PY" -B tools/probe_us_post_export.py
+    --export "$RUN/probe/subsample/${found[0]##*/}" --out "$RUN/probe/report"
+    "${found[@]:1}" --stages "$PROBE_STAGES")
 }
 
 # ---------------------------------------------------------------------------
@@ -309,20 +816,47 @@ fi
 echo $$ > "$LOCK/pid"
 trap 'rm -f "$LOCK/pid"; rmdir "$LOCK" 2>/dev/null' EXIT
 rm -f "$RUN_ROOT/ROUTE_A_FAILED"
+# A sample run's hand-over holds only for the run that wrote it.
+[ "$MODE" = sample ] && rm -f "$RUN_ROOT/ROUTE_A_SAMPLED.json"
 
 log "route A driver start (pid $$)"
+if [ "$MODE" = sample ] && [ -n "${SAMPLE_DRAWN_RECEIPT:-}" ]; then
+  log "--sample: draws no sample; builds the release without staging on the sample another run drew ($SAMPLE_FRACTION of $SAMPLE_BASE_H5, seed $SAMPLE_SEED), whose receipt is $SAMPLE_DRAWN_RECEIPT; the dry run and the release wait for $SAMPLE_RAM_GIB GiB of free memory (the prefetch for $PREFETCH_RAM_GIB GiB), and every stage is stopped above $SAMPLE_MEMORY_LIMIT_GIB GiB"
+elif [ "$MODE" = sample ]; then
+  log "--sample: draws $SAMPLE_FRACTION of $SAMPLE_BASE_H5 (seed $SAMPLE_SEED) and builds the release on it without staging; the sampler, the dry run and the release wait for $SAMPLE_RAM_GIB GiB of free memory (the prefetch for $PREFETCH_RAM_GIB GiB), and every stage is stopped above $SAMPLE_MEMORY_LIMIT_GIB GiB"
+fi
 [ "$FETCH_OK" = 1 ] || log "warning: git fetch origin failed; checking pins against local refs"
 [ -n "$COMMIT" ] || fail "COMMIT is unset in route_a.env: choose a pushed commit carrying #959 (and the new-lineage preflight PR)"
 C=$(git -C "$MAIN" rev-parse --verify --quiet "$COMMIT^{commit}") || fail "COMMIT $COMMIT not found after git fetch origin"
 PC=$(git -C "$MAIN" rev-parse --verify --quiet "${PREFLIGHT_COMMIT:-$C}^{commit}") || fail "PREFLIGHT_COMMIT $PREFLIGHT_COMMIT not found"
 refuse_bad_release_args
-verify_inputs
+# Certifying an accepted build reads none of the raw inputs, which the build
+# verified when it ran, so they are not hashed again (microcosm#1585 item 11,
+# PR 4a).
+CERTIFY_ONLY=0
+if [ "$ROUTE_A_CERTIFY" = 1 ] && [ -f "$RUN_ROOT/run-${C:0:12}/release-sup/ACCEPTED" ]; then
+  CERTIFY_ONLY=1
+fi
+# --probe reads the written build alone, so it needs an accepted one, and
+# hashes no raw input either.
+if [ "$MODE" = probe ]; then
+  [ -f "$RUN_ROOT/run-${C:0:12}/release-sup/ACCEPTED" ] \
+    || fail "--probe: no accepted build at ${C:0:12} under $RUN_ROOT; build it first (route_a.sh)"
+  CERTIFY_ONLY=1
+fi
+if [ "$CERTIFY_ONLY" = 1 ]; then
+  log "inputs: not hashed again; the build at ${C:0:12} is accepted and neither certification nor the probe reads them"
+else
+  verify_inputs
+fi
 check_commit "$C" "$PC"
 report_resolution "$C"
 [ ${#INPUT_PROBLEMS[@]} = 0 ] || fail "input problems (see above)"
 [ ${#COMMIT_BLOCKERS[@]} = 0 ] || fail "commit blockers (see above)"
 
 RUN=$RUN_ROOT/run-${C:0:12}
+# A sample run keeps its stages apart from a full build's at the same commit.
+if [ "$MODE" = sample ]; then RUN=$RUN_ROOT/sample-${C:0:12}; fi
 mkdir -p "$RUN"
 
 # --- 1. Clean worktree(s) at pushed commits, with a locked environment. Light
@@ -337,20 +871,33 @@ ensure_worktree() {  # $1 = full sha; sets WT
     log "created worktree $WT at $c"
   fi
   [ -z "$(git -C "$WT" status --porcelain)" ] || fail "worktree $WT is dirty"
-  if [ ! -f "$WT/.venv/.route_a_synced" ]; then
-    log "uv sync --all-packages --locked --extra us in $WT"
-    (cd "$WT" && "$UV" sync --all-packages --locked --extra us) >>"$LOG" 2>&1 || fail "uv sync in $WT"
+  local marker=$WT/.venv/.route_a_synced synced
+  if [ ! -f "$marker" ]; then
+    log "uv sync --python $UV_SYNC_PYTHON --all-packages --locked --extra us in $WT"
+    # uv refuses --locked beside UV_FROZEN=1, which a profile shell may export,
+    # so the sync drops it, as supervise.py does for the stages.
+    (cd "$WT" && unset UV_FROZEN && "$UV" sync --python "$UV_SYNC_PYTHON" --all-packages --locked --extra us) >>"$LOG" 2>&1 || fail "uv sync in $WT"
     "$WT/.venv/bin/python" -c 'import psutil, policyengine_us' >>"$LOG" 2>&1 || fail "venv in $WT lacks psutil/policyengine_us"
-    date '+%F %T' > "$WT/.venv/.route_a_synced"
+    printf '%s\npython=%s\n' "$(date '+%F %T')" "$UV_SYNC_PYTHON" > "$marker"
+  else
+    # A resumed chain keeps its venv; a changed interpreter setting would
+    # otherwise be ignored without a word.
+    synced=$(sed -n 's/^python=//p' "$marker")
+    if [ -z "$synced" ]; then
+      log "worktree $WT was synced before its interpreter was recorded; keeping its venv"
+    elif [ "$synced" != "$UV_SYNC_PYTHON" ]; then
+      fail "worktree $WT was synced with --python $synced, not UV_SYNC_PYTHON=$UV_SYNC_PYTHON: set it back, or remove $marker to re-sync"
+    fi
   fi
   [ -z "$(git -C "$WT" status --porcelain)" ] || fail "worktree $WT dirty after uv sync"
 }
 ensure_worktree "$C"; W=$WT
 ensure_worktree "$PC"; PW=$WT
 PY=$W/.venv/bin/python
-[ "$(sha_of "$W/$CROSSWALK_REL")" = "$CROSSWALK_SHA" ] || fail "packaged crosswalk digest in $W"
+CROSSWALK_ACTUAL=$(sha_of "$W/$CROSSWALK_REL") || fail "could not read $W/$CROSSWALK_REL to hash it"
+[ "$CROSSWALK_ACTUAL" = "$CROSSWALK_SHA" ] || fail "packaged crosswalk digest in $W"
 PEUS=$("$PY" -c 'import importlib.metadata as m; print(m.version("policyengine-us"))')
-[ -x "$W/.venv/bin/microcosm-publish-release" ] || fail "no microcosm-publish-release in $W/.venv"
+[ -x "$W/.venv/bin/microcosm-publish-release-build" ] || fail "no microcosm-publish-release-build in $W/.venv"
 log "build worktree $W (policyengine-us $PEUS); preflight worktree $PW"
 
 # --- 2. Wait for the overnight chain to leave the machine. ---
@@ -381,11 +928,15 @@ else
     *) log "overnight chain process gone without CHAIN DONE or FAIL; proceeding" ;;
   esac
 fi
-verify_inputs
-[ ${#INPUT_PROBLEMS[@]} = 0 ] || { report_resolution "$C"; fail "inputs changed while waiting"; }
+if [ "$CERTIFY_ONLY" != 1 ]; then
+  verify_inputs
+  [ ${#INPUT_PROBLEMS[@]} = 0 ] || { report_resolution "$C"; fail "inputs changed while waiting"; }
+fi
 
 # --- helpers for supervised stages ---
-avail_ram_bytes() { "$PY" -c 'import psutil; print(psutil.virtual_memory().available)'; }
+# Free memory as the build reads it (microcosm.build.host_resources, loaded from
+# its file): psutil's available memory, bounded by a cgroup limit.
+avail_ram_bytes() { "$PY" "$SCRIPT_DIR/../load_host_resources.py" available-memory-bytes; }
 wait_resources() {  # $1 RAM GiB, $2 disk GiB, $3 label, $4 disk hint
   local ram=$(( $1 * GIB )) disk=$(( $2 * GIB )) deadline=$(( $(date +%s) + RESOURCE_WAIT_HOURS * 3600 )) n=0
   while [ "$(avail_ram_bytes)" -lt "$ram" ] || [ "$(free_bytes)" -lt "$disk" ]; do
@@ -475,6 +1026,40 @@ PF_ENV='{"HF_HUB_OFFLINE": "1", "PYTHONUNBUFFERED": "1"}'
 BUILD_ENV='{"PYTHONUNBUFFERED": "1"}'
 NOSECRETS=(/usr/bin/env -u HF_TOKEN -u HUGGING_FACE_HUB_TOKEN -u HUGGINGFACE_HUB_TOKEN -u HUGGING_FACE_TOKEN_MAX
            -u SLACK_WEBHOOK_POPULACE_US -u SLACK_WEBHOOK_POPULACE_UK POPULACE_RELEASE_ENV=/dev/null HF_HUB_OFFLINE=1)
+# The probe reads the written build and stages nothing, so no credential
+# reaches it; it runs online, as certification without staging does. So does
+# --sample's household sampler, which reads the base H5 SAMPLE_BASE_H5 names.
+PROBE_LAUNCHER=(/usr/bin/env -u HF_TOKEN -u HUGGING_FACE_HUB_TOKEN -u HUGGINGFACE_HUB_TOKEN -u HUGGING_FACE_TOKEN_MAX
+                -u SLACK_WEBHOOK_POPULACE_US -u SLACK_WEBHOOK_POPULACE_UK)
+# Certification's post-export checks, the probe's stages. Its QRF tail stage
+# is left out: it grades the export at final weights, while the build decides
+# that gate at base weights (since 17 Nov 2026), and certification does not
+# run it. So is its stored-input stage, which the build ran on the written H5.
+PROBE_STAGES=take_up_participation,reform_coverage_smoke,reform_validation,demographics,source_coverage
+
+# --rebuild: the accepted build and its probe are set aside, and stay on disk
+# under their build ID, so this run builds the release again on the accepted
+# base, under a new build ID: after a build whose gates failed, or with
+# changed release settings. The dry run's settings key decides whether the
+# dry run runs again. A change to the base's inputs needs a fresh RUN_ROOT.
+# A certified build is never set aside (review of #1681).
+if [ "$REBUILD" = 1 ]; then
+  [ ! -f "$RUN/certify-sup/ACCEPTED" ] \
+    || fail "--rebuild: the build at ${C:0:12} is certified; build again under a fresh RUN_ROOT"
+  aside=set-aside-$(date +%s)
+  set_aside=
+  for stage in release probe-sample probe; do
+    wait_prior_supervisor "$stage"
+    if [ -e "$RUN/$stage-sup" ]; then
+      mv "$RUN/$stage-sup" "$RUN/$stage-sup.$aside"; set_aside="$set_aside $stage-sup"
+    fi
+  done
+  if [ -e "$RUN/probe" ]; then mv "$RUN/probe" "$RUN/probe.$aside"; set_aside="$set_aside probe"; fi
+  if [ -e "$RUN_ROOT/ROUTE_A_BUILT.json" ]; then
+    mv "$RUN_ROOT/ROUTE_A_BUILT.json" "$RUN/ROUTE_A_BUILT.json.$aside"; set_aside="$set_aside ROUTE_A_BUILT.json"
+  fi
+  log "--rebuild: set aside${set_aside:- nothing} (.$aside); the release builds again"
+fi
 
 # --- 3. Prefetch the donors the release tool fetches itself when no flag names
 # them (build_us_fiscal_refresh_release.py :9444, :10393, :10401, :10595,
@@ -482,7 +1067,7 @@ NOSECRETS=(/usr/bin/env -u HF_TOKEN -u HUGGING_FACE_HUB_TOKEN -u HUGGINGFACE_HUB
 # not hours into the release. Each fetch helper verifies its pinned digest per
 # its module docstring; results land in ~/.cache/microcosm. ---
 if ! stage_done prefetch; then
-  write_config prefetch 16 12 26 10800 20000 "$W" "$BUILD_ENV" -- "$PY" -B -c '
+  write_config prefetch 16 "$PREFETCH_RAM_GIB" 26 10800 20000 "$W" "$BUILD_ENV" -- "$PY" -B -c '
 import json
 from microcosm.build.us_runtime import (
     fetch_asec_2023_weeks_unemployed_source, fetch_org_2024_donor,
@@ -496,9 +1081,10 @@ for fn in (fetch_asec_2023_weeks_unemployed_source, fetch_scf_2022_summary_extra
     print(fn.__name__, paths[fn.__name__], flush=True)
 print(json.dumps(paths, indent=1))
 '
-  # Non-fatal here: the base needs none of these, so a fetch problem should not
-  # hold it back. The release stage below requires the prefetch to pass.
-  if ! ( run_stage prefetch 0 12 26 ); then
+  # Non-fatal here. Of these, the base reads only the LKWEEKS archive, and it
+  # fetches that one itself, so a failure here recurs there. The release stage
+  # below requires the prefetch to pass.
+  if ! ( run_stage prefetch 0 "$PREFETCH_RAM_GIB" 26 ); then
     rm -f "$RUN_ROOT/ROUTE_A_FAILED"
     log "prefetch failed (see $RUN/prefetch-sup/run.log); the base proceeds and the release retries the prefetch"
   fi
@@ -508,33 +1094,121 @@ fi
 # policyengine-us 1.819.0: 2,787.90 s wall, 6,238 CPU-s, 72.47 GB (67.5 GiB)
 # peak, 44 GB of frame checkpoints + a 2.35 GB H5; under contention 5,058 s,
 # 8,560 CPU-s, 65.10 GB. Not re-measured on policyengine-us 2.2.1. ---
+# The base also reads the LKWEEKS sidecar, the income-2022 Census archive
+# asecpub23csv.zip, in every mode; it is not a pooled year. The driver passes
+# no --asec-2023-weeks-unemployed-source: the base fetches the archive into
+# ~/.cache/microcosm/cps/asec_2023/ (the prefetch above warms it) and checks
+# its pin, and the Modal registration seeds the same cache, so a local legacy
+# base and a Modal base lock the same run config. The Modal registration keeps
+# the legacy location flags, so a LOCATION_RULE=block_v1 base is local only.
 BASE_CKPT=$RUN/base-checkpoints
 BASE_OUT=$RUN/base-out
 BASE_H5=$BASE_OUT/base_populace_us_2024_puf_support.h5
-if ! stage_done base; then
+if [ "$MODE" = sample ] && [ -n "${SAMPLE_DRAWN_RECEIPT:-}" ]; then
+  # --- 4s, on a drawn sample. --sample with SAMPLE_DRAWN_RECEIPT: no base
+  # stage and no sampler. The release reads the sample another run drew, once
+  # its receipt matches SAMPLE_BASE_SHA, SAMPLE_FRACTION, SAMPLE_SEED and
+  # SAMPLE_DRAWN_SHA and its H5, beside the receipt, hashes to
+  # SAMPLE_DRAWN_SHA. A run folder that drew a sample of its own keeps it. ---
+  SAMPLE_DIR=$RUN/sample
+  wait_prior_supervisor sample
+  if stage_done sample || result_accepted "$RUN/sample-sup" 0 >/dev/null || [ -e "$SAMPLE_DIR" ]; then
+    fail "this run drew its own sample in $SAMPLE_DIR, so it cannot build on the one SAMPLE_DRAWN_RECEIPT names: move $RUN aside, or unset SAMPLE_DRAWN_RECEIPT and SAMPLE_DRAWN_SHA"
+  fi
+  drawn=$("$PY" - "$SAMPLE_DRAWN_RECEIPT" "$SAMPLE_BASE_SHA" "$SAMPLE_FRACTION" \
+    "$SAMPLE_SEED" "$SAMPLE_DRAWN_SHA" 2>&1 <<'EOF'
+import json, sys
+from pathlib import Path
+receipt_path, base_sha, fraction, seed, drawn_sha = sys.argv[1:]
+try:
+    receipt = json.loads(Path(receipt_path).read_text())
+except (OSError, ValueError) as error:
+    sys.exit(f"cannot read the drawn sample's receipt {receipt_path}: {error}")
+if not isinstance(receipt, dict) or receipt.get("kind") != "us_base_source_household_sample":
+    sys.exit(f"{receipt_path} is not a receipt of tools/sample_us_base_households.py")
+def field(section, key):
+    value = receipt.get(section)
+    return value.get(key) if isinstance(value, dict) else None
+problems = []
+if field("source", "sha256") != base_sha:
+    problems.append(f"it was drawn from a base H5 with sha256 {field('source', 'sha256')}, not SAMPLE_BASE_SHA {base_sha}")
+if field("design", "fraction") != float(fraction):
+    problems.append(f"it drew a fraction of {field('design', 'fraction')}, not SAMPLE_FRACTION {fraction}")
+if field("design", "seed") != int(seed):
+    problems.append(f"it was drawn with seed {field('design', 'seed')}, not SAMPLE_SEED {seed}")
+if field("output", "sha256") != drawn_sha:
+    problems.append(f"its sampled H5 has sha256 {field('output', 'sha256')}, not SAMPLE_DRAWN_SHA {drawn_sha}")
+if not field("output", "path"):
+    problems.append("it names no sampled H5")
+if problems:
+    sys.exit(f"the drawn sample's receipt {receipt_path} does not match: " + "; ".join(problems))
+print(Path(receipt_path).parent / Path(field("output", "path")).name)
+EOF
+  ) || fail "$drawn"
+  BASE_H5=$drawn
+  drawn_sha=$(sha_of "$BASE_H5") || fail "could not read the drawn sample $BASE_H5 to hash it"
+  [ "$drawn_sha" = "$SAMPLE_DRAWN_SHA" ] \
+    || fail "the drawn sample $BASE_H5 has sha256 $drawn_sha, not SAMPLE_DRAWN_SHA $SAMPLE_DRAWN_SHA"
+  # Recorded here, so the base hashing below reads this sample's digest.
+  echo "$drawn_sha  $BASE_H5" > "$RUN/base.sha256"
+  SAMPLE_RECEIPT=$SAMPLE_DRAWN_RECEIPT
+  log "sample: none drawn; the release reads the sample drawn by another run, $BASE_H5 (receipt $SAMPLE_RECEIPT)"
+elif [ "$MODE" = sample ]; then
+  # --- 4s. --sample: no base stage. The household sampler draws whole source
+  # households from SAMPLE_BASE_H5 (hashed with the inputs above) into
+  # SAMPLE_DIR, beside the receipt the release reads, and the release reads
+  # the sample as its base. A sample already drawn, whether a driver accepted
+  # it or a supervisor an earlier, stopped driver left finished it (which
+  # run_stage accepts), is kept only for the sampler command and the base
+  # sha256 it was drawn with. A fresh draw moves an earlier attempt's files
+  # aside first. ---
+  SAMPLE_DIR=$RUN/sample
+  SAMPLE_RECEIPT=$SAMPLE_DIR/sample_receipt.json
+  BASE_H5=$SAMPLE_DIR/${SAMPLE_BASE_H5##*/}
+  sample_command
+  wait_prior_supervisor sample
+  if stage_done sample || result_accepted "$RUN/sample-sup" 0 >/dev/null; then
+    stage_ran sample "${SAMPLE_ARGV[@]}" \
+      || fail "the sample in $SAMPLE_DIR was drawn with other settings than route_a.env gives now (its command is in $RUN/sample-sup/COMMAND.json): move $RUN aside to sample again with these, or restore them"
+    drawn_from=$(cat "$RUN/sample-base.sha256" 2>/dev/null)
+    [ "$drawn_from" = "$SAMPLE_BASE_SHA" ] \
+      || fail "the sample in $SAMPLE_DIR was drawn from a base H5 with sha256 ${drawn_from:-unrecorded}, not SAMPLE_BASE_SHA $SAMPLE_BASE_SHA: move $RUN aside to sample again, or restore it"
+  elif [ -e "$SAMPLE_DIR" ]; then
+    mv "$SAMPLE_DIR" "$SAMPLE_DIR.failed-$(date +%s)"
+  fi
+  if ! stage_done sample; then
+    # Recorded before the draw, so a driver stopped during it leaves the
+    # digest of the base its supervisor is sampling.
+    result_accepted "$RUN/sample-sup" 0 >/dev/null || echo "$SAMPLE_BASE_SHA" > "$RUN/sample-base.sha256"
+    write_config sample "$SAMPLE_MEMORY_LIMIT_GIB" "$SAMPLE_RAM_GIB" 10 7200 14400 "$W" "$BUILD_ENV" -- "${SAMPLE_ARGV[@]}"
+    run_stage sample 0 "$SAMPLE_RAM_GIB" 10
+  fi
+  [ -f "$SAMPLE_RECEIPT" ] || fail "sample stage accepted but $SAMPLE_RECEIPT is missing"
+elif ! stage_done base; then
   mkdir -p "$BASE_CKPT"
   have_ckpt=$(( $(du -sk "$BASE_CKPT" | cut -f1) / 1048576 ))
   base_disk=$(( 20 + 50 - have_ckpt )); [ $base_disk -lt 26 ] && base_disk=26
+  base_location_args
   write_config base 100 80 "$base_disk" 21600 64800 "$W" "$BUILD_ENV" -- "$PY" -B tools/build_us_puf_support_base.py \
     --stage all --checkpoint-dir "$BASE_CKPT" \
-    --asec-h5 "2024=$STORAGE/census_cps_2024.h5" --asec-h5 "2023=$STORAGE/census_cps_2023.h5" --asec-h5 "2022=$STORAGE/census_cps_2022.h5" \
-    --asec-h5-sha256 "2024=$ASEC_2024_SHA" --asec-h5-sha256 "2023=$ASEC_2023_SHA" --asec-h5-sha256 "2022=$ASEC_2022_SHA" \
+    --asec-h5 "2025=$STORAGE/census_cps_2025.h5" --asec-h5 "2024=$STORAGE/census_cps_2024.h5" --asec-h5 "2023=$STORAGE/census_cps_2023.h5" \
+    --asec-h5-sha256 "2025=$ASEC_2025_SHA" --asec-h5-sha256 "2024=$ASEC_2024_SHA" --asec-h5-sha256 "2023=$ASEC_2023_SHA" \
     --puf-h5 "$STORAGE/puf_2024.h5" --puf-source-year-csv "$STORAGE/puf_2015.csv" --acs-h5 "$STORAGE/acs_2022.h5" \
-    --asec-education-source "2022=$EDU/asecpub23csv.zip" --asec-education-source "2023=$EDU/asecpub24csv.zip" \
-    --asec-education-source "2024=$EDU/asecpub25csv.zip" \
+    --asec-education-source "2023=$EDU/asecpub24csv.zip" --asec-education-source "2024=$EDU/asecpub25csv.zip" \
+    --asec-education-source "2025=$EDU/asecpub26csv.zip" \
     --target-year 2024 --seed 0 --n-estimators 32 \
-    --ledger-facts "$BASE_LEDGER_FACTS" \
-    --assign-congressional-districts --congressional-district-vintage-crosswalk "$W/$CROSSWALK_REL" \
-    --congressional-district-seed 0 --block-ladder-artifact "$LADDER" \
+    "${BASE_LOCATION_ARGS[@]}" \
     --out "$BASE_OUT"
   run_stage base 0 80 "$base_disk"
 fi
 [ -f "$BASE_H5" ] || fail "base stage accepted but $BASE_H5 is missing"
 if [ ! -f "$RUN/base.sha256" ] || [ "$BASE_H5" -nt "$RUN/base.sha256" ]; then
-  echo "$(sha_of "$BASE_H5")  $BASE_H5" > "$RUN/base.sha256"
+  BASE_SHA=$(sha_of "$BASE_H5") || fail "could not read $BASE_H5 to hash it"
+  echo "$BASE_SHA  $BASE_H5" > "$RUN/base.sha256"
 fi
 BASE_SHA=$(cut -c1-64 "$RUN/base.sha256")
-log "base H5 $BASE_H5 sha256 $BASE_SHA ($(stat -f %z "$BASE_H5") bytes)"
+[[ $BASE_SHA =~ ^[0-9a-f]{64}$ ]] || fail "$RUN/base.sha256 holds no sha256; delete it and rerun"
+log "base H5 $BASE_H5 sha256 $BASE_SHA ($(file_bytes "$BASE_H5") bytes)"
 if [ "$PRUNE_BASE_CHECKPOINTS" = 1 ] && ls "$BASE_CKPT"/*.frame.h5 >/dev/null 2>&1; then
   log "PRUNE_BASE_CHECKPOINTS=1: removing base frame checkpoints ($(du -sh "$BASE_CKPT" | cut -f1)) after the base H5 was hashed"
   rm -f "$BASE_CKPT"/*.frame.h5
@@ -546,7 +1220,9 @@ fi
 PF_BLOCKED=0
 PF_COMMON=(--base-h5 "$BASE_H5" --ledger-facts "$FEED" --ledger-facts-sha256 "$FEED_SHA")
 [ -n "$EXPORT_MASS_REF_H5" ] && PF_COMMON+=(--export-input-mass-reference-h5 "$EXPORT_MASS_REF_H5")
-if [ -z "$PREFLIGHT_NEW_LINEAGE_ARGS" ]; then
+if [ "$MODE" = sample ]; then
+  log "preflight-base: not run (--sample runs no release-gate preflight; the dry run below checks the release's gates on the sample)"
+elif [ -z "$PREFLIGHT_NEW_LINEAGE_ARGS" ]; then
   PF_BLOCKED=1
   log "preflight-base BLOCKED: PREFLIGHT_NEW_LINEAGE_ARGS is empty (new-lineage preflight PR not landed); the release still runs"
   echo "BLOCKED $(date '+%F %T'): no new-lineage preflight mode" > "$RUN/preflight-base.BLOCKED"
@@ -567,26 +1243,266 @@ fi
 # materializes PolicyEngine over the whole ~353k-household base
 # (build_us_fiscal_refresh_release.py:9500-9506 on origin/main); July's 57k
 # household run took 2 h 42 min at 85 GB. Limits are sized to the machine:
-# 110 GiB RSS, configurable wall and available-RAM admission. ---
+# 110 GiB RSS (28 GiB with --sample), configurable wall and available-RAM
+# admission. ---
 refuse_bad_release_args
-stage_done prefetch || run_stage prefetch 0 12 26
+stage_done prefetch || run_stage prefetch 0 "$PREFETCH_RAM_GIB" 26
 REL_CKPT=$RUN/release-checkpoints
 wait_prior_supervisor release
-if ! stage_done release && ! result_accepted "$RUN/release-sup" 0 >/dev/null; then
-  RID=populace-us-2024-${BASE_SHA:0:7}-${C:0:12}-$(date -u +%Y%m%dT%H%M%SZ)
+RELEASE_PENDING=0
+if ! stage_done release && ! result_accepted "$RUN/release-sup" "0 $BUILT_FAILED_GATES_RC" >/dev/null; then
+  RELEASE_PENDING=1
+  RID=$(new_release_id)
   REL_OUT=$RUN/release-out/$RID
   release_command
-  write_config release 110 "$RELEASE_RAM_GIB" 45 "${RELEASE_WALL_SECONDS:-345600}" 2000000 "$W" "$BUILD_ENV" -- "${RELEASE_ARGV[@]}"
+  write_config release "$RELEASE_RSS_LIMIT_GIB" "$RELEASE_RAM_GIB" 45 "${RELEASE_WALL_SECONDS:-345600}" 2000000 "$W" "$BUILD_ENV" -- "${RELEASE_ARGV[@]}"
+  INPUTS_KEY=$(release_inputs_key) || fail "cannot digest the release's inputs"
+  echo "$INPUTS_KEY" > "$RUN/release-inputs.key"
 fi
+# --- 6a. The release's gates, dry-run on this base before the release starts
+# (ROUTE_A_DRY_RUN=1; ruled for the next national build on 17 Nov 2026): its
+# base load, input stages and pre-solve gates, then every data-dependent
+# register at base weights, in about 35 minutes where the release takes
+# hours. 0 (clean) and 2 (AT-RISK only) let the release start; 1, a certain
+# failure, stops the run (stop point S1). A dry run holds for the release
+# settings it checked: a restart with other settings dry-runs them again. ---
+if [ "$RELEASE_PENDING" = 1 ] && [ "$ROUTE_A_DRY_RUN" = 1 ]; then
+  wait_prior_supervisor release-dry-run
+  DRY_KEY=$(release_settings_key "$RID" "${RELEASE_ARGV[@]}" "inputs=$INPUTS_KEY") || fail "cannot digest the release settings"
+  # A dry run counts only for the settings it checked, whether a driver
+  # accepted it or the supervisor of an earlier, stopped driver finished it
+  # (which run_stage accepts). Its key is recorded as it starts, so either
+  # carries the key of the settings it checked.
+  if { stage_done release-dry-run || result_accepted "$RUN/release-dry-run-sup" "0 2" >/dev/null; } \
+      && [ "$(cat "$RUN/release-dry-run.key" 2>/dev/null)" != "$DRY_KEY" ]; then
+    mv "$RUN/release-dry-run-sup" "$RUN/release-dry-run-sup.stale-$(date +%s)"
+    log "release-dry-run: the release settings changed since it ran; dry-running them again"
+  fi
+  if ! stage_done release-dry-run; then
+    dry_run_command
+    write_config release-dry-run "$RELEASE_RSS_LIMIT_GIB" "$RELEASE_RAM_GIB" 22 14400 50000 "$W" "$BUILD_ENV" -- "${DRY_RUN_ARGV[@]}"
+    result_accepted "$RUN/release-dry-run-sup" "0 2" >/dev/null || echo "$DRY_KEY" > "$RUN/release-dry-run.key"
+    ( run_stage release-dry-run "0 2" "$RELEASE_RAM_GIB" 22 ) \
+      || fail "the release-gate dry run found a certain failure or did not finish (stop point S1): read $RUN/release-dry-run.json and $RUN/release-dry-run-sup/run.log. Once that is decided, ROUTE_A_DRY_RUN=0 builds without it"
+  fi
+  log "release-dry-run: $(cat "$RUN/release-dry-run-sup/ACCEPTED") (0 clean, 2 AT-RISK only); report $RUN/release-dry-run.json"
+fi
+if [ "$STOP_BEFORE_RELEASE" = 1 ] && ! stage_done release; then
+  if [ "$ROUTE_A_DRY_RUN" = 1 ]; then
+    log "STOP_BEFORE_RELEASE=1: stopped before the release, after its gates' dry run ($RUN/release-dry-run.json); rerun with STOP_BEFORE_RELEASE=0 to build"
+  else
+    log "STOP_BEFORE_RELEASE=1: stopped before the release. Dry-run it from $W with: $PY -B tools/dry_run_us_release_gates.py --release-config $RUN/release-config.json --json-out $RUN/release-dry-run.json ; then rerun with STOP_BEFORE_RELEASE=0"
+  fi
+  echo "STOPPED $(date '+%F %T'): STOP_BEFORE_RELEASE=1; release config $RUN/release-config.json" > "$RUN/release.STOPPED"
+  exit 0
+fi
+rm -f "$RUN/release.STOPPED"
 if ! stage_done release; then
-  run_stage release 0 "$RELEASE_RAM_GIB" 45 "Set PRUNE_BASE_CHECKPOINTS=1 in route_a.env to reclaim the base's frame checkpoints."
+  # What checked these release settings, recorded as the release starts, so
+  # the hand-over describes the build, not a later rerun. A release that the
+  # supervisor of an earlier, stopped driver finished keeps that driver's.
+  if [ "$RELEASE_PENDING" = 1 ]; then
+    if [ "$ROUTE_A_DRY_RUN" = 1 ]; then
+      cat "$RUN/release-dry-run-sup/ACCEPTED" > "$RUN/release-dry-run.result" 2>/dev/null \
+        || echo "not run" > "$RUN/release-dry-run.result"
+    else
+      echo "not run (ROUTE_A_DRY_RUN=0)" > "$RUN/release-dry-run.result"
+    fi
+  fi
+  run_stage release "0 $BUILT_FAILED_GATES_RC" "$RELEASE_RAM_GIB" 45 "Set PRUNE_BASE_CHECKPOINTS=1 in route_a.env to reclaim the base's frame checkpoints."
 fi
 RID=$("$PY" -c 'import json,sys; a=json.load(open(sys.argv[1]))["argv"]; print(a[a.index("--release-id")+1])' "$RUN/release-sup/COMMAND.json") \
   || fail "cannot read the release id from release-sup/COMMAND.json"
 REL_OUT=$RUN/release-out/$RID
-REL_DIR=$REL_OUT/releases/$RID
-[ -f "$REL_DIR/release_manifest.json" ] || fail "release accepted but $REL_DIR/release_manifest.json is missing"
-log "release candidate $RID at $REL_DIR"
+# A rerun to build keeps an accepted build only for the settings it was built
+# with; with other settings it would otherwise keep that build without a word
+# (review of #1681). So does a sample rerun, which builds again in a sample
+# run directory of its own, since --rebuild is a mode of its own.
+if { [ "$MODE" = run ] || [ "$MODE" = sample ]; } && [ "$ROUTE_A_CERTIFY" != 1 ] && [ "$RELEASE_PENDING" = 0 ]; then
+  if [ "$MODE" = sample ]; then
+    REBUILD_ADVICE="move $RUN aside to sample and build again with these"
+  else
+    REBUILD_ADVICE="rerun with --rebuild to build again with these"
+  fi
+  release_command
+  release_ran "${RELEASE_ARGV[@]}" \
+    || fail "build $RID was accepted with other release settings than route_a.env gives now (its command is in $RUN/release-sup/COMMAND.json): $REBUILD_ADVICE, or restore them"
+  if [ -f "$RUN/release-inputs.key" ]; then
+    inputs_now=$(release_inputs_key) || fail "cannot digest the release's inputs"
+    [ "$inputs_now" = "$(cat "$RUN/release-inputs.key")" ] \
+      || fail "build $RID was accepted with other release inputs than it would read now: the base H5, a pinned release input or the export input-mass reference changed in place since: $REBUILD_ADVICE, or restore them"
+  else
+    log "release inputs not compared: $RUN/release-inputs.key predates this driver"
+  fi
+fi
+# The release tool builds and stops: its build record is what certification
+# reads (microcosm#1585 item 11, PR 4a). A build has no tier, so it writes its
+# own files to $REL_OUT/build; certification places them in the release
+# directory of the tier it chooses, the national release's or the evidence
+# release's, and $RID is the build ID (microcosm#1570).
+[ -f "$REL_OUT/build_record.json" ] || fail "release accepted but $REL_OUT/build_record.json is missing"
+REL_RC=$(sed -n 's/^returncode=\(-\{0,1\}[0-9]*\) .*/\1/p' "$RUN/release-sup/ACCEPTED")
+BUILD_FAILED_GATES=0
+[ "$REL_RC" = "$BUILT_FAILED_GATES_RC" ] && BUILD_FAILED_GATES=1
+
+# --- 6s. --sample stops here, at the build record. A sample build is a
+# diagnostic: it is never probed or certified (certification refuses a build
+# whose record names a sample), so nothing can publish it. ROUTE_A_SAMPLED.json
+# names the sampled base, the sample and the build. ---
+if [ "$MODE" = sample ]; then
+  # The dry run that checked the build, as recorded when its release started.
+  SAMPLE_DRY_RUN=$(cat "$RUN/release-dry-run.result" 2>/dev/null || echo "not recorded")
+  "$PY" - "$RUN_ROOT/ROUTE_A_SAMPLED.json" "$C" "$PEUS" "$SAMPLE_BASE_H5" "$SAMPLE_BASE_SHA" \
+    "$SAMPLE_FRACTION" "$SAMPLE_SEED" "$BASE_H5" "$BASE_SHA" "$SAMPLE_RECEIPT" "$RID" "$REL_OUT" \
+    "$BUILD_FAILED_GATES" "$SAMPLE_DRY_RUN" \
+    "$SAMPLE_RAM_GIB" "$SAMPLE_MEMORY_LIMIT_GIB" "${SAMPLE_DRAWN_RECEIPT:-}" <<'EOF' || fail "could not write $RUN_ROOT/ROUTE_A_SAMPLED.json"
+import hashlib, json, sys
+from pathlib import Path
+(out, commit, peus, base_h5, base_sha, fraction, seed, sample_h5, sample_sha, receipt,
+ rid, rel_out, failed, dry, wait_gib, limit_gib, drawn_receipt) = sys.argv[1:]
+json.dump({
+    "state": "sampled",
+    "certified": False,
+    "published": False,
+    "staging": False,
+    "build_commit": commit,
+    "policyengine_us": peus,
+    "sampled_base_h5": base_h5,
+    "sampled_base_sha256": base_sha,
+    "sample_fraction": float(fraction),
+    "sample_seed": int(seed),
+    "sample_h5": sample_h5,
+    "sample_sha256": sample_sha,
+    "sample_receipt": receipt,
+    "sample_receipt_sha256": hashlib.sha256(Path(receipt).read_bytes()).hexdigest(),
+    # False when the run built on a sample another run drew (SAMPLE_DRAWN_RECEIPT).
+    "sample_drawn_by_this_run": not drawn_receipt,
+    "release_id": rid,
+    "build_dir": rel_out,
+    "build_record": rel_out + "/build_record.json",
+    "release_gates_failed": failed == "1",
+    "release_dry_run": dry,
+    "memory_wait_gib": int(wait_gib),
+    "memory_limit_gib": int(limit_gib),
+    "next": (
+        "A sample build is a diagnostic: certification refuses it, so it is "
+        "never published. Its build record and files are in build_dir. Compare "
+        "it with another commit's build on the same sample; to sample or build "
+        "again with other settings, move this run's directory aside."
+    ),
+}, open(out, "w"), indent=1)
+EOF
+  if [ "$BUILD_FAILED_GATES" = 1 ]; then
+    log "ROUTE A SAMPLED, RELEASE GATES FAILED: build $RID at $REL_OUT on the sample $BASE_H5 (exit $REL_RC); its build record lists the failures; nothing published"
+    exit 3
+  fi
+  log "ROUTE A SAMPLED: build $RID at $REL_OUT on the sample $BASE_H5; nothing published"
+  exit 0
+fi
+if [ "$ROUTE_A_CERTIFY_TIER" = evidence ]; then
+  REL_RELEASE=microcosm-us-2024-evidence
+else
+  REL_RELEASE=microcosm-us-2024-national
+fi
+REL_DIR=$REL_OUT/releases/$REL_RELEASE
+if [ "$BUILD_FAILED_GATES" = 1 ]; then
+  log "build $RID at $REL_OUT failed its release gates (exit $REL_RC); its H5 and record are kept, and only an evidence-tier certification can ship the failures (see $REL_OUT/build_record.json)"
+else
+  log "build $RID at $REL_OUT"
+fi
+
+# --- 6b. The probe, with --probe only: certification's post-export checks
+# on a 5% household sample of the written H5 (tools/sample_us_export_households.py,
+# tools/probe_us_post_export.py; the release build rule's "Probing an export
+# on a household subsample"), in about 10 hours where certification takes
+# about 48. Its verdicts are diagnostics: it certifies nothing. Its files
+# stay in $RUN/probe and its logs in the stages' directories. ---
+if [ "$MODE" = probe ]; then
+  probe_commands "$BUILD_FAILED_GATES"
+  if ! stage_done probe-sample; then
+    write_config probe-sample 16 8 10 7200 14400 "$W" "$BUILD_ENV" -- "${PROBE_SAMPLE_ARGV[@]}"
+    run_stage probe-sample 0 8 10
+  fi
+  if ! stage_done probe; then
+    write_config probe 64 32 10 172800 800000 "$W" "$BUILD_ENV" -- "${PROBE_ARGV[@]}"
+    run_stage probe 0 32 10
+  fi
+  log "ROUTE A PROBED: build $RID; $(grep -E '^\[probe\] ' "$RUN/probe-sup/run.log" 2>/dev/null | tail -1 | cut -c9-); report $RUN/probe/report/probe_report.json; not certified; nothing published"
+  exit 0
+fi
+
+# --- 6b. Certification, only when asked (--certify or ROUTE_A_CERTIFY=1): the
+# release's post-export checks on the written H5 and the manifests publication
+# requires. Without it the run hands the build over and stops. ---
+if [ "$ROUTE_A_CERTIFY" != 1 ]; then
+  "$PY" - "$RUN_ROOT/ROUTE_A_BUILT.json" "$C" "$PEUS" "$BASE_H5" "$BASE_SHA" "$RID" "$REL_OUT" \
+    "$(cat "$RUN/preflight-base-sup/ACCEPTED" 2>/dev/null || echo BLOCKED)" "$BUILD_FAILED_GATES" \
+    "$(cat "$RUN/release-dry-run-sup/ACCEPTED" 2>/dev/null || echo "not run")" <<'EOF'
+import json, sys
+(out, commit, peus, base_h5, base_sha, rid, rel_out, pfb, failed, dry) = sys.argv[1:]
+failed = failed == "1"
+json.dump({
+    "state": "built",
+    "certified": False,
+    "published": False,
+    "build_commit": commit,
+    "policyengine_us": peus,
+    "base_h5": base_h5,
+    "base_sha256": base_sha,
+    "release_id": rid,
+    "build_dir": rel_out,
+    "build_record": rel_out + "/build_record.json",
+    "release_gates_failed": failed,
+    "preflight_base": pfb,
+    "release_dry_run": dry,
+    "next": (
+        "The build failed its release gates, which build_record.json lists; "
+        "its H5 and record are kept, so it can be evaluated. A build has no "
+        "tier, and only an evidence-tier certification can ship its failures: "
+        "rerun this driver with --certify and ROUTE_A_CERTIFY_TIER=evidence on "
+        "the same RUN_ROOT once each failure has an owner "
+        "(ROUTE_A_EVIDENCE_FAILURE_OWNERS, or the standing register). To "
+        "build again, rerun it with --rebuild."
+        if failed
+        else "The build is written and checked by its own gates; it is not "
+        "publishable. A build has no tier. To check it first, rerun this "
+        "driver with --probe; to certify it, rerun it with --certify on the "
+        "same RUN_ROOT (ROUTE_A_CERTIFY_TIER chooses the tier), or run "
+        "tools/certify_us_national_build.py on build_dir."
+    ),
+}, open(out, "w"), indent=1)
+EOF
+  if [ "$BUILD_FAILED_GATES" = 1 ]; then
+    log "ROUTE A BUILT, RELEASE GATES FAILED: build $RID at $REL_OUT; kept; certifiable only at the evidence tier; nothing published"
+    exit 3
+  fi
+  if [ "$PF_BLOCKED" = 1 ]; then
+    log "ROUTE A BUILT, BLOCKED: build $RID at $REL_OUT; the release-gate preflight needs the new-lineage mode; not certified; nothing published"
+    exit 4
+  fi
+  log "ROUTE A BUILT: build $RID at $REL_OUT; not certified (rerun with --probe to probe it, --certify to certify it); nothing published"
+  exit 0
+fi
+if [ "$BUILD_FAILED_GATES" = 1 ] && [ "$ROUTE_A_CERTIFY_TIER" != evidence ]; then
+  fail "build $RID failed its release gates, so certification refuses it at the certified tier; set ROUTE_A_CERTIFY_TIER=evidence (with ROUTE_A_EVIDENCE_FAILURE_OWNERS for failures the standing register does not own) to certify it at the evidence tier, or build again"
+fi
+if [ -n "$ROUTE_A_EVIDENCE_FAILURE_OWNERS" ]; then
+  [ -f "$ROUTE_A_EVIDENCE_FAILURE_OWNERS" ] || fail "ROUTE_A_EVIDENCE_FAILURE_OWNERS $ROUTE_A_EVIDENCE_FAILURE_OWNERS is not a file"
+  OWNERS_SHA=$(sha_of "$ROUTE_A_EVIDENCE_FAILURE_OWNERS") || fail "could not read $ROUTE_A_EVIDENCE_FAILURE_OWNERS to hash it"
+  log "certification owners file $ROUTE_A_EVIDENCE_FAILURE_OWNERS sha256 $OWNERS_SHA"
+fi
+wait_prior_supervisor certify
+if ! stage_done certify; then
+  certify_command
+  write_config certify 110 "$RELEASE_RAM_GIB" 45 "${CERTIFY_WALL_SECONDS:-345600}" 2000000 "$W" "$BUILD_ENV" -- \
+    "${CERTIFY_ARGV[@]}"
+  run_stage certify 0 "$RELEASE_RAM_GIB" 45 "Certification scores the written H5; free disk beside the build."
+fi
+[ -f "$REL_DIR/release_manifest.json" ] || fail "certify accepted but $REL_DIR/release_manifest.json is missing ($ROUTE_A_CERTIFY_TIER tier)"
+# The build is certified now, so the build-only hand-off an earlier run
+# without --certify left no longer holds, whatever the preflights find.
+rm -f "$RUN_ROOT/ROUTE_A_BUILT.json"
+log "release candidate $RID at $REL_DIR ($ROUTE_A_CERTIFY_TIER tier)"
 
 # --- 7. Release-gate preflight against the built release manifest. ---
 if [ "$PF_BLOCKED" = 1 ]; then
@@ -602,12 +1518,15 @@ else
   log "preflight-release: $(cat "$RUN/preflight-release-sup/ACCEPTED"); report $RUN/preflight-release.json"
 fi
 
-# --- 8. Publisher preflight, offline: publish_cli.py returns after
-# prepare_release when --preflight-only is set (:325-331 on origin/main), and
-# builds no Hub client. Secrets are stripped as overnight_chain.sh does. ---
+# --- 8. Publisher preflight, offline: microcosm-publish-release-build checks
+# the build with its release contract and lists what it would publish when
+# --preflight-only is set, and starts no emitter. Secrets are stripped as
+# overnight_chain.sh does. It takes no --extra-file: the command publishes
+# every artifact the release manifest lists, a --scf-education-debt build's
+# two fit tables included. ---
 if ! stage_done publisher-preflight; then
   write_config publisher-preflight 24 16 22 7200 14400 "$W" "$PF_ENV" -- "${NOSECRETS[@]}" \
-    "PATH=$W/.venv/bin:/usr/bin:/bin:/usr/sbin:/sbin" "$W/.venv/bin/microcosm-publish-release" \
+    "PATH=$W/.venv/bin:/usr/bin:/bin:/usr/sbin:/sbin" "$W/.venv/bin/microcosm-publish-release-build" \
     "$REL_DIR" --repo-id policyengine/populace-us --artifact-root "$REL_OUT/artifacts" --preflight-only
   run_stage publisher-preflight 0 16 22
 fi
@@ -622,9 +1541,13 @@ if [ "$PF_BLOCKED" = 0 ]; then
   PFB=$(cat "$RUN/preflight-base-sup/ACCEPTED"); PFR=$(cat "$RUN/preflight-release-sup/ACCEPTED")
 fi
 "$PY" - "$OUTF" "$STATE" "$C" "$PC" "$PEUS" "$BASE_H5" "$BASE_SHA" "$RID" "$REL_DIR" "$REL_OUT/artifacts" \
-  "$PFB" "$PFR" "$PUB_VERDICT" <<'EOF'
-import json, sys
-(out, state, commit, pcommit, peus, base_h5, base_sha, rid, rel_dir, art, pfb, pfr, pub) = sys.argv[1:]
+  "$PFB" "$PFR" "$PUB_VERDICT" "$ROUTE_A_CERTIFY_TIER" <<'EOF'
+import json, os, shlex, sys
+(out, state, commit, pcommit, peus, base_h5, base_sha, rid, rel_dir, art, pfb, pfr, pub, tier) = sys.argv[1:]
+# The build certification published: the build ID, with an -evidence- segment
+# at the evidence tier (microcosm#1585 item 11).
+published = json.load(open(os.path.join(rel_dir, "release_manifest.json"))).get("build")
+release = os.path.basename(rel_dir)
 json.dump({
     "state": state,
     "published": False,
@@ -634,14 +1557,21 @@ json.dump({
     "base_h5": base_h5,
     "base_sha256": base_sha,
     "release_id": rid,
+    "tier": tier,
+    "release": release,
+    "build": published,
     "release_dir": rel_dir,
     "artifact_root": art,
     "preflight_base": pfb,
     "preflight_release": pfr,
     "publisher_preflight_only": pub,
+    "publish_command": shlex.join(["uv", "run", "microcosm-publish-release-build", rel_dir, "--repo-id", "policyengine/populace-us", "--artifact-root", art]),
+    "promote_command": shlex.join(["uv", "run", "microcosm-publish-release-build", rel_dir, "--repo-id", "policyengine/populace-us", "--promote"]),
     "next": (
-        "Publication is Max's call: tools/publish_release.sh "
-        f"{rel_dir} --repo-id policyengine/populace-us --artifact-root {art}"
+        "Publication is Max's call: publish_command publishes the build into "
+        f"its folder of {release}, the "
+        + ("evidence release, never the US default" if tier == "evidence" else "national release")
+        + ", and promote_command then makes it the release's current build."
     ),
 }, open(out, "w"), indent=1)
 EOF
@@ -649,4 +1579,8 @@ if [ "$STATE" = blocked ]; then
   log "ROUTE A BLOCKED: base and release candidate built, release-gate preflight needs the new-lineage mode; nothing published"
   exit 4
 fi
-log "ROUTE A DONE: release candidate $RID passed the release tool's gates and both preflights; nothing published (Max's call)"
+if [ "$ROUTE_A_CERTIFY_TIER" = evidence ]; then
+  log "ROUTE A DONE: release candidate $RID certified at the evidence tier, its failures owned, and checked by both preflights; nothing published (Max's call)"
+else
+  log "ROUTE A DONE: release candidate $RID passed the release tool's gates and both preflights; nothing published (Max's call)"
+fi

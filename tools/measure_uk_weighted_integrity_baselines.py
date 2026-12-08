@@ -23,8 +23,9 @@ reported from fewer cases than the minimum count. Per-column weighted totals
 are population aggregates and pass those rules; the tail statistics are the
 (n, k) dominance measure, so thin columns are suppressed. What the licence
 does *not* waive: citation and acknowledgement (clauses 11 and 12), and each
-study's Special Conditions (clause 3) — check whether a study requires a
-threshold of 30 before posting.
+study's Special Conditions (clause 3). No study the build reads sets a minimum
+above ten, and the SPI tape's analyses go to HMRC before distribution; see
+``microcosm.build.uk_runtime.receipt_counts``.
 
 Usage:
 
@@ -48,6 +49,11 @@ from microcosm.build.uk_runtime.hmrc_source_contract import (
     uk_hmrc_weighted_qrf_output_columns,
 )
 from microcosm.build.uk_runtime.national_frame import load_uk_national_frame
+from microcosm.build.uk_runtime.receipt_counts import (
+    UK_DISCLOSURE_FLOOR,
+    distinct_carriers,
+    record_source_households,
+)
 from microcosm.build.uk_runtime.was_wealth import UK_WAS_WEALTH_HOUSEHOLD_OUTPUT_COLUMNS
 from microcosm.build.uk_runtime.weighted_integrity import (
     uk_input_mass_totals,
@@ -56,11 +62,11 @@ from microcosm.build.uk_runtime.weighted_integrity import (
 
 DEFAULT_TOP_K_GRID = (10, 100, 500, 1000)
 # CD171-ResearchDataHandling §5.2.1: cells based on one or two cases are never
-# reportable (minimum threshold of 3), and 10 is advised where several outputs
-# come from the same source — which is exactly this file. Some studies impose
-# 30; raise this with --sdc-minimum-count when a study's Special Conditions
-# (EUL clause 3) require it.
-DEFAULT_SDC_MINIMUM_COUNT = 10
+# reportable. María's ruling of 2026-10-29 moved every UK output to that floor
+# of three (receipt_counts.UK_DISCLOSURE_FLOOR), this file's included; raise
+# it with --sdc-minimum-count if a study's Special Conditions (EUL clause 3)
+# ever set a higher one.
+DEFAULT_SDC_MINIMUM_COUNT = UK_DISCLOSURE_FLOOR
 UK_WAS_HOUSEHOLD_WEIGHTED_INTEGRITY_COLUMNS = UK_WAS_WEALTH_HOUSEHOLD_OUTPUT_COLUMNS
 
 
@@ -91,9 +97,10 @@ def _parse_args() -> argparse.Namespace:
         help=(
             "Minimum carrier count before a column's concentration "
             "statistics are reportable, per CD171-ResearchDataHandling "
-            f"§5.2.1 (default: {DEFAULT_SDC_MINIMUM_COUNT}; raise to 30 where "
-            "a study's Special Conditions require it). Columns below it are "
-            "suppressed, and --top-k values below it are refused."
+            f"§5.2.1 (default: {DEFAULT_SDC_MINIMUM_COUNT}; no study the build "
+            "reads sets a higher minimum, so raise it only if a study's Special "
+            "Conditions ever do). Columns below it are suppressed, and --top-k "
+            "values below it are refused."
         ),
     )
     parser.add_argument(
@@ -130,6 +137,7 @@ def _tail_measurements(
     weights: np.ndarray,
     top_k_grid: tuple[int, ...],
     *,
+    sources: np.ndarray,
     minimum_count: int = DEFAULT_SDC_MINIMUM_COUNT,
 ) -> dict[str, object]:
     """Concentration statistics under the UKDS output-disclosure standard.
@@ -146,13 +154,17 @@ def _tail_measurements(
     share times the total recovers the mean of a handful of records. So a
     column with fewer than `minimum_count` carriers reports no shares at all,
     and `top_k` values below `minimum_count` are refused. No maximum,
-    minimum, or other unit-record value is ever emitted.
+    minimum, or other unit-record value is ever emitted. Carriers are the
+    true source households behind the column's carrier rows (`sources`, one
+    per value), so a household's copies count once (microcosm#931).
     """
 
     finite = np.isfinite(values) & np.isfinite(weights)
     mass = np.abs(values[finite]) * weights[finite]
-    mass = mass[mass > 0.0]
-    carriers = int(mass.size)
+    carried = mass > 0.0
+    mass = mass[carried]
+    carriers = distinct_carriers(np.asarray(sources)[finite][carried])
+    carrier_rows = int(mass.size)
     total = float(mass.sum())
     records = int(values.size)
     suppressed = carriers > 0 and carriers < minimum_count
@@ -161,7 +173,7 @@ def _tail_measurements(
         for top_k in top_k_grid:
             if carriers == 0 or total == 0.0:
                 top_shares[str(top_k)] = None
-            elif carriers <= top_k:
+            elif carrier_rows <= top_k:
                 # Every carrier is in the tail: the share is 1.0 by
                 # construction and says nothing about individual records.
                 top_shares[str(top_k)] = 1.0
@@ -174,7 +186,7 @@ def _tail_measurements(
         # frequency, so it is withheld rather than reported.
         "carriers": None if suppressed else carriers,
         "nonzero_share": (
-            None if suppressed else ((carriers / records) if records else 0.0)
+            None if suppressed else ((carrier_rows / records) if records else 0.0)
         ),
         "total_weighted_abs_mass": total,
         "top_shares": top_shares,
@@ -195,21 +207,30 @@ def _measure(
         frame,
         output_columns=declared,
     )
+    person_sources = record_source_households(
+        frame, "person", stage="The weighted-integrity baselines"
+    )
     qrf_tail = {
         column: _tail_measurements(
             values[column],
             weights[column],
             top_k_grid,
+            # An absent or non-numeric column measures no rows.
+            sources=person_sources if len(values[column]) else values[column],
             minimum_count=minimum_count,
         )
         for column in sorted(values)
     }
     household_values, household_weights = household_tail_concentration_columns(frame)
+    household_sources = record_source_households(
+        frame, "household", stage="The weighted-integrity baselines"
+    )
     household_tail = {
         column: _tail_measurements(
             household_values[column],
             household_weights[column],
             top_k_grid,
+            sources=household_sources,
             minimum_count=minimum_count,
         )
         for column in sorted(household_values)
@@ -324,9 +345,17 @@ def main() -> int:
                     "clauses 11 and 12 wherever these numbers are posted."
                 ),
                 (
-                    "Check each study's Special Conditions (EUL clause 3): a "
-                    "study requiring a threshold of 30 needs "
-                    "--sdc-minimum-count 30."
+                    "Check each study's Special Conditions (EUL clause 3). No "
+                    "study the build reads sets a minimum above ten "
+                    "(microcosm.build.uk_runtime.receipt_counts); raise "
+                    "--sdc-minimum-count if one ever does."
+                ),
+                (
+                    "Material that includes analyses of the SPI 2022-23 Public "
+                    "Use Tape (SN 9422) goes to HMRC at least ten working days "
+                    "before it is distributed or published, and no attempt may "
+                    "be made to attribute a record to a named individual (the "
+                    "study's Special Conditions)."
                 ),
             ],
         },

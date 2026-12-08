@@ -106,7 +106,16 @@ and its own WAS financial draws before the LISA draw.
    weight each person carries. Predictors: five age groups (the public file has
    five-year age bands only), the logarithm of the person's earnings, household
    net income, gross financial wealth, cash ISA, stocks-and-shares ISA and
-   savings, private renting, sex and the number of children. The intercept is
+   savings, private renting, sex and the number of children. Household net
+   income is the `was_wealth` predictor: WAS `DVTotinc_bhcR8` (net regular
+   income before housing costs, less council tax) on the donor, and on the
+   recipient the engine's closest concept, policyengine-uk's HBAI net income
+   before housing costs and before negative incomes are reset to zero
+   (microcosm#931). The two are close but not the same: the recipient's also
+   counts HBAI's in-kind items, such as free school meals and the free TV
+   licence's value, and the Warm Home Discount, and how WAS treats pension
+   contributions, maintenance paid and negative incomes is not verified.
+   The intercept is
    unpenalised, so the model's weighted mean probability on the donor equals the
    donor's weighted ownership share. A recipient aged 18 or over holds when a
    uniform keyed on the person id falls below their probability, so adding or
@@ -139,10 +148,19 @@ financial wealth. LISAs are not inside `savings` (savings accounts),
 `cash_isa`, `stocks_and_shares_isa` or `corporate_wealth`. The LISA columns are
 a detail of gross financial wealth: they must never be added to it, to
 `savings`, or to the ISA columns. The engine's `total_wealth` does not read
-`gross_financial_wealth`, and no engine variable reads the LISA columns today;
-the engine's means-test capital reads `savings` and `corporate_wealth`, so
-neither cash ISAs nor LISAs reach it. Innovative-finance ISAs and ISAs of
-unknown type remain inside gross financial wealth only.
+`gross_financial_wealth`. On policyengine-uk 2.180.0 the means tests of
+Universal Credit, Housing Benefit, Pension Credit, income-based ESA and JSA and
+Income Support count a LISA at its surrender value
+(`lifetime_isa_countable_capital`: the balance less the withdrawal charge below
+the charge-free age) as person capital. From 2.174.0 they also count each
+member's `cash_isa_balance` and `stocks_and_shares_isa_balance`
+(microcosm#1415) in the holder's own benefit unit, and take those balances out
+of the household `cash_isa` and `share_like_capital` before they share the
+rest. Where the build records a unit's complete capital
+(`uc_reported_capital`, `pension_credit_reported_capital`), that figure
+replaces these sources for Universal Credit and Pension Credit.
+Innovative-finance ISAs and ISAs of unknown type remain inside gross financial
+wealth only.
 
 ## Coverage and vintage
 
@@ -157,6 +175,23 @@ unknown type remain inside gross financial wealth only.
   candidate spine's 660,000 holders
   ([Individual Savings Account statistics, September 2026](https://www.gov.uk/government/statistics/annual-savings-statistics-2026),
   Table 9.4; receipts, Part F).
+- Since microcosm#1415 the stage anchors ownership to those payers. The
+  ownership logit shifts up on ages 18 to 47, the ages that can hold and pay
+  into a LISA in 2024-25 (opened at 18 to 39 from April 2017), until the
+  weighted holders at those ages that survive the financial-wealth cap equal
+  Table 9.4's 2024-25 accounts subscribed to. Every payer holds a LISA and pays
+  into one a year, so that is the fewest holders consistent with HMRC. Older
+  holders the model draws are not counted. The same keyed uniforms decide
+  ownership, so the anchor only adds holders and keeps every drawn one; a
+  target the largest shift cannot reach, and unshifted holders above it, are
+  named in the receipt, and `uk_stage_was_lisa_anchor` checks the rest.
+- Where the cap binds, an added holder scales the household's balances down
+  pro rata, an existing holder's included.
+- Three later stages read the whole frame (`uc_reporter_redraw`, `uc_take_up`
+  and `pension_credit_take_up`), and the means tests count a LISA as capital,
+  so the added holders can move their draws. The pair build counts the benefit
+  units whose entitlement changes without them (María's ruling of 29 October
+  2026).
 - Northern Ireland adults are predicted from the Great Britain model.
 - Conditional ownership odds from 2020-22 are applied to the 2024-25 spine. A
   holder in 2024-25 can be up to about 47; the donor, interviewed earlier,
@@ -168,7 +203,8 @@ unknown type remain inside gross financial wealth only.
 
 ## On the candidate spine
 
-Measured on the licensed candidate spine (receipts, Parts C to F):
+Measured on the licensed candidate spine before the anchor of microcosm#1415
+(receipts, Parts C to F):
 
 - 1.25% of weighted adults hold a LISA, against the donor's 0.89%. Every age
   group under 45 is above the donor's share, the youngest most: 4.1% of the
@@ -190,20 +226,24 @@ Measured on the licensed candidate spine (receipts, Parts C to F):
 
 The fields support analysis of who holds LISAs and how much they hold, for
 example the distribution of LISA wealth, or a means-test or wealth measure that
-counts LISA balances once the engine reads them. They do not support reliable
-scoring of reforms to the annual payment limit or the bonus rate, which depend
-on contributions; reforms to withdrawals or to first-home purchases, which need
-withdrawal and purchase flows and eligibility; or a cash-versus-stocks-and-
-shares split, which WAS does not record.
+counts LISA balances. Payments now come from the `isa_subscriptions` stage
+([microcosm#1415](uk-isa-subscriptions-1415.md)), so reforms to the annual
+payment limit or the bonus rate can be scored with its limits. The fields do not
+support reforms to withdrawals or to first-home purchases, which need withdrawal
+and purchase flows and eligibility, or a cash-versus-stocks-and-shares split,
+which WAS does not record.
 
 ## The annual-contribution gap
 
 WAS measures holdings and values at interview. It has no LISA-specific amount
 paid in during a tax year. A balance accumulates payments, bonuses, returns and
 withdrawals, so it does not identify the payments of a particular year, and
-holding a LISA does not show whether the person paid in that year. The stage
+holding a LISA does not show whether the person paid in that year. This stage
 therefore creates no contribution column and derives no contribution or bonus
-from a balance.
+from a balance. Since microcosm#1415 the `isa_subscriptions` stage draws
+`lifetime_isa_payments` for every holder aged 18 to 47 with room under the
+overall limit, to Table 9.4's 2024-25 Lifetime ISA amount; a holder's balance
+only ranks who pays more.
 
 References for a future contribution extension, carried from the issue as
 references only (not requests to obtain data or to contact providers or HMRC):

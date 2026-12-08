@@ -8,10 +8,33 @@ builder, while this historical command and its helper imports keep working.
 
 from __future__ import annotations
 
-import importlib.util
 import sys
-import warnings
 from pathlib import Path
+
+if __name__ == "__main__":
+    # The one thread setting, MICROCOSM_THREADS, fills the OpenMP, BLAS,
+    # numexpr and joblib thread variables, and the libraries read those when
+    # they load. The imports below load numpy before the implementation file
+    # does, so this comes first. Without the setting nothing is set. This runs
+    # only for the command: tests and other tools import this file. The helper
+    # is loaded from this file's folder, which is not on the import path under
+    # ``python -m`` or ``python -P``. E402 is ignored for this file in
+    # pyproject for this block.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from us_build_thread_environment import (
+        apply_resource_options,
+        set_build_thread_environment,
+    )
+
+    del sys.path[0]
+    # --memory-budget and --max-cores reach MICROCOSM_MEMORY_BUDGET and
+    # MICROCOSM_MAX_CORES first, so every thread count, and every child
+    # process, is held to them (tracker task 1.8 · 1).
+    apply_resource_options(sys.argv[1:])
+    set_build_thread_environment()
+
+import importlib.util
+import warnings
 from types import ModuleType
 
 from microcosm.build.us_runtime.h5_io import (
@@ -39,7 +62,7 @@ _DEPRECATION_MESSAGE = (
 def _load_legacy_module() -> ModuleType:
     """Load the moved implementation without making ``tools`` a package."""
 
-    module_name = "_populace_legacy_us_acs_multispine_base"
+    module_name = "_microcosm_legacy_us_acs_multispine_base"
     existing = sys.modules.get(module_name)
     if existing is not None:
         return existing

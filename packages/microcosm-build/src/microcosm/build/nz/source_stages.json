@@ -33,7 +33,8 @@
           "kind": "read_tables",
           "tables": [
             "person",
-            "household"
+            "household",
+            "spm_unit"
           ],
           "weight": "household_weight"
         }
@@ -42,6 +43,7 @@
         "person_id",
         "household_id",
         "person_household_id",
+        "source_household_id",
         "household_weight",
         "support_stratum",
         "donor_country_code",

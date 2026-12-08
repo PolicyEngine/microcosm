@@ -12,42 +12,44 @@ binding adapts evidence, it never re-implements a verdict, so the
 migration onto the battery executor is behaviour-preserving by
 construction (the differential test pins it).
 
-Two legacy evaluators mint UK-flavored result names
-(``uk_release_input_coverage``, ``qrf_tail_concentration``); their
-bindings re-mint the verdict under the declared neutral name, because the
-battery executor fails a gate closed when the returned name disagrees
-with the declared one. Any *other* unexpected name passes through
+Legacy evaluators that mint UK-flavored result names (such as
+``uk_release_input_coverage``) have their verdicts re-minted under the
+declared neutral name, because the battery executor fails a gate closed
+when the returned name disagrees with the declared one. Any *other* unexpected name passes through
 untouched so that check keeps biting.
 
 The evidence surface handed to the legacy gate modules (the three entity
 tables plus period, weight-kind, and mass-log metadata) lives in
 :mod:`microcosm.build.uk_runtime.national_frame` as the single copy shared
-with the legacy report evaluator; the Frame-typed gates (input-mass parity,
-QRF tail concentration) read the frame directly and skip it.
+with the legacy report evaluator; the Frame-typed input-mass parity gate
+reads the frame directly and skips it.
 """
 
 from __future__ import annotations
 
 import hashlib
+import importlib
 import json
-from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, replace
+from collections.abc import Iterable, Mapping
+from dataclasses import replace
 from datetime import date, datetime
-from importlib.resources import files
-from types import MappingProxyType
+from types import MappingProxyType, ModuleType
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
+from microcosm.build.country_spec import country_resource
 from microcosm.build.gate_battery import (
     DEFAULT_REGISTRY,
+    EvaluatorBinding,
     EvidenceContext,
     GateBinding,
 )
 from microcosm.build.gates import (
     GateResult,
     aggregate_admin_gate,
+    area_support_below_floor,
     area_support_gate,
     column_implication_gate,
     enum_domain_gate,
@@ -65,6 +67,10 @@ from microcosm.build.uk_runtime.cgt_projection import (
 from microcosm.build.uk_runtime.diagnostics import uk_support_family_weights
 from microcosm.build.uk_runtime.frs_take_up import uk_take_up_signal_gate
 from microcosm.build.uk_runtime.geography_ladder import uk_geography_ladder_gate
+from microcosm.build.uk_runtime.high_value_home_gates import (
+    high_value_home_benchmarks_gate,
+    high_value_home_support_gate,
+)
 from microcosm.build.uk_runtime.hmrc_capital_gains import (
     HMRC_CGT_CONDITIONING_RESOURCE,
     load_hmrc_cgt_conditioning_facts,
@@ -79,8 +85,10 @@ from microcosm.build.uk_runtime.local_targets import (
     metric_names,
 )
 from microcosm.build.uk_runtime.national_frame import (
-    UK_RELEASE_EXPORT_DROPPED_COLUMNS,
+    UK_RELEASE_LINES,
     _uk_gate_surface,
+    uk_release_export_dropped_columns,
+    uk_release_export_frame,
 )
 from microcosm.build.uk_runtime.release_input_coverage import (
     assert_uk_release_input_coverage_build_stages,
@@ -88,16 +96,22 @@ from microcosm.build.uk_runtime.release_input_coverage import (
     uk_release_input_coverage_gate,
 )
 from microcosm.build.uk_runtime.source_runtime import UK_NONNEGATIVE_OUTPUTS_BY_STAGE
-from microcosm.build.uk_runtime.stage_health import uk_stage_health_gate
+from microcosm.build.uk_runtime.stage_health import (
+    ATOMIC_AREA_SUPPORTS_ARTIFACT,
+    SPINE_GEOGRAPHY_ARTIFACT,
+    uk_stage_health_gate,
+)
 from microcosm.build.uk_runtime.terminal_gates import (
     UKZeroWeightStratumDeclaration,
     _household_weights,
     _missing_fit_weight_evidence_gate,
     uk_cgt_projection_entrants_gate,
     uk_default_degenerate_reviewed_exclusions,
+    uk_default_local_target_fit_reviewed_exclusions,
     uk_default_target_fit_reviewed_exclusions,
     uk_degenerate_release_surface_gate,
     uk_export_surface_gate,
+    uk_named_target_fit_gate,
     uk_target_fit_gate,
     uk_target_surface_gate,
     uk_weight_ess_gate,
@@ -108,98 +122,34 @@ from microcosm.build.uk_runtime.weighted_integrity import (
     UK_DEGENERATE_EXCLUSION_REGISTER_RESOURCE,
     UK_INPUT_MASS_EXCLUSION_REGISTER_RESOURCE,
     UK_INPUT_MASS_REFERENCE_REGISTRY,
-    UK_QRF_TAIL_EXCLUSION_REGISTER_RESOURCE,
+    UK_LOCAL_TARGET_FIT_EXCLUSION_REGISTER_RESOURCE,
     UK_TARGET_FIT_EXCLUSION_REGISTER_RESOURCE,
     UKInputMassParityPolicy,
-    UKQRFTailConcentrationPolicy,
     UKReviewedExclusion,
     _input_mass_reference_evidence_sha256,
     coerce_input_mass_reference_registry,
     coerce_reviewed_exclusions,
     load_uk_local_area_support_exclusion_register,
     uk_default_input_mass_reviewed_exclusions,
-    uk_default_qrf_tail_reviewed_exclusions,
+    uk_input_mass_carriers,
     uk_input_mass_parity_gate,
     uk_input_mass_totals,
-    uk_qrf_tail_concentration_columns,
-    uk_qrf_tail_concentration_gate,
 )
 from microcosm.calibrate.registry import TargetSpec
 from microcosm.frame import Frame
 
 __all__ = [
     "UK_GATE_REGISTRY",
+    "UK_GATE_REGISTRY_MODULES",
     "UKGateBinding",
+    "uk_gate_registry_modules",
 ]
 
 
-@dataclass(frozen=True)
-class UKGateBinding:
-    """A :class:`GateBinding` over a UK runtime evaluator.
-
-    Attributes:
-        name: The declared country-neutral gate name the battery expects
-            back.
-        evaluator: Runs the legacy UK gate over ``(context, parameters)``.
-            Declared parameters it does not consume pass through to the
-            gate call, so an unknown parameter raises and fails closed —
-            the same discipline as the battery's ``FunctionBinding``.
-        parameter_keys: The spec parameter keys the evaluator can route —
-            checked against every declared entry before any gate runs
-            (``validate_gate_parameters``), so a typo'd parameter is
-            refused at arm time instead of surfacing as a mid-battery
-            evaluator error. Fail-closed empty by default.
-        artifact_keys: Context artifact keys the gate needs; missing keys
-            resolve to ``evidence_absent`` before evaluation.
-        artifact_selector: Optional parameter-dependent override of
-            ``artifact_keys`` for bindings whose evidence artifact follows a
-            declared parameter.
-        needs_frame: Whether the gate reads the phase frame.
-        frame_predicate: Optional parameter-dependent override of
-            ``needs_frame`` for bindings that serve more than one declared
-            entry (the coverage gate runs frameless at preflight).
-        legacy_name: The UK-flavored name the legacy evaluator mints, when
-            it differs from ``name``; the verdict is re-minted under the
-            declared name. Any other unexpected name passes through so the
-            executor's name check fails it closed.
-        evidence: Optional hook producing the entry's ``evidence_sha256``
-            payload; ``None`` records no evidence hash.
-    """
-
-    name: str
-    evaluator: Callable[[EvidenceContext, Mapping[str, Any]], GateResult]
-    parameter_keys: frozenset[str] = frozenset()
-    artifact_keys: frozenset[str] = frozenset()
-    artifact_selector: Callable[[Mapping[str, Any]], frozenset[str]] | None = None
-    needs_frame: bool = True
-    frame_predicate: Callable[[Mapping[str, Any]], bool] | None = None
-    legacy_name: str | None = None
-    evidence: Callable[[EvidenceContext, Mapping[str, Any]], object] | None = None
-
-    def required_artifacts(self, parameters: Mapping[str, Any]) -> frozenset[str]:
-        if self.artifact_selector is not None:
-            return self.artifact_selector(parameters)
-        return self.artifact_keys
-
-    def requires_frame(self, parameters: Mapping[str, Any]) -> bool:
-        if self.frame_predicate is not None:
-            return self.frame_predicate(parameters)
-        return self.needs_frame
-
-    def evaluate(
-        self, context: EvidenceContext, parameters: Mapping[str, Any]
-    ) -> GateResult:
-        result = self.evaluator(context, parameters)
-        if self.legacy_name is not None and result.name == self.legacy_name:
-            result = replace(result, name=self.name)
-        return result
-
-    def evidence_payload(
-        self, context: EvidenceContext, parameters: Mapping[str, Any]
-    ) -> object | None:
-        if self.evidence is None:
-            return None
-        return self.evidence(context, parameters)
+#: The shared re-minting binding under the UK name its callers and tests use.
+#: It moved unchanged to the battery module, where the US bindings can share
+#: it (microcosm#1585 item 11).
+UKGateBinding = EvaluatorBinding
 
 
 # ---------------------------------------------------------------------------
@@ -229,7 +179,11 @@ def _evaluate_release_input_coverage(
         )
     # The release cut supplies the spine frame the stages produced, so the
     # family build-state half reads importance weights and stage receipts
-    # where they live; the coverage halves read the release frame.
+    # where they live; the coverage halves read the frame the release writes.
+    # On the full build the terminal gates hold the raw calibrated frame, so
+    # the export drops leave first: a column the release drops (the
+    # formula-owned property_wealth, microcosm#1106) is a reviewed exclusion,
+    # and the raw frame would otherwise report it as a stale exclusion.
     # The spine frame itself (the certifier's ``--spine-h5``), or the spine
     # checkpoint's published build state (weight kind, period, mass log: all
     # the build-state half reads) when a graph build hands it over.
@@ -250,9 +204,22 @@ def _evaluate_release_input_coverage(
         build_state = _uk_gate_surface(spine_frame)
     else:
         build_state = spine_frame
+    # The required inputs are the ones the cut's reference build carries
+    # (microcosm#1095); the artifact selector marks the gate evidence_absent
+    # when no reference surface arrived.
+    # The export of the context's line: on the national line the geographic
+    # clone indices leave too (microcosm#931). The line is read raw and the
+    # export refuses one it does not know: this binding also runs the
+    # preflight's manifest check, and _release_line would bring
+    # weighted_integrity into that phase's reach.
     return uk_release_input_coverage_gate(
-        _uk_gate_surface(context.frame),
+        _uk_gate_surface(
+            uk_release_export_frame(
+                context.frame, line=context.artifacts.get("release_line")
+            )
+        ),
         engine,
+        reference_surface=context.artifacts["reference_surface"],
         manifest=manifest,
         build_state_frame=build_state,
     )
@@ -269,7 +236,7 @@ def _coverage_required_artifacts(parameters: Mapping[str, Any]) -> frozenset[str
     # the calibrated frame.
     if parameters.get("check") == "manifest_current":
         return frozenset({"coverage_engine"})
-    return frozenset({"coverage_engine", "spine_frame"})
+    return frozenset({"coverage_engine", "spine_frame", "reference_surface"})
 
 
 def _evaluate_source_coverage(
@@ -308,6 +275,41 @@ def _evaluate_calibration_reference_coverage(
     )
 
 
+#: The stage-health checks that read the phase's frame beside their stage's
+#: receipt: the band donors' check recomputes a capped seating's seats from
+#: the transferred phase's frame, the copy area check compares each copy with
+#: its parent there, the council-tax check holds each household's reductions
+#: within its bill there, and the area mapping check re-derives every
+#: household's ladder from its phase's frame (microcosm#931). Every other
+#: check reads its receipt alone and runs without a frame.
+_STAGE_HEALTH_FRAME_CHECKS = frozenset(
+    {
+        "spi_income_band_donor_support",
+        "copy_area_agreement",
+        "council_tax_reduction_within_bill",
+        "atomic_mapping_integrity",
+    }
+)
+#: The one stage-health check that reads evidence artifacts beside the stage
+#: evidence: the area mapping check reads the spine's geography block and the
+#: bytes of the conditioned supports it pins, which the spine gate kernel
+#: hands the gates of a node that carries the block (microcosm#931). Without
+#: them its gate is evidence_absent.
+_STAGE_HEALTH_BINDING_CHECK = "atomic_mapping_integrity"
+
+
+def _stage_health_requires_frame(parameters: Mapping[str, Any]) -> bool:
+    return parameters.get("check") in _STAGE_HEALTH_FRAME_CHECKS
+
+
+def _stage_health_required_artifacts(parameters: Mapping[str, Any]) -> frozenset[str]:
+    if parameters.get("check") == _STAGE_HEALTH_BINDING_CHECK:
+        return frozenset(
+            {"stage_evidence", SPINE_GEOGRAPHY_ARTIFACT, ATOMIC_AREA_SUPPORTS_ARTIFACT}
+        )
+    return frozenset({"stage_evidence"})
+
+
 def _evaluate_stage_health(
     context: EvidenceContext, parameters: Mapping[str, Any]
 ) -> GateResult:
@@ -318,11 +320,17 @@ def _evaluate_stage_health(
     receipt = evidence_by_stage.get(stage)
     if not isinstance(receipt, Mapping):
         raise ValueError(f"stage_evidence has no receipt object for {stage!r}.")
+    binding = parameters.get("check") == _STAGE_HEALTH_BINDING_CHECK
     return uk_stage_health_gate(
         evidence=receipt,
         stage=stage,
         check=str(parameters["check"]),
         parameters=parameters,
+        frame=context.frame if _stage_health_requires_frame(parameters) else None,
+        geography=context.artifacts.get(SPINE_GEOGRAPHY_ARTIFACT) if binding else None,
+        supports=(
+            context.artifacts.get(ATOMIC_AREA_SUPPORTS_ARTIFACT) if binding else None
+        ),
     )
 
 
@@ -381,26 +389,27 @@ def _export_dropped_columns_from_spine(
 ) -> dict[str, Any]:
     """Columns the release export drops, read from the certifier's spine frame.
 
-    ``UK_RELEASE_EXPORT_DROPPED_COLUMNS`` leave at the release boundary
-    (microcosm#1063 c9 and the salary-sacrifice pre-conversion pay carrier),
-    so a gate that checks every declared stage output cannot find them on
-    the release candidate. The certifier passes the spine frame as the
-    ``spine_frame`` artifact; this returns each requested column that is an
-    export-dropped column present on that frame, keyed by column name. Any
-    other requested column, or any column when no spine frame is supplied,
-    is left to the caller's missing-column path.
+    The columns ``national_frame.uk_release_export_dropped_columns`` lists
+    for the context's release line leave at the release boundary
+    (microcosm#1063 c9 and the salary-sacrifice pre-conversion pay carrier
+    on every line, and on the national line the geographic clone indices of
+    its one-clone spine, microcosm#931), so a gate that checks every declared
+    stage output cannot find them on the release candidate. The certifier
+    passes the spine frame as the ``spine_frame`` artifact; this returns each
+    requested column that the context's line drops at export and that is
+    present on that frame, keyed by column name. Any other requested column,
+    or any column when no spine frame is supplied, is left to the caller's
+    missing-column path.
     """
-
-    from microcosm.build.uk_runtime.national_frame import (
-        UK_RELEASE_EXPORT_DROPPED_COLUMNS,
-    )
 
     spine_frame = context.artifacts.get("spine_frame")
     if spine_frame is None:
         return {}
     dropped = {
         column: entity
-        for entity, names in UK_RELEASE_EXPORT_DROPPED_COLUMNS.items()
+        for entity, names in uk_release_export_dropped_columns(
+            _release_line(context)
+        ).items()
         for column in names
     }
     found: dict[str, Any] = {}
@@ -475,64 +484,121 @@ def _evaluate_column_implication(
     capital_column = str(parameters["capital_column"])
     carrier_column = str(parameters["carrier_column"])
     sentinel = float(parameters.get("sentinel", -1.0))
-    missing_capital = sorted({capital_column, carrier_column} - set(target.columns))
+    property_shares = _declared_property_shares(parameters)
+    capital_columns = tuple(dict.fromkeys((capital_column, *property_shares)))
+    missing_capital = sorted({*capital_columns, carrier_column} - set(target.columns))
     if missing_capital:
         raise ValueError(
             f"column_implication {target_entity} capital evidence is missing "
             f"columns {missing_capital}."
         )
-    capital = pd.to_numeric(target[capital_column], errors="coerce").to_numpy(
-        dtype=float
-    )
     carrier = pd.to_numeric(target[carrier_column], errors="coerce").to_numpy(
         dtype=float
     )
-    nonfinite = ~np.isfinite(capital) | ~np.isfinite(carrier)
-    # The -1 contract reserves exactly one negative: a value is either the
-    # sentinel or nonnegative. A bare floor (`< sentinel`) would admit the
-    # open interval between them — the one region the contract does not
-    # define (adversarial-review verification residual 1). Sentinel equality
-    # is exact (#833): every producer writes the -1.0 literal or a
-    # nonnegative amount, and a tolerance band would silently reclassify a
-    # corrupted near-sentinel value as a declared absence.
-    out_of_domain = np.isfinite(capital) & ~((capital == sentinel) | (capital >= 0.0))
+    shares = _capital_property_shares(frame, target, property_shares)
+    # A declared tolerance admits GBP sum_tolerance plus one float32 step of
+    # the expected value, so the carrier-plus-share sum survives a float32
+    # round-trip of the export; without one the capital must equal it exactly.
+    sum_tolerance = parameters.get("sum_tolerance")
     carrier_out_of_domain = np.isfinite(carrier) & ~(
         (carrier == sentinel) | (carrier >= 0.0)
     )
-    sentinel_mismatch = (capital == sentinel) != (carrier == sentinel)
-    same_source_mismatch = (
-        np.isfinite(capital) & np.isfinite(carrier) & (capital != carrier)
-    )
 
     failures = list(result.failures)
-    if nonfinite.any():
-        failures.append(
-            f"{target_entity}.{capital_column}/{carrier_column}: "
-            f"{int(nonfinite.sum())} row(s) have non-finite carrier evidence."
-        )
-    if out_of_domain.any():
-        failures.append(
-            f"{target_entity}.{capital_column}: {int(out_of_domain.sum())} "
-            f"value(s) outside the declared domain (exactly the {sentinel:g} "
-            "sentinel or >= 0)."
-        )
     if carrier_out_of_domain.any():
         failures.append(
             f"{target_entity}.{carrier_column}: "
             f"{int(carrier_out_of_domain.sum())} value(s) outside the declared "
             f"domain (exactly the {sentinel:g} sentinel or >= 0)."
         )
-    if sentinel_mismatch.any():
-        failures.append(
-            f"{target_entity}.{capital_column}: sentinel {sentinel:g} is allowed "
-            f"only where {carrier_column} has the same sentinel; "
-            f"{int(sentinel_mismatch.sum())} mismatch(es)."
+    counts: dict[str, dict[str, int]] = {}
+    for column in capital_columns:
+        capital = pd.to_numeric(target[column], errors="coerce").to_numpy(dtype=float)
+        expected = np.where(carrier >= 0.0, carrier + shares.get(column, 0.0), carrier)
+        if sum_tolerance is None:
+            tolerance = np.zeros_like(expected)
+        else:
+            tolerance = float(sum_tolerance) + np.spacing(
+                np.abs(np.nan_to_num(expected)).astype(np.float32)
+            ).astype(float)
+        nonfinite = ~np.isfinite(capital) | ~np.isfinite(carrier)
+        # The -1 contract reserves exactly one negative: a value is either the
+        # sentinel or nonnegative. A bare floor (`< sentinel`) would admit the
+        # open interval between them — the one region the contract does not
+        # define (adversarial-review verification residual 1). Sentinel
+        # equality is exact (#833): every producer writes the -1.0 literal or
+        # a nonnegative amount, and a tolerance band would silently reclassify
+        # a corrupted near-sentinel value as a declared absence.
+        out_of_domain = np.isfinite(capital) & ~(
+            (capital == sentinel) | (capital >= 0.0)
         )
-    if same_source_mismatch.any():
-        failures.append(
-            f"{target_entity}.{capital_column} must equal {carrier_column}; "
-            f"{int(same_source_mismatch.sum())} mismatch(es)."
+        sentinel_mismatch = (capital == sentinel) != (carrier == sentinel)
+        # Where the carrier is available, the capital is it plus the unit's
+        # declared property share (microcosm#1095).
+        sum_mismatch = (
+            np.isfinite(capital)
+            & np.isfinite(carrier)
+            & (carrier >= 0.0)
+            & ~(np.abs(capital - expected) <= tolerance)
         )
+        if nonfinite.any():
+            failures.append(
+                f"{target_entity}.{column}/{carrier_column}: "
+                f"{int(nonfinite.sum())} row(s) have non-finite carrier evidence."
+            )
+        if out_of_domain.any():
+            failures.append(
+                f"{target_entity}.{column}: {int(out_of_domain.sum())} "
+                f"value(s) outside the declared domain (exactly the {sentinel:g} "
+                "sentinel or >= 0)."
+            )
+        if sentinel_mismatch.any():
+            failures.append(
+                f"{target_entity}.{column}: sentinel {sentinel:g} is allowed "
+                f"only where {carrier_column} has the same sentinel; "
+                f"{int(sentinel_mismatch.sum())} mismatch(es)."
+            )
+        if sum_mismatch.any():
+            share_text = (
+                " plus the unit's declared property share"
+                if column in property_shares
+                else ""
+            )
+            failures.append(
+                f"{target_entity}.{column} must equal {carrier_column}{share_text} "
+                f"where {carrier_column} >= 0; {int(sum_mismatch.sum())} mismatch(es)."
+            )
+        counts[column] = {
+            "capital_domain_violation_count": int(out_of_domain.sum()),
+            "sentinel_mismatch_count": int(sentinel_mismatch.sum()),
+            "same_source_mismatch_count": int(sum_mismatch.sum()),
+            "nonfinite_capital_count": int(nonfinite.sum()),
+        }
+    # From policyengine-uk 2.136.1 a unit on the sentinel takes its own share
+    # of its household's property for each scheme, which a recording unit
+    # beside it already holds, so the property would count twice there
+    # (Vahid's review of microcosm#1333). No unit may sit on the sentinel
+    # beside a unit that records a property share for either scheme.
+    person = frame.table("person")
+    unit_household = (
+        person.drop_duplicates("person_benunit_id")
+        .set_index("person_benunit_id")["person_household_id"]
+        .reindex(target[target_id_column])
+        .to_numpy()
+    )
+    on_sentinel = carrier == sentinel
+    sentinel_beside: dict[str, int] = {}
+    for column in property_shares:
+        share = np.asarray(shares.get(column, 0.0), dtype=float)
+        recording = (carrier >= 0.0) & (share > 0.0)
+        beside = on_sentinel & np.isin(unit_household, unit_household[recording])
+        sentinel_beside[column] = int(beside.sum())
+        if beside.any():
+            failures.append(
+                f"{target_entity}: {int(beside.sum())} unit(s) on the "
+                f"{sentinel:g} sentinel beside a unit that records {column}'s "
+                "property share; the engine would count that property twice."
+            )
     return GateResult(
         name="column_implication",
         passed=not failures,
@@ -543,13 +609,99 @@ def _evaluate_column_implication(
             "capital_column": f"{target_entity}.{capital_column}",
             "carrier_column": f"{target_entity}.{carrier_column}",
             "sentinel": sentinel,
-            "capital_domain_violation_count": int(out_of_domain.sum()),
+            **counts[capital_column],
             "carrier_domain_violation_count": int(carrier_out_of_domain.sum()),
-            "sentinel_mismatch_count": int(sentinel_mismatch.sum()),
-            "same_source_mismatch_count": int(same_source_mismatch.sum()),
-            "nonfinite_capital_count": int(nonfinite.sum()),
+            "sum_tolerance": sum_tolerance,
+            "property_shares": {
+                column: dict(rule) for column, rule in property_shares.items()
+            },
+            "capital_columns": {
+                f"{target_entity}.{column}": counts[column]
+                for column in capital_columns
+            },
+            "sentinel_units_beside_recorded_property": sentinel_beside,
         },
     )
+
+
+def _declared_property_shares(
+    parameters: Mapping[str, Any],
+) -> dict[str, dict[str, Any]]:
+    """The declared property-share rules, refused unless they are the code's."""
+
+    from microcosm.build.uk_runtime.uc_capital_coherence import (
+        PENSION_CREDIT_PROPERTY_CAPITAL_SOURCES,
+        PROPERTY_CAPITAL_OWNERS,
+        PROPERTY_CAPITAL_SECURED_DEBT,
+        PROPERTY_CAPITAL_VALUATION,
+        UC_PROPERTY_CAPITAL_REPORTER_RULE,
+        UC_PROPERTY_CAPITAL_SOURCES,
+    )
+
+    def secured_debt(sources: tuple[str, ...]) -> dict[str, str]:
+        return {
+            source: PROPERTY_CAPITAL_SECURED_DEBT[source]
+            for source in sources
+            if source in PROPERTY_CAPITAL_SECURED_DEBT
+        }
+
+    rules = {
+        "uc_reported_capital": {
+            "sources": list(UC_PROPERTY_CAPITAL_SOURCES),
+            "owners": PROPERTY_CAPITAL_OWNERS,
+            "valuation": PROPERTY_CAPITAL_VALUATION,
+            "secured_debt": secured_debt(UC_PROPERTY_CAPITAL_SOURCES),
+            # A unit that reports Universal Credit keeps its receipt.
+            "units_reporting_universal_credit": UC_PROPERTY_CAPITAL_REPORTER_RULE,
+        },
+        "pension_credit_reported_capital": {
+            "sources": list(PENSION_CREDIT_PROPERTY_CAPITAL_SOURCES),
+            "owners": PROPERTY_CAPITAL_OWNERS,
+            "valuation": PROPERTY_CAPITAL_VALUATION,
+            "secured_debt": secured_debt(PENSION_CREDIT_PROPERTY_CAPITAL_SOURCES),
+        },
+    }
+    declared = {
+        str(column): {**dict(rule), "sources": list(rule.get("sources") or ())}
+        for column, rule in dict(parameters.get("property_shares") or {}).items()
+    }
+    drifted = sorted(
+        column for column, rule in declared.items() if rules.get(column) != rule
+    )
+    if drifted:
+        raise ValueError(
+            f"column_implication property shares for {drifted} are not the "
+            f"recorded-capital rules uc_capital_coherence applies: {rules}."
+        )
+    return declared
+
+
+def _capital_property_shares(
+    frame: Frame,
+    target: pd.DataFrame,
+    property_shares: Mapping[str, Mapping[str, Any]],
+) -> dict[str, np.ndarray]:
+    """Each declared capital column's property share, in target row order."""
+
+    from microcosm.build.uk_runtime.uc_capital_coherence import (
+        pension_credit_property_capital_share,
+        uc_recorded_property_share,
+    )
+
+    shares: dict[str, np.ndarray] = {}
+    if not property_shares:
+        return shares
+    person = frame.table("person")
+    household = frame.table("household")
+    if "uc_reported_capital" in property_shares:
+        shares["uc_reported_capital"] = uc_recorded_property_share(
+            person, target, household
+        )
+    if "pension_credit_reported_capital" in property_shares:
+        shares["pension_credit_reported_capital"] = (
+            pension_credit_property_capital_share(person, target, household)
+        )
+    return shares
 
 
 def _evaluate_take_up_signal(
@@ -580,6 +732,46 @@ def _engine_enum_domain(engine: Any, column: str) -> Any:
     )
 
 
+def _nation_partitioned_domains(
+    column: str, parameters: Mapping[str, Any]
+) -> dict[str, tuple[str, ...]] | None:
+    """The declared domains by nation, refused unless they are the code's.
+
+    A nation-partitioned gate names its row partition (the household's
+    ``region``, whose nation the region tier fixes) and repeats the domains in
+    ``gates.json`` so the declaration is reviewable; the declaration must equal
+    the shared constant the stages draw from.
+    """
+
+    from microcosm.build.uk_runtime.council_tax_constants import (
+        UK_COUNCIL_TAX_BANDS_BY_NATION,
+    )
+
+    declared_keys = {"partition_column", "domains_by_nation"} & set(parameters)
+    if not declared_keys:
+        return None
+    if declared_keys != {"partition_column", "domains_by_nation"}:
+        raise ValueError(
+            "A nation-partitioned enum_domain gate declares both "
+            "partition_column and domains_by_nation."
+        )
+    if parameters["partition_column"] != "region":
+        raise ValueError(
+            "enum_domain gates partition by nation through the household region."
+        )
+    code = {"council_tax_band": UK_COUNCIL_TAX_BANDS_BY_NATION}.get(column)
+    declared = {
+        str(nation): tuple(str(member) for member in members)
+        for nation, members in dict(parameters["domains_by_nation"]).items()
+    }
+    if code is None or declared != dict(code):
+        raise ValueError(
+            f"{column} domains by nation must equal the shared constant "
+            f"{dict(code) if code is not None else None}, got {declared}."
+        )
+    return declared
+
+
 def _evaluate_enum_domain(
     context: EvidenceContext, parameters: Mapping[str, Any]
 ) -> GateResult:
@@ -592,16 +784,78 @@ def _evaluate_enum_domain(
         domain = _engine_enum_domain(context.artifacts["rules_engine"], column)
     if domain is None:
         raise ValueError(f"{column} enum domain could not be resolved from evidence.")
-    matches = [
-        context.frame.table(entity)[column]
+    tables = [
+        context.frame.table(entity)
         for entity in context.frame.entities
         if column in context.frame.table(entity).columns
     ]
-    if len(matches) != 1:
+    if len(tables) != 1:
         raise ValueError(
-            f"{column} must occur on exactly one frame entity; found {len(matches)}."
+            f"{column} must occur on exactly one frame entity; found {len(tables)}."
         )
-    return enum_domain_gate({column: matches[0]}, {column: domain})
+    (table,) = tables
+    by_nation = _nation_partitioned_domains(column, parameters)
+    if by_nation is None:
+        return _count_free_enum_domain_result(
+            enum_domain_gate({column: table[column]}, {column: domain}),
+            partitioned=False,
+        )
+
+    from microcosm.build.uk_runtime.council_tax_constants import UK_NATION_BY_REGION
+
+    if "region" not in table.columns:
+        raise ValueError(f"{column} is partitioned by region, which its table lacks.")
+    nations = table["region"].astype(str).map(UK_NATION_BY_REGION)
+    if nations.isna().any():
+        # The battery prints a raised refusal as the gate's failure, so it
+        # names the column, never the rows' values (C-32, microcosm#931).
+        raise ValueError(f"{column} rows carry regions with no nation.")
+    return _count_free_enum_domain_result(
+        enum_domain_gate(
+            {column: table[column]},
+            {column: domain},
+            partitions={column: nations},
+            partition_domains={column: by_nation},
+        ),
+        partitioned=True,
+    )
+
+
+def _count_free_enum_domain_result(
+    result: GateResult, *, partitioned: bool
+) -> GateResult:
+    """The shared enum gate's verdict, rebuilt without counts or examples (C-32).
+
+    The UK's enum gates run on frames whose rows are SPI copies and geographic
+    clones of survey households (microcosm#931), so the shared gate's count of
+    values outside the domain and its examples of them could say something of
+    a few records. The verdict is the shared gate's: each failure names the
+    column and its domain, and the details keep the columns checked, the
+    allowed values (and each partition's), and the columns with a value
+    outside the domain. ``microcosm.build.gates`` is untouched.
+    """
+
+    details = dict(result.details)
+    outside = sorted(str(column) for column in dict(details.get("invalid_counts", {})))
+    domain = "its nation's domain" if partitioned else "the engine's enum domain"
+    rebuilt: dict[str, object] = {
+        "columns_checked": details.get("columns_checked", 0),
+        "allowed_values": details.get("allowed_values", {}),
+    }
+    if "partition_allowed_values" in details:
+        rebuilt["partition_allowed_values"] = details["partition_allowed_values"]
+    rebuilt["columns_outside_domain"] = outside
+    failures: tuple[str, ...] = ()
+    if not result.passed:
+        failures = tuple(
+            f"{column}: a value lies outside {domain}." for column in outside
+        ) or (f"A value lies outside {domain}.",)
+    return GateResult(
+        name=result.name,
+        passed=result.passed,
+        failures=failures,
+        details=rebuilt,
+    )
 
 
 def _evaluate_support(
@@ -626,6 +880,12 @@ def _evaluate_support(
         "uc_deduction_support_bounds.json",
         "nts_bus_travel_support_bounds.json",
         "was_lisa_support_bounds.json",
+        # The WAS stage's area home values (microcosm#931) read main residences
+        # off the knots, up to their declared cap, past the WAS donor bound for
+        # main_residence_value and property_wealth. The price-paid bounds, first
+        # built for microcosm#1240, are listed after the WAS resource so they win
+        # for both.
+        "price_paid_property_support_bounds.json",
     }
     if set(resource_names) - allowed:
         raise ValueError(
@@ -634,9 +894,7 @@ def _evaluate_support(
         )
     donor_ranges: dict[str, tuple[float, float]] = {}
     for resource_name in resource_names:
-        resource = json.loads(
-            files("microcosm.build.uk").joinpath(str(resource_name)).read_text()
-        )
+        resource = json.loads(country_resource("uk", str(resource_name)).read_text())
         raw_bounds = resource.get("bounds")
         if not isinstance(raw_bounds, Mapping):
             raise ValueError(f"{resource_name} is missing bounds.")
@@ -847,6 +1105,46 @@ def _exclusion_clock(context: EvidenceContext) -> date:
     return clock
 
 
+def _release_line(context: EvidenceContext) -> str | None:
+    """The release line the gate context declares (``release_line``), if any."""
+
+    line = context.artifacts.get("release_line")
+    if line is not None and line not in UK_RELEASE_LINES:
+        raise ValueError(
+            f"release_line must be one of {sorted(UK_RELEASE_LINES)}, got {line!r}."
+        )
+    return line
+
+
+def _in_line(
+    records: Mapping[str, UKReviewedExclusion], context: EvidenceContext
+) -> tuple[Mapping[str, UKReviewedExclusion], list[str]]:
+    """The records in scope on the context's line, and the names out of line."""
+
+    line = _release_line(context)
+    applied = {
+        name: record for name, record in records.items() if record.applies_on(line)
+    }
+    return MappingProxyType(applied), sorted(set(records) - set(applied))
+
+
+def _with_out_of_line(
+    result: GateResult, context: EvidenceContext, out_of_line: list[str]
+) -> GateResult:
+    """Record the register entries a line-scoped evaluation set aside."""
+
+    if not out_of_line:
+        return result
+    return replace(
+        result,
+        details={
+            **dict(result.details),
+            "release_line": _release_line(context),
+            "out_of_line_exclusions": out_of_line,
+        },
+    )
+
+
 def _resolve_degenerate_exclusions(
     context: EvidenceContext,
 ) -> tuple[Mapping[str, UKReviewedExclusion], str]:
@@ -891,18 +1189,31 @@ def _validate_input_mass_exclusion_references(
     *,
     label: str,
 ) -> None:
-    unknown = sorted(set(register) - set(UK_INPUT_MASS_REFERENCE_REGISTRY))
-    if unknown:
+    from microcosm.build.uk_runtime.cut_reference import UK_CUT_REFERENCE_RELEASES
+
+    malformed = sorted(
+        name
+        for name in register
+        if name.count("@") != 1
+        or name.split("@", 1)[0] not in UK_CUT_REFERENCE_RELEASES
+        or not name.split("@", 1)[1]
+    )
+    if malformed:
         raise ValueError(
-            f"{label} names unknown input-mass reference(s) {unknown}; known "
-            f"references are {sorted(UK_INPUT_MASS_REFERENCE_REGISTRY)}."
+            f"{label} names {malformed}; an input-mass exclusion is signed for "
+            "one reference build, named <release>@<build> for a UK line "
+            "(microcosm#1095)."
         )
 
 
 def _resolve_input_mass_exclusions(
     context: EvidenceContext, *, reference: str
 ) -> tuple[Mapping[str, UKReviewedExclusion], str]:
-    """Active-reference input-mass exclusions and their content source."""
+    """The exclusions signed for this reference build, and their source.
+
+    ``reference`` is the build's ``<release>@<build>``; entries signed for
+    any other build are dormant (microcosm#1095).
+    """
 
     committed = uk_default_input_mass_reviewed_exclusions()
     _validate_input_mass_exclusion_references(
@@ -935,21 +1246,6 @@ def _resolve_input_mass_exclusions(
     return MappingProxyType(active), "override"
 
 
-def _resolve_qrf_tail_exclusions(
-    context: EvidenceContext,
-) -> tuple[Mapping[str, UKReviewedExclusion], str]:
-    """QRF tail exclusions and their content source."""
-
-    committed = uk_default_qrf_tail_reviewed_exclusions()
-    override = context.artifacts.get("reviewed_qrf_tail_exclusions")
-    if override is None:
-        return committed, "committed"
-    resolved = coerce_reviewed_exclusions(override, label="UK QRF tail policy")
-    if _exclusion_payload(resolved) == _exclusion_payload(committed):
-        return committed, "committed"
-    return MappingProxyType(resolved), "override"
-
-
 def _evaluate_degenerate_release_surface(
     context: EvidenceContext, parameters: Mapping[str, Any]
 ) -> GateResult:
@@ -961,16 +1257,21 @@ def _evaluate_degenerate_release_surface(
             f"runtime loads {UK_DEGENERATE_EXCLUSION_REGISTER_RESOURCE!r}."
         )
     resolved, _source = _resolve_degenerate_exclusions(context)
-    return uk_degenerate_release_surface_gate(
+    resolved, out_of_line = _in_line(resolved, context)
+    result = uk_degenerate_release_surface_gate(
         _uk_gate_surface(context.frame),
         reviewed_exclusions=resolved,
         now=_exclusion_clock(context),
         # The release boundary drops these before writing; the certifier never
         # sees them on the exported H5, so a gate fed the pre-export frame
-        # must not report them (found by the first graph dense build).
-        dropped_at_export=UK_RELEASE_EXPORT_DROPPED_COLUMNS,
+        # must not report them (found by the first graph dense build). What
+        # it drops is the context's line's: on the national line, the
+        # geographic clone indices too, constant on its one-clone spine
+        # (microcosm#931).
+        dropped_at_export=uk_release_export_dropped_columns(_release_line(context)),
         **kwargs,
     )
+    return _with_out_of_line(result, context, out_of_line)
 
 
 def _degenerate_exclusions_evidence(
@@ -1063,7 +1364,7 @@ def _evaluate_geography_ladder(
 def _local_area_roster(
     resource: str, levels: tuple[str, ...]
 ) -> dict[str, tuple[str, ...]]:
-    payload = json.loads(files("microcosm.build.uk").joinpath(resource).read_text())
+    payload = json.loads(country_resource("uk", resource).read_text())
     declared = payload.get("levels")
     if not isinstance(declared, Mapping):
         raise ValueError(f"{resource} must expose a levels object.")
@@ -1079,6 +1380,22 @@ def _local_area_roster(
     return roster
 
 
+def _evaluate_high_value_home_benchmarks(
+    context: EvidenceContext, parameters: Mapping[str, Any]
+) -> GateResult:
+    return high_value_home_benchmarks_gate(
+        context.artifacts["uk_high_value_home_evidence"], **dict(parameters)
+    )
+
+
+def _evaluate_high_value_home_support(
+    context: EvidenceContext, parameters: Mapping[str, Any]
+) -> GateResult:
+    return high_value_home_support_gate(
+        context.artifacts["uk_high_value_home_evidence"], **dict(parameters)
+    )
+
+
 def _evaluate_area_support(
     context: EvidenceContext, parameters: Mapping[str, Any]
 ) -> GateResult:
@@ -1089,31 +1406,76 @@ def _evaluate_area_support(
         None,
         resource=exclusions_resource,
     )
-    records = register["exclusions"]
+    # The exclusions are gate-only (microcosm#1301): an entry, keyed
+    # ``local_authority/<code>`` or ``constituency/<code>``, excuses its
+    # area's floor miss here and defers none of its cells. The Isles of
+    # Scilly and City of London cell deferrals are the local reference
+    # generator's own constants, lockstep-tested against this block. An
+    # entry scoped to another release line stands aside; the
+    # ``bound_despite_support_floor`` approvals stay window-checked whatever
+    # the line.
+    records, out_of_line = _in_line(register["exclusions"], context)
     clock = _exclusion_clock(context)
     invalid = {}
-    for block, entries in register.items():
+    for block, entries in (
+        ("exclusions", records),
+        ("bound_despite_support_floor", register["bound_despite_support_floor"]),
+    ):
         for key, record in entries.items():
             if record.expired(clock) or record.premature(clock):
                 invalid[f"{block}/{key}"] = record
     if invalid:
-        return GateResult(
-            name="area_support",
-            passed=False,
-            failures=tuple(
-                f"{key}: reviewed exclusion is outside its approval window "
-                f"{record.approved_on}..{record.expires_on} at {clock.isoformat()}."
-                for key, record in sorted(invalid.items())
+        return _with_out_of_line(
+            GateResult(
+                name="area_support",
+                passed=False,
+                failures=tuple(
+                    f"{key}: reviewed exclusion is outside its approval window "
+                    f"{record.approved_on}..{record.expires_on} at "
+                    f"{clock.isoformat()}."
+                    for key, record in sorted(invalid.items())
+                ),
+                details={"invalid_reviewed_exclusions": sorted(invalid)},
             ),
-            details={"invalid_reviewed_exclusions": sorted(invalid)},
+            context,
+            out_of_line,
         )
     levels = tuple(str(level) for level in kwargs["geography_levels"])
-    return area_support_gate(
+    result = area_support_gate(
         context.artifacts["uk_area_support_summary"],
         area_roster=_local_area_roster(resource, levels),
         reviewed_exclusions=_exclusion_payload(records),
         **kwargs,
     )
+    return _with_out_of_line(result, context, out_of_line)
+
+
+def uk_area_support_floors() -> dict[str, float | int]:
+    """The local support floors the ``uk_local_area_support`` gate declares."""
+
+    from microcosm.build import load_country_spec
+
+    (entry,) = (
+        entry
+        for entry in load_country_spec("uk").gates.gates
+        if entry.id == "uk_local_area_support"
+    )
+    floors = entry.parameters
+    return {
+        "minimum_rows": int(floors["minimum_rows"]),
+        "minimum_effective_sample_size": float(floors["minimum_effective_sample_size"]),
+        "minimum_distinct_sources": int(floors["minimum_distinct_sources"]),
+    }
+
+
+def uk_area_support_below_floor(area_support: pd.DataFrame) -> pd.Series:
+    """``support_below_floor`` for each area, under the declared local floors.
+
+    The flag a consumer reads and the gate that blocks a release apply one rule
+    (microcosm#1278). A reviewed exclusion does not clear the flag.
+    """
+
+    return area_support_below_floor(area_support, **uk_area_support_floors())
 
 
 def _local_target_error_items(evidence: object) -> tuple[tuple[str, float], ...]:
@@ -1175,10 +1537,14 @@ def _evaluate_weights_audit(
 def _evaluate_export_surface(
     context: EvidenceContext, parameters: Mapping[str, Any]
 ) -> GateResult:
+    # The reference side is the export surface of the cut's reference build,
+    # the current build of the line (microcosm#1095).
     parity = context.artifacts["parity_evidence"]
+    reference = context.artifacts["reference_surface"]
     return uk_export_surface_gate(
         parity.candidate_columns,
-        parity.reference_columns,
+        reference.export_columns,
+        reference_name=reference.label,
         **dict(parameters),
     )
 
@@ -1249,12 +1615,8 @@ def _target_surface_evidence(
     )
     crosswalk_resource = str(parameters["crosswalk_resource"])
     membership_resource = str(parameters["membership_resource"])
-    crosswalk_text = (
-        files("microcosm.build.uk").joinpath(crosswalk_resource).read_text()
-    )
-    membership_text = (
-        files("microcosm.build.uk").joinpath(membership_resource).read_text()
-    )
+    crosswalk_text = country_resource("uk", crosswalk_resource).read_text()
+    membership_text = country_resource("uk", membership_resource).read_text()
     candidate_targets = sorted(_local_default_candidate_surface(registry))
     reference_targets = sorted(_local_default_expected_surface(crosswalk_resource))
     reviewed_exclusions = _local_default_reviewed_exclusions(membership_resource)
@@ -1294,9 +1656,7 @@ def _local_default_candidate_surface(registry: object) -> frozenset[str]:
 
 
 def _local_default_expected_surface(crosswalk_resource: str) -> frozenset[str]:
-    crosswalk = json.loads(
-        files("microcosm.build.uk").joinpath(crosswalk_resource).read_text()
-    )
+    crosswalk = json.loads(country_resource("uk", crosswalk_resource).read_text())
     levels = crosswalk.get("levels")
     if not isinstance(levels, Mapping):
         raise ValueError(f"{crosswalk_resource} must expose levels.")
@@ -1304,6 +1664,8 @@ def _local_default_expected_surface(crosswalk_resource: str) -> frozenset[str]:
     for area_type, geography_level in (
         ("constituency", "constituency"),
         ("la", "local_authority"),
+        # Scotland's PIPR BRMAs (microcosm#1262).
+        ("brma", "statistical_scope"),
     ):
         level = levels.get(geography_level)
         if not isinstance(level, Mapping):
@@ -1351,9 +1713,7 @@ def _metric_area_scope(
 def _local_default_reviewed_exclusions(
     membership_resource: str,
 ) -> dict[str, str]:
-    membership = json.loads(
-        files("microcosm.build.uk").joinpath(membership_resource).read_text()
-    )
+    membership = json.loads(country_resource("uk", membership_resource).read_text())
     metric_by_target_id = _local_metric_by_target_id()
     reviewed: dict[str, str] = {}
     for deferral in membership.get("signed_deferrals", ()):
@@ -1407,24 +1767,57 @@ def _evaluate_target_fit(
     context: EvidenceContext, parameters: Mapping[str, Any]
 ) -> GateResult:
     kwargs = dict(parameters)
+    register = kwargs.pop("reviewed_exclusions_resource", None)
     if kwargs.pop("surface", None) == "local_candidate":
+        # The local cells have their own register, keyed by this gate's
+        # family/area_code/metric names (microcosm#1301). An entry lifts the
+        # fence for its cell only; the cell stays bound in the solve.
+        if register != UK_LOCAL_TARGET_FIT_EXCLUSION_REGISTER_RESOURCE:
+            raise ValueError(
+                f"uk/gates.json names local exclusion register {register!r} but "
+                f"the runtime loads {UK_LOCAL_TARGET_FIT_EXCLUSION_REGISTER_RESOURCE!r}."
+            )
         errors = dict(
             _local_target_error_items(context.artifacts["local_target_diagnostics"])
         )
-        return uk_target_fit_gate(errors, **kwargs)
-    register = kwargs.pop("reviewed_exclusions_resource", None)
+        exclusions, out_of_line = _in_line(
+            uk_default_local_target_fit_reviewed_exclusions(), context
+        )
+        result = uk_target_fit_gate(
+            errors,
+            reviewed_exclusions=exclusions,
+            now=_exclusion_clock(context),
+            **kwargs,
+        )
+        return _with_out_of_line(result, context, out_of_line)
     if register != UK_TARGET_FIT_EXCLUSION_REGISTER_RESOURCE:
         raise ValueError(
             f"uk/gates.json names exclusion register {register!r} but the "
             f"runtime loads {UK_TARGET_FIT_EXCLUSION_REGISTER_RESOURCE!r}."
         )
     exclusions, _source = _resolve_target_fit_exclusions(context)
+    exclusions, out_of_line = _in_line(exclusions, context)
     parity = context.artifacts["parity_evidence"]
-    return uk_target_fit_gate(
+    result = uk_target_fit_gate(
         parity.target_relative_errors,
         reviewed_exclusions=exclusions,
         now=_exclusion_clock(context),
         **kwargs,
+    )
+    return _with_out_of_line(result, context, out_of_line)
+
+
+def _evaluate_named_target_fit(
+    context: EvidenceContext, parameters: Mapping[str, Any]
+) -> GateResult:
+    """The named targets' rows in the calibration's own relative errors, the
+    figures the target-fit gate reads; no exclusion register applies."""
+
+    parity = context.artifacts["parity_evidence"]
+    return uk_named_target_fit_gate(
+        parity.target_relative_errors,
+        targets=parameters["targets"],
+        max_abs_relative_error=parameters["max_abs_relative_error"],
     )
 
 
@@ -1432,7 +1825,7 @@ def _target_fit_required_artifacts(
     parameters: Mapping[str, Any],
 ) -> frozenset[str]:
     if parameters.get("surface") == "local_candidate":
-        return frozenset({"local_target_diagnostics"})
+        return frozenset({"local_target_diagnostics", "exclusions_evaluated_on"})
     return frozenset({"parity_evidence", "exclusions_evaluated_on"})
 
 
@@ -1445,6 +1838,12 @@ def _evaluate_input_mass_parity(
     register = kwargs.pop("reviewed_exclusions_resource", None)
     relative_tolerance = kwargs.pop("relative_tolerance", None)
     minimum_reference_total = kwargs.pop("minimum_reference_total", None)
+    maximum_relative_drop = kwargs.pop("maximum_relative_drop", None)
+    if maximum_relative_drop is None:
+        raise ValueError(
+            "uk/gates.json input_mass_parity declares no maximum_relative_drop; "
+            "the drop limit is part of the reviewed policy (microcosm#1095)."
+        )
     coerced_registry = coerce_input_mass_reference_registry(
         declared_registry, label="uk/gates.json input_mass_parity"
     )
@@ -1459,27 +1858,41 @@ def _evaluate_input_mass_parity(
             f"uk/gates.json declares input-mass reference {reference_name!r} "
             f"but known references are {sorted(coerced_registry)}."
         )
+    reference = context.artifacts["input_mass_reference"]
+    descriptor = coerced_registry[reference_name].descriptor_for(reference)
     if register != UK_INPUT_MASS_EXCLUSION_REGISTER_RESOURCE:
         raise ValueError(
             f"uk/gates.json names exclusion register {register!r} but the "
             f"runtime loads {UK_INPUT_MASS_EXCLUSION_REGISTER_RESOURCE!r}."
         )
     exclusions, _source = _resolve_input_mass_exclusions(
-        context, reference=reference_name
+        context, reference=reference.label
     )
+    exclusions, out_of_line = _in_line(exclusions, context)
     policy = UKInputMassParityPolicy(
         relative_tolerance=relative_tolerance,
         minimum_reference_total=minimum_reference_total,
+        maximum_relative_drop=maximum_relative_drop,
         reviewed_exclusions=exclusions,
     )
-    return uk_input_mass_parity_gate(
-        uk_input_mass_totals(context.frame),
-        context.artifacts["input_mass_reference"],
-        descriptor=coerced_registry[reference_name],
+    # The reference is compared against the surface the release ships: the
+    # export frame, with the reviewed export exclusions dropped (and on the
+    # national line the geographic clone indices, microcosm#931). The release
+    # cut already loads that frame; at the national seam the raw frame still
+    # carries the spine's WAS property_wealth, which the reference also
+    # stores, so comparing it there would call the signed exclusion stale
+    # (microcosm#1106).
+    export_frame = uk_release_export_frame(context.frame, line=_release_line(context))
+    result = uk_input_mass_parity_gate(
+        uk_input_mass_totals(export_frame),
+        reference,
+        descriptor=descriptor,
         policy=policy,
         now=_exclusion_clock(context),
+        candidate_carriers=uk_input_mass_carriers(export_frame),
         **kwargs,
     )
+    return _with_out_of_line(result, context, out_of_line)
 
 
 def _input_mass_reference_evidence(
@@ -1488,65 +1901,15 @@ def _input_mass_reference_evidence(
     reference_name = str(parameters["reference"])
     reference = context.artifacts["input_mass_reference"]
     exclusions, source = _resolve_input_mass_exclusions(
-        context, reference=reference_name
+        context, reference=reference.label
     )
     return {
         "reference": reference_name,
+        "reference_label": reference.label,
         "reference_evidence_sha256": _input_mass_reference_evidence_sha256(reference),
         "exclusions_policy": source,
         "reviewed_exclusions": _exclusion_payload(exclusions),
     }
-
-
-def _evaluate_tail_concentration(
-    context: EvidenceContext, parameters: Mapping[str, Any]
-) -> GateResult:
-    kwargs = dict(parameters)
-    register = kwargs.pop("reviewed_exclusions_resource", None)
-    top_k = kwargs.pop("top_k", None)
-    max_top_share = kwargs.pop("max_top_share", None)
-    min_nonzero_records = kwargs.pop("min_nonzero_records", None)
-    if register != UK_QRF_TAIL_EXCLUSION_REGISTER_RESOURCE:
-        raise ValueError(
-            f"uk/gates.json names exclusion register {register!r} but the "
-            f"runtime loads {UK_QRF_TAIL_EXCLUSION_REGISTER_RESOURCE!r}."
-        )
-    exclusions, _source = _resolve_qrf_tail_exclusions(context)
-    policy = UKQRFTailConcentrationPolicy(
-        top_k=top_k,
-        max_top_share=max_top_share,
-        min_nonzero_records=min_nonzero_records,
-        reviewed_exclusions=exclusions,
-    )
-    values, weights, surface = uk_qrf_tail_concentration_columns(context.frame)
-    # Declared QRF outputs the release export drops are checked on the spine
-    # frame the certifier supplies, at the spine's person weights.
-    absent = [str(column) for column in surface.get("absent_columns", ())]
-    on_spine = _export_dropped_columns_from_spine(context, absent)
-    if on_spine:
-        spine_values, spine_weights, spine_surface = uk_qrf_tail_concentration_columns(
-            context.artifacts["spine_frame"], output_columns=tuple(on_spine)
-        )
-        checked_on_spine = list(spine_surface["checked_columns"])
-        for column in checked_on_spine:
-            values[column] = spine_values[column]
-            weights[column] = spine_weights[column]
-        surface = {
-            **surface,
-            "checked_columns": sorted([*surface["checked_columns"], *checked_on_spine]),
-            "absent_columns": [
-                column for column in absent if column not in checked_on_spine
-            ],
-            "export_dropped_checked_on_spine": sorted(checked_on_spine),
-        }
-    return uk_qrf_tail_concentration_gate(
-        values,
-        weights,
-        policy=policy,
-        surface=surface,
-        now=_exclusion_clock(context),
-        **kwargs,
-    )
 
 
 def _evaluate_ledger_compile_parity(
@@ -1558,24 +1921,29 @@ def _evaluate_ledger_compile_parity(
     signed_resource = parameters.get("signed_differences_resource")
     if signed_resource is not None:
         signed_differences = json.loads(
-            files("microcosm.build.uk").joinpath(str(signed_resource)).read_text()
+            country_resource("uk", str(signed_resource)).read_text()
         )["differences"]
     target_period = parameters["target_period"]
+    registry_artifact = _ledger_compile_parity_registry_artifact(parameters)
     return ledger_compile_parity_gate(
         _ledger_compile_parity_registry(
             context,
             target_period,
-            registry_artifact=_ledger_compile_parity_registry_artifact(parameters),
+            registry_artifact=registry_artifact,
         ),
         fixture,
         signed_differences=signed_differences,
+        # The compile's own report of the references that did not resolve at
+        # this period: the signed resource classifies their fixture rows as
+        # ledger_absent, and the gate can only reproduce that kind with it.
+        unsupported=_ledger_compile_parity_unsupported(
+            context, target_period, registry_artifact=registry_artifact
+        ),
     )
 
 
 def _load_ledger_compile_parity_fixture(fixture_resource: str) -> dict[str, Any]:
-    fixture = json.loads(
-        files("microcosm.build.uk").joinpath(fixture_resource).read_text()
-    )
+    fixture = json.loads(country_resource("uk", fixture_resource).read_text())
     if fixture_resource == LOCAL_REGISTRY_PARITY_FIXTURE_RESOURCE:
         return align_uk_local_registry_parity_fixture(fixture)
     # The national fixtures spell the incumbent's regional rows their own way;
@@ -1594,7 +1962,7 @@ def _ledger_compile_parity_evidence(
         registry_artifact=registry_artifact,
     )
     fixture_resource = str(parameters["fixture_resource"])
-    fixture_text = files("microcosm.build.uk").joinpath(fixture_resource).read_text()
+    fixture_text = country_resource("uk", fixture_resource).read_text()
     return {
         "registry_artifact": registry_artifact,
         "registry_version": getattr(registry, "version", None),
@@ -1604,6 +1972,16 @@ def _ledger_compile_parity_evidence(
         "target_period": target_period,
         "signed_differences": parameters.get("signed_differences", ()),
         "signed_differences_resource": parameters.get("signed_differences_resource"),
+        # The report decides the verdict (a fixture row is ledger_absent only
+        # where the compile reported its reference), so it is attested with
+        # the registry: the same registry with and without the report must not
+        # share one evidence digest.
+        "unsupported_references": sorted(
+            str(row["name"])
+            for row in _ledger_compile_parity_unsupported(
+                context, target_period, registry_artifact=registry_artifact
+            )
+        ),
     }
 
 
@@ -1634,6 +2012,16 @@ _LEDGER_COMPILE_PARITY_REGISTRY_ARTIFACTS = frozenset(
         "uk_ledger_compiled_local_registries",
     }
 )
+#: Beside each compiled-registries artifact, the compile's unsupported
+#: references by target period: one entry for every compiled period, empty
+#: where every reference resolved. A producer that leaves it out gives the
+#: parity gates no evidence, and a release candidate blocks on that.
+_LEDGER_COMPILE_PARITY_UNSUPPORTED_ARTIFACTS: Mapping[str, str] = MappingProxyType(
+    {
+        "uk_ledger_compiled_registries": "uk_ledger_compile_unsupported",
+        "uk_ledger_compiled_local_registries": "uk_ledger_compile_local_unsupported",
+    }
+)
 
 
 def _ledger_compile_parity_registry_artifact(
@@ -1649,10 +2037,51 @@ def _ledger_compile_parity_registry_artifact(
     return artifact
 
 
+def _ledger_compile_parity_unsupported(
+    context: EvidenceContext,
+    target_period: object,
+    *,
+    registry_artifact: str,
+) -> tuple[Mapping[str, object], ...]:
+    """The compile's unsupported references at ``target_period``.
+
+    The producer writes an entry for every period it compiled, so a period
+    with no entry is a producer that dropped the report, not a clean compile.
+    """
+
+    artifact = _LEDGER_COMPILE_PARITY_UNSUPPORTED_ARTIFACTS[registry_artifact]
+    by_period = context.artifacts[artifact]
+    if not isinstance(by_period, Mapping):
+        raise TypeError(
+            f"{artifact} must map target periods to the compile's unsupported "
+            "references."
+        )
+    for key in (target_period, str(target_period)):
+        if key in by_period:
+            rows = tuple(by_period[key])
+            if not all(isinstance(row, Mapping) and "name" in row for row in rows):
+                raise TypeError(
+                    f"{artifact} rows for target period {target_period!r} must be "
+                    "mappings that name their reference."
+                )
+            return rows
+    raise KeyError(
+        f"UK Ledger compile parity artifact {artifact!r} has no entry for target "
+        f"period {target_period!r}; available periods: "
+        f"{sorted(map(str, by_period))}."
+    )
+
+
 def _ledger_compile_parity_required_artifacts(
     parameters: Mapping[str, Any],
 ) -> frozenset[str]:
-    return frozenset({_ledger_compile_parity_registry_artifact(parameters)})
+    registry_artifact = _ledger_compile_parity_registry_artifact(parameters)
+    return frozenset(
+        {
+            registry_artifact,
+            _LEDGER_COMPILE_PARITY_UNSUPPORTED_ARTIFACTS[registry_artifact],
+        }
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1663,13 +2092,31 @@ def _ledger_compile_parity_required_artifacts(
 #: gate ``uk/gates.json`` declares. ``weights_audit`` overrides the shared
 #: binding to keep the legacy guard the shared one lacks — a fit stage
 #: that emitted an empty record set is a failed audit, not a vacuous pass.
-#: ``input_mass_parity`` and ``tail_concentration`` override the generic
-#: data-in-artifacts bindings with UK ones that derive candidate evidence
-#: from the frame and hold the supplied reference to the spec-declared pin
-#: (the microcosm#327 rule: a parity gate's reference is a declared input,
-#: never implicit module state).
+#: ``input_mass_parity`` overrides the generic data-in-artifacts binding
+#: with a UK one that derives candidate evidence from the frame and holds the
+#: supplied reference to the spec-declared pin (the microcosm#327 rule: a
+#: parity gate's reference is a declared input, never implicit module
+#: state).
 UK_GATE_REGISTRY: Mapping[str, GateBinding] = {
     **DEFAULT_REGISTRY,
+    "high_value_home_benchmarks": UKGateBinding(
+        name="high_value_home_benchmarks",
+        evaluator=_evaluate_high_value_home_benchmarks,
+        parameter_keys=frozenset(
+            {"minimum_rank_correlation", "maximum_regional_share_gap"}
+        ),
+        artifact_keys=frozenset({"uk_high_value_home_evidence"}),
+        needs_frame=False,
+    ),
+    "high_value_home_support": UKGateBinding(
+        name="high_value_home_support",
+        evaluator=_evaluate_high_value_home_support,
+        parameter_keys=frozenset(
+            {"minimum_distinct_sources", "minimum_target_homes", "dominance_share"}
+        ),
+        artifact_keys=frozenset({"uk_high_value_home_evidence"}),
+        needs_frame=False,
+    ),
     "weights_audit": UKGateBinding(
         name="weights_audit",
         evaluator=_evaluate_weights_audit,
@@ -1723,18 +2170,39 @@ UK_GATE_REGISTRY: Mapping[str, GateBinding] = {
                 # microcosm#1069 c7 pension_credit_take_up stage-health check.
                 "maximum_take_up_deviation",
                 "minimum_entitled_units",
+                # microcosm#1334 uc_take_up stage-health check.
+                "maximum_caseload_deviation",
+                "maximum_reachable_pool_deviation",
+                # frs_annual_income_spells stage-health check.
+                "pay_concept_ratio_bounds",
+                "annual_over_current_earners_bounds",
+                "minimum_observed_pay_share",
                 # microcosm#1095 spi_benefit_coherence stage-health check.
                 "zeroed_columns",
                 "restored_columns",
-                # microcosm#1063 child_benefit_take_up stage-health check.
+                "restored_within_earnings_limit_columns",
+                # microcosm#1063 child_benefit_take_up stage-health check; its
+                # per-age standard errors from María's ruling of 2026-11-10
+                # (microcosm#931).
                 "maximum_claim_rate_deviation",
                 "maximum_age_claim_rate_deviation",
+                "maximum_age_claim_rate_standard_errors",
                 "minimum_age_child_rows",
                 "maximum_opt_out_share_deviation",
                 "minimum_eligible_family_units",
+                # microcosm#1508: the SPI copies' redrawn reports.
+                "maximum_copy_report_rate_deviation",
+                # microcosm#1095 take_up_signal stage-health check (María's
+                # ruling of 2026-10-29: the flags at their drawing stages).
+                "maximum_share_deviation",
+                "under_two_usage_maximum_share_deviation",
+                "outputs",
                 "absolute_tolerance",
                 "household_weight_kind",
                 "minimum_spi_households",
+                # microcosm#1240 high_value_home_support stage-health check.
+                "stratum_lower",
+                "copies",
                 "minimum_identity_rows",
                 "minimum_target_count",
                 "minimum_signal_rows",
@@ -1779,6 +2247,11 @@ UK_GATE_REGISTRY: Mapping[str, GateBinding] = {
                 "maximum_connected_share_deviation",
                 "convergence_window_sweeps",
                 "maximum_residual_change_over_window",
+                # #1418: the bounds on an ONS-spend level over Energy Trends',
+                # which catch a wrong input row the recomputation shares, and
+                # the QEP payment method the stage must price at.
+                "ons_level_to_energy_trends_ratio",
+                "qep_payment_method",
                 # #930 bus_travel_facts check: NTS0313 incidence and NTS0303
                 # trip rates recomputed from the vendored rows.
                 "trip_rates_period_value",
@@ -1787,10 +2260,111 @@ UK_GATE_REGISTRY: Mapping[str, GateBinding] = {
                 # #1063 wealth_coherence check: the reviewed excess of owner
                 # households without a main-residence value over the donor's.
                 "maximum_owner_share_without_main_residence_excess",
+                # #1113 road_fuel_level check: the ceiling on the LCFS donor
+                # share of other personal-transport fuels netted off 07.2.2.
+                "maximum_other_fuels_share",
+                # #1359 excise_quantities check: the ceiling on the donor
+                # share whose published total sits beside its diary lines, and
+                # the support band each excise share must rest on.
+                "maximum_parent_residual_share",
+                "required_support_band",
+                # #1359 gambling_participation check: how far a stratum's
+                # topped-up share may sit from its published target, and the
+                # bounds on the scale that anchors the added stakes.
+                "maximum_stratum_shortfall",
+                "amount_scale_bounds",
+                # #1415 isa_subscriptions check: how far a total may sit from
+                # its target, and how far person balances may miss the
+                # household draws they split.
+                "maximum_relative_total_deviation",
+                "maximum_household_sum_error_gbp",
+                # The company_cars check (dashboard #316): how far SPI-channel
+                # pay plus its carved benefits may miss the tape's total.
+                "maximum_pay_identity_error_gbp",
+                # The occupation_redraw check (microcosm#1490): the held-out
+                # log-loss gain over the constant, the calibration slope's
+                # bounds, the occupation-share gaps within pay bands and status
+                # groups, and the blend's allowance over its better learner.
+                "minimum_log_loss_gain",
+                "calibration_slope_bounds",
+                "maximum_pay_band_share_gap",
+                "maximum_status_group_share_gap",
+                "maximum_blend_log_loss_excess",
+                # The sub_major_draw check (microcosm#1490) shares those and adds
+                # the sub-major share gap within regions and the FRS rows' gap
+                # from the APS donors within a major group.
+                "maximum_region_share_gap",
+                "maximum_frame_share_gap",
+                # #1113 road_fuel_incidence check: the ceiling on the draw's
+                # zero share among flagged fuel-car households.
+                "maximum_flagged_zero_share",
+                # #1717 decile_fit check (report-only): the deciles held to the
+                # donor's shape of spending by income, the donor they are held
+                # to (as surveyed, or reweighted to the frame's household mix),
+                # and how far each may move.
+                "deciles",
+                "shape_reference",
+                "maximum_shape_deviation",
+                # #1113 consumption_basis check: the one base year of every
+                # LCFS spend column.
+                "period_type",
+                "period_value",
+                # #1106 property_components check: no receipts below profit,
+                # no landlord banded below their profit, the walk's rounding
+                # within its recorded boundary allowance.
+                "maximum_rows_receipts_below_profit",
+                "maximum_rows_with_profit_above_band",
+                "maximum_band_error_in_boundary_weights",
+                # #1308's three stages, gated with the next policyengine-uk
+                # bump (María's ruling of 2026-10-17): the purchase kinds and
+                # their fit, the home-value ranking, the Move to UC draw.
+                "kinds",
+                "maximum_transactions_relative_deviation",
+                "maximum_value_shortfall_share",
+                "regions",
+                "maximum_sources_at_cap",
+                "knots_basis_year",
+                "rank_basis",
+                "p_basis",
+                "rate_sources",
+                # The apprentice draw (microcosm#1373).
+                "rate_key",
+                "maximum_relative_realization_deviation",
+                "maximum_implied_relief",
+                # uk-data#629 spi_hourly_pay check: the drawn employees' share
+                # below the minimum wage may exceed the FRS rows' by this much.
+                "maximum_share_above_frs",
+                # The spine geography checks (microcosm#931): the area home
+                # values' knots level, beside the ranking check's keys above;
+                # the mapping-integrity check's accepted outcomes, validation
+                # scope and support systems, and the receipt key that holds a
+                # stage's area record where it is not the receipt's top (the
+                # high-value copies' copy_areas); and each copy layer's
+                # columns the copy area check holds to the copy's parent.
+                "knots_level",
+                "accepted_outcomes",
+                "validation_scope",
+                "support_systems",
+                "evidence_record",
+                "columns_by_copy_layer",
+                # The council_tax_reduction_within_bill check (microcosm#931):
+                # the bill, the household and person reduction columns it
+                # holds within the bill, and the regions whose households it
+                # leaves out; its tolerance is absolute_tolerance above.
+                "bill_column",
+                "household_reduction_columns",
+                "person_reduction_columns",
+                "excluded_regions",
             }
         ),
         artifact_keys=frozenset({"stage_evidence"}),
+        # The area mapping check reads the spine's geography block and the
+        # supports it pins too (microcosm#931).
+        artifact_selector=_stage_health_required_artifacts,
         needs_frame=False,
+        # The band donors', the copy area, the council-tax and the area
+        # mapping checks read the phase's frame (microcosm#931).
+        frame_predicate=_stage_health_requires_frame,
         evidence=_stage_health_evidence,
     ),
     "nonnegative_columns": UKGateBinding(
@@ -1813,18 +2387,23 @@ UK_GATE_REGISTRY: Mapping[str, GateBinding] = {
                 "capital_column",
                 "carrier_column",
                 "sentinel",
+                # The recorded capitals' property shares (microcosm#1095).
+                "property_shares",
+                "sum_tolerance",
             }
         ),
     ),
     "take_up_signal": UKGateBinding(
         name="take_up_signal",
         evaluator=_evaluate_take_up_signal,
-        parameter_keys=frozenset({"maximum_share_deviation"}),
+        parameter_keys=frozenset(
+            {"maximum_share_deviation", "under_two_usage_maximum_share_deviation"}
+        ),
     ),
     "enum_domain": UKGateBinding(
         name="enum_domain",
         evaluator=_evaluate_enum_domain,
-        parameter_keys=frozenset({"columns"}),
+        parameter_keys=frozenset({"columns", "partition_column", "domains_by_nation"}),
     ),
     "support": UKGateBinding(
         name="support",
@@ -1910,7 +2489,7 @@ UK_GATE_REGISTRY: Mapping[str, GateBinding] = {
         name="export_surface",
         evaluator=_evaluate_export_surface,
         parameter_keys=frozenset({"allowed_extra_columns", "reviewed_exclusions"}),
-        artifact_keys=frozenset({"parity_evidence"}),
+        artifact_keys=frozenset({"parity_evidence", "reference_surface"}),
         needs_frame=False,
     ),
     "target_surface": UKGateBinding(
@@ -1938,6 +2517,13 @@ UK_GATE_REGISTRY: Mapping[str, GateBinding] = {
         artifact_selector=_target_fit_required_artifacts,
         needs_frame=False,
     ),
+    "named_target_fit": UKGateBinding(
+        name="named_target_fit",
+        evaluator=_evaluate_named_target_fit,
+        parameter_keys=frozenset({"targets", "max_abs_relative_error"}),
+        artifact_keys=frozenset({"parity_evidence"}),
+        needs_frame=False,
+    ),
     "input_mass_parity": UKGateBinding(
         name="input_mass_parity",
         evaluator=_evaluate_input_mass_parity,
@@ -1948,25 +2534,12 @@ UK_GATE_REGISTRY: Mapping[str, GateBinding] = {
                 "reviewed_exclusions_resource",
                 "relative_tolerance",
                 "minimum_reference_total",
+                "maximum_relative_drop",
                 "candidate_name",
             }
         ),
         artifact_keys=frozenset({"input_mass_reference", "exclusions_evaluated_on"}),
         evidence=_input_mass_reference_evidence,
-    ),
-    "tail_concentration": UKGateBinding(
-        name="tail_concentration",
-        evaluator=_evaluate_tail_concentration,
-        parameter_keys=frozenset(
-            {
-                "reviewed_exclusions_resource",
-                "top_k",
-                "max_top_share",
-                "min_nonzero_records",
-            }
-        ),
-        artifact_keys=frozenset({"exclusions_evaluated_on"}),
-        legacy_name="qrf_tail_concentration",
     ),
     "ledger_compile_parity": UKGateBinding(
         name="ledger_compile_parity",
@@ -1985,3 +2558,85 @@ UK_GATE_REGISTRY: Mapping[str, GateBinding] = {
         evidence=_ledger_compile_parity_evidence,
     ),
 }
+
+#: Every first-party module the registry's bindings compute through: each
+#: binding's evaluator and hooks, what they call, to a fixed point, this module
+#: among them. A kernel that evaluates whichever gates its node names through
+#: the registry keys on them all: the national gates, whose node's gate scope
+#: names their gates (microcosm#931 ruling 6). The gate batteries, whose
+#: phases declare their gates, key each phase on its own gates' share of
+#: these instead. test_uk_graph derives the set from the registry and holds
+#: this list to it exactly.
+UK_GATE_REGISTRY_MODULES: tuple[str, ...] = (
+    "microcosm.build.atomic_geography",
+    "microcosm.build.atomic_support_conditioning",
+    "microcosm.build.bounded_amounts",
+    "microcosm.build.chronicle_epoch",
+    "microcosm.build.copy_agreement",
+    "microcosm.build.declared_registers",
+    "microcosm.build.gate_battery",
+    "microcosm.build.gates",
+    "microcosm.build.input_mass",
+    "microcosm.build.ledger_targets",
+    "microcosm.build.source_lineage",
+    "microcosm.build.stochastic_assignment",
+    "microcosm.build.uk_runtime.atomic_area_conditioning",
+    "microcosm.build.uk_runtime.atomic_area_support",
+    "microcosm.build.uk_runtime.battery_bindings",
+    "microcosm.build.uk_runtime.bus_fare_pricing",
+    "microcosm.build.uk_runtime.bus_support_pricing",
+    "microcosm.build.uk_runtime.bus_use_incidence",
+    "microcosm.build.uk_runtime.cgt_projection",
+    "microcosm.build.uk_runtime.chronicle_feed",
+    "microcosm.build.uk_runtime.copy_id_table",
+    "microcosm.build.uk_runtime.council_tax_constants",
+    "microcosm.build.uk_runtime.cut_reference",
+    "microcosm.build.uk_runtime.dfe_spring_term",
+    "microcosm.build.uk_runtime.diagnostics",
+    "microcosm.build.uk_runtime.donor_uprating",
+    "microcosm.build.uk_runtime.energy_pricing",
+    "microcosm.build.uk_runtime.etb_services",
+    "microcosm.build.uk_runtime.frs_annual_income",
+    "microcosm.build.uk_runtime.frs_area_draw_columns",
+    "microcosm.build.uk_runtime.frs_take_up",
+    "microcosm.build.uk_runtime.gambling_participation",
+    "microcosm.build.uk_runtime.geography_ladder",
+    "microcosm.build.uk_runtime.high_value_home_gates",
+    "microcosm.build.uk_runtime.high_value_homes",
+    "microcosm.build.uk_runtime.hmrc_capital_gains",
+    "microcosm.build.uk_runtime.household_lineage",
+    "microcosm.build.uk_runtime.lcfs_consumption",
+    "microcosm.build.uk_runtime.ledger_fact_vendoring",
+    "microcosm.build.uk_runtime.ledger_targets",
+    "microcosm.build.uk_runtime.local_authority_input",
+    "microcosm.build.uk_runtime.local_targets",
+    "microcosm.build.uk_runtime.national_frame",
+    "microcosm.build.uk_runtime.nts_bus_travel",
+    "microcosm.build.uk_runtime.receipt_counts",
+    "microcosm.build.uk_runtime.reference_surface",
+    "microcosm.build.uk_runtime.release_identity",
+    "microcosm.build.uk_runtime.release_input_coverage",
+    "microcosm.build.uk_runtime.rowwise_geography",
+    "microcosm.build.uk_runtime.source_runtime",
+    "microcosm.build.uk_runtime.stage_health",
+    "microcosm.build.uk_runtime.take_up_contract",
+    "microcosm.build.uk_runtime.terminal_gates",
+    "microcosm.build.uk_runtime.uc_capital_coherence",
+    "microcosm.build.uk_runtime.weighted_integrity",
+    "microcosm.calibrate.geography_constants",
+    "microcosm.calibrate.hierarchy",
+    "microcosm.calibrate.registry",
+    "microcosm.calibrate.solve",
+    "microcosm.calibrate.target",
+    "microcosm.frame.adapters.policyengine_uk",
+    "microcosm.frame.materialize",
+    "microcosm.graph.canonical",
+    "microcosm.graph.randomness",
+)
+
+
+def uk_gate_registry_modules() -> tuple[ModuleType, ...]:
+    """The modules :data:`UK_GATE_REGISTRY_MODULES` names, imported, for a
+    kernel's implementation hash."""
+
+    return tuple(importlib.import_module(name) for name in UK_GATE_REGISTRY_MODULES)

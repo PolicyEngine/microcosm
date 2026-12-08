@@ -60,6 +60,7 @@ from microcosm.build.us_runtime.take_up_contract import (
     take_up_contract_identity,
 )
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights, read_frame_table
+from test_support.microcosm_build.qrf_chain_doubles import FitPredictChainDouble
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -367,7 +368,7 @@ def _with_object_backed_strings(frame: Frame) -> Frame:
     )
 
 
-class _MeanQRF:
+class _MeanQRF(FitPredictChainDouble):
     def __init__(self, *, n_estimators: int, seed: int) -> None:
         self.n_estimators = n_estimators
         self.seed = seed
@@ -1342,7 +1343,7 @@ def _canonical_late_transfer_receipt(
         "completion": {
             "status": "complete",
             "group_count": 19,
-            "target_count": 70,
+            "target_count": 71,
             "residual_null_rows": 0,
         },
     }
@@ -2114,9 +2115,9 @@ def _receipt_file_from_reference(reference: str) -> Path:
     """Map one exported ``local://`` receipt reference back to a real file.
 
     Rows never embed host-absolute paths, so tests reconstruct the file
-    location from the reference's anchor: ``~/`` means home, and the
-    stripped-absolute fallback (the only form pytest tmp paths produce)
-    re-roots at ``/``.
+    location from the reference's anchor: ``~/`` means home, checkout-relative
+    receipts resolve against the owning repository, and the stripped-absolute
+    fallback for temporary paths outside those anchors re-roots at ``/``.
     """
 
     location = reference.split("#", maxsplit=1)[0]
@@ -2125,6 +2126,9 @@ def _receipt_file_from_reference(reference: str) -> Path:
     assert not tail.startswith("/")
     if tail.startswith("~/"):
         return Path.home() / tail[2:]
+    checkout_path = _TEST_PATHS.repository / tail
+    if checkout_path.is_file():
+        return checkout_path
     return Path("/") / tail
 
 

@@ -2,19 +2,38 @@
 
 from __future__ import annotations
 
+import ast
+import functools
 import importlib.util
 import inspect
 import json
 import os
+import re
 import shlex
+import subprocess
+import sys
+import textwrap
 from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
+from microcosm.build.gates import GateResult
+from microcosm.build.us_runtime import spm_measurement_gate
+from microcosm.build.us_runtime.acs_local_reviewed_fill_consumers import (
+    load_reviewed_fill_consumer_register,
+    reviewed_fill_register_failures,
+    reviewed_fill_register_sha256,
+)
+from microcosm.build.us_runtime.org_wages import (
+    US_ORG_OCCUPATION_AND_WORK_EXPERIENCE_OUTPUT_COLUMNS,
+)
 from microcosm.data import stored_inputs
+from microcosm.data.build_folder_manifests import publication_commands
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -34,6 +53,12 @@ requires_pytables = pytest.mark.skipif(
 #: fixture below replaces them, for the tests that pin the contract itself.
 _REAL_REQUIRE_H5_STORED_INPUTS = stored_inputs.require_h5_stored_inputs
 #: A policyengine-us stand-in for the package stage's stored-input contract.
+#: Until the reviewed-fill register's re-review (microcosm#1675), the lane's
+#: tests model a release on the register's reviewed engine, policyengine-us
+#: 2.2.1 (``_REVIEWED_ENGINE`` below), so the stand-in keeps that label. The
+#: stored-input register follows the locked engine, 2.145.3, which defines
+#: tax_unit_role_input as an input (policyengine-us#9617), so the stand-in
+#: defines it too.
 _PACKAGE_ENGINE = stored_inputs.CertifiedEngine(
     label="policyengine-us 2.2.1",
     variables=frozenset(
@@ -53,9 +78,43 @@ _PACKAGE_ENGINE = stored_inputs.CertifiedEngine(
             "weekly_hours_worked_before_lsr",
             "hours_worked_last_week",
             "takes_up_wic_if_eligible",
+            "self_employment_income_before_lsr",
+            "sstb_self_employment_income_before_lsr",
+            "farm_operations_income",
+            "partnership_self_employment_net_earnings",
+            # microcosm#1387: the line-32 leaves the self-employment gate reads.
+            "partnership_income",
+            "s_corp_income",
+            "passive_partnership_s_corp_income",
+            # Defined by the locked engine (see above).
+            "tax_unit_role_input",
+            *US_ORG_OCCUPATION_AND_WORK_EXPERIENCE_OUTPUT_COLUMNS,
         }
     ),
 )
+
+
+#: The policyengine-us version the reviewed-fill register was reviewed against.
+_REVIEWED_ENGINE = load_reviewed_fill_consumer_register()["reviewed_against"][
+    "policyengine_us"
+]
+
+
+@pytest.fixture(autouse=True)
+def _the_release_runs_the_reviewed_engine(monkeypatch):
+    """The reviewed-fill gate compares the installed policyengine-us with the
+    register's reviewed_against (microcosm#1071 review). The engine-free lane
+    has none installed, so every loaded tool reports the reviewed version; the
+    tests that pin the comparison set another on their module."""
+
+    load = _load_tool_module
+
+    def load_with_the_reviewed_engine():
+        module = load()
+        module._installed_engine_version = lambda: _REVIEWED_ENGINE
+        return module
+
+    monkeypatch.setitem(globals(), "_load_tool_module", load_with_the_reviewed_engine)
 
 
 @pytest.fixture(autouse=True)
@@ -75,6 +134,74 @@ def _stored_input_contract_passes(monkeypatch):
             "registered_non_variables": [],
         },
     )
+
+
+#: The SPM measurement gate's real entry point, kept before the autouse
+#: fixture below replaces it, for the tests that grade real bytes.
+_REAL_CHECK_RELEASE_SPM_MEASUREMENT = spm_measurement_gate.check_release_spm_measurement
+#: What the stand-in gate reports: a measurable release under an engine that
+#: measures every unit, in the shape the publisher's contract requires.
+_MEASURABLE_DETAILS = {
+    "role_column_present": True,
+    "role_null_values": 0,
+    "role_non_boolean_values": 0,
+    "engine_scopes_spm_universe": False,
+    "universe_declared_in_release": False,
+    "measured_scope": "all_units",
+    "n_units": 8,
+    "n_units_by_universe": {"INCLUDED": 8, "OUTSIDE": 0},
+    "n_measured_units": 8,
+    "n_measured_units_without_classified_adult": 0,
+    "n_units_without_classified_adult": 0,
+    "n_units_without_classified_adult_by_universe": {"INCLUDED": 0, "OUTSIDE": 0},
+}
+
+
+@pytest.fixture(autouse=True)
+def _spm_measurement_gate_passes(monkeypatch):
+    """The package stage grades the calibrated frame's SPM measurement
+    (microcosm#1263). Most package tests here load a frame built for another
+    gate, so the verdict passes by default. The tests that pin it restore
+    :data:`_REAL_CHECK_RELEASE_SPM_MEASUREMENT` against real bytes."""
+
+    monkeypatch.setattr(
+        spm_measurement_gate,
+        "check_release_spm_measurement",
+        lambda frame, *, engine_scopes_universe: GateResult(
+            name=spm_measurement_gate.SPM_MEASUREMENT_GATE_NAME,
+            passed=True,
+            details=dict(_MEASURABLE_DETAILS),
+        ),
+    )
+
+
+@pytest.fixture(autouse=True)
+def _release_contract_calls(monkeypatch) -> list[tuple[Path, Path | None]]:
+    """The package stage ends with the build's own checks, which run the
+    release contract on the packaged directory and record that they ran. Most
+    package tests here package placeholder bytes the contract would refuse, so
+    the contract passes by default and each call is recorded here."""
+
+    from microcosm.data import contract
+
+    calls: list[tuple[Path, Path | None]] = []
+
+    def recording_contract(release_dir, *, artifact_root=None):
+        calls.append((Path(release_dir), artifact_root))
+        return []
+
+    monkeypatch.setattr(contract, "validate_release_dir", recording_contract)
+    return calls
+
+
+def _writer_code(module) -> dict:
+    """This checkout's code identity, as the calibrate stage records it."""
+
+    return module._repo_code_identity(allow_dirty=True)
+
+
+#: A code identity as the calibrate stage reads it when it starts.
+_STARTED_CODE = {"sha": "a" * 9, "commit": "a" * 40, "dirty": False, "branch": "main"}
 
 
 def _load_tool_module():
@@ -169,6 +296,344 @@ def test_spine_composition_reports_per_spine_weight_and_size() -> None:
     )
 
 
+def _snap_qa_frame(*, households, spm_unit_columns, person_spines=None):
+    """A tiny calibrated frame for the QA SNAP snapshot.
+
+    ``households`` maps household id -> (weight, state, member count); each
+    household is one SPM unit (and one unit of every other group entity).
+    ``spm_unit_columns`` adds the fake engine's per-unit inputs.
+    """
+
+    from microcosm.build.us_runtime.base_pool import spine_column
+    from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+
+    unit_ids = np.asarray(list(households), dtype=np.int64)
+    members = np.repeat(unit_ids, [size for _, _, size in households.values()])
+    person = pd.DataFrame(
+        {
+            "person_id": np.arange(1, len(members) + 1),
+            spine_column("person"): (
+                person_spines
+                if person_spines is not None
+                else ["acs_2024_1yr"] * len(members)
+            ),
+        }
+    )
+    tables = {"person": person}
+    for entity in US_SCHEMA.entities:
+        if entity != "person":
+            person[f"person_{entity}_id"] = members
+            tables[entity] = pd.DataFrame({f"{entity}_id": unit_ids})
+    tables["household"]["_state"] = [state for _, state, _ in households.values()]
+    tables["spm_unit"] = tables["spm_unit"].assign(**spm_unit_columns)
+    weights = np.asarray(
+        [weight for weight, _, _ in households.values()], dtype=np.float64
+    )
+    return Frame(
+        tables,
+        US_SCHEMA,
+        {"household": Weights(weights, WeightKind.CALIBRATED)},
+    )
+
+
+def _run_snap_qa(module, frame, tmp_path, monkeypatch, *, hh_chunk, engine_frames=None):
+    """Write ``frame`` as the calibrated H5 and run do_qa on it under a fake
+    engine; return (calls, payload).
+
+    qa reads the file one household chunk at a time; the whole-frame load
+    fails the test. ``engine_frames``, when given, receives each frame the
+    engine was handed.
+    """
+
+    from microcosm.frame.adapters import policyengine_us as adapter_module
+
+    calls: list[tuple[str, ...]] = []
+
+    class _Engine:
+        def materialize(self, sub_frame, variables, period):
+            calls.append(tuple(variables))
+            if engine_frames is not None:
+                engine_frames.append(sub_frame)
+            spm = sub_frame.table("spm_unit")
+            return {
+                "ssi": np.zeros(sub_frame.n("person")),
+                "is_snap_eligible": spm["_eligible"].to_numpy(),
+                "takes_up_snap_if_eligible": spm[
+                    "takes_up_snap_if_eligible"
+                ].to_numpy(),
+                "snap": spm["_snap"].to_numpy(),
+                "has_usda_elderly_disabled": spm["_elderly_or_disabled"].to_numpy(),
+                "spm_unit_count_children": spm["_children"].to_numpy(),
+                "snap_earned_income": spm["_earned"].to_numpy(),
+                "state_code_str": sub_frame.table("household")["_state"].to_numpy(),
+            }
+
+    out_h5 = tmp_path / "calibrated.h5"
+    _write_frame_h5(out_h5, frame)
+    monkeypatch.setattr(adapter_module, "PolicyEngineUSEngine", _Engine)
+    monkeypatch.setattr(
+        module,
+        "_load_staging_frame",
+        lambda *_a, **_k: pytest.fail("qa loaded the whole calibrated frame"),
+    )
+    monkeypatch.setattr(module, "_sha256", lambda *_a, **_k: "artifact-sha")
+    args = SimpleNamespace(out_h5=out_h5, hh_chunk=hh_chunk, checkpoint_dir=tmp_path)
+    module.do_qa(args)
+    return calls, json.loads((tmp_path / "spine_qa.json").read_text())
+
+
+@requires_pytables
+def test_do_qa_refuses_a_file_without_person_spine_before_any_engine_pass(
+    tmp_path, monkeypatch
+) -> None:
+    """The whole load read the person spine tags before the first engine pass;
+    a file without them is still refused then, not after a chunk ran."""
+
+    from microcosm.build.us_runtime.base_pool import spine_column
+    from microcosm.frame import Frame
+
+    module = _load_tool_module()
+    tagged = _snap_qa_frame(
+        households={1: (1.0, "CA", 1), 2: (2.0, "TX", 1)},
+        spm_unit_columns={
+            spine_column("spm_unit"): ["acs_2024_1yr"] * 2,
+            "takes_up_snap_if_eligible": [True, False],
+            "_eligible": [True, True],
+            "_snap": [1.0, 0.0],
+            "_elderly_or_disabled": [False, False],
+            "_children": [0, 0],
+            "_earned": [0.0, 0.0],
+        },
+    )
+    frame = Frame(
+        {
+            **{entity: tagged.table(entity) for entity in tagged.entities},
+            "person": tagged.table("person").drop(columns=[spine_column("person")]),
+        },
+        tagged.schema,
+        {"household": tagged.weights_for("household")},
+    )
+    engine_frames: list = []
+    with pytest.raises(KeyError, match=spine_column("person")):
+        _run_snap_qa(
+            module,
+            frame,
+            tmp_path,
+            monkeypatch,
+            hh_chunk=1,
+            engine_frames=engine_frames,
+        )
+    assert engine_frames == []
+    assert not (tmp_path / "spine_qa.json").exists()
+
+
+@requires_pytables
+def test_do_qa_hands_the_engine_the_whole_frames_household_chunks(
+    tmp_path, monkeypatch
+) -> None:
+    """Each chunk qa reads from the file is the chunk it used to select from
+    the whole loaded frame: the same rows, values, dtypes and row labels, also
+    when a household's persons are not next to each other in the file."""
+
+    from microcosm.build.us_runtime.base_pool import spine_column
+    from microcosm.frame import Frame
+
+    module = _load_tool_module()
+    grouped = _snap_qa_frame(
+        households={
+            unit: (float(unit), state, size)
+            for unit, state, size in zip(
+                range(1, 8),
+                ["CA", "TX", "CA", "NY", "TX", "CA", "NY"],
+                [2, 1, 3, 1, 2, 4, 1],
+                strict=True,
+            )
+        },
+        spm_unit_columns={
+            spine_column("spm_unit"): ["asec_puf"] * 3 + ["acs_2024_1yr"] * 4,
+            "takes_up_snap_if_eligible": [True, False, True, True, False, True, True],
+            "_eligible": [True, True, False, True, True, False, True],
+            "_snap": [10.0, 0.0, 0.0, 30.0, 0.0, 0.0, 5.0],
+            "_elderly_or_disabled": [False, True, False, False, True, False, False],
+            "_children": [1, 0, 2, 0, 0, 3, 0],
+            "_earned": [0.0, 5.0, 0.0, 9.0, 0.0, 1.0, 0.0],
+        },
+        # Households 1-3 (6 persons) are donor rows, 4-7 (8 persons) ACS rows.
+        person_spines=["asec_puf"] * 6 + ["acs_2024_1yr"] * 8,
+    )
+    shuffled_person = grouped.table("person").iloc[
+        np.random.default_rng(3).permutation(grouped.n("person"))
+    ]
+    frame = Frame(
+        {
+            **{entity: grouped.table(entity) for entity in grouped.entities},
+            "person": shuffled_person,
+        },
+        grouped.schema,
+        {"household": grouped.weights_for("household")},
+    )
+    engine_frames: list = []
+    _calls, payload = _run_snap_qa(
+        module, frame, tmp_path, monkeypatch, hh_chunk=3, engine_frames=engine_frames
+    )
+
+    from microcosm.build.us_runtime.h5_io import load_legacy_calibrated_us_h5
+
+    whole = load_legacy_calibrated_us_h5(tmp_path / "calibrated.h5")
+    household_ids = whole.table("household")["household_id"].to_numpy()
+    position_by_id = pd.Series(np.arange(len(household_ids)), index=household_ids)
+    person_positions = position_by_id.reindex(
+        whole.table("person")["person_household_id"].to_numpy()
+    ).to_numpy()
+    assert len(engine_frames) == 3
+    for chunk_index, sub_frame in enumerate(engine_frames):
+        low, high = 3 * chunk_index, min(3 * chunk_index + 3, len(household_ids))
+        expected = whole.select((person_positions >= low) & (person_positions < high))
+        for entity in whole.entities:
+            pd.testing.assert_frame_equal(
+                sub_frame.table(entity), expected.table(entity), check_exact=True
+            )
+            pd.testing.assert_index_equal(
+                sub_frame.table(entity).index, expected.table(entity).index, exact=True
+            )
+        assert (
+            sub_frame.weights_for("household").values.tobytes()
+            == expected.weights_for("household").values.tobytes()
+        )
+    assert set(payload["per_spine"]) == {"asec_puf", "acs_2024_1yr"}
+
+
+@requires_pytables
+def test_do_qa_reports_a_december_eligible_snap_snapshot(tmp_path, monkeypatch):
+    """#1051 review: informational SNAP take-up by spine, state and type.
+
+    Six one-person households (household = SPM unit), weights 1..6, probed in
+    two chunks. Units 1, 2, 3, 5 and 6 are eligible (weight 17); 1, 3 and 6
+    take up (10), and 1 and 3 receive a positive benefit (4). With one-person
+    units the person-weighted rates equal the unit-weighted ones.
+    """
+
+    from microcosm.build.us_runtime.base_pool import spine_column
+
+    module = _load_tool_module()
+    spines = ["asec_puf"] * 2 + ["acs_2024_1yr"] * 4
+    frame = _snap_qa_frame(
+        households={
+            unit: (float(unit), state, 1)
+            for unit, state in zip(
+                range(1, 7), ["CA", "CA", "TX", "TX", "CA", "TX"], strict=True
+            )
+        },
+        spm_unit_columns={
+            spine_column("spm_unit"): spines,
+            "takes_up_snap_if_eligible": [True, False, True, True, False, True],
+            "_eligible": [True, True, True, False, True, True],
+            "_snap": [100.0, 0.0, 50.0, 0.0, 0.0, 0.0],
+            "_elderly_or_disabled": [False, True, False, False, False, True],
+            "_children": [0, 0, 2, 1, 0, 0],
+            "_earned": [0.0, 10.0, 20.0, 0.0, 0.0, 0.0],
+        },
+        person_spines=spines,
+    )
+    calls, payload = _run_snap_qa(module, frame, tmp_path, monkeypatch, hh_chunk=4)
+
+    # One engine pass per chunk reads SSI and the SNAP variables together.
+    assert len(calls) == 2
+    assert set(calls[0]) == {"ssi", "state_code_str", *module._QA_SNAP_VARIABLES}
+    assert set(payload["per_spine"]) == {"asec_puf", "acs_2024_1yr"}
+    assert "snap_take_up_among_eligible" not in payload
+    table = payload["snap_december_eligible_snapshot"]
+    assert table["graded"] is False
+    assert table["label"] == "December-eligible snapshot (unit- and person-weighted)"
+    assert table["not_fns_participation_rate"].startswith(
+        "Not the FNS fiscal-year participation rate."
+    )
+    assert "December" in table["definition"]
+    assert "not the FNS fiscal-year participation rate" in payload["note"]
+
+    def rates(cell):
+        return (
+            cell["eligible_units"],
+            cell["eligible_unit_weight"],
+            pytest.approx(cell["unit_take_up_rate"]),
+        )
+
+    overall = table["all"]
+    assert rates(overall) == (5, 17.0, pytest.approx(10 / 17))
+    assert overall["unit_receiving_rate"] == pytest.approx(4 / 17)
+    assert overall["eligible_persons"] == 5
+    assert overall["eligible_person_weight"] == pytest.approx(17.0)
+    assert overall["person_take_up_rate"] == pytest.approx(10 / 17)
+    assert overall["person_receiving_rate"] == pytest.approx(4 / 17)
+    assert {k: rates(v) for k, v in table["by_household_type"].items()} == {
+        "elderly_or_disabled": (2, 8.0, pytest.approx(0.75)),
+        "with_children": (1, 3.0, pytest.approx(1.0)),
+        "childless_adults": (2, 6.0, pytest.approx(1 / 6)),
+        "with_earnings": (2, 5.0, pytest.approx(0.6)),
+    }
+    assert rates(table["by_spine"]["asec_puf"]["all"]) == (2, 3.0, pytest.approx(1 / 3))
+    acs = table["by_spine"]["acs_2024_1yr"]
+    assert rates(acs["all"]) == (3, 14.0, pytest.approx(9 / 14))
+    assert rates(acs["by_household_type"]["childless_adults"]) == (
+        1,
+        5.0,
+        pytest.approx(0.0),
+    )
+    assert {k: rates(v) for k, v in table["by_state"].items()} == {
+        "CA": (3, 8.0, pytest.approx(1 / 8)),
+        "TX": (2, 9.0, pytest.approx(1.0)),
+    }
+
+
+@requires_pytables
+def test_do_qa_snap_snapshot_weights_people_by_unit_size(tmp_path, monkeypatch) -> None:
+    """#1051 review A1 (round 4): her example, through do_qa.
+
+    One eligible one-person unit that does not take up and one eligible
+    four-person unit that does, at equal weights: half the units take up, but
+    four of the five eligible people do.
+    """
+
+    from microcosm.build.us_runtime.base_pool import spine_column
+
+    module = _load_tool_module()
+    frame = _snap_qa_frame(
+        households={1: (10.0, "CA", 1), 2: (10.0, "CA", 4)},
+        spm_unit_columns={
+            spine_column("spm_unit"): ["acs_2024_1yr"] * 2,
+            "takes_up_snap_if_eligible": [False, True],
+            "_eligible": [True, True],
+            "_snap": [0.0, 300.0],
+            "_elderly_or_disabled": [False, False],
+            "_children": [0, 2],
+            "_earned": [0.0, 100.0],
+        },
+    )
+    _calls, payload = _run_snap_qa(module, frame, tmp_path, monkeypatch, hh_chunk=1)
+    overall = payload["snap_december_eligible_snapshot"]["all"]
+    assert overall["eligible_units"] == 2
+    assert overall["eligible_unit_weight"] == pytest.approx(20.0)
+    assert overall["unit_take_up_rate"] == pytest.approx(0.5)
+    assert overall["eligible_persons"] == 5
+    assert overall["eligible_person_weight"] == pytest.approx(50.0)
+    assert overall["person_take_up_weight"] == pytest.approx(40.0)
+    assert overall["person_take_up_rate"] == pytest.approx(0.8)
+    assert overall["unit_receiving_rate"] == pytest.approx(0.5)
+    assert overall["person_receiving_rate"] == pytest.approx(0.8)
+
+
+def test_snap_december_snapshot_handles_no_eligible_units() -> None:
+    module = _load_tool_module()
+    empty = pd.DataFrame(columns=list(module._QA_SNAP_UNIT_COLUMNS))
+    table = module.snap_december_eligible_snapshot(empty)
+    assert table["all"]["eligible_units"] == 0
+    assert table["all"]["eligible_persons"] == 0
+    assert table["all"]["unit_take_up_rate"] is None
+    assert table["all"]["person_take_up_rate"] is None
+    assert table["by_spine"] == {}
+    assert table["by_state"] == {}
+
+
 def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
     module = _load_tool_module()
     staging_summary = {
@@ -215,9 +680,161 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
         "low_effective_sample_size_lambda_zero",
         "donor_sparse_selection_training_set",
         "mixed_sub_puma_column_coverage",
+        "acs_immigration_status_method",
+        "acs_work_disability_inputs",
+        "acs_local_ssi_medicaid_take_up",
+        "acs_snap_receipt_anchor",
+        "acs_household_vehicle_value_default",
     ):
         assert required in by_id, required
         assert by_id[required]["calibration_blocker"] is False
+    # microcosm#1022: the native FS receipt anchor is a reviewed method; PAP
+    # is recorded, not applied.
+    anchor = by_id["acs_snap_receipt_anchor"]
+    assert anchor["status"] == "reviewed_modeling_decision"
+    assert anchor["affected_spines"] == ["acs_2024_1yr"]
+    assert anchor["columns"] == ["receives_snap", "receives_tanf"]
+    assert "acs_local_receipt_anchor_signal" in anchor["treatment"]
+    assert "12.2%" in anchor["treatment"]
+    for fragment in (
+        "microcosm#1022",
+        "household FS",
+        "at least one SPM unit",
+        "reference person's unit is set True",
+        "not forced to report the family's receipt",
+        "group quarters",
+        "SPM_SNAPSUB",
+        "PAP > 0 is not TANF receipt",
+        "microcosm#591",
+        # microcosm#1062 review C2: the one-unit partition's roommate case.
+        "Known limitation",
+        "buys and prepares food apart",
+        "microcosm#1023",
+        "microcosm#1061",
+        "microcosm#1353",
+        "roommate or housemate (RELSHIPP 34)",
+        "once a split is restored",
+        "one-unit roommate error",
+    ):
+        assert fragment in anchor["reason"], fragment
+    assert "acs_snap_receipt_anchor" in (by_id["acs_take_up_engine_defaults"]["reason"])
+    # microcosm#1021: native ACS disability is a reviewed method; weeks worked
+    # is staged only, and is_veteran is documented, not exported.
+    work_disability = by_id["acs_work_disability_inputs"]
+    assert work_disability["status"] == "reviewed_modeling_decision"
+    assert set(work_disability["columns"]) == {"is_disabled", "is_blind"}
+    assert "acs_local_work_disability_signal" in work_disability["treatment"]
+    for fragment in ("SSIP > 0 under age 65", "policyengine-us#9660", "MIL == 2"):
+        assert fragment in work_disability["reason"]
+    # microcosm#1022: the engine-free fills are a reviewed method, and
+    # Medicare is no longer listed as an engine-default take-up flag.
+    fills = by_id["acs_engine_free_default_fills"]
+    assert fills["status"] == "reviewed_modeling_decision"
+    assert fills["calibration_blocker"] is False
+    assert set(fills["columns"]) == {
+        "is_snap_abawd_discretionary_exempt",
+        "receives_housing_assistance",
+        "takes_up_medicare_if_eligible",
+        "takes_up_head_start_if_eligible",
+    }
+    assert "acs_local_take_up_signal" in fills["treatment"]
+    for fragment in (
+        "Four inputs",
+        "SERIALNO:SPORDER",
+        "microcosm#975",
+        "HINS3 == 1",
+        "ACS VEH is not filled into household_vehicles_owned",
+        "microcosm#1064 review",
+        "TVEH_NUM",
+        "sipp_head_start",
+        "acs_household_vehicle_value_default",
+        "cap-based proxy, not an observed exemption assignment",
+        "upper-bound propensity",
+    ):
+        assert fragment in fills["reason"], fragment
+    assert "Head Start take-up only at ages 3-5" in fills["treatment"]
+    assert "no ACS owned vehicle count but the default" in fills["treatment"]
+    assert "counts equal to VEH" not in fills["treatment"]
+    assert "Blank and invalid HINS3 counts" in fills["treatment"]
+    # microcosm#1022 and the #1064 review: both ACS vehicle columns keep their
+    # default; VEH is availability, not the owned count.
+    value = by_id["acs_household_vehicle_value_default"]
+    assert value["status"] == "reviewed_modeling_decision"
+    assert value["calibration_blocker"] is False
+    assert value["affected_spines"] == ["acs_2024_1yr"]
+    assert value["columns"] == ["household_vehicles_owned", "household_vehicles_value"]
+    for fragment in (
+        "microcosm#1022",
+        "microcosm#1064 review",
+        "Both ACS vehicle columns stay at the reviewed engine default",
+        "long-term leased and employer-provided ones included",
+        "TVEH_NUM",
+        "ca_sf_caap_vehicle_eligible",
+        "la_general_relief_motor_vehicle_value_eligible",
+        "lives_in_vehicle",
+        "leases two cars and owns none",
+        "no vehicles-available input",
+        "overstate eligibility",
+        "the same direction as the zero value",
+        "harmless for SNAP",
+        "meets_tanf_non_cash_asset_test",
+        "$22,500",
+        "SNAP's own asset test reads no vehicle",
+        "TANF is SNAP unearned income",
+    ):
+        assert fragment in value["reason"], fragment
+    for fragment in (
+        "Reviewed-null fill to 0 for both",
+        "fails on an ACS owned count other than 0",
+        "engine_free_fills.vehicles_available",
+        "VEH as a predictor rather than the count",
+    ):
+        assert fragment in value["treatment"], fragment
+    # microcosm#1022: the ACS SSI disability criteria are a reviewed method,
+    # and SSI take-up is assigned against them.
+    ssi = by_id["acs_local_ssi_disability_criteria"]
+    assert ssi["status"] == "reviewed_modeling_decision"
+    assert ssi["calibration_blocker"] is False
+    assert ssi["columns"] == ["meets_ssi_disability_criteria"]
+    assert "acs_local_ssi_disability_signal" in ssi["treatment"]
+    for fragment in ("PEDIS*", "SERIALNO:SPORDER", "acs_local_ssi_medicaid_take_up"):
+        assert fragment in ssi["reason"]
+    defaults = by_id["acs_take_up_engine_defaults"]["reason"]
+    assert "EITC, ACA, Early Head Start" in defaults
+    assert "Medicare take-up is native ACS HINS3" in defaults
+    assert "Head Start take-up a keyed draw" in defaults
+    assert "acs_local_ssi_medicaid_take_up" in defaults
+    for stale in ("Medicaid, SSI", "SSI, Head Start"):
+        assert stale not in defaults
+    # microcosm#1022: ACS SSI and Medicaid take-up are a reviewed method.
+    take_up = by_id["acs_local_ssi_medicaid_take_up"]
+    assert take_up["status"] == "reviewed_modeling_decision"
+    assert take_up["calibration_blocker"] is False
+    assert take_up["columns"] == list(_SSI_MEDICAID)
+    assert "acs_local_ssi_medicaid_take_up_signal" in take_up["treatment"]
+    for fragment in (
+        "HINS4 == 1",
+        "SSIP",
+        "after the donor rows' pooled recipients",
+        "count minus contribution",
+        "probability residual / anchored eligible weight",
+        "SERIALNO:SPORDER",
+        "under-18",
+    ):
+        assert fragment in take_up["reason"]
+    # microcosm#1060 review: the share-scaled targets are gone.
+    assert "share of the frame" not in take_up["reason"]
+    assert "the donor contribution" in take_up["treatment"]
+    # microcosm#1020: the ACS immigration inputs are a reviewed method, not
+    # an engine-default gap.
+    immigration = by_id["acs_immigration_status_method"]
+    assert immigration["status"] == "reviewed_modeling_decision"
+    assert set(immigration["columns"]) == {
+        "immigration_status_str",
+        "ssn_card_type",
+        "years_since_us_entry",
+    }
+    assert "acs_local_immigration_signal" in immigration["treatment"]
     ssi = by_id["ssi_aged_band_collapse_inherited"]
     assert ssi["measured_spine_ssi"] == {
         "acs_2024_1yr": 0.0259,
@@ -225,8 +842,506 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
     }
     donor = by_id["donor_sparse_selection_training_set"]
     assert "populace-us-2024-buildo-sparse-rmloss100-x" in donor["reason"]
+    # microcosm#1022: the reviewed default fills that remain carry their
+    # means-tested consumer notes.
+    register = by_id["acs_reviewed_default_fill_consumers"]
+    assert register["status"] == "reviewed_modeling_decision"
+    assert register["calibration_blocker"] is False
+    assert register["register"] == "acs_local_reviewed_fill_consumers.yaml"
+    assert register["register_sha256"] == reviewed_fill_register_sha256(
+        load_reviewed_fill_consumer_register()
+    )
+    assert register["known_bias"]["household.household_vehicles_value"] == [
+        "aca_ptc",
+        "chip",
+        "general_assistance",
+        "head_start",
+        "lifeline",
+        "medicaid",
+        "school_meals",
+        "snap",
+        "state_benefits",
+        "tanf",
+        "wic",
+    ]
+    register_entries = load_reviewed_fill_consumer_register()["entries"]
+    for fragment in (
+        f"{len(register_entries)} entries",
+        "policyengine-us 2.2.1",
+        "spm_unit.spm_unit_energy_subsidy (liheap)",
+        "tax_unit.takes_up_eitc (",
+    ):
+        assert fragment in register["reason"], fragment
+    assert "acs_local_reviewed_fill_consumers" in register["treatment"]
+    assert (
+        "acs_reviewed_default_fill_consumers"
+        in by_id["acs_household_vehicle_value_default"]["treatment"]
+    )
+    assert "acs_reviewed_default_fill_consumers" in defaults
+    # Every published donor predates microcosm#1186, so the inherited
+    # Social Security erasure is disclosed by default.
+    social_security = by_id["social_security_cps_reporters_erased_inherited"]
+    assert social_security["status"] == "reviewed_inherited_defect"
+    assert social_security["calibration_blocker"] is False
+    assert social_security["donor_release"] == (
+        "populace-us-2024-buildo-sparse-rmloss100-x"
+    )
+    assert "microcosm#1186" in social_security["fixed_by"]
     # Ids are unique after dedupe.
     assert len(by_id) == len(limitations)
+
+
+def test_finalize_reviewed_limitations_discloses_withheld_partner_flag() -> None:
+    module = _load_tool_module()
+    summary = {
+        "base": {"donor_release": {}},
+        "orchestration": {
+            "provenance": {
+                "withheld_native_inputs": {
+                    "is_unmarried_partner_of_household_head": (
+                        "the base carries no such column"
+                    )
+                }
+            }
+        },
+        "reviewed_limitations": [],
+    }
+    limitations = module.finalize_reviewed_limitations(summary, {}, {})
+    by_id = {entry["id"]: entry for entry in limitations}
+    entry = by_id["acs_unmarried_partner_flag_withheld"]
+    assert entry["column"] == "is_unmarried_partner_of_household_head"
+    assert entry["affected_spines"] == ["asec_puf", "acs_2024_1yr"]
+    assert entry["withheld_native_inputs"] == {
+        "is_unmarried_partner_of_household_head": "the base carries no such column"
+    }
+    assert "spm_unit_head_spouse_earned_cap" in entry["reason"]
+    assert "engine default False" in entry["reason"]
+
+
+def test_a_donor_verified_free_of_the_social_security_erasure_drops_the_disclosure(
+    monkeypatch,
+) -> None:
+    """The disclosure is fail-safe: it leaves the register only for a donor
+    added to DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE after checking."""
+
+    module = _load_tool_module()
+    assert module.DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE == frozenset()
+    staging_summary = {
+        "base": {"donor_release": {"release_id": "populace-us-2024-after-1186"}},
+        "reviewed_limitations": [],
+    }
+    diagnostics = {"effective_sample_size": 1.0, "ess_fraction": 0.5}
+
+    def ids():
+        return {
+            item["id"]
+            for item in module.finalize_reviewed_limitations(
+                staging_summary, diagnostics, {}
+            )
+        }
+
+    assert "social_security_cps_reporters_erased_inherited" in ids()
+    monkeypatch.setattr(
+        module,
+        "DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE",
+        frozenset({"populace-us-2024-after-1186"}),
+    )
+    assert "social_security_cps_reporters_erased_inherited" not in ids()
+
+
+def test_a_build_folder_donor_is_named_by_its_build_in_the_limitations(
+    monkeypatch,
+) -> None:
+    """microcosm#1570: staging records a donor in a build folder by release
+    and build, with no release_id. The limitations name it by its build ID,
+    the ID the Social Security register is keyed by, as they name a tag
+    donor by its release_id."""
+
+    module = _load_tool_module()
+    build = "populace-us-2024-spm-receipts-20261201"
+    staging_summary = {
+        "base": {
+            "donor_release": {
+                "repo_id": "policyengine/populace-us",
+                "release": "microcosm-us-2024-receipt-donor",
+                "build": build,
+            }
+        },
+        "reviewed_limitations": [],
+    }
+    diagnostics = {"effective_sample_size": 1.0, "ess_fraction": 0.5}
+
+    def by_id():
+        return {
+            item["id"]: item
+            for item in module.finalize_reviewed_limitations(
+                staging_summary, diagnostics, {}
+            )
+        }
+
+    limitations = by_id()
+    social_security = limitations["social_security_cps_reporters_erased_inherited"]
+    assert social_security["donor_release"] == build
+    assert f"({build})" in limitations["donor_sparse_selection_training_set"]["reason"]
+    monkeypatch.setattr(
+        module, "DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE", frozenset({build})
+    )
+    assert "social_security_cps_reporters_erased_inherited" not in by_id()
+
+
+def test_the_acs_wic_assumption_is_disclosed_exactly_when_it_was_applied() -> None:
+    """microcosm#1263: the limitation follows the consumer export's receipt."""
+
+    module = _load_tool_module()
+    staging_summary = {"base": {"donor_release": {}}, "reviewed_limitations": []}
+    diagnostics = {"effective_sample_size": 1.0, "ess_fraction": 0.5}
+
+    def limitation(consumer_export):
+        return {
+            item["id"]: item
+            for item in module.finalize_reviewed_limitations(
+                staging_summary, diagnostics, {}, consumer_export=consumer_export
+            )
+        }.get("acs_wic_takeup_assumed_interim")
+
+    applied = {
+        "live_stored_inputs": {
+            "wic": {
+                "renamed": True,
+                "from": "would_claim_wic",
+                "to": "takes_up_wic_if_eligible",
+                "people_assumed_true": 12,
+                "people_allowed_without_decision": 20,
+                "flip_condition": "Drop it once microcosm#1156 lands.",
+            }
+        }
+    }
+    entry = limitation(applied)
+    assert entry["status"] == "reviewed_interim_assumption"
+    assert entry["column"] == "takes_up_wic_if_eligible"
+    assert entry["people_assumed_true"] == 12
+    # The text claims only what the rule did: the people without a decision.
+    assert (
+        "every person without one (12, all on the ACS spine, of 20" in entry["reason"]
+    )
+    # A receipt from before the count existed renders no count it lacks.
+    older = json.loads(json.dumps(applied))
+    del older["live_stored_inputs"]["wic"]["people_allowed_without_decision"]
+    older_reason = limitation(older)["reason"]
+    assert "None" not in older_reason
+    assert "every person without one (12, all on the ACS spine) is set" in older_reason
+    assert entry["treatment"] == "Drop it once microcosm#1156 lands."
+    assert entry["calibration_blocker"] is False
+    assert limitation(None) is None
+    assert limitation({}) is None
+    assert limitation({"live_stored_inputs": {"wic": {"renamed": False}}}) is None
+
+
+def _spine_frame(spines, decisions):
+    from microcosm.frame import Frame
+    from test_support.microcosm_build.us_acs_spm_role import acs_frame
+
+    frame = acs_frame([[(20, 40.0)] for _ in spines])
+    person = frame.table("person").copy()
+    person["person_spine"] = spines
+    person["would_claim_wic"] = pd.Series(decisions, dtype=object)
+    person["medicare_part_b_premiums"] = [
+        0.0 if decision is not None else np.nan for decision in decisions
+    ]
+    tables = {entity: frame.table(entity) for entity in frame.entities}
+    tables["person"] = person
+    return Frame(
+        tables,
+        frame.schema,
+        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
+    )
+
+
+def test_only_acs_spine_people_may_lack_a_wic_decision() -> None:
+    """The tool hands the rule the ACS spine, read from the spine tag."""
+
+    module = _load_tool_module()
+    frame = _spine_frame(
+        ["asec_puf", "acs_2024_1yr", "acs_2024_1yr"], [False, None, None]
+    )
+
+    result = module._with_live_stored_inputs(frame)
+
+    person = result.frame.table("person")
+    assert person["takes_up_wic_if_eligible"].tolist() == [False, True, True]
+    assert "would_claim_wic" not in person.columns
+    assert "medicare_part_b_premiums" not in person.columns
+    assert result.provenance["wic"]["people_assumed_true"] == 2
+    # Neither retired name, nor the live one, is left for the package gate to
+    # refuse.
+    engine = stored_inputs.installed_us_engine()
+    refused = stored_inputs.undefined_stored_inputs(
+        person.columns, engine_variables=engine.variables
+    )
+    assert not {
+        "would_claim_wic",
+        "medicare_part_b_premiums",
+        "takes_up_wic_if_eligible",
+    } & set(refused)
+
+    with pytest.raises(SystemExit, match="did not allow"):
+        module._with_live_stored_inputs(
+            _spine_frame(["asec_puf", "acs_2024_1yr"], [None, None])
+        )
+
+
+@pytest.mark.parametrize(
+    "spine",
+    [np.nan, None, b"acs_2024_1yr", "ACS_2024_1YR"],
+    ids=["nan", "none", "bytes", "other-label"],
+)
+def test_an_unreadable_spine_tag_refuses_rather_than_fills(spine) -> None:
+    """A person whose tag is not exactly the ACS spine may not lack one."""
+
+    module = _load_tool_module()
+    frame = _spine_frame(["acs_2024_1yr", spine], [None, None])
+
+    with pytest.raises(SystemExit, match="did not allow"):
+        module._with_live_stored_inputs(frame)
+
+
+def test_a_person_table_without_the_spine_tag_is_refused() -> None:
+    from microcosm.frame import Frame
+
+    module = _load_tool_module()
+    frame = _spine_frame(["acs_2024_1yr"], [None])
+    tables = {entity: frame.table(entity) for entity in frame.entities}
+    tables["person"] = tables["person"].drop(columns="person_spine")
+    untagged = Frame(
+        tables,
+        frame.schema,
+        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
+    )
+
+    with pytest.raises(SystemExit, match="person_spine"):
+        module._with_live_stored_inputs(untagged)
+
+
+@pytest.mark.parametrize(
+    ("written_by", "allow_dirty", "match"),
+    [
+        (None, True, "records no code identity"),
+        ({"sha": "abc1234"}, True, "records no code identity"),
+        ({"commit": ""}, True, "records no code identity"),
+        ({"commit": "0" * 40, "dirty": False}, True, "written by code 0000000"),
+        ({"commit": "a" * 40, "dirty": True}, False, "dirty tree"),
+        (
+            {"commit": "a" * 40},
+            False,
+            r"does not say the tree was clean \(dirty=None\)",
+        ),
+        ({"commit": "a" * 40, "dirty": None}, False, "does not say the tree was clean"),
+        ({"commit": "a" * 40, "dirty": 0}, False, r"does not say .*\(dirty=0\)"),
+    ],
+    ids=[
+        "absent",
+        "short-sha-only",
+        "empty",
+        "other-commit",
+        "dirty-writer",
+        "no-dirty-key",
+        "dirty-null",
+        "dirty-zero",
+    ],
+)
+def test_package_gives_a_build_an_id_only_for_the_code_that_wrote_it(
+    written_by, allow_dirty, match
+) -> None:
+    """The build's ID names the packaging code, so that code must have
+    written the calibrated bytes (reviews of microcosm#1309 and #1311)."""
+
+    module = _load_tool_module()
+    code = {"sha": "aaaaaaaaa", "commit": "a" * 40, "dirty": False, "branch": "main"}
+    export = {} if written_by is None else {"code": written_by}
+
+    with pytest.raises(SystemExit, match=match) as refused:
+        module._require_artifact_written_by(export, code, allow_dirty=allow_dirty)
+    # Since microcosm#1571 the release is fixed and the build's ID names the
+    # code, so no refusal speaks of naming a release.
+    assert "release" not in str(refused.value)
+    assert "build's ID" in str(refused.value)
+
+    # The abbreviated sha may differ in length between checkouts; only the
+    # full commit is compared.
+    assert (
+        module._require_artifact_written_by(
+            {"code": {"sha": "aaaaaaa", "commit": "a" * 40, "dirty": False}},
+            code,
+            allow_dirty=False,
+        )
+        is False
+    )
+    assert (
+        module._require_artifact_written_by(
+            {"code": {"commit": "a" * 40, "dirty": True}}, code, allow_dirty=True
+        )
+        is True
+    )
+    # A record that does not say it was clean marks the build dirty.
+    assert (
+        module._require_artifact_written_by(
+            {"code": {"commit": "a" * 40}}, code, allow_dirty=True
+        )
+        is True
+    )
+
+
+def test_the_writer_binding_speaks_of_the_build_not_the_release() -> None:
+    """Since microcosm#1571 a build's ID names the code and the release's ID
+    does not; the binding's docstring and the runbook say so."""
+
+    module = _load_tool_module()
+    doc = inspect.getdoc(module._require_artifact_written_by)
+
+    assert "build's ID names the packaging code" in doc
+    assert "release" not in doc
+
+    runbook = _TEST_PATHS.repository / "docs" / "us-modal-stage-runbook.md"
+    text = runbook.read_text()
+    start = text.index("For `us-acs-local-release`, run package at the commit")
+    paragraph = " ".join(text[start : text.index("\n\n", start)].split())
+    assert "The build's ID names the packaging code" in paragraph
+    assert "name a release" not in paragraph
+
+
+@functools.cache
+def _tool_module_once():
+    """One load of the tool, for tests that patch nothing on it."""
+
+    return _load_tool_module()
+
+
+@pytest.mark.parametrize(
+    ("writer_commit", "packaging_commit"),
+    [(1, 1), (True, 1), (["a" * 40], ["a" * 40])],
+    ids=["equal-integers", "true-equals-one", "equal-lists"],
+)
+def test_a_commit_that_is_not_a_string_names_no_code(
+    writer_commit, packaging_commit
+) -> None:
+    """Equal values bind a build to its writer only when they are commit
+    strings: ``True == 1`` binds nothing."""
+
+    module = _tool_module_once()
+    code = {
+        "sha": "aaaaaaa",
+        "commit": packaging_commit,
+        "dirty": False,
+        "branch": "main",
+    }
+    export = {"code": {"commit": writer_commit, "dirty": False}}
+
+    with pytest.raises(SystemExit, match="records no code identity"):
+        module._require_artifact_written_by(export, code, allow_dirty=True)
+
+
+_HEX = "0123456789abcdef"
+#: What a writer record may hold for its tree's state; ``False`` is the only
+#: one that says the tree was clean, and it is drawn more often.
+_DIRTY_VALUES = st.sampled_from([False, False, False, True, None, 0, 1, "false", ""])
+
+
+def _packaging_commits():
+    """A packaging identity's commit: a full commit, or anything else."""
+
+    return st.one_of(
+        st.text(_HEX, min_size=40, max_size=40),
+        st.text(_HEX, min_size=40, max_size=40),
+        st.text(_HEX, max_size=40),
+        st.text(max_size=8),
+        st.none(),
+        st.booleans(),
+        st.integers(),
+    )
+
+
+def _records_naming(commit):
+    """A ``consumer_export.json`` whose writer record names ``commit``."""
+
+    record = st.fixed_dictionaries(
+        {"commit": st.just(commit)},
+        optional={"dirty": _DIRTY_VALUES, "sha": st.just("abc1234")},
+    )
+    return st.fixed_dictionaries({"code": record})
+
+
+def _other_records(commit):
+    """Any other ``consumer_export.json``, with near misses of ``commit``."""
+
+    near = [commit, 1, True]
+    if isinstance(commit, str):
+        near += [commit.upper(), commit[:7], f"{commit} "]
+    commits = st.one_of(
+        st.sampled_from(near),
+        st.text(_HEX, max_size=40),
+        st.none(),
+        st.integers(),
+    )
+    records = st.one_of(
+        st.fixed_dictionaries({"commit": commits}, optional={"dirty": _DIRTY_VALUES}),
+        st.fixed_dictionaries(
+            {}, optional={"sha": st.just("abc1234"), "dirty": _DIRTY_VALUES}
+        ),
+        st.none(),
+        st.text(max_size=5),
+        st.lists(st.just(commit), max_size=2),
+    )
+    return st.one_of(st.just({}), st.fixed_dictionaries({"code": records}))
+
+
+@settings(max_examples=200, deadline=None, database=None)
+@given(data=st.data())
+def test_the_writer_binding_returns_only_for_its_own_clean_or_allowed_writer(
+    data,
+) -> None:
+    """For any writer record and any packaging identity, package goes on only
+    when the two commits are equal, non-empty strings and the writer said it
+    was clean or dirt is allowed; otherwise it refuses. It reads a writer as
+    clean only for an explicit ``dirty: false``.
+    """
+
+    module = _tool_module_once()
+    commit = data.draw(_packaging_commits())
+    code = {
+        "sha": "abc1234",
+        "commit": commit,
+        "dirty": data.draw(st.booleans()),
+        "branch": "main",
+    }
+    # Half the records name the packaging commit, so the dirty rule is reached.
+    records = _records_naming if data.draw(st.booleans()) else _other_records
+    export = data.draw(records(commit))
+    allow_dirty = data.draw(st.booleans())
+
+    written_by = export.get("code")
+    writer_commit = written_by.get("commit") if isinstance(written_by, dict) else None
+    same_commit = (
+        isinstance(writer_commit, str)
+        and writer_commit != ""
+        and writer_commit == commit
+    )
+    said_clean = same_commit and written_by.get("dirty") is False
+    if same_commit and (said_clean or allow_dirty):
+        writer_dirty = module._require_artifact_written_by(
+            export, code, allow_dirty=allow_dirty
+        )
+        assert writer_dirty is (not said_clean)
+    else:
+        with pytest.raises(SystemExit):
+            module._require_artifact_written_by(export, code, allow_dirty=allow_dirty)
+
+
+def test_the_recorded_code_identity_carries_the_full_commit() -> None:
+    module = _load_tool_module()
+    code = module._repo_code_identity(allow_dirty=True)
+
+    assert len(code["commit"]) == 40
+    assert code["commit"].startswith(code["sha"])
 
 
 def test_parse_args_enforces_stage_requirements(tmp_path: Path) -> None:
@@ -266,10 +1381,19 @@ def test_parse_args_enforces_stage_requirements(tmp_path: Path) -> None:
 
 
 def test_release_id_prefix_and_manifest_constants() -> None:
+    """Build IDs keep their populace-us-2024-buildo-acs-local form; the
+    dataset is the local-area release's file (microcosm#1570)."""
+    from microcosm.data import contract
+
     module = _load_tool_module()
     assert module.RELEASE_ID_PREFIX == "populace-us-2024-buildo-acs-local"
     assert module.RELEASE_NAMESPACE == "buildo_acs_local"
-    assert module.ARTIFACT_FILENAME == "populace_us_2024_acs_local.h5"
+    assert module.ARTIFACT_NAME == "microcosm_us_2024_acs_local"
+    assert module.ARTIFACT_FILENAME == "microcosm_us_2024_acs_local.h5"
+    assert (
+        module.ARTIFACT_FILENAME
+        == (contract.US_RELEASE_DATASET_FILES[contract.US_LOCAL_RELEASE_ID])
+    )
     assert module.HF_REPO_ID == "policyengine/populace-us"
 
 
@@ -333,6 +1457,159 @@ def test_local_hours_gate_refuses_missing_source_audit() -> None:
         module._require_local_hours(None, {})
 
 
+class _SelfEmploymentFrame:
+    """A staging stand-in: one ACS row per case plus an ignored ASEC row."""
+
+    def __init__(self, person: pd.DataFrame) -> None:
+        self._person = person
+
+    def table(self, entity: str) -> pd.DataFrame:
+        assert entity == "person"
+        return self._person
+
+
+def _self_employment_person(
+    sstb_on_acs: float, partnership_on_acs_semp: float = 0.0
+) -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "person_spine": ["acs_2024_1yr", "acs_2024_1yr", "asec_puf"],
+            "SEMP": [0.0, 1_000.0, np.nan],
+            "ADJINC": [1_000_000.0, 1_000_000.0, np.nan],
+            "self_employment_income_before_lsr": [0.0, 1_000.0, 50_000.0],
+            "sstb_self_employment_income_before_lsr": [sstb_on_acs, 0.0, 9_000.0],
+            "farm_operations_income": [0.0, 0.0, 700.0],
+            "partnership_self_employment_net_earnings": [0.0, 0.0, 300.0],
+            # microcosm#1387: the ASEC row's partnership income is outside
+            # the ACS selection, so it never affects the verdict.
+            "partnership_income": [2_000.0, partnership_on_acs_semp, 4_000.0],
+            "s_corp_income": [0.0, 3_000.0, 0.0],
+            "passive_partnership_s_corp_income": [0.0, 0.0, 0.0],
+            "person_tax_unit_id": [1, 2, 3],
+            "tax_unit_role_input": ["HEAD", "HEAD", "HEAD"],
+        }
+    )
+
+
+def test_release_refuses_staging_that_stacks_self_employment_on_semp() -> None:
+    module = _load_tool_module()
+
+    module._require_acs_self_employment_identity(
+        _SelfEmploymentFrame(_self_employment_person(0.0))
+    )
+    with pytest.raises(SystemExit, match="counts that income twice"):
+        module._require_acs_self_employment_identity(
+            _SelfEmploymentFrame(_self_employment_person(2_500.0))
+        )
+    with pytest.raises(SystemExit, match="no person_spine"):
+        module._require_acs_self_employment_identity(
+            _SelfEmploymentFrame(
+                _self_employment_person(0.0).drop(columns=["person_spine"])
+            )
+        )
+
+
+def test_release_refuses_partnership_income_that_semp_already_holds() -> None:
+    """An ACS row's SEMP includes its partnership income (microcosm#1387).
+
+    A partnership draw on the ACS row that reports SEMP is refused; the same
+    amount on the ASEC row, and S-corp income on the ACS row, pass.
+    """
+
+    module = _load_tool_module()
+
+    with pytest.raises(SystemExit, match="ACS SEMP already includes"):
+        module._require_acs_self_employment_identity(
+            _SelfEmploymentFrame(
+                _self_employment_person(0.0, partnership_on_acs_semp=2_500.0)
+            )
+        )
+
+
+@pytest.mark.parametrize(
+    ("partnership", "failure"),
+    (
+        (np.nan, "never modeled"),
+        (np.inf, "an infinite partnership"),
+        (-np.inf, "an infinite partnership"),
+    ),
+)
+def test_release_names_a_rebuild_only_for_income_counted_twice(
+    partnership: float, failure: str
+) -> None:
+    """A rebuild cures a double count, not a blank or infinite cell (#1387)."""
+
+    module = _load_tool_module()
+    person = _self_employment_person(0.0)
+    # The ACS row that reports SEMP: a blank partnership cell is unmodeled and
+    # an infinite one is not a dollar amount, so neither is counted twice.
+    person.loc[1, "partnership_income"] = partnership
+
+    with pytest.raises(SystemExit) as refused:
+        module._require_acs_self_employment_identity(_SelfEmploymentFrame(person))
+
+    assert failure in str(refused.value)
+    assert "must be rebuilt" not in str(refused.value)
+    with pytest.raises(SystemExit, match="must be rebuilt"):
+        module._require_acs_self_employment_identity(
+            _SelfEmploymentFrame(
+                _self_employment_person(0.0, partnership_on_acs_semp=2_500.0)
+            )
+        )
+
+
+def test_release_checks_self_employment_wherever_it_loads_staging() -> None:
+    module = _load_tool_module()
+
+    # Materialize loads the staging H5 only in _staging_rung, whole at full
+    # size or as a column subset for a reduced-size run, and hands each load
+    # straight to _checked_staging_rung, which runs both checks.
+    materialize = ast.unparse(ast.parse(inspect.getsource(module.do_materialize)))
+    assert "_staging_rung(args, staging_summary" in materialize
+    assert "_load_staging" not in materialize
+    (rung,) = ast.parse(textwrap.dedent(inspect.getsource(module._staging_rung))).body
+    calls = [
+        node
+        for node in ast.walk(rung)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    ]
+    # Every call in _staging_rung that loads is a staging load, and each one
+    # is the frame _checked_staging_rung receives.
+    loads = [node for node in calls if "load" in node.func.id.lower()]
+    checked_frames = [
+        node.args[0] for node in calls if node.func.id == "_checked_staging_rung"
+    ]
+    assert sorted(node.func.id for node in loads) == [
+        "_load_staging_columns",
+        "_load_staging_frame",
+    ]
+    assert all(any(load is frame for frame in checked_frames) for load in loads)
+
+    simple_statements = (ast.Expr, ast.Assign, ast.AnnAssign, ast.AugAssign)
+    for stage in (module._checked_staging_rung, module._write_calibrated_artifact):
+        # Each check may run inside the lambda its gate battery shadow site
+        # evaluates at once (microcosm#1585 item 11), so the statements are
+        # compared, not the lines. The statements may sit in a nested block
+        # (the calibrated write runs them inside the try that closes the
+        # staging H5), so every block of the function is searched.
+        (function,) = ast.parse(textwrap.dedent(inspect.getsource(stage))).body
+        checked = 0
+        for node in ast.walk(function):
+            for field in ("body", "orelse", "finalbody"):
+                block = getattr(node, field, None)
+                if not isinstance(block, list):
+                    continue
+                for index, statement in enumerate(block):
+                    if isinstance(statement, simple_statements) and (
+                        "_require_local_hours(frame" in ast.unparse(statement)
+                    ):
+                        assert "_require_acs_self_employment_identity(frame)" in (
+                            ast.unparse(block[index + 1])
+                        )
+                        checked += 1
+        assert checked == 1, stage.__name__
+
+
 def test_local_hours_failure_propagates_to_release_boundary(monkeypatch) -> None:
     from microcosm.build.gates import GateResult
 
@@ -353,6 +1630,1601 @@ def test_local_hours_failure_propagates_to_release_boundary(monkeypatch) -> None
     with pytest.raises(SystemExit, match="acs_2024_1yr: unresolved hours"):
         module._require_local_hours(marker, {"reviewed_engine_input_nulls": audit})
     assert seen == [(marker, audit)]
+
+
+def test_reviewed_null_fill_refuses_to_default_fill_take_up(tmp_path) -> None:
+    """microcosm#1019: a missing take-up cell is refused even when registered,
+    because the engine default ``True`` is universal take-up."""
+
+    from microcosm.frame import Frame
+
+    module = _load_tool_module()
+    frame = _plausible_hours_frame()
+    spm_unit = frame.table("spm_unit").assign(
+        takes_up_snap_if_eligible=[True, False] * 3 + [np.nan] * 2
+    )
+    frame = Frame(
+        {
+            entity: spm_unit if entity == "spm_unit" else frame.table(entity)
+            for entity in frame.entities
+        },
+        frame.schema,
+        {"household": frame.weights_for("household")},
+    )
+    summary = tmp_path / "staging.summary.json"
+    summary.write_text(
+        json.dumps(
+            {
+                "reviewed_engine_input_nulls": [
+                    {
+                        "entity": "spm_unit",
+                        "column": "takes_up_snap_if_eligible",
+                        "missing_rows": 2,
+                    }
+                ]
+            }
+        )
+    )
+    with pytest.raises(
+        module.DeniedDefaultFillError,
+        match=r"spm_unit\.takes_up_snap_if_eligible \(2 null rows\)",
+    ):
+        module.fill_reviewed_nulls(frame, summary)
+    assert spm_unit["takes_up_snap_if_eligible"].isna().sum() == 2
+
+
+_ENGINE_FREE_FILLS = (
+    ("person", "is_snap_abawd_discretionary_exempt"),
+    ("spm_unit", "receives_housing_assistance"),
+    ("person", "takes_up_medicare_if_eligible"),
+    ("person", "takes_up_head_start_if_eligible"),
+)
+
+#: A current materialize receipt, as run_identity.json records it: the
+#: engine-free fills and the ACS VEH availability receipt (#1064 review).
+_TAKE_UP_RECEIPT = {
+    "seed": 0,
+    "assigned_sha256": "a" * 64,
+    "engine_free_fills": {
+        "issue": "microcosm#1022",
+        "columns": {column: {} for _, column in _ENGINE_FREE_FILLS},
+        "vehicles_available": {"households": 4},
+    },
+}
+
+
+def test_take_up_consumers_refuse_a_checkpoint_without_the_assignment() -> None:
+    module = _load_tool_module()
+    for identity in (
+        {},
+        {"acs_local_take_up": {**_TAKE_UP_RECEIPT, "seed": "0"}},
+        {"acs_local_take_up": {"seed": 0, "engine_free_fills": {}}},
+    ):
+        with pytest.raises(SystemExit, match="Re-run --stage materialize"):
+            module._recorded_take_up(identity)
+    recorded = {**_TAKE_UP_RECEIPT, "seed": 3}
+    assert module._recorded_take_up({"acs_local_take_up": recorded}) == recorded
+
+
+@pytest.mark.parametrize(
+    "fills", [None, {}, {"issue": "microcosm#1019"}], ids=["absent", "empty", "stale"]
+)
+def test_take_up_consumers_refuse_a_pre_1022_checkpoint(fills) -> None:
+    """A checkpoint materialized before #1022 calibrated against ACS rows
+    whose three engine-free inputs sat at the engine default."""
+
+    module = _load_tool_module()
+    receipt = {"seed": 0, "assigned_sha256": "a" * 64}
+    if fills is not None:
+        receipt["engine_free_fills"] = fills
+    with pytest.raises(SystemExit, match=r"microcosm#1022.*Re-run --stage materialize"):
+        module._recorded_take_up({"acs_local_take_up": receipt})
+
+
+def test_take_up_consumers_refuse_a_checkpoint_before_the_head_start_fill() -> None:
+    """A checkpoint whose engine-free fills omit Head Start take-up
+    calibrated against its engine default, universal take-up."""
+
+    module = _load_tool_module()
+    fills = dict(_TAKE_UP_RECEIPT["engine_free_fills"])
+    fills["columns"] = {
+        column: {}
+        for column in fills["columns"]
+        if column != "takes_up_head_start_if_eligible"
+    }
+    receipt = {**_TAKE_UP_RECEIPT, "engine_free_fills": fills}
+    with pytest.raises(SystemExit, match=r"without Head Start take-up"):
+        module._recorded_take_up({"acs_local_take_up": receipt})
+
+
+@pytest.mark.parametrize(
+    "owned_fill, availability",
+    [(True, False), (True, True), (False, False)],
+    ids=["before_the_1064_review", "owned_fill", "no_availability_receipt"],
+)
+def test_take_up_consumers_refuse_a_checkpoint_that_wrote_veh_as_the_owned_count(
+    owned_fill, availability
+) -> None:
+    """microcosm#1064 review: before it, materialize wrote ACS VEH (vehicles
+    available) as household_vehicles_owned, recorded it as a fill and kept
+    no availability receipt. Its engine pass and digest cover counts this
+    build no longer writes, so calibrate and the export refuse it early."""
+
+    module = _load_tool_module()
+    fills = {
+        "issue": "microcosm#1022",
+        "columns": {column: {} for _, column in _ENGINE_FREE_FILLS},
+    }
+    if owned_fill:
+        fills["columns"]["household_vehicles_owned"] = {"filled_rows": 4}
+    if availability:
+        fills["vehicles_available"] = {"households": 4}
+    receipt = {**_TAKE_UP_RECEIPT, "engine_free_fills": fills}
+    with pytest.raises(
+        SystemExit,
+        match=r"ACS VEH written as the owned vehicle count.*Re-run --stage materialize",
+    ):
+        module._recorded_take_up({"acs_local_take_up": receipt})
+
+
+def test_engine_free_fills_are_never_default_filled() -> None:
+    """microcosm#1022: each engine default ignores measured or donor evidence
+    on ACS rows. Both vehicle columns keep their reviewed default: the ACS has
+    no value item, and VEH counts vehicles available, not owned (#1064
+    review)."""
+
+    module = _load_tool_module()
+    for key in _ENGINE_FREE_FILLS:
+        assert key in module.NEVER_DEFAULT_FILLED
+        assert "microcosm#1022" in module._NEVER_DEFAULT_FILLED_REASONS[key]
+    for column in ("household_vehicles_owned", "household_vehicles_value"):
+        assert ("household", column) not in module.NEVER_DEFAULT_FILLED
+
+
+def test_reviewed_null_fill_allows_the_acs_owned_vehicle_count(
+    tmp_path, monkeypatch
+) -> None:
+    """microcosm#1064 review: the ACS owned vehicle count is a reviewed
+    default fill again. The fill gets past the never-default refusal and on to
+    the engine import, which this engine-free test blocks, instead of raising
+    DeniedDefaultFillError."""
+
+    from microcosm.frame import Frame
+
+    module = _load_tool_module()
+    frame = _plausible_hours_frame()
+    n = len(frame.table("household"))
+    household = frame.table("household").assign(
+        household_vehicles_owned=np.where(
+            np.arange(n) < n // 2, np.arange(n) % 3, np.nan
+        )
+    )
+    frame = Frame(
+        {
+            name: household if name == "household" else frame.table(name)
+            for name in frame.entities
+        },
+        frame.schema,
+        {"household": frame.weights_for("household")},
+    )
+    summary = tmp_path / "staging.summary.json"
+    summary.write_text(
+        json.dumps(
+            {
+                "reviewed_engine_input_nulls": [
+                    {
+                        "entity": "household",
+                        "column": "household_vehicles_owned",
+                        "missing_rows": n - n // 2,
+                    }
+                ]
+            }
+        )
+    )
+    monkeypatch.setitem(sys.modules, "policyengine_us", None)
+    with pytest.raises(ImportError):
+        module.fill_reviewed_nulls(frame, summary)
+
+
+@pytest.mark.parametrize("entity,column", _ENGINE_FREE_FILLS)
+def test_reviewed_null_fill_refuses_to_default_fill_engine_free_inputs(
+    tmp_path, entity, column
+) -> None:
+    from microcosm.frame import Frame
+
+    module = _load_tool_module()
+    frame = _plausible_hours_frame()
+    table = frame.table(entity).assign(**{column: [True, False] * 3 + [np.nan] * 2})
+    frame = Frame(
+        {
+            name: table if name == entity else frame.table(name)
+            for name in frame.entities
+        },
+        frame.schema,
+        {"household": frame.weights_for("household")},
+    )
+    summary = tmp_path / "staging.summary.json"
+    summary.write_text(
+        json.dumps(
+            {
+                "reviewed_engine_input_nulls": [
+                    {"entity": entity, "column": column, "missing_rows": 2}
+                ]
+            }
+        )
+    )
+    with pytest.raises(
+        module.DeniedDefaultFillError, match=rf"{entity}\.{column} \(2 null rows\)"
+    ):
+        module.fill_reviewed_nulls(frame, summary)
+    assert table[column].isna().sum() == 2
+
+
+_IMMIGRATION_COLUMNS = (
+    "immigration_status_str",
+    "ssn_card_type",
+    "years_since_us_entry",
+)
+
+
+def test_immigration_inputs_are_never_default_filled() -> None:
+    """microcosm#1020: the engine defaults are a citizen with a valid SSN and
+    5 years since entry, so none of the three may ever be the fill."""
+
+    module = _load_tool_module()
+    for column in _IMMIGRATION_COLUMNS:
+        assert ("person", column) in module.NEVER_DEFAULT_FILLED
+
+
+def test_reviewed_null_fill_refuses_to_default_fill_immigration(tmp_path) -> None:
+    """A missing immigration cell is refused even when the staging register
+    lists it: the default fill is how every ACS person became a citizen."""
+
+    from microcosm.frame import Frame
+
+    module = _load_tool_module()
+    frame = _plausible_hours_frame()
+    person = frame.table("person").assign(
+        immigration_status_str=["CITIZEN"] * 5 + [None] * 3,
+        ssn_card_type=["CITIZEN"] * 5 + [None] * 3,
+        years_since_us_entry=[40.0] * 7 + [np.nan],
+    )
+    frame = Frame(
+        {
+            entity: person if entity == "person" else frame.table(entity)
+            for entity in frame.entities
+        },
+        frame.schema,
+        {"household": frame.weights_for("household")},
+    )
+    summary = tmp_path / "staging.summary.json"
+    summary.write_text(
+        json.dumps(
+            {
+                "reviewed_engine_input_nulls": [
+                    {"entity": "person", "column": column, "missing_rows": 3}
+                    for column in _IMMIGRATION_COLUMNS
+                ]
+            }
+        )
+    )
+    with pytest.raises(module.DeniedDefaultFillError) as exc:
+        module.fill_reviewed_nulls(frame, summary)
+    message = str(exc.value)
+    assert "person.immigration_status_str (3 null rows)" in message
+    assert "person.ssn_card_type (3 null rows)" in message
+    assert "person.years_since_us_entry (1 null rows)" in message
+    assert "microcosm#1020" in message
+    assert "re-run staging" in message
+    # Refused before anything was filled.
+    assert person["ssn_card_type"].isna().sum() == 3
+    assert person["years_since_us_entry"].isna().sum() == 1
+
+
+def _residual_controls(**worker_overrides) -> dict:
+    """A donor-residual controls block (microcosm#1052 review)."""
+
+    def status(control: float, donor: float, assigned: float) -> dict:
+        return {
+            "control": control,
+            "donor_delivered": donor,
+            "residual": max(0.0, control - donor),
+            "acs_assigned": assigned,
+            "pooled_total": donor + assigned,
+        }
+
+    return {
+        "method": "national_control_minus_donor_pooled_delivered",
+        "statuses": {
+            "undocumented_workers": {
+                **status(8.3e6, 3.0e6, 5.3e6),
+                **worker_overrides,
+            },
+            "undocumented_students": status(4.08e5, 1.0e5, 3.08e5),
+        },
+    }
+
+
+def _staging_immigration_summary(**overrides) -> dict:
+    """The two entries a current staging run records (microcosm#1020)."""
+
+    summary = {
+        "acs_local_immigration": {
+            "issue": "microcosm#1020",
+            "seed": 0,
+            "assigned_sha256": "b" * 64,
+            "controls": _residual_controls(),
+        },
+        "acs_local_immigration_gate": {
+            "name": "acs_local_immigration_signal",
+            "passed": True,
+            "failures": [],
+        },
+    }
+    summary.update(overrides)
+    return summary
+
+
+@pytest.mark.parametrize(
+    "summary",
+    [
+        {},
+        _staging_immigration_summary(acs_local_immigration_gate=None),
+        _staging_immigration_summary(acs_local_immigration=None),
+        _staging_immigration_summary(
+            acs_local_immigration_gate={"passed": False, "failures": ["invented"]}
+        ),
+        _staging_immigration_summary(acs_local_immigration_gate={"passed": "true"}),
+        _staging_immigration_summary(
+            acs_local_immigration={"issue": "microcosm#1019", "assigned_sha256": "b"}
+        ),
+        _staging_immigration_summary(acs_local_immigration={"issue": "microcosm#1020"}),
+        _staging_immigration_summary(
+            acs_local_immigration={
+                "issue": "microcosm#1020",
+                "assigned_sha256": "b" * 64,
+            }
+        ),
+        _staging_immigration_summary(
+            acs_local_immigration={
+                "issue": "microcosm#1020",
+                "assigned_sha256": "b" * 64,
+                "controls": _residual_controls(residual=8.3e6 * 2 / 3),
+            }
+        ),
+    ],
+    ids=[
+        "pre-1020-staging",
+        "no-gate",
+        "no-receipt",
+        "gate-failed",
+        "gate-truthy-not-true",
+        "wrong-issue",
+        "no-digest",
+        "pre-1052-review-share-scaled",
+        "targets-not-the-donor-residual",
+    ],
+)
+def test_immigration_consumers_refuse_a_staging_run_without_the_stage(summary):
+    module = _load_tool_module()
+    with pytest.raises(SystemExit, match="Re-run staging"):
+        module._require_local_immigration(summary)
+
+
+def test_immigration_consumers_accept_a_current_staging_run() -> None:
+    module = _load_tool_module()
+    summary = _staging_immigration_summary()
+    assert (
+        module._require_local_immigration(summary) == summary["acs_local_immigration"]
+    )
+
+
+def test_materialize_refuses_a_pre_1020_staging_before_hashing_it(
+    tmp_path, monkeypatch
+) -> None:
+    """The refusal comes before the staging H5 is hashed or loaded."""
+
+    module = _load_tool_module()
+    args = module._parse_args(_materialize_argv(tmp_path))
+    (tmp_path / "staging.h5").write_bytes(b"staging")
+    (tmp_path / "staging.summary.json").write_text(
+        json.dumps({"reviewed_engine_input_nulls": [{"entity": "person"}]})
+    )
+    monkeypatch.setattr(
+        module,
+        "state_admin_surface",
+        lambda *a, **k: SimpleNamespace(registry=[], ri_substitutions=[]),
+    )
+    # microcosm#1335: the stage reads the ladder and checks geography labels
+    # before the staging summary.
+    monkeypatch.setattr(module, "ladder_population", lambda *a, **k: {})
+    monkeypatch.setattr(module, "require_one_label_per_geography", lambda *a, **k: None)
+    touched = []
+    monkeypatch.setattr(module, "_sha256", lambda path: touched.append(path))
+    monkeypatch.setattr(
+        module, "_load_staging_frame", lambda path: touched.append(path)
+    )
+    with pytest.raises(SystemExit, match="Re-run staging"):
+        module.do_materialize(args)
+    assert touched == []
+    assert not (args.checkpoint_dir / "run_identity.json").exists()
+
+
+def test_calibrate_refuses_a_pre_1020_staging_before_solving(
+    tmp_path, monkeypatch
+) -> None:
+    """A checkpoint materialized before #1020 is refused before hours of
+    solving, not by the consumer export at the end of the stage."""
+
+    module = _load_tool_module()
+    args = module._parse_args(
+        [
+            "--stage",
+            "calibrate",
+            "--staging-h5",
+            str(tmp_path / "staging.h5"),
+            "--checkpoint-dir",
+            str(tmp_path / "ckpt"),
+            "--out-h5",
+            str(tmp_path / "out.h5"),
+        ]
+    )
+    (tmp_path / "staging.summary.json").write_text(json.dumps({}))
+    monkeypatch.setattr(
+        module,
+        "_verify_run_identity",
+        lambda a: {"acs_local_take_up": _TAKE_UP_RECEIPT},
+    )
+    monkeypatch.setattr(
+        module,
+        "load_lean_frame",
+        lambda *a, **k: pytest.fail("calibrate loaded the checkpoint"),
+    )
+    with pytest.raises(SystemExit, match="Re-run staging"):
+        module.do_calibrate(args)
+
+
+def test_disability_inputs_are_never_default_filled() -> None:
+    """microcosm#1021: the engine default False removes every disability
+    exemption, so neither flag may ever be the reviewed-null fill."""
+
+    module = _load_tool_module()
+    for column in ("is_disabled", "is_blind"):
+        assert ("person", column) in module.NEVER_DEFAULT_FILLED
+    # weeks_worked is held back from the export, never filled (#9660).
+    assert ("person", "weeks_worked") not in module.NEVER_DEFAULT_FILLED
+
+
+def test_reviewed_null_fill_refuses_to_default_fill_disability(tmp_path) -> None:
+    from microcosm.frame import Frame
+
+    module = _load_tool_module()
+    frame = _plausible_hours_frame()
+    person = frame.table("person").assign(
+        is_disabled=[True, False] * 3 + [None, None],
+        is_blind=[False] * 8,
+    )
+    frame = Frame(
+        {
+            entity: person if entity == "person" else frame.table(entity)
+            for entity in frame.entities
+        },
+        frame.schema,
+        {"household": frame.weights_for("household")},
+    )
+    summary = tmp_path / "staging.summary.json"
+    summary.write_text(
+        json.dumps(
+            {
+                "reviewed_engine_input_nulls": [
+                    {"entity": "person", "column": "is_disabled", "missing_rows": 2}
+                ]
+            }
+        )
+    )
+    with pytest.raises(module.DeniedDefaultFillError) as exc:
+        module.fill_reviewed_nulls(frame, summary)
+    message = str(exc.value)
+    assert "person.is_disabled (2 null rows)" in message
+    assert "microcosm#1021" in message
+    assert "is_blind" not in message
+    assert person["is_disabled"].isna().sum() == 2
+
+
+def _staging_work_disability_summary(**overrides) -> dict:
+    """A current staging run's immigration and work/disability entries."""
+
+    native = {"source": "acs_2024_1yr_native", "imputed_rows": 0}
+    summary = _staging_immigration_summary(
+        acs_local_work_disability={
+            "issue": "microcosm#1021",
+            "acs_persons": 4,
+            "is_disabled": dict(native),
+            "is_blind": dict(native),
+        },
+        acs_local_work_disability_gate={
+            "name": "acs_local_work_disability_signal",
+            "passed": True,
+            "failures": [],
+        },
+    )
+    summary.update(overrides)
+    return summary
+
+
+def _work_disability_receipt(**column_overrides) -> dict:
+    receipt = _staging_work_disability_summary()["acs_local_work_disability"]
+    for column, entry in column_overrides.items():
+        receipt[column] = entry
+    return receipt
+
+
+_INCOME_TRANSFER_COLUMNS = (
+    "child_support_received",
+    "child_support_expense",
+    "workers_compensation",
+    "disability_benefits",
+    "taxable_401k_distributions",
+    "taxable_403b_distributions",
+    "taxable_sep_distributions",
+    "keogh_distributions",
+    "tax_exempt_ira_distributions",
+)
+
+
+def _income_receipt(**overrides) -> dict:
+    receipt = {
+        "issue": "microcosm#1022",
+        "method": "separate_local_qrf_pass_oip_aligned_retp_missing_cells_only",
+        "donor_channel": "asec",
+        "columns": {
+            column: {"imputed_rows": 3, "unmodeled_rows": 0}
+            for column in _INCOME_TRANSFER_COLUMNS
+        },
+    }
+    receipt.update(overrides)
+    return receipt
+
+
+def _staging_income_summary(**overrides) -> dict:
+    """A current staging run through the income transfer (microcosm#1022)."""
+
+    summary = _staging_work_disability_summary(
+        acs_local_income_transfer=_income_receipt(),
+        acs_local_income_transfer_gate={
+            "name": "acs_local_income_transfer_signal",
+            "passed": True,
+            "failures": [],
+        },
+    )
+    summary.update(overrides)
+    return summary
+
+
+@pytest.mark.parametrize(
+    "summary",
+    [
+        _staging_work_disability_summary(),
+        _staging_income_summary(acs_local_income_transfer_gate=None),
+        _staging_income_summary(acs_local_income_transfer=None),
+        _staging_income_summary(
+            acs_local_income_transfer_gate={"passed": False, "failures": ["x"]}
+        ),
+        _staging_income_summary(acs_local_income_transfer_gate={"passed": "true"}),
+        _staging_income_summary(
+            acs_local_income_transfer=_income_receipt(issue="microcosm#1021")
+        ),
+        _staging_income_summary(
+            acs_local_income_transfer=_income_receipt(donor_channel="puf")
+        ),
+        # A staging run before the reviewed OIP and aligned-RETP predictors.
+        _staging_income_summary(
+            acs_local_income_transfer=_income_receipt(
+                method="separate_local_qrf_pass_missing_cells_only"
+            )
+        ),
+        _staging_income_summary(
+            acs_local_income_transfer=_income_receipt(
+                columns={
+                    column: {"imputed_rows": 3, "unmodeled_rows": 0}
+                    for column in _INCOME_TRANSFER_COLUMNS[1:]
+                }
+            )
+        ),
+        _staging_income_summary(
+            acs_local_income_transfer=_income_receipt(
+                columns={
+                    column: {"imputed_rows": 3, "unmodeled_rows": 2}
+                    for column in _INCOME_TRANSFER_COLUMNS
+                }
+            )
+        ),
+    ],
+    ids=[
+        "pre-1022-staging",
+        "no-gate",
+        "no-receipt",
+        "failed-gate",
+        "truthy-gate",
+        "wrong-issue",
+        "wrong-donor-channel",
+        "stale-method",
+        "missing-column",
+        "unmodeled-rows",
+    ],
+)
+def test_income_transfer_consumers_refuse_a_staging_run_without_the_pass(summary):
+    module = _load_tool_module()
+    with pytest.raises(SystemExit, match=r"microcosm#1022.*Re-run"):
+        module._require_local_income_transfer(summary)
+
+
+def test_income_transfer_consumers_accept_a_current_staging_run() -> None:
+    module = _load_tool_module()
+    summary = _staging_income_summary()
+    assert (
+        module._require_local_income_transfer(summary)
+        == summary["acs_local_income_transfer"]
+    )
+
+
+#: The pinned full SIPP 2023 file (ssi_disability_criteria's donor pin).
+_SIPP_SHA256 = "5c30439e365fc26483318ef61d1d8f4bb2f0e9d6bb47c22c06756a7698733ee2"
+
+
+def _ssi_disability_receipt(**overrides) -> dict:
+    receipt = {
+        "issue": "microcosm#1022",
+        "column": "meets_ssi_disability_criteria",
+        "method": "archived_sipp_qrf_on_acs_rows_missing_cells_only",
+        "filled_rows": 9,
+        "unfilled_acs_rows": 0,
+        "sipp_donor": {"sha256": _SIPP_SHA256},
+    }
+    receipt.update(overrides)
+    return receipt
+
+
+def _staged_ssi_criteria(acs_true_rows: int = 0) -> dict:
+    """A staging SSI receipt with ``acs_true_rows`` criteria-positive ACS persons.
+
+    The package stage's SSI take-up release block reads this count. The
+    package fixtures default to 0, a run the block lets through without any
+    SSI take-up handling.
+    """
+
+    return _ssi_disability_receipt(
+        outcome={"acs_true_rows": acs_true_rows, "filled_true_rows": acs_true_rows}
+    )
+
+
+def _staging_ssi_disability_summary(**overrides) -> dict:
+    """A current staging run through the SSI disability criteria (microcosm#1022)."""
+
+    summary = _staging_income_summary(
+        acs_local_ssi_disability=_ssi_disability_receipt(),
+        acs_local_ssi_disability_gate={
+            "name": "acs_local_ssi_disability_signal",
+            "passed": True,
+            "failures": [],
+        },
+    )
+    summary.update(overrides)
+    return summary
+
+
+@pytest.mark.parametrize(
+    "summary",
+    [
+        _staging_income_summary(),
+        _staging_ssi_disability_summary(acs_local_ssi_disability_gate=None),
+        _staging_ssi_disability_summary(acs_local_ssi_disability=None),
+        _staging_ssi_disability_summary(
+            acs_local_ssi_disability_gate={"passed": False, "failures": ["x"]}
+        ),
+        _staging_ssi_disability_summary(
+            acs_local_ssi_disability_gate={"passed": "true"}
+        ),
+        _staging_ssi_disability_summary(
+            acs_local_ssi_disability=_ssi_disability_receipt(issue="microcosm#1021")
+        ),
+        _staging_ssi_disability_summary(
+            acs_local_ssi_disability=_ssi_disability_receipt(column="is_disabled")
+        ),
+        _staging_ssi_disability_summary(
+            acs_local_ssi_disability=_ssi_disability_receipt(method="transfer")
+        ),
+        _staging_ssi_disability_summary(
+            acs_local_ssi_disability=_ssi_disability_receipt(filled_rows="9")
+        ),
+        _staging_ssi_disability_summary(
+            acs_local_ssi_disability=_ssi_disability_receipt(unfilled_acs_rows=3)
+        ),
+        _staging_ssi_disability_summary(
+            acs_local_ssi_disability=_ssi_disability_receipt(sipp_donor=None)
+        ),
+        _staging_ssi_disability_summary(
+            acs_local_ssi_disability=_ssi_disability_receipt(
+                sipp_donor={"sha256": "0" * 64}
+            )
+        ),
+    ],
+    ids=[
+        "pre-1022-ssi-staging",
+        "no-gate",
+        "no-receipt",
+        "failed-gate",
+        "truthy-gate",
+        "wrong-issue",
+        "wrong-column",
+        "wrong-method",
+        "untyped-filled-rows",
+        "unfilled-rows",
+        "no-sipp-donor",
+        "unpinned-sipp-donor",
+    ],
+)
+def test_ssi_disability_consumers_refuse_a_staging_run_without_the_stage(summary):
+    module = _load_tool_module()
+    with pytest.raises(SystemExit, match=r"microcosm#1022.*Re-run staging"):
+        module._require_local_ssi_disability(summary)
+
+
+def test_ssi_disability_consumers_accept_a_current_staging_run() -> None:
+    module = _load_tool_module()
+    summary = _staging_ssi_disability_summary()
+    assert (
+        module._require_local_ssi_disability(summary)
+        == summary["acs_local_ssi_disability"]
+    )
+
+
+def test_ssi_disability_criteria_are_never_default_filled() -> None:
+    """microcosm#1022: the engine default False fails every ACS person under
+    65 who is not blind, so it may never be the reviewed-null fill."""
+
+    module = _load_tool_module()
+    assert ("person", "meets_ssi_disability_criteria") in module.NEVER_DEFAULT_FILLED
+
+
+def test_materialize_refuses_a_pre_ssi_disability_staging_before_hashing_it(
+    tmp_path, monkeypatch
+) -> None:
+    """A staging run through the income transfer but without the SSI
+    disability stage is refused before the staging H5 is hashed or loaded."""
+
+    module = _load_tool_module()
+    args = module._parse_args(_materialize_argv(tmp_path))
+    (tmp_path / "staging.h5").write_bytes(b"staging")
+    (tmp_path / "staging.summary.json").write_text(
+        json.dumps(
+            {
+                "reviewed_engine_input_nulls": [{"entity": "person"}],
+                **_staging_income_summary(),
+            }
+        )
+    )
+    monkeypatch.setattr(
+        module,
+        "state_admin_surface",
+        lambda *a, **k: SimpleNamespace(registry=[], ri_substitutions=[]),
+    )
+    # microcosm#1335: the stage reads the ladder and checks geography labels
+    # before the staging summary.
+    monkeypatch.setattr(module, "ladder_population", lambda *a, **k: {})
+    monkeypatch.setattr(module, "require_one_label_per_geography", lambda *a, **k: None)
+    touched = []
+    monkeypatch.setattr(module, "_sha256", lambda path: touched.append(path))
+    monkeypatch.setattr(
+        module, "_load_staging_frame", lambda path: touched.append(path)
+    )
+    with pytest.raises(SystemExit, match=r"SSI disability-criteria stage"):
+        module.do_materialize(args)
+    assert touched == []
+    assert not (args.checkpoint_dir / "run_identity.json").exists()
+
+
+def _calibrate_argv(tmp_path) -> list[str]:
+    return [
+        "--stage",
+        "calibrate",
+        "--staging-h5",
+        str(tmp_path / "staging.h5"),
+        "--checkpoint-dir",
+        str(tmp_path / "ckpt"),
+        "--out-h5",
+        str(tmp_path / "out.h5"),
+    ]
+
+
+def test_calibrate_refuses_a_pre_ssi_disability_staging_before_solving(
+    tmp_path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    args = module._parse_args(_calibrate_argv(tmp_path))
+    (tmp_path / "staging.summary.json").write_text(
+        json.dumps(_staging_income_summary())
+    )
+    monkeypatch.setattr(
+        module,
+        "_verify_run_identity",
+        lambda a: {"acs_local_take_up": _TAKE_UP_RECEIPT},
+    )
+    monkeypatch.setattr(
+        module,
+        "load_lean_frame",
+        lambda *a, **k: pytest.fail("calibrate loaded the checkpoint"),
+    )
+    with pytest.raises(SystemExit, match=r"SSI disability-criteria stage"):
+        module.do_calibrate(args)
+
+
+def test_consumer_export_refuses_a_pre_ssi_disability_staging_before_loading_it(
+    tmp_path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    args = module._parse_args(_calibrate_argv(tmp_path))
+    (tmp_path / "staging.summary.json").write_text(
+        json.dumps(_staging_income_summary())
+    )
+    monkeypatch.setattr(
+        module,
+        "_open_staging_for_calibrated_write",
+        lambda *a, **k: pytest.fail("the export opened the staging H5"),
+    )
+    with pytest.raises(SystemExit, match=r"SSI disability-criteria stage"):
+        module._write_calibrated_artifact(
+            args,
+            np.ones(1),
+            {"acs_local_take_up": _TAKE_UP_RECEIPT},
+            {},
+            code=_STARTED_CODE,
+        )
+
+
+# ---------------------------------------------------------------------------
+# microcosm#1022: the native ACS SNAP receipt anchor
+# ---------------------------------------------------------------------------
+
+
+def _receipt_anchor_receipt(**overrides) -> dict:
+    receipt = {
+        "issue": "microcosm#1022",
+        "method": "acs_fs_household_receipt_at_least_one_spm_unit",
+        "snap": {"fs_yes_households": 2, "units_anchored": 3},
+        "tanf": {"pap_recipients": 1, "pap_units": 1},
+    }
+    receipt.update(overrides)
+    return receipt
+
+
+def _staging_receipt_anchor_summary(**overrides) -> dict:
+    """A current staging run through the native FS receipt anchor."""
+
+    summary = _staging_ssi_disability_summary(
+        acs_local_receipt_anchors=_receipt_anchor_receipt(),
+        acs_local_receipt_anchors_gate={
+            "name": "acs_local_receipt_anchor_signal",
+            "passed": True,
+            "failures": [],
+        },
+    )
+    summary.update(overrides)
+    return summary
+
+
+@pytest.mark.parametrize(
+    "summary",
+    [
+        _staging_ssi_disability_summary(),
+        _staging_receipt_anchor_summary(acs_local_receipt_anchors_gate=None),
+        _staging_receipt_anchor_summary(acs_local_receipt_anchors=None),
+        _staging_receipt_anchor_summary(
+            acs_local_receipt_anchors_gate={"passed": False, "failures": ["x"]}
+        ),
+        _staging_receipt_anchor_summary(
+            acs_local_receipt_anchors_gate={"passed": "true"}
+        ),
+        _staging_receipt_anchor_summary(
+            acs_local_receipt_anchors=_receipt_anchor_receipt(issue="microcosm#1019")
+        ),
+        _staging_receipt_anchor_summary(
+            acs_local_receipt_anchors=_receipt_anchor_receipt(
+                method="reference_unit_only"
+            )
+        ),
+        # microcosm#1062 review: staging anchored with the pre-review rule,
+        # which marked every SPM unit of an FS == 1 housing unit.
+        _staging_receipt_anchor_summary(
+            acs_local_receipt_anchors=_receipt_anchor_receipt(
+                method="acs_fs_household_receipt_on_every_spm_unit"
+            )
+        ),
+        _staging_receipt_anchor_summary(
+            acs_local_receipt_anchors=_receipt_anchor_receipt(snap=None)
+        ),
+        _staging_receipt_anchor_summary(
+            acs_local_receipt_anchors=_receipt_anchor_receipt(
+                snap={"fs_yes_households": 2, "units_anchored": "3"}
+            )
+        ),
+    ],
+    ids=[
+        "pre-anchor-staging",
+        "no-gate",
+        "no-receipt",
+        "failed-gate",
+        "truthy-gate",
+        "wrong-issue",
+        "wrong-method",
+        "pre-review-method",
+        "no-counts",
+        "untyped-count",
+    ],
+)
+def test_receipt_anchor_consumers_refuse_a_staging_run_without_it(summary):
+    module = _load_tool_module()
+    with pytest.raises(SystemExit, match=r"microcosm#1022.*Re-run staging"):
+        module._require_local_receipt_anchors(summary)
+
+
+def test_receipt_anchor_consumers_accept_a_current_staging_run() -> None:
+    module = _load_tool_module()
+    summary = _staging_receipt_anchor_summary()
+    assert (
+        module._require_local_receipt_anchors(summary)
+        == summary["acs_local_receipt_anchors"]
+    )
+
+
+def test_materialize_refuses_a_pre_anchor_staging_before_hashing_it(
+    tmp_path, monkeypatch
+) -> None:
+    """microcosm#1022: a staging run whose ACS SNAP reporters are the QRF
+    transfer's is refused before the staging H5 is hashed or loaded."""
+
+    module = _load_tool_module()
+    args = module._parse_args(_materialize_argv(tmp_path))
+    (tmp_path / "staging.h5").write_bytes(b"staging")
+    (tmp_path / "staging.summary.json").write_text(
+        json.dumps(
+            {
+                "reviewed_engine_input_nulls": [{"entity": "person"}],
+                **_staging_ssi_disability_summary(),
+            }
+        )
+    )
+    monkeypatch.setattr(
+        module,
+        "state_admin_surface",
+        lambda *a, **k: SimpleNamespace(registry=[], ri_substitutions=[]),
+    )
+    # microcosm#1335: the stage reads the ladder and checks geography labels
+    # before the staging summary.
+    monkeypatch.setattr(module, "ladder_population", lambda *a, **k: {})
+    monkeypatch.setattr(module, "require_one_label_per_geography", lambda *a, **k: None)
+    touched = []
+    monkeypatch.setattr(module, "_sha256", lambda path: touched.append(path))
+    monkeypatch.setattr(
+        module, "_load_staging_frame", lambda path: touched.append(path)
+    )
+    with pytest.raises(SystemExit, match=r"SNAP receipt anchor \(microcosm#1022\)"):
+        module.do_materialize(args)
+    assert touched == []
+    assert not (args.checkpoint_dir / "run_identity.json").exists()
+
+
+def test_calibrate_refuses_a_pre_anchor_staging_before_solving(
+    tmp_path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    args = module._parse_args(_calibrate_argv(tmp_path))
+    (tmp_path / "staging.summary.json").write_text(
+        json.dumps(_staging_ssi_disability_summary())
+    )
+    monkeypatch.setattr(
+        module,
+        "_verify_run_identity",
+        lambda a: {"acs_local_take_up": _TAKE_UP_RECEIPT},
+    )
+    monkeypatch.setattr(
+        module,
+        "load_lean_frame",
+        lambda *a, **k: pytest.fail("calibrate loaded the checkpoint"),
+    )
+    with pytest.raises(SystemExit, match=r"SNAP receipt anchor \(microcosm#1022\)"):
+        module.do_calibrate(args)
+
+
+def test_consumer_export_refuses_a_pre_anchor_staging_before_loading_it(
+    tmp_path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    args = module._parse_args(_calibrate_argv(tmp_path))
+    (tmp_path / "staging.summary.json").write_text(
+        json.dumps(_staging_ssi_disability_summary())
+    )
+    monkeypatch.setattr(
+        module,
+        "_open_staging_for_calibrated_write",
+        lambda *a, **k: pytest.fail("the export opened the staging H5"),
+    )
+    with pytest.raises(SystemExit, match=r"SNAP receipt anchor \(microcosm#1022\)"):
+        module._write_calibrated_artifact(
+            args,
+            np.ones(1),
+            {"acs_local_take_up": _TAKE_UP_RECEIPT},
+            {},
+            code=_STARTED_CODE,
+        )
+
+
+# ---------------------------------------------------------------------------
+# microcosm#1022: ACS SSI and Medicaid take-up
+# ---------------------------------------------------------------------------
+
+_SSI_MEDICAID = ("takes_up_ssi_if_eligible", "takes_up_medicaid_if_eligible")
+
+
+def _ssi_medicaid_fixtures():
+    """The synthetic frames and stub engine of the stage's own tests."""
+
+    spec = importlib.util.spec_from_file_location(
+        "acs_local_ssi_medicaid_take_up_fixtures",
+        Path(__file__).with_name("test_us_acs_local_ssi_medicaid_take_up.py"),
+    )
+    fixtures = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(fixtures)
+    return fixtures
+
+
+def _ssi_medicaid_receipt(module, checkpoint_dir: Path, **overrides) -> dict:
+    """A current materialize receipt whose recorded assignment file exists."""
+
+    path = checkpoint_dir / module.ACS_SSI_MEDICAID_TAKE_UP_FILENAME
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"recorded assignment")
+    receipt = {
+        "issue": "microcosm#1022",
+        "method": module.ACS_LOCAL_SSI_MEDICAID_TAKE_UP_METHOD,
+        "seed": 0,
+        "assigned_sha256": "b" * 64,
+        "gate": {"passed": True, "failures": []},
+        "assignment_file": {"name": path.name, "sha256": module._sha256(path)},
+    }
+    receipt.update(overrides)
+    return receipt
+
+
+def test_ssi_medicaid_take_up_is_never_default_filled() -> None:
+    """microcosm#1022: the engine default True is universal take-up."""
+
+    module = _load_tool_module()
+    for column in _SSI_MEDICAID:
+        reason = module._NEVER_DEFAULT_FILLED_REASONS[("person", column)]
+        assert ("person", column) in module.NEVER_DEFAULT_FILLED
+        assert "microcosm#1022" in reason
+        assert "universal" in reason
+
+
+@pytest.mark.parametrize("column", _SSI_MEDICAID)
+def test_reviewed_null_fill_refuses_to_default_fill_ssi_medicaid_take_up(
+    tmp_path, column
+) -> None:
+    from microcosm.frame import Frame
+
+    module = _load_tool_module()
+    frame = _plausible_hours_frame()
+    person = frame.table("person").assign(**{column: [True, False] * 3 + [np.nan] * 2})
+    frame = Frame(
+        {
+            name: person if name == "person" else frame.table(name)
+            for name in frame.entities
+        },
+        frame.schema,
+        {"household": frame.weights_for("household")},
+    )
+    summary = tmp_path / "staging.summary.json"
+    summary.write_text(
+        json.dumps(
+            {
+                "reviewed_engine_input_nulls": [
+                    {"entity": "person", "column": column, "missing_rows": 2}
+                ]
+            }
+        )
+    )
+    with pytest.raises(
+        module.DeniedDefaultFillError, match=rf"person\.{column} \(2 null rows\)"
+    ):
+        module.fill_reviewed_nulls(frame, summary)
+    assert person[column].isna().sum() == 2
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        "absent",
+        "wrong_issue",
+        "wrong_method",
+        "untyped_seed",
+        "failed_gate",
+        "no_file_record",
+        "missing_file",
+        "changed_file",
+    ],
+)
+def test_ssi_medicaid_consumers_refuse_a_checkpoint_without_the_assignment(
+    tmp_path, edit
+) -> None:
+    module = _load_tool_module()
+    receipt = _ssi_medicaid_receipt(module, tmp_path)
+    recorded = tmp_path / module.ACS_SSI_MEDICAID_TAKE_UP_FILENAME
+    if edit == "wrong_issue":
+        receipt["issue"] = "microcosm#1019"
+    elif edit == "wrong_method":
+        receipt["method"] = "engine_default"
+    elif edit == "untyped_seed":
+        receipt["seed"] = "0"
+    elif edit == "failed_gate":
+        receipt["gate"] = {"passed": False, "failures": ["invented band miss"]}
+    elif edit == "no_file_record":
+        del receipt["assignment_file"]
+    elif edit == "missing_file":
+        recorded.unlink()
+    elif edit == "changed_file":
+        recorded.write_bytes(b"another assignment")
+    identity = {} if edit == "absent" else {"acs_local_ssi_medicaid_take_up": receipt}
+    with pytest.raises(SystemExit, match=r"microcosm#1022.*Re-run --stage materialize"):
+        module._recorded_ssi_medicaid_take_up(identity, tmp_path)
+
+
+def test_ssi_medicaid_consumers_accept_a_current_checkpoint(tmp_path) -> None:
+    module = _load_tool_module()
+    receipt = _ssi_medicaid_receipt(module, tmp_path)
+    recorded, path = module._recorded_ssi_medicaid_take_up(
+        {"acs_local_ssi_medicaid_take_up": receipt}, tmp_path
+    )
+    assert recorded == receipt
+    assert path == tmp_path / module.ACS_SSI_MEDICAID_TAKE_UP_FILENAME
+
+
+def test_materialize_resolves_the_take_up_counts_before_hashing_the_staging_h5(
+    tmp_path, monkeypatch
+) -> None:
+    """A feed without the SSA band or CMS state counts stops materialize
+    before the staging H5 is hashed or loaded."""
+
+    module = _load_tool_module()
+    args = module._parse_args(_materialize_argv(tmp_path))
+    (tmp_path / "staging.h5").write_bytes(b"staging")
+    (tmp_path / "staging.summary.json").write_text(
+        json.dumps(
+            {
+                "reviewed_engine_input_nulls": [{"entity": "person"}],
+                **_staging_receipt_anchor_summary(),
+            }
+        )
+    )
+    monkeypatch.setattr(
+        module,
+        "state_admin_surface",
+        lambda *a, **k: SimpleNamespace(registry=[], ri_substitutions=[]),
+    )
+    # microcosm#1335: the stage reads the ladder and checks geography labels
+    # before the staging summary.
+    monkeypatch.setattr(module, "ladder_population", lambda *a, **k: {})
+    monkeypatch.setattr(module, "require_one_label_per_geography", lambda *a, **k: None)
+    touched = []
+    monkeypatch.setattr(module, "_sha256", lambda path: touched.append(path))
+    monkeypatch.setattr(
+        module, "_load_staging_frame", lambda path: touched.append(path)
+    )
+
+    def unavailable(feed):
+        raise SystemExit(f"no SSA band counts in {Path(feed).name}")
+
+    monkeypatch.setattr(module, "acs_local_ssi_medicaid_take_up_targets", unavailable)
+    with pytest.raises(SystemExit, match="no SSA band counts in facts.jsonl"):
+        module.do_materialize(args)
+    assert touched == []
+
+
+def test_calibrate_refuses_a_checkpoint_without_the_ssi_medicaid_assignment(
+    tmp_path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    args = module._parse_args(_calibrate_argv(tmp_path))
+    (tmp_path / "staging.summary.json").write_text(
+        json.dumps(_staging_receipt_anchor_summary())
+    )
+    monkeypatch.setattr(
+        module,
+        "_verify_run_identity",
+        lambda a: {"acs_local_take_up": _TAKE_UP_RECEIPT},
+    )
+    monkeypatch.setattr(
+        module,
+        "load_lean_frame",
+        lambda *a, **k: pytest.fail("calibrate loaded the checkpoint"),
+    )
+    with pytest.raises(SystemExit, match=r"SSI/Medicaid take-up assignment"):
+        module.do_calibrate(args)
+
+
+def test_consumer_export_refuses_a_checkpoint_without_the_ssi_medicaid_assignment(
+    tmp_path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    args = module._parse_args(_calibrate_argv(tmp_path))
+    (tmp_path / "staging.summary.json").write_text(
+        json.dumps(_staging_receipt_anchor_summary())
+    )
+    monkeypatch.setattr(
+        module,
+        "_open_staging_for_calibrated_write",
+        lambda *a, **k: pytest.fail("the export opened the staging H5"),
+    )
+    with pytest.raises(SystemExit, match=r"SSI/Medicaid take-up assignment"):
+        module._write_calibrated_artifact(
+            args,
+            np.ones(1),
+            {"acs_local_take_up": _TAKE_UP_RECEIPT},
+            {},
+            code=_STARTED_CODE,
+        )
+
+
+def test_recorded_ssi_medicaid_assignment_round_trips_through_the_checkpoint(
+    tmp_path,
+) -> None:
+    """The export applies exactly the flags materialize recorded, and
+    refuses a file or digest that does not reproduce them."""
+
+    module = _load_tool_module()
+    fixtures = _ssi_medicaid_fixtures()
+    frame = fixtures._frame(n_donor=40, n_acs_households=600)
+    result, receipt = fixtures._assign(frame)
+    path = tmp_path / module.ACS_SSI_MEDICAID_TAKE_UP_FILENAME
+    assert module._write_ssi_medicaid_take_up(result, path) == module._sha256(path)
+    applied = module._with_recorded_ssi_medicaid_take_up(frame, receipt, path)
+    for column in _SSI_MEDICAID:
+        assert np.array_equal(
+            applied.table("person")[column].to_numpy(dtype=bool),
+            result.table("person")[column].to_numpy(dtype=bool),
+        )
+    with pytest.raises(SystemExit, match="does not reproduce its digest"):
+        module._with_recorded_ssi_medicaid_take_up(
+            frame, {**receipt, "assigned_sha256": "0" * 64}, path
+        )
+    path.write_bytes(b"not an assignment")
+    with pytest.raises(SystemExit, match=r"cannot reproduce the ACS SSI/Medicaid"):
+        module._with_recorded_ssi_medicaid_take_up(frame, receipt, path)
+
+
+def _stub_ssi_medicaid_engine(module, monkeypatch, fixtures, calls, *, eligible=None):
+    """Replace projection, the reviewed-null fill and the fiscal lane's two
+    batched helpers; each helper returns the fixture's stub column."""
+
+    import build_us_fiscal_refresh_release as release
+
+    def classify(view):
+        calls.append(("project",))
+        return {"invented_formula_output"}
+
+    monkeypatch.setattr(module, "_formula_owned_columns", classify)
+    monkeypatch.setattr(
+        module,
+        "fill_reviewed_nulls",
+        lambda frame, path, **kwargs: calls.append(("fill", path)),
+    )
+
+    def helper(column, name):
+        def evaluate(
+            view, *, maximum_microsim_batch_size, refuse_population_aggregates=None
+        ):
+            # The engine sees the projected view, never a formula output.
+            assert "invented_formula_output" not in view.table("person")
+            calls.append(
+                (
+                    name,
+                    view.n("household"),
+                    maximum_microsim_batch_size,
+                    refuse_population_aggregates,
+                )
+            )
+            values = view.table("person")[column].to_numpy()
+            return (
+                values if eligible is None or name != "eligible" else eligible(values)
+            )
+
+        return evaluate
+
+    monkeypatch.setattr(
+        release, "_ssi_person_uncapped_amount", helper(fixtures.UNCAPPED, "uncapped")
+    )
+    monkeypatch.setattr(
+        release, "_medicaid_person_eligibility", helper(fixtures.ELIGIBLE, "eligible")
+    )
+
+
+def test_ssi_medicaid_stage_runs_both_engine_passes_in_household_chunks(
+    tmp_path, monkeypatch
+) -> None:
+    """SSI candidates, then Medicaid eligibility, each over the projected and
+    reviewed-null-filled view in --hh-chunk household batches: the donor
+    households first (their pooled contribution sets the ACS residual
+    targets), then the ACS households. The tool's stage matches the runtime
+    stage and records its gate."""
+
+    module = _load_tool_module()
+    fixtures = _ssi_medicaid_fixtures()
+    frame = fixtures._frame(n_donor=40, n_acs_households=600)
+    frame = fixtures._with_person(
+        frame, frame.table("person").assign(invented_formula_output=1.0)
+    )
+    ssi, medicaid = fixtures._targets(frame)
+    calls: list = []
+    _stub_ssi_medicaid_engine(module, monkeypatch, fixtures, calls)
+    summary = tmp_path / "staging.summary.json"
+    result, receipt = module._with_local_ssi_medicaid_take_up(
+        frame,
+        seed=5,
+        targets={
+            "ssi_band_targets": ssi,
+            "medicaid_state_targets": medicaid,
+            "medicaid_substitutions": [],
+        },
+        summary_path=summary,
+        hh_chunk=100,
+    )
+    assert calls == [
+        ("project",),
+        ("fill", summary),
+        # The donor and ACS views are each part of the population, so the
+        # population-aggregate refusal is on even for a view in one chunk.
+        ("uncapped", 40, 100, True),
+        ("project",),
+        ("fill", summary),
+        ("eligible", 40, 100, True),
+        ("project",),
+        ("fill", summary),
+        ("uncapped", 600, 100, True),
+        ("project",),
+        ("fill", summary),
+        ("eligible", 600, 100, True),
+    ]
+    assert receipt["gate"] == {
+        "name": "acs_local_ssi_medicaid_take_up_signal",
+        "passed": True,
+        "failures": [],
+    }
+    assert receipt["engine_prepass"]["hh_chunk"] == 100
+    # The view is projected in place; the caller's frame keeps its columns.
+    assert "invented_formula_output" in result.table("person")
+    _, direct = fixtures._assign(frame)
+    assert receipt["assigned_sha256"] == direct["assigned_sha256"]
+    for column in _SSI_MEDICAID:
+        assert result.table("person")[column].notna().all()
+
+
+def test_ssi_medicaid_stage_failure_stops_materialize(tmp_path, monkeypatch) -> None:
+    """An eligibility pass that finds no one eligible cannot carry the CMS
+    counts: the gate fails before the materialize engine pass."""
+
+    module = _load_tool_module()
+    fixtures = _ssi_medicaid_fixtures()
+    frame = fixtures._frame(n_donor=40, n_acs_households=300)
+    ssi, medicaid = fixtures._targets(frame)
+    _stub_ssi_medicaid_engine(
+        module,
+        monkeypatch,
+        fixtures,
+        [],
+        eligible=lambda values: np.zeros(len(values), dtype=bool),
+    )
+    with pytest.raises(SystemExit, match="SSI/Medicaid take-up gate failed"):
+        module._with_local_ssi_medicaid_take_up(
+            frame,
+            seed=5,
+            targets={
+                "ssi_band_targets": ssi,
+                "medicaid_state_targets": medicaid,
+                "medicaid_substitutions": [],
+            },
+            summary_path=tmp_path / "staging.summary.json",
+            hh_chunk=100,
+        )
+
+
+@pytest.mark.parametrize(
+    "summary",
+    [
+        _staging_immigration_summary(),
+        _staging_work_disability_summary(acs_local_work_disability_gate=None),
+        _staging_work_disability_summary(acs_local_work_disability=None),
+        _staging_work_disability_summary(
+            acs_local_work_disability_gate={"passed": False, "failures": ["x"]}
+        ),
+        _staging_work_disability_summary(
+            acs_local_work_disability_gate={"passed": "true"}
+        ),
+        _staging_work_disability_summary(
+            acs_local_work_disability={
+                **_work_disability_receipt(),
+                "issue": "microcosm#1020",
+            }
+        ),
+        _staging_work_disability_summary(
+            acs_local_work_disability=_work_disability_receipt(
+                is_disabled={"source": "acs_transfer", "imputed_rows": 0}
+            )
+        ),
+        _staging_work_disability_summary(
+            acs_local_work_disability=_work_disability_receipt(
+                is_blind={"source": "acs_2024_1yr_native", "imputed_rows": 12}
+            )
+        ),
+        _staging_work_disability_summary(
+            acs_local_work_disability=_work_disability_receipt(
+                is_blind={"source": "acs_2024_1yr_native"}
+            )
+        ),
+    ],
+    ids=[
+        "pre-1021-staging",
+        "no-gate",
+        "no-receipt",
+        "gate-failed",
+        "gate-truthy-not-true",
+        "wrong-issue",
+        "not-native",
+        "imputed",
+        "unrecorded-transfer",
+    ],
+)
+def test_work_disability_consumers_refuse_a_staging_run_without_the_stage(summary):
+    module = _load_tool_module()
+    with pytest.raises(SystemExit, match=r"microcosm#1021.*Re-run staging"):
+        module._require_local_work_disability(summary)
+
+
+def test_work_disability_consumers_accept_a_current_staging_run() -> None:
+    module = _load_tool_module()
+    summary = _staging_work_disability_summary()
+    assert (
+        module._require_local_work_disability(summary)
+        == summary["acs_local_work_disability"]
+    )
+
+
+def test_materialize_refuses_a_pre_1021_staging_before_hashing_it(
+    tmp_path, monkeypatch
+) -> None:
+    """A staging run with the #1020 stage but not #1021 is refused before the
+    staging H5 is hashed or loaded."""
+
+    module = _load_tool_module()
+    args = module._parse_args(_materialize_argv(tmp_path))
+    (tmp_path / "staging.h5").write_bytes(b"staging")
+    (tmp_path / "staging.summary.json").write_text(
+        json.dumps(
+            {
+                "reviewed_engine_input_nulls": [{"entity": "person"}],
+                **_staging_immigration_summary(),
+            }
+        )
+    )
+    monkeypatch.setattr(
+        module,
+        "state_admin_surface",
+        lambda *a, **k: SimpleNamespace(registry=[], ri_substitutions=[]),
+    )
+    # microcosm#1335: the stage reads the ladder and checks geography labels
+    # before the staging summary.
+    monkeypatch.setattr(module, "ladder_population", lambda *a, **k: {})
+    monkeypatch.setattr(module, "require_one_label_per_geography", lambda *a, **k: None)
+    touched = []
+    monkeypatch.setattr(module, "_sha256", lambda path: touched.append(path))
+    monkeypatch.setattr(
+        module, "_load_staging_frame", lambda path: touched.append(path)
+    )
+    with pytest.raises(SystemExit, match=r"microcosm#1021.*Re-run staging"):
+        module.do_materialize(args)
+    assert touched == []
+    assert not (args.checkpoint_dir / "run_identity.json").exists()
+
+
+def test_calibrate_refuses_a_pre_1021_staging_before_solving(
+    tmp_path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    args = module._parse_args(
+        [
+            "--stage",
+            "calibrate",
+            "--staging-h5",
+            str(tmp_path / "staging.h5"),
+            "--checkpoint-dir",
+            str(tmp_path / "ckpt"),
+            "--out-h5",
+            str(tmp_path / "out.h5"),
+        ]
+    )
+    (tmp_path / "staging.summary.json").write_text(
+        json.dumps(_staging_immigration_summary())
+    )
+    monkeypatch.setattr(
+        module,
+        "_verify_run_identity",
+        lambda a: {"acs_local_take_up": _TAKE_UP_RECEIPT},
+    )
+    monkeypatch.setattr(
+        module,
+        "load_lean_frame",
+        lambda *a, **k: pytest.fail("calibrate loaded the checkpoint"),
+    )
+    with pytest.raises(SystemExit, match=r"microcosm#1021.*Re-run staging"):
+        module.do_calibrate(args)
+
+
+def test_consumer_export_refuses_a_pre_1021_staging_before_loading_it(
+    tmp_path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    args = module._parse_args(
+        [
+            "--stage",
+            "calibrate",
+            "--staging-h5",
+            str(tmp_path / "staging.h5"),
+            "--checkpoint-dir",
+            str(tmp_path / "ckpt"),
+            "--out-h5",
+            str(tmp_path / "out.h5"),
+        ]
+    )
+    (tmp_path / "staging.summary.json").write_text(
+        json.dumps(_staging_immigration_summary())
+    )
+    monkeypatch.setattr(
+        module,
+        "_open_staging_for_calibrated_write",
+        lambda *a, **k: pytest.fail("the export opened the staging H5"),
+    )
+    with pytest.raises(SystemExit, match=r"microcosm#1021.*Re-run staging"):
+        module._write_calibrated_artifact(
+            args,
+            np.ones(1),
+            {"acs_local_take_up": _TAKE_UP_RECEIPT},
+            {},
+            code=_STARTED_CODE,
+        )
+
+
+def _record_current_materialization(module, args, identity: dict) -> dict:
+    """Record what a current materialize stage leaves for the later stages.
+
+    The release tool refuses, before any solve, a checkpoint that predates a
+    requirement of this stack: the take-up assignment ``run_identity.json``
+    records (microcosm#1019) and the receipts the staging summary carries
+    (microcosm#1020 on). A test that drives ``do_calibrate`` or a later stage
+    on a stubbed checkpoint, to exercise some other refusal, records a current
+    materialization through this one helper so it still reaches the refusal
+    it tests; the sparse-CD and target-loss-weight tests load it from here.
+    ``module`` and ``args`` locate what a materialization records outside its
+    identity: the staging summary, and any checkpoint files.
+    """
+
+    identity["acs_local_take_up"] = dict(_TAKE_UP_RECEIPT)
+    summary = module._staging_summary_path(args)
+    summary.parent.mkdir(parents=True, exist_ok=True)
+    summary.write_text(json.dumps(_staging_receipt_anchor_summary()))
+    identity["acs_local_ssi_medicaid_take_up"] = _ssi_medicaid_receipt(
+        module, args.checkpoint_dir
+    )
+    return identity
 
 
 def _package_evidence_args(module, tmp_path: Path, monkeypatch, *, hours_report):
@@ -377,6 +3249,9 @@ def _package_evidence_args(module, tmp_path: Path, monkeypatch, *, hours_report)
                 # An uncapped staging run, so the package stage's cap check
                 # (which runs first) lets these inputs reach the hours gates.
                 "orchestration": {"max_households": None},
+                # No criteria-positive ACS person: the SSI take-up release
+                # block lets the run through.
+                "acs_local_ssi_disability": _staged_ssi_criteria(),
             }
         )
     )
@@ -388,6 +3263,54 @@ def _package_evidence_args(module, tmp_path: Path, monkeypatch, *, hours_report)
         # The general hours gate, bound to these bytes: the package stage
         # requires it before it reaches the ACS local-hours re-check.
         "hours_worked_signal": {
+            "passed": True,
+            "failures": [],
+            "detail": {},
+            "artifact_sha256": artifact_sha,
+        },
+        "acs_local_take_up_signal": {
+            "passed": True,
+            "failures": [],
+            "detail": {},
+            "artifact_sha256": artifact_sha,
+        },
+        "acs_local_immigration_signal": {
+            "passed": True,
+            "failures": [],
+            "detail": {},
+            "artifact_sha256": artifact_sha,
+        },
+        "acs_local_work_disability_signal": {
+            "passed": True,
+            "failures": [],
+            "detail": {},
+            "artifact_sha256": artifact_sha,
+        },
+        "acs_local_income_transfer_signal": {
+            "passed": True,
+            "failures": [],
+            "detail": {},
+            "artifact_sha256": artifact_sha,
+        },
+        "acs_local_ssi_disability_signal": {
+            "passed": True,
+            "failures": [],
+            "detail": {},
+            "artifact_sha256": artifact_sha,
+        },
+        "acs_local_ssi_medicaid_take_up_signal": {
+            "passed": True,
+            "failures": [],
+            "detail": {},
+            "artifact_sha256": artifact_sha,
+        },
+        "acs_local_receipt_anchor_signal": {
+            "passed": True,
+            "failures": [],
+            "detail": {},
+            "artifact_sha256": artifact_sha,
+        },
+        "acs_local_reviewed_fill_consumers": {
             "passed": True,
             "failures": [],
             "detail": {},
@@ -417,20 +3340,25 @@ def _package_evidence_args(module, tmp_path: Path, monkeypatch, *, hours_report)
             "artifact_sha256": artifact_sha,
             "per_spine": {},
         },
-        "consumer_export.json": {"staging_sha256": module._sha256(staging)},
+        "consumer_export.json": {
+            "staging_sha256": module._sha256(staging),
+            "code": _writer_code(module),
+        },
         "held_back_columns.json": {"total": 0},
-        "reviewed_null_fills.json": {"columns_filled": []},
+        "reviewed_null_fills.json": {"columns_filled": 0, "fills": []},
         "materialize_rss.json": {
             "soi_mode": "totals",
             "materialize_peak_rss_gb": 1.0,
             "hh_chunk": 1,
         },
-        "consumer_reviewed_null_fills.json": {"columns_filled": []},
+        "consumer_reviewed_null_fills.json": {"columns_filled": 0, "fills": []},
     }
     for name, payload in evidence.items():
         (ckpt / name).write_text(json.dumps(payload))
     (tmp_path / "out.summary.json").write_text(json.dumps({"simulation_ready": True}))
-    monkeypatch.setattr(module, "_load_staging_frame", lambda *_a, **_k: object())
+    monkeypatch.setattr(
+        module, "_load_calibrated_columns", lambda *_a, **_k: _plausible_hours_frame()
+    )
     monkeypatch.setattr(
         module,
         "acs_local_hours_signal_gate",
@@ -475,6 +3403,84 @@ def test_package_requires_a_passing_hours_gate_in_the_finalize_report(
     assert not (args.out / "package_result.json").exists()
 
 
+def _with_person_columns(frame, **columns):
+    from microcosm.frame import Frame
+
+    return Frame(
+        {
+            **{entity: frame.table(entity) for entity in frame.entities},
+            "person": frame.table("person").assign(**columns),
+        },
+        frame.schema,
+        {"household": frame.weights_for("household")},
+    )
+
+
+def test_package_refuses_a_checkpoint_calibrated_from_stacked_staging(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A historical checkpoint cannot reach a release through qa and finalize.
+
+    Its run identity authenticates the old staging hash and its finalize
+    report is green, but the calibrated rows still carry a donor SSTB draw on
+    top of SEMP (#1380). The package stage grades those bytes and ships
+    nothing.
+    """
+
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module,
+        tmp_path,
+        monkeypatch,
+        hours_report={"passed": True, "failures": [], "detail": {}},
+    )
+    stacked = _with_person_columns(
+        _plausible_hours_frame(),
+        sstb_self_employment_income_before_lsr=[0.0, 0.0, 5_000.0, *[0.0] * 5],
+    )
+    loaded = []
+
+    def load_frame(path, *_a, **_k):
+        loaded.append(Path(path))
+        return stacked
+
+    monkeypatch.setattr(module, "_load_calibrated_columns", load_frame)
+    with pytest.raises(
+        SystemExit, match="ACS self-employment identity failed: 1 ACS person row"
+    ):
+        module.do_package(args)
+    assert loaded == [Path(args.out_h5)]
+    assert not (args.out / "package_result.json").exists()
+    assert not list((args.out / "releases").rglob("*.json"))
+    assert not (args.out / module.ARTIFACT_FILENAME).exists()
+
+
+def test_package_binds_the_self_employment_gate_to_the_packaged_bytes(
+    tmp_path: Path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module,
+        tmp_path,
+        monkeypatch,
+        hours_report={"passed": True, "failures": [], "detail": {}},
+    )
+    result = module.do_package(args)
+    release_dir = Path(result["release_dir"])
+    expected_sha = module._sha256(args.out_h5)
+    for name in ("build_manifest.json", "gate_summary.json"):
+        gate = json.loads((release_dir / name).read_text())["gates"][
+            "acs_self_employment_identity"
+        ]
+        assert gate["passed"] is True
+        assert gate["failures"] == []
+        assert gate["artifact_sha256"] == expected_sha
+        assert gate["checked_at_stage"] == "package"
+        assert gate["detail"]["acs_person_rows"] == 8
+        assert gate["detail"]["semp_reported_rows"] == 6
+        assert gate["detail"]["mismatched_rows"] == 0
+
+
 def test_package_binds_the_hours_gate_to_the_packaged_bytes(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -501,6 +3507,77 @@ def test_package_binds_the_hours_gate_to_the_packaged_bytes(
     assert build_manifest["staging_orchestration"]["max_households"] is None
 
 
+def test_the_package_stage_runs_the_release_contract_and_records_that_it_did(
+    tmp_path: Path, monkeypatch, _release_contract_calls
+) -> None:
+    """The release contract's data checks (the local-area check results and
+    stored inputs among them) run when the build is packaged, so upload checks
+    only the files, their digests and the manifests of a build that records
+    them."""
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module,
+        tmp_path,
+        monkeypatch,
+        hours_report={"passed": True, "failures": [], "detail": {}},
+    )
+
+    result = module.do_package(args)
+
+    release_dir = Path(result["release_dir"])
+    assert _release_contract_calls == [(release_dir, Path(result["artifact_root"]))]
+    build_manifest = json.loads((release_dir / "build_manifest.json").read_text())
+    assert build_manifest["build_checks"] == {
+        "schema_version": 1,
+        "build": result["build"],
+        "command": "tools/build_us_acs_local_release.py",
+        "overrides": [],
+    }
+    ledger = (release_dir / "sha256sums.txt").read_text().splitlines()
+    digest = module._sha256(release_dir / "build_manifest.json")
+    assert f"{digest}  build_manifest.json" in ledger
+
+
+def test_package_writes_every_invocation_s_resource_plan_into_both_manifests(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Tracker task 1.8 · 4: the package stage writes the plans each
+    invocation of the build kept in the checkpoint directory, so a release
+    says on what machines, and under what budget and threads, its heavy
+    stages ran."""
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module,
+        tmp_path,
+        monkeypatch,
+        hours_report={"passed": True, "failures": [], "detail": {}},
+    )
+    entries = [
+        {
+            "stages": ["materialize", "calibrate"],
+            "started_at": "2026-12-03T10:00:00+00:00",
+            "telemetry_run_id": "route-a.local.materialize",
+            "plan": {"schema_version": 1, "cores": 4},
+        },
+        {
+            "stages": ["qa", "finalize", "package"],
+            "started_at": "2026-12-03T12:00:00+00:00",
+            "telemetry_run_id": "route-a.local.package",
+            "plan": {"schema_version": 1, "cores": 2},
+        },
+    ]
+    expected = {"schema_version": 1, "invocations": entries}
+    (args.checkpoint_dir / "resource_plans.json").write_text(json.dumps(expected))
+    result = module.do_package(args)
+    release_dir = Path(result["release_dir"])
+    build_manifest = json.loads((release_dir / "build_manifest.json").read_text())
+    release_manifest = json.loads((release_dir / "release_manifest.json").read_text())
+    assert build_manifest.get("resource_plan") == expected
+    # In the build-folder layout the release manifest's build details,
+    # the plan among them, sit at its top level.
+    assert release_manifest.get("resource_plan") == expected
+
+
 def test_package_refuses_when_the_packaged_bytes_fail_the_hours_gate(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -522,9 +3599,9 @@ def test_package_refuses_when_the_packaged_bytes_fail_the_hours_gate(
 
     def load_frame(path, *_a, **_k):
         loaded.append(Path(path))
-        return object()
+        return _plausible_hours_frame()
 
-    monkeypatch.setattr(module, "_load_staging_frame", load_frame)
+    monkeypatch.setattr(module, "_load_calibrated_columns", load_frame)
     monkeypatch.setattr(
         module,
         "acs_local_hours_signal_gate",
@@ -562,7 +3639,7 @@ def _package_args_before_evidence(
         (ckpt / "materialize_rss.json").write_text(json.dumps({"soi_mode": soi_mode}))
     staging = tmp_path / "staging.h5"
     staging.write_bytes(b"staging")
-    summary: dict = {}
+    summary: dict = {"acs_local_ssi_disability": _staged_ssi_criteria()}
     if max_households is not _UNSET:
         summary["orchestration"] = {
             "max_households": max_households,
@@ -657,7 +3734,12 @@ def test_do_package_requires_qa_and_consumer_evidence(tmp_path: Path) -> None:
     staging = tmp_path / "staging.h5"
     staging.write_bytes(b"staging")
     (tmp_path / "staging.summary.json").write_text(
-        json.dumps({"orchestration": {"max_households": None}})
+        json.dumps(
+            {
+                "orchestration": {"max_households": None},
+                "acs_local_ssi_disability": _staged_ssi_criteria(),
+            }
+        )
     )
     out_h5 = tmp_path / "out.h5"
     out_h5.write_bytes(b"artifact")
@@ -745,7 +3827,7 @@ def test_soi_mode_defaults_to_state_and_totals_and_full_are_explicit_opt_ins(
     asking for them."""
 
     module = _load_tool_module()
-    assert module.SOI_MODES == ("state", "totals", "full", "state_cd")
+    assert module.SOI_MODES == ("state", "totals", "full", "state_cd", "state_county")
     assert module.DEFAULT_SOI_MODE == module.SOI_MODE_STATE == "state"
     assert module._parse_args(_materialize_argv(tmp_path)).soi_mode == "state"
     for mode in ("totals", "full", "state_cd"):
@@ -909,8 +3991,10 @@ def test_package_records_the_materialized_soi_mode_not_the_parser_default(
 def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
     """On the real feed: the default ``state`` surface is Build O/P's
     3,972-spec admin contract plus the 408 state AGI-band rows of
-    microcosm#940 (4,380 specs), built only from the Historic Table 2 state
-    tables at state geography; ``totals`` holds no
+    microcosm#940 and, since the feed re-pin to Chronicle 13294b93
+    (microcosm#1760), the Historic Table 2 state rows of charitable
+    contributions and the QBI deduction (4,584 specs), built only from the
+    Historic Table 2 state tables at state geography; ``totals`` holds no
     ``soi_fiscal_distribution`` spec; ``full`` adds exactly those specs to
     ``totals`` and contains ``state``.
 
@@ -939,23 +4023,43 @@ def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
     # specs (4,459 with the 487 population marginals); Build O's 4,461 plus the
     # Vermont under-$1 taxable-interest pair the compiler now excludes. The
     # TY2023 state AGI bands (#940: 51 states x 4 bands x 2 measures, same
-    # record-set spec) add 408 SOI specs.
+    # record-set spec) add 408 SOI specs, and the re-pin 204 broad state rows
+    # (charitable and QBI, amount and returns, 51 states).
     families_count = {}
     for spec in state_specs:
         families_count[spec.family] = families_count.get(spec.family, 0) + 1
-    assert families_count == {"usda_snap": 102, "cms_medicaid": 51, "irs_soi": 4227}
+    assert families_count == {"usda_snap": 102, "cms_medicaid": 51, "irs_soi": 4431}
     soi = [spec for spec in state_specs if spec.family == "irs_soi"]
     record_sets = {}
     for spec in soi:
         key = spec.metadata["ledger_layout_record_set_spec_id"]
         record_sets[key] = record_sets.get(key, 0) + 1
     assert record_sets == {
-        "irs_soi.historic_table_2.state_broad_totals.v1": 2397,
+        "irs_soi.historic_table_2.state_broad_totals.v1": 2601,
         "irs_soi.historic_table_2.state_agi_counts_and_amounts.v1": 1320,
         "irs_soi.historic_table_2.state_eitc.v1": 510,
     }
     assert {spec.metadata["ledger_geography_level"] for spec in soi} == {"state"}
     assert {spec.name for spec in state_specs} <= set(full_by_name)
+    # The compiler defers the district file's SALT and premium-tax-credit
+    # measures (they read the right IRS column since the re-pin, and would be
+    # new district targets), so `totals` keeps only the 51 states' Historic
+    # Table 2 premium-tax-credit rows, returns and amounts. `full` nests its
+    # district rows in the Historic Table 2 state row, as `state_cd` does:
+    # 25,310 SOI specs.
+    totals_soi = [spec for spec in totals_registry.specs if spec.family == "irs_soi"]
+    assert len(totals_soi) == 102
+    assert {spec.metadata["ledger_geography_level"] for spec in totals_soi} == {"state"}
+    assert {spec.metadata["source_measure_id"] for spec in totals_soi} == {
+        "premium_tax_credit_returns",
+        "premium_tax_credit_amount",
+    }
+    assert not [
+        spec.name
+        for spec in totals_soi
+        if ".congressional_district_" in spec.metadata["ledger_layout_record_set_id"]
+    ]
+    assert sum(spec.family == "irs_soi" for spec in full_registry.specs) == 25_310
 
     assert not [
         spec
@@ -987,6 +4091,10 @@ def _staging_frame_with_hours(weekly: list[float], last_week: list[float]):
             "person_marital_unit_id": ids,
             "weekly_hours_worked_before_lsr": np.asarray(weekly, dtype=float),
             "hours_worked_last_week": np.asarray(last_week, dtype=float),
+            "detailed_occupation_recode": np.where(np.asarray(weekly) > 0, 8, 53),
+            "detailed_industry_recode": np.where(np.asarray(weekly) > 0, 13, 23),
+            "major_industry_recode": np.where(np.asarray(weekly) > 0, 9, 15),
+            "worked_last_year": np.asarray(weekly) > 0,
         }
     )
     tables = {
@@ -1015,6 +4123,9 @@ def _finalize_args(module, tmp_path: Path):
                 # The current staging builder records its cap; an uncapped run
                 # is what the package-stage tests built on this fixture need.
                 "orchestration": {"max_households": None},
+                # No criteria-positive ACS person, so the package stage's SSI
+                # take-up release block lets these runs through.
+                "acs_local_ssi_disability": _staged_ssi_criteria(),
             }
         )
     )
@@ -1041,6 +4152,10 @@ def _finalize_args(module, tmp_path: Path):
     # Every checkpoint materialize writes records its SOI mode; package
     # refuses one that does not.
     (ckpt / "materialize_rss.json").write_text(json.dumps({"soi_mode": "totals"}))
+    # Both engine passes record their reviewed default fills, which the
+    # reviewed-fill consumer gate grades (microcosm#1022); none applied here.
+    for name in module.REVIEWED_FILL_MANIFESTS:
+        (ckpt / name).write_text(json.dumps({"columns_filled": 0, "fills": []}))
     ladder = tmp_path / "ladder.npz"
     ladder.write_bytes(b"ladder-bytes")
     return module._parse_args(
@@ -1073,6 +4188,148 @@ def _stub_local_hours_gate(module, monkeypatch) -> None:
     )
 
 
+def _stub_local_take_up_gate(module, monkeypatch, *, passed=True) -> None:
+    """Make the ACS take-up classification pass (or fail); its tests cover it."""
+
+    from microcosm.build.gates import GateResult
+
+    monkeypatch.setattr(
+        module,
+        "acs_local_take_up_signal_gate",
+        lambda frame: GateResult(
+            name="acs_local_take_up_signal",
+            passed=passed,
+            failures=() if passed else ("acs_2024_1yr: invented constant take-up",),
+            details={},
+        ),
+    )
+
+
+def _stub_local_immigration_gate(module, monkeypatch, *, passed=True) -> None:
+    """Make the ACS immigration classification pass (or fail); its tests
+    (test_us_acs_local_immigration.py) cover it."""
+
+    from microcosm.build.gates import GateResult
+
+    monkeypatch.setattr(
+        module,
+        "acs_local_immigration_signal_gate",
+        lambda frame: GateResult(
+            name="acs_local_immigration_signal",
+            passed=passed,
+            failures=()
+            if passed
+            else ("acs_2024_1yr: ssn_card_type is constant 'CITIZEN'",),
+            details={},
+        ),
+    )
+
+
+def _stub_local_work_disability_gate(
+    module, monkeypatch, *, passed=True, calls=None
+) -> None:
+    """Make the native ACS work/disability classification pass (or fail); its
+    tests (test_us_acs_local_work_disability.py) cover it."""
+
+    from microcosm.build.gates import GateResult
+
+    def gate(frame, *, receipt, require_weeks_worked=True):
+        if calls is not None:
+            calls.append((receipt, require_weeks_worked))
+        return GateResult(
+            name="acs_local_work_disability_signal",
+            passed=passed,
+            failures=() if passed else ("acs_2024_1yr: is_disabled is constant False",),
+            details={},
+        )
+
+    monkeypatch.setattr(module, "acs_local_work_disability_signal_gate", gate)
+
+
+def _stub_local_income_gate(module, monkeypatch, *, passed=True) -> None:
+    """Make the ACS local income transfer gate pass (or fail); its tests
+    (test_us_acs_local_income.py) cover it."""
+
+    from microcosm.build.gates import GateResult
+
+    def gate(frame, *, receipt):
+        return GateResult(
+            name="acs_local_income_transfer_signal",
+            passed=passed,
+            failures=()
+            if passed
+            else ("acs_2024_1yr: child_support_received has 2 missing row(s).",),
+            details={},
+        )
+
+    monkeypatch.setattr(module, "acs_local_income_transfer_signal_gate", gate)
+
+
+def _stub_local_ssi_disability_gate(module, monkeypatch, *, passed=True) -> None:
+    """Make the ACS local SSI disability gate pass (or fail); its tests
+    (test_us_acs_local_ssi_disability.py) cover it."""
+
+    from microcosm.build.gates import GateResult
+
+    def gate(frame, *, receipt):
+        return GateResult(
+            name="acs_local_ssi_disability_signal",
+            passed=passed,
+            failures=()
+            if passed
+            else ("acs_2024_1yr: meets_ssi_disability_criteria has 2 missing row(s).",),
+            details={},
+        )
+
+    monkeypatch.setattr(module, "acs_local_ssi_disability_signal_gate", gate)
+
+
+def _stub_local_ssi_medicaid_take_up_gate(
+    module, monkeypatch, *, passed=True, receipts=None
+) -> None:
+    """Make the ACS SSI/Medicaid take-up gate pass (or fail); its tests
+    (test_us_acs_local_ssi_medicaid_take_up.py) cover it."""
+
+    from microcosm.build.gates import GateResult
+
+    def gate(frame, *, receipt):
+        if receipts is not None:
+            receipts.append(receipt)
+        return GateResult(
+            name="acs_local_ssi_medicaid_take_up_signal",
+            passed=passed,
+            failures=()
+            if passed
+            else ("acs_2024_1yr: takes_up_ssi_if_eligible has 2 missing row(s).",),
+            details={},
+        )
+
+    monkeypatch.setattr(module, "acs_local_ssi_medicaid_take_up_signal_gate", gate)
+
+
+def _stub_local_receipt_anchor_gate(
+    module, monkeypatch, *, passed=True, receipts=None
+) -> None:
+    """Make the ACS receipt-anchor gate pass (or fail); its tests
+    (test_us_acs_local_receipt_anchors.py) cover it."""
+
+    from microcosm.build.gates import GateResult
+
+    def gate(frame, *, receipt):
+        if receipts is not None:
+            receipts.append(receipt)
+        return GateResult(
+            name="acs_local_receipt_anchor_signal",
+            passed=passed,
+            failures=()
+            if passed
+            else ("acs_2024_1yr: 2 SPM unit(s) report SNAP receipt",),
+            details={},
+        )
+
+    monkeypatch.setattr(module, "acs_local_receipt_anchor_signal_gate", gate)
+
+
 def _patch_finalize_collaborators(module, monkeypatch, frame=None, *, identity=True):
     """Stub the ladder gate and composition; ``frame=None`` loads real bytes."""
 
@@ -1089,8 +4346,15 @@ def _patch_finalize_collaborators(module, monkeypatch, frame=None, *, identity=T
     )
     monkeypatch.setattr(module, "spine_composition", lambda *a, **k: {})
     _stub_local_hours_gate(module, monkeypatch)
+    _stub_local_take_up_gate(module, monkeypatch)
+    _stub_local_immigration_gate(module, monkeypatch)
+    _stub_local_work_disability_gate(module, monkeypatch)
+    _stub_local_income_gate(module, monkeypatch)
+    _stub_local_ssi_disability_gate(module, monkeypatch)
+    _stub_local_ssi_medicaid_take_up_gate(module, monkeypatch)
+    _stub_local_receipt_anchor_gate(module, monkeypatch)
     if frame is not None:
-        monkeypatch.setattr(module, "_load_staging_frame", lambda *a, **k: frame)
+        monkeypatch.setattr(module, "_load_calibrated_columns", lambda *a, **k: frame)
     if identity:
         monkeypatch.setattr(
             module,
@@ -1123,9 +4387,42 @@ def _write_frame_h5(path: Path, frame) -> None:
 
 
 def _plausible_hours_frame():
-    return _staging_frame_with_hours(
+    """The hours frame as ACS rows whose self-employment leaves split SEMP.
+
+    The package stage grades the identity on the bytes it ships (#1380), so
+    the frame the package tests load carries the spine tag, SEMP, ADJINC and
+    the four self-employment leaves, all consistent.
+    """
+
+    from microcosm.frame import Frame
+
+    frame = _staging_frame_with_hours(
         [40.0, 38.0, 20.0, 45.0, 0.0, 0.0, 0.0, 0.0],
         [40.0, 35.0, 22.0, 40.0, 0.0, 0.0, 0.0, 5.0],
+    )
+    semp = np.asarray([0.0, 0.0, 12_000.0, 0.0, 0.0, 0.0, np.nan, np.nan])
+    adjinc = np.full(len(semp), 1_021_000.0)
+    person = frame.table("person").assign(
+        person_spine="acs_2024_1yr",
+        SEMP=semp,
+        ADJINC=adjinc,
+        self_employment_income_before_lsr=np.nan_to_num(semp * adjinc / 1e6),
+        sstb_self_employment_income_before_lsr=0.0,
+        farm_operations_income=0.0,
+        partnership_self_employment_net_earnings=0.0,
+        # microcosm#1387: the line-32 leaves the gate also grades.
+        partnership_income=0.0,
+        s_corp_income=0.0,
+        passive_partnership_s_corp_income=0.0,
+        tax_unit_role_input="HEAD",
+    )
+    return Frame(
+        {
+            **{entity: frame.table(entity) for entity in frame.entities},
+            "person": person,
+        },
+        frame.schema,
+        {"household": frame.weights_for("household")},
     )
 
 
@@ -1152,6 +4449,691 @@ def test_do_finalize_hours_gate_passes_on_plausible_surface(
     assert report["gates"]["hours_worked_signal"]["passed"] is True
 
 
+def test_do_finalize_hard_fails_on_a_failed_take_up_gate(tmp_path, monkeypatch):
+    module = _load_tool_module()
+    args = _finalize_args(module, tmp_path)
+    _patch_finalize_collaborators(module, monkeypatch, _plausible_hours_frame())
+    _stub_local_take_up_gate(module, monkeypatch, passed=False)
+    with pytest.raises(SystemExit) as exc:
+        module.do_finalize(args)
+    assert "acs_local_take_up_signal" in str(exc.value)
+    report = json.loads(args.gate_report.read_text())
+    gate = report["gates"]["acs_local_take_up_signal"]
+    assert gate["passed"] is False
+    assert gate["failures"] == ["acs_2024_1yr: invented constant take-up"]
+    assert gate["artifact_sha256"] == module._sha256(args.out_h5)
+    summary = json.loads(args.out_summary.read_text())
+    assert "acs_local_take_up_signal" in summary["simulation_readiness_blockers"]
+
+
+def test_do_finalize_take_up_gate_fails_on_default_filled_acs_rows(
+    tmp_path, monkeypatch
+):
+    """The 2026-09-23 release signature: every ACS unit takes SNAP/TANF up."""
+
+    module = _load_tool_module()
+    real_gate = module.acs_local_take_up_signal_gate
+    args = _finalize_args(module, tmp_path)
+    frame = _take_up_gate_frame(
+        spm_columns={
+            "takes_up_snap_if_eligible": [True, True, True, False] + [True] * 4,
+            "takes_up_tanf_if_eligible": [True, False, False, False] + [True] * 4,
+        }
+    )
+    _patch_finalize_collaborators(module, monkeypatch, frame)
+    monkeypatch.setattr(module, "acs_local_take_up_signal_gate", real_gate)
+    with pytest.raises(SystemExit, match="acs_local_take_up_signal"):
+        module.do_finalize(args)
+    gate = json.loads(args.gate_report.read_text())["gates"]["acs_local_take_up_signal"]
+    assert gate["passed"] is False
+    assert all(failure.startswith("acs_2024_1yr:") for failure in gate["failures"])
+    assert any(
+        "takes_up_snap_if_eligible is constant" in failure
+        for failure in gate["failures"]
+    )
+
+
+def _take_up_gate_frame(*, spm_columns=(), person_columns=()):
+    """Four donor then four ACS single-person units carrying every column the
+    real take-up gate reads, including the #1022 engine-free fills."""
+
+    from microcosm.build.us_runtime.base_pool import spine_column
+    from microcosm.frame import Frame
+
+    frame = _plausible_hours_frame()
+    spines = ["asec_puf"] * 4 + ["acs_2024_1yr"] * 4
+    housing = [True, False, False, False, True, False, False, False]
+    spm_unit = frame.table("spm_unit").assign(
+        **{
+            spine_column("spm_unit"): spines,
+            "takes_up_snap_if_eligible": [True, True, True, False] * 2,
+            "takes_up_tanf_if_eligible": [True, False, False, False] * 2,
+            "receives_snap": [True] + [False] * 7,
+            "takes_up_housing_assistance_if_eligible": housing,
+            "receives_housing_assistance": housing,
+            **dict(spm_columns),
+        }
+    )
+    person = frame.table("person").assign(
+        **{
+            spine_column("person"): spines,
+            "age": [30.0, 70.0, 40.0, 10.0, 30.0, 70.0, 40.0, 10.0],
+            "HINS3": [np.nan] * 4 + [2, 1, 2, 2],
+            "is_snap_abawd_discretionary_exempt": [True, False, False, False] * 2,
+            "takes_up_medicare_if_eligible": [False, True, False, False] * 2,
+            # Varies on the donor spine (ungraded there); no one is aged 3-5.
+            "takes_up_head_start_if_eligible": [False, False, False, True]
+            + [False] * 4,
+            **dict(person_columns),
+        }
+    )
+    household = frame.table("household").assign(
+        **{
+            spine_column("household"): spines,
+            "TYPEHUGQ": [np.nan] * 4 + [1.0] * 4,
+            "VEH": [np.nan] * 4 + [1.0, 0.0, 2.0, 1.0],
+            # The ACS owned count keeps its reviewed default (#1064 review).
+            "household_vehicles_owned": [1, 2, 0, 1, 0, 0, 0, 0],
+        }
+    )
+    replaced = {"spm_unit": spm_unit, "person": person, "household": household}
+    return Frame(
+        {
+            entity: replaced.get(entity, frame.table(entity))
+            for entity in frame.entities
+        },
+        frame.schema,
+        {"household": frame.weights_for("household")},
+    )
+
+
+def test_do_finalize_take_up_gate_fails_on_engine_default_medicare(
+    tmp_path, monkeypatch
+):
+    """microcosm#1022: every ACS person enrolled in Medicare (the engine
+    default) blocks simulation readiness through the real gate."""
+
+    module = _load_tool_module()
+    real_gate = module.acs_local_take_up_signal_gate
+    args = _finalize_args(module, tmp_path)
+    frame = _take_up_gate_frame(
+        person_columns={
+            "takes_up_medicare_if_eligible": [False, True, False, False] + [True] * 4
+        }
+    )
+    _patch_finalize_collaborators(module, monkeypatch, frame)
+    monkeypatch.setattr(module, "acs_local_take_up_signal_gate", real_gate)
+    with pytest.raises(SystemExit, match="acs_local_take_up_signal"):
+        module.do_finalize(args)
+    gate = json.loads(args.gate_report.read_text())["gates"]["acs_local_take_up_signal"]
+    assert gate["passed"] is False
+    assert any(
+        "acs_2024_1yr: takes_up_medicare_if_eligible is constant" in failure
+        for failure in gate["failures"]
+    )
+    assert any(
+        "takes_up_medicare_if_eligible differs from ACS HINS3 == 1 on 3" in failure
+        for failure in gate["failures"]
+    )
+    assert not any(failure.startswith("asec_puf") for failure in gate["failures"])
+
+
+def test_do_finalize_hard_fails_on_a_failed_immigration_gate(tmp_path, monkeypatch):
+    """microcosm#1020: a failed immigration gate blocks simulation readiness
+    and is recorded bound to the evaluated bytes, like the take-up gate."""
+
+    module = _load_tool_module()
+    args = _finalize_args(module, tmp_path)
+    _patch_finalize_collaborators(module, monkeypatch, _plausible_hours_frame())
+    _stub_local_immigration_gate(module, monkeypatch, passed=False)
+    with pytest.raises(SystemExit) as exc:
+        module.do_finalize(args)
+    assert "acs_local_immigration_signal" in str(exc.value)
+    report = json.loads(args.gate_report.read_text())
+    gate = report["gates"]["acs_local_immigration_signal"]
+    assert gate["passed"] is False
+    assert gate["failures"] == ["acs_2024_1yr: ssn_card_type is constant 'CITIZEN'"]
+    assert gate["artifact_sha256"] == module._sha256(args.out_h5)
+    summary = json.loads(args.out_summary.read_text())
+    assert summary["simulation_ready"] is False
+    assert "acs_local_immigration_signal" in summary["simulation_readiness_blockers"]
+
+
+def test_do_finalize_immigration_gate_fails_on_default_filled_acs_rows(
+    tmp_path, monkeypatch
+):
+    """The 2026-09-23 release signature: every ACS person a CITIZEN with a
+    citizen SSN card, every entry clock the engine default 5."""
+
+    from microcosm.build.us_runtime.base_pool import spine_column
+    from microcosm.frame import Frame
+
+    module = _load_tool_module()
+    real_gate = module.acs_local_immigration_signal_gate
+    args = _finalize_args(module, tmp_path)
+    frame = _plausible_hours_frame()
+    ssn = ["CITIZEN", "CITIZEN", "OTHER_NON_CITIZEN", "NONE"] + ["CITIZEN"] * 4
+    status = [
+        "CITIZEN",
+        "CITIZEN",
+        "LEGAL_PERMANENT_RESIDENT",
+        "UNDOCUMENTED",
+    ] + ["CITIZEN"] * 4
+    person = frame.table("person").assign(
+        **{
+            spine_column("person"): ["asec_puf"] * 4 + ["acs_2024_1yr"] * 4,
+            "ssn_card_type": ssn,
+            "immigration_status_str": status,
+            "years_since_us_entry": [5.0] * 8,
+            # Measured ACS citizenship: one ACS non-citizen the default fill
+            # coded a citizen.
+            "CIT": [np.nan] * 4 + [1, 1, 4, 5],
+        }
+    )
+    frame = Frame(
+        {
+            entity: person if entity == "person" else frame.table(entity)
+            for entity in frame.entities
+        },
+        frame.schema,
+        {"household": frame.weights_for("household")},
+    )
+    _patch_finalize_collaborators(module, monkeypatch, frame)
+    monkeypatch.setattr(module, "acs_local_immigration_signal_gate", real_gate)
+    with pytest.raises(SystemExit, match="acs_local_immigration_signal"):
+        module.do_finalize(args)
+    gate = json.loads(args.gate_report.read_text())["gates"][
+        "acs_local_immigration_signal"
+    ]
+    assert gate["passed"] is False
+    assert gate["artifact_sha256"] == module._sha256(args.out_h5)
+    failures = gate["failures"]
+    for column in ("ssn_card_type", "immigration_status_str"):
+        assert f"acs_2024_1yr: {column} is constant 'CITIZEN'" in " ".join(failures)
+    for spine in ("asec_puf", "acs_2024_1yr"):
+        assert (
+            f"{spine}: years_since_us_entry is the engine default 5 on every row."
+            in failures
+        )
+    assert (
+        "acs_2024_1yr: 1 person(s) are labelled against their measured CIT "
+        "citizenship." in failures
+    )
+    # The donor spine's labels vary, so only its entry clock is refused.
+    assert not any(
+        failure.startswith("asec_puf:") and "years_since_us_entry" not in failure
+        for failure in failures
+    )
+
+
+def test_do_finalize_hard_fails_on_a_failed_income_transfer_gate(tmp_path, monkeypatch):
+    """microcosm#1022: a failed income transfer gate blocks simulation
+    readiness and is recorded bound to the evaluated bytes."""
+
+    module = _load_tool_module()
+    args = _finalize_args(module, tmp_path)
+    _patch_finalize_collaborators(module, monkeypatch, _plausible_hours_frame())
+    _stub_local_income_gate(module, monkeypatch, passed=False)
+    with pytest.raises(SystemExit) as exc:
+        module.do_finalize(args)
+    assert "acs_local_income_transfer_signal" in str(exc.value)
+    report = json.loads(args.gate_report.read_text())
+    gate = report["gates"]["acs_local_income_transfer_signal"]
+    assert gate["passed"] is False
+    assert gate["artifact_sha256"] == module._sha256(args.out_h5)
+    summary = json.loads(args.out_summary.read_text())
+    assert summary["simulation_ready"] is False
+    assert (
+        "acs_local_income_transfer_signal" in summary["simulation_readiness_blockers"]
+    )
+
+
+@requires_pytables
+@pytest.mark.parametrize("income_state", ["missing", "failed", "truthy", "stale"])
+def test_package_requires_a_current_income_transfer_gate(
+    tmp_path, monkeypatch, income_state
+):
+    """microcosm#1022: a report finalized before the income transfer gate, or
+    failing it, or bound to other bytes, cannot package."""
+
+    module = _load_tool_module()
+    args = _package_args_with_hours(
+        module,
+        tmp_path,
+        monkeypatch,
+        gate_state="passed",
+        income_state=income_state,
+    )
+    with pytest.raises(SystemExit, match="acs_local_income_transfer_signal"):
+        module.do_package(args)
+    assert not (args.out / "package_result.json").exists()
+    assert not list((args.out / "releases").rglob("*.json"))
+    assert not (args.out / module.ARTIFACT_FILENAME).exists()
+
+
+def test_do_finalize_hard_fails_on_a_failed_ssi_disability_gate(tmp_path, monkeypatch):
+    """microcosm#1022: a failed SSI disability gate blocks simulation
+    readiness and is recorded bound to the evaluated bytes."""
+
+    module = _load_tool_module()
+    args = _finalize_args(module, tmp_path)
+    _patch_finalize_collaborators(module, monkeypatch, _plausible_hours_frame())
+    _stub_local_ssi_disability_gate(module, monkeypatch, passed=False)
+    with pytest.raises(SystemExit) as exc:
+        module.do_finalize(args)
+    assert "acs_local_ssi_disability_signal" in str(exc.value)
+    report = json.loads(args.gate_report.read_text())
+    gate = report["gates"]["acs_local_ssi_disability_signal"]
+    assert gate["passed"] is False
+    assert gate["artifact_sha256"] == module._sha256(args.out_h5)
+    summary = json.loads(args.out_summary.read_text())
+    assert summary["simulation_ready"] is False
+    assert "acs_local_ssi_disability_signal" in summary["simulation_readiness_blockers"]
+
+
+@requires_pytables
+@pytest.mark.parametrize(
+    "ssi_disability_state", ["missing", "failed", "truthy", "stale"]
+)
+def test_package_requires_a_current_ssi_disability_gate(
+    tmp_path, monkeypatch, ssi_disability_state
+):
+    """microcosm#1022: a report finalized before the SSI disability gate, or
+    failing it, or bound to other bytes, cannot package."""
+
+    module = _load_tool_module()
+    args = _package_args_with_hours(
+        module,
+        tmp_path,
+        monkeypatch,
+        gate_state="passed",
+        ssi_disability_state=ssi_disability_state,
+    )
+    with pytest.raises(SystemExit, match="acs_local_ssi_disability_signal"):
+        module.do_package(args)
+    assert not (args.out / "package_result.json").exists()
+    assert not list((args.out / "releases").rglob("*.json"))
+    assert not (args.out / module.ARTIFACT_FILENAME).exists()
+
+
+def test_do_finalize_hard_fails_on_a_failed_ssi_medicaid_take_up_gate(
+    tmp_path, monkeypatch
+):
+    """microcosm#1022: a failed SSI/Medicaid take-up gate, graded against the
+    materialize receipt in the run identity, blocks simulation readiness and
+    is recorded bound to the evaluated bytes."""
+
+    module = _load_tool_module()
+    args = _finalize_args(module, tmp_path)
+    _patch_finalize_collaborators(module, monkeypatch, _plausible_hours_frame())
+    receipts: list = []
+    _stub_local_ssi_medicaid_take_up_gate(
+        module, monkeypatch, passed=False, receipts=receipts
+    )
+    recorded = {"issue": "microcosm#1022", "marker": "run identity"}
+    monkeypatch.setattr(
+        module,
+        "_verify_run_identity",
+        lambda a: {
+            "ladder_sha256": module._sha256(a.ladder),
+            "acs_local_ssi_medicaid_take_up": recorded,
+        },
+    )
+    with pytest.raises(SystemExit) as exc:
+        module.do_finalize(args)
+    assert "acs_local_ssi_medicaid_take_up_signal" in str(exc.value)
+    assert receipts == [recorded]
+    report = json.loads(args.gate_report.read_text())
+    gate = report["gates"]["acs_local_ssi_medicaid_take_up_signal"]
+    assert gate["passed"] is False
+    assert gate["artifact_sha256"] == module._sha256(args.out_h5)
+    summary = json.loads(args.out_summary.read_text())
+    assert summary["simulation_ready"] is False
+    assert (
+        "acs_local_ssi_medicaid_take_up_signal"
+        in summary["simulation_readiness_blockers"]
+    )
+
+
+@requires_pytables
+@pytest.mark.parametrize("ssi_medicaid_state", ["missing", "failed", "truthy", "stale"])
+def test_package_requires_a_current_ssi_medicaid_take_up_gate(
+    tmp_path, monkeypatch, ssi_medicaid_state
+):
+    """microcosm#1022: a report finalized before the SSI/Medicaid take-up
+    gate, or failing it, or bound to other bytes, cannot package."""
+
+    module = _load_tool_module()
+    args = _package_args_with_hours(
+        module,
+        tmp_path,
+        monkeypatch,
+        gate_state="passed",
+        ssi_medicaid_state=ssi_medicaid_state,
+    )
+    with pytest.raises(SystemExit, match="acs_local_ssi_medicaid_take_up_signal"):
+        module.do_package(args)
+    assert not (args.out / "package_result.json").exists()
+    assert not list((args.out / "releases").rglob("*.json"))
+    assert not (args.out / module.ARTIFACT_FILENAME).exists()
+
+
+def test_do_finalize_hard_fails_on_a_failed_receipt_anchor_gate(tmp_path, monkeypatch):
+    """microcosm#1022: a failed receipt-anchor gate, graded against the
+    staging receipt, blocks simulation readiness and is recorded bound to the
+    evaluated bytes."""
+
+    module = _load_tool_module()
+    args = _finalize_args(module, tmp_path)
+    summary_path = tmp_path / "staging.summary.json"
+    staging_summary = json.loads(summary_path.read_text())
+    staging_summary["acs_local_receipt_anchors"] = _receipt_anchor_receipt()
+    summary_path.write_text(json.dumps(staging_summary))
+    _patch_finalize_collaborators(module, monkeypatch, _plausible_hours_frame())
+    receipts: list = []
+    _stub_local_receipt_anchor_gate(
+        module, monkeypatch, passed=False, receipts=receipts
+    )
+    with pytest.raises(SystemExit) as exc:
+        module.do_finalize(args)
+    assert "acs_local_receipt_anchor_signal" in str(exc.value)
+    assert receipts == [_receipt_anchor_receipt()]
+    report = json.loads(args.gate_report.read_text())
+    gate = report["gates"]["acs_local_receipt_anchor_signal"]
+    assert gate["passed"] is False
+    assert gate["artifact_sha256"] == module._sha256(args.out_h5)
+    summary = json.loads(args.out_summary.read_text())
+    assert summary["simulation_ready"] is False
+    assert "acs_local_receipt_anchor_signal" in summary["simulation_readiness_blockers"]
+
+
+@requires_pytables
+@pytest.mark.parametrize(
+    "receipt_anchor_state", ["missing", "failed", "truthy", "stale"]
+)
+def test_package_requires_a_current_receipt_anchor_gate(
+    tmp_path, monkeypatch, receipt_anchor_state
+):
+    """microcosm#1022: a report finalized before the receipt-anchor gate, or
+    failing it, or bound to other bytes, cannot package."""
+
+    module = _load_tool_module()
+    args = _package_args_with_hours(
+        module,
+        tmp_path,
+        monkeypatch,
+        gate_state="passed",
+        receipt_anchor_state=receipt_anchor_state,
+    )
+    with pytest.raises(SystemExit, match="acs_local_receipt_anchor_signal"):
+        module.do_package(args)
+    assert not (args.out / "package_result.json").exists()
+    assert not list((args.out / "releases").rglob("*.json"))
+    assert not (args.out / module.ARTIFACT_FILENAME).exists()
+
+
+def _block_evidence_args(module, tmp_path, monkeypatch, *, acs_true_rows: int):
+    args = _package_evidence_args(
+        module,
+        tmp_path,
+        monkeypatch,
+        hours_report={"passed": True, "failures": [], "detail": {}},
+    )
+    path = tmp_path / "staging.summary.json"
+    summary = json.loads(path.read_text())
+    summary["acs_local_ssi_disability"] = _staged_ssi_criteria(acs_true_rows)
+    path.write_text(json.dumps(summary))
+    return args
+
+
+def test_package_blocks_criteria_positive_acs_rows_without_ssi_take_up(
+    tmp_path, monkeypatch
+):
+    """microcosm#1022 (review of #1058): the criteria stage makes ACS persons
+    SSI-eligible, and universal take-up would pay every one of them."""
+
+    module = _load_tool_module()
+    args = _block_evidence_args(module, tmp_path, monkeypatch, acs_true_rows=12)
+    with pytest.raises(SystemExit) as exc:
+        module.do_package(args)
+    message = str(exc.value)
+    assert "12 ACS person(s) meet meets_ssi_disability_criteria" in message
+    assert "no SSI take-up handling" in message
+    assert "microcosm#1022" in message
+    assert "PR #1060" in message
+    assert not (args.out / "releases").exists(), "a blocked release leaves nothing"
+
+
+def test_package_records_the_ssi_take_up_block_when_no_acs_row_is_positive(
+    tmp_path, monkeypatch
+):
+    module = _load_tool_module()
+    args = _block_evidence_args(module, tmp_path, monkeypatch, acs_true_rows=0)
+    result = module.do_package(args)
+    manifest = json.loads(
+        (Path(result["release_dir"]) / "build_manifest.json").read_text()
+    )
+    assert manifest["ssi_take_up_release_block"] == {
+        "criteria_positive_acs_rows": 0,
+        "filled_true_rows": 0,
+        "take_up_handling": None,
+    }
+
+
+def test_recorded_ssi_take_up_handling_lifts_the_block(tmp_path, monkeypatch):
+    module = _load_tool_module()
+    handling = {"stage": "invented_ssi_take_up"}
+    monkeypatch.setattr(
+        module, "_recorded_ssi_take_up_handling", lambda identity, ckpt: handling
+    )
+    block = module._require_ssi_take_up_handling(
+        {"acs_local_ssi_disability": _staged_ssi_criteria(12)}, {}, tmp_path
+    )
+    assert block == {
+        "criteria_positive_acs_rows": 12,
+        "filled_true_rows": 12,
+        "take_up_handling": handling,
+    }
+
+
+def _with_recorded_ssi_medicaid_take_up(module, args, **overrides) -> dict:
+    """Record a current SSI/Medicaid take-up receipt in the run identity."""
+
+    path = args.checkpoint_dir / "run_identity.json"
+    identity = json.loads(path.read_text())
+    receipt = _ssi_medicaid_receipt(module, args.checkpoint_dir, **overrides)
+    identity["acs_local_ssi_medicaid_take_up"] = receipt
+    path.write_text(json.dumps(identity))
+    return receipt
+
+
+def test_the_ssi_medicaid_take_up_receipt_lifts_the_ssi_take_up_block(
+    tmp_path, monkeypatch
+):
+    """microcosm#1022: with ACS SSI take-up assigned, criteria-positive ACS
+    persons may ship; the manifest names the handling that let them."""
+
+    module = _load_tool_module()
+    args = _block_evidence_args(module, tmp_path, monkeypatch, acs_true_rows=12)
+    receipt = _with_recorded_ssi_medicaid_take_up(module, args)
+
+    result = module.do_package(args)
+
+    manifest = json.loads(
+        (Path(result["release_dir"]) / "build_manifest.json").read_text()
+    )
+    assert manifest["ssi_take_up_release_block"] == {
+        "criteria_positive_acs_rows": 12,
+        "filled_true_rows": 12,
+        "take_up_handling": {
+            "stage": "acs_local_ssi_medicaid_take_up",
+            "issue": "microcosm#1022",
+            "method": module.ACS_LOCAL_SSI_MEDICAID_TAKE_UP_METHOD,
+            "assigned_sha256": receipt["assigned_sha256"],
+            "assignment_file": receipt["assignment_file"],
+            "finalize_gate": "acs_local_ssi_medicaid_take_up_signal",
+        },
+    }
+
+
+@pytest.mark.parametrize("edit", ["failed", "changed-file"])
+def test_an_invalid_ssi_medicaid_take_up_receipt_does_not_lift_the_block(
+    tmp_path, monkeypatch, edit
+):
+    module = _load_tool_module()
+    args = _block_evidence_args(module, tmp_path, monkeypatch, acs_true_rows=12)
+    if edit == "failed":
+        _with_recorded_ssi_medicaid_take_up(
+            module, args, gate={"passed": False, "failures": ["x"]}
+        )
+        message = "records no passing ACS local SSI/Medicaid take-up"
+    else:
+        _with_recorded_ssi_medicaid_take_up(module, args)
+        (args.checkpoint_dir / module.ACS_SSI_MEDICAID_TAKE_UP_FILENAME).write_bytes(
+            b"edited after materialize"
+        )
+        message = "missing or changed since materialize"
+    with pytest.raises(SystemExit, match=message):
+        module.do_package(args)
+    assert not (args.out / "releases").exists(), "a blocked release leaves nothing"
+
+
+@pytest.mark.parametrize(
+    "receipt",
+    [
+        None,
+        _ssi_disability_receipt(),
+        _ssi_disability_receipt(outcome=None),
+        _ssi_disability_receipt(outcome={"acs_true_rows": "12"}),
+        _ssi_disability_receipt(outcome={"acs_true_rows": True}),
+        _ssi_disability_receipt(outcome={"acs_true_rows": -1}),
+    ],
+    ids=["no-receipt", "no-outcome", "null-outcome", "string", "bool", "negative"],
+)
+def test_ssi_take_up_block_refuses_a_summary_without_the_criteria_count(
+    tmp_path, receipt
+):
+    module = _load_tool_module()
+    with pytest.raises(SystemExit, match=r"outcome\.acs_true_rows"):
+        module._require_ssi_take_up_handling(
+            {"acs_local_ssi_disability": receipt}, {}, tmp_path
+        )
+
+
+def test_do_finalize_hard_fails_on_a_failed_work_disability_gate(tmp_path, monkeypatch):
+    """microcosm#1021: a failed work/disability gate blocks simulation
+    readiness and is recorded bound to the evaluated bytes."""
+
+    module = _load_tool_module()
+    args = _finalize_args(module, tmp_path)
+    _patch_finalize_collaborators(module, monkeypatch, _plausible_hours_frame())
+    _stub_local_work_disability_gate(module, monkeypatch, passed=False)
+    with pytest.raises(SystemExit) as exc:
+        module.do_finalize(args)
+    assert "acs_local_work_disability_signal" in str(exc.value)
+    report = json.loads(args.gate_report.read_text())
+    gate = report["gates"]["acs_local_work_disability_signal"]
+    assert gate["passed"] is False
+    assert gate["failures"] == ["acs_2024_1yr: is_disabled is constant False"]
+    assert gate["artifact_sha256"] == module._sha256(args.out_h5)
+    summary = json.loads(args.out_summary.read_text())
+    assert summary["simulation_ready"] is False
+    assert (
+        "acs_local_work_disability_signal" in summary["simulation_readiness_blockers"]
+    )
+    assert (
+        "acs_local_work_disability_signal"
+        in (report["gates"]["input_coverage"]["note"])
+    )
+
+
+def test_do_finalize_grades_the_staging_receipt_without_weeks(tmp_path, monkeypatch):
+    """Finalize hands the gate the staging receipt and skips weeks_worked,
+    which the consumer export holds back until policyengine-us#9660."""
+
+    module = _load_tool_module()
+    args = _finalize_args(module, tmp_path)
+    summary_path = tmp_path / "staging.summary.json"
+    staging = json.loads(summary_path.read_text())
+    receipt = _work_disability_receipt()
+    summary_path.write_text(
+        json.dumps({**staging, "acs_local_work_disability": receipt})
+    )
+    _patch_finalize_collaborators(module, monkeypatch, _plausible_hours_frame())
+    calls: list = []
+    _stub_local_work_disability_gate(module, monkeypatch, calls=calls)
+    with pytest.raises(SystemExit):  # consumer_ready: no export in this fixture
+        module.do_finalize(args)
+    assert calls == [(receipt, False)]
+    gate = json.loads(args.gate_report.read_text())["gates"][
+        "acs_local_work_disability_signal"
+    ]
+    assert gate["passed"] is True
+
+
+def test_do_finalize_work_disability_gate_fails_on_imputed_acs_flags(
+    tmp_path, monkeypatch
+):
+    """The pre-#1021 signature on the packaged bytes: ACS flags that are not
+    the native difficulty items (here the engine default False on every ACS
+    row) and a staging summary with no native receipt."""
+
+    from microcosm.build.us_runtime.base_pool import spine_column
+    from microcosm.frame import Frame
+
+    module = _load_tool_module()
+    real_gate = module.acs_local_work_disability_signal_gate
+    args = _finalize_args(module, tmp_path)
+    frame = _plausible_hours_frame()
+    blank = [np.nan] * 4
+    person = frame.table("person").assign(
+        **{
+            spine_column("person"): ["asec_puf"] * 4 + ["acs_2024_1yr"] * 4,
+            "is_disabled": [False, True, False, True] + [False] * 4,
+            "is_blind": [False, False, True, False] + [False] * 4,
+            "AGEP": blank + [40, 30, 50, 8],
+            "SSIP": blank + [0.0, 0.0, 0.0, np.nan],
+            "DEAR": blank + [2, 1, 2, 2],
+            "DEYE": blank + [2, 2, 1, 2],
+            "DREM": blank + [2, 2, 2, 2],
+            "DPHY": blank + [2, 2, 2, 2],
+            "DDRS": blank + [2, 2, 2, 2],
+            "DOUT": blank + [2, 2, 2, np.nan],
+        }
+    )
+    frame = Frame(
+        {
+            entity: person if entity == "person" else frame.table(entity)
+            for entity in frame.entities
+        },
+        frame.schema,
+        {"household": frame.weights_for("household")},
+    )
+    _patch_finalize_collaborators(module, monkeypatch, frame)
+    monkeypatch.setattr(module, "acs_local_work_disability_signal_gate", real_gate)
+    with pytest.raises(SystemExit, match="acs_local_work_disability_signal"):
+        module.do_finalize(args)
+    gate = json.loads(args.gate_report.read_text())["gates"][
+        "acs_local_work_disability_signal"
+    ]
+    assert gate["passed"] is False
+    assert gate["artifact_sha256"] == module._sha256(args.out_h5)
+    failures = gate["failures"]
+    for column in ("is_disabled", "is_blind"):
+        assert (
+            f"acs_2024_1yr: {column} is constant False; a spine with no variation "
+            "carries no disability signal."
+        ) in failures
+    assert (
+        "acs_2024_1yr: 2 person(s) carry a is_disabled that differs from their "
+        "native ACS items; the ACS value must be measured, not imputed."
+    ) in failures
+    assert any("No acs_local_work_disability staging receipt" in f for f in failures)
+    # weeks_worked is not graded at finalize, and the donor flags vary.
+    assert not any("weeks_worked" in failure for failure in failures)
+    assert not any(failure.startswith("asec_puf:") for failure in failures)
+
+
 @requires_pytables
 def test_finalize_binds_the_hours_gate_to_the_calibrated_artifact_bytes(
     tmp_path, monkeypatch
@@ -1172,11 +5154,14 @@ def test_finalize_binds_the_hours_gate_to_the_calibrated_artifact_bytes(
 
     monkeypatch.setattr(module, "_sha256", recording_sha)
     loads = []
-    real_load = module._load_staging_frame
+    real_load = module._load_calibrated_columns
     monkeypatch.setattr(
         module,
-        "_load_staging_frame",
-        lambda p: (loads.append(len(hashed)), real_load(p))[1],
+        "_load_calibrated_columns",
+        lambda path, columns, *prefixes: (
+            loads.append(len(hashed)),
+            real_load(path, columns, *prefixes),
+        )[1],
     )
     _message, report = _run_finalize(module, monkeypatch, args)
     gate = report["gates"]["hours_worked_signal"]
@@ -1210,6 +5195,227 @@ def test_finalize_refuses_artifact_changed_during_hours_validation(
     assert not args.out_summary.exists()
 
 
+# ---------------------------------------------------------------------------
+# District ESS gate: report-only by default, blocking on request
+# ---------------------------------------------------------------------------
+
+#: One district calibrated down to a fifth of its design ESS, one healthy.
+_COLLAPSED_DISTRICT_ESS = (
+    {"0601": 100.0, "0602": 80.0},
+    {"0601": 20.0, "0602": 60.0},
+)
+_HEALTHY_DISTRICT_ESS = (
+    {"0601": 100.0, "0602": 80.0},
+    {"0601": 90.0, "0602": 60.0},
+)
+
+
+def _ess_origin(district_ess) -> dict:
+    """A calibration summary's ``weight_origin`` carrying per-district ESS."""
+
+    design, calibrated = district_ess
+    return {
+        "design": {"effective_sample_size_by_district": design},
+        "calibrated": {"effective_sample_size_by_district": calibrated},
+    }
+
+
+def _with_district_ess(args, district_ess) -> None:
+    """Record per-district ESS in the finalize fixture's calibration summary."""
+
+    path = args.checkpoint_dir / "calibration_summary.json"
+    summary = json.loads(path.read_text())
+    summary["weight_origin"] = _ess_origin(district_ess)
+    path.write_text(json.dumps(summary))
+
+
+def _district_ess_limitation(report: dict) -> dict:
+    [entry] = [
+        item
+        for item in report["reviewed_limitations"]
+        if item["id"] == "district_effective_sample_size_gate"
+    ]
+    return entry
+
+
+def test_finalize_records_a_collapsed_district_without_blocking_by_default(
+    tmp_path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    args = _finalize_args(module, tmp_path)
+    _with_district_ess(args, _COLLAPSED_DISTRICT_ESS)
+    # The fixture has no QA evidence, so finalize stops on consumer_ready
+    # after writing its report.
+    message, report = _run_finalize(module, monkeypatch, args, _plausible_hours_frame())
+    assert module.DISTRICT_ESS_GATE not in message
+    gate = report["gates"][module.DISTRICT_ESS_GATE]
+    assert (gate["passed"], gate["report_only"], gate["criteria_met"]) == (
+        True,
+        True,
+        False,
+    )
+    assert [row["district"] for row in gate["collapsed"]] == ["0601"]
+    summary = json.loads(args.out_summary.read_text())
+    assert module.DISTRICT_ESS_GATE not in summary["simulation_readiness_blockers"]
+    entry = _district_ess_limitation(report)
+    assert entry["n_collapsed"] == 1
+    assert entry["calibration_blocker"] is False
+    assert "report-only" in entry["reason"]
+    assert summary["reviewed_limitations"] == report["reviewed_limitations"]
+
+
+def test_blocking_finalize_fails_on_a_collapsed_district(tmp_path, monkeypatch) -> None:
+    module = _load_tool_module()
+    args = _finalize_args(module, tmp_path)
+    args.district_ess_gate_blocking = True
+    _with_district_ess(args, _COLLAPSED_DISTRICT_ESS)
+    message, report = _run_finalize(module, monkeypatch, args, _plausible_hours_frame())
+    assert module.DISTRICT_ESS_GATE in message
+    gate = report["gates"][module.DISTRICT_ESS_GATE]
+    assert (gate["passed"], gate["blocking"]) == (False, True)
+    summary = json.loads(args.out_summary.read_text())
+    assert summary["simulation_ready"] is False
+    assert module.DISTRICT_ESS_GATE in summary["simulation_readiness_blockers"]
+    assert _district_ess_limitation(report)["calibration_blocker"] is True
+
+
+def test_blocking_finalize_fails_closed_without_district_evidence(
+    tmp_path, monkeypatch
+) -> None:
+    """A summary that records no per-district ESS cannot pass a blocking gate."""
+
+    module = _load_tool_module()
+    args = _finalize_args(module, tmp_path)
+    args.district_ess_gate_blocking = True
+    message, report = _run_finalize(module, monkeypatch, args, _plausible_hours_frame())
+    assert module.DISTRICT_ESS_GATE in message
+    gate = report["gates"][module.DISTRICT_ESS_GATE]
+    assert (gate["passed"], gate["criteria_met"]) == (False, None)
+
+
+def _blocking_package_args(module, tmp_path: Path, gate: dict | None):
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    args = _package_args_before_evidence(module, tmp_path, max_households=None)
+    args.district_ess_gate_blocking = True
+    gates = {} if gate is None else {module.DISTRICT_ESS_GATE: gate}
+    (args.checkpoint_dir / "gate_summary.json").write_text(json.dumps({"gates": gates}))
+    return args
+
+
+@pytest.mark.parametrize(
+    "recorded",
+    ["absent", "report_only", "blocking_failed", "other_relative", "other_floor"],
+)
+def test_blocking_package_refuses_a_report_finalize_did_not_block_on(
+    tmp_path: Path, recorded: str
+) -> None:
+    module = _load_tool_module()
+    gate = module.district_ess_collapse_gate
+    healthy = _ess_origin(_HEALTHY_DISTRICT_ESS)
+    entry = {
+        "absent": None,
+        # A report-only gate passes whatever it measured.
+        "report_only": gate(_ess_origin(_COLLAPSED_DISTRICT_ESS)),
+        "blocking_failed": gate(_ess_origin(_COLLAPSED_DISTRICT_ESS), blocking=True),
+        "other_relative": gate(healthy, relative_floor=0.1, blocking=True),
+        "other_floor": gate(healthy, absolute_floor=5.0, blocking=True),
+    }[recorded]
+    args = _blocking_package_args(module, tmp_path, entry)
+    with pytest.raises(SystemExit, match="--district-ess-gate-blocking"):
+        module.do_package(args)
+    assert not (args.out / "releases").exists(), "a refusal leaves no release"
+
+
+def test_package_accepts_a_passing_blocking_gate_and_ignores_it_otherwise(
+    tmp_path: Path,
+) -> None:
+    """Either way the run reaches the next check (missing QA evidence)."""
+
+    module = _load_tool_module()
+    passing = module.district_ess_collapse_gate(
+        _ess_origin(_HEALTHY_DISTRICT_ESS), blocking=True
+    )
+    args = _blocking_package_args(module, tmp_path / "blocking", passing)
+    with pytest.raises(SystemExit, match="spine_qa.json is missing"):
+        module.do_package(args)
+
+    report_only = module.district_ess_collapse_gate(
+        _ess_origin(_COLLAPSED_DISTRICT_ESS)
+    )
+    args = _blocking_package_args(module, tmp_path / "report-only", report_only)
+    args.district_ess_gate_blocking = False
+    with pytest.raises(SystemExit, match="spine_qa.json is missing"):
+        module.do_package(args)
+
+
+@requires_pytables
+@pytest.mark.parametrize(
+    ("blocking", "district_ess", "criteria_met"),
+    [
+        (False, _COLLAPSED_DISTRICT_ESS, False),
+        (True, _HEALTHY_DISTRICT_ESS, True),
+    ],
+    ids=["report-only-collapse", "blocking-pass"],
+)
+def test_the_district_ess_gate_ships_in_both_manifests(
+    tmp_path, monkeypatch, blocking, district_ess, criteria_met
+) -> None:
+    """finalize -> package records the gate in gate_summary.json and the build
+    manifest, its result in the release manifest's limitations, and the
+    release contract accepts the gate either way."""
+
+    from microcosm.data import contract
+
+    module = _load_tool_module()
+    args = _finalize_args(module, tmp_path)
+    args.district_ess_gate_blocking = blocking
+    _with_district_ess(args, district_ess)
+    _write_frame_h5(args.out_h5, _plausible_hours_frame())
+    artifact_sha = module._sha256(args.out_h5)
+    evidence = {
+        "run_identity.json": {
+            "staging_sha256": module._sha256(args.staging_h5),
+            "ladder_sha256": module._sha256(args.ladder),
+            "population_cells_dropped": [],
+            "sampling": _FULL_RUNG,
+        },
+        "spine_qa.json": {
+            "plain_consumption": True,
+            "artifact_sha256": artifact_sha,
+            "per_spine": {},
+        },
+        "consumer_export.json": {
+            "staging_sha256": artifact_sha,
+            "code": _writer_code(module),
+        },
+        "consumer_reviewed_null_fills.json": {"columns_filled": 0, "fills": []},
+    }
+    for name, value in evidence.items():
+        (args.checkpoint_dir / name).write_text(json.dumps(value))
+    _patch_finalize_collaborators(module, monkeypatch, identity=False)
+    module.do_finalize(args)
+
+    args.out = tmp_path / "release"
+    args.allow_dirty = True
+    release_dir = Path(module.do_package(args)["release_dir"])
+    gate_summary = json.loads((release_dir / "gate_summary.json").read_text())
+    build_manifest = json.loads((release_dir / "build_manifest.json").read_text())
+    release_manifest = json.loads((release_dir / "release_manifest.json").read_text())
+    shipped = gate_summary["gates"][module.DISTRICT_ESS_GATE]
+    assert build_manifest["gates"][module.DISTRICT_ESS_GATE] == shipped
+    assert (shipped["passed"], shipped["blocking"]) == (True, blocking)
+    assert shipped["criteria_met"] is criteria_met
+    entry = _district_ess_limitation(release_manifest)
+    assert entry["criteria_met"] is criteria_met
+    assert entry["calibration_blocker"] is False
+    for manifest in (build_manifest, release_manifest):
+        recipe = shlex.split(manifest["refresh_recipe"]["release"])
+        assert ("--district-ess-gate-blocking" in recipe) is blocking
+    failures: list[str] = []
+    contract._check_local_area_gates(gate_summary, failures)
+    assert not [f for f in failures if module.DISTRICT_ESS_GATE in f], failures
+
+
 @requires_pytables
 def test_finalize_report_round_trips_into_package(tmp_path, monkeypatch) -> None:
     """A finalize-written report must satisfy the package stage's binding."""
@@ -1230,8 +5436,11 @@ def test_finalize_report_round_trips_into_package(tmp_path, monkeypatch) -> None
             "artifact_sha256": artifact_sha,
             "per_spine": {},
         },
-        "consumer_export.json": {"staging_sha256": artifact_sha},
-        "consumer_reviewed_null_fills.json": {"columns_filled": []},
+        "consumer_export.json": {
+            "staging_sha256": artifact_sha,
+            "code": _writer_code(module),
+        },
+        "consumer_reviewed_null_fills.json": {"columns_filled": 0, "fills": []},
     }
     for name, value in evidence.items():
         (args.checkpoint_dir / name).write_text(json.dumps(value))
@@ -1301,6 +5510,7 @@ def test_a_sparse_era_calibration_is_bound_through_finalize_and_package(
         "run_identity_sha256": stamp,
         "out_h5_sha256": artifact_sha,
         "weights_sha256": "w",
+        "code": _writer_code(module),
     }
     qa = {
         "plain_consumption": True,
@@ -1313,7 +5523,7 @@ def test_a_sparse_era_calibration_is_bound_through_finalize_and_package(
         "calibration_summary.json": summary,
         "consumer_export.json": export,
         "spine_qa.json": qa,
-        "consumer_reviewed_null_fills.json": {"columns_filled": []},
+        "consumer_reviewed_null_fills.json": {"columns_filled": 0, "fills": []},
     }
     for name, value in evidence.items():
         (ckpt / name).write_text(json.dumps(value))
@@ -1346,7 +5556,21 @@ def test_a_sparse_era_calibration_is_bound_through_finalize_and_package(
     assert result["root_artifact"]["sha256"] == artifact_sha
 
 
-def _package_args_with_hours(module, tmp_path, monkeypatch, *, gate_state):
+def _package_args_with_hours(
+    module,
+    tmp_path,
+    monkeypatch,
+    *,
+    gate_state,
+    take_up_state="passed",
+    immigration_state="passed",
+    work_disability_state="passed",
+    income_state="passed",
+    ssi_disability_state="passed",
+    ssi_medicaid_state="passed",
+    receipt_anchor_state="passed",
+    reviewed_fill_state="passed",
+):
     """Real tiny H5 bytes; gate edits model stale separately resumed finalize."""
 
     _stub_local_hours_gate(module, monkeypatch)
@@ -1375,6 +5599,88 @@ def _package_args_with_hours(module, tmp_path, monkeypatch, *, gate_state):
         if gate_state == "missing"
         else {"hours_worked_signal": gate, "acs_local_hours_signal": local_gate}
     )
+    take_up_gate = {"passed": True, "failures": [], "artifact_sha256": artifact_sha}
+    if take_up_state == "failed":
+        take_up_gate.update(passed=False, failures=["invented take-up failure"])
+    elif take_up_state == "stale":
+        take_up_gate["artifact_sha256"] = "0" * 64
+    if gates and take_up_state != "missing":
+        gates["acs_local_take_up_signal"] = take_up_gate
+    immigration_gate = {
+        "passed": True,
+        "failures": [],
+        "artifact_sha256": artifact_sha,
+    }
+    if immigration_state == "failed":
+        immigration_gate.update(passed=False, failures=["invented CITIZEN spine"])
+    elif immigration_state == "truthy":
+        immigration_gate["passed"] = "true"
+    elif immigration_state == "stale":
+        immigration_gate["artifact_sha256"] = "0" * 64
+    if gates and immigration_state != "missing":
+        gates["acs_local_immigration_signal"] = immigration_gate
+    work_disability_gate = {
+        "passed": True,
+        "failures": [],
+        "artifact_sha256": artifact_sha,
+    }
+    if work_disability_state == "failed":
+        work_disability_gate.update(passed=False, failures=["invented imputed flag"])
+    elif work_disability_state == "truthy":
+        work_disability_gate["passed"] = "true"
+    elif work_disability_state == "stale":
+        work_disability_gate["artifact_sha256"] = "0" * 64
+    if gates and work_disability_state != "missing":
+        gates["acs_local_work_disability_signal"] = work_disability_gate
+    income_gate = {"passed": True, "failures": [], "artifact_sha256": artifact_sha}
+    if income_state == "failed":
+        income_gate.update(passed=False, failures=["invented missing income"])
+    elif income_state == "truthy":
+        income_gate["passed"] = "true"
+    elif income_state == "stale":
+        income_gate["artifact_sha256"] = "0" * 64
+    if gates and income_state != "missing":
+        gates["acs_local_income_transfer_signal"] = income_gate
+    ssi_gate = {"passed": True, "failures": [], "artifact_sha256": artifact_sha}
+    if ssi_disability_state == "failed":
+        ssi_gate.update(passed=False, failures=["invented default-filled criteria"])
+    elif ssi_disability_state == "truthy":
+        ssi_gate["passed"] = "true"
+    elif ssi_disability_state == "stale":
+        ssi_gate["artifact_sha256"] = "0" * 64
+    if gates and ssi_disability_state != "missing":
+        gates["acs_local_ssi_disability_signal"] = ssi_gate
+    ssi_medicaid_gate = {
+        "passed": True,
+        "failures": [],
+        "artifact_sha256": artifact_sha,
+    }
+    if ssi_medicaid_state == "failed":
+        ssi_medicaid_gate.update(passed=False, failures=["invented universal take-up"])
+    elif ssi_medicaid_state == "truthy":
+        ssi_medicaid_gate["passed"] = "true"
+    elif ssi_medicaid_state == "stale":
+        ssi_medicaid_gate["artifact_sha256"] = "0" * 64
+    if gates and ssi_medicaid_state != "missing":
+        gates["acs_local_ssi_medicaid_take_up_signal"] = ssi_medicaid_gate
+    anchor_gate = {"passed": True, "failures": [], "artifact_sha256": artifact_sha}
+    if receipt_anchor_state == "failed":
+        anchor_gate.update(passed=False, failures=["invented SNAP reporter"])
+    elif receipt_anchor_state == "truthy":
+        anchor_gate["passed"] = "true"
+    elif receipt_anchor_state == "stale":
+        anchor_gate["artifact_sha256"] = "0" * 64
+    if gates and receipt_anchor_state != "missing":
+        gates["acs_local_receipt_anchor_signal"] = anchor_gate
+    fill_gate = {"passed": True, "failures": [], "artifact_sha256": artifact_sha}
+    if reviewed_fill_state == "failed":
+        fill_gate.update(passed=False, failures=["invented unregistered fill"])
+    elif reviewed_fill_state == "truthy":
+        fill_gate["passed"] = "true"
+    elif reviewed_fill_state == "stale":
+        fill_gate["artifact_sha256"] = "0" * 64
+    if gates and reviewed_fill_state != "missing":
+        gates["acs_local_reviewed_fill_consumers"] = fill_gate
     args.gate_report.write_text(json.dumps({"gates": gates}))
     args.out_summary.write_text(json.dumps({"simulation_ready": True}))
     evidence = {
@@ -1388,8 +5694,11 @@ def _package_args_with_hours(module, tmp_path, monkeypatch, *, gate_state):
             "artifact_sha256": artifact_sha,
             "per_spine": {},
         },
-        "consumer_export.json": {"staging_sha256": artifact_sha},
-        "consumer_reviewed_null_fills.json": {"columns_filled": []},
+        "consumer_export.json": {
+            "staging_sha256": artifact_sha,
+            "code": _writer_code(module),
+        },
+        "consumer_reviewed_null_fills.json": {"columns_filled": 0, "fills": []},
     }
     for name, value in evidence.items():
         (args.checkpoint_dir / name).write_text(json.dumps(value))
@@ -1426,6 +5735,191 @@ def test_package_accepts_passing_hours_gate_bound_to_the_packaged_bytes(
     copied_sha = module._sha256(Path(result["root_artifact"]["local_path"]))
     assert gate["passed"] is True
     assert gate["artifact_sha256"] == result["root_artifact"]["sha256"] == copied_sha
+    take_up = json.loads((release_dir / "gate_summary.json").read_text())["gates"][
+        "acs_local_take_up_signal"
+    ]
+    assert take_up["passed"] is True
+    assert take_up["artifact_sha256"] == copied_sha
+    immigration = json.loads((release_dir / "gate_summary.json").read_text())["gates"][
+        "acs_local_immigration_signal"
+    ]
+    assert immigration["passed"] is True
+    assert immigration["artifact_sha256"] == copied_sha
+    work_disability = json.loads((release_dir / "gate_summary.json").read_text())[
+        "gates"
+    ]["acs_local_work_disability_signal"]
+    assert work_disability["passed"] is True
+    assert work_disability["artifact_sha256"] == copied_sha
+    for name in ("build_manifest.json", "gate_summary.json"):
+        work_gate = json.loads((release_dir / name).read_text())["gates"][
+            "work_experience_inputs"
+        ]
+        assert work_gate == {
+            "passed": True,
+            "failures": [],
+            "columns": list(US_ORG_OCCUPATION_AND_WORK_EXPERIENCE_OUTPUT_COLUMNS),
+            "person_rows": 8,
+            "artifact_sha256": copied_sha,
+            "checked_at_stage": "package",
+        }
+
+
+@requires_pytables
+@pytest.mark.parametrize(
+    "work_disability_state", ["missing", "failed", "truthy", "stale"]
+)
+def test_package_requires_a_current_work_disability_gate(
+    tmp_path, monkeypatch, work_disability_state
+):
+    """microcosm#1021: a report finalized before the work/disability gate, or
+    failing it, or bound to other bytes, cannot package."""
+
+    module = _load_tool_module()
+    args = _package_args_with_hours(
+        module,
+        tmp_path,
+        monkeypatch,
+        gate_state="passed",
+        work_disability_state=work_disability_state,
+    )
+    with pytest.raises(SystemExit, match="acs_local_work_disability_signal"):
+        module.do_package(args)
+    assert not (args.out / "package_result.json").exists()
+    assert not list((args.out / "releases").rglob("*.json"))
+    assert not (args.out / module.ARTIFACT_FILENAME).exists()
+
+
+@requires_pytables
+@pytest.mark.parametrize("immigration_state", ["missing", "failed", "truthy", "stale"])
+def test_package_requires_a_current_immigration_gate(
+    tmp_path, monkeypatch, immigration_state
+):
+    """microcosm#1020: a report finalized before the immigration gate, or
+    failing it, or bound to other bytes, cannot package."""
+
+    module = _load_tool_module()
+    args = _package_args_with_hours(
+        module,
+        tmp_path,
+        monkeypatch,
+        gate_state="passed",
+        immigration_state=immigration_state,
+    )
+    with pytest.raises(SystemExit, match="acs_local_immigration_signal"):
+        module.do_package(args)
+    assert not (args.out / "package_result.json").exists()
+    assert not list((args.out / "releases").rglob("*.json"))
+    assert not (args.out / module.ARTIFACT_FILENAME).exists()
+
+
+@requires_pytables
+@pytest.mark.parametrize("take_up_state", ["missing", "failed", "stale"])
+def test_package_requires_a_current_take_up_gate(tmp_path, monkeypatch, take_up_state):
+    """microcosm#1019: a report finalized before the take-up gate, or failing
+    it, or bound to other bytes, cannot package."""
+
+    module = _load_tool_module()
+    args = _package_args_with_hours(
+        module,
+        tmp_path,
+        monkeypatch,
+        gate_state="passed",
+        take_up_state=take_up_state,
+    )
+    with pytest.raises(SystemExit, match="acs_local_take_up_signal"):
+        module.do_package(args)
+    assert not (args.out / "package_result.json").exists()
+    assert not list((args.out / "releases").rglob("*.json"))
+
+
+@requires_pytables
+@pytest.mark.parametrize("defect", ["missing", "asec_null", "acs_null", "nonfinite"])
+def test_package_refuses_historical_staging_with_incomplete_work_experience(
+    tmp_path, monkeypatch, defect
+):
+    """A green historical staging/finalize summary cannot stand in for inputs."""
+    from microcosm.frame import Frame
+
+    module = _load_tool_module()
+    args = _package_args_with_hours(module, tmp_path, monkeypatch, gate_state="passed")
+    frame = _plausible_hours_frame()
+    person = frame.person.copy()
+    spines = ["asec_puf"] * 4 + ["acs_2024_1yr"] * 4
+    person["person_spine"] = spines
+    if defect == "missing":
+        person = person.drop(
+            columns=[
+                column
+                for column in US_ORG_OCCUPATION_AND_WORK_EXPERIENCE_OUTPUT_COLUMNS
+                if column != "detailed_occupation_recode"
+            ]
+        )
+    else:
+        person["major_industry_recode"] = person["major_industry_recode"].astype(float)
+        row = 7 if defect == "acs_null" else 0
+        person.loc[row, "major_industry_recode"] = (
+            np.inf if defect == "nonfinite" else np.nan
+        )
+    incomplete = Frame(
+        {
+            **{entity: frame.table(entity) for entity in frame.entities},
+            "person": person,
+            "household": frame.table("household").assign(household_spine=spines),
+        },
+        frame.schema,
+        {"household": frame.weights_for("household")},
+    )
+    _write_frame_h5(args.out_h5, incomplete)
+    args.staging_h5.write_bytes(args.out_h5.read_bytes())
+    identity_path = args.checkpoint_dir / "run_identity.json"
+    identity = json.loads(identity_path.read_text())
+    identity["staging_sha256"] = module._sha256(args.staging_h5)
+    identity_path.write_text(json.dumps(identity))
+    _refresh_package_evidence_bindings(module, args)
+
+    with pytest.raises(SystemExit, match="Refusing to package:.*work-experience"):
+        module.do_package(args)
+    assert not (args.out / "releases").exists()
+    assert not (args.out / "package_result.json").exists()
+    assert not (args.out / module.ARTIFACT_FILENAME).exists()
+
+
+def _set_writer(args, **changes) -> None:
+    path = args.checkpoint_dir / "consumer_export.json"
+    export = json.loads(path.read_text())
+    export["code"] = {**export["code"], **changes}
+    path.write_text(json.dumps(export))
+
+
+@requires_pytables
+def test_package_refuses_another_writer_before_any_release_dir(tmp_path, monkeypatch):
+    """The writer binding runs before the release directory exists."""
+
+    module = _load_tool_module()
+    args = _package_args_with_hours(module, tmp_path, monkeypatch, gate_state="passed")
+    _set_writer(args, commit="0" * 40)
+
+    with pytest.raises(SystemExit, match="written by code 0000000"):
+        module.do_package(args)
+    assert not (args.out / "releases").exists()
+
+
+@requires_pytables
+def test_a_dirty_writer_marks_the_build_dirty(tmp_path, monkeypatch):
+    """A clean packaging tree cannot hide a dirty writer (review of #1311)."""
+
+    module = _load_tool_module()
+    # A clean packaging tree, whatever this checkout's state, so only the
+    # writer's flag can make the build dirty.
+    clean = {**module._repo_code_identity(allow_dirty=True), "dirty": False}
+    monkeypatch.setattr(module, "_repo_code_identity", lambda allow_dirty: dict(clean))
+    args = _package_args_with_hours(module, tmp_path, monkeypatch, gate_state="passed")
+    _set_writer(args, dirty=True)
+
+    release_dir = Path(module.do_package(args)["release_dir"])
+
+    build = json.loads((release_dir / "build_manifest.json").read_text())
+    assert build["build_dirty"] is True
 
 
 @requires_pytables
@@ -1451,10 +5945,592 @@ def test_package_records_the_stored_input_gate_bound_to_the_packaged_bytes(
             "failures": [],
             "engine": "policyengine-us 2.2.1",
             "register_sha256": stored_inputs.register_sha256(),
-            "registered_non_variables": [],
+            # The ACS rows' base-spine tag, a reviewed register entry. The
+            # tax-unit role the self-employment gate reads (microcosm#1387) is
+            # an engine input (policyengine-us#9617), so it is not one.
+            "registered_non_variables": ["person_spine"],
             "artifact_sha256": result["root_artifact"]["sha256"],
             "checked_at_stage": "package",
         }
+
+
+def test_the_package_stage_output_meets_the_publisher_gate_requirement(
+    tmp_path, monkeypatch
+):
+    """Producer and publisher agree (microcosm#1034): the gate the package
+    stage writes, keyed and staged by the contract's own constants, passes
+    the publisher's US local-area stored-input requirement against the
+    release manifest and build manifest written alongside it, and the same
+    output with the gate dropped is refused."""
+
+    import importlib.metadata as metadata
+
+    from microcosm.data import contract
+
+    real_version = metadata.version
+    # The built-with record reads installed metadata; the engine-free lane has
+    # no policyengine-us, so pin it to the stand-in engine's version.
+    monkeypatch.setattr(
+        metadata,
+        "version",
+        lambda name: "2.2.1" if name == "policyengine-us" else real_version(name),
+    )
+    module = _load_tool_module()
+    assert (
+        module.US_STORED_INPUTS_EVIDENCE_KEY == contract.US_STORED_INPUTS_EVIDENCE_KEY
+    )
+    assert (
+        module.US_LOCAL_AREA_STORED_INPUTS_STAGE
+        == contract.US_LOCAL_AREA_STORED_INPUTS_STAGE
+    )
+    args = _package_args_with_hours(module, tmp_path, monkeypatch, gate_state="passed")
+    release_dir = Path(module.do_package(args)["release_dir"])
+
+    def load(name):
+        return json.loads((release_dir / name).read_text())
+
+    gate_summary = load("gate_summary.json")
+    release_manifest = load("release_manifest.json")
+    build_manifest = load("build_manifest.json")
+    # In the build-folder layout the build's details are at the top level.
+    assert release_manifest["built_with_model_package"] == {
+        "name": "policyengine-us",
+        "version": "2.2.1",
+    }
+    failures: list[str] = []
+    contract._check_local_area_gates(gate_summary, failures)
+    contract._check_us_local_area_stored_inputs_gate(
+        gate_summary,
+        release_manifest=release_manifest,
+        build_manifest=build_manifest,
+        failures=failures,
+    )
+    assert failures == []
+
+    del gate_summary["gates"][contract.US_STORED_INPUTS_EVIDENCE_KEY]
+    contract._check_us_local_area_stored_inputs_gate(
+        gate_summary,
+        release_manifest=release_manifest,
+        build_manifest=build_manifest,
+        failures=failures,
+    )
+    assert len(failures) == 1
+    assert "must carry the 'stored_inputs' gate" in failures[0]
+
+
+def _pin_built_with_versions(monkeypatch) -> None:
+    """The built-with record reads installed metadata; the engine-free lane
+    has neither engine package, so pin both."""
+
+    import importlib.metadata as metadata
+
+    real_version = metadata.version
+    pinned = {"policyengine-us": "2.2.1", "policyengine-core": "3.33.3"}
+    monkeypatch.setattr(
+        metadata, "version", lambda name: pinned.get(name) or real_version(name)
+    )
+
+
+@requires_pytables
+def test_the_package_stage_writes_a_build_of_the_local_area_release(
+    tmp_path, monkeypatch
+):
+    """microcosm#1570: the package stage writes its build into a directory
+    named after the US local-area release, in the build-folder layout. Both
+    manifests name the release and the build, whose ID keeps its
+    populace-us-2024-buildo-acs-local-<sha>-<timestamp> form; the dataset is
+    microcosm_us_2024_acs_local.h5; no artifact pins a revision; and the
+    checksum ledger matches the rewritten manifests."""
+
+    from microcosm.data import contract
+
+    _pin_built_with_versions(monkeypatch)
+    module = _load_tool_module()
+    args = _package_args_with_hours(module, tmp_path, monkeypatch, gate_state="passed")
+
+    result = module.do_package(args)
+
+    release_dir = args.out / "releases" / "microcosm-us-2024-local"
+    assert Path(result["release_dir"]) == release_dir
+    build = result["build"]
+    assert re.fullmatch(
+        r"populace-us-2024-buildo-acs-local-[0-9a-f]+-\d{8}T\d{6}Z", build
+    ), build
+    assert (result["release_id"], result["release"]) == (
+        "microcosm-us-2024-local",
+        "microcosm-us-2024-local",
+    )
+    release_manifest = json.loads((release_dir / "release_manifest.json").read_text())
+    build_manifest = json.loads((release_dir / "build_manifest.json").read_text())
+    for document in (release_manifest, build_manifest):
+        assert (document["release"], document["build"]) == (
+            "microcosm-us-2024-local",
+            build,
+        )
+        assert "build_id" not in document
+    assert release_manifest["artifacts"]["microcosm_us_2024_acs_local"] == {
+        "kind": "microdata",
+        "path": "microcosm_us_2024_acs_local.h5",
+        "repo_id": "policyengine/populace-us",
+        "sha256": result["root_artifact"]["sha256"],
+        "role": "dataset",
+    }
+    assert not any(
+        "revision" in entry for entry in release_manifest["artifacts"].values()
+    )
+    assert (release_manifest["dataset_role"], release_manifest["is_default"]) == (
+        "non_default_local_area",
+        False,
+    )
+    assert Path(result["root_artifact"]["local_path"]) == (
+        args.out / "microcosm_us_2024_acs_local.h5"
+    )
+
+    failures: list[str] = []
+    contract._check_local_area_release_manifest(
+        release_manifest, contract.US_LOCAL_RELEASE_ID, failures
+    )
+    contract._check_build_folder_identity(
+        build_manifest,
+        contract.US_LOCAL_RELEASE_ID,
+        filename="build_manifest.json",
+        failures=failures,
+    )
+    # This run's diagnostics generation is recorded as failed, so the
+    # directory carries no calibration_diagnostics.json.
+    contract._check_local_area_checksum_ledger(
+        release_dir,
+        release_manifest,
+        failures,
+        required_files=tuple(
+            name
+            for name in contract.LOCAL_AREA_REQUIRED_RELEASE_FILES
+            if name != "calibration_diagnostics.json"
+        ),
+    )
+    assert failures == []
+
+
+@requires_pytables
+def test_the_package_stage_prints_the_emitter_publication_commands(
+    tmp_path, monkeypatch
+):
+    """microcosm#1570: the package stage gives the commands that publish the
+    build through the emitter into policyengine/populace-us and then make it
+    the release's current build, in its result and in both manifests'
+    refresh recipe, in place of tools/publish_release.sh."""
+
+    module = _load_tool_module()
+    args = _package_args_with_hours(module, tmp_path, monkeypatch, gate_state="passed")
+
+    result = module.do_package(args)
+
+    release_dir = Path(result["release_dir"])
+    commands = publication_commands(
+        release_dir, repo_id="policyengine/populace-us", artifact_root=args.out
+    )
+    assert result["publish_command"] == commands["publish_command"]
+    assert result["promote_command"] == commands["promote_command"]
+    assert json.loads((args.out / "package_result.json").read_text()) == result
+    recipe_commands = publication_commands(
+        "<run>/release/releases/microcosm-us-2024-local",
+        repo_id="policyengine/populace-us",
+        artifact_root="<run>/release",
+    )
+    for name in ("release_manifest.json", "build_manifest.json"):
+        manifest = json.loads((release_dir / name).read_text())
+        assert manifest["refresh_recipe"]["publish"] == recipe_commands
+    recorded = json.dumps(
+        [
+            result,
+            *(
+                json.loads((release_dir / name).read_text())
+                for name in ("release_manifest.json", "build_manifest.json")
+            ),
+        ]
+    )
+    assert "publish_release" not in recorded
+    assert "--no-latest" not in recorded
+
+
+@requires_pytables
+@requires_pytables
+def test_the_package_stage_declares_every_file_it_writes_as_an_artifact(
+    tmp_path, monkeypatch
+):
+    """The emitter publishes a build folder's manifests, checksum ledger and
+    declared artifacts only, so every file the package stage writes into the
+    release directory, the evidence JSON included, is a declared artifact; a
+    ledger line for an undeclared file would name a file the published
+    folder lacks (review of #1571)."""
+
+    _pin_built_with_versions(monkeypatch)
+    module = _load_tool_module()
+    args = _package_args_with_hours(module, tmp_path, monkeypatch, gate_state="passed")
+
+    result = module.do_package(args)
+
+    release_dir = Path(result["release_dir"])
+    release_manifest = json.loads((release_dir / "release_manifest.json").read_text())
+    declared = {entry["path"] for entry in release_manifest["artifacts"].values()}
+    written = {path.name for path in release_dir.iterdir()}
+    publisher_files = {"release_manifest.json", "build_manifest.json", "sha256sums.txt"}
+    assert written - publisher_files <= declared
+    assert {"held_back_columns.json", "run_identity.json"} <= declared
+    ledger = {
+        line.split()[1]
+        for line in (release_dir / "sha256sums.txt").read_text().splitlines()
+    }
+    assert ledger - publisher_files <= declared
+
+
+def test_a_run_that_will_package_refuses_an_earlier_release_directory_first(
+    tmp_path: Path,
+) -> None:
+    """--stage all refuses an --out that already has the local-area release's
+    directory while parsing its arguments, before hours of materialize,
+    calibrate, qa and finalize (review of #1571)."""
+    module = _load_tool_module()
+    out = tmp_path / "release"
+    (out / "releases" / "microcosm-us-2024-local").mkdir(parents=True)
+
+    with pytest.raises(SystemExit):
+        module._parse_args(
+            [
+                "--stage",
+                "all",
+                "--staging-h5",
+                str(tmp_path / "staging.h5"),
+                "--checkpoint-dir",
+                str(tmp_path / "ckpt"),
+                "--feed",
+                str(tmp_path / "facts.jsonl"),
+                "--out-h5",
+                str(tmp_path / "out.h5"),
+                "--out",
+                str(out),
+            ]
+        )
+
+
+def test_package_refuses_a_release_directory_from_an_earlier_package(
+    tmp_path, monkeypatch
+):
+    """The directory is named after the release, not the build, so packaging
+    again into the same --out would mix two builds' files: the package stage
+    refuses before it reads the evidence and leaves the earlier directory as
+    it was."""
+
+    module = _load_tool_module()
+    args = _package_args_with_hours(module, tmp_path, monkeypatch, gate_state="passed")
+    earlier = args.out / "releases" / "microcosm-us-2024-local"
+    earlier.mkdir(parents=True)
+    (earlier / "release_manifest.json").write_text("{}")
+
+    with pytest.raises(SystemExit, match="already exists"):
+        module.do_package(args)
+
+    assert [path.name for path in earlier.iterdir()] == ["release_manifest.json"]
+    assert (earlier / "release_manifest.json").read_text() == "{}"
+    assert not (args.out / "package_result.json").exists()
+    assert not (args.out / module.ARTIFACT_FILENAME).exists()
+
+
+def _write_measurable_lane_h5(
+    path: Path, *, group_quarters_child: bool, role=None
+) -> None:
+    """The plausible-hours frame with the columns the SPM gate reads.
+
+    Eight one-person ACS housing units of adults; with
+    ``group_quarters_child`` the last is instead a group-quarters record of a
+    ten-year-old, whom no role can classify. ``role`` replaces the stored
+    role column, which is otherwise Boolean ``True`` for everyone.
+    """
+
+    from microcosm.frame import Frame
+
+    staging = _load_staging_builder_module()
+    frame = _plausible_hours_frame()
+    ages = [40.0, 38.0, 20.0, 45.0, 70.0, 67.0, 30.0, 50.0]
+    kinds = [1.0] * 8
+    if group_quarters_child:
+        ages[-1], kinds[-1] = 10.0, 2.0
+    person = frame.table("person").assign(
+        age=ages,
+        is_spm_independent_minor_role=[True] * 8 if role is None else role,
+        person_support_clone_index=0,
+    )
+    household = frame.table("household").assign(
+        household_spine="acs_2024_1yr", TYPEHUGQ=kinds
+    )
+    frame = Frame(
+        {
+            **{entity: frame.table(entity) for entity in frame.entities},
+            "person": person,
+            "household": household,
+        },
+        frame.schema,
+        {"household": frame.weights_for("household")},
+    )
+    staging._write_dataset(
+        frame, path, period=2024, artifact_kind="calibrated_local_area_artifact"
+    )
+
+
+@requires_pytables
+def test_package_records_the_spm_measurement_gate_bound_to_the_packaged_bytes(
+    tmp_path, monkeypatch
+):
+    """microcosm#1263: the package stage grades the calibrated H5 it ships
+    against the engine it records as built-with, and both manifests carry the
+    verdict bound to the packaged bytes."""
+
+    monkeypatch.setattr(
+        spm_measurement_gate,
+        "check_release_spm_measurement",
+        _REAL_CHECK_RELEASE_SPM_MEASUREMENT,
+    )
+    module = _load_tool_module()
+    assert (
+        module.US_SPM_MEASUREMENT_EVIDENCE_KEY
+        == spm_measurement_gate.SPM_MEASUREMENT_GATE_NAME
+    )
+    args = _package_args_with_hours(module, tmp_path, monkeypatch, gate_state="passed")
+    _write_measurable_lane_h5(args.out_h5, group_quarters_child=False)
+    _refresh_package_evidence_bindings(module, args)
+
+    result = module.do_package(args)
+
+    release_dir = Path(result["release_dir"])
+    recorded = [
+        json.loads((release_dir / name).read_text())["gates"][
+            "spm_measurement_composition"
+        ]
+        for name in ("gate_summary.json", "build_manifest.json")
+    ]
+    assert recorded[0] == recorded[1]
+    gate = recorded[0]
+    assert gate["passed"] is True
+    assert gate["failures"] == []
+    assert gate["engine"] == "policyengine-us 2.2.1"
+    assert gate["checked_at_stage"] == "package"
+    assert gate["artifact_sha256"] == result["root_artifact"]["sha256"]
+    assert gate["details"]["measured_scope"] == "all_units"
+    assert gate["details"]["n_measured_units"] == 8
+    assert gate["details"]["n_measured_units_without_classified_adult"] == 0
+
+
+@requires_pytables
+def test_package_refuses_an_unmeasurable_release_before_any_release_dir(
+    tmp_path, monkeypatch
+):
+    """The 2026-09-23 failure in this lane: one group-quarters child makes
+    every SPM measurement on the release raise SPM_COMPOSITION_REQUIRED under
+    an engine that measures every unit. The package stage refuses it, and no
+    release directory is created."""
+
+    monkeypatch.setattr(
+        spm_measurement_gate,
+        "check_release_spm_measurement",
+        _REAL_CHECK_RELEASE_SPM_MEASUREMENT,
+    )
+    module = _load_tool_module()
+    args = _package_args_with_hours(module, tmp_path, monkeypatch, gate_state="passed")
+    _write_measurable_lane_h5(args.out_h5, group_quarters_child=True)
+    _refresh_package_evidence_bindings(module, args)
+
+    with pytest.raises(SystemExit) as refusal:
+        module.do_package(args)
+
+    message = str(refusal.value)
+    assert message.startswith("Refusing to package: the SPM measurement gate failed")
+    assert "1 of 8 SPM units" in message
+    assert "0 inside the source SPM universe and 1 outside it" in message
+    assert not (args.out / "releases").exists()
+    assert not (args.out / "package_result.json").exists()
+
+
+@requires_pytables
+def test_package_refuses_a_complex_role_after_the_h5_round_trip(tmp_path, monkeypatch):
+    """A complex role column survives the lane's H5 writer and reader. Its
+    ``1j`` casts to True, yet its real part is 0, so the gate must refuse the
+    column on the bytes the release would ship rather than read it one way."""
+
+    monkeypatch.setattr(
+        spm_measurement_gate,
+        "check_release_spm_measurement",
+        _REAL_CHECK_RELEASE_SPM_MEASUREMENT,
+    )
+    module = _load_tool_module()
+    args = _package_args_with_hours(module, tmp_path, monkeypatch, gate_state="passed")
+    _write_measurable_lane_h5(
+        args.out_h5,
+        group_quarters_child=False,
+        role=np.array([1 + 0j] * 7 + [1j], dtype=np.complex128),
+    )
+    _refresh_package_evidence_bindings(module, args)
+    stored = module._load_staging_frame(args.out_h5).table("person")[
+        "is_spm_independent_minor_role"
+    ]
+    assert pd.api.types.is_complex_dtype(stored.dtype)
+
+    with pytest.raises(SystemExit) as refusal:
+        module.do_package(args)
+
+    message = str(refusal.value)
+    assert message.startswith("Refusing to package: the SPM measurement gate failed")
+    assert "8 person row(s)" in message
+    assert "complex" in message
+    assert not (args.out / "releases").exists()
+
+
+def test_package_refuses_an_spm_gate_without_an_importable_engine(
+    tmp_path, monkeypatch
+):
+    """The gate grades against the built-with engine, so it needs one."""
+
+    module = _load_tool_module()
+
+    def missing():
+        raise ImportError("No module named 'policyengine_us'")
+
+    monkeypatch.setattr(stored_inputs, "installed_us_engine", missing)
+    with pytest.raises(SystemExit, match="SPM measurement cannot be graded"):
+        module._require_spm_measurement(object())
+
+
+@pytest.mark.parametrize(
+    ("defines_declaration", "registered", "refused"),
+    [
+        (False, False, False),
+        (True, True, False),
+        (True, False, True),
+        (False, True, True),
+    ],
+)
+def test_package_refuses_an_engine_whose_scoping_disagrees_with_the_register(
+    monkeypatch, defines_declaration, registered, refused
+):
+    """The publisher trusts the reviewed register of universe-scoping engines.
+    An engine that defines the declaration without being registered, or is
+    registered without defining it, has not been reviewed: no verdict graded
+    on either reading is recorded."""
+
+    from microcosm.build.us_runtime.spm_universe_source import UNIVERSE_INPUT
+    from microcosm.data import contract
+
+    variables = set(_PACKAGE_ENGINE.variables)
+    if defines_declaration:
+        variables.add(UNIVERSE_INPUT)
+    monkeypatch.setattr(
+        stored_inputs,
+        "installed_us_engine",
+        lambda: stored_inputs.CertifiedEngine(
+            label="policyengine-us 2.2.1", variables=frozenset(variables)
+        ),
+    )
+    monkeypatch.setattr(
+        contract,
+        "US_SPM_UNIVERSE_SCOPING_MODEL_VERSIONS",
+        frozenset({"2.2.1"}) if registered else frozenset(),
+    )
+    graded_as = []
+    monkeypatch.setattr(
+        spm_measurement_gate,
+        "check_release_spm_measurement",
+        lambda frame, *, engine_scopes_universe: (
+            graded_as.append(engine_scopes_universe)
+            or GateResult(
+                name=spm_measurement_gate.SPM_MEASUREMENT_GATE_NAME,
+                passed=True,
+                details=dict(_MEASURABLE_DETAILS),
+            )
+        ),
+    )
+    module = _load_tool_module()
+
+    if refused:
+        with pytest.raises(SystemExit, match="reviewed register"):
+            module._require_spm_measurement(object())
+        assert graded_as == []
+    else:
+        module._require_spm_measurement(object())
+        assert graded_as == [defines_declaration]
+
+
+@requires_pytables
+def test_the_spm_measurement_gate_meets_the_publisher_requirement(
+    tmp_path, monkeypatch
+):
+    """Producer and publisher agree (microcosm#1263): the gate the package
+    stage writes from real bytes passes the publisher's requirement against
+    the manifests written alongside it, and the same output with the gate
+    dropped, or recording a measured unit without an adult, is refused."""
+
+    import importlib.metadata as metadata
+
+    from microcosm.data import contract
+
+    real_version = metadata.version
+    monkeypatch.setattr(
+        metadata,
+        "version",
+        lambda name: "2.2.1" if name == "policyengine-us" else real_version(name),
+    )
+    monkeypatch.setattr(
+        spm_measurement_gate,
+        "check_release_spm_measurement",
+        _REAL_CHECK_RELEASE_SPM_MEASUREMENT,
+    )
+    module = _load_tool_module()
+    assert (
+        module.US_LOCAL_AREA_SPM_MEASUREMENT_STAGE
+        == contract.US_LOCAL_AREA_SPM_MEASUREMENT_STAGE
+    )
+    args = _package_args_with_hours(module, tmp_path, monkeypatch, gate_state="passed")
+    _write_measurable_lane_h5(args.out_h5, group_quarters_child=False)
+    _refresh_package_evidence_bindings(module, args)
+    release_dir = Path(module.do_package(args)["release_dir"])
+
+    def load(name):
+        return json.loads((release_dir / name).read_text())
+
+    gate_summary = load("gate_summary.json")
+    release_manifest = load("release_manifest.json")
+    build_manifest = load("build_manifest.json")
+
+    def failures_for(summary, build=build_manifest):
+        failures: list[str] = []
+        contract._check_us_local_area_spm_measurement_gate(
+            summary,
+            release_manifest=release_manifest,
+            build_manifest=build,
+            failures=failures,
+        )
+        return failures
+
+    assert failures_for(gate_summary) == []
+
+    key = contract.US_SPM_MEASUREMENT_EVIDENCE_KEY
+    dropped = json.loads(json.dumps(gate_summary))
+    del dropped["gates"][key]
+    assert len(failures_for(dropped)) == 1
+    assert (
+        "must carry the 'spm_measurement_composition' gate"
+        in (failures_for(dropped)[0])
+    )
+
+    crashing = json.loads(json.dumps(gate_summary))
+    crashing["gates"][key]["details"].update(
+        n_measured_units_without_classified_adult=1,
+        n_units_without_classified_adult=1,
+        n_units_without_classified_adult_by_universe={"INCLUDED": 1, "OUTSIDE": 0},
+    )
+    build = json.loads(json.dumps(build_manifest))
+    build["gates"][key] = crashing["gates"][key]
+    assert any(
+        "SPM_COMPOSITION_REQUIRED" in line for line in failures_for(crashing, build)
+    )
 
 
 def _write_lane_h5(path: Path, **person_columns) -> None:
@@ -1641,6 +6717,354 @@ def test_package_rechecks_final_bytes_after_copy_or_reuse(
         assert not root_copy.exists(), "a refused copy is not left at the root"
 
 
+# ---------------------------------------------------------------------------
+# Reviewed-fill consumer register (microcosm#1022, part 6)
+# ---------------------------------------------------------------------------
+
+#: The 79 reviewed default fills of release
+#: populace-us-2024-buildo-acs-local-767312d60-20260923T074941Z
+#: (its consumer_reviewed_null_fills.json), by entity.
+_RELEASE_767312D60_REVIEWED_FILLS = {
+    "person": (
+        "attends_eligible_educational_institution_for_american_opportunity_credit "
+        "child_support_expense child_support_received cps_race "
+        "detailed_occupation_recode disability_benefits educational_assistance "
+        "employment_income_before_lsr fsla_overtime_premium "
+        "has_american_opportunity_credit_1098_t_or_exception "
+        "has_american_opportunity_credit_institution_ein has_never_worked "
+        "health_insurance_premiums hourly_wage immigration_status_str "
+        "is_computer_scientist "
+        "is_enrolled_at_least_half_time_for_american_opportunity_credit "
+        "is_executive_administrative_professional is_farmer_fisher is_hispanic "
+        "is_military is_paid_hourly "
+        "is_pursuing_credential_for_american_opportunity_credit is_self_employed "
+        "is_separated is_snap_abawd_discretionary_exempt is_surviving_spouse "
+        "is_union_member_or_covered keogh_distributions "
+        "meets_ssi_disability_criteria other_health_insurance_premiums "
+        "pre_subsidy_rent previous_year_income_available real_estate_taxes "
+        "roth_401k_contributions_desired roth_ira_contributions_desired "
+        "s_corp_income self_employment_income_before_lsr "
+        "self_employment_income_last_year ssi_reported ssn_card_type "
+        "takes_up_head_start_if_eligible takes_up_medicaid_if_eligible "
+        "takes_up_medicare_if_eligible takes_up_ssi_if_eligible "
+        "tax_exempt_ira_distributions taxable_401k_distributions "
+        "taxable_403b_distributions taxable_sep_distributions tip_income "
+        "traditional_401k_contributions_desired treasury_tipped_occupation_code "
+        "weeks_unemployed workers_compensation"
+    ).split(),
+    "household": (
+        "auto_loan_balance auto_loan_interest block_geoid cbsa_code "
+        "household_vehicles_owned household_vehicles_value net_worth place_fips "
+        "qualified_passenger_vehicle_loan_interest sldl sldu tenure_type "
+        "tract_geoid"
+    ).split(),
+    "tax_unit": (
+        "second_home_mortgage_balance second_home_mortgage_interest "
+        "second_home_mortgage_origination_year "
+        "selected_marketplace_plan_benchmark_ratio takes_up_aca_if_eligible "
+        "takes_up_eitc would_file_taxes_voluntarily"
+    ).split(),
+    "spm_unit": (
+        "receives_housing_assistance spm_unit_energy_subsidy spm_unit_tenure_type "
+        "takes_up_snap_if_eligible takes_up_tanf_if_eligible"
+    ).split(),
+}
+
+
+def _reviewed_fill(entity, column, fill_value="0", spine="acs_2024_1yr") -> dict:
+    return {
+        "entity": entity,
+        "column": column,
+        "filled_rows": 3,
+        "rows": 8,
+        "fill_value": fill_value,
+        "fill_kind": "int",
+        "register_missing_rows": 3,
+        "missing_rows_by_spine": {spine: 3},
+    }
+
+
+#: Reviewed fills added since release 767312d60, each with its register entry.
+#: strike_benefits: the OIP predictor extension (d5aa4e25c) makes every donor
+#: carry it, and nothing transfers it, so every ACS person is filled
+#: (microcosm#922).
+_REVIEWED_FILLS_ADDED_SINCE_767312D60 = {("person", "strike_benefits")}
+
+
+def test_the_register_covers_every_remaining_reviewed_fill() -> None:
+    """Release 767312d60 default-filled 79 columns; the stack now fills 20 of
+    them (NEVER_DEFAULT_FILLED), and every other one has a register entry, as
+    does each reviewed fill added since."""
+
+    module = _load_tool_module()
+    document = load_reviewed_fill_consumer_register()
+    assert (
+        reviewed_fill_register_failures(
+            document, never_default_filled=module.NEVER_DEFAULT_FILLED
+        )
+        == []
+    )
+    released = {
+        (entity, column)
+        for entity, columns in _RELEASE_767312D60_REVIEWED_FILLS.items()
+        for column in columns
+    }
+    assert len(released) == 79
+    now_filled = released & set(module.NEVER_DEFAULT_FILLED)
+    registered = {(entry["entity"], entry["column"]) for entry in document["entries"]}
+    # 20 are filled natively and 59 are registered. The ACS vehicle count
+    # returned to a reviewed fill after the microcosm#1064 review (VEH counts
+    # vehicles available, not owned): it left NEVER_DEFAULT_FILLED and gained
+    # an entry together, so this still holds.
+    assert registered == (released - now_filled) | _REVIEWED_FILLS_ADDED_SINCE_767312D60
+    assert not released & _REVIEWED_FILLS_ADDED_SINCE_767312D60
+
+
+def test_do_finalize_hard_fails_on_an_unregistered_reviewed_fill(
+    tmp_path, monkeypatch
+) -> None:
+    """microcosm#1022: a reviewed default fill with no register entry blocks
+    simulation readiness, recorded bound to the evaluated bytes."""
+
+    module = _load_tool_module()
+    args = _finalize_args(module, tmp_path)
+    (args.checkpoint_dir / "consumer_reviewed_null_fills.json").write_text(
+        json.dumps(
+            {"columns_filled": 1, "fills": [_reviewed_fill("person", "invented_input")]}
+        )
+    )
+    _patch_finalize_collaborators(module, monkeypatch, _plausible_hours_frame())
+    with pytest.raises(SystemExit) as exc:
+        module.do_finalize(args)
+    assert "acs_local_reviewed_fill_consumers" in str(exc.value)
+    report = json.loads(args.gate_report.read_text())
+    gate = report["gates"]["acs_local_reviewed_fill_consumers"]
+    assert gate["passed"] is False
+    assert gate["failures"][0].startswith(
+        "person.invented_input: a reviewed default fill (0) the release applied "
+        "has no entry"
+    )
+    assert gate["artifact_sha256"] == module._sha256(args.out_h5)
+    summary = json.loads(args.out_summary.read_text())
+    assert (
+        "acs_local_reviewed_fill_consumers" in summary["simulation_readiness_blockers"]
+    )
+
+
+def test_do_finalize_hard_fails_on_a_manifest_without_its_fills(
+    tmp_path, monkeypatch
+) -> None:
+    """A checkpoint whose engine pass wrote no fill ledger cannot show which
+    defaults it applied, so it cannot pass as reviewed."""
+
+    module = _load_tool_module()
+    args = _finalize_args(module, tmp_path)
+    (args.checkpoint_dir / "reviewed_null_fills.json").unlink()
+    _patch_finalize_collaborators(module, monkeypatch, _plausible_hours_frame())
+    with pytest.raises(SystemExit):
+        module.do_finalize(args)
+    gate = json.loads(args.gate_report.read_text())["gates"][
+        "acs_local_reviewed_fill_consumers"
+    ]
+    assert gate["passed"] is False
+    assert gate["failures"][0].startswith("reviewed_null_fills.json records no fills")
+
+
+def test_do_finalize_grades_the_registered_fills_of_both_engine_passes(
+    tmp_path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    args = _finalize_args(module, tmp_path)
+    fills = [
+        _reviewed_fill("person", "weeks_unemployed"),
+        _reviewed_fill("household", "household_vehicles_value"),
+    ]
+    for name in module.REVIEWED_FILL_MANIFESTS:
+        (args.checkpoint_dir / name).write_text(
+            json.dumps({"columns_filled": 2, "fills": fills})
+        )
+    _patch_finalize_collaborators(module, monkeypatch, _plausible_hours_frame())
+    # consumer_ready still fails: this checkpoint has no QA evidence.
+    with pytest.raises(SystemExit):
+        module.do_finalize(args)
+    gate = json.loads(args.gate_report.read_text())["gates"][
+        "acs_local_reviewed_fill_consumers"
+    ]
+    assert gate["passed"] is True, gate["failures"]
+    detail = gate["detail"]
+    assert detail["applied_fills"] == 2
+    assert detail["register_sha256"] == reviewed_fill_register_sha256(
+        load_reviewed_fill_consumer_register()
+    )
+    assert detail["fills"]["household.household_vehicles_value"]["filled_rows"] == {
+        "reviewed_null_fills.json": 3,
+        "consumer_reviewed_null_fills.json": 3,
+    }
+    assert detail["known_bias"]["household.household_vehicles_value"]["snap"] == (
+        "mixed"
+    )
+    assert "person.weeks_unemployed" not in detail["known_bias"]
+    entries = load_reviewed_fill_consumer_register()["entries"]
+    assert len(detail["unused_entries"]) == len(entries) - 2
+    summary = json.loads(args.out_summary.read_text())
+    assert (
+        "acs_local_reviewed_fill_consumers"
+        not in summary["simulation_readiness_blockers"]
+    )
+
+
+@requires_pytables
+@pytest.mark.parametrize(
+    "reviewed_fill_state", ["missing", "failed", "truthy", "stale"]
+)
+def test_package_requires_a_current_reviewed_fill_consumer_gate(
+    tmp_path, monkeypatch, reviewed_fill_state
+):
+    """microcosm#1022: a report finalized before the reviewed-fill consumer
+    gate, or failing it, or bound to other bytes, cannot package."""
+
+    module = _load_tool_module()
+    args = _package_args_with_hours(
+        module,
+        tmp_path,
+        monkeypatch,
+        gate_state="passed",
+        reviewed_fill_state=reviewed_fill_state,
+    )
+    with pytest.raises(SystemExit, match="acs_local_reviewed_fill_consumers"):
+        module.do_package(args)
+    assert not (args.out / "package_result.json").exists()
+    assert not list((args.out / "releases").rglob("*.json"))
+
+
+@pytest.mark.parametrize("engine_version", ["2.3.0", "unknown"])
+def test_do_finalize_hard_fails_on_an_engine_other_than_the_reviewed_one(
+    tmp_path, monkeypatch, engine_version
+) -> None:
+    """microcosm#1071 review: registered fills on another policyengine-us (or
+    none) block simulation readiness, even when the engine tier is skipped."""
+
+    module = _load_tool_module()
+    args = _finalize_args(module, tmp_path)
+    fills = [_reviewed_fill("household", "household_vehicles_value")]
+    for name in module.REVIEWED_FILL_MANIFESTS:
+        (args.checkpoint_dir / name).write_text(
+            json.dumps({"columns_filled": 1, "fills": fills})
+        )
+    _patch_finalize_collaborators(module, monkeypatch, _plausible_hours_frame())
+    monkeypatch.setattr(module, "_installed_engine_version", lambda: engine_version)
+    with pytest.raises(SystemExit):
+        module.do_finalize(args)
+    gate = json.loads(args.gate_report.read_text())["gates"][
+        "acs_local_reviewed_fill_consumers"
+    ]
+    assert gate["passed"] is False
+    assert gate["failures"] == [
+        f"the release runs policyengine-us {engine_version} but the register was "
+        f"reviewed against {_REVIEWED_ENGINE}: re-run the engine-tier consumer "
+        "walk (test_us_acs_local_reviewed_fill_consumers.py) on the new engine, "
+        "review every note whose program's rules changed, and update "
+        "reviewed_against."
+    ]
+    assert gate["detail"]["installed_policyengine_us"] == engine_version
+    assert gate["detail"]["engine_matches_review"] is False
+    summary = json.loads(args.out_summary.read_text())
+    assert (
+        "acs_local_reviewed_fill_consumers" in summary["simulation_readiness_blockers"]
+    )
+
+
+@requires_pytables
+def test_package_refuses_an_engine_other_than_the_reviewed_one(tmp_path, monkeypatch):
+    """microcosm#1071 review: package re-grades against the engine it runs,
+    so a finalize verdict from the reviewed engine cannot carry a later one."""
+
+    module = _load_tool_module()
+    args = _package_args_with_hours(module, tmp_path, monkeypatch, gate_state="passed")
+    monkeypatch.setattr(module, "_installed_engine_version", lambda: "2.3.0")
+    with pytest.raises(
+        SystemExit, match="the release runs policyengine-us 2.3.0 but the register"
+    ):
+        module.do_package(args)
+    assert not (args.out / "package_result.json").exists()
+    assert not list((args.out / "releases").rglob("*.json"))
+
+
+@requires_pytables
+def test_package_regrades_the_packaged_fill_manifests(tmp_path, monkeypatch):
+    """A passing finalize verdict covers the manifests it read; a packaged
+    ledger that gained an unregistered fill since is refused."""
+
+    module = _load_tool_module()
+    args = _package_args_with_hours(module, tmp_path, monkeypatch, gate_state="passed")
+    (args.checkpoint_dir / "consumer_reviewed_null_fills.json").write_text(
+        json.dumps(
+            {"columns_filled": 1, "fills": [_reviewed_fill("person", "invented_input")]}
+        )
+    )
+    with pytest.raises(
+        SystemExit,
+        match="reviewed default fills without their means-tested consumer notes",
+    ):
+        module.do_package(args)
+    assert not (args.out / "package_result.json").exists()
+    assert not list((args.out / "releases").rglob("*.json"))
+
+
+@requires_pytables
+def test_package_ships_the_register_and_records_its_digest(tmp_path, monkeypatch):
+    module = _load_tool_module()
+    args = _package_args_with_hours(module, tmp_path, monkeypatch, gate_state="passed")
+    fills = [_reviewed_fill("tax_unit", "takes_up_eitc", "True")]
+    (args.checkpoint_dir / "consumer_reviewed_null_fills.json").write_text(
+        json.dumps({"columns_filled": 1, "fills": fills})
+    )
+
+    result = module.do_package(args)
+
+    release_dir = Path(result["release_dir"])
+    document = load_reviewed_fill_consumer_register()
+    assert "reviewed_fill_consumer_register.json" in result["files"]
+    shipped = json.loads(
+        (release_dir / "reviewed_fill_consumer_register.json").read_text()
+    )
+    assert shipped == document
+    record = json.loads((release_dir / "build_manifest.json").read_text())[
+        "reviewed_fill_consumer_register"
+    ]
+    assert record["sha256"] == reviewed_fill_register_sha256(document)
+    assert record["entries"] == len(document["entries"])
+    assert record["reviewed_against"] == {"policyengine_us": "2.2.1"}
+    assert record["known_bias"]["tax_unit.takes_up_eitc"] == [
+        "aca_ptc",
+        "chip",
+        "eitc",
+        "lifeline",
+        "medicaid",
+        "state_benefits",
+        "wic",
+    ]
+    gate = json.loads((release_dir / "gate_summary.json").read_text())["gates"][
+        "acs_local_reviewed_fill_consumers"
+    ]
+    assert gate["passed"] is True
+    assert gate["checked_at_stage"] == "package"
+    assert gate["artifact_sha256"] == result["root_artifact"]["sha256"]
+    assert gate["detail"]["register_sha256"] == record["sha256"]
+    assert gate["detail"]["known_bias"] == {
+        "tax_unit.takes_up_eitc": {
+            # microcosm#1071 review: the Medicaid changes move it both ways.
+            "aca_ptc": "mixed",
+            "chip": "mixed",
+            "eitc": "overstates",
+            "lifeline": "mixed",
+            "medicaid": "mixed",
+            "state_benefits": "mixed",
+            "wic": "mixed",
+        }
+    }
+
+
 def _calibrate_stage_argv(tmp_path: Path, *extra: str) -> list[str]:
     return [
         "--stage",
@@ -1794,7 +7218,11 @@ def test_do_calibrate_stamps_and_records_the_penalty_settings(
     module = _load_tool_module()
     calls = _recording_calibrate(monkeypatch)
     frame, design, targets = _tiny_calibration_surface()
-    identity = {"staging_sha256": "s", "target_roles_sha256": "r"}
+    identity = {
+        "staging_sha256": "s",
+        "target_roles_sha256": "r",
+        "acs_local_take_up": _TAKE_UP_RECEIPT,
+    }
     monkeypatch.setattr(module, "_verify_run_identity", lambda args: identity)
     income = TargetSpec(
         name="income",
@@ -1854,6 +7282,20 @@ def test_do_calibrate_stamps_and_records_the_penalty_settings(
         )
     )
     args.checkpoint_dir.mkdir()
+    module._staging_summary_path(args).write_text(
+        json.dumps(_staging_receipt_anchor_summary())
+    )
+    identity["acs_local_ssi_medicaid_take_up"] = _ssi_medicaid_receipt(
+        module, args.checkpoint_dir
+    )
+    # A checkpoint materialized before #1019 is refused before any solve.
+    monkeypatch.setattr(
+        module, "_verify_run_identity", lambda args: {"staging_sha256": "s"}
+    )
+    with pytest.raises(SystemExit, match="no ACS local take-up assignment"):
+        module.do_calibrate(args)
+    assert calls == []
+    monkeypatch.setattr(module, "_verify_run_identity", lambda args: identity)
     module.do_calibrate(args)
 
     assert len(calls) == 2
@@ -1864,8 +7306,10 @@ def test_do_calibrate_stamps_and_records_the_penalty_settings(
     assert summary["l2_basis"] == "chi_square"
     assert summary["mass_parametrization"] == "softmax"
     assert summary["chi_square_distance"] >= 0.0
-    exhausted = summary["softmax_cap_rounds_exhausted_epochs"]
-    assert isinstance(exhausted, int) and 0 <= exhausted <= 2
+    in_loop = summary["softmax_in_loop_max_cap_ratio"]
+    # The float32 slack test_l2_basis.py allows on small solves. It holds for
+    # this tiny surface only: the release surface reached 1 + 9.0e-6.
+    assert 0.0 < in_loop <= 1.0 + 1e-5
     assert summary["solver_settings"]["l2_basis"] == "chi_square"
     assert summary["solver_settings"]["mass_parametrization"] == "softmax"
     saved = np.load(args.checkpoint_dir / "weights_latest.npz")
@@ -1881,6 +7325,324 @@ def test_do_calibrate_stamps_and_records_the_penalty_settings(
     with pytest.raises(SystemExit, match="different solver settings"):
         module.do_calibrate(args)
     assert calls == []
+
+
+def _calibrate_through_the_write(module, tmp_path: Path, monkeypatch, reads: list):
+    """Drive ``do_calibrate`` through a tiny real solve into the real write.
+
+    The write's heavy collaborators (the staging read, take-up, the planning
+    of the streamed tables with its projection, reviewed-null fill and live
+    inputs, the lean checkpoint and the H5 writer) are stubbed. The git reader
+    answers from ``reads`` in order and raises an exception it finds there.
+    Returns the args and the ordered events: each ``git`` read, the
+    ``solve``, ``prepare`` when the last collaborator before the H5 has run,
+    and the ``write`` of the H5.
+    """
+
+    from scipy import sparse
+
+    import microcosm.build.us_runtime.h5_io as h5_io
+    import microcosm.calibrate as calibrate_package
+    from microcosm.calibrate import TargetSpec
+    from microcosm.frame import WeightKind, Weights
+
+    events: list[str] = []
+    answers = iter(reads)
+
+    def git_reader(allow_dirty):
+        # Calibrate records a dirty tree; it never refuses one itself.
+        assert allow_dirty is True
+        events.append("git")
+        answer = next(answers)
+        if isinstance(answer, BaseException):
+            raise answer
+        return dict(answer)
+
+    monkeypatch.setattr(module, "_repo_code_identity", git_reader)
+    frame, design, targets = _tiny_calibration_surface()
+    identity = {
+        "staging_sha256": "s",
+        "target_roles_sha256": "r",
+        "acs_local_take_up": _TAKE_UP_RECEIPT,
+    }
+    monkeypatch.setattr(module, "_verify_run_identity", lambda args: identity)
+    income = TargetSpec(
+        name="income",
+        entity="household",
+        measure="income",
+        value=next(iter(targets)).value,
+        source="fixture",
+        family="irs_soi",
+        metadata={
+            "measure_mode": "sum",
+            "source_measure_id": "adjusted_gross_income_amount",
+            "ledger_measure_unit": "usd",
+            "ledger_geography_level": "state",
+            "state_fips": "06",
+        },
+    )
+    monkeypatch.setattr(
+        module,
+        "load_checkpoint_surface",
+        lambda *a, **k: (
+            frame,
+            design,
+            SimpleNamespace(specs=(income,)),
+            [{"name": "income", "role": "train"}],
+            sparse.csr_array((1, len(design)), dtype=np.float32),
+        ),
+    )
+    monkeypatch.setattr(
+        module.cd_surface, "calibration_target_set", lambda *a, **k: targets
+    )
+    monkeypatch.setattr(
+        module,
+        "calibration_evidence",
+        lambda **kwargs: {"cd_holdout": {"n_targets": 0}, "n_holdout_targets": 0},
+    )
+    monkeypatch.setattr(
+        calibrate_package,
+        "write_calibration_diagnostics",
+        lambda *a, **k: SimpleNamespace(
+            status="available", schema_version=8, sha256="diagnostics"
+        ),
+    )
+    solve = module.calibrate_surface
+
+    def recording_solve(*a, **k):
+        events.append("solve")
+        return solve(*a, **k)
+
+    monkeypatch.setattr(module, "calibrate_surface", recording_solve)
+
+    class StagingRead:
+        def require_unchanged(self):
+            pass
+
+        def close(self):
+            pass
+
+    def open_staging(path, **kwargs):
+        # The write compares the staging H5 with the digest the run identity
+        # records, on the solve's path and the completed resume's alike.
+        assert kwargs == {"expected_sha256": identity["staging_sha256"]}
+        return StagingRead()
+
+    monkeypatch.setattr(module, "_open_staging_for_calibrated_write", open_staging)
+    monkeypatch.setattr(
+        module, "_staging_frame_for_calibrated_write", lambda staging: frame
+    )
+    monkeypatch.setattr(module, "_require_local_hours", lambda *a: None)
+    monkeypatch.setattr(module, "_require_acs_self_employment_identity", lambda f: None)
+    monkeypatch.setattr(
+        module,
+        "_with_local_take_up",
+        lambda f, seed: (f, {"assigned_sha256": _TAKE_UP_RECEIPT["assigned_sha256"]}),
+    )
+    monkeypatch.setattr(module, "_with_recorded_ssi_medicaid_take_up", lambda f, *a: f)
+
+    def streamed_tables(args, staging, staged_frame, *, weights, **kwargs):
+        # The retired-input step is the last collaborator before the H5.
+        events.append("prepare")
+        return (
+            {},
+            {},
+            [],
+            {},
+            staged_frame,
+            Weights(weights, WeightKind.CALIBRATED),
+            1,
+        )
+
+    monkeypatch.setattr(module, "_streamed_calibrated_tables", streamed_tables)
+
+    class LeanCheckpoint:
+        def __init__(self, path, mode):
+            assert Path(path).name == "target_frame_lean.h5"
+
+        def __enter__(self):
+            return {"household": frame.table("household")}
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(pd, "HDFStore", LeanCheckpoint)
+
+    def write_streamed(tables, path, **kwargs):
+        events.append("write")
+        path.write_bytes(b"calibrated")
+
+    monkeypatch.setattr(h5_io, "write_streamed_nullable_us_h5", write_streamed)
+
+    args = module._parse_args(
+        _calibrate_stage_argv(tmp_path, "--epochs", "2", "--epoch-batch", "2")
+    )
+    args.checkpoint_dir.mkdir()
+    module._staging_summary_path(args).write_text(
+        json.dumps(_staging_receipt_anchor_summary())
+    )
+    identity["acs_local_ssi_medicaid_take_up"] = _ssi_medicaid_receipt(
+        module, args.checkpoint_dir
+    )
+    return args, events
+
+
+def test_calibrate_records_the_code_it_read_when_it_started(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """consumer_export.json names the code read before the solve, and the
+    checkout is read again just before the H5 (review of microcosm#1311)."""
+
+    module = _load_tool_module()
+    # Only the branch moved, which names no code: the write goes on, and the
+    # record keeps what the stage read when it started.
+    renamed = {**_STARTED_CODE, "branch": "renamed"}
+    resumed = {**_STARTED_CODE, "sha": "c" * 9, "commit": "c" * 40}
+    args, events = _calibrate_through_the_write(
+        module, tmp_path, monkeypatch, [_STARTED_CODE, renamed, resumed, resumed]
+    )
+
+    module.do_calibrate(args)
+
+    export_path = args.checkpoint_dir / "consumer_export.json"
+    export = json.loads(export_path.read_text())
+    assert export["code"] == _STARTED_CODE
+    assert export["out_h5_sha256"] == module._sha256(args.out_h5)
+    # The second read comes after everything that prepares the artifact.
+    assert events == ["git", "solve", "prepare", "git", "write"]
+
+    # A resumed run with nothing left to solve only writes the artifact
+    # again, and records the code that writes it this time.
+    events.clear()
+    args.resume = True
+    module.do_calibrate(args)
+
+    assert json.loads(export_path.read_text())["code"] == resumed
+    assert events == ["git", "prepare", "git", "write"]
+
+
+@pytest.mark.parametrize("now", ["regraded", "refused"])
+def test_a_completed_resume_ships_only_evidence_this_code_computes(
+    tmp_path: Path, monkeypatch, now
+) -> None:
+    """A resumed run with nothing left to solve recomputes the summary's
+    evidence from the checkpoint and the saved weights. Evidence an older build
+    wrote (county grades that counted group quarters as support), or a
+    checkpoint the current code refuses (one without TYPEHUGQ), stops the
+    stage before it writes anything, as a fresh solve would (review of
+    #1630)."""
+
+    module = _load_tool_module()
+    args, events = _calibrate_through_the_write(
+        module, tmp_path, monkeypatch, [_STARTED_CODE] * 5
+    )
+    older = {
+        "cd_holdout": {"n_targets": 0},
+        "n_holdout_targets": 0,
+        "county_reliability": {"counties": {"01001": {"grade": "A"}}},
+    }
+    monkeypatch.setattr(module, "calibration_evidence", lambda **kwargs: older)
+    module.do_calibrate(args)
+    outputs = [
+        args.out_h5,
+        args.checkpoint_dir / "calibration_summary.json",
+        args.checkpoint_dir / "consumer_export.json",
+        args.checkpoint_dir / "weights_latest.npz",
+    ]
+    written = [path.read_bytes() for path in outputs]
+
+    events.clear()
+    args.resume = True
+    if now == "regraded":
+        current = {
+            **older,
+            "county_reliability": {"counties": {"01001": {"grade": "C"}}},
+        }
+        monkeypatch.setattr(module, "calibration_evidence", lambda **kwargs: current)
+        refusal = r"\['county_reliability'\] evidence .* another build wrote it"
+    else:
+
+        def refuse(**kwargs):
+            raise SystemExit("the checkpoint has no TYPEHUGQ; materialize again")
+
+        monkeypatch.setattr(module, "calibration_evidence", refuse)
+        refusal = "materialize again"
+    with pytest.raises(SystemExit, match=refusal):
+        module.do_calibrate(args)
+    assert events == ["git"]
+    assert [path.read_bytes() for path in outputs] == written
+
+    # The evidence this code computes, unchanged, still takes the shortcut.
+    events.clear()
+    monkeypatch.setattr(module, "calibration_evidence", lambda **kwargs: older)
+    module.do_calibrate(args)
+    assert events == ["git", "prepare", "git", "write"]
+
+
+@pytest.mark.parametrize(
+    ("started", "at_write", "refusal"),
+    [
+        (
+            _STARTED_CODE,
+            {**_STARTED_CODE, "sha": "b" * 9, "commit": "b" * 40},
+            r"started at a{40} \(dirty=False\) and is now at b{40} \(dirty=False\)",
+        ),
+        (
+            _STARTED_CODE,
+            {**_STARTED_CODE, "dirty": True},
+            r"started at a{40} \(dirty=False\) and is now at a{40} \(dirty=True\)",
+        ),
+        (
+            {**_STARTED_CODE, "dirty": True},
+            _STARTED_CODE,
+            r"started at a{40} \(dirty=True\) and is now at a{40} \(dirty=False\)",
+        ),
+        (
+            _STARTED_CODE,
+            subprocess.CalledProcessError(128, ["git", "rev-parse", "HEAD"]),
+            None,
+        ),
+    ],
+    ids=["moved", "dirtied", "cleaned", "git-fails"],
+)
+def test_calibrate_writes_nothing_from_a_checkout_that_changed(
+    tmp_path: Path, monkeypatch, started, at_write, refusal
+) -> None:
+    """A checkout whose commit or dirty state changes during the solve, or a
+    git that fails at the write, stops the stage before any byte of the H5 or
+    of consumer_export.json exists (review of #1311)."""
+
+    module = _load_tool_module()
+    args, events = _calibrate_through_the_write(
+        module, tmp_path, monkeypatch, [started, at_write]
+    )
+
+    if refusal is None:
+        with pytest.raises(subprocess.CalledProcessError):
+            module.do_calibrate(args)
+    else:
+        with pytest.raises(SystemExit, match=refusal):
+            module.do_calibrate(args)
+    assert events == ["git", "solve", "prepare", "git"]
+    assert not args.out_h5.exists()
+    assert not (args.checkpoint_dir / "consumer_export.json").exists()
+
+
+def test_calibrate_reads_the_code_before_it_solves(tmp_path: Path, monkeypatch) -> None:
+    """A git that fails at the start fails the stage before hours of solving."""
+
+    module = _load_tool_module()
+    args, events = _calibrate_through_the_write(
+        module,
+        tmp_path,
+        monkeypatch,
+        [subprocess.CalledProcessError(128, ["git", "rev-parse", "HEAD"])],
+    )
+
+    with pytest.raises(subprocess.CalledProcessError):
+        module.do_calibrate(args)
+    assert events == ["git"]
+    assert not (args.checkpoint_dir / "weights_latest.npz").exists()
 
 
 def test_a_stamp_from_before_the_penalty_settings_reads_as_the_historical_solve(
@@ -2051,7 +7813,116 @@ def test_package_manifest_reads_a_legacy_summary_as_the_historical_solve(
     assert manifest["calibration"]["l2_basis"] == "record"
     assert manifest["calibration"]["mass_parametrization"] == "projection"
     assert manifest["calibration"]["chi_square_distance"] is None
-    assert manifest["calibration"]["softmax_cap_rounds_exhausted_epochs"] is None
+    assert manifest["calibration"]["softmax_in_loop_max_cap_ratio"] is None
+
+
+@pytest.mark.parametrize("exhausted_epochs", [713, 0])
+def test_package_refuses_a_softmax_summary_from_before_the_exact_cap_step(
+    tmp_path: Path, monkeypatch, exhausted_epochs: int
+) -> None:
+    """A softmax solve by the old cap step reaches no manifest (review R4).
+
+    Before microcosm#1096 a softmax solve recorded how many epochs ran out of
+    cap rounds, and nothing under the key the manifest carries now. Packaging
+    it would write null for that key: the value of a solve with no softmax
+    cap step. A count of 0 is a softmax solve by the old step all the same.
+    The refusal leaves no release directory either, empty or not: packaging
+    the checkpoint once it is calibrated again would find it and stop.
+    """
+
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module,
+        tmp_path,
+        monkeypatch,
+        hours_report={"passed": True, "failures": [], "detail": {}},
+    )
+    summary_path = args.checkpoint_dir / "calibration_summary.json"
+    summary = json.loads(summary_path.read_text())
+    summary.update(
+        mass_parametrization="softmax",
+        softmax_cap_rounds_exhausted_epochs=exhausted_epochs,
+    )
+    summary_path.write_text(json.dumps(summary))
+
+    with pytest.raises(
+        SystemExit,
+        match=(
+            rf"softmax_cap_rounds_exhausted_epochs={exhausted_epochs} and no "
+            r"softmax_in_loop_max_cap_ratio: this checkpoint's softmax solve "
+            r"predates the exact cap step .*Calibrate the checkpoint again "
+            r"before --stage package"
+        ),
+    ):
+        module.do_package(args)
+    assert not (args.out / "package_result.json").exists()
+    release_dir = args.out.joinpath(*module.RELEASE_DIR_PARTS)
+    assert not release_dir.exists(), "a refusal leaves no release directory"
+
+
+@pytest.mark.parametrize(
+    ("recorded", "carried"),
+    [
+        ({"softmax_cap_rounds_exhausted_epochs": None}, None),
+        (
+            {
+                "mass_parametrization": "softmax",
+                "softmax_in_loop_max_cap_ratio": 1.0000087,
+            },
+            1.0000087,
+        ),
+        (
+            {"mass_parametrization": "softmax", "softmax_in_loop_max_cap_ratio": None},
+            None,
+        ),
+        (
+            {
+                "mass_parametrization": "softmax",
+                "softmax_cap_rounds_exhausted_epochs": 713,
+                "softmax_in_loop_max_cap_ratio": 1.0000087,
+            },
+            1.0000087,
+        ),
+    ],
+    ids=[
+        "projection-before-the-cap-step",
+        "softmax-with-the-cap-step",
+        "softmax-without-a-cap",
+        "both-keys",
+    ],
+)
+def test_package_carries_the_cap_receipt_of_a_summary_it_can_read(
+    tmp_path: Path, monkeypatch, recorded, carried
+) -> None:
+    """The summaries the refusal above leaves alone package as before.
+
+    A projection solve from before the exact cap step recorded the old key as
+    null. A softmax solve since records the new key: the largest in-loop
+    weight over its cap, or null without a cap. No tool writes both keys, but
+    a summary that holds the new one has its receipt, whatever else it holds.
+    The summary that records neither key is the legacy one in the test before
+    the refusal.
+    """
+
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module,
+        tmp_path,
+        monkeypatch,
+        hours_report={"passed": True, "failures": [], "detail": {}},
+    )
+    summary_path = args.checkpoint_dir / "calibration_summary.json"
+    summary = json.loads(summary_path.read_text())
+    summary.update(recorded)
+    summary_path.write_text(json.dumps(summary))
+
+    result = module.do_package(args)
+
+    manifest = json.loads(
+        (Path(result["release_dir"]) / "build_manifest.json").read_text()
+    )
+    assert manifest["calibration"][module.SOFTMAX_CAP_RECEIPT] == carried
+    assert module.PRE_EXACT_CAP_SOFTMAX_RECEIPT not in manifest["calibration"]
 
 
 def test_concentration_limitation_is_true_to_the_penalty_solved() -> None:
@@ -2099,3 +7970,1096 @@ def test_concentration_limitation_is_true_to_the_penalty_solved() -> None:
     assert "'chi_square'" in penalized["reason"]
     assert "'softmax'" in penalized["reason"]
     assert "l2_lambda=0 " not in penalized["reason"]
+
+
+def test_a_null_esi_premium_input_is_refused_before_any_default_fill(tmp_path) -> None:
+    """microcosm#454: an ACS-spine null in the ESI premium input is never a zero.
+
+    The ``meps_esi_premiums`` stage runs on the ASEC donor rows only. A pooled
+    frame therefore carries the input as NaN on its ACS rows, and the
+    reviewed-null register would default-fill it to zero for half the
+    population while input coverage reads green. The refusal comes first: it
+    needs neither the engine nor the register file.
+    """
+
+    from microcosm.build.source_runtime import SourceRuntimeError
+    from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+
+    module = _load_tool_module()
+    ids = np.arange(1, 5)
+    person = pd.DataFrame(
+        {
+            "person_id": ids,
+            "person_household_id": ids,
+            "person_tax_unit_id": ids,
+            "person_spm_unit_id": ids,
+            "person_family_id": ids,
+            "person_marital_unit_id": ids,
+            # Two ASEC donor rows, two ACS rows the stage never saw.
+            "employer_sponsored_insurance_premiums": [9_000.0, 0.0, np.nan, np.nan],
+        }
+    )
+    frame = Frame(
+        {
+            "person": person,
+            "household": pd.DataFrame({"household_id": ids}),
+            "tax_unit": pd.DataFrame({"tax_unit_id": ids}),
+            "spm_unit": pd.DataFrame({"spm_unit_id": ids}),
+            "family": pd.DataFrame({"family_id": ids}),
+            "marital_unit": pd.DataFrame({"marital_unit_id": ids}),
+        },
+        US_SCHEMA,
+        {"household": Weights(values=np.ones(4), kind=WeightKind.DESIGN)},
+    )
+    absent_register = tmp_path / "no_such_summary.json"
+    with pytest.raises(SourceRuntimeError, match="never filled") as error:
+        module.fill_reviewed_nulls(frame, absent_register)
+    assert "ACS local release" in str(error.value)
+    assert "'employer_sponsored_insurance_premiums': 2" in str(error.value)
+
+
+# ---------------------------------------------------------------------------
+# --location-rule block_v1 staging (microcosm#696): finalize re-runs the
+# block-location gate against the sha-verified block ladder the staging run
+# recorded; a legacy staging run's finalize report is unchanged.
+# ---------------------------------------------------------------------------
+
+
+def _block_located_hours_frame(tmp_path: Path, *, tamper: bool = False):
+    from microcosm.build.us_runtime.block_location import (
+        load_us_location_ladder,
+        with_household_us_block_location,
+    )
+    from microcosm.frame import US_SCHEMA, Frame
+    from test_support.microcosm_build.us_block_location import (
+        synthetic_blocks,
+        write_location_ladder,
+    )
+
+    ladder_path = write_location_ladder(
+        tmp_path / "blocks.npz", synthetic_blocks(3, states=(1, 2, 36))
+    )
+    ladder = load_us_location_ladder(ladder_path)
+    frame = _plausible_hours_frame()
+    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
+    tables["household"]["state_fips"] = [1, 1, 2, 2, 36, 36, 1, 2]
+    frame = Frame(tables, US_SCHEMA, {"household": frame.weights_for("household")})
+    located, _ = with_household_us_block_location(frame, ladder, seed=0)
+    if tamper:
+        tables = {entity: located.table(entity).copy() for entity in located.entities}
+        tables["household"].loc[0, "county_fips"] = "99999"
+        located = Frame(
+            tables, US_SCHEMA, {"household": located.weights_for("household")}
+        )
+    return ladder_path, located
+
+
+def _mark_staging_block_v1(
+    module, args, ladder_path: Path, *, targets_ladder: bool = False
+) -> None:
+    path = module._staging_summary_path(args)
+    summary = json.loads(path.read_text())
+    sha = module._sha256(ladder_path)
+    summary["orchestration"].update(
+        {"location_rule": "block_v1", "location_seed": 0, "location_clones": 1}
+    )
+    summary["household_location"] = {
+        "rule": "us_block_location.population_draw.v1",
+        "block_ladder": {"sha256": sha, "layer_vintages": {}},
+        "block_ladder_path": str(ladder_path),
+    }
+    if targets_ladder:
+        # Under block_v1 the targets' --ladder must be the PUMA ladder staging
+        # recorded (require_block_v1_targets_ladder).
+        summary.setdefault("geography_ladder", {})["sha256"] = module._sha256(
+            args.ladder
+        )
+    path.write_text(json.dumps(summary))
+
+
+def test_finalize_runs_the_block_location_gate_for_a_block_v1_staging_run(
+    tmp_path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    args = _finalize_args(module, tmp_path)
+    ladder_path, frame = _block_located_hours_frame(tmp_path)
+    _mark_staging_block_v1(module, args, ladder_path, targets_ladder=True)
+    message, report = _run_finalize(module, monkeypatch, args, frame)
+    gate = report["gates"]["us_block_location_gate"]
+    assert gate["passed"] is True, gate["failures"]
+    assert "us_block_location_gate" not in message
+    assert report["gates"]["us_puma_ladder_gate"]["passed"] is True
+
+
+def test_finalize_hard_fails_a_block_v1_artifact_whose_geography_left_its_block(
+    tmp_path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    args = _finalize_args(module, tmp_path)
+    ladder_path, frame = _block_located_hours_frame(tmp_path, tamper=True)
+    _mark_staging_block_v1(module, args, ladder_path, targets_ladder=True)
+    message, report = _run_finalize(module, monkeypatch, args, frame)
+    gate = report["gates"]["us_block_location_gate"]
+    assert gate["passed"] is False
+    assert any("county_fips" in failure for failure in gate["failures"])
+    assert "us_block_location_gate" in message
+
+
+def test_finalize_refuses_a_block_v1_run_whose_block_ladder_bytes_moved(
+    tmp_path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    args = _finalize_args(module, tmp_path)
+    ladder_path, frame = _block_located_hours_frame(tmp_path)
+    _mark_staging_block_v1(module, args, ladder_path, targets_ladder=True)
+    ladder_path.write_bytes(b"different ladder bytes")
+    message, report = _run_finalize(module, monkeypatch, args, frame)
+    assert "the block_v1 staging run located households with" in message
+    assert report is None
+
+
+def test_finalize_report_of_a_legacy_staging_run_has_no_block_gate(
+    tmp_path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    args = _finalize_args(module, tmp_path)
+    _message, report = _run_finalize(
+        module, monkeypatch, args, _plausible_hours_frame()
+    )
+    assert "us_block_location_gate" not in report["gates"]
+
+
+def _write_calibrated(
+    module,
+    monkeypatch,
+    tmp_path: Path,
+    frame,
+    *,
+    block_ladder: Path | None,
+    code: dict | None = None,
+):
+    """Run ``_write_calibrated_artifact`` on ``frame`` with its heavy steps stubbed.
+
+    ``block_ladder`` marks the staging summary as a ``block_v1`` run located
+    with that ladder; ``None`` leaves it a legacy run. ``code`` is the code
+    identity calibrate read when it started (default: this checkout's, so the
+    writer's unchanged-code check runs for real and passes).
+    """
+
+    args = _finalize_args(module, tmp_path)
+    args.out_h5.unlink()
+    if block_ladder is not None:
+        _mark_staging_block_v1(module, args, block_ladder)
+        path = module._staging_summary_path(args)
+        summary = json.loads(path.read_text())
+        summary["geography_ladder"] = {
+            "sha256": "c" * 64,
+            "layer_vintages": {"puma": "2020_puma"},
+        }
+        path.write_text(json.dumps(summary))
+    with pd.HDFStore(args.checkpoint_dir / "target_frame_lean.h5", mode="w") as store:
+        store.put("household", frame.table("household")[["household_id"]])
+    # The calibrated write reads the staging H5 in parts, so the frame is
+    # written as the staging file.
+    from microcosm.build.us_runtime.h5_io import (
+        LEGACY_NULLABLE_STAGING_ARTIFACT_KIND,
+        write_nullable_us_h5,
+    )
+
+    write_nullable_us_h5(
+        frame,
+        args.staging_h5,
+        period=module.PERIOD,
+        artifact_kind=LEGACY_NULLABLE_STAGING_ARTIFACT_KIND,
+    )
+    monkeypatch.setattr(module, "_require_local_hours", lambda *a, **k: None)
+    monkeypatch.setattr(
+        module, "_formula_owned_column_names", lambda columns_by_entity: set()
+    )
+    monkeypatch.setattr(
+        module,
+        "_reviewed_null_context",
+        lambda *a, **k: module._ReviewedNullContext({}, frozenset(), set(), None),
+    )
+    # The local-input checks, take-up replays and stored-input contract main
+    # gained since September pass through: these tests read the root
+    # attributes the location rule writes, and the tests above cover those.
+    for name in (
+        "_require_local_immigration",
+        "_require_local_work_disability",
+        "_require_local_income_transfer",
+        "_require_local_ssi_disability",
+        "_require_local_receipt_anchors",
+        "_require_acs_self_employment_identity",
+    ):
+        monkeypatch.setattr(module, name, lambda *a, **k: None)
+    monkeypatch.setattr(
+        module, "_recorded_take_up", lambda identity: {"seed": 0, "assigned_sha256": ""}
+    )
+    monkeypatch.setattr(
+        module,
+        "_with_local_take_up",
+        lambda frame, *, seed: (frame, {"assigned_sha256": ""}),
+    )
+    monkeypatch.setattr(
+        module,
+        "_recorded_ssi_medicaid_take_up",
+        lambda *a, **k: ({"assigned_sha256": "", "assignment_file": ""}, None),
+    )
+    monkeypatch.setattr(
+        module, "_resample_like_materialize", lambda frame, identity: frame
+    )
+    monkeypatch.setattr(
+        module, "_with_recorded_ssi_medicaid_take_up", lambda frame, *a: frame
+    )
+    monkeypatch.setattr(
+        module,
+        "_with_live_stored_inputs",
+        lambda frame: SimpleNamespace(frame=frame, provenance={}),
+    )
+    if code is None:
+        code = module._repo_code_identity(allow_dirty=True)
+    # The run identity materialize records for this staging H5.
+    identity = {"staging_sha256": module._sha256(args.staging_h5)}
+    module._write_calibrated_artifact(
+        args, frame.weights_for("household").values.copy(), identity, {}, code=code
+    )
+    export = json.loads((args.checkpoint_dir / "consumer_export.json").read_text())
+    assert export["code"] == code
+    with pd.HDFStore(args.out_h5, mode="r") as store:
+        attributes = store.get_node("/")._v_attrs
+        return {
+            name: str(attributes[name])
+            for name in attributes._v_attrnames
+            if name.startswith("populace_")
+        }
+
+
+@requires_pytables
+def test_calibrated_artifact_of_a_block_v1_staging_run_records_its_location_rule(
+    tmp_path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    ladder_path, frame = _block_located_hours_frame(tmp_path)
+    attributes = _write_calibrated(
+        module, monkeypatch, tmp_path, frame, block_ladder=ladder_path
+    )
+    assert attributes["populace_location_rule"] == "block_v1"
+    assert attributes["populace_location_seed"] == "0"
+    assert attributes["populace_location_clones"] == "1"
+    assert attributes["populace_block_ladder_sha256"] == module._sha256(ladder_path)
+    assert attributes["populace_puma_ladder_artifact_sha256"] == "c" * 64
+    assert json.loads(attributes["populace_puma_ladder_vintages"]) == {
+        "puma": "2020_puma"
+    }
+
+
+@requires_pytables
+def test_block_v1_calibrated_writer_refuses_a_checkout_that_moved(
+    tmp_path, monkeypatch
+) -> None:
+    """#1311's writer binding holds on the block_v1 writer too: a checkout
+    that left the commit calibrate started at writes no H5."""
+
+    module = _load_tool_module()
+    ladder_path, frame = _block_located_hours_frame(tmp_path)
+    moved = {**module._repo_code_identity(allow_dirty=True), "commit": "f" * 40}
+    monkeypatch.setattr(module, "_repo_code_identity", lambda allow_dirty: moved)
+    with pytest.raises(SystemExit, match="The checkout changed while calibrate ran"):
+        _write_calibrated(
+            module,
+            monkeypatch,
+            tmp_path,
+            frame,
+            block_ladder=ladder_path,
+            code=_STARTED_CODE,
+        )
+    assert not (tmp_path / "out.h5").exists()
+
+
+@requires_pytables
+def test_calibrated_artifact_of_a_legacy_staging_run_has_no_location_attributes(
+    tmp_path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    _ladder_path, frame = _block_located_hours_frame(tmp_path)
+    attributes = _write_calibrated(
+        module, monkeypatch, tmp_path, frame, block_ladder=None
+    )
+    assert not any(name.startswith("populace_location") for name in attributes)
+    assert "populace_block_ladder_sha256" not in attributes
+
+
+def test_block_v1_location_attributes_refuse_a_summary_without_the_puma_ladder_sha(
+    tmp_path,
+) -> None:
+    module = _load_tool_module()
+    args = _finalize_args(module, tmp_path)
+    ladder_path, _ = _block_located_hours_frame(tmp_path)
+    _mark_staging_block_v1(module, args, ladder_path)
+    summary = json.loads(module._staging_summary_path(args).read_text())
+    with pytest.raises(SystemExit, match="no PUMA-ladder sha256"):
+        module.calibrated_location_root_attributes(summary)
+
+
+def test_package_of_a_block_v1_staging_run_records_its_location_rule(
+    tmp_path: Path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module,
+        tmp_path,
+        monkeypatch,
+        hours_report={"passed": True, "failures": [], "detail": {}},
+    )
+    ladder_path, _ = _block_located_hours_frame(tmp_path)
+    _mark_staging_block_v1(module, args, ladder_path)
+    result = module.do_package(args)
+    build_manifest = json.loads(
+        (Path(result["release_dir"]) / "build_manifest.json").read_text()
+    )
+    orchestration = build_manifest["staging_orchestration"]
+    assert orchestration["location_rule"] == "block_v1"
+    assert orchestration["location_seed"] == 0
+    assert orchestration["location_clones"] == 1
+    location = orchestration["household_location"]
+    assert location["rule"] == "us_block_location.population_draw.v1"
+    assert location["block_ladder"]["sha256"] == module._sha256(ladder_path)
+    staging_recipe = build_manifest["refresh_recipe"]["staging"]
+    assert staging_recipe.startswith(module.LEGACY_STAGING_REFRESH_RECIPE)
+    assert "--location-rule block_v1 --location-seed 0" in staging_recipe
+
+
+def test_package_of_a_legacy_staging_run_records_no_location_rule(
+    tmp_path: Path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module,
+        tmp_path,
+        monkeypatch,
+        hours_report={"passed": True, "failures": [], "detail": {}},
+    )
+    result = module.do_package(args)
+    build_manifest = json.loads(
+        (Path(result["release_dir"]) / "build_manifest.json").read_text()
+    )
+    assert list(build_manifest["staging_orchestration"]) == list(
+        module._STAGING_ORCHESTRATION_KEYS
+    )
+    assert (
+        build_manifest["refresh_recipe"]["staging"]
+        == module.LEGACY_STAGING_REFRESH_RECIPE
+    )
+
+
+def test_package_copies_withheld_native_inputs_into_us_source_coverage(
+    tmp_path: Path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module,
+        tmp_path,
+        monkeypatch,
+        hours_report={"passed": True, "failures": [], "detail": {}},
+    )
+    summary_path = module._staging_summary_path(args)
+    summary = json.loads(summary_path.read_text())
+    summary.setdefault("orchestration", {})["provenance"] = {
+        "withheld_native_inputs": {
+            "is_unmarried_partner_of_household_head": (
+                "the base carries no such column"
+            )
+        }
+    }
+    summary_path.write_text(json.dumps(summary))
+    result = module.do_package(args)
+    coverage = json.loads(
+        (Path(result["release_dir"]) / "us_source_coverage.json").read_text()
+    )
+    assert coverage["withheld_native_inputs"] == {
+        "is_unmarried_partner_of_household_head": "the base carries no such column"
+    }
+
+
+@requires_pytables
+def test_block_location_gate_passes_on_the_written_calibrated_bytes(
+    tmp_path, monkeypatch
+) -> None:
+    """Finalize gates the H5 it reloads; empty place/SLD/CBSA codes must survive."""
+
+    from microcosm.build.us_runtime.block_location import (
+        load_us_location_ladder,
+        us_block_location_gate,
+    )
+
+    module = _load_tool_module()
+    load_columns = module._load_calibrated_columns
+    ladder_path, frame = _block_located_hours_frame(tmp_path)
+    household = frame.table("household")
+    assert (household["place_fips"] == "").any() or (household["sldl"] == "").any()
+    _write_calibrated(module, monkeypatch, tmp_path, frame, block_ladder=ladder_path)
+    # Through finalize's own column list, which must carry every column the
+    # block-location check reads.
+    written = load_columns(
+        tmp_path / "out.h5",
+        module._finalize_columns(),
+        module._finalize_column_prefixes(),
+    ).table("household")
+    gate = us_block_location_gate(written, load_us_location_ladder(ladder_path))
+    assert gate.passed, gate.failures
+
+
+def test_finalize_refuses_a_block_v1_run_whose_targets_ladder_is_not_the_staged_one(
+    tmp_path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    args = _finalize_args(module, tmp_path)
+    ladder_path, frame = _block_located_hours_frame(tmp_path)
+    _mark_staging_block_v1(module, args, ladder_path, targets_ladder=True)
+    path = module._staging_summary_path(args)
+    summary = json.loads(path.read_text())
+    summary["geography_ladder"]["sha256"] = "d" * 64
+    path.write_text(json.dumps(summary))
+    with pytest.raises(SystemExit, match="is not the PUMA ladder the block_v1"):
+        module.require_block_v1_targets_ladder(summary, module._sha256(args.ladder))
+    with pytest.raises(SystemExit, match="is not the PUMA ladder the block_v1"):
+        module.calibrated_location_root_attributes(
+            summary, targets_ladder_sha256=module._sha256(args.ladder)
+        )
+    # A legacy staging run is never refused on this account.
+    legacy = json.loads(json.dumps(summary))
+    legacy.pop("household_location")
+    for key in ("location_rule", "location_seed", "location_clones"):
+        legacy["orchestration"].pop(key, None)
+    module.require_block_v1_targets_ladder(legacy, "e" * 64)
+
+
+# --- finalize and package read only the columns their checks read ---
+
+#: Columns some check reads only when the file stores them; the comparison
+#: below runs with and without them.
+_CONDITIONALLY_READ_COLUMNS = {
+    "person": (
+        "weeks_worked",
+        "AGEP",
+        "ssi_reported",
+        "person_support_clone_index",
+        "person_spine_source_id",
+        "person_support_channel",
+        "person_source_id",
+    ),
+    "household": ("tract_geoid", "VEH", "household_support_channel"),
+    "spm_unit": ("spm_unit_spm_universe_status",),
+}
+
+
+def _every_checked_column_frame(*, conditional: bool, asec_record_type: bool = False):
+    """A calibrated frame storing every column a finalize or package check
+    reads, columns no check reads, and (``conditional``) the columns some
+    checks read only when stored. ``asec_record_type`` also stores an ASEC
+    record-type field, whose presence the SPM check refuses."""
+
+    from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+
+    generator = np.random.default_rng(29)
+    household_ids = np.arange(1, 7, dtype=np.int64)
+    household_spines = ["asec_puf"] * 3 + ["acs_2024_1yr"] * 3
+    person_households = np.repeat(household_ids, 2)
+    persons = len(person_households)
+    person_spines = [household_spines[household - 1] for household in person_households]
+    acs = np.asarray([spine == "acs_2024_1yr" for spine in person_spines])
+
+    def strings(values):
+        return pd.array(values, dtype=pd.StringDtype("python", na_value=np.nan))
+
+    def flags(probability=0.5):
+        return generator.random(persons) < probability
+
+    def amounts(scale=1_000.0):
+        return np.round(generator.uniform(0, scale, persons), 2)
+
+    person = {
+        "person_id": np.arange(1, persons + 1, dtype=np.int64),
+        "person_household_id": person_households,
+        "person_tax_unit_id": person_households * 10,
+        "person_spm_unit_id": person_households * 100,
+        "person_family_id": person_households * 1000,
+        "person_marital_unit_id": np.arange(1, persons + 1, dtype=np.int64),
+        "person_spine": strings(person_spines),
+        "weekly_hours_worked_before_lsr": generator.choice([0.0, 20.0, 40.0], persons),
+        "hours_worked_last_week": generator.choice([0.0, 18.0, 41.0], persons),
+        "weeks_worked": generator.choice([0.0, 26.0, 52.0], persons),
+        "age": generator.choice([8.0, 16.0, 35.0, 70.0], persons),
+        "AGEP": np.where(
+            acs, generator.choice([8.0, 16.0, 35.0, 70.0], persons), np.nan
+        ),
+        "is_snap_abawd_discretionary_exempt": flags(0.1),
+        "takes_up_medicare_if_eligible": flags(0.9),
+        "takes_up_head_start_if_eligible": flags(0.4),
+        "HINS3": np.where(acs, generator.choice([1.0, 2.0], persons), np.nan),
+        "ssn_card_type": strings(
+            generator.choice(["CITIZEN", "NONE", "OTHER_NON_CITIZEN"], persons)
+        ),
+        "immigration_status_str": strings(
+            generator.choice(
+                ["CITIZEN", "LEGAL_PERMANENT_RESIDENT", "UNDOCUMENTED"], persons
+            )
+        ),
+        "years_since_us_entry": generator.choice([2.0, 5.0, 30.0], persons),
+        "CIT": np.where(acs, generator.choice([1.0, 4.0, 5.0], persons), np.nan),
+        "is_disabled": flags(0.2),
+        "is_blind": flags(0.05),
+        **{
+            item: np.where(acs, generator.choice([1.0, 2.0], persons), np.nan)
+            for item in ("DDRS", "DEAR", "DEYE", "DOUT", "DPHY", "DREM")
+        },
+        "SSIP": np.where(acs, generator.choice([0.0, 500.0], persons), np.nan),
+        **{
+            column: amounts()
+            for column in (
+                "child_support_received",
+                "child_support_expense",
+                "workers_compensation",
+                "disability_benefits",
+                "taxable_401k_distributions",
+                "taxable_403b_distributions",
+                "taxable_sep_distributions",
+                "keogh_distributions",
+                "tax_exempt_ira_distributions",
+            )
+        },
+        "meets_ssi_disability_criteria": flags(0.3),
+        "ssi_reported": flags(0.1),
+        "takes_up_ssi_if_eligible": flags(0.6),
+        "takes_up_medicaid_if_eligible": flags(0.7),
+        "HINS4": np.where(acs, generator.choice([1.0, 2.0], persons), np.nan),
+        "RELSHIPP": np.where(
+            acs, generator.choice([20.0, 21.0, 25.0], persons), np.nan
+        ),
+        "PAP": np.where(acs, generator.choice([0.0, 100.0], persons), np.nan),
+        "detailed_occupation_recode": generator.integers(1, 50, persons),
+        "detailed_industry_recode": generator.integers(1, 50, persons),
+        "major_industry_recode": generator.integers(1, 15, persons),
+        "worked_last_year": flags(0.6),
+        "SEMP": np.where(acs, 0.0, np.nan),
+        "ADJINC": np.where(acs, 1_021_000.0, np.nan),
+        "self_employment_income_before_lsr": np.zeros(persons),
+        "farm_operations_income": np.zeros(persons),
+        "partnership_self_employment_net_earnings": np.zeros(persons),
+        "sstb_self_employment_income_before_lsr": np.zeros(persons),
+        "partnership_income": np.zeros(persons),
+        "s_corp_income": np.zeros(persons),
+        "passive_partnership_s_corp_income": np.zeros(persons),
+        "tax_unit_role_input": strings(["HEAD", "SPOUSE"] * (persons // 2)),
+        "is_spm_independent_minor_role": np.zeros(persons, dtype=bool),
+        "SPM_ID": np.where(acs, np.nan, person_households * 7.0),
+        "person_support_clone_index": np.zeros(persons, dtype=np.int64),
+        "person_spine_source_id": np.arange(500, 500 + persons, dtype=np.int64),
+        "person_support_channel": strings(person_spines),
+        "person_source_id": np.arange(900, 900 + persons, dtype=np.int64),
+        # Read by no finalize or package check.
+        "employment_income": amounts(50_000.0),
+        "unread_text": strings(["unread"] * persons),
+        "unread_flag": flags(),
+    }
+    household = {
+        "household_id": household_ids,
+        "household_spine": strings(household_spines),
+        "state_fips": np.array([6, 36, 48, 6, 36, 48], dtype=np.int64),
+        "puma": strings(
+            ["0603701", "3603801", "4804601", "0603702", "3603802", "4804602"]
+        ),
+        "congressional_district_geoid": strings(
+            ["0601", "3610", "4807", "0602", "3611", "4808"]
+        ),
+        "county_fips": strings(["06037", "36061", "48201", "06037", "36047", "48113"]),
+        "county_fips_2023": strings(
+            ["06037", "36061", "48201", "06037", "36047", "48113"]
+        ),
+        "tract_geoid": strings(
+            [
+                "06037101110",
+                # In Kings County, not county_fips_2023's New York County: the
+                # PUMA ladder check reports the disagreement.
+                "36047000100",
+                "48201100000",
+                "06037101120",
+                "36047000200",
+                "48113000100",
+            ]
+        ),
+        "household_vehicles_owned": np.array([1.0, 2.0, 0.0, 1.0, 3.0, 2.0]),
+        "VEH": np.array([np.nan, np.nan, np.nan, 1.0, 3.0, 2.0]),
+        # Housing units only: a group-quarters household of two persons stops
+        # the SPM check before most of its reads.
+        "TYPEHUGQ": np.array([np.nan, np.nan, np.nan, 1.0, 1.0, 1.0]),
+        "FS": np.array([np.nan, np.nan, np.nan, 1.0, 2.0, 2.0]),
+        # The other origin's tag: the SPM check reads it only when
+        # household_spine is not stored, and would then classify differently.
+        "household_support_channel": strings(
+            ["acs" if spine == "asec_puf" else "asec_puf" for spine in household_spines]
+        ),
+        "net_worth": np.round(generator.uniform(0, 1e5, 6), 2),
+    }
+    spm_unit = {
+        "spm_unit_id": household_ids * 100,
+        "spm_unit_spine": strings(household_spines),
+        "takes_up_snap_if_eligible": np.array([True, False, True, True, False, True]),
+        "takes_up_tanf_if_eligible": np.array([False, True, False, True, False, False]),
+        "receives_snap": np.array([True, False, False, True, False, False]),
+        "receives_tanf": np.array([False, False, False, True, False, False]),
+        "receives_housing_assistance": np.array(
+            [False, True, False, False, True, False]
+        ),
+        "takes_up_housing_assistance_if_eligible": np.array(
+            [True, True, False, True, True, False]
+        ),
+        "spm_unit_spm_universe_status": strings(["IN_UNIVERSE"] * 6),
+        "spm_unit_energy_subsidy": np.zeros(6),
+    }
+    tables = {
+        "person": pd.DataFrame(person),
+        "household": pd.DataFrame(household),
+        "tax_unit": pd.DataFrame(
+            {
+                "tax_unit_id": household_ids * 10,
+                "filing_status_input": strings(["JOINT"] * 6),
+            }
+        ),
+        "spm_unit": pd.DataFrame(spm_unit),
+        "family": pd.DataFrame({"family_id": household_ids * 1000}),
+        "marital_unit": pd.DataFrame(
+            {"marital_unit_id": np.arange(1, persons + 1, dtype=np.int64)}
+        ),
+    }
+    if not conditional:
+        for entity, columns in _CONDITIONALLY_READ_COLUMNS.items():
+            tables[entity] = tables[entity].drop(columns=list(columns))
+    if asec_record_type:
+        tables["household"]["H_TYPE"] = 1.0
+    return Frame(
+        tables,
+        US_SCHEMA,
+        {
+            "household": Weights(
+                np.array([120.0, 80.0, 45.5, 300.25, 12.0, 61.0]),
+                WeightKind.CALIBRATED,
+            )
+        },
+    )
+
+
+def _check_outcome(check, frame) -> str:
+    """A check's result, or the exception it raised, as comparable text."""
+
+    from dataclasses import asdict, is_dataclass
+
+    try:
+        result = check(frame)
+    except (Exception, SystemExit) as error:  # noqa: BLE001 - compared, not handled
+        return f"raised {type(error).__name__}: {error}"
+    if is_dataclass(result):
+        result = asdict(result)
+    return json.dumps(result, default=repr)
+
+
+def _finalize_checks(module):
+    from microcosm.build.us_runtime.hours_worked import (
+        US_HOURS_WORKED_POOL_OUTPUT_COLUMNS,
+        us_hours_worked_signal_gate,
+    )
+    from microcosm.build.us_runtime.puma_ladder import us_puma_ladder_gate
+
+    def household_weights(frame):
+        return np.asarray(frame.weights_for("household").values, dtype=np.float64)
+
+    return {
+        "local hours": lambda frame: module._local_hours_gate(
+            frame, {"reviewed_engine_input_nulls": []}
+        ),
+        "PUMA ladder": lambda frame: us_puma_ladder_gate(
+            frame.table("household"), household_weights(frame)
+        ),
+        "spine composition": lambda frame: module.spine_composition(
+            frame.table("household"), frame.table("person"), household_weights(frame)
+        ),
+        "hours worked": lambda frame: us_hours_worked_signal_gate(
+            frame, required_columns=US_HOURS_WORKED_POOL_OUTPUT_COLUMNS
+        ),
+        "take-up": lambda frame: module.acs_local_take_up_signal_gate(frame),
+        "immigration": lambda frame: module.acs_local_immigration_signal_gate(frame),
+        "work disability": lambda frame: module.acs_local_work_disability_signal_gate(
+            frame, receipt=None, require_weeks_worked=False
+        ),
+        "income transfer": lambda frame: module.acs_local_income_transfer_signal_gate(
+            frame, receipt=None
+        ),
+        "SSI disability": lambda frame: module.acs_local_ssi_disability_signal_gate(
+            frame, receipt=None
+        ),
+        "SSI and Medicaid take-up": (
+            lambda frame: module.acs_local_ssi_medicaid_take_up_signal_gate(
+                frame, receipt=None
+            )
+        ),
+        "receipt anchors": lambda frame: module.acs_local_receipt_anchor_signal_gate(
+            frame, receipt=None
+        ),
+    }
+
+
+def _package_checks(module):
+    # The real SPM check: an autouse fixture in this module replaces the
+    # module attribute with one that always passes.
+    check_release_spm_measurement = _REAL_CHECK_RELEASE_SPM_MEASUREMENT
+
+    return {
+        "work experience": lambda frame: (
+            module.require_us_occupation_and_work_experience_inputs(
+                frame.table("person"), label="calibrated H5"
+            )
+        ),
+        "SPM measurement, universe not an engine input": lambda frame: (
+            check_release_spm_measurement(frame, engine_scopes_universe=False)
+        ),
+        "SPM measurement, universe an engine input": lambda frame: (
+            check_release_spm_measurement(frame, engine_scopes_universe=True)
+        ),
+        "local hours": lambda frame: module._local_hours_gate(
+            frame, {"reviewed_engine_input_nulls": []}
+        ),
+        "self-employment identity": lambda frame: (
+            module._require_acs_self_employment_identity(frame)
+        ),
+    }
+
+
+_FIXTURE_VARIANTS = {
+    "stored": {"conditional": True},
+    "not-stored": {"conditional": False},
+    "asec-record-type": {"conditional": True, "asec_record_type": True},
+}
+
+
+def _step_columns_and_checks(module, step: str):
+    if step == "finalize":
+        return module._finalize_columns(), _finalize_checks(module)
+    return module._package_columns(), _package_checks(module)
+
+
+@requires_pytables
+@pytest.mark.parametrize("variant", list(_FIXTURE_VARIANTS))
+@pytest.mark.parametrize("step", ["finalize", "package"])
+def test_finalize_and_package_checks_give_the_whole_loads_results(
+    tmp_path, step, variant
+) -> None:
+    """Each check finalize or package runs gives, on the columns the step
+    loads, exactly what it gives on the whole frame: the same result or the
+    same refusal. A check that reads a stored column the step leaves out
+    raises instead of reading it as absent, so a short column list fails here.
+    """
+
+    from microcosm.build.us_runtime.h5_io import load_legacy_calibrated_us_h5
+
+    module = _load_tool_module()
+    path = tmp_path / "calibrated.h5"
+    _write_frame_h5(path, _every_checked_column_frame(**_FIXTURE_VARIANTS[variant]))
+    whole = load_legacy_calibrated_us_h5(path)
+    columns, checks = _step_columns_and_checks(module, step)
+    loaded = module._load_calibrated_columns(path, columns)
+    # The step loads a strict subset of the stored person columns.
+    assert set(loaded.table("person").columns) < set(whole.table("person").columns)
+    assert "employment_income" not in set(loaded.table("person").columns)
+    for name, check in checks.items():
+        assert _check_outcome(check, loaded) == _check_outcome(check, whole), name
+
+
+#: Listed columns whose absence no check's result on the comparison fixture
+#: shows, per step and fixture variant, and why. Every other listed column the
+#: fixture stores must change some check's result when the step does not
+#: load it.
+_CHANNEL_FALLBACK = (
+    "the SPM check reads it only when household_spine is not stored, and the "
+    "fixture stores household_spine"
+)
+_AFTER_RECORD_TYPE_REFUSAL = (
+    "the SPM check refuses the stored ASEC record-type field before it reads this"
+)
+_COLUMNS_THE_FIXTURE_DOES_NOT_EXERCISE = {
+    ("finalize", "stored"): {},
+    ("finalize", "asec-record-type"): {},
+    ("package", "stored"): {"household_support_channel": _CHANNEL_FALLBACK},
+    ("package", "asec-record-type"): {
+        "household_support_channel": _CHANNEL_FALLBACK,
+        "SPM_ID": _AFTER_RECORD_TYPE_REFUSAL,
+        "spm_unit_spm_universe_status": _AFTER_RECORD_TYPE_REFUSAL,
+    },
+}
+
+
+@requires_pytables
+@pytest.mark.parametrize("variant", ["stored", "asec-record-type"])
+@pytest.mark.parametrize("step", ["finalize", "package"])
+def test_the_comparison_fixture_exercises_every_listed_column(
+    tmp_path, step, variant
+) -> None:
+    """Leaving any listed column out of the step's load changes some check's
+    result (or raises), so the comparison above would catch a short list for
+    every column the fixture stores, including columns read only through
+    ``table.columns``, which the unloaded-column guard does not see."""
+
+    from microcosm.build.us_runtime.h5_io import load_legacy_calibrated_us_h5
+
+    module = _load_tool_module()
+    path = tmp_path / "calibrated.h5"
+    _write_frame_h5(path, _every_checked_column_frame(**_FIXTURE_VARIANTS[variant]))
+    whole = load_legacy_calibrated_us_h5(path)
+    columns, checks = _step_columns_and_checks(module, step)
+    expected = {name: _check_outcome(check, whole) for name, check in checks.items()}
+    unexercised = []
+    for entity, listed in columns.items():
+        for column in listed:
+            if column not in whole.table(entity).columns:
+                continue
+            shorter = {
+                **columns,
+                entity: tuple(name for name in listed if name != column),
+            }
+            loaded = module._load_calibrated_columns(path, shorter)
+            if all(
+                _check_outcome(check, loaded) == expected[name]
+                for name, check in checks.items()
+            ):
+                unexercised.append(column)
+    assert set(unexercised) == set(
+        _COLUMNS_THE_FIXTURE_DOES_NOT_EXERCISE[step, variant]
+    )
+
+
+@requires_pytables
+def test_finalize_loads_every_stored_congressional_district_plan(tmp_path) -> None:
+    """The block-location check reads one column per congressional district
+    plan the ladder carries; finalize loads every stored plan column."""
+
+    module = _load_tool_module()
+    frame = _every_checked_column_frame(conditional=True)
+    path = tmp_path / "calibrated.h5"
+    tables = {entity: frame.table(entity) for entity in frame.entities}
+    tables["household"] = tables["household"].assign(
+        congressional_district_geoid__cd118="0601"
+    )
+    from microcosm.frame import US_SCHEMA, Frame
+
+    _write_frame_h5(
+        path,
+        Frame(tables, US_SCHEMA, {"household": frame.weights_for("household")}),
+    )
+    loaded = module._load_calibrated_columns(
+        path, module._finalize_columns(), module._finalize_column_prefixes()
+    )
+    assert "congressional_district_geoid__cd118" in loaded.table("household")
+
+
+# ---------------------------------------------------------------------------
+# Each stage's memory footprint and CPU time (microcosm.build.stage_resource_use)
+# ---------------------------------------------------------------------------
+
+#: The checkpoint file each stage's resource use is kept in until ``package``
+#: writes it to the manifests; stages may run in separate invocations.
+_STAGE_RESOURCE_USE_FILE = "stage_resource_use.json"
+_LOCAL_STAGE_FIGURES = (
+    "tree_peak_footprint_bytes",
+    "main_process_peak_footprint_bytes",
+    "largest_child_peak_footprint_bytes",
+    "tree_cpu_user_seconds",
+    "tree_cpu_system_seconds",
+    "footprint_readings",
+    "wall_seconds",
+)
+
+
+def _local_stage_entry(stage_id: str, run_id: str = "earlier-run") -> dict:
+    return {
+        "run_id": run_id,
+        "stage_id": stage_id,
+        "status": "completed",
+        **{name: 1 for name in _LOCAL_STAGE_FIGURES},
+    }
+
+
+def _run_local_main_with_stubbed_stages(module, monkeypatch, checkpoint, stages):
+    """Run ``main`` for ``stages`` with each stage's work replaced by nothing."""
+    import contextlib
+
+    # hh_chunk, which the parser always gives, sizes the run's resource plan
+    # (tracker task 1.8 · 4).
+    args = SimpleNamespace(
+        stages=list(stages), checkpoint_dir=checkpoint, hh_chunk=40_000
+    )
+    monkeypatch.setattr(module, "_parse_args", lambda argv: args)
+    for name in (
+        "do_materialize",
+        "do_calibrate",
+        "do_qa",
+        "do_finalize",
+        "do_package",
+    ):
+        # The package stage is also handed the resource plans its manifests
+        # record.
+        monkeypatch.setattr(module, name, lambda stage_args, **options: None)
+    monkeypatch.setattr(
+        module,
+        "_local_gate_shadow_stage",
+        lambda stage_args, stage: contextlib.nullcontext(),
+    )
+    return module.main([])
+
+
+def test_each_stage_s_resource_use_reaches_its_end_event_and_the_checkpoint(
+    tmp_path: Path, monkeypatch, fake_telemetry_emitters
+) -> None:
+    module = _load_tool_module()
+    checkpoint = tmp_path / "ckpt"
+
+    assert (
+        _run_local_main_with_stubbed_stages(
+            module, monkeypatch, checkpoint, ["materialize", "calibrate"]
+        )
+        == 0
+    )
+
+    [emitter] = fake_telemetry_emitters
+    ended = {
+        event["stage_id"]: event["details"]
+        for event in emitter.events
+        if event["event_type"] == "stage" and event["status"] == "completed"
+    }
+    assert set(ended) == {"materialize", "calibrate"}
+    for details in ended.values():
+        assert set(_LOCAL_STAGE_FIGURES) <= set(details)
+    entries = json.loads((checkpoint / _STAGE_RESOURCE_USE_FILE).read_text())
+    assert [(entry["stage_id"], entry["status"]) for entry in entries] == [
+        ("materialize", "completed"),
+        ("calibrate", "completed"),
+    ]
+    assert {entry["run_id"] for entry in entries} == {emitter.run.run_id}
+
+
+def test_a_stage_run_again_replaces_its_entry_and_those_of_later_stages(
+    tmp_path: Path, monkeypatch, fake_telemetry_emitters
+) -> None:
+    """The checkpoint describes the stages that made its current files: a stage
+    run again replaces them, and the files of every stage after it."""
+    module = _load_tool_module()
+    checkpoint = tmp_path / "ckpt"
+    checkpoint.mkdir()
+    (checkpoint / _STAGE_RESOURCE_USE_FILE).write_text(
+        json.dumps(
+            [
+                _local_stage_entry("materialize"),
+                _local_stage_entry("calibrate"),
+                _local_stage_entry("qa"),
+            ]
+        )
+    )
+
+    _run_local_main_with_stubbed_stages(module, monkeypatch, checkpoint, ["calibrate"])
+
+    [emitter] = fake_telemetry_emitters
+    entries = json.loads((checkpoint / _STAGE_RESOURCE_USE_FILE).read_text())
+    assert [(entry["stage_id"], entry["run_id"]) for entry in entries] == [
+        ("materialize", "earlier-run"),
+        ("calibrate", emitter.run.run_id),
+    ]
+
+
+def test_package_records_each_stage_s_resource_use_in_both_manifests(
+    tmp_path: Path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module,
+        tmp_path,
+        monkeypatch,
+        hours_report={"passed": True, "failures": [], "detail": {}},
+    )
+    entries = [_local_stage_entry(stage) for stage in ("materialize", "calibrate")]
+    (args.checkpoint_dir / _STAGE_RESOURCE_USE_FILE).write_text(json.dumps(entries))
+
+    result = module.do_package(args)
+
+    release_dir = Path(result["release_dir"])
+    expected = {
+        "memory_measure": "footprint",
+        "reading_interval_seconds": 0.5,
+        "stages": entries,
+    }
+    build_manifest = json.loads((release_dir / "build_manifest.json").read_text())
+    release_manifest = json.loads((release_dir / "release_manifest.json").read_text())
+    assert build_manifest.get("stage_resource_use") == expected
+    # The build-folder layout moves the build object's fields to the release
+    # manifest's top level (microcosm#1570), as it moves the others.
+    assert release_manifest.get("stage_resource_use") == expected
+
+
+def test_package_without_recorded_stages_records_an_empty_list(
+    tmp_path: Path, monkeypatch
+) -> None:
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module,
+        tmp_path,
+        monkeypatch,
+        hours_report={"passed": True, "failures": [], "detail": {}},
+    )
+
+    result = module.do_package(args)
+
+    build_manifest = json.loads(
+        (Path(result["release_dir"]) / "build_manifest.json").read_text()
+    )
+    assert build_manifest.get("stage_resource_use", {}).get("stages") == []
+
+
+def test_a_malformed_checkpoint_entry_file_stops_no_stage(
+    tmp_path: Path, monkeypatch, fake_telemetry_emitters, capsys
+) -> None:
+    """The entries are run metadata: a file that can't be read warns, and the
+    stage runs and records its entry afresh."""
+    module = _load_tool_module()
+    checkpoint = tmp_path / "ckpt"
+    checkpoint.mkdir()
+    (checkpoint / _STAGE_RESOURCE_USE_FILE).write_text("{not json")
+
+    assert (
+        _run_local_main_with_stubbed_stages(
+            module, monkeypatch, checkpoint, ["materialize"]
+        )
+        == 0
+    )
+
+    entries = json.loads((checkpoint / _STAGE_RESOURCE_USE_FILE).read_text())
+    assert [entry["stage_id"] for entry in entries] == ["materialize"]
+    assert _STAGE_RESOURCE_USE_FILE in capsys.readouterr().err
+
+
+def test_package_with_a_malformed_entry_file_records_no_stages(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module,
+        tmp_path,
+        monkeypatch,
+        hours_report={"passed": True, "failures": [], "detail": {}},
+    )
+    (args.checkpoint_dir / _STAGE_RESOURCE_USE_FILE).write_text("[1, 2")
+
+    result = module.do_package(args)
+
+    build_manifest = json.loads(
+        (Path(result["release_dir"]) / "build_manifest.json").read_text()
+    )
+    assert build_manifest["stage_resource_use"]["stages"] == []
+    assert _STAGE_RESOURCE_USE_FILE in capsys.readouterr().err

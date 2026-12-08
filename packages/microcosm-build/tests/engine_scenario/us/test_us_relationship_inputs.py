@@ -12,80 +12,23 @@ class TestCoverageAndExclusion:
         assert set(_OUTPUTS) <= manifest.required_columns
         assert set(_OUTPUTS).isdisjoint(manifest.reviewed_exclusions)
 
-    def test_unmarried_partner_exclusion_is_source_unavailability(self) -> None:
-        entry = _known_gap(_UNMARRIED_PARTNER)
-        evidence = entry["evidence"]
-
-        assert entry["reason"].startswith("SOURCE UNAVAILABILITY WITH EVIDENCE:")
-        assert evidence["classification"] == "source_unavailability"
-        assert evidence["retired_derivation"] == {
-            "repository_owner": "PolicyEngine",
-            "repository_name_parts": ["policyengine-", "us-data"],
-            "commit": "42ed5d45c56df80d754fbe24cce21cfeb8d05cbe",
-            "path_parts": [
-                "policyengine_",
-                "us_data",
-                "datasets",
-                "cps",
-                "cps.py",
-            ],
-            "lines": "1214-1221",
-        }
-        assert evidence["required_person_columns"] == ["PERRP"]
-        assert all(
-            "PERRP" in item["missing_person_columns"]
-            for item in evidence["hermetic_inputs"]
+    def test_unmarried_partner_is_required_not_excluded(self) -> None:
+        payload = json.loads(
+            files("microcosm.build.us")
+            .joinpath("ecps_parity_known_gaps.json")
+            .read_text(encoding="utf-8")
         )
-        assert evidence["semantic_non_substitutes"]["rejection"].startswith(
-            "Using only the 2024"
-        )
+        assert _UNMARRIED_PARTNER not in payload["known_gaps"]
 
         manifest = load_release_input_coverage_manifest()
-        assert manifest.reviewed_exclusions[_UNMARRIED_PARTNER] == entry["reason"]
-
-    def test_locked_artifacts_confirm_source_presence_and_absence(self) -> None:
-        summary = json.loads(
-            (ROOT / "experiments/build_j_recert/base_j.summary.json").read_text()
-        )
-        paths = {
-            Path(item["path"]).name: Path(item["path"])
-            for item in summary["base_source"]["sources"]
-        }
-        if not all(path.is_file() for path in paths.values()):
-            pytest.skip("SHA-locked ASEC artifacts are not mounted")
-
-        evidence = _known_gap(_UNMARRIED_PARTNER)["evidence"]
-        expected_heads = {2022: 56_839, 2023: 56_251, 2024: 55_762}
-        for item in evidence["hermetic_inputs"]:
-            path = paths[item["filename"]]
-            assert _sha256(path) == item["sha256"]
-            with pd.HDFStore(path, mode="r") as store:
-                person = store["person"]
-            assert set(item["missing_person_columns"]).isdisjoint(person.columns)
-            assert {"PH_SEQ", "P_SEQ", "A_MARITL"} <= set(person.columns)
-            year = int(item["filename"].split("_")[-1].split(".")[0])
-            assert int((person["P_SEQ"] == 1).sum()) == expected_heads[year]
-            assert (
-                person.groupby("PH_SEQ")["P_SEQ"].apply(lambda x: (x == 1).sum()) == 1
-            ).all()
-            if year < 2024:
-                recoded, source = _with_relationship_recode(person)
-                assert source == "derived:line_spouse_parent"
-                assert int((recoded["A_EXPRRP"] == 13).sum()) == 0
-            else:
-                assert (
-                    int((person["PECOHAB"] > 0).sum()) == item["positive_pecohab_rows"]
-                )
-                assert (
-                    int((person["A_EXPRRP"] == 13).sum())
-                    == item["a_exprrp_partner_or_roommate_rows"]
-                )
+        assert _UNMARRIED_PARTNER in manifest.required_columns
+        assert _UNMARRIED_PARTNER not in manifest.reviewed_exclusions
 
 
-def test_policyengine_2_2_1_contract_and_live_bindings() -> None:
+def test_policyengine_2_145_3_contract_and_live_bindings() -> None:
     from policyengine_us import CountryTaxBenefitSystem, Simulation
 
-    assert version("policyengine-us") == "2.2.1"
+    assert version("policyengine-us") == "2.145.3"
     variables = CountryTaxBenefitSystem().variables
     for name in _OUTPUTS:
         variable = variables[name]
@@ -96,6 +39,7 @@ def test_policyengine_2_2_1_contract_and_live_bindings() -> None:
     assert str(variables[_HEAD].definition_period).lower() == "eternity"
     assert str(variables[_SEPARATED].definition_period).lower() == "year"
     assert str(variables[_SURVIVING].definition_period).lower() == "year"
+    assert str(variables[_UNMARRIED_PARTNER].definition_period).lower() == "year"
 
     common = {
         "people": {
@@ -134,3 +78,41 @@ def test_policyengine_2_2_1_contract_and_live_bindings() -> None:
         .value
         == "Head of household"
     )
+
+    # The engine's one consumer: the SPM childcare earnings cap counts an
+    # unmarried partner of the reference person when there is no spouse.
+    partnered = {
+        "people": {
+            "reference_person": {
+                "age": {"2024": 35},
+                "employment_income": {"2024": 40_000},
+                "is_household_head": {"2024": True},
+                "is_tax_unit_head": {"2024": True},
+            },
+            "partner": {
+                "age": {"2024": 33},
+                "employment_income": {"2024": 2_500},
+                "is_tax_unit_head": {"2024": True},
+                _UNMARRIED_PARTNER: {"2024": True},
+            },
+            "child": {"age": {"2024": 8}},
+        },
+        "tax_units": {
+            "reference_unit": {"members": ["reference_person", "child"]},
+            "partner_unit": {"members": ["partner"]},
+        },
+        "spm_units": {
+            "spm_unit": {"members": ["reference_person", "partner", "child"]}
+        },
+        "households": {
+            "household": {
+                "members": ["reference_person", "partner", "child"],
+                "state_code": {"2024": "CA"},
+            }
+        },
+    }
+    cap = "spm_unit_head_spouse_earned_cap"
+    assert Simulation(situation=partnered).calculate(cap, 2024)[0] == 2_500
+    unpartnered = json.loads(json.dumps(partnered))
+    unpartnered["people"]["partner"].pop(_UNMARRIED_PARTNER)
+    assert Simulation(situation=unpartnered).calculate(cap, 2024)[0] == 40_000

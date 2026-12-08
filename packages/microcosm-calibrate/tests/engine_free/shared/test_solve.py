@@ -9,6 +9,7 @@ a record budget with L0.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import importlib.util
 import inspect
@@ -28,6 +29,7 @@ from microcosm.calibrate import (
     L0RefitResult,
     Target,
     TargetSet,
+    build_constraint_matrix,
     calibrate,
     calibrate_l0_refit,
     default_target_loss_scales,
@@ -38,6 +40,7 @@ from microcosm.calibrate import (
 )
 from microcosm.calibrate import solve as solve_module
 from microcosm.calibrate.gates import hard_concrete_open_probability_threshold
+from microcosm.calibrate.initialization import contribution_initialization
 from microcosm.frame import EntitySchema, Frame, WeightKind, Weights
 from test_support.paths import paths_for
 
@@ -741,6 +744,107 @@ def test_budget_search_default_preserves_legacy_optimizer_call(
     assert len(result) == 4
 
 
+def test_budget_search_stops_when_the_bracket_narrows_onto_a_probe(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """microcosm#1301: a count that jumps across the budget between two
+    penalties never settles; the bisection narrows onto the jump and stops as
+    ``bracket_exhausted`` instead of re-probing a penalty it has measured."""
+
+    jump = 10.0**-3.3
+
+    def fake_optimize(*args, **kwargs):
+        count = 10 if kwargs["l0_lambda"] < jump else 0
+        return np.concatenate((np.ones(count), np.zeros(10 - count))), np.zeros(1)
+
+    monkeypatch.setattr(solve_module, "_optimize", fake_optimize)
+    receipt: dict[str, object] = {}
+    solve_module._search_l0_lambda_for_budget(
+        None,
+        None,
+        None,
+        None,
+        10.0,
+        np.ones(10),
+        target_records=5,
+        epochs=1,
+        learning_rate=0.1,
+        conserve_mass=False,
+        max_weight_ratio=None,
+        l2_lambda=0.0,
+        init_mean=0.9,
+        temperature=0.25,
+        seed=0,
+        prune_atol=1e-6,
+        initial_lambda=None,
+        budget_iters=60,
+        search_receipt=receipt,
+    )
+
+    assert receipt["stopped_on"] == solve_module.BUDGET_STOP_BRACKET
+    assert receipt["search_bracket"] == {"lower": 1e-7, "upper": 10.0}
+    probed = np.log10([probe["l0_lambda"] for probe in receipt["probes"]])
+    assert receipt["evaluations"] == len(probed) < 60
+    gaps = np.abs(probed[:, None] - probed[None, :])[~np.eye(len(probed), dtype=bool)]
+    assert gaps.min() > solve_module._L0_SAME_PROBE_DECADES
+    assert abs(probed[-1] - np.log10(jump)) < 1e-5
+
+
+def test_open_mass_rises_as_the_penalty_falls_below_the_default_floor(
+    feasible_frame,
+) -> None:
+    """microcosm#1301 smoke: on the real optimizer, with gates seeded the way
+    the UK size search seeds them, each decade the fixed penalty falls from
+    1e-7 to 1e-10 opens more gate mass, so a search bracket below the default
+    floor still steers.
+
+    The default ``init_mean`` holds every gate near 0.999 from 1e-6 down, so
+    a monotonicity check there passes on a flat curve.
+    ``contribution_initialization`` starts the gates well below saturation
+    (open mass about 210 of 400).
+    """
+
+    frame, truths = feasible_frame(n=400)
+    targets = TargetSet(
+        (
+            _population_target(truths["population"], 0.9),
+            _income_target(truths["income"], 1.05),
+        )
+    )
+    problem = build_constraint_matrix(frame, targets)
+    gates = contribution_initialization(
+        problem.matrix, problem.initial_weights.values, problem.target_vector
+    )
+    # Each record carries about 1/400 of a target. At the default scales that
+    # pull on its gate swamps penalties this small: below 1e-7 the steps sit
+    # within seed noise, and some fall. Scales 3e5 times the targets cut the
+    # pull to about 1e-8, as a far larger pool's per-record shares do, and at
+    # the UK solve's learning rate, 0.15, fit and penalty trade off inside the
+    # bracket: open mass runs from little beyond the two protected carriers at
+    # 1e-7 to about 250 at 1e-10.
+    scales = 3e5 * default_target_loss_scales(problem.target_vector)
+    masses = []
+    for penalty in (1e-7, 1e-8, 1e-9, 1e-10):
+        result = calibrate(
+            frame,
+            targets,
+            gate_initialization=gates,
+            target_loss_scales=scales,
+            epochs=300,
+            learning_rate=0.15,
+            seed=0,
+            l0_lambda=penalty,
+        )
+        assert result.gate_open_probabilities is not None
+        assert np.isfinite(result.gate_open_probabilities).all()
+        assert np.isfinite(result.weights).all()
+        masses.append(float(result.gate_open_probabilities.sum()))
+    # At least ten records a decade, since the saturated curve rises too, by
+    # under a hundredth of a record a decade. Over 20 optimizer seeds on two
+    # fixture draws the smallest step here was 32.
+    assert np.all(np.diff(masses) >= 10.0), masses
+
+
 def test_l0_lambda_alone_is_a_fixed_penalty_pruning_control(feasible_frame) -> None:
     """Without ``target_records``, ``l0_lambda`` alone prunes monotonically.
 
@@ -814,7 +918,7 @@ def test_l0_refit_returns_refit_on_selected_support(feasible_frame) -> None:
     assert result.frame.n("household") == result.selection.n_nonzero
     assert len(result.selected_entity_ids) == result.selection.n_nonzero
     assert result.n_nonzero == result.selection.n_nonzero
-    # The production weights are the ordinary no-L0 refit on the L0-selected
+    # The returned weights are the ordinary no-L0 refit on the L0-selected
     # support, not the raw gated selection weights.
     assert result.final_loss <= result.selection.final_loss + 0.02
 
@@ -1373,10 +1477,10 @@ def test_calibration_result_reports_weight_concentration(feasible_frame) -> None
 
 
 def test_refit_l0_selection_threads_l2_lambda_to_refit() -> None:
-    """The refit stage — the weights that ship — receives its own L2 penalty.
+    """The refit stage, which sets the returned weights, receives its own L2 penalty.
 
     The refit previously hardcoded ``l2_lambda=0.0``, so a concentration
-    penalty could shape support selection but never the published weights.
+    penalty could shape support selection but never the returned weights.
     The regression contract is *threading*, pinned via the recorded solver
     options: exactly what the hardcoded zero would have violated.
 
@@ -1647,9 +1751,9 @@ def test_refit_design_anchor_uses_pre_selection_weights() -> None:
 
     Provenance must show the refit ran with an explicit anchor labelled
     'design' while the selection stage recorded the equivalent 'initial'
-    anchor, so a design-weighted production run can regularize the shipped
-    weights toward the survey design rather than toward the selection
-    stage's concentrated output.
+    anchor, so a design-weighted run can regularize the returned weights
+    toward the survey design rather than toward the selection stage's
+    concentrated output.
     """
     frame, targets, _ = _l2_concentration_fixture()
     result = calibrate_l0_refit(
@@ -1672,7 +1776,7 @@ def test_refit_design_anchor_uses_pre_selection_weights() -> None:
 
 
 def test_l0_refit_result_delegates_summary_metrics_to_refit() -> None:
-    """The two-stage result reports the refit's (shipped) summary metrics."""
+    """The two-stage result reports the refit's summary metrics."""
     frame, targets, _ = _l2_concentration_fixture()
     result = calibrate_l0_refit(
         frame,
@@ -2253,3 +2357,113 @@ def test_best_iterate_preserves_pre_change_excluded_paths(case_id: str) -> None:
         assert np.all(
             (result.gate_open_probabilities > 0) & (result.gate_open_probabilities < 1)
         )
+
+
+def _assert_results_equal_except_frame(
+    frameless: CalibrationResult, framed: CalibrationResult
+) -> None:
+    """Every field but ``frame`` holds the same values in both results."""
+
+    for field in dataclasses.fields(CalibrationResult):
+        if field.name == "frame":
+            continue
+        actual = getattr(frameless, field.name)
+        expected = getattr(framed, field.name)
+        if isinstance(expected, np.ndarray):
+            np.testing.assert_array_equal(actual, expected, err_msg=field.name)
+        elif field.name == "problem":
+            assert actual.names == expected.names
+            assert actual.targets == expected.targets
+            assert actual.weight_entity == expected.weight_entity
+            np.testing.assert_array_equal(actual.target_vector, expected.target_vector)
+            np.testing.assert_array_equal(
+                actual.initial_weights.values, expected.initial_weights.values
+            )
+            assert (actual.matrix != expected.matrix).nnz == 0
+        else:
+            assert actual == expected, field.name
+
+
+@pytest.mark.parametrize("mass", ["conserve", "free"])
+def test_calibrate_without_a_frame_returns_the_same_result_otherwise(
+    feasible_frame, mass: str
+) -> None:
+    """``return_frame=False`` changes only that the result carries no frame."""
+    frame, truths = feasible_frame(n=60)
+    targets = TargetSet(
+        (
+            _population_target(truths["population"], 1.0),
+            _income_target(truths["income"], 1.1),
+        )
+    )
+
+    framed = calibrate(frame, targets, epochs=25, seed=0, mass=mass)
+    frameless = calibrate(
+        frame, targets, epochs=25, seed=0, mass=mass, return_frame=False
+    )
+
+    assert framed.frame is not None
+    assert frameless.frame is None
+    _assert_results_equal_except_frame(frameless, framed)
+
+
+@pytest.mark.parametrize("return_frame", [True, False])
+def test_calibrate_checks_the_weights_whether_or_not_it_returns_a_frame(
+    feasible_frame, monkeypatch, return_frame: bool
+) -> None:
+    """``return_frame=False`` keeps the checks ``Frame.with_weights`` makes.
+
+    A solver that broke mass conservation is refused with the same error
+    whether or not the calibrated frame is built.
+    """
+    frame, truths = feasible_frame(n=40)
+    targets = TargetSet((_income_target(truths["income"], 1.1),))
+
+    def unconserving_optimize(*arguments, **options):
+        initial_weights = arguments[5]
+        return initial_weights * 1.5, np.zeros(options["epochs"]), None
+
+    monkeypatch.setattr(solve_module, "_optimize", unconserving_optimize)
+
+    with pytest.raises(ValueError, match="violates mass conservation"):
+        calibrate(
+            frame,
+            targets,
+            epochs=3,
+            seed=0,
+            mass="conserve",
+            return_frame=return_frame,
+        )
+
+
+def test_calibrate_refuses_a_return_frame_that_is_not_a_bool(feasible_frame) -> None:
+    frame, truths = feasible_frame(n=20)
+    targets = TargetSet((_income_target(truths["income"], 1.0),))
+
+    with pytest.raises(TypeError, match="return_frame must be a bool"):
+        calibrate(frame, targets, epochs=2, return_frame="False")
+
+
+def test_refit_l0_selection_refuses_a_selection_without_a_frame(
+    feasible_frame,
+) -> None:
+    """The thresholded refit selects survivors from the selection's frame."""
+    frame, truths = feasible_frame(n=60)
+    targets = TargetSet(
+        (
+            _population_target(truths["population"], 1.0),
+            _income_target(truths["income"], 1.0),
+        )
+    )
+    selection = calibrate(
+        frame,
+        targets,
+        epochs=20,
+        seed=0,
+        target_records=20,
+        mass="conserve",
+        return_frame=False,
+    )
+
+    with pytest.raises(ValueError, match="calibrated with return_frame=False"):
+        refit_l0_selection(frame, targets, selection, epochs=5, mass="conserve")

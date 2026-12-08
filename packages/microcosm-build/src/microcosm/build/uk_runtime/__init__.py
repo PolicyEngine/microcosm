@@ -310,10 +310,12 @@ from microcosm.build.uk_runtime.local_authority_input import (
 from microcosm.build.uk_runtime.local_doctrine import (
     UK_LOCAL_CLONE_COUNT,
     UK_LOCAL_MAX_WEIGHT_RATIO,
+    UK_LOCAL_ROW_METADATA_RULES,
     UK_LOCAL_SOLVE_DOCTRINE,
     UK_LOCAL_SOLVE_EPOCHS,
     UK_LOCAL_TARGET_LOSS_CAP,
     UK_LOCAL_TARGET_WEIGHT_RULE,
+    UK_LOCAL_TARGET_WEIGHT_RULES,
     UKLocalSolveDoctrine,
     uk_local_doctrine_with_overrides,
     uk_local_target_loss_weights,
@@ -378,6 +380,7 @@ from microcosm.build.uk_runtime.national_calibration import (
 from microcosm.build.uk_runtime.national_doctrine import (
     UK_NATIONAL_L0_LAMBDA,
     UK_NATIONAL_LEARNING_RATE,
+    UK_NATIONAL_LOSS_FAMILIES,
     UK_NATIONAL_MASS_RULE,
     UK_NATIONAL_MAX_WEIGHT_RATIO,
     UK_NATIONAL_SEED,
@@ -387,6 +390,7 @@ from microcosm.build.uk_runtime.national_doctrine import (
     UK_NATIONAL_TARGET_WEIGHT_RULE,
     UKNationalSolveDoctrine,
     uk_doctrine_with_overrides,
+    uk_national_loss_families,
     uk_national_target_loss_weights,
 )
 from microcosm.build.uk_runtime.national_frame import (
@@ -400,10 +404,6 @@ from microcosm.build.uk_runtime.national_frame import (
     validate_uk_national_frame,
     write_uk_national_frame,
 )
-from microcosm.build.uk_runtime.national_sampling import (
-    sample_uk_spine_frame,
-    uk_spine_source_family_units,
-)
 from microcosm.build.uk_runtime.oa_ladder_sources import (
     LADDER_OA_COLUMNS,
     assemble_uk_oa_ladder,
@@ -416,6 +416,7 @@ from microcosm.build.uk_runtime.parity_reference import (
     EfrsParityKnownGap,
     EfrsParityReference,
     EfrsParitySource,
+    load_efrs_engine_derived_exclusions,
     load_efrs_parity_known_gaps,
     load_efrs_parity_reference,
 )
@@ -424,9 +425,6 @@ from microcosm.build.uk_runtime.release_identity import (
     UK_RELEASE_TIER_CPS_TRANSFER,
     UK_RELEASE_TIER_FRS,
     UK_RELEASE_TIERS,
-    UKReleaseIdentity,
-    apply_uk_release_identity,
-    format_uk_release_id,
     validate_uk_release_tier,
 )
 from microcosm.build.uk_runtime.release_input_coverage import (
@@ -574,14 +572,12 @@ from microcosm.build.uk_runtime.terminal_gates import (
 from microcosm.build.uk_runtime.weighted_integrity import (
     UKInputMassParityPolicy,
     UKInputMassReference,
-    UKQRFTailConcentrationPolicy,
     load_uk_input_mass_reference,
     load_uk_local_area_support_exclusion_register,
     load_uk_reviewed_exclusion_register,
     uk_input_mass_parity_gate,
     uk_input_mass_totals,
     uk_qrf_tail_concentration_columns,
-    uk_qrf_tail_concentration_gate,
 )
 
 __all__ = [
@@ -606,6 +602,8 @@ __all__ = [
     "UK_LOCAL_MAX_WEIGHT_RATIO",
     "UK_LOCAL_SOLVE_EPOCHS",
     "UK_LOCAL_TARGET_WEIGHT_RULE",
+    "UK_LOCAL_TARGET_WEIGHT_RULES",
+    "UK_LOCAL_ROW_METADATA_RULES",
     "UK_LOCAL_BINDING_ADJUDICATION_REGISTER_RESOURCE",
     "UK_LOCAL_HOLDOUT_FOLDS",
     "UK_LOCAL_HOLDOUT_SEED",
@@ -623,7 +621,6 @@ __all__ = [
     "rowwise_calibration_mass_reason",
     "runtime_provenance",
     "rotated_uk_local_holdout",
-    "sample_uk_spine_frame",
     "uk_cgt_annual_exempt_amount",
     "UK_CGT_REQUIRED_COLUMNS",
     "UK_CGT_TARGET_COVERAGE_REQUIREMENTS",
@@ -774,6 +771,7 @@ __all__ = [
     "UKStagingProvenance",
     "UK_NATIONAL_L0_LAMBDA",
     "UK_NATIONAL_LEARNING_RATE",
+    "UK_NATIONAL_LOSS_FAMILIES",
     "UK_NATIONAL_MASS_RULE",
     "UK_NATIONAL_MAX_WEIGHT_RATIO",
     "UK_NATIONAL_SCHEMA",
@@ -783,12 +781,12 @@ __all__ = [
     "UK_NATIONAL_TARGET_LOSS_CAP",
     "UK_NATIONAL_TARGET_WEIGHT_RULE",
     "uk_doctrine_with_overrides",
+    "uk_national_loss_families",
     "uk_national_target_loss_weights",
     "UKNationalStage",
     "UKRowwiseDatasetResult",
     "UKReleaseInputColumn",
     "UKReleaseInputCoverageManifest",
-    "UKReleaseIdentity",
     "UKEffectiveMassCoveragePolicy",
     "UKSPISupportResult",
     "UKSPIIncomeImputationResult",
@@ -806,7 +804,6 @@ __all__ = [
     "VAT_LIABILITY_BANDS",
     "VINTAGES",
     "align_area_targets",
-    "apply_uk_release_identity",
     "apply_uk_source_lineage_modulus",
     "area_groups_from_codes",
     "area_support_tables",
@@ -860,7 +857,6 @@ __all__ = [
     "fill_support_channel_from_source",
     "fit_tables",
     "footprint",
-    "format_uk_release_id",
     "frozen_vs_recomputed",
     "impute_uk_spi_income_support",
     "replace_uk_spi_support_tables",
@@ -887,6 +883,7 @@ __all__ = [
     "load_england_wales_oa_population",
     "load_england_wales_oa_ward_lookup",
     "load_ew_oa_lad23_lookup",
+    "load_efrs_engine_derived_exclusions",
     "load_efrs_parity_known_gaps",
     "load_efrs_parity_reference",
     "load_lad_itl_lookup",
@@ -939,7 +936,6 @@ __all__ = [
     "uk_calibration_diagnostics_payload",
     "uk_fit_by_family",
     "uk_support_limited_misses",
-    "uk_spine_source_family_units",
     "uk_frame_content_identity",
     "uk_dsa_policy",
     "uk_dwp_disability_category_rates",
@@ -1019,7 +1015,6 @@ __all__ = [
     "UK_EDUCATION_GRANT_CAPACITY_PREDICTORS",
     "UK_LEGACY_PROXY_PREDICTORS",
     "UK_YEAR_RULES",
-    "UKQRFTailConcentrationPolicy",
     "UKZeroWeightStratumDeclaration",
     "load_uk_frs_release",
     "load_uk_input_mass_reference",
@@ -1030,7 +1025,6 @@ __all__ = [
     "uk_input_mass_parity_gate",
     "uk_input_mass_totals",
     "uk_qrf_tail_concentration_columns",
-    "uk_qrf_tail_concentration_gate",
     "uk_target_fit_gate",
     "uk_target_surface_gate",
     "uk_weight_ess_gate",

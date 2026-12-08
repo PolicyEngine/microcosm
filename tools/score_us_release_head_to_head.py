@@ -17,7 +17,8 @@ Artifacts differ only at the loading boundary. Both normalized frames pass
 through the same population repair, target materialization, constraint
 matrix, scoring, loss attribution, contract checks, and rendering path.
 Scoring defaults to sequential execution; optional spawned workers score
-independent slices. Every process refuses a peak at or above 20 GiB RSS.
+independent slices on the shared worker pool (microcosm.build.worker_pool).
+Every process refuses a peak at or above 20 GiB RSS.
 
 Memory design, from measurements on the live incumbent (57,240 households,
 166,321 persons): the unbatched full-frame base microsimulation alone peaks
@@ -28,8 +29,8 @@ whole-registry). Neither fits the 20 GiB scoring budget, so both sides run
 the same two-axis decomposition through unmodified canonical calls:
 
 * households are sliced with the production reform-sweep batching machinery
-  (`_household_position_batches` + `_select_households_by_position`,
-  tools/build_us_fiscal_refresh_release.py:3730-3750), and each slice is
+  (`household_position_batches` + `select_households_by_position`,
+  microcosm.build.us_runtime.household_batches), and each slice is
   materialized and scored through the canonical calls before it is freed;
 * registry specs are scored in fixed contiguous chunks. A chunk's estimates
   are additive matrix products, so slice estimates are accumulated in fixed
@@ -56,13 +57,10 @@ import gc
 import hashlib
 import json
 import math
-import multiprocessing
 import resource
 import sys
 import time
-from collections import deque
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -72,6 +70,13 @@ import numpy as np
 import pandas as pd
 import score_us_fiscal_targets as fiscal_scorer
 
+from microcosm.build.head_to_head import (
+    LOWER_CANDIDATE,
+    LOWER_EQUAL,
+    LOWER_REFERENCE,
+    ScoredTarget,
+    compare_scored_targets,
+)
 from microcosm.build.us_runtime.congressional_district_vintage import (
     CONGRESSIONAL_DISTRICT_VINTAGE_CROSSWALK_SHA256_ATTR,
     CONGRESSIONAL_DISTRICT_VINTAGE_TARGET_ATTR,
@@ -84,6 +89,12 @@ from microcosm.build.us_runtime.h5_io import (
     AuthenticatedPoolH5,
     load_authenticated_us_multispine_pool_for_scoring,
     read_nullable_us_h5_metadata,
+)
+from microcosm.build.us_runtime.household_batches import (
+    assert_group_entities_nest_in_households,
+    assert_medicaid_claiming_tax_units_local,
+    household_position_batches,
+    select_households_by_position,
 )
 from microcosm.build.us_runtime.multispine_pool import (
     materialize_multispine_agreement_outputs,
@@ -98,6 +109,13 @@ from microcosm.build.us_runtime.support_provenance import (
     BASE_ASEC_SUPPORT_CHANNEL,
     support_channel_column,
     support_clone_index_column,
+)
+from microcosm.build.worker_pool import (
+    WorkerPool,
+    WorkerPoolError,
+    WorkerPoolReport,
+    WorkerPoolSettings,
+    WorkerPoolUnitError,
 )
 from microcosm.calibrate import TargetRegistry, score_targets
 from microcosm.calibrate.solve import relative_error_loss
@@ -306,9 +324,6 @@ class _SliceWorkerState:
     slice_batches: tuple[np.ndarray, ...]
 
 
-_SLICE_WORKER_STATE: _SliceWorkerState | None = None
-
-
 def _positive_workers(value: str) -> int:
     workers = int(value)
     if workers < 1:
@@ -321,65 +336,6 @@ def _positive_worker_max_slices(value: str) -> int:
     if maximum < 1:
         raise argparse.ArgumentTypeError("--worker-max-slices must be at least 1.")
     return maximum
-
-
-# CPython could deadlock when ProcessPoolExecutor replaced a worker that had
-# reached max_tasks_per_child: the pool was left with no worker and a pending
-# task, so future.result() waited forever. Fixed in 3.13.15, 3.14.7 and
-# 3.15.0b4 (see the max_tasks_per_child notes in the concurrent.futures
-# documentation); every later minor ships the fix.
-_RELEASE_LEVEL_RANK = {"alpha": 0, "beta": 1, "candidate": 2, "final": 3}
-_RELEASE_LEVEL_SUFFIX = {"alpha": "a", "beta": "b", "candidate": "rc"}
-_WORKER_RECYCLING_FIXED_IN = {
-    (3, 13): (3, 13, 15, "final", 0),
-    (3, 14): (3, 14, 7, "final", 0),
-    (3, 15): (3, 15, 0, "beta", 4),
-}
-
-
-def _comparable_version(version: Sequence[object]) -> tuple[int, int, int, int, int]:
-    """Order a ``sys.version_info``-shaped value, prereleases before finals."""
-
-    parts = tuple(version)
-    major, minor, micro = (int(part) for part in parts[:3])
-    level = str(parts[3]) if len(parts) > 3 else "final"
-    serial = int(parts[4]) if len(parts) > 4 else 0
-    return (major, minor, micro, _RELEASE_LEVEL_RANK[level], serial)
-
-
-def _version_text(version: Sequence[object]) -> str:
-    parts = tuple(version)
-    text = ".".join(str(part) for part in parts[:3])
-    level = str(parts[3]) if len(parts) > 3 else "final"
-    if level == "final":
-        return text
-    serial = parts[4] if len(parts) > 4 else 0
-    return f"{text}{_RELEASE_LEVEL_SUFFIX[level]}{serial}"
-
-
-def _assert_worker_recycling_supported(
-    version_info: Sequence[object] | None = None,
-) -> None:
-    """Refuse worker recycling on an interpreter that can deadlock doing it."""
-
-    version = tuple(sys.version_info if version_info is None else version_info)
-    minor = (int(version[0]), int(version[1]))
-    fixed = _WORKER_RECYCLING_FIXED_IN.get(minor)
-    if fixed is None:
-        # Later minors ship the fix; earlier ones are below requires-python
-        # and never received it.
-        if minor > max(_WORKER_RECYCLING_FIXED_IN):
-            return
-        fixed_text = "3.13.15, 3.14.7 or 3.15.0b4"
-    elif _comparable_version(version) >= _comparable_version(fixed):
-        return
-    else:
-        fixed_text = _version_text(fixed)
-    raise RuntimeError(
-        f"--worker-max-slices needs Python {fixed_text} or later: on "
-        f"{_version_text(version)} replacing a recycled worker can deadlock "
-        "the pool. Run without --worker-max-slices, or use a fixed interpreter."
-    )
 
 
 def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
@@ -448,8 +404,9 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         type=_positive_worker_max_slices,
         default=None,
         help=(
-            "Replace each spawned worker after K household slices, including "
-            "across registry chunks; defaults to no recycling."
+            "Replace each spawned worker with a fresh one after K household "
+            "slices, including across registry chunks; defaults to no "
+            "replacement."
         ),
     )
     parser.add_argument(
@@ -935,7 +892,7 @@ def _score_household_slice(
     slice_frame = (
         base_frame
         if full_slice
-        else release._select_households_by_position(base_frame, positions)
+        else select_households_by_position(base_frame, positions)
     )
     slice_target_frame, slice_registry, slice_compilation = (
         release._materialize_target_frame(
@@ -1043,7 +1000,7 @@ def _score_chunk_household_sliced(
     """Materialize and score slices, reducing in the original sequential order."""
 
     slice_batches = tuple(
-        release._household_position_batches(
+        household_position_batches(
             base_frame.n("household"),
             maximum_microsim_batch_size,
         )
@@ -1051,8 +1008,10 @@ def _score_chunk_household_sliced(
     if not slice_batches:
         raise ValueError(f"{artifact_name} has no households to score.")
     if len(slice_batches) > 1:
-        release._assert_group_entities_nest_in_households(base_frame)
-        release._assert_medicaid_claiming_tax_units_local(base_frame)
+        assert_group_entities_nest_in_households(base_frame)
+        assert_medicaid_claiming_tax_units_local(
+            base_frame, work=release.TARGET_MATERIALIZATION_PASS
+        )
 
     def scored_slices() -> Iterator[ScoredSlice]:
         for slice_index, positions in enumerate(slice_batches):
@@ -1091,22 +1050,22 @@ def _initialize_slice_worker(
     artifact_name: str,
     chunk_size: int,
     maximum_microsim_batch_size: int | None,
-) -> None:
+) -> _SliceWorkerState:
     """Receive the parent's exact repaired frame and compiled specs once.
 
-    Spawn pickles initializer arguments once per process. Passing the already
-    normalized, authenticated, repaired frame avoids reopening the artifact or
-    repeating any loader/repair decisions in a worker. Tasks contain only two
-    indices; neither the full frame nor the registry is sent per slice.
+    Spawn pickles initializer arguments once per worker process. Passing the
+    already normalized, authenticated, repaired frame avoids reopening the
+    artifact or repeating any loader/repair decisions in a worker. Tasks contain
+    only two indices; neither the full frame nor the registry is sent per slice.
+    The returned state reaches every slice the worker scores.
     """
 
-    global _SLICE_WORKER_STATE
     slice_batches = tuple(
-        release._household_position_batches(
+        household_position_batches(
             base_frame.n("household"), maximum_microsim_batch_size
         )
     )
-    _SLICE_WORKER_STATE = _SliceWorkerState(
+    state = _SliceWorkerState(
         base_frame=base_frame,
         specs=specs,
         loss_weights=loss_weights,
@@ -1116,14 +1075,12 @@ def _initialize_slice_worker(
         slice_batches=slice_batches,
     )
     _assert_rss_below_limit(f"after initializing {artifact_name} slice worker")
+    return state
 
 
-def _score_slice_worker(task: tuple[int, int]) -> ScoredSlice:
+def _score_slice_worker(state: _SliceWorkerState, task: tuple[int, int]) -> ScoredSlice:
     """Run every sequential per-slice contract in an isolated process."""
 
-    state = _SLICE_WORKER_STATE
-    if state is None:  # pragma: no cover - executor always initializes workers
-        raise RuntimeError("Slice worker was not initialized.")
     chunk_index, slice_index = task
     chunk_count = max(1, math.ceil(len(state.specs) / state.chunk_size))
     slice_label = (
@@ -1149,6 +1106,9 @@ def _score_slice_worker(task: tuple[int, int]) -> ScoredSlice:
         _assert_rss_below_limit(f"after scoring {label}")
         return scored_slice
     except Exception as error:
+        # A RuntimeError, not the MemoryError the 20 GiB check raises, so the
+        # check stays fatal as in one process: the shared pool runs a slice
+        # again only when its worker dies.
         raise RuntimeError(f"{label} worker failed: {error}") from error
 
 
@@ -1235,6 +1195,22 @@ def _reduce_scored_slices(
     )
 
 
+def _print_failed_attempts(report: WorkerPoolReport) -> None:
+    """Report each slice attempt that ended without a result on stderr.
+
+    Operational receipts only, like the memory receipts; the JSON and Markdown
+    outputs stay byte-deterministic.
+    """
+    for attempt in report.failed_attempts:
+        print(
+            f"[h2h {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}] "
+            f"{attempt.label}: attempt {attempt.attempt} ended without a result "
+            f"({attempt.cause})",
+            file=sys.stderr,
+            flush=True,
+        )
+
+
 def _score_chunks_parallel(
     base_frame: Frame,
     specs: Sequence,
@@ -1245,11 +1221,17 @@ def _score_chunks_parallel(
     workers: int,
     worker_max_slices: int | None = None,
 ) -> Iterator[ScoredChunk]:
-    """Stream bounded (chunk, slice) tasks through one spawn pool per artifact."""
+    """Stream (chunk, slice) tasks through one shared worker pool per artifact.
+
+    The pool returns slice results in task order, so each chunk reduces its
+    slices in the sequential order whatever order the workers finish in. A
+    slice whose worker dies runs once more in a fresh worker before the run
+    stops; each failed attempt is reported on stderr.
+    """
 
     slice_count = len(
         tuple(
-            release._household_position_batches(
+            household_position_batches(
                 base_frame.n("household"), maximum_microsim_batch_size
             )
         )
@@ -1257,20 +1239,31 @@ def _score_chunks_parallel(
     if not slice_count:
         raise ValueError(f"{artifact_name} has no households to score.")
     if slice_count > 1:
-        release._assert_group_entities_nest_in_households(base_frame)
-        release._assert_medicaid_claiming_tax_units_local(base_frame)
+        assert_group_entities_nest_in_households(base_frame)
+        assert_medicaid_claiming_tax_units_local(
+            base_frame, work=release.TARGET_MATERIALIZATION_PASS
+        )
     chunk_size = MATERIALIZE_SCORE_CHUNK_SPECS
     chunk_count = max(1, math.ceil(len(specs) / chunk_size))
-    tasks = iter(
+    # Tasks span chunk boundaries so short chunks still use the pool.
+    tasks = [
         (chunk_index, slice_index)
         for chunk_index in range(chunk_count)
         for slice_index in range(slice_count)
-    )
+    ]
+
+    def describe_task(index: int, task: tuple[int, int]) -> str:
+        chunk_index, slice_index = task
+        return (
+            f"{artifact_name} chunk {chunk_index + 1}/{chunk_count} "
+            f"slice {slice_index + 1}/{slice_count}"
+        )
+
     _assert_rss_below_limit(f"before starting {artifact_name} slice workers")
-    with ProcessPoolExecutor(
-        max_workers=workers,
-        mp_context=multiprocessing.get_context("spawn"),
-        max_tasks_per_child=worker_max_slices,
+    # At most 2 * workers slices run or wait with a result, which bounds the
+    # results held here even if an early slice stalls.
+    with WorkerPool(
+        WorkerPoolSettings(workers=workers, max_units_per_worker=worker_max_slices),
         initializer=_initialize_slice_worker,
         initargs=(
             base_frame,
@@ -1280,42 +1273,18 @@ def _score_chunks_parallel(
             chunk_size,
             maximum_microsim_batch_size,
         ),
-    ) as executor:
-        pending = deque()
-
-        def submit_next() -> None:
-            task = next(tasks, None)
-            if task is not None:
-                try:
-                    future = executor.submit(_score_slice_worker, task)
-                except Exception as error:
-                    chunk_index, slice_index = task
-                    raise RuntimeError(
-                        f"{artifact_name} chunk {chunk_index + 1}/{chunk_count} "
-                        f"slice {slice_index + 1}/{slice_count} worker submission "
-                        f"failed: {error}"
-                    ) from error
-                pending.append((task, future))
+        unit_function=_score_slice_worker,
+        describe_unit=describe_task,
+    ) as pool:
+        results = pool.map(tasks)
 
         def chunk_results() -> Iterator[ScoredSlice]:
             for _ in range(slice_count):
-                (chunk_index, slice_index), future = pending.popleft()
-                try:
-                    result = future.result()
-                except Exception as error:
-                    raise RuntimeError(
-                        f"{artifact_name} chunk {chunk_index + 1}/{chunk_count} "
-                        f"slice {slice_index + 1}/{slice_count} worker failed: {error}"
-                    ) from error
-                submit_next()
+                result = next(results)
                 _assert_rss_below_limit(f"after receiving {artifact_name} slice result")
                 yield result
 
         try:
-            # Bound futures and buffered results even if an early slice stalls.
-            # Tasks span chunk boundaries so short chunks still use the pool.
-            for _ in range(2 * workers):
-                submit_next()
             for chunk_index in range(chunk_count):
                 yield _reduce_scored_slices(
                     chunk_results(),
@@ -1324,9 +1293,16 @@ def _score_chunks_parallel(
                     chunk_label=f"chunk {chunk_index + 1}/{chunk_count}",
                     maximum_microsim_batch_size=maximum_microsim_batch_size,
                 )
+        except WorkerPoolUnitError:
+            raise
+        except WorkerPoolError as error:
+            # A failure no slice carries, such as a worker failing to start.
+            raise WorkerPoolError(
+                f"{artifact_name} slice workers failed: {error}"
+            ) from error
         finally:
-            for _, future in pending:
-                future.cancel()
+            results.close()
+            _print_failed_attempts(pool.report())
 
 
 def _spec_keys(specs: Sequence) -> tuple[tuple[str, object], ...]:
@@ -1888,8 +1864,6 @@ def score_loaded_artifact(
         raise ValueError("workers must be at least 1.")
     if worker_max_slices is not None and worker_max_slices < 1:
         raise ValueError("worker_max_slices must be at least 1.")
-    if worker_max_slices is not None:
-        _assert_worker_recycling_supported()
     cd_provenance = _validate_cd_provenance(artifact, yardstick)
     terminal_battery = _terminal_battery_payload(artifact)
     base_frame, mass_repair = release._with_base_population_mass_repair(artifact.frame)
@@ -2094,44 +2068,55 @@ def _comparison_payload(
         raise TypeError("Artifact target payloads must be lists.")
     if len(incumbent_rows) != len(candidate_rows):
         raise ValueError("Fiscal target payload lengths differ after contract checks.")
-    target_comparisons: list[dict[str, object]] = []
-    candidate_lower = 0
-    equal = 0
-    incumbent_lower = 0
-    for incumbent_row, candidate_row in zip(
-        incumbent_rows,
-        candidate_rows,
-        strict=True,
-    ):
-        key = (incumbent_row["name"], incumbent_row["period"])
-        candidate_key = (candidate_row["name"], candidate_row["period"])
-        if candidate_key != key:
-            raise ValueError(
-                f"Target comparison contracts differ: {key!r} vs {candidate_key!r}."
+    # The country-neutral comparison (microcosm.build.head_to_head); this
+    # payload keeps the US scorecard's own names, so its bytes are unchanged.
+    head_to_head = compare_scored_targets(
+        [
+            ScoredTarget(
+                name=row["name"],
+                period=row["period"],
+                relative_error=float(row["absolute_relative_error"]),
             )
-        incumbent_error = float(incumbent_row["absolute_relative_error"])
-        candidate_error = float(candidate_row["absolute_relative_error"])
-        if candidate_error < incumbent_error:
-            candidate_lower += 1
-            lower = "candidate"
-        elif candidate_error > incumbent_error:
-            incumbent_lower += 1
-            lower = "incumbent"
-        else:
-            equal += 1
-            lower = "equal"
-        target_comparisons.append(
-            {
-                "name": key[0],
-                "period": key[1],
-                "incumbent_absolute_relative_error": incumbent_error,
-                "candidate_absolute_relative_error": candidate_error,
-                "candidate_minus_incumbent_absolute_relative_error": (
-                    candidate_error - incumbent_error
-                ),
-                "lower_absolute_relative_error": lower,
-            }
-        )
+            for row in candidate_rows
+        ],
+        [
+            ScoredTarget(
+                name=row["name"],
+                period=row["period"],
+                relative_error=float(row["absolute_relative_error"]),
+            )
+            for row in incumbent_rows
+        ],
+        candidate_loss=float(candidate_fiscal["weighted_loss"]),
+        reference_loss=float(incumbent_fiscal["weighted_loss"]),
+    )
+    lower_names = {
+        LOWER_CANDIDATE: "candidate",
+        LOWER_REFERENCE: "incumbent",
+        LOWER_EQUAL: "equal",
+    }
+    target_comparisons: list[dict[str, object]] = [
+        {
+            "name": comparison.name,
+            "period": comparison.period,
+            "incumbent_absolute_relative_error": (
+                comparison.reference_absolute_relative_error
+            ),
+            "candidate_absolute_relative_error": (
+                comparison.candidate_absolute_relative_error
+            ),
+            "candidate_minus_incumbent_absolute_relative_error": (
+                comparison.candidate_absolute_relative_error
+                - comparison.reference_absolute_relative_error
+            ),
+            "lower_absolute_relative_error": lower_names[comparison.lower],
+        }
+        for comparison in head_to_head.comparisons
+    ]
+    counts = head_to_head.counts
+    candidate_lower = counts["candidate_lower_count"]
+    equal = counts["equal_count"]
+    incumbent_lower = counts["reference_lower_count"]
     incumbent_loss = float(incumbent_fiscal["weighted_loss"])
     candidate_loss = float(candidate_fiscal["weighted_loss"])
     incumbent_battery = incumbent["terminal_battery"]
@@ -2199,8 +2184,6 @@ def score_head_to_head(
         raise ValueError("workers must be at least 1.")
     if worker_max_slices is not None and worker_max_slices < 1:
         raise ValueError("worker_max_slices must be at least 1.")
-    if worker_max_slices is not None:
-        _assert_worker_recycling_supported()
     crosswalk = congressional_district_vintage_crosswalk or (
         release.default_congressional_district_vintage_crosswalk_path()
     )

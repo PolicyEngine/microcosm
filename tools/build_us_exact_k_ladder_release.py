@@ -1,10 +1,17 @@
-"""Launch one immutable US exact-record-count ladder release.
+"""Launch one US exact-record-count ladder build of the national release.
 
 The launcher owns only strict configuration, artifact pins, ladder-point
 resolution, and the non-publishing package receipt.  Target materialization,
 checkpointing, calibration gates, diagnostics, and release manifests remain in
 ``build_us_fiscal_refresh_release.py`` so the ladder cannot drift from the
 incumbent's frozen-register release path.
+
+An exact-k build is a build of the national release,
+``microcosm-us-2024-national`` (microcosm#1570): the builder writes it to
+``<out>/releases/microcosm-us-2024-national/``, and the receipt records the
+``microcosm-publish-release-build`` commands that publish it into its own
+folder of the release and then make it the release's current build, which
+makes it the US default. The launcher runs neither.
 
 Example::
 
@@ -13,10 +20,10 @@ Example::
         --config configs/us_exact_k_57240.json \
         --out build/us-exact-k
 
-Schema-v1 configuration (paths are resolved relative to the config file)::
+Schema-v2 configuration (paths are resolved relative to the config file)::
 
     {
-      "schema_version": 1,
+      "schema_version": 2,
       "pool": {"release_id": "...", "manifest_sha256": "<sha256>"},
       "ladder": {"k": 57240, "seed": 17, "pi_hi": 0.95},
       "targets": {
@@ -24,7 +31,8 @@ Schema-v1 configuration (paths are resolved relative to the config file)::
         "ledger_manifest_sha256": "<sha256>",
         "incumbent_diagnostics": "...",
         "incumbent_diagnostics_sha256": "<sha256>",
-        "target_surface_sha256": "<sha256>"
+        "target_names_sha256": "<sha256>",
+        "target_values_sha256": "<sha256>"
       },
       "calibration": {
         "epochs": 256, "learning_rate": 0.02, "max_weight_ratio": 20,
@@ -34,6 +42,20 @@ Schema-v1 configuration (paths are resolved relative to the config file)::
       "release": {"id": "populace-us-2024-k57240-...",
                   "repo_id": "policyengine/populace-us"}
     }
+
+``release.id`` is the build ID; the build's release is always the national
+one.
+
+``targets.target_names_sha256`` and ``targets.target_values_sha256`` are the
+recorded exact-k fingerprint: copy them from ``target_surface.names_sha256``
+and ``target_surface.values_sha256`` in the ``incumbent_diagnostics`` file.
+The launcher refuses that file unless both equal the recorded values, and the
+build refuses a target set whose names or values differ from them. The full
+target-set hash (``target_surface.sha256``) is not recorded: it may change
+while target names and values stay equal. A schema-1 configuration, which
+recorded that full hash as ``targets.target_surface_sha256``, is refused; to
+update one, set ``schema_version`` to 2, copy the two values as above, and
+remove ``targets.target_surface_sha256``.
 
 ``ladder.k`` accepts exactly ``"N"``, ``57240``, or ``20000``. ``targets``
 may additionally carry the paired
@@ -52,9 +74,7 @@ import argparse
 import hashlib
 import json
 import math
-import os
 import re
-import shlex
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -68,8 +88,10 @@ import build_us_fiscal_refresh_release as fiscal_release
 from microcosm.build.us_runtime.h5_io import (
     load_simulation_ready_us_multispine_pool_manifest,
 )
+from microcosm.data.build_folder_manifests import publication_commands
+from microcosm.data.contract import US_NATIONAL_RELEASE_ID
 
-CONFIG_SCHEMA_VERSION = 1
+CONFIG_SCHEMA_VERSION = 2
 RATIFIED_SPARSE_K = fiscal_release.RATIFIED_EXACT_K_COUNTS
 US_RELEASE_REPO_ID = "policyengine/populace-us"
 _LOWERCASE_SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -90,7 +112,8 @@ class LadderReleaseConfig:
     ledger_manifest_sha256: str
     incumbent_diagnostics: Path
     incumbent_diagnostics_sha256: str
-    target_surface_sha256: str
+    target_names_sha256: str
+    target_values_sha256: str
     ssi_take_up_prior_weight_basis: Path | None
     ssi_take_up_prior_weight_basis_sha256: str | None
     epochs: int
@@ -115,9 +138,17 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--config",
         type=Path,
         required=True,
-        help="Strict schema-v1 JSON release configuration.",
+        help="Strict schema-2 JSON release configuration.",
     )
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument(
+        "--no-staging",
+        action="store_true",
+        help=(
+            "Pass --no-staging to the build: no staging run files for it or its "
+            "certification. Exact-count builds stage by default (microcosm#933)."
+        ),
+    )
     return parser.parse_args(argv)
 
 
@@ -143,9 +174,19 @@ def _read_config(path: Path) -> LadderReleaseConfig:
         isinstance(root["schema_version"], bool)
         or root["schema_version"] != CONFIG_SCHEMA_VERSION
     ):
+        update_steps = (
+            " Schema 2 records targets.target_names_sha256 and "
+            "targets.target_values_sha256 in place of the full target-set hash: "
+            "set schema_version to 2, copy names_sha256 and values_sha256 from "
+            "target_surface in the incumbent_diagnostics file, and remove "
+            "targets.target_surface_sha256."
+            if type(root["schema_version"]) is int and root["schema_version"] == 1
+            else ""
+        )
         raise ValueError(
             f"Ladder config {path} schema_version must be "
             f"{CONFIG_SCHEMA_VERSION}, got {root['schema_version']!r}."
+            f"{update_steps}"
         )
 
     pool = _object(root["pool"], label="pool")
@@ -161,7 +202,8 @@ def _read_config(path: Path) -> LadderReleaseConfig:
             "ledger_manifest_sha256",
             "incumbent_diagnostics",
             "incumbent_diagnostics_sha256",
-            "target_surface_sha256",
+            "target_names_sha256",
+            "target_values_sha256",
         },
         optional={
             "ssi_take_up_prior_weight_basis",
@@ -284,9 +326,13 @@ def _read_config(path: Path) -> LadderReleaseConfig:
             targets["incumbent_diagnostics_sha256"],
             label="targets.incumbent_diagnostics_sha256",
         ),
-        target_surface_sha256=_sha256_value(
-            targets["target_surface_sha256"],
-            label="targets.target_surface_sha256",
+        target_names_sha256=_sha256_value(
+            targets["target_names_sha256"],
+            label="targets.target_names_sha256",
+        ),
+        target_values_sha256=_sha256_value(
+            targets["target_values_sha256"],
+            label="targets.target_values_sha256",
         ),
         ssi_take_up_prior_weight_basis=prior_basis,
         ssi_take_up_prior_weight_basis_sha256=prior_basis_sha,
@@ -365,15 +411,32 @@ def _validate_pins_and_resolve_k(
         json.loads(incumbent_bytes),
         label="incumbent diagnostics",
     )
+    incumbent_label = f"Incumbent diagnostics {config.incumbent_diagnostics}"
     target_surface = _object(
         incumbent.get("target_surface"),
-        label="incumbent diagnostics target_surface",
+        label=f"{incumbent_label} target_surface",
     )
-    if target_surface.get("sha256") != config.target_surface_sha256:
+    # The same name and value hash checks the release tool applies to an
+    # earlier release's diagnostics file.
+    incumbent_hashes = fiscal_release._compared_target_set_hashes(
+        target_surface, owner=incumbent_label
+    )
+    differences = fiscal_release._target_set_hash_differences(
+        {
+            "names_sha256": config.target_names_sha256,
+            "values_sha256": config.target_values_sha256,
+        },
+        incumbent_hashes,
+        first_label="recorded",
+        second_label="incumbent",
+    )
+    if differences:
         raise ValueError(
-            "Incumbent diagnostics target-surface SHA-256 mismatch: got "
-            f"{target_surface.get('sha256')!r}, expected "
-            f"{config.target_surface_sha256!r}."
+            f"{incumbent_label}: target names or values differ from the "
+            "config's recorded fingerprint (targets.target_names_sha256, "
+            f"targets.target_values_sha256): {'; '.join(differences)}. Copy "
+            "both from this file's target_surface, or name the diagnostics "
+            "file they were recorded from."
         )
     if config.ssi_take_up_prior_weight_basis is not None:
         if not config.ssi_take_up_prior_weight_basis.is_file():
@@ -399,6 +462,7 @@ def _builder_argv(
     pool_manifest: Path,
     out: Path,
     k: str | int,
+    no_staging: bool = False,
 ) -> list[str]:
     argv = [
         "--pool-manifest",
@@ -421,8 +485,10 @@ def _builder_argv(
         str(config.incumbent_diagnostics),
         "--incumbent-diagnostics-sha256",
         config.incumbent_diagnostics_sha256,
-        "--frozen-target-surface-sha256",
-        config.target_surface_sha256,
+        "--frozen-target-names-sha256",
+        config.target_names_sha256,
+        "--frozen-target-values-sha256",
+        config.target_values_sha256,
         "--out",
         str(out),
         "--release-id",
@@ -441,8 +507,9 @@ def _builder_argv(
         str(config.l2_lambda),
         "--refit-l2-lambda",
         str(config.refit_l2_lambda),
-        "--no-staging",
     ]
+    if no_staging:
+        argv.append("--no-staging")
     if config.ssi_take_up_prior_weight_basis is not None:
         argv.extend(
             [
@@ -461,8 +528,16 @@ def launch(
     config_path: Path,
     out: Path,
     release_builder: Callable[[Sequence[str] | None], object] = fiscal_release.main,
+    no_staging: bool = False,
 ) -> dict[str, object]:
-    """Validate pins, run the house release path, and write a publish receipt."""
+    """Validate pins, build through the house release path, and write a receipt.
+
+    The release tool builds and stops (microcosm#1585 item 11, PR 4a), so the
+    receipt names the build, its own directory and the release certification
+    places it in, the national one, since an exact-k build is never evidence.
+    It carries the command that certifies the build, then the commands that
+    publish it and make it current. The launcher runs none of them.
+    """
 
     config = _read_config(config_path)
     resolved_pool_manifest = pool_manifest.resolve()
@@ -477,46 +552,33 @@ def launch(
             pool_manifest=resolved_pool_manifest,
             out=resolved_out,
             k=config.requested_k,
+            no_staging=no_staging,
         )
     )
-    build = {
-        "release_id": config.release_id,
-        "release_dir": str(resolved_out / "releases" / config.release_id),
-        "artifact_root": str(resolved_out / "artifacts"),
-    }
-
-    publish_argv = [
-        "tools/publish_release.sh",
-        build["release_dir"],
-        "--repo-id",
-        config.repo_id,
-        "--artifact-root",
-        build["artifact_root"],
-        "--create-tag",
-        "--no-latest",
-        "--tag-only",
-    ]
+    release_dir = resolved_out / "releases" / US_NATIONAL_RELEASE_ID
+    artifact_root = resolved_out / "artifacts"
+    commands = publication_commands(
+        release_dir, repo_id=config.repo_id, artifact_root=artifact_root
+    )
     result: dict[str, object] = {
-        **build,
+        "release": US_NATIONAL_RELEASE_ID,
+        "build": config.release_id,
+        "build_dir": str(resolved_out / fiscal_release.US_BUILD_FILES_DIRECTORY),
+        # Where certification places the build (microcosm#1585 item 11).
+        "release_dir": str(release_dir),
+        "artifact_root": str(artifact_root),
         "k": k,
         "seed": config.seed,
+        # Certifying runs the release's post-export checks and writes the
+        # manifests; publishing then lists the build in the release, and
+        # promoting, after review, makes it current. The launcher does none.
+        "certified": False,
+        "certify_command": fiscal_release._certify_command(resolved_out),
         "automatic_publish": False,
-        "pointer_update": False,
-        "pointer_updates": {
-            "production": {
-                "repo_id": config.repo_id,
-                "pointer_update": False,
-            },
-            "staging": {
-                "repo_id": os.environ.get(
-                    "POPULACE_STAGING_REPO_ID",
-                    "policyengine/populace-us-staging",
-                ),
-                "pointer_update": False,
-            },
-        },
-        "publish_argv": publish_argv,
-        "publish_command": shlex.join(publish_argv),
+        "makes_current": False,
+        "publish_command": commands["publish_command"],
+        "promote_command": commands["promote_command"],
+        "promotion": fiscal_release._promotion_note(US_NATIONAL_RELEASE_ID),
     }
     resolved_out.mkdir(parents=True, exist_ok=True)
     package_result = resolved_out / "package_result.json"
@@ -619,6 +681,7 @@ def main(argv: Sequence[str] | None = None) -> dict[str, object]:
         pool_manifest=args.pool_manifest,
         config_path=args.config,
         out=args.out,
+        no_staging=args.no_staging,
     )
 
 

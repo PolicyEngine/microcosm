@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import shutil
 import warnings
@@ -12,10 +11,18 @@ import numpy as np
 import pytest
 
 from microcosm.data import source_enrichment as enrichment
-from microcosm.data.contract import ReleaseContractError, validate_release_dir
+from microcosm.data.build_folder_manifests import (
+    build_folder_release_manifest,
+    rewrite_release_dir,
+)
+from microcosm.data.contract import (
+    US_NATIONAL_RELEASE_ID,
+    US_RECEIPT_DONOR_RELEASE_ID,
+    US_RELEASE_DATASET_FILES,
+    ReleaseContractError,
+    validate_release_dir,
+)
 from microcosm.data.h5_enrichment import append_native_spm_role, compare_h5_enrichment
-from microcosm.data.publish_cli import main as publish_main
-from microcosm.data.release import publish_release
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-data")
@@ -183,6 +190,62 @@ def candidate(tmp_path, monkeypatch):
     return release, parent, artifact_root
 
 
+#: The build the build-folder candidate is, in the national release.
+_BUILD = "populace-us-2024-test-enrichment"
+
+
+@pytest.fixture
+def build_folder_candidate(candidate, tmp_path):
+    """The candidate as a build of the national release, in its build folder.
+
+    The directory is named after the release, the H5 has the release's
+    dataset file name, the parent is named as a build in the national
+    release's folder, and both manifests name the release and the build.
+    """
+    release, parent, root = candidate
+    folder_release = tmp_path / "build-folder" / US_NATIONAL_RELEASE_ID
+    shutil.copytree(release, folder_release)
+    folder_root = tmp_path / "build-folder-artifacts"
+    folder_root.mkdir()
+    h5 = folder_root / US_RELEASE_DATASET_FILES[US_NATIONAL_RELEASE_ID]
+    shutil.copyfile(root / "populace_us_2024.h5", h5)
+    dataset = {"filename": h5.name, "sha256": enrichment.sha256_file(h5)}
+    _edit(
+        folder_release,
+        enrichment.SOURCE_ENRICHMENT_FILE,
+        lambda report: report.update(
+            dataset=dataset,
+            parent=enrichment.parent_reference(
+                enrichment.PARENT_BUILD_ID,
+                dataset_sha256=enrichment.PARENT_DATASET_SHA256,
+                files=enrichment.PARENT_FILES,
+            ),
+        ),
+    )
+    _edit(
+        folder_release,
+        "build_manifest.json",
+        lambda build: build.update(dataset=dataset),
+    )
+
+    def tagged_details(manifest):
+        manifest["build"]["built_at"] = "2026-11-10T00:00:00+00:00"
+        manifest["artifacts"]["dataset"]["path"] = h5.name
+
+    _edit(folder_release, "release_manifest.json", tagged_details)
+    rewrite_release_dir(folder_release, build=_BUILD)
+    return folder_release, parent, folder_root
+
+
+def _edit(release, name, mutate):
+    """Change one JSON file of ``release`` and reseal its artifact digest."""
+    path = release / name
+    payload = json.loads(path.read_text())
+    mutate(payload)
+    _write(path, payload)
+    _refresh(release, name)
+
+
 def _validate(candidate, **kwargs):
     release, parent, root = candidate
     return enrichment.validate_source_enrichment_candidate(
@@ -204,40 +267,6 @@ def test_pending_candidate_is_valid_but_actual_release_gate_refuses(candidate):
     release, parent, root = candidate
     with pytest.raises(ReleaseContractError, match="compatibility is pending"):
         validate_release_dir(release, parent_h5=parent, artifact_root=root)
-
-
-def test_publisher_refuses_before_constructing_hub_client(candidate, monkeypatch):
-    import microcosm.data.release as release_module
-
-    def no_hub():
-        pytest.fail("publisher contacted Hub for a pending enrichment")
-
-    monkeypatch.setattr(release_module, "_hf_api", no_hub)
-    release, parent, root = candidate
-    with pytest.raises(ReleaseContractError, match="compatibility is pending"):
-        publish_release(
-            release, "policyengine/populace-us", parent_h5=parent, artifact_root=root
-        )
-
-
-def test_preflight_runs_actual_gate_and_never_publishes(candidate, monkeypatch):
-    import microcosm.data.publish_cli as cli
-
-    monkeypatch.setattr(
-        cli, "publish_release", lambda *a, **kw: pytest.fail("preflight published")
-    )
-    release, parent, root = candidate
-    with pytest.raises(ReleaseContractError, match="compatibility is pending"):
-        publish_main(
-            [
-                str(release),
-                "--parent-h5",
-                str(parent),
-                "--artifact-root",
-                str(root),
-                "--preflight-only",
-            ]
-        )
 
 
 def test_requires_actual_parent_and_h5(candidate):
@@ -353,9 +382,10 @@ def _qualify_candidate(candidate, tmp_path, monkeypatch, **claim):
     from importlib import metadata
 
     release, parent, root = candidate
+    report = json.loads((release / enrichment.SOURCE_ENRICHMENT_FILE).read_text())
     receipt = {
         "status": "passed",
-        "dataset_sha256": enrichment.sha256_file(root / "populace_us_2024.h5"),
+        "dataset_sha256": enrichment.sha256_file(root / report["dataset"]["filename"]),
         "packages": {
             "policyengine-us": {"version": "1.999.0"},
             "policyengine-core": {"version": "3.99.0"},
@@ -390,30 +420,20 @@ def _qualify_candidate(candidate, tmp_path, monkeypatch, **claim):
 def test_annual_cut_preserves_source_enrichment_qualification(
     candidate, tmp_path, monkeypatch
 ):
-    from microcosm.data.release import prepare_release
     from test_support.microcosm_data.annual_projections import add_annual_extension
 
     output, calls = _qualify_candidate(candidate, tmp_path, monkeypatch)
     _, parent, root = candidate
-    tag = add_annual_extension(output, root)
+    add_annual_extension(output, root)
     previous_calls = len(calls)
-    prepared = prepare_release(
+    validate_release_dir(
         output,
-        artifact_root=root,
         parent_h5=parent,
+        artifact_root=root,
         compatibility_wheels=(tmp_path / "country.whl",),
-        tag_name=tag,
-        update_latest=False,
     )
     assert len(calls) == previous_calls + 1
     assert calls[-1]["require_wheels"] is True
-    assert {
-        "annual_manifest.json",
-        "annual_acceptance.json",
-        "projection_2025.json",
-        enrichment.COMPATIBILITY_FILE,
-    }.issubset(prepared.filenames)
-    assert set(prepared.root_artifacts) == {"populace_us_2024.h5", "annual_2025.h5"}
 
 
 @pytest.mark.parametrize(
@@ -459,16 +479,9 @@ def test_annual_source_enrichment_retains_original_constraints(
         )
 
 
-def test_certification_writes_new_bundle_and_preflight_replays(
+def test_certification_writes_new_bundle_and_the_contract_replays(
     candidate, tmp_path, monkeypatch
 ):
-    import microcosm.data.release as release_module
-
-    monkeypatch.setattr(
-        release_module,
-        "_hf_api",
-        lambda: pytest.fail("successful preflight constructed a Hub client"),
-    )
     release, parent, root = candidate
     original_report = (release / enrichment.SOURCE_ENRICHMENT_FILE).read_bytes()
     output, calls = _qualify_candidate(candidate, tmp_path, monkeypatch)
@@ -476,152 +489,278 @@ def test_certification_writes_new_bundle_and_preflight_replays(
     assert (output / enrichment.SOURCE_EVIDENCE_FILE).read_bytes() == (
         release / enrichment.SOURCE_EVIDENCE_FILE
     ).read_bytes()
-    assert (
-        publish_main(
-            [
-                str(output),
-                "--parent-h5",
-                str(parent),
-                "--artifact-root",
-                str(root),
-                "--compatibility-wheel",
-                str(tmp_path / "country.whl"),
-                "--preflight-only",
-            ]
-        )
-        == 0
-    )
-    assert len(calls) == 3  # Test, staged revalidation, then real publisher preflight.
-    assert all(call["require_wheels"] for call in calls)
-
-
-def test_certified_enrichment_publishes_complete_bundle_and_root_h5(
-    candidate, tmp_path, monkeypatch
-):
-    from test_support.microcosm_data.release import FakeHub
-
-    _, parent, root = candidate
-    release, compatibility_calls = _qualify_candidate(candidate, tmp_path, monkeypatch)
-    manifest = json.loads((release / "release_manifest.json").read_text())
-    dataset = manifest["artifacts"]["dataset"]
-    prefix = f"releases/{release.name}/"
-    release_paths = {
-        f"{prefix}{path.name}" for path in release.iterdir() if path.is_file()
-    }
-    assert f"{prefix}{dataset['path']}" not in release_paths
-    hub = FakeHub()
-    calls_before_publication = len(compatibility_calls)
-
-    pointer = publish_release(
-        release,
-        "policyengine/populace-us",
+    validate_release_dir(
+        output,
         parent_h5=parent,
         artifact_root=root,
         compatibility_wheels=(tmp_path / "country.whl",),
-        api=hub,
-        notify=False,
     )
-
-    assert len(compatibility_calls) == calls_before_publication + 1
-    assert compatibility_calls[-1] == {
-        "require_wheels": True,
-        "compatibility_wheels": (tmp_path / "country.whl",),
-    }
-    commits = [event for kind, event in hub.events if kind == "create_commit"]
-    assert [commit["revision"] for commit in commits] == [
-        f"release-staging/{release.name}",
-        "main",
-    ]
-    # Immutable staging and main promotion each upload the same bundle once.
-    # Real file collection must deduplicate contract/manifest entries and keep
-    # the H5 at the root rather than creating a second release-local copy.
-    for commit in commits:
-        paths = commit["paths"]
-        assert len(paths) == len(set(paths))
-        assert [path for path in paths if path.endswith(".h5")] == [dataset["path"]]
-        assert set(paths) - {"latest.json"} == release_paths | {dataset["path"]}
-    assert "latest.json" not in commits[0]["paths"]
-    assert commits[1]["paths"][-1] == "latest.json"
-    assert hub.tags == [{"tag": release.name, "revision": commits[0]["commit"]}]
-    assert hub.events[-1] == ("create_commit", commits[1])
-
-    expected_hashes = {
-        entry["path"] if key == "dataset" else f"{prefix}{entry['path']}": entry[
-            "sha256"
-        ]
-        for key, entry in manifest["artifacts"].items()
-    }
-    for path, expected_sha in expected_hashes.items():
-        uploaded = [content for name, content in hub.uploads if name == path]
-        assert len(uploaded) == 2  # Exactly once in each atomic commit.
-        assert all(
-            hashlib.sha256(content).hexdigest() == expected_sha for content in uploaded
-        )
-    assert hub.uploads[-1][0] == "latest.json"
-    assert sum(path == "latest.json" for path, _ in hub.uploads) == 1
-    assert json.loads(hub.uploads[-1][1]) == pointer
-    assert pointer["release_id"] == release.name
-    assert pointer["paths"] == {
-        name: f"{prefix}{name}.json"
-        for name in (
-            "build_manifest",
-            "release_manifest",
-            "calibration_diagnostics",
-            "us_source_coverage",
-        )
-    }
+    assert len(calls) == 3  # Test, staged revalidation, then the contract's replay.
+    assert all(call["require_wheels"] for call in calls)
 
 
-def test_certified_enrichment_preflight_and_publish_reject_tag_mismatch_identically(
-    candidate, tmp_path, monkeypatch
+def test_certified_enrichment_lists_its_complete_build_folder_with_the_h5_once(
+    build_folder_candidate, tmp_path, monkeypatch
 ):
     import microcosm.data.release as release_module
 
-    _, parent, root = candidate
-    release, _ = _qualify_candidate(candidate, tmp_path, monkeypatch)
-    monkeypatch.setattr(
-        release_module,
-        "_hf_api",
-        lambda: pytest.fail("tag mismatch constructed a Hub client"),
+    _, parent, root = build_folder_candidate
+    release, compatibility_calls = _qualify_candidate(
+        build_folder_candidate, tmp_path, monkeypatch
     )
     wheels = (tmp_path / "country.whl",)
-    with pytest.raises(ValueError, match="tag_name must match") as published:
-        publish_release(
+    calls_before_preparation = len(compatibility_calls)
+
+    # The release contract replays this build's H5 comparison and loader
+    # checks, which take the parent H5 and the tested wheels.
+    prepared = release_module.prepare_build_folder_release(
+        release,
+        artifact_root=root,
+        repository="policyengine/populace-us",
+        parent_h5=parent,
+        compatibility_wheels=wheels,
+    )
+
+    assert len(compatibility_calls) == calls_before_preparation + 1
+    assert compatibility_calls[-1] == {
+        "require_wheels": True,
+        "compatibility_wheels": wheels,
+    }
+    assert (prepared.release, prepared.build) == (US_NATIONAL_RELEASE_ID, _BUILD)
+    manifest = json.loads((release / "release_manifest.json").read_text())
+    dataset = manifest["artifacts"]["dataset"]
+    files = {item.name: item for item in prepared.files}
+    # Each file once: the two manifests the publisher adds itself, and every
+    # declared artifact, with the H5 read from the artifact root rather than
+    # from a second copy beside the manifests.
+    assert len(files) == len(prepared.files)
+    assert set(files) == {"release_manifest.json", "build_manifest.json"} | {
+        entry["path"] for entry in manifest["artifacts"].values()
+    }
+    assert set(files) == {path.name for path in release.iterdir() if path.is_file()} | {
+        dataset["path"]
+    }
+    assert [name for name in files if name.endswith(".h5")] == [dataset["path"]]
+    assert files[dataset["path"]].path == root / dataset["path"]
+    for entry in manifest["artifacts"].values():
+        assert files[entry["path"]].sha256 == entry["sha256"]
+        assert files[entry["path"]].role == entry["role"]
+    assert files[dataset["path"]].role == "dataset"
+    assert files["build_manifest.json"].role == "build_manifest"
+
+
+def test_a_build_folder_candidate_names_its_parent_as_a_build_in_a_folder(
+    build_folder_candidate,
+):
+    report = _validate(build_folder_candidate)
+
+    assert report["parent"] == {
+        "repo_id": "policyengine/populace-us",
+        "release": US_NATIONAL_RELEASE_ID,
+        "build": enrichment.PARENT_BUILD_ID,
+        "dataset_sha256": enrichment.PARENT_DATASET_SHA256,
+        "calibration_diagnostics_schema_version": 5,
+        "files": enrichment.PARENT_FILES,
+    }
+    assert enrichment.PARENT_RELEASE_ID == US_NATIONAL_RELEASE_ID
+    release, parent, root = build_folder_candidate
+    manifest = json.loads((release / "release_manifest.json").read_text())
+    assert (manifest["release"], manifest["build"]) == (US_NATIONAL_RELEASE_ID, _BUILD)
+    with pytest.raises(ReleaseContractError, match="compatibility is pending"):
+        validate_release_dir(release, parent_h5=parent, artifact_root=root)
+
+
+def test_a_tagged_candidate_keeps_naming_its_parent_by_its_tag(candidate):
+    release, _, _ = candidate
+    _edit(
+        release,
+        enrichment.SOURCE_ENRICHMENT_FILE,
+        lambda report: report.update(
+            parent=enrichment.parent_reference(
+                enrichment.PARENT_BUILD_ID,
+                dataset_sha256=enrichment.PARENT_DATASET_SHA256,
+                files=enrichment.PARENT_FILES,
+            )
+        ),
+    )
+
+    with pytest.raises(ReleaseContractError, match="reviewed BuildP identity"):
+        _validate(candidate)
+
+
+def _tag_form_parent(release, root):
+    _edit(
+        release,
+        enrichment.SOURCE_ENRICHMENT_FILE,
+        lambda report: report.update(
+            parent={
+                "build_id": enrichment.PARENT_BUILD_ID,
+                "repo_id": "policyengine/populace-us",
+                "revision": enrichment.PARENT_BUILD_ID,
+                "dataset_sha256": enrichment.PARENT_DATASET_SHA256,
+                "calibration_diagnostics_schema_version": 5,
+                "files": enrichment.PARENT_FILES,
+            }
+        ),
+    )
+    return release
+
+
+def _in_the_receipt_donor_release(release, root):
+    moved = release.with_name(US_RECEIPT_DONOR_RELEASE_ID)
+    release.rename(moved)
+    for name in ("release_manifest.json", "build_manifest.json"):
+        _edit(moved, name, lambda manifest: manifest.update(release=moved.name))
+    return moved
+
+
+def _with_the_tagged_dataset_name(release, root):
+    tagged = root / "populace_us_2024.h5"
+    (root / US_RELEASE_DATASET_FILES[US_NATIONAL_RELEASE_ID]).rename(tagged)
+    for name in (enrichment.SOURCE_ENRICHMENT_FILE, "build_manifest.json"):
+        _edit(
             release,
-            "policyengine/populace-us",
-            parent_h5=parent,
-            artifact_root=root,
-            compatibility_wheels=wheels,
-            tag_name="unmatched-tag",
-            notify=False,
+            name,
+            lambda payload: payload["dataset"].update(filename=tagged.name),
         )
-    with pytest.raises(type(published.value)) as preflight:
-        publish_main(
-            [
-                str(release),
-                "--parent-h5",
-                str(parent),
-                "--artifact-root",
-                str(root),
-                "--compatibility-wheel",
-                str(wheels[0]),
-                "--tag-name",
-                "unmatched-tag",
-                "--preflight-only",
-            ]
+    _edit(
+        release,
+        "release_manifest.json",
+        lambda manifest: manifest["artifacts"]["dataset"].update(path=tagged.name),
+    )
+    return release
+
+
+def _with_an_artifact_revision(release, root):
+    _edit(
+        release,
+        "release_manifest.json",
+        lambda manifest: manifest["artifacts"]["source_enrichment"].update(
+            revision=_BUILD
+        ),
+    )
+    return release
+
+
+def _declaring_the_build_manifest(release, root):
+    def declare(manifest):
+        manifest["artifacts"]["build_manifest"] = {
+            "kind": "evidence",
+            "path": "build_manifest.json",
+            "repo_id": "policyengine/populace-us",
+            "role": "build_manifest",
+            "sha256": enrichment.sha256_file(release / "build_manifest.json"),
+        }
+
+    _edit(release, "release_manifest.json", declare)
+    return release
+
+
+def _naming_another_build_in_the_build_manifest(release, root):
+    _edit(
+        release,
+        "build_manifest.json",
+        lambda build: build.update(build="populace-us-2024-another-enrichment"),
+    )
+    return release
+
+
+def _with_a_retired_build_id(release, root):
+    _edit(
+        release,
+        "release_manifest.json",
+        lambda manifest: manifest.update(build_id=_BUILD),
+    )
+    return release
+
+
+def _as_the_parent_build(release, root):
+    for name in ("release_manifest.json", "build_manifest.json"):
+        _edit(
+            release,
+            name,
+            lambda manifest: manifest.update(build=enrichment.PARENT_BUILD_ID),
         )
-    assert str(preflight.value) == str(published.value)
+    return release
+
+
+def _copying_a_built_with_claim(release, root):
+    _edit(
+        release,
+        "release_manifest.json",
+        lambda manifest: manifest.update(
+            built_with_model_package={"name": "policyengine-us", "version": "1.764.6"}
+        ),
+    )
+    return release
+
+
+@pytest.mark.parametrize(
+    ("change", "refusal"),
+    [
+        (_tag_form_parent, "reviewed BuildP identity"),
+        (
+            _in_the_receipt_donor_release,
+            f"native SPM role enrichment is a build of {US_NATIONAL_RELEASE_ID}",
+        ),
+        (
+            _with_the_tagged_dataset_name,
+            "publishes its H5 as microcosm_us_2024.h5",
+        ),
+        (_with_an_artifact_revision, "artifact source_enrichment pins a revision"),
+        (_declaring_the_build_manifest, "publisher adds the build's manifests"),
+        (_naming_another_build_in_the_build_manifest, "build manifest must name"),
+        (_with_a_retired_build_id, "carries build_id"),
+        (_as_the_parent_build, "requires a NEW US 2024 build"),
+        (_copying_a_built_with_claim, "must not copy built-with package claims"),
+    ],
+)
+def test_a_build_folder_candidate_refuses(build_folder_candidate, change, refusal):
+    release, parent, root = build_folder_candidate
+
+    changed = change(release, root)
+
+    with pytest.raises(ReleaseContractError, match=refusal):
+        _validate((changed, parent, root))
+
+
+def test_certification_records_a_build_folders_built_with_packages_at_its_top_level(
+    build_folder_candidate, tmp_path, monkeypatch
+):
+    _, parent, root = build_folder_candidate
+
+    output, _ = _qualify_candidate(build_folder_candidate, tmp_path, monkeypatch)
+
+    manifest = json.loads((output / "release_manifest.json").read_text())
+    assert (manifest["release"], manifest["build"]) == (US_NATIONAL_RELEASE_ID, _BUILD)
+    assert manifest["built_with_model_package"] == {
+        "name": "policyengine-us",
+        "version": "1.999.0",
+    }
+    assert manifest["built_with_core_package"] == {
+        "name": "policyengine-core",
+        "version": "3.99.0",
+    }
+    assert manifest["artifacts"]["source_enrichment_compatibility"] == {
+        "kind": "diagnostics",
+        "path": enrichment.COMPATIBILITY_FILE,
+        "repo_id": "policyengine/populace-us",
+        "role": "source_enrichment_compatibility",
+        "sha256": enrichment.sha256_file(output / enrichment.COMPATIBILITY_FILE),
+    }
+    assert not any("revision" in entry for entry in manifest["artifacts"].values())
+    validate_release_dir(
+        output,
+        parent_h5=parent,
+        artifact_root=root,
+        compatibility_wheels=(tmp_path / "country.whl",),
+    )
 
 
 @pytest.mark.parametrize("duplicate", ["identical", "different", "symlink"])
-@pytest.mark.parametrize(
-    "entrypoint", ["candidate", "preflight", "publisher", "publisher_existing_client"]
-)
-def test_release_local_h5_duplicate_is_rejected_before_hub_activity(
-    candidate, tmp_path, monkeypatch, duplicate, entrypoint
+def test_release_local_h5_duplicate_is_rejected(
+    candidate, tmp_path, monkeypatch, duplicate
 ):
-    import microcosm.data.release as release_module
-
     _, parent, root = candidate
     release, _ = _qualify_candidate(candidate, tmp_path, monkeypatch)
     # The unduplicated fixture passes the full gate: pending compatibility or
@@ -639,45 +778,12 @@ def test_release_local_h5_duplicate_is_rejected_before_hub_activity(
                 row["person_weight"] += 1
                 handle["person/table"][0] = row
     monkeypatch.setattr(
-        release_module,
-        "_hf_api",
-        lambda: pytest.fail("duplicate reached Hub client construction"),
-    )
-
-    class NoHubActivity:
-        def __getattr__(self, name):
-            pytest.fail(f"duplicate accessed supplied Hub client: {name}")
-
-    monkeypatch.setattr(
         enrichment,
         "run_native_loader_compatibility",
         lambda *a, **kw: pytest.fail("duplicate reached compatibility probing"),
     )
     with pytest.raises(ReleaseContractError, match="release-local H5"):
-        if entrypoint == "candidate":
-            _validate((release, parent, root))
-        elif entrypoint == "preflight":
-            publish_main(
-                [
-                    str(release),
-                    "--parent-h5",
-                    str(parent),
-                    "--artifact-root",
-                    str(root),
-                    "--preflight-only",
-                ]
-            )
-        else:
-            publish_release(
-                release,
-                "policyengine/populace-us",
-                parent_h5=parent,
-                artifact_root=root,
-                notify=False,
-                api=NoHubActivity()
-                if entrypoint == "publisher_existing_client"
-                else None,
-            )
+        _validate((release, parent, root))
 
 
 @pytest.mark.parametrize("year", [2023, 2024, 2025])
@@ -923,6 +1029,13 @@ DECLARED_ENTRY = {
 }
 
 
+#: What a certification that declares DECLARED_RANGE records it measured: the
+#: tested version alone (microcosm#1034).
+MEASURED_RECORD = {
+    "model": {"specifier": ">=1.999.0,<2", "measured_versions": ["1.999.0"]}
+}
+
+
 def _declare(**overrides):
     return {
         "compatible_model_specifier": DECLARED_RANGE,
@@ -952,16 +1065,9 @@ def test_default_certification_pins_the_tested_version_and_declares_nothing(
     assert "publisher_claims" not in report["compatibility"]
 
 
-def test_declared_model_range_is_emitted_verbatim_and_replayed_by_preflight(
+def test_declared_model_range_is_emitted_verbatim_and_replayed_by_the_contract(
     candidate, tmp_path, monkeypatch
 ):
-    import microcosm.data.release as release_module
-
-    monkeypatch.setattr(
-        release_module,
-        "_hf_api",
-        lambda: pytest.fail("successful preflight constructed a Hub client"),
-    )
     release, parent, root = candidate
     output, _ = _qualify_candidate(candidate, tmp_path, monkeypatch, **_declare())
     manifest, report = _certified(output)
@@ -975,20 +1081,11 @@ def test_declared_model_range_is_emitted_verbatim_and_replayed_by_preflight(
     assert manifest["compatible_core_packages"] == [
         {"name": "policyengine-core", "specifier": "==3.99.0"}
     ]
-    assert (
-        publish_main(
-            [
-                str(output),
-                "--parent-h5",
-                str(parent),
-                "--artifact-root",
-                str(root),
-                "--compatibility-wheel",
-                str(tmp_path / "country.whl"),
-                "--preflight-only",
-            ]
-        )
-        == 0
+    validate_release_dir(
+        output,
+        parent_h5=parent,
+        artifact_root=root,
+        compatibility_wheels=(tmp_path / "country.whl",),
     )
 
 
@@ -1385,8 +1482,12 @@ def test_declared_range_certifies_a_later_patch_for_both_readers(
 
     output, _ = _qualify_candidate(candidate, tmp_path, monkeypatch, **_declare())
     manifest, _ = _certified(output)
+    # The loader reads a build in its own folder, whose release manifest
+    # carries the built-with packages at its top level.
     certification = _package_certification(
-        manifest,
+        build_folder_release_manifest(
+            manifest, release=US_NATIONAL_RELEASE_ID, build=output.name
+        ),
         field="compatible_model_packages",
         package_name="policyengine-us",
         built_field="built_with_model_package",
@@ -1487,9 +1588,12 @@ def test_cli_certify_declares_the_claim_it_was_given(
         )
         == 0
     )
+    # The verdict carries what the declared range was measured against
+    # (microcosm#1034), as validation and the publisher's preflight do.
     assert json.loads(capsys.readouterr().out) == {
         "certified_bundle": str(output),
         "published": False,
+        "claim_measurement": MEASURED_RECORD,
     }
     manifest, report = _certified(output)
     assert manifest["compatible_model_packages"] == [DECLARED_ENTRY]
@@ -1818,83 +1922,13 @@ def test_validation_output_surfaces_a_recorded_narrowing(
         "narrowed_claims": NARROWED_RECORD,
     }
     # A bundle that gave nothing up says nothing, so the key's presence is the
-    # signal rather than an empty object every run has to read past.
-    assert _validate(declared) == {"valid": True, "compatibility": "passed"}
-
-
-def test_publish_preflight_surfaces_a_recorded_narrowing(
-    candidate, tmp_path, monkeypatch, capsys
-):
-    """The publisher's own preflight is where the later operator actually is."""
-    import microcosm.data.release as release_module
-
-    monkeypatch.setattr(
-        release_module,
-        "_hf_api",
-        lambda: pytest.fail("successful preflight constructed a Hub client"),
-    )
-    _, parent, root = candidate
-    narrowed, declared = _narrowed_bundle(candidate, tmp_path, monkeypatch)
-
-    def _preflight(bundle):
-        assert (
-            publish_main(
-                [
-                    str(bundle),
-                    "--parent-h5",
-                    str(parent),
-                    "--artifact-root",
-                    str(root),
-                    "--compatibility-wheel",
-                    str(tmp_path / "country.whl"),
-                    "--preflight-only",
-                ]
-            )
-            == 0
-        )
-        return json.loads(capsys.readouterr().out)
-
-    assert _preflight(narrowed) == {
+    # signal rather than an empty object every run has to read past. The
+    # declared bundle still says what its range was measured against.
+    assert _validate(declared) == {
         "valid": True,
-        "published": False,
-        "narrowed_claims": NARROWED_RECORD,
+        "compatibility": "passed",
+        "claim_measurement": MEASURED_RECORD,
     }
-    assert _preflight(declared) == {"valid": True, "published": False}
-
-
-def test_publication_says_on_stderr_what_the_preflight_says_in_json(
-    candidate, tmp_path, monkeypatch, capsys
-):
-    """Publication is reachable without ever running the preflight.
-
-    `tools/publish_release.sh` passes its arguments straight through, so the
-    runbook's "remove --preflight-only" step is a habit rather than a gate. The
-    JSON verdict belongs to whatever parses stdout; the operator reading the
-    terminal gets the same record on stderr, on both paths.
-    """
-    from microcosm.data import publish_cli
-
-    _, parent, root = candidate
-    narrowed, declared = _narrowed_bundle(candidate, tmp_path, monkeypatch)
-    monkeypatch.setattr(
-        publish_cli, "publish_release", lambda *args, **kwargs: {"published": True}
-    )
-    tail = [
-        "--parent-h5",
-        str(parent),
-        "--artifact-root",
-        str(root),
-        "--compatibility-wheel",
-        str(tmp_path / "country.whl"),
-    ]
-    assert publish_main([str(narrowed), *tail]) == 0
-    published = capsys.readouterr()
-    assert json.loads(published.out) == {"published": True}
-    assert "compatibility narrowing" in published.err
-    assert ">=1.999.0,<2" in published.err
-
-    assert publish_main([str(declared), *tail]) == 0
-    assert "narrowing" not in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
@@ -1985,7 +2019,9 @@ def test_producer_validation_is_not_the_tamper_control(
     claims existed, one who rewrote the exact pin did. What stands between an
     edited bundle and the Hub is :func:`_check_producer_source_identity`, the
     publish preflight, and the human publication decision. Pinned here so a
-    later reader does not mistake the cross-check for a seal.
+    later reader does not mistake the cross-check for a seal. The claim
+    measurement (microcosm#1034) is no seal either: it is derived from the
+    claim and the tested version, so the forger writes it too.
     """
     output, _ = _qualify_candidate(candidate, tmp_path, monkeypatch)
     _, parent, root = candidate
@@ -1998,6 +2034,7 @@ def test_producer_validation_is_not_the_tamper_control(
     report_path = output / enrichment.SOURCE_ENRICHMENT_FILE
     report = json.loads(report_path.read_text())
     report["compatibility"]["publisher_claims"] = {"model": widened}
+    report["compatibility"]["claim_measurement"] = MEASURED_RECORD
     _write(report_path, report)
     manifest_path = output / "release_manifest.json"
     manifest = json.loads(manifest_path.read_text())
@@ -2011,3 +2048,299 @@ def test_producer_validation_is_not_the_tamper_control(
         require_compatibility=True,
         compatibility_wheels=(tmp_path / "country.whl",),
     )
+
+
+# ---------------------------------------------------------------------------
+# What a declared range was measured against (microcosm#1034)
+#
+# The native-loader probe, and the stored-input contract it runs, grade only
+# the tested policyengine-us version. A claim admits others, later and
+# possibly earlier, that no check measured; the certified report says so.
+# ---------------------------------------------------------------------------
+
+
+def _validate_certified(output, candidate, tmp_path):
+    _, parent, root = candidate
+    return enrichment.validate_source_enrichment_candidate(
+        output,
+        parent_h5=parent,
+        artifact_root=root,
+        require_compatibility=True,
+        compatibility_wheels=(tmp_path / "country.whl",),
+    )
+
+
+def _rewrite_report(output, mutate):
+    path = output / enrichment.SOURCE_ENRICHMENT_FILE
+    report = json.loads(path.read_text())
+    mutate(report["compatibility"])
+    _write(path, report)
+    _refresh(output, enrichment.SOURCE_ENRICHMENT_FILE)
+
+
+def test_a_declared_range_records_the_one_version_it_was_measured_against(
+    candidate, tmp_path, monkeypatch
+):
+    output, _ = _qualify_candidate(candidate, tmp_path, monkeypatch, **_declare())
+    _, report = _certified(output)
+
+    assert report["compatibility"]["claim_measurement"] == MEASURED_RECORD
+    assert enrichment.recorded_claim_measurement(output) == MEASURED_RECORD
+    _validate_certified(output, candidate, tmp_path)
+
+
+def test_an_undeclared_certification_records_no_measurement(
+    candidate, tmp_path, monkeypatch
+):
+    """The exact pin is measured by construction, and an undeclared bundle
+    keeps the bytes it has always had."""
+    output, _ = _qualify_candidate(candidate, tmp_path, monkeypatch)
+    _, report = _certified(output)
+
+    assert "claim_measurement" not in report["compatibility"]
+    assert enrichment.recorded_claim_measurement(output) == {}
+
+
+@pytest.mark.parametrize(
+    ("mutate", "message"),
+    [
+        (lambda c: c.pop("claim_measurement"), "claim_measurement is missing"),
+        (
+            lambda c: c["claim_measurement"]["model"].update(specifier=">=1.999.0,<3"),
+            "specifier must be the declared claim's specifier",
+        ),
+        (
+            lambda c: c["claim_measurement"]["model"].update(
+                measured_versions=["1.999.0", "1.999.1"]
+            ),
+            "measured_versions must be exactly",
+        ),
+        (
+            lambda c: c["claim_measurement"]["model"].update(measured_versions=[]),
+            "measured_versions must be exactly",
+        ),
+        (
+            lambda c: c["claim_measurement"]["model"].update(
+                measured_versions=["1.999.1"]
+            ),
+            "measured_versions must be exactly",
+        ),
+        (
+            lambda c: c["claim_measurement"]["model"].update(
+                measured_versions="1.999.0"
+            ),
+            "measured_versions must be exactly",
+        ),
+        (
+            lambda c: c["claim_measurement"]["model"].update(graded_by="hand"),
+            "must record exactly 'measured_versions' and 'specifier'",
+        ),
+        (
+            lambda c: c["claim_measurement"].update(core=MEASURED_RECORD["model"]),
+            "must map 'model', and nothing else",
+        ),
+        (
+            lambda c: c.update(claim_measurement="1.999.0"),
+            "must map 'model', and nothing else",
+        ),
+    ],
+    ids=[
+        "missing",
+        "other-specifier",
+        "extra-version",
+        "no-version",
+        "other-version",
+        "version-not-a-list",
+        "extra-field",
+        "core-field",
+        "not-a-mapping",
+    ],
+)
+def test_the_recorded_measurement_is_replayed_not_trusted(
+    candidate, tmp_path, monkeypatch, mutate, message
+):
+    """A report edited after certification to claim more was measured, or to
+    drop the record, is refused by name when the contract replays it."""
+    output, _ = _qualify_candidate(candidate, tmp_path, monkeypatch, **_declare())
+    _rewrite_report(output, mutate)
+
+    with pytest.raises(ReleaseContractError, match=message):
+        _validate_certified(output, candidate, tmp_path)
+
+
+def test_a_measurement_without_a_claim_is_refused(candidate, tmp_path, monkeypatch):
+    output, _ = _qualify_candidate(candidate, tmp_path, monkeypatch)
+    _rewrite_report(output, lambda c: c.update(claim_measurement=MEASURED_RECORD))
+
+    with pytest.raises(
+        ReleaseContractError, match="declares no publisher compatibility claim"
+    ):
+        _validate_certified(output, candidate, tmp_path)
+
+
+def test_a_pending_candidate_cannot_record_a_measurement(candidate):
+    release, _, _ = candidate
+    path = release / enrichment.SOURCE_ENRICHMENT_FILE
+    report = json.loads(path.read_text())
+    report["compatibility"]["claim_measurement"] = MEASURED_RECORD
+    _write(path, report)
+    _refresh(release, enrichment.SOURCE_ENRICHMENT_FILE)
+
+    with pytest.raises(
+        ReleaseContractError,
+        match="pending source enrichment must not record a claim_measurement",
+    ):
+        _validate(candidate)
+
+
+def test_only_the_model_claim_has_a_measured_version():
+    with pytest.raises(ValueError, match="only the 'model' claim"):
+        enrichment.claim_measurement_record(
+            {"core": {"specifier": "==3.99.0"}}, measured_version="3.99.0"
+        )
+
+
+def _hypothesis():
+    pytest.importorskip("hypothesis")
+    import hypothesis
+    from hypothesis import strategies as st
+
+    return hypothesis, st
+
+
+def _accepted_claims(st):
+    """(tested version, claim entry) pairs compatibility_claim_entry accepts,
+    over releases, pre-releases and several claim shapes."""
+    versions = st.builds(
+        lambda major, minor, micro, pre: f"{major}.{minor}.{micro}{pre}",
+        st.integers(0, 3),
+        st.integers(0, 12),
+        st.integers(0, 9),
+        st.sampled_from(["", "", "", "rc1"]),
+    )
+
+    @st.composite
+    def pair(draw):
+        from packaging.version import Version
+
+        tested = draw(versions, label="tested")
+        v = Version(tested)
+        shape = draw(
+            st.sampled_from(
+                [
+                    f">={v.public},<{v.major}.{v.minor + 1}",
+                    f">={v.public},<{v.major + 1}",
+                    f"~={v.major}.{v.minor}.{v.micro}",
+                    f"=={v.public}",
+                    f">={v.major}.0.0,<{v.major}.{v.minor + 2}",
+                    f">={v.public},<{v.major + 1},!={v.major}.{v.minor}.{v.micro + 1}",
+                ]
+            ),
+            label="specifier",
+        )
+        try:
+            entry = enrichment.compatibility_claim_entry(
+                shape, package="policyengine-us", version=tested, declared_by="owner"
+            )
+        except ValueError:
+            entry = None
+        return tested, entry
+
+    return pair()
+
+
+def test_property_a_measurement_names_the_tested_version_and_the_claim_verbatim():
+    """For all tested versions and all claims compatibility_claim_entry
+    accepts over them, the record names exactly the claim's specifier,
+    character for character, and exactly one measured version, the tested
+    one; it is deterministic, and the replay check accepts it."""
+    hypothesis, st = _hypothesis()
+
+    @hypothesis.settings(max_examples=300, deadline=None)
+    @hypothesis.given(pair=_accepted_claims(st))
+    def check(pair):
+        tested, entry = pair
+        hypothesis.assume(entry is not None)
+        claims = {"model": entry}
+
+        record = enrichment.claim_measurement_record(claims, measured_version=tested)
+
+        assert record == {
+            "model": {"specifier": entry["specifier"], "measured_versions": [tested]}
+        }
+        assert record == enrichment.claim_measurement_record(
+            json.loads(json.dumps(claims)), measured_version=tested
+        )
+        assert (
+            enrichment._claim_measurement_failures(
+                {"claim_measurement": record},
+                claims,
+                declared=True,
+                measured_version=tested,
+            )
+            == []
+        )
+
+    check()
+
+
+def test_property_the_replay_accepts_a_measurement_iff_it_is_the_derived_one():
+    """For all recorded measurements, near the valid one or not, the replay
+    check accepts the record if and only if it equals the record derived
+    from the declared claim and the replayed version (an independent
+    comparison), and refuses a record with no claim to describe."""
+    hypothesis, st = _hypothesis()
+    tested = "1.999.0"
+    entry = DECLARED_ENTRY
+    valid = {"model": {"specifier": entry["specifier"], "measured_versions": [tested]}}
+    scalars = st.one_of(
+        st.sampled_from([entry["specifier"], ">=1.999.0,<3", "", tested, "2.0.0"]),
+        st.none(),
+        st.integers(-1, 2),
+    )
+    versions = st.one_of(
+        st.lists(st.sampled_from([tested, "2.0.0", "1.998.0"]), max_size=3),
+        scalars,
+    )
+    inner = st.one_of(
+        st.fixed_dictionaries({"specifier": scalars, "measured_versions": versions}),
+        st.dictionaries(
+            st.sampled_from(["specifier", "measured_versions", "x"]), scalars
+        ),
+        scalars,
+    )
+    records = st.one_of(
+        st.just(valid),
+        st.dictionaries(st.sampled_from(["model", "core"]), inner, max_size=2),
+        scalars,
+    )
+
+    @hypothesis.settings(max_examples=300, deadline=None)
+    @hypothesis.given(record=records, present=st.booleans(), declared=st.booleans())
+    def check(record, present, declared):
+        compatibility = {"claim_measurement": record} if present else {}
+
+        failures = enrichment._claim_measurement_failures(
+            compatibility,
+            {"model": entry} if declared else {},
+            declared=declared,
+            measured_version=tested,
+        )
+
+        if declared:
+            assert (failures == []) == (present and record == valid)
+        else:
+            assert (failures == []) == (not present)
+        assert all("claim_measurement" in failure for failure in failures)
+
+    check()
+
+
+def test_the_producer_inventories_cover_the_build_folder_rewrite() -> None:
+    """Both enrichment builders rewrite their manifests for their release with
+    microcosm.data.build_folder_manifests, so producer authentication hashes
+    that module too, as the recertification's inventory does."""
+    helper = "packages/microcosm-data/src/microcosm/data/build_folder_manifests.py"
+
+    assert helper in enrichment.PRODUCER_SOURCE_FILES
+    assert helper in enrichment.RECEIPT_RELEASE_PRODUCER_FILES

@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -45,6 +46,7 @@ from microcosm.build.gates import (
     parity_gate,
 )
 from microcosm.build.us_runtime import release_gate_dry_run as dry
+from microcosm.build.us_runtime.input_mass import UsLine32Carriers
 from microcosm.build.us_runtime.release_gate_preflight import PreflightReport
 from microcosm.build.us_runtime.spm_composition import CheckResult
 from microcosm.calibrate.registry import TargetSpec
@@ -807,6 +809,145 @@ def test_register_diff_matches_the_release_for_every_perturbation(
     check()
 
 
+_SINGLE_RECORD_ROW_KEYS = (
+    "top_1_share_at_base_weights",
+    "top_1_weight_at_base_weights",
+)
+
+
+def _register_check(builder, surface, gate, register, *, allow, margins):
+    mismatch = builder._qrf_tail_register_mismatch(register, gate)
+    gate_lines, register_lines = builder._qrf_tail_gate_lines(
+        gate, mismatch, allow_concentration=allow
+    )
+    return dry.qrf_tail_register_check(
+        qrf_outputs=sorted(builder._qrf_imputed_source_outputs()),
+        register=register,
+        surface=surface,
+        gate_details=gate.details,
+        release_lines_at_base_weights=[*gate_lines, *register_lines],
+        support_fixed=True,
+        margins=margins,
+        allow_concentration=allow,
+        register_source={},
+    )
+
+
+def test_rows_carry_the_single_record_measurements(builder, tail_frame) -> None:
+    register = {column: "reviewed" for column in _OVER}
+    gate, surface = builder._qrf_tail_concentration_gate(
+        tail_frame, reviewed_exclusions=register
+    )
+
+    check = _register_check(
+        builder, surface, gate, register, allow=False, margins=dry.DryRunMargins()
+    )
+
+    measured = surface["single_record_concentration"]["columns"]
+    rows = {row["column"]: row for row in check.rows}
+    for column, row in rows.items():
+        if column in measured:
+            assert (
+                row["top_1_share_at_base_weights"] == (measured[column]["top_1_share"])
+            )
+            assert (
+                row["top_1_weight_at_base_weights"]
+                == (measured[column]["top_1_weight"])
+            )
+        else:
+            assert row["top_1_share_at_base_weights"] is None
+            assert row["top_1_weight_at_base_weights"] is None
+    # 100 records of $594,484 and 450 of $2,979, all of weight 1.
+    assert rows["estate_income"]["top_1_share_at_base_weights"] == pytest.approx(
+        594_484.0 / (100 * 594_484.0 + 450 * 2_979.0)
+    )
+    assert set(_BOOLEAN) | set(_ABSENT) <= {
+        column for column in rows if column not in measured
+    }
+
+
+def test_single_record_measurements_never_move_a_dry_run_verdict(
+    builder, tail_frame
+) -> None:
+    """Reported only: any values in the block, or no block at all (a release
+    built before it existed), give the same verdicts, lines and details; the
+    rows differ only in the two reported fields."""
+
+    hypothesis, st = _hypothesis()
+    gate_base, surface = builder._qrf_tail_concentration_gate(tail_frame)
+    columns = sorted(surface["single_record_concentration"]["columns"])
+    share = st.one_of(st.none(), st.floats(min_value=0.0, max_value=1.0))
+    weight = st.one_of(st.none(), st.floats(min_value=0.0, max_value=1e6))
+
+    @hypothesis.settings(max_examples=60, deadline=None)
+    @hypothesis.given(
+        replacement=st.one_of(
+            st.none(),
+            st.fixed_dictionaries(
+                {
+                    column: st.fixed_dictionaries(
+                        {
+                            "carriers": st.integers(0, 10_000),
+                            "top_1_share": share,
+                            "top_1_weight": weight,
+                            "top_k_share": share,
+                        }
+                    )
+                    for column in columns
+                }
+            ),
+        ),
+        register=st.sets(st.sampled_from((*_OVER, *_UNDER, *_THIN))),
+        allow=st.booleans(),
+        exact=st.booleans(),
+    )
+    def check(replacement, register, allow, exact):
+        entries = {column: "reviewed" for column in register}
+        gate, original = builder._qrf_tail_concentration_gate(
+            tail_frame, reviewed_exclusions=entries
+        )
+        changed = dict(original)
+        if replacement is None:
+            del changed["single_record_concentration"]
+        else:
+            changed["single_record_concentration"] = {
+                "top_k": 100,
+                "columns": replacement,
+                "unmeasured": {},
+            }
+        margins = dry.DryRunMargins.exact() if exact else dry.DryRunMargins()
+
+        before = _register_check(
+            builder, original, gate, entries, allow=allow, margins=margins
+        )
+        after = _register_check(
+            builder, changed, gate, entries, allow=allow, margins=margins
+        )
+
+        assert after.status == before.status
+        assert after.summary == before.summary
+        assert after.failures == before.failures
+        assert after.at_risks == before.at_risks
+        assert after.details == before.details
+
+        def without(rows):
+            return [
+                {k: v for k, v in row.items() if k not in _SINGLE_RECORD_ROW_KEYS}
+                for row in rows
+            ]
+
+        assert without(after.rows) == without(before.rows)
+        if replacement is None:
+            assert all(
+                row[key] is None
+                for row in after.rows
+                for key in _SINGLE_RECORD_ROW_KEYS
+            )
+
+    assert gate_base.details["top_share"]
+    check()
+
+
 def test_a_surface_that_misplaces_an_output_is_refused() -> None:
     with pytest.raises(ValueError, match="exactly once"):
         dry.base_tail_classes(
@@ -1435,9 +1576,7 @@ def test_checkpoint_status_reads_only_the_identity(builder, tmp_path) -> None:
     assert not builder._dry_run_checkpoint_status(path, "def")["identity_matches"]
 
 
-def test_release_dry_run_checks_run_the_release_gates(
-    builder, tail_frame, monkeypatch
-) -> None:
+def _release_dry_run_checks(builder, tail_frame, monkeypatch, *extra_args):
     """The stop point's check assembly, on a real frame.
 
     Engine-backed pieces (input defaults, input coverage) are stubbed because
@@ -1461,6 +1600,7 @@ def test_release_dry_run_checks_run_the_release_gates(
             "--dense-default-dataset",
             "--dry-run-gates-report",
             "r.json",
+            *extra_args,
         ]
     )
     early = ["Retirement-distribution signal failed: fixture early failure"]
@@ -1498,6 +1638,13 @@ def test_release_dry_run_checks_run_the_release_gates(
         ),
         ecps_parity_gate=GateResult(name="parity", passed=True),
     )
+    return early, checks
+
+
+def test_release_dry_run_checks_run_the_release_gates(
+    builder, tail_frame, monkeypatch
+) -> None:
+    early, checks = _release_dry_run_checks(builder, tail_frame, monkeypatch)
     by_name = {check.name: check for check in checks}
     assert list(by_name) == [
         "pre_solve_battery",
@@ -1532,6 +1679,56 @@ def test_release_dry_run_checks_run_the_release_gates(
         for check in checks
         if check.name != "stored_inputs"
     )
+
+
+def test_release_dry_run_reads_line_32_as_the_gate_does(
+    builder, tail_frame, monkeypatch
+) -> None:
+    """The preview raises if it reads partnership_income alone here.
+
+    A reference built before microcosm#1261 holds partnership and S corporation
+    income together in partnership_income, so the gate counts both candidate
+    columns against it.
+    """
+    reference = SimpleNamespace(label="reference")
+    monkeypatch.setattr(builder, "load_us_frame", lambda path: reference)
+
+    def carriers(candidate, reference_frame):
+        # The gate and the preview read carriers from the frames whose totals
+        # they compare.
+        assert candidate is tail_frame
+        assert reference_frame is reference
+        return UsLine32Carriers(
+            candidate_partnership_income=True, reference_s_corp_income=False
+        )
+
+    monkeypatch.setattr(builder, "us_line_32_carriers", carriers)
+    monkeypatch.setattr(
+        builder,
+        "us_input_mass_totals",
+        lambda frame, columns=None: (
+            {"partnership_income": 8.5e11, "s_corp_income": 0.0}
+            if frame is reference
+            else {"partnership_income": 3.9e11, "s_corp_income": 6.6e11}
+        ),
+    )
+    monkeypatch.setattr(
+        builder,
+        "us_nonzero_shares",
+        lambda frame, columns=None: {"partnership_income": 0.02, "s_corp_income": 0.02},
+    )
+    _, checks = _release_dry_run_checks(
+        builder,
+        tail_frame,
+        monkeypatch,
+        "--export-input-mass-reference-h5",
+        "populace_us_2024.h5",
+    )
+    check = {item.name: item for item in checks}["export_input_mass"]
+    assert not check.details.get("evaluation_error")
+    row = {row["column"]: row for row in check.rows}["partnership_income"]
+    assert row["mass_at_base_weights"] == pytest.approx(1.05e12)
+    assert row["verdict"] == "in_band"
 
 
 def test_release_dry_run_checks_evidence_tier_missing_register_and_l0(
@@ -1766,6 +1963,128 @@ def test_wrapper_refuses_foreign_configs(wrapper) -> None:
         )
 
 
+def test_the_dry_run_copies_the_releases_resource_options_into_their_variables(
+    wrapper, monkeypatch, tmp_path
+) -> None:
+    """The release checks, right after parsing, that ``--max-cores`` and
+    ``--memory-budget`` reached ``MICROCOSM_MAX_CORES`` and
+    ``MICROCOSM_MEMORY_BUDGET`` (tracker task 1.8 · 1). Run in this process,
+    it never ran its own start-up step, so the dry run copies them before the
+    release tool loads; otherwise Route A's dry-run stage refuses an argv the
+    release accepts."""
+
+    seen = []
+    report = tmp_path / "g.json"
+
+    class FakeRelease:
+        __file__ = "tools/build_us_fiscal_refresh_release.py"
+
+        @staticmethod
+        def main(argv):
+            seen.append(
+                (
+                    os.environ.get("MICROCOSM_MAX_CORES"),
+                    os.environ.get("MICROCOSM_MEMORY_BUDGET"),
+                )
+            )
+            Path(argv[argv.index("--dry-run-gates-report") + 1]).write_text("{}")
+            raise SystemExit(0)
+
+    import microcosm.build.us_runtime.release_gate_preflight as preflight
+
+    monkeypatch.setattr(preflight, "_release_tool_module", lambda: FakeRelease)
+    # Blank reads as unset, and the cap fills blank thread variables; either
+    # way monkeypatch puts each variable back afterwards.
+    for name in (
+        "MICROCOSM_MAX_CORES",
+        "MICROCOSM_MEMORY_BUDGET",
+        "MICROCOSM_THREADS",
+        "OMP_NUM_THREADS",
+        "OPENBLAS_NUM_THREADS",
+        "MKL_NUM_THREADS",
+        "BLIS_NUM_THREADS",
+        "VECLIB_MAXIMUM_THREADS",
+        "NUMEXPR_NUM_THREADS",
+        "LOKY_MAX_CPU_COUNT",
+    ):
+        monkeypatch.setenv(name, "")
+    release = ["--base-h5", "b.h5", "--max-cores", "3", "--memory-budget=0.5"]
+    assert wrapper.main(["--json-out", str(report), "--", *release]) == 0
+    assert seen == [("3", "0.5")]
+    # A value the release would refuse stops the dry run before it loads it,
+    # with the exit for "no report" (64), never AT-RISK's 2, and without a
+    # stale report left for Route A to read (review round 2).
+    report.write_text("stale")
+    assert (
+        wrapper.main(
+            ["--json-out", str(report), "--", "--base-h5", "b.h5", "--max-cores", "x"]
+        )
+        == 64
+    )
+    assert not report.exists()
+    monkeypatch.setenv("MICROCOSM_MAX_CORES", "4")
+    assert (
+        wrapper.main(
+            ["--json-out", str(report), "--", "--base-h5", "b.h5", "--max-cores", "3"]
+        )
+        == 64
+    )
+    assert len(seen) == 1
+
+
+def test_the_dry_run_holds_its_own_libraries_to_a_cap_that_binds(
+    wrapper, monkeypatch, tmp_path
+) -> None:
+    """The dry run loads numpy before the release tool, so it sets the thread
+    variables itself first, as the release command does, under a cap below
+    the CPU count; without one it sets none, as before (review round 2)."""
+
+    seen = []
+    report = tmp_path / "g.json"
+
+    class FakeRelease:
+        __file__ = "tools/build_us_fiscal_refresh_release.py"
+
+        @staticmethod
+        def main(argv):
+            seen.append(os.environ.get("OMP_NUM_THREADS"))
+            Path(argv[argv.index("--dry-run-gates-report") + 1]).write_text("{}")
+            raise SystemExit(0)
+
+    import microcosm.build.us_runtime.release_gate_preflight as preflight
+
+    monkeypatch.setattr(preflight, "_release_tool_module", lambda: FakeRelease)
+    monkeypatch.setattr(os, "cpu_count", lambda: 10)
+
+    def run(cap: tuple[str, ...], thread_setting: str = "") -> None:
+        """One dry run, starting as a fresh process would: every variable
+        blank (blank reads as unset; monkeypatch puts each back afterwards)."""
+        for name in (
+            "MICROCOSM_MAX_CORES",
+            "MICROCOSM_MEMORY_BUDGET",
+            "OMP_NUM_THREADS",
+            "OPENBLAS_NUM_THREADS",
+            "MKL_NUM_THREADS",
+            "BLIS_NUM_THREADS",
+            "VECLIB_MAXIMUM_THREADS",
+            "NUMEXPR_NUM_THREADS",
+            "LOKY_MAX_CPU_COUNT",
+        ):
+            monkeypatch.setenv(name, "")
+        monkeypatch.setenv("MICROCOSM_THREADS", thread_setting)
+        release = ["--base-h5", "b.h5", *cap]
+        assert wrapper.main(["--json-out", str(report), "--", *release]) == 0
+
+    run(())
+    run(("--max-cores", "64"))
+    run(("--max-cores", "2"))
+    # A thread setting with a cap that binds nothing is applied when the
+    # release tool loads, as without the cap, not before numpy (review
+    # round 3).
+    run(("--max-cores", "64"), thread_setting="4")
+    assert seen == ["", "", "2", ""]
+
+
 def test_wrapper_runs_the_release_dry_run(wrapper, monkeypatch, tmp_path) -> None:
     calls = []
     report = tmp_path / "g.json"
@@ -1800,3 +2119,247 @@ def test_wrapper_runs_the_release_dry_run(wrapper, monkeypatch, tmp_path) -> Non
     assert code == 64 and not report.exists()
     with pytest.raises(SystemExit):
         wrapper.main(["--json-out", str(report)])
+
+
+# ---------------------------------------------------------------------------
+# A dry run of a sample build (--sample-receipt)
+# ---------------------------------------------------------------------------
+
+#: The dry run's check groups that grade only checks a sample build records as
+#: information (US_SAMPLE_INFORMATIONAL_CHECKS).
+_SAMPLE_RECORDED_GROUPS = (
+    "qrf_tail_register",
+    "export_input_mass",
+    "degenerate_input_register",
+    "ecps_parity_register",
+    "input_coverage_register",
+    "zero_support_preview",
+)
+
+
+def _sample_dry_run_checks(
+    builder,
+    tail_frame,
+    monkeypatch,
+    *extra_args,
+    sample,
+    early=(),
+    pre_solve_gates=None,
+):
+    """The stop point's check assembly with every recorded check failing.
+
+    The SPM-composition and stored-input checks are stubbed clean, so a
+    failure left in the report comes from the gates passed in.
+    """
+
+    monkeypatch.setattr(builder, "_engine_input_variables", lambda: ("estate_income",))
+    monkeypatch.setattr(builder, "PolicyEngineUSEngine", lambda: None)
+    monkeypatch.setattr(
+        builder,
+        "us_release_input_coverage_gate",
+        lambda frame, engine: GateResult(
+            name="us_release_input_coverage",
+            passed=False,
+            failures=("estate_income: coverage fixture",),
+        ),
+    )
+    monkeypatch.setattr(
+        builder, "_spm_composition_gate_failures", lambda frame, stage: ([], {})
+    )
+    monkeypatch.setattr(
+        builder, "_stored_input_gate_failures", lambda frame, stage: ([], {})
+    )
+    args = builder._parse_args(
+        [
+            "--ledger-facts",
+            "facts.jsonl",
+            "--out",
+            "unused-out",
+            "--dense-default-dataset",
+            "--dry-run-gates-report",
+            "r.json",
+            *extra_args,
+        ]
+    )
+    args.sample = sample
+    return builder._release_dry_run_checks(
+        args,
+        margins=dry.DryRunMargins(),
+        support_fixed=True,
+        base_frame=tail_frame,
+        target_specs=[
+            TargetSpec(
+                name="estate_amount",
+                entity="person",
+                measure="estate_income",
+                value=1e9,
+                source="fixture",
+            )
+        ],
+        early_terminal_gate_failures=list(early),
+        pre_solve_gates={
+            "reported_coverage_vintage_gate": GateResult(
+                name="reported_coverage_vintage",
+                passed=False,
+                failures=("vintage fixture",),
+                details={"vintages": {}},
+            ),
+            **(pre_solve_gates or {}),
+        },
+        input_mass_reference_gate=GateResult(
+            name="input_mass_reference", passed=False, failures=("mass fixture",)
+        ),
+        degenerate_input_gate=GateResult(
+            name="degenerate_input_signal",
+            passed=False,
+            failures=("degenerate fixture",),
+            details={
+                "reviewed_exclusions": {},
+                "stale_exclusions": [],
+                "dormant_exclusions": sorted(
+                    builder.US_DEGENERATE_INPUT_REVIEWED_EXCLUSIONS
+                ),
+                "default_valued_columns": {},
+            },
+        ),
+        ecps_parity_gate=GateResult(
+            name="parity", passed=False, failures=("parity fixture",)
+        ),
+    )
+
+
+def test_a_sample_dry_run_sets_aside_the_checks_a_sample_build_records(
+    builder, tail_frame, monkeypatch
+) -> None:
+    """A sample build records 35 checks as information instead of failing on
+    them; its dry run still grades them and keeps every verdict and line, but
+    marks them SKIPPED, so its exit code reflects only the checks that fail a
+    sample build."""
+
+    full = {
+        check.name: check
+        for check in _sample_dry_run_checks(
+            builder, tail_frame, monkeypatch, sample=None
+        )
+    }
+    sampled_checks = _sample_dry_run_checks(
+        builder, tail_frame, monkeypatch, sample={"households": 3000}
+    )
+    sampled = {check.name: check for check in sampled_checks}
+
+    assert PreflightReport(checks=tuple(full.values())).exit_code == 1
+    assert PreflightReport(checks=tuple(sampled_checks)).exit_code == 0
+    for name in _SAMPLE_RECORDED_GROUPS:
+        assert sampled[name].status == "SKIPPED", name
+        assert sampled[name].failures == full[name].failures, name
+        assert sampled[name].at_risks == full[name].at_risks, name
+        assert sampled[name].details["sample_build"]["graded_status"] == (
+            full[name].status
+        ), name
+    for name in ("stored_inputs", "spm_composition", "not_previewable"):
+        assert sampled[name] == full[name], name
+    # The pre-solve group mixes the two: the reported-coverage vintage and
+    # input-mass reference lines move to a group of their own.
+    assert full["pre_solve_battery"].status == "FAIL"
+    assert sampled["pre_solve_battery"].status == "PASS"
+    recorded_pre_solve = sampled["pre_solve_battery_recorded_on_sample"]
+    assert recorded_pre_solve.status == "SKIPPED"
+    assert recorded_pre_solve.failures == full["pre_solve_battery"].failures
+    assert recorded_pre_solve.details["sample_build"]["graded_status"] == "FAIL"
+    assert sampled["export_signal_regrades"].status == "PASS"
+    assert sampled["export_signal_regrades_recorded_on_sample"].status == "SKIPPED"
+
+
+def test_a_sample_dry_run_fails_on_the_checks_a_sample_build_fails_on(
+    builder, tail_frame, monkeypatch
+) -> None:
+    """Every check outside the recorded 35 counts in a sample build's dry run
+    as in a full build's."""
+
+    # An early failure of a check a sample build enforces (hours worked is
+    # not among the recorded 35).
+    early = ["Hours-worked signal failed: fixture early failure"]
+    checks = _sample_dry_run_checks(
+        builder,
+        tail_frame,
+        monkeypatch,
+        sample={"households": 3000},
+        early=early,
+        pre_solve_gates={
+            "pregnancy_gate": GateResult(
+                name="pregnancy", passed=False, failures=("band fixture",)
+            )
+        },
+    )
+    by_name = {check.name: check for check in checks}
+
+    assert PreflightReport(checks=tuple(checks)).exit_code == 1
+    assert by_name["pre_solve_battery"].status == "FAIL"
+    assert by_name["pre_solve_battery"].failures == (
+        early[0],
+        "Pregnancy signal failed: band fixture",
+    )
+
+
+def test_a_sample_dry_run_report_names_the_sample_and_its_recorded_checks(
+    builder, monkeypatch
+) -> None:
+    """The report's inputs name the sample, and the checks the build recorded
+    before the dry run's stop point with their verdicts and lines."""
+
+    monkeypatch.setattr(builder, "_ACTIVE_DRY_RUN", None)
+    args = builder._parse_args(
+        [
+            "--ledger-facts",
+            "facts.jsonl",
+            "--out",
+            "unused-out",
+            "--dry-run-gates-report",
+            "r.json",
+        ]
+    )
+    recorded = builder._SampleInformationalChecks(enabled=True)
+    recorded.fails(
+        "us_national_qbi_inputs",
+        GateResult(name="qbi_inputs", passed=False, failures=("qbi fixture",)),
+    )
+    args.sample = {"households": 3000, "fraction": 0.05}
+    dry_run = builder._ReleaseDryRun.start(args, [])
+    dry_run.sample_checks = recorded
+
+    inputs = dry_run.inputs()
+
+    assert "sample" in inputs
+    sample = inputs["sample"]
+    assert sample["households"] == 3000
+    assert sample["fraction"] == 0.05
+    qbi = sample["informational_checks"]["checks"]["us_national_qbi_inputs"]
+    assert qbi["passed"] is False
+    assert qbi["failures"] == ["qbi fixture"]
+    args.sample = None
+    full = builder._ReleaseDryRun.start(args, [])
+    full.sample_checks = builder._SampleInformationalChecks(enabled=False)
+    assert "sample" not in full.inputs()
+
+
+def test_a_sample_dry_run_fails_on_a_qrf_tail_register_it_cannot_read(
+    builder, tail_frame, monkeypatch, tmp_path
+) -> None:
+    """A sample build records the QRF tail check's verdict, but a register it
+    cannot read fails it after the solve, as on a full build, so its dry run
+    does not set that failure aside."""
+
+    missing = tmp_path / "missing_register.json"
+    checks = _sample_dry_run_checks(
+        builder,
+        tail_frame,
+        monkeypatch,
+        "--qrf-tail-concentration-exclusions",
+        str(missing),
+        sample={"households": 3000},
+    )
+    tail = {check.name: check for check in checks}["qrf_tail_register"]
+
+    assert tail.status == "FAIL"
+    assert "sample_build" not in tail.details
+    assert PreflightReport(checks=tuple(checks)).exit_code == 1

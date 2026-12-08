@@ -410,86 +410,24 @@ def test_selection_digest_uses_raw_spine_ids_under_collision_remap() -> None:
     )
 
 
-def test_s_corp_universe_zero_materializes_native_rows_with_exact_receipt() -> None:
-    frame = _s_corp_universe_fixture()
-    input_person = frame.table("person").copy(deep=True)
-    donor = pd.DataFrame({"s_corp_income": [0.0, -0.0, 0.0]})
-
-    materialized, receipt = (
-        stacked_spine_module._materialize_us_puf_s_corp_universe_zero(frame, donor)
-    )
-
-    clone_column = support_clone_index_column("person")
-    clone_index = input_person[clone_column]
-    native = clone_index.eq(0)
-    assert input_person.loc[native, "s_corp_income"].isna().all()
-    assert materialized.table("person")["s_corp_income"].eq(0.0).all()
-    assert receipt["rule"] == (
-        stacked_spine_module.us_puf_s_corp_universe_zero_rule_identity()
-    )
-    assert receipt["status"] == "materialized"
-    assert receipt["donor_rows_verified"] == 3
-    assert receipt["native_rows_materialized"] == int(native.sum())
-    assert receipt["produced_rows_verified"] == int((clone_index > 0).sum())
-    assert receipt["person_rows"] == len(input_person)
-    assert receipt["person_rows_by_clone_role"] == {
-        str(role): int(clone_index.eq(role).sum()) for role in (0, 1, 2)
-    }
-    assert receipt["post_materialization_nonfinite_rows"] == 0
-    assert receipt["post_materialization_nonzero_rows"] == 0
-    assert len(receipt["donor_values_sha256"]) == 64
-    assert len(receipt["person_values_sha256"]) == 64
-    assert receipt["sha256"] == stacked_spine_module._canonical_sha256(
-        {key: value for key, value in receipt.items() if key != "sha256"}
-    )
-
-
-@pytest.mark.parametrize(
-    ("mutation", "match"),
-    (
-        ("donor_nonfinite", r"donor precondition failed: 1 nonfinite"),
-        ("donor_nonzero", r"donor precondition failed: 1 nonzero"),
-        ("native_preexisting", r"native precondition failed: 1 native cell"),
-        ("clone_nonfinite", r"clone precondition failed: 1 nonfinite"),
-        ("tail_nonzero", r"clone precondition failed: 1 nonzero"),
-    ),
-)
-def test_s_corp_universe_zero_fails_closed(
-    mutation: str,
-    match: str,
-) -> None:
-    frame = _s_corp_universe_fixture()
-    donor = pd.DataFrame({"s_corp_income": [0.0, 0.0]})
-    person = frame.table("person")
-    clone_index = person[support_clone_index_column("person")]
-    if mutation == "donor_nonfinite":
-        donor.loc[0, "s_corp_income"] = np.nan
-    elif mutation == "donor_nonzero":
-        donor.loc[0, "s_corp_income"] = 1.0
-    elif mutation == "native_preexisting":
-        person.loc[person.index[clone_index.eq(0)][0], "s_corp_income"] = 0.0
-    elif mutation == "clone_nonfinite":
-        person.loc[person.index[clone_index.eq(1)][0], "s_corp_income"] = np.nan
-    else:
-        person.loc[person.index[clone_index.eq(2)][0], "s_corp_income"] = 1.0
-
-    with pytest.raises(ValueError, match=match):
-        stacked_spine_module._materialize_us_puf_s_corp_universe_zero(frame, donor)
-
-
-def test_stacked_primary_applies_s_corp_universe_rule_after_qrf(
+def test_stacked_primary_leaves_native_s_corp_rows_to_the_late_transfer(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    events: list[str] = []
+    """microcosm#1258 retired the whole-pool S-corp universe-zero rule.
+
+    The donor carries the S-corporation share of Schedule E line 32 as its own
+    leaf, so the primary pass treats ``s_corp_income`` like
+    ``partnership_income``: clone rows keep their drawn values and native rows
+    stay null for the late transfer to fill. Nothing assigns zero.
+    """
 
     def impute(frame: Frame, *_args: object, **kwargs: object) -> Frame:
-        events.append("primary_qrf")
         receipts = kwargs["predictor_universe_receipts"]
         assert isinstance(receipts, list)
         receipts.append({"fixture": "recipient-universe"})
         person = frame.table("person").copy(deep=True)
         clone_index = person[support_clone_index_column("person")]
-        person["s_corp_income"] = np.where(clone_index.eq(0), np.nan, 0.0)
+        person["s_corp_income"] = np.where(clone_index.eq(0), np.nan, -250.0)
         tables = {entity: frame.table(entity) for entity in frame.entities}
         tables["person"] = person
         return Frame(
@@ -501,29 +439,15 @@ def test_stacked_primary_applies_s_corp_universe_rule_after_qrf(
             metadata=frame.metadata,
         )
 
-    materialize = stacked_spine_module._materialize_us_puf_s_corp_universe_zero
-
-    def materialize_after_qrf(
-        frame: Frame,
-        donor: pd.DataFrame,
-    ) -> tuple[Frame, dict[str, object]]:
-        events.append("s_corp_universe_zero")
-        return materialize(frame, donor)
-
     monkeypatch.setattr(
         stacked_spine_module,
         "impute_us_puf_tax_detail_support",
         impute,
     )
-    monkeypatch.setattr(
-        stacked_spine_module,
-        "_materialize_us_puf_s_corp_universe_zero",
-        materialize_after_qrf,
-    )
 
     result = stacked_spine_module._run_stacked_puf_pass_without_tail_for_test(
         _late_primary_entry(_stacked_gap_fixture()),
-        pd.DataFrame({"s_corp_income": [0.0, 0.0]}),
+        pd.DataFrame({"s_corp_income": [1_000.0, -400.0]}),
         clone_attachment_fraction=1.0,
         clone_attachment_seed=578,
         predictors=(),
@@ -531,14 +455,21 @@ def test_stacked_primary_applies_s_corp_universe_rule_after_qrf(
         tax_unit_outputs=(),
     )
 
-    assert events == ["primary_qrf", "s_corp_universe_zero"]
-    assert result.frame.table("person")["s_corp_income"].eq(0.0).all()
-    assert result.receipt["s_corp_income_universe_zero"]["status"] == "materialized"
-    assert result.receipt["doctrines"]["whole_pool_output_universes"] == {
-        "person.s_corp_income": (
-            stacked_spine_module.us_puf_s_corp_universe_zero_rule_identity()
-        )
+    person = result.frame.table("person")
+    clone_index = person[support_clone_index_column("person")]
+    assert person.loc[clone_index.eq(0), "s_corp_income"].isna().all()
+    assert person.loc[clone_index.gt(0), "s_corp_income"].eq(-250.0).all()
+    assert "s_corp_income_universe_zero" not in result.receipt
+    assert result.receipt["doctrines"] == {
+        "require_complete_recipient_predictors": True,
+        "absent_cells": stacked_spine_module.PUF_ABSENT_CELLS_PRESERVE_NULLS,
     }
+    for retired in (
+        "US_PUF_S_CORP_UNIVERSE_ZERO_RULE_ID",
+        "us_puf_s_corp_universe_zero_rule_identity",
+        "_materialize_us_puf_s_corp_universe_zero",
+    ):
+        assert not hasattr(stacked_spine_module, retired)
 
 
 def test_finalize_preserve_nulls_keeps_unowned_cells_null() -> None:
@@ -553,6 +484,7 @@ def test_finalize_preserve_nulls_keeps_unowned_cells_null() -> None:
         person_outputs=("taxable_interest_income",),
         tax_unit_outputs=("health_savings_account_ald",),
         absent_cells=PUF_ABSENT_CELLS_PRESERVE_NULLS,
+        tail_bound_diagnostics=[],
     )
 
     person = finalized.table("person")
@@ -609,6 +541,7 @@ def test_finalize_preserve_nulls_materializes_registry_boolean_outputs() -> None
         person_outputs=boolean_outputs,
         tax_unit_outputs=(),
         absent_cells=PUF_ABSENT_CELLS_PRESERVE_NULLS,
+        tail_bound_diagnostics=[],
     )
 
     person = finalized.table("person")
@@ -649,6 +582,7 @@ def test_finalize_preserve_nulls_rejects_numeric_boolean_materialization() -> No
             person_outputs=(column,),
             tax_unit_outputs=(),
             absent_cells=PUF_ABSENT_CELLS_PRESERVE_NULLS,
+            tail_bound_diagnostics=[],
         )
 
 
@@ -664,6 +598,7 @@ def test_finalize_legacy_zero_fill_reproduces_the_audited_defect() -> None:
         predictions.copy(),
         person_outputs=("taxable_interest_income",),
         tax_unit_outputs=("health_savings_account_ald",),
+        tail_bound_diagnostics=[],
     )
 
     person = finalized.table("person")
@@ -689,6 +624,7 @@ def test_finalize_legacy_zero_fill_matches_run_7_protocol_5_byte_pin() -> None:
         predictions.copy(),
         person_outputs=("taxable_interest_income",),
         tax_unit_outputs=("health_savings_account_ald",),
+        tail_bound_diagnostics=[],
     )
 
     actual = (
@@ -717,6 +653,7 @@ def test_preserve_nulls_sparsification_never_rewrites_native_rows() -> None:
         person_outputs=("taxable_interest_income",),
         tax_unit_outputs=("health_savings_account_ald",),
         absent_cells=PUF_ABSENT_CELLS_PRESERVE_NULLS,
+        tail_bound_diagnostics=[],
     )
 
     person = finalized.table("person")
@@ -1205,7 +1142,7 @@ def test_canonical_authority_objects_are_deeply_immutable() -> None:
         calibration["scope"]["reference"] = "forged"
 
 
-def test_canonical_metric_registry_covers_the_declared_134_target_split() -> None:
+def test_canonical_metric_registry_covers_the_declared_139_target_split() -> None:
     surface = stacked_spine_module.CANONICAL_STACKED_DECLARED_SURFACE
     registry = stacked_spine_module.CANONICAL_ORIGIN_BATTERY_METRIC_REGISTRY
     surface_targets = {
@@ -1215,11 +1152,11 @@ def test_canonical_metric_registry_covers_the_declared_134_target_split() -> Non
         for target in targets
     }
 
-    assert len(surface_targets) == 134
+    assert len(surface_targets) == 141
     assert Counter(entity for entity, _family, _target, _clone in surface_targets) == {
-        "person": 114,
-        "tax_unit": 12,
-        "spm_unit": 8,
+        "person": 121,
+        "tax_unit": 11,
+        "spm_unit": 9,
     }
     assert (
         len(
@@ -1233,8 +1170,8 @@ def test_canonical_metric_registry_covers_the_declared_134_target_split() -> Non
     )
     assert set(registry) == surface_targets
     assert Counter(registry.values()) == {
-        "monetary_sign_separated": 79,
-        "boolean_incidence": 51,
+        "monetary_sign_separated": 82,
+        "boolean_incidence": 55,
         "categorical_tvd": 4,
     }
     assert (
@@ -1273,14 +1210,14 @@ def test_canonical_metric_registry_covers_the_declared_134_target_split() -> Non
         for family, targets in families.items()
         for target in targets
     }
-    assert len(gap_targets) == 48
-    assert len(post_puf_targets) == 70
-    assert len(puf_producer_targets) == 43
+    assert len(gap_targets) == 50
+    assert len(post_puf_targets) == 71
+    assert len(puf_producer_targets) == 44
     assert len(source_producer_targets) == 29
     assert len(puf_producer_targets & source_producer_targets) == 2
     assert puf_producer_targets | source_producer_targets == post_puf_targets
     assert gap_targets.isdisjoint(post_puf_targets)
-    assert len(gap_targets | post_puf_targets) == 118
+    assert len(gap_targets | post_puf_targets) == 121
     assert gap_targets | post_puf_targets < surface_targets
     assert not {
         "bank_account_assets",
@@ -1304,8 +1241,8 @@ def test_canonical_metric_registry_drives_checkpoint_round_trip(
     registry = stacked_spine_module.CANONICAL_ORIGIN_BATTERY_METRIC_REGISTRY
     nullable_booleans = _transferred_registry_boolean_targets()
     assert Counter(registry.values()) == {
-        "monetary_sign_separated": 79,
-        "boolean_incidence": 51,
+        "monetary_sign_separated": 82,
+        "boolean_incidence": 55,
         "categorical_tvd": 4,
     }
     for (entity, _family, column, _clone_index), metric in registry.items():
@@ -1400,12 +1337,16 @@ def test_checkpoint_boundary_extension_dtype_inventory_is_exact() -> None:
     }
     seeded_numpy_booleans = terminal_registry - transferred_registry
     assert seeded_numpy_booleans == {
+        ("person", "takes_up_ak_permanent_fund_dividend_if_eligible"),
         ("person", "takes_up_basic_health_program_if_eligible"),
         ("person", "takes_up_chip_if_eligible"),
+        ("person", "takes_up_csfp_if_eligible"),
         ("person", "takes_up_early_head_start_if_eligible"),
         ("person", "takes_up_head_start_if_eligible"),
         ("person", "takes_up_medicaid_if_eligible"),
+        ("person", "takes_up_medicare_part_d_if_eligible"),
         ("person", "takes_up_ssi_if_eligible"),
+        ("spm_unit", "takes_up_school_meals_if_eligible"),
         ("spm_unit", "takes_up_snap_if_eligible"),
         ("spm_unit", "takes_up_tanf_if_eligible"),
         ("tax_unit", "takes_up_aca_if_eligible"),
@@ -1415,7 +1356,7 @@ def test_checkpoint_boundary_extension_dtype_inventory_is_exact() -> None:
         ("tax_unit", "takes_up_eitc"),
         ("tax_unit", "takes_up_nm_premium_assistance_if_eligible"),
     }
-    assert len(seeded_numpy_booleans) == 14
+    assert len(seeded_numpy_booleans) == 18
     assembled_strings = {
         ("person", "PERIDNUM"),
         ("person", "source_person_id"),
@@ -1472,7 +1413,7 @@ def test_registry_drives_every_late_callback_dtype_family_check() -> None:
         (entity, column): metric
         for (entity, _family, column, _clone_index), metric in registry.items()
     }
-    assert len(by_column) == len(registry) == 134
+    assert len(by_column) == len(registry) == 141
 
     representative = {
         "monetary_sign_separated": pd.Series([1.0, pd.NA], dtype="Float64"),
@@ -1514,11 +1455,11 @@ def test_registry_drives_every_late_callback_dtype_family_check() -> None:
         for output in contract.outputs
         if (key := (output.entity, output.column)) in by_column
     ]
-    assert len(registered_occurrences) == 163
+    assert len(registered_occurrences) == 166
     assert Counter(
         metric for _producer, _entity, _column, metric in registered_occurrences
     ) == {
-        "monetary_sign_separated": 120,
+        "monetary_sign_separated": 123,
         "boolean_incidence": 37,
         "categorical_tvd": 6,
     }
@@ -1526,9 +1467,9 @@ def test_registry_drives_every_late_callback_dtype_family_check() -> None:
         (entity, column): metric
         for _producer, entity, column, metric in registered_occurrences
     }
-    assert len(unique_late_targets) == 90
+    assert len(unique_late_targets) == 92
     assert Counter(unique_late_targets.values()) == {
-        "monetary_sign_separated": 67,
+        "monetary_sign_separated": 69,
         "boolean_incidence": 20,
         "categorical_tvd": 3,
     }
@@ -2116,9 +2057,9 @@ def test_every_declared_direction_producer_precedes_its_activation_check() -> No
     receipt = stacked_gap_fill_producer_schedule_receipt()
     assert receipt["status"] == "all_producers_precede_activation"
     assert receipt["direction_count"] == 2
-    assert receipt["target_count"] == 48
+    assert receipt["target_count"] == 50
     assert [direction["target_count"] for direction in receipt["directions"]] == [
-        47,
+        49,
         1,
     ]
 
@@ -3315,43 +3256,39 @@ def test_primary_qrf_worker_identity_memo_reuses_graph_and_clear_recomputes(
 @pytest.mark.parametrize(
     "name", ("POPULACE_FIT_N_JOBS", "POPULACE_FIT_PREDICT_WORKERS")
 )
-def test_primary_qrf_worker_identity_memo_binds_environment(
+def test_primary_qrf_worker_identity_memo_ignores_thread_controls(
     _worker_identity_memo_inputs,
     monkeypatch: pytest.MonkeyPatch,
     name: str,
 ) -> None:
+    """Thread counts are recorded per binding, outside the cached identity."""
     _source, calls = _worker_identity_memo_inputs
     monkeypatch.setenv(name, "1")
-    first = worker_identity_module.primary_qrf_worker_semantic_identity()
+    first = worker_identity_module.primary_qrf_worker_execution_binding()
     monkeypatch.setenv(name, "3")
-    second = worker_identity_module.primary_qrf_worker_semantic_identity()
-    assert second is not first
-    assert first["environment"]["semantic_controls"][name]["resolved"] == 1
-    assert second["environment"]["semantic_controls"][name]["resolved"] == 3
-    assert worker_identity_module._canonical_sha256(
-        first
-    ) != worker_identity_module._canonical_sha256(second)
-    assert len(calls) == 2
-    monkeypatch.setenv(name, "1")
-    assert worker_identity_module.primary_qrf_worker_semantic_identity() is first
-    assert len(calls) == 2
+    second = worker_identity_module.primary_qrf_worker_execution_binding()
+    assert first["audit_thread_controls"][name]["resolved"] == 1
+    assert second["audit_thread_controls"][name]["resolved"] == 3
+    assert first["semantic_identity"] == second["semantic_identity"]
+    assert first["semantic_identity_sha256"] == second["semantic_identity_sha256"]
+    assert len(calls) == 1
 
 
 @pytest.mark.parametrize(
     "name", ("POPULACE_FIT_N_JOBS", "POPULACE_FIT_PREDICT_WORKERS")
 )
 @pytest.mark.parametrize("value", ("0", "01", "invalid"))
-def test_primary_qrf_worker_identity_memo_refuses_invalid_environment(
+def test_primary_qrf_worker_binding_refuses_invalid_environment_before_attesting(
     _worker_identity_memo_inputs,
     monkeypatch: pytest.MonkeyPatch,
     name: str,
     value: str,
 ) -> None:
-    monkeypatch.setenv(name, "1")
-    worker_identity_module.primary_qrf_worker_semantic_identity()
+    _source, calls = _worker_identity_memo_inputs
     monkeypatch.setenv(name, value)
     with pytest.raises(ValueError, match=name):
-        worker_identity_module.primary_qrf_worker_semantic_identity()
+        worker_identity_module.primary_qrf_worker_execution_binding()
+    assert calls == []
 
 
 def test_primary_qrf_worker_identity_memo_binds_lock(
@@ -3375,6 +3312,17 @@ def test_primary_qrf_worker_identity_memo_binds_lock(
             )
 
 
+def test_the_approved_uv_lock_digest_is_the_repository_lock_s() -> None:
+    """A worker started from this checkout refuses any other lock digest."""
+
+    repository_lock = Path(__file__).resolve().parents[5] / "uv.lock"
+    repository_lock_sha256 = hashlib.sha256(repository_lock.read_bytes()).hexdigest()
+    assert repository_lock_sha256 == worker_identity_module.APPROVED_UV_LOCK_SHA256, (
+        "uv.lock changed: set APPROVED_UV_LOCK_SHA256 in "
+        "microcosm.build.us_runtime.worker_identity to its new digest"
+    )
+
+
 def test_primary_qrf_worker_execution_binding_isolates_semantic_memo(
     _worker_identity_memo_inputs,
 ) -> None:
@@ -3395,11 +3343,7 @@ def test_primary_qrf_worker_execution_binding_isolates_semantic_memo(
 def test_worker_identity_session_prime_matches_pipeline_binding(
     _session_primary_qrf_worker_identities,
 ) -> None:
-    key = (
-        None,
-        worker_identity_module.os.environ.get("POPULACE_FIT_N_JOBS"),
-        worker_identity_module.os.environ.get("POPULACE_FIT_PREDICT_WORKERS"),
-    )
+    key = None
     memo = worker_identity_module._PRIMARY_QRF_WORKER_IDENTITY_CACHE
     assert key in memo
     first = memo[key]
@@ -3879,8 +3823,6 @@ def test_worker_transitive_source_identity_binds_actual_imported_package_resourc
         "uv_lock",
         "distribution_record",
         "environment_code",
-        "fit_jobs",
-        "predict_workers",
         "torch_backend_autoload",
         "python_dont_write_bytecode",
         "python_pycache_prefix",
@@ -3937,15 +3879,6 @@ def test_late_primary_worker_authentication_rejects_semantic_matrix(
         refresh_environment_code = True
     elif semantic_change == "environment_code":
         semantic["transitive_environment_code_sha256"] = "0" * 64
-    elif semantic_change == "fit_jobs":
-        semantic["environment"]["semantic_controls"]["POPULACE_FIT_N_JOBS"][
-            "resolved"
-        ] = 1
-    elif semantic_change == "predict_workers":
-        predict = semantic["environment"]["semantic_controls"][
-            "POPULACE_FIT_PREDICT_WORKERS"
-        ]
-        predict["resolved"] = int(predict["resolved"]) + 1
     elif semantic_change == "python_dont_write_bytecode":
         semantic["environment"]["overrides"]["PYTHONDONTWRITEBYTECODE"] = "0"
     elif semantic_change == "python_pycache_prefix":
@@ -4180,7 +4113,7 @@ def test_late_primary_resources_bind_donor_content_and_execution_config(
         "tax_unit_outputs": "canonical_default",
     }
     execution = baseline["tax_unit.@primary_puf_execution_config"]["binding"]
-    assert execution["schema_version"] == 5
+    assert execution["schema_version"] == 6
     assert execution["clone_attachment"]["support_channels"] == [
         stacked_spine_module.BASE_ASEC_SUPPORT_CHANNEL,
         stacked_spine_module.PUF_TAX_DETAIL_SUPPORT_CHANNEL,
@@ -4189,33 +4122,53 @@ def test_late_primary_resources_bind_donor_content_and_execution_config(
         stacked_spine_module.puf_capital_gains_tail_spec_identity()
     )
     assert execution["qrf"]["tail_bound_quantiles"] == {
-        "non_sch_d_capital_gains": 0.999
+        "long_term_capital_gains_on_collectibles": 0.999,
+        "non_sch_d_capital_gains": 0.999,
     }
-    assert execution["doctrines"]["whole_pool_output_universes"] == {
+    assert execution["qrf"]["recipient_share_bound"] == (
+        stacked_spine_module.puf_tax_detail_recipient_share_bound_identity()
+    )
+    assert execution["qrf"]["recipient_share_bound"]["rule"] == (
+        "recipient_share_slice_mass"
+    )
+    # microcosm#1258: the S-corp universe-zero doctrine is retired.
+    assert execution["doctrines"] == {
+        "require_complete_recipient_predictors": True,
+        "absent_cells": "preserve_nulls",
+    }
+    # A receipt written before the retirement still declares the doctrine; the
+    # exact doctrine check refuses it rather than reading it as current.
+    legacy = copy.deepcopy(execution)
+    legacy["doctrines"]["whole_pool_output_universes"] = {
         "person.s_corp_income": {
             "rule_id": "puf_tax_detail_s_corp_income_universe_zero_v1",
-            "schema_version": 1,
-            "entity": "person",
-            "column": "s_corp_income",
-            "coverage_scope": "whole_pool",
             "materialized_value": 0.0,
-            "source_semantics": (
-                "puf_combined_partnership_s_corp_carried_by_partnership_income"
-            ),
-            "donor_precondition": "finite_exact_zero",
-            "puf_clone_precondition": "finite_exact_zero",
-            "native_precondition": "all_null",
-            "assignment": "explicit_array_assignment",
         }
     }
+    stacked_spine_module._validate_late_resource_binding(
+        execution,
+        producer="primary_puf_qrf",
+        entity="tax_unit",
+        column="@primary_puf_execution_config",
+        boundary="current receipt",
+    )
+    with pytest.raises(ValueError, match="late primary-PUF doctrines changed"):
+        stacked_spine_module._validate_late_resource_binding(
+            legacy,
+            producer="primary_puf_qrf",
+            entity="tax_unit",
+            column="@primary_puf_execution_config",
+            boundary="pre-#1258 receipt",
+        )
     worker = execution["qrf"]["worker_execution"]
     assert set(worker) == {
         "schema_version",
         "semantic_identity",
         "semantic_identity_sha256",
         "audit_aliases",
+        "audit_thread_controls",
     }
-    assert worker["schema_version"] == 1
+    assert worker["schema_version"] == 2
     semantic = worker["semantic_identity"]
     assert semantic["worker_module"]["name"] == (
         "microcosm.build.us_runtime.puf_qrf_worker"
@@ -4270,7 +4223,8 @@ def test_late_primary_resources_bind_donor_content_and_execution_config(
         "PYTHONDONTWRITEBYTECODE",
         "PYTHONPYCACHEPREFIX",
     ]
-    assert environment["semantic_controls"] == {
+    assert "semantic_controls" not in environment
+    assert worker["audit_thread_controls"] == {
         "POPULACE_FIT_N_JOBS": {"configured": None, "resolved": -1},
         "POPULACE_FIT_PREDICT_WORKERS": {
             "configured": "2",
@@ -4532,7 +4486,14 @@ def test_stacked_worker_first_torch_import_forces_autoload_off(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    """Exercise the stacked launch in a child with no preloaded parent packages."""
+    """Exercise the stacked launch in a child with no preloaded parent packages.
+
+    Loading the worker no longer imports torch (``microcosm.calibrate.solve``
+    imports it inside the functions that use it), so the child loads the worker
+    module, checks that torch is still absent, and then makes the process's
+    first torch import itself. The launcher's forced controls must be in effect
+    before the worker module sets its own device-backend override.
+    """
 
     import subprocess
 
@@ -4576,7 +4537,7 @@ def test_stacked_worker_first_torch_import_forces_autoload_off(
         ),
     )
     # Keep the real chain's subprocess argv/environment assembly; replace only
-    # the model/checkpoint work, which the first-import probe never reaches.
+    # the model/checkpoint work, which the probe never runs.
     monkeypatch.setattr(
         chain_module,
         "_load_manifest",
@@ -4592,18 +4553,20 @@ def test_stacked_worker_first_torch_import_forces_autoload_off(
     launch_prefixes: list[Path] = []
     script = r"""
 import builtins
+import importlib
 import json
 import os
-import runpy
 import sys
 
 assert "torch" not in sys.modules
 assert "microcosm.build" not in sys.modules
+launcher_autoload = os.environ.get("TORCH_DEVICE_BACKEND_AUTOLOAD")
 original_import = builtins.__import__
 
 def record_first_torch_import(name, *args, **kwargs):
     if name == "torch" or name.startswith("torch."):
         print("FIRST_TORCH_IMPORT=" + json.dumps({
+            "launcher_autoload": launcher_autoload,
             "autoload": os.environ.get("TORCH_DEVICE_BACKEND_AUTOLOAD"),
             "worker_loaded": "microcosm.build.us_runtime.puf_qrf_worker" in sys.modules,
             "pycache_prefix": sys.pycache_prefix,
@@ -4614,8 +4577,11 @@ def record_first_torch_import(name, *args, **kwargs):
 
 builtins.__import__ = record_first_torch_import
 sys.argv = [sys.argv[1], *sys.argv[2:]]
-runpy.run_module("microcosm.build.us_runtime.puf_qrf_worker", run_name="__main__")
-raise AssertionError("worker never imported torch")
+importlib.import_module("microcosm.build.us_runtime.puf_qrf_worker")
+if "torch" in sys.modules:
+    raise AssertionError("loading the worker imported torch")
+import torch  # noqa: E402,F401 - the process's first torch import, recorded above
+raise AssertionError("the first torch import was not recorded")
 """
 
     def launch_probe(argv: list[str], **kwargs):
@@ -4667,8 +4633,9 @@ raise AssertionError("worker never imported torch")
     assert len(launch_prefixes) == 1
     assert observed == [
         {
+            "launcher_autoload": "0",
             "autoload": "0",
-            "worker_loaded": False,
+            "worker_loaded": True,
             "pycache_prefix": str(launch_prefixes[0]),
             "dont_write_bytecode": 1,
         }
@@ -7773,7 +7740,7 @@ def test_completeness_receipts_bind_live_authority_per_target() -> None:
     )
     canonical = stacked_completeness_gate(frame)
     assert canonical.passed, canonical.failures
-    assert canonical.details["declared_targets"] == 134
+    assert canonical.details["declared_targets"] == 141
     authority = canonical.details["authority"]
     assert authority["authority_form"] == "CANONICAL"
     assert authority["canonical"] is True
@@ -8261,7 +8228,7 @@ def test_fresh_gate_result_cannot_graft_canonical_authority_onto_test_surface() 
 
     with pytest.raises(
         ValueError,
-        match="must declare exactly 134 targets.*manifest emission is forbidden",
+        match="must declare exactly 141 targets.*manifest emission is forbidden",
     ):
         GateReport((grafted,)).to_manifest()
 
@@ -8396,7 +8363,7 @@ def test_fresh_battery_result_cannot_forge_canonical_coverage_receipts() -> None
 
     with pytest.raises(
         ValueError,
-        match="coverage receipt must bind all 134 targets.*emission is forbidden",
+        match="coverage receipt must bind all 141 targets.*emission is forbidden",
     ):
         GateReport((forged,)).to_manifest()
 
@@ -8810,7 +8777,7 @@ def test_battery_taxable_interest_metric_cannot_be_relabelled_rare_incidence() -
     assert not result.passed
     assert result.details["tested_comparisons"] == 0
     metric_receipt = result.details["authority"]["components"]["metric_registry"]
-    assert metric_receipt["target_count"] == 134
+    assert metric_receipt["target_count"] == 141
     assert any(
         "person/puf_tax_itemization/taxable_interest_income[clone_0]" in failure
         and "authoritative metric 'monetary_sign_separated'" in failure
@@ -9255,3 +9222,42 @@ def test_end_to_end_stack_gap_fill_puf_pass_gates_and_battery(tmp_path) -> None:
         ]
         assert origin_detail.notna().all()
         assert (origin_detail > 0.0).any()
+
+
+def _primary_execution_binding() -> dict[str, object]:
+    return stacked_spine_module._late_primary_execution_config_binding(
+        clone_attachment_fraction=1.0,
+        clone_attachment_seed=0,
+        seed=0,
+        n_estimators=32,
+        predictors=None,
+        person_outputs=None,
+        tax_unit_outputs=None,
+        fit_records_enabled=True,
+        tail_bound_diagnostics_enabled=True,
+    )
+
+
+def _validate_primary_execution_binding(binding: dict[str, object]) -> None:
+    stacked_spine_module._validate_late_resource_binding(
+        binding,
+        producer=stacked_spine_module.US_LATE_PRIMARY_PUF_STAGE,
+        entity="tax_unit",
+        column="@primary_puf_execution_config",
+        boundary="test boundary",
+    )
+
+
+def test_primary_execution_binding_carries_the_recipient_share_bound() -> None:
+    binding = _primary_execution_binding()
+    _validate_primary_execution_binding(binding)
+
+    changed = deepcopy(binding)
+    changed["qrf"]["recipient_share_bound"]["cap"] = "top_slice_boundary"
+    with pytest.raises(ValueError, match="recipient-share bound changed"):
+        _validate_primary_execution_binding(changed)
+
+    missing = deepcopy(binding)
+    missing["qrf"].pop("recipient_share_bound")
+    with pytest.raises(ValueError, match="late primary-QRF config is malformed"):
+        _validate_primary_execution_binding(missing)

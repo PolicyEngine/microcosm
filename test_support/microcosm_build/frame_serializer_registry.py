@@ -26,7 +26,11 @@ from microcosm.build.uk_runtime.national_frame import (
     _read_uk_national_tables,
     _write_uk_single_year_tables,
 )
-from microcosm.build.us_runtime.h5_io import write_nullable_us_h5
+from microcosm.build.us_runtime.h5_io import (
+    StreamedEntityTable,
+    write_nullable_us_h5,
+    write_streamed_nullable_us_h5,
+)
 from microcosm.build.us_runtime.spm_independence_role import (
     _write_role_projection,
 )
@@ -36,6 +40,7 @@ from microcosm.frame import (
     Frame,
     WeightKind,
     Weights,
+    materialize_nullable_booleans_for_pytables,
     read_frame_table,
 )
 from microcosm.frame.adapters.axiom import AxiomEntityTableDataset
@@ -223,9 +228,58 @@ def _round_trip_nullable_us_h5(tmp_path: Path, nullable_case: str) -> BooleanRou
     return _semantic_observation(source, before, loaded)
 
 
+def _streamed_entity_table(table: pd.DataFrame) -> StreamedEntityTable:
+    """One table in the stored form ``put_frame_table`` writes, served in parts."""
+
+    stored = materialize_nullable_booleans_for_pytables(table)
+    stored_table = stored.table
+
+    def row_values(names, start, stop):
+        return {name: stored_table[name].to_numpy()[start:stop] for name in names}
+
+    def whole_columns(names):
+        return {name: stored_table[name].to_numpy() for name in names}
+
+    return StreamedEntityTable(
+        columns=tuple(
+            (column, stored_table[column].dtype) for column in stored_table.columns
+        ),
+        index=stored_table.index,
+        row_values=row_values,
+        whole_columns=whole_columns,
+        nullable_boolean_columns=stored.missing_columns,
+    )
+
+
+def _round_trip_streamed_nullable_us_h5(
+    tmp_path: Path, nullable_case: str
+) -> BooleanRoundTrip:
+    pytest.importorskip("tables")
+    source = _dtype_family_table(nullable_case)
+    before = source.copy(deep=True)
+    frame = _us_frame(source)
+    path = tmp_path / "streamed-nullable-us.h5"
+    write_streamed_nullable_us_h5(
+        {
+            entity: _streamed_entity_table(frame.table(entity))
+            for entity in frame.entities
+        },
+        path,
+        period=2024,
+        artifact_kind="registry_dtype_family_fixture",
+        household_weight_kind=frame.weights_for("household").kind.value,
+        chunk_rows=2,
+    )
+    with pd.HDFStore(path, mode="r") as store:
+        loaded = read_frame_table(store, "person")
+    return _semantic_observation(source, before, loaded)
+
+
 def _round_trip_uk_single_year(tmp_path: Path, nullable_case: str) -> BooleanRoundTrip:
     pytest.importorskip("tables")
     pytest.importorskip("h5py")
+    from microcosm.frame.adapters.policyengine_uk import UK_ISA_INCOME_CONTRACT
+
     source = _dtype_family_table(nullable_case)
     before = source.copy(deep=True)
     path = tmp_path / "uk-single-year.h5"
@@ -242,6 +296,8 @@ def _round_trip_uk_single_year(tmp_path: Path, nullable_case: str) -> BooleanRou
         time_period="2023",
         weight_kind=WeightKind.DESIGN,
         mass_log=(),
+        # Every UK H5 declares its ISA income contract (microcosm#1360).
+        isa_income_contract=UK_ISA_INCOME_CONTRACT,
         path=path,
     )
     loaded = _read_uk_national_tables(path)[0]["person"]
@@ -395,9 +451,31 @@ def _round_trip_spm_role_projection(
     return _semantic_observation(source, before, loaded)
 
 
+def _round_trip_us_acs_donor_column_patch(
+    tmp_path: Path, nullable_case: str
+) -> BooleanRoundTrip:
+    pytest.importorskip("tables")
+    tool = _load_tool(
+        "tools/patch_us_acs_donor_columns.py",
+        "registry_us_acs_donor_column_patch",
+    )
+    source = _dtype_family_table(nullable_case)
+    before = source.copy(deep=True)
+    path = tmp_path / "donor-column-patch.h5"
+    tool._rewrite_entity_tables(
+        path,
+        {"person": source},
+        {"person": tool._StoredLayout("fixed", None, ())},
+    )
+    with pd.HDFStore(path, mode="r") as store:
+        loaded = read_frame_table(store, "person")
+    return _semantic_observation(source, before, loaded)
+
+
 ROUND_TRIP_ADAPTERS: dict[str, RoundTripAdapter] = {
     "frame_checkpoint": _round_trip_frame_checkpoint,
     "nullable_us_h5": _round_trip_nullable_us_h5,
+    "streamed_nullable_us_h5": _round_trip_streamed_nullable_us_h5,
     "uk_single_year_h5": _round_trip_uk_single_year,
     "axiom_entity_tables": _round_trip_axiom,
     "policyengine_us_single_year": _round_trip_policyengine_us,
@@ -406,6 +484,7 @@ ROUND_TRIP_ADAPTERS: dict[str, RoundTripAdapter] = {
     "acs_local_lean_checkpoint": _round_trip_acs_lean,
     "fiscal_target_frame_checkpoint": _round_trip_fiscal_checkpoint,
     "spm_role_derivation_projection": _round_trip_spm_role_projection,
+    "us_acs_donor_column_patch": _round_trip_us_acs_donor_column_patch,
 }
 
 ENGINE_REQUIRED_SERIALIZER_IDS = frozenset(

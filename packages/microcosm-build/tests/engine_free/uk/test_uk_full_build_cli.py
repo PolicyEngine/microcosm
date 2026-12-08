@@ -1,60 +1,233 @@
 """The canonical CLI restores declared files and preserves failure/scope semantics."""
 
 # ruff: noqa: F403, F405
-import base64
+import gc
 import os
+import shutil
 import signal
+import weakref
+from datetime import date
+from importlib.resources import files
 from types import SimpleNamespace
 
 import test_support.microcosm_build.uk_full_build_cli as support  # noqa: E402
+from microcosm.build import staging_dataset
+from microcosm.build.country_spec import load_country_spec
+from microcosm.build.uk_runtime.geographic_expand import (
+    GEOGRAPHIC_EXPAND_STAGE_NAME,
+    UK_GEOGRAPHIC_CLONES,
+    geographic_expand_operation_parameters,
+)
+from microcosm.frame import WeightKind
 from test_support.microcosm_build.uk_full_build_cli import *
 
+#: The dense line's own geography and lineage flags, retired with its area
+#: draw and expansion: the spine assigns the areas (microcosm#931).
+_RETIRED_DENSE_FLAGS = (
+    ("--geography-assignment", "atomic"),
+    ("--atomic-support-ew", "supports/ew.npz"),
+    ("--atomic-support-scotland", "supports/scotland.npz"),
+    ("--atomic-support-ni", "supports/ni.npz"),
+    ("--atomic-support-sha256-ew", "c" * 64),
+    ("--atomic-support-sha256-scotland", "d" * 64),
+    ("--atomic-support-sha256-ni", "e" * 64),
+    ("--source-lineage-modulus", "1000"),
+)
 
-def test_geography_assignment_arguments_are_closed(tmp_path, monkeypatch):
-    """Atomic is the default; the cross-flag rules live in the validator."""
-    monkeypatch.setenv(SIGNING_KEY_ENV, TEST_SIGNING_KEY)
-    assert arguments(tmp_path).geography_assignment == "atomic"
-    cli.validate_cli_args(arguments(tmp_path))
-    legacy = arguments(tmp_path, "--geography-assignment", "legacy", supports=())
-    assert legacy.geography_assignment == "legacy"
-    cli.validate_cli_args(legacy)
-    with pytest.raises(SystemExit):
-        arguments(tmp_path, "--geography-assignment", "keyed", supports=())
-    with pytest.raises(SystemExit):
-        arguments(tmp_path, "--atomic-support-sha256-ew", "zz")
-    with pytest.raises(ValueError, match="requires the three atomic-area supports"):
-        cli.validate_cli_args(arguments(tmp_path, supports=()))
-    with pytest.raises(ValueError, match="--atomic-support-ni"):
-        cli.validate_cli_args(arguments(tmp_path, supports=SUPPORT_ARGUMENTS[:4]))
-    with pytest.raises(ValueError, match="legacy takes no atomic-area supports"):
-        cli.validate_cli_args(arguments(tmp_path, "--geography-assignment", "legacy"))
-    with pytest.raises(ValueError, match="--geography-assignment legacy"):
-        cli.validate_cli_args(
-            arguments(
-                tmp_path,
-                "--release-candidate",
-                "--geography-assignment",
-                "legacy",
-                supports=(),
-                release_pins=(),
-            )
+
+@pytest.mark.parametrize(("flag", "value"), _RETIRED_DENSE_FLAGS)
+def test_the_dense_geography_flags_are_gone(tmp_path, capsys, flag, value):
+    """The dense line takes its areas, clones and lineage from the spine, so
+    no flag chooses an assignment, binds a support or converts a lineage
+    (microcosm#931); either role's parser refuses each one by name."""
+    for role in ("dense", "national"):
+        with pytest.raises(SystemExit):
+            if role == "dense":
+                arguments(tmp_path, flag, value)
+            else:
+                cli.parse_args(_national_argv(tmp_path, flag, value))
+        assert flag in capsys.readouterr().err
+
+
+def test_the_spine_support_flags_are_a_release_check_and_bind_nothing(tmp_path):
+    """A dense release candidate on a bound spine recomputes the spine's area
+    definition from the three conditioned supports (microcosm#931), under
+    flags of their own: not the retired ones, since they bind nothing. The
+    dense parser takes them (its preparation decides who reads them), and the
+    national role refuses them by name: the certifier reads them for a
+    national cut."""
+    from microcosm.build.uk_runtime.spine_build import SPINE_SUPPORT_FLAGS
+
+    retired = {flag for flag, _ in _RETIRED_DENSE_FLAGS}
+    for flag in SPINE_SUPPORT_FLAGS.values():
+        assert flag not in retired
+        dense = arguments(tmp_path, flag, "supports/conditioned.npz")
+        cli.validate_cli_args(dense)
+        national = cli.parse_args(
+            _national_argv(tmp_path, flag, "supports/conditioned.npz")
         )
-    with pytest.raises(ValueError, match="--atomic-support-sha256-ew"):
-        cli.validate_cli_args(
-            arguments(tmp_path, "--release-candidate", release_pins=())
+        with pytest.raises(ValueError) as refused:
+            cli.validate_cli_args(national)
+        assert str(refused.value) == (
+            f"--release-role national refuses the dense role's arguments: {flag}"
         )
-    release = arguments(tmp_path, "--release-candidate")
-    assert release.release_candidate and release.geography_assignment == "atomic"
-    cli.validate_cli_args(release)
-    # The national role builds on the bound checkpoint with no geography
-    # assignment: the supports are refused by name with the other dense-only
-    # flags, and its default needs none.
-    cli.validate_cli_args(cli.parse_args(_national_argv(tmp_path)))
-    national = cli.parse_args(
-        _national_argv(tmp_path, "--atomic-support-sha256-ni", "e" * 64)
+
+
+def test_the_constituency_vintage_flag_is_gone(tmp_path, capsys):
+    """María's ruling of 13 Nov: the dense line takes its areas from the
+    spine (microcosm#931), and no dense node read the ladder's vintage
+    against --expected-constituency-vintage, so the flag is retired. Either
+    role's parser refuses it by name, the posture keeps no vintage and the
+    run's parameters record none."""
+    from microcosm.build.uk_runtime.rowwise_cli import rowwise_parameters
+
+    flag = ("--expected-constituency-vintage", "2024_pcon")
+    for role in ("dense", "national"):
+        with pytest.raises(SystemExit):
+            if role == "dense":
+                arguments(tmp_path, *flag)
+            else:
+                cli.parse_args(_national_argv(tmp_path, *flag))
+        assert f"unrecognized arguments: {' '.join(flag)}" in capsys.readouterr().err
+    args = arguments(tmp_path)
+    assert not hasattr(args, "expected_constituency_vintage")
+    assert not hasattr(cli.UK_ROWWISE_DENSE_POSTURE, "expected_constituency_vintage")
+    assert "expected_constituency_vintage" not in rowwise_parameters(
+        args, source_year=2024
     )
-    with pytest.raises(ValueError, match="--atomic-support-sha256-ni"):
-        cli.validate_cli_args(national)
+
+
+#: The two routes to the spine the dense line binds, by their request builder.
+_ROUTES = ("input_h5", "spine_request")
+
+
+def _route_arguments(route, tmp_path, *extra):
+    """A dense request on ``route``: over a bound stand-in checkpoint, or over
+    a spine request (:func:`_request_arguments`)."""
+    builder = arguments if route == "input_h5" else _request_arguments
+    return builder(tmp_path, *extra)
+
+
+_SPINE_BOUND_REFUSALS = (
+    (("--sample-fraction", "0.1"), "--sample-fraction other than 1.0", _ROUTES),
+    (("--sample-seed", "5"), "--sample-seed", _ROUTES),
+    (
+        ("--candidate-clone-counts", "1,15"),
+        "--candidate-clone-counts with --input-h5",
+        ("input_h5",),
+    ),
+    (
+        ("--candidate-clone-counts", "1,15", "--n-clones", "2"),
+        "--n-clones with --candidate-clone-counts",
+        _ROUTES,
+    ),
+)
+
+
+@pytest.mark.parametrize(
+    ("route", "extra", "needle"),
+    [
+        (route, extra, needle)
+        for extra, needle, routes in _SPINE_BOUND_REFUSALS
+        for route in routes
+    ],
+)
+def test_the_dense_role_refuses_what_its_spine_binds(tmp_path, route, extra, needle):
+    """The dense line takes its clones and its sampling from the spine it
+    binds (microcosm#931): a dense sample and a sampling seed are refused by
+    name on either route, before any input is read, as are candidate clone
+    counts on a bound spine and beside an asserted --n-clones."""
+    with pytest.raises(ValueError) as refused:
+        cli.validate_cli_args(_route_arguments(route, tmp_path, *extra))
+    message = str(refused.value)
+    assert message.startswith(
+        "--release-role dense takes its geographic clones and sampling from the "
+        "spine it binds (microcosm#931) and refuses: "
+    )
+    assert needle in message
+    # The spine is sampled at its own build; a dense 1.0 is the default.
+    cli.validate_cli_args(_route_arguments(route, tmp_path, "--sample-fraction", "1.0"))
+    if route == "spine_request":
+        # Candidate clone counts plan a spine request once per count.
+        cli.validate_cli_args(
+            _route_arguments(route, tmp_path, "--candidate-clone-counts", "1,15")
+        )
+
+
+@pytest.mark.parametrize("route", _ROUTES)
+def test_a_release_candidate_takes_its_clone_count_and_areas_from_the_spine(
+    tmp_path, monkeypatch, route
+):
+    """A release candidate pins no atomic-area support and asserts no clone
+    count at validation, on either route: the spine's geography binding and K
+    are its, read at preparation (microcosm#931); its other release refusals
+    are unchanged."""
+    release = _route_arguments(route, tmp_path, "--release-candidate")
+    assert release.n_clones is None
+    cli.validate_cli_args(release)
+    cli.validate_cli_args(
+        _route_arguments(route, tmp_path, "--release-candidate", "--n-clones", "7")
+    )
+    with pytest.raises(ValueError, match="--epochs != doctrine 2000"):
+        cli.validate_cli_args(
+            _route_arguments(route, tmp_path, "--release-candidate", "--epochs", "8")
+        )
+
+
+def test_a_seven_clone_spine_writes_its_clone_count(tmp_path, monkeypatch):
+    """The run's K is its spine's (microcosm#931): on a stand-in spine of seven
+    clones, with no --n-clones asserted, the manifest records seven, in its
+    parameters and beside its geography binding, not the doctrine's 15."""
+    pytest.importorskip("tables")
+    arguments(tmp_path)  # writes the stand-ins the prepared build pins
+    status, out = run_dense_main(
+        tmp_path, monkeypatch, build=prepared(tmp_path, clones=7)
+    )
+    assert status == 0
+    manifest = json.loads((out / cli.MANIFEST_FILENAME).read_text())
+    assert manifest["parameters"]["n_clones"] == 7
+    assert manifest["geography"]["assignment"]["geographic_clone_count"] == 7
+
+
+def test_the_build_id_rung_is_read_ahead_off_the_spine(tmp_path, capsys):
+    """A dense attempt's build id is minted before preparation reads the
+    spine, so its rung is read ahead, unauthenticated: off the bound spine's
+    sidecar (beside the spine, or named), or the spine request's
+    --sample-fraction, through the spine's own parser; f100 where neither can
+    be read, quietly, and where the sidecar's fraction is off the ladder,
+    which preparation then refuses (microcosm#931)."""
+    sidecar = tmp_path / "spine.build.json"
+    bound = arguments(tmp_path)
+    assert cli._spine_rung_token(bound) == "f100"  # no sidecar
+    for text, rung in (
+        (json.dumps({"sampling": {"fraction": 0.1, "seed": 7}}), "f010"),
+        (json.dumps({"sampling": {"fraction": 0.01, "seed": 7}}), "f001"),
+        (json.dumps({"sampling": None}), "f100"),
+        (json.dumps({"sampling": {"fraction": 0.37}}), "f100"),
+        (json.dumps({"sampling": "f010"}), "f100"),
+        ("{", "f100"),
+    ):
+        sidecar.write_text(text)
+        assert cli._spine_rung_token(bound) == rung, text
+    named = tmp_path / "named.build.json"
+    named.write_text(json.dumps({"sampling": {"fraction": 0.1, "seed": 7}}))
+    sidecar.write_text(json.dumps({"sampling": None}))
+    assert (
+        cli._spine_rung_token(arguments(tmp_path, "--input-sidecar", str(named)))
+        == "f010"
+    )
+    fixture = ("--smoke", "--synthetic-fixture-dir", str(tmp_path))
+    for request, rung in (
+        ((*fixture, "--sample-fraction", "0.10"), "f010"),
+        ((*fixture, "--sample-fraction=0.01"), "f001"),
+        (fixture, "f100"),
+        # The spine's parser refuses these; preparation reports its refusal.
+        ((*fixture, "--sample-fraction", "0.5"), "f100"),
+        (("--sample-fraction", "0.10"), "f100"),
+    ):
+        args = _request_arguments(tmp_path, request_arguments=request)
+        assert cli._spine_rung_token(args) == rung, request
+    assert capsys.readouterr().err == ""
 
 
 def test_every_scope_and_size_control_keeps_default_all(tmp_path):
@@ -79,17 +252,20 @@ def test_release_role_is_required_and_supplies_the_dense_posture(tmp_path):
     args = arguments(tmp_path)
     posture = cli.UK_ROWWISE_DENSE_POSTURE
     assert args._posture is posture
-    assert (args.n_clones, args.seed, args.epochs, args.learning_rate) == (
-        posture.clone_count,
+    assert (args.seed, args.epochs, args.learning_rate) == (
         posture.seed,
         posture.epochs,
         posture.learning_rate,
     )
-    assert (args.n_clones, args.epochs, args.learning_rate) == (15, 1500, 0.15)
-    assert args.target_weight_rule == "grain_equal"
-    assert args.expected_constituency_vintage == "2024_pcon"
+    assert (posture.clone_count, args.epochs, args.learning_rate) == (15, 2000, 0.15)
+    # The dense line's K is its spine's, set at preparation (microcosm#931);
+    # the doctrine's clone count stays in the recorded doctrine bounds.
+    assert args.n_clones is None
+    assert args.target_weight_rule == "nation_grain_family_equal_sqrt_count"
     assert args.sample_seed == 578
-    assert args.staging_upload_interval_seconds == 300.0
+    # Staging run files are committed at the run's start, result files and
+    # end, so there is no upload interval.
+    assert not hasattr(args, "staging_upload_interval_seconds")
     assert args._explicit_arguments == frozenset()
     cli.validate_cli_args(args)
     explicit = arguments(tmp_path, "--epochs", "8", "--n-clones", "2")
@@ -102,8 +278,12 @@ def test_release_role_is_required_and_supplies_the_dense_posture(tmp_path):
     [
         (["--target-loss-cap", "5"], "--target-loss-cap"),
         (["--allow-unpinned-feed"], "--allow-unpinned-feed"),
-        (["--incumbent-h5", "incumbent.h5"], "--incumbent-h5"),
+        (["--reference-h5", "reference.h5"], "--reference-h5"),
         (["--target-weight-rule", "family_equal"], "--target-weight-rule family_equal"),
+        (
+            ["--target-weight-rule", "loss_family_equal"],
+            "--target-weight-rule loss_family_equal",
+        ),
     ],
 )
 def test_dense_role_refuses_the_national_knobs(tmp_path, extra, needle):
@@ -111,6 +291,88 @@ def test_dense_role_refuses_the_national_knobs(tmp_path, extra, needle):
     with pytest.raises(ValueError, match="--release-role dense refuses") as excinfo:
         cli.validate_cli_args(args)
     assert needle in str(excinfo.value)
+
+
+def test_dense_role_admits_the_row_metadata_rules_as_candidate_overrides(tmp_path):
+    """microcosm#1124: candidate-only rules; release candidates and the national role refuse them."""
+    for rule in (
+        "grain_family_equal",
+        "grain_family_equal_sqrt_count",
+        "nation_grain_family_equal",
+        "nation_grain_family_equal_sqrt_count",
+    ):
+        args = arguments(tmp_path, "--target-weight-rule", rule)
+        cli.validate_cli_args(args)
+        assert args.target_weight_rule == rule
+    with pytest.raises(ValueError, match="--release-candidate refuses non-release"):
+        cli.validate_cli_args(
+            arguments(
+                tmp_path,
+                "--release-candidate",
+                "--target-weight-rule",
+                "grain_family_equal",
+            )
+        )
+    national = cli.parse_args(
+        _national_argv(tmp_path, "--target-weight-rule", "grain_family_equal")
+    )
+    with pytest.raises(ValueError, match="--target-weight-rule grain_family_equal"):
+        cli.validate_cli_args(national)
+
+
+def test_size_stage_l2_flags_are_validated_and_recorded_only_when_on(tmp_path):
+    """microcosm#1124: candidate-only, size-run-only, refused by the national role."""
+    from microcosm.build.uk_runtime.rowwise_cli import rowwise_parameters
+
+    # A sized build takes the doctrine's refit L2 unless it is turned off.
+    defaulted = arguments(tmp_path, "--dataset-households", "2")
+    cli.validate_cli_args(defaulted)
+    assert set(rowwise_parameters(defaulted, source_year=2024)) >= {"refit_l2"}
+    plain = arguments(tmp_path, "--dataset-households", "2", "--refit-l2-lambda", "0")
+    cli.validate_cli_args(plain)
+    assert not {"selection_l2", "refit_l2"} & set(
+        rowwise_parameters(plain, source_year=2024)
+    )
+    on = arguments(
+        tmp_path,
+        "--dataset-households",
+        "2",
+        "--refit-l2-lambda",
+        "0.03",
+        "--refit-l2-anchor",
+        "uniform",
+        "--selection-l2-lambda",
+        "1e-3",
+    )
+    cli.validate_cli_args(on)
+    parameters = rowwise_parameters(on, source_year=2024)
+    assert parameters["refit_l2"] == {
+        "lambda": 0.03,
+        "anchor": "uniform",
+        "basis": "chi_square",
+    }
+    assert parameters["selection_l2"]["lambda"] == 1e-3
+    with pytest.raises(
+        ValueError, match="--refit-l2-lambda requires --dataset-households"
+    ):
+        cli.validate_cli_args(arguments(tmp_path, "--refit-l2-lambda", "0.03"))
+    with pytest.raises(ValueError, match="without a positive"):
+        cli.validate_cli_args(
+            arguments(
+                tmp_path, "--dataset-households", "2", "--refit-l2-anchor", "uniform"
+            )
+        )
+    with pytest.raises(ValueError, match="finite number"):
+        cli.validate_cli_args(
+            arguments(
+                tmp_path, "--dataset-households", "2", "--selection-l2-lambda", "-1"
+            )
+        )
+    with pytest.raises(SystemExit):
+        arguments(tmp_path, "--refit-l2-basis", "record")
+    national = cli.parse_args(_national_argv(tmp_path, "--refit-l2-lambda", "0.03"))
+    with pytest.raises(ValueError, match="--refit-l2-lambda"):
+        cli.validate_cli_args(national)
 
 
 def test_engine_blocks_must_be_positive_and_equal_the_clone_count(tmp_path):
@@ -140,7 +402,6 @@ def test_dense_role_requires_the_ladder_and_the_pins(tmp_path):
         PIN,
         "--ledger-manifest-sha256",
         PIN,
-        *SUPPORT_ARGUMENTS,
     ]
     with pytest.raises(ValueError, match="requires --ladder"):
         cli.validate_cli_args(cli.parse_args(argv))
@@ -166,7 +427,6 @@ def test_dense_role_requires_the_ladder_and_the_pins(tmp_path):
         PIN,
         "--ledger-manifest-sha256",
         PIN,
-        *SUPPORT_ARGUMENTS,
     ]
     cli.validate_cli_args(cli.parse_args(request))
 
@@ -293,42 +553,754 @@ def test_national_role_refuses_a_spine_request(tmp_path, monkeypatch):
     assert not (tmp_path / "out").exists()
 
 
+#: A fixed review date inside the test registers' window
+#: (``NATIONAL_EXCLUSION_WINDOW``); no national preparation test reads the
+#: wall clock (microcosm#931).
+_NATIONAL_REVIEW = "2027-01-15"
+_NATIONAL_SPINE_LEAD = (
+    "The national line builds only on a geography-first spine of one "
+    "geographic clone, one that assigns every household its area "
+    "(microcosm#931); "
+)
+
+
+def _national_request(tmp_path, monkeypatch, *extra, frame=None, sidecar=None):
+    """A national request over a bound checkpoint of ``frame`` (the seam's
+    stand-in by default) at ``--review-date`` 2027-01-15, with ``extra``
+    arguments.
+
+    The checkpoint's sidecar records the stand-in geography-first roster and
+    block at the frame's clone count, with ``sidecar``'s fields replacing any
+    of them (microcosm#931). The engine freeze stands in, and any later engine
+    work fails the test; ``--input-sha256`` is the stand-in pin, not the
+    file's, so a refusal raised before the input is pinned is the only one
+    the request can meet. Returns the parsed arguments and the H5's digest.
+    """
+    from microcosm.build.uk_runtime import hmrc_uprating, spine_build
+    from microcosm.build.uk_runtime.geographic_clones import geographic_clone_count
+    from microcosm.build.uk_runtime.national_frame import (
+        load_uk_national_frame,
+        write_uk_national_frame,
+    )
+    from test_support.microcosm_build import uk_calibration_run as seam
+
+    pytest.importorskip("tables")
+    path = write_uk_national_frame(
+        seam._frame() if frame is None else frame, tmp_path / "spine.h5"
+    )
+    loaded, _ = load_uk_national_frame(path)
+    sidecar_path, _gates, recorded = seam._bound_checkpoint(tmp_path, loaded)
+    recorded.update(geography_first_sidecar_fields("frs_spine"))
+    recorded["geographic_clone_count"] = geographic_clone_count(
+        loaded.table("household")
+    )
+    recorded.update(sidecar or {})
+    sidecar_path.write_text(json.dumps(recorded))
+    ledger = tmp_path / "ledger"
+    ledger.mkdir()
+    (ledger / "consumer_facts.jsonl").write_text("{}\n")
+    monkeypatch.setattr(
+        hmrc_uprating, "assert_installed_engine_is_pinned", lambda: "fixture"
+    )
+    monkeypatch.setattr(
+        spine_build,
+        "_rules_engine",
+        lambda: pytest.fail("the national preparation reached the engine"),
+    )
+    args = cli.parse_args(
+        _national_argv(tmp_path, "--review-date", _NATIONAL_REVIEW, *extra)
+    )
+    return args, hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_national_preparation_refuses_an_unsigned_exclusion_before_reading_input(
+    tmp_path, monkeypatch
+):
+    """The national line builds only once the degenerate-surface register's
+    area-basis exclusion is signed for the national line (microcosm#931): an
+    entry on the local line alone is refused on ``--review-date`` before any
+    input is read, here before the H5 even exists, and the refusal names the
+    exclusion, the line and the window alone."""
+    from microcosm.build.uk_runtime import hmrc_uprating
+
+    register = write_national_exclusion_register(
+        tmp_path / "register.json", release_lines=("local",)
+    )
+    evaluated = use_national_exclusion_register(monkeypatch, register)
+    monkeypatch.setattr(
+        hmrc_uprating, "assert_installed_engine_is_pinned", lambda: "fixture"
+    )
+    monkeypatch.setattr(
+        cli,
+        "load_uk_national_frame",
+        lambda *args, **kwargs: pytest.fail("the refusal must precede the input"),
+    )
+    args = cli.parse_args(_national_argv(tmp_path, "--review-date", _NATIONAL_REVIEW))
+    with pytest.raises(ValueError) as refused:
+        cli.prepare_national_build(args)
+    assert str(refused.value) == (
+        "The national line builds only once the degenerate-surface exclusion "
+        "household.atomic_area_basis is signed for the national line and in "
+        "force on the build's review date (microcosm#931); its entry, in force "
+        "from 2026-12-01 through 2027-06-01, does not list the national line."
+    )
+    assert evaluated == [date(2027, 1, 15)]
+    assert not (tmp_path / "spine.h5").exists()
+
+
+@pytest.mark.parametrize(
+    ("review", "needle"),
+    [
+        ("2026-11-30", "its entry is not yet in force"),
+        ("2027-06-02", "its entry has expired"),
+    ],
+)
+def test_national_preparation_refuses_an_exclusion_out_of_its_window(
+    tmp_path, monkeypatch, review, needle
+):
+    """An entry signed for the national line is refused on a review date
+    outside its window, the day before it takes force or the day after it
+    expires (microcosm#931)."""
+    from microcosm.build.uk_runtime import hmrc_uprating
+
+    register = write_national_exclusion_register(tmp_path / "register.json")
+    evaluated = use_national_exclusion_register(monkeypatch, register)
+    monkeypatch.setattr(
+        hmrc_uprating, "assert_installed_engine_is_pinned", lambda: "fixture"
+    )
+    args = cli.parse_args(_national_argv(tmp_path, "--review-date", review))
+    with pytest.raises(ValueError, match=needle):
+        cli.prepare_national_build(args)
+    assert evaluated == [date.fromisoformat(review)]
+
+
+def test_national_preparation_refuses_a_spine_of_another_clone_count(
+    tmp_path, monkeypatch
+):
+    """With the exclusion signed, a bound spine of three clones, whose sidecar
+    records its K as the checkpoint requires, is refused before its input is
+    pinned or any engine work, naming K (microcosm#931)."""
+    from test_support.microcosm_build import uk_calibration_run as seam
+    from test_support.microcosm_build.uk_clone_first_frames import clone_first_frame
+
+    use_national_exclusion_register(
+        monkeypatch, write_national_exclusion_register(tmp_path / "register.json")
+    )
+    args, _digest = _national_request(
+        tmp_path, monkeypatch, frame=clone_first_frame(seam._frame(), 3)
+    )
+    with pytest.raises(ValueError) as refused:
+        cli.prepare_national_build(args)
+    assert str(refused.value) == (
+        _NATIONAL_SPINE_LEAD + "the bound spine's geographic clone count is K = 3."
+    )
+
+
+def test_national_preparation_refuses_a_spine_from_before_its_area_stages(
+    tmp_path, monkeypatch
+):
+    """A one-clone spine whose roster is group (b)'s, with no area stage, no
+    main-residence localiser and no geography block, is refused before its
+    input is pinned, naming what its roster lacks (microcosm#931)."""
+    from microcosm.build.uk_runtime.geography_first_roster import (
+        GEOGRAPHY_FIRST_STAGES,
+    )
+    from test_support.microcosm_build import uk_calibration_run as seam
+    from test_support.microcosm_build.uk_clone_first_frames import clone_first_frame
+
+    use_national_exclusion_register(
+        monkeypatch, write_national_exclusion_register(tmp_path / "register.json")
+    )
+    pre_areas = ["frs_spine", "geographic_expand", "geographic_identity", "was_wealth"]
+    args, _digest = _national_request(
+        tmp_path,
+        monkeypatch,
+        frame=clone_first_frame(seam._frame(), 1),
+        sidecar={
+            "stages": pre_areas,
+            "operations": {name: [] for name in pre_areas},
+            "geography": None,
+        },
+    )
+    with pytest.raises(ValueError) as refused:
+        cli.prepare_national_build(args)
+    lacking = "; ".join(
+        (
+            *(f"stage {stage}" for stage in GEOGRAPHY_FIRST_STAGES[2:]),
+            "operation derive in spi_housing_shell",
+            "operation localise_main_residence_value in was_wealth",
+            "geography block",
+        )
+    )
+    assert str(refused.value) == (
+        _NATIONAL_SPINE_LEAD + f"the bound spine's build sidecar lacks: {lacking}."
+    )
+
+
+def test_national_preparation_checks_the_authenticated_sidecar_again(
+    tmp_path, monkeypatch
+):
+    """The sidecar the checkpoint authentication returns is the one the build
+    binds, so it is checked again: one that no longer holds one clone is
+    refused there, before any engine work (microcosm#931)."""
+    use_national_exclusion_register(
+        monkeypatch, write_national_exclusion_register(tmp_path / "register.json")
+    )
+    args, digest = _national_request(tmp_path, monkeypatch)
+    args.input_sha256 = digest
+    authenticated = cli.load_bound_spine_checkpoint
+    monkeypatch.setattr(
+        cli,
+        "load_bound_spine_checkpoint",
+        lambda *a, **k: {**authenticated(*a, **k), "geographic_clone_count": 2},
+    )
+    with pytest.raises(ValueError) as refused:
+        cli.prepare_national_build(args)
+    assert str(refused.value) == (
+        _NATIONAL_SPINE_LEAD + "the bound spine's geographic clone count is K = 2."
+    )
+
+
+@pytest.mark.parametrize("review", ["2026-12-01", _NATIONAL_REVIEW, "2027-06-01"])
+def test_national_preparation_binds_a_one_clone_geography_first_spine(
+    tmp_path, monkeypatch, review
+):
+    """With the exclusion signed for the national line and in force on the
+    review date, its window's first and last days among them, a geography-first
+    spine of one clone prepares: the check is evaluated on --review-date, the
+    build's own review date, which the national gate node takes too, and the
+    national problem reads the bound spine's build sidecar for its own refusal
+    (microcosm#931)."""
+    from microcosm.build.uk_runtime import spine_build
+    from microcosm.build.uk_runtime.graph_national import (
+        NATIONAL_GATES_NODE,
+        NATIONAL_PROBLEM_NODE,
+        SPINE_SIDECAR_SOURCE,
+    )
+    from test_support.microcosm_build import uk_calibration_run as seam
+    from test_support.microcosm_build.uk_clone_first_frames import clone_first_frame
+
+    evaluated = use_national_exclusion_register(
+        monkeypatch, write_national_exclusion_register(tmp_path / "register.json")
+    )
+    args, digest = _national_request(
+        tmp_path, monkeypatch, frame=clone_first_frame(seam._frame(), 1)
+    )
+    args.review_date = date.fromisoformat(review)
+    args.input_sha256 = digest
+    monkeypatch.setattr(spine_build, "_rules_engine", lambda: object())
+    monkeypatch.setattr(
+        spine_build, "_rules_engine_provenance", lambda: {"version": "fixture"}
+    )
+    prepared = cli.prepare_national_build(args)
+    assert evaluated == [date.fromisoformat(review)]
+    assert prepared.bindings["review_date"] == review
+    graph = prepared.national.graph
+    assert graph.node(NATIONAL_GATES_NODE).params["review_date"] == review
+    assert graph.node(NATIONAL_PROBLEM_NODE).sources == (SPINE_SIDECAR_SOURCE,)
+    assert prepared.sources[SPINE_SIDECAR_SOURCE] == tmp_path / "spine.build.json"
+
+
 def test_candidate_clone_counts_are_dry_run_only(tmp_path):
+    """Candidate clone counts plan a spine request per count, in a dry run only;
+    on a bound spine, whose K is fixed, they are refused first (microcosm#931)."""
+    request = tmp_path / "request.json"
+    request.write_text(json.dumps(["--smoke"]))
+    common = [
+        "--release-role",
+        "dense",
+        "--ladder",
+        str(tmp_path / "missing.npz"),
+        "--ladder-sha256",
+        PIN,
+        "--ledger-facts",
+        str(tmp_path / "ledger"),
+        "--ledger-facts-sha256",
+        PIN,
+        "--ledger-manifest-sha256",
+        PIN,
+        "--out",
+        str(tmp_path / "out"),
+        "--candidate-clone-counts",
+        "1,2,4",
+        "--no-staging",
+    ]
     with pytest.raises(ValueError, match="only with --dry-run"):
+        cli.main(["--spine-request", str(request), *common])
+    with pytest.raises(ValueError, match="--candidate-clone-counts with --input-h5"):
         cli.main(
             [
-                "--release-role",
-                "dense",
                 "--input-h5",
                 str(tmp_path / "missing.h5"),
                 "--input-sha256",
                 PIN,
-                "--ladder",
-                str(tmp_path / "missing.npz"),
-                "--ladder-sha256",
-                PIN,
-                "--ledger-facts",
-                str(tmp_path / "ledger"),
-                "--ledger-facts-sha256",
-                PIN,
-                "--ledger-manifest-sha256",
-                PIN,
-                "--out",
-                str(tmp_path / "out"),
-                "--candidate-clone-counts",
-                "1,2,4",
-                "--no-staging",
-                *SUPPORT_ARGUMENTS,
+                *common,
             ]
         )
 
 
-def test_source_sampling_cannot_be_reapplied_as_pool_sampling():
+# ---------------------------------------------------------------------------
+# microcosm#931: the dense line builds only on a geography-first spine
+# ---------------------------------------------------------------------------
+
+
+class _StandInStopError(Exception):
+    """A recording stand-in's stop: the preparation got past the posture check."""
+
+
+def _record_preparation(monkeypatch) -> list[str]:
+    """Recording stand-ins for every preparation step after the posture check
+    that reads an input or composes a graph. Each records its name and stops
+    the preparation, so the record holds the first step the check let through,
+    or nothing. The engine freeze, which runs before the check, stands in."""
+    from microcosm.build.uk_runtime import calibration_run, hmrc_uprating, spine_build
+    from microcosm.build.uk_runtime import graph as uk_graph
+
+    calls: list[str] = []
+
+    def stand_in(name):
+        def record(*args, **kwargs):
+            calls.append(name)
+            raise _StandInStopError(name)
+
+        return record
+
+    monkeypatch.setattr(
+        hmrc_uprating, "assert_installed_engine_is_pinned", lambda: "fixture"
+    )
+    for owner, name in (
+        (cli, "_pin"),
+        (cli, "load_uk_national_frame"),
+        (cli, "bound_spine_graph"),
+        (cli, "uk_full_graph"),
+        (cli, "append_uk_full_gate_nodes"),
+        (cli, "compile_graph"),
+        (calibration_run, "load_bound_spine_checkpoint"),
+        (spine_build, "parse_uk_spine_args"),
+        (spine_build, "prepare_uk_spine_execution"),
+        (spine_build, "uk_spine_graph"),
+        # A reader that imports the spine graph's composer late meets it here.
+        (uk_graph, "uk_spine_graph"),
+    ):
+        monkeypatch.setattr(owner, name, stand_in(name))
+    return calls
+
+
+def _write_sidecar(tmp_path, roster) -> None:
+    """A stand-in build sidecar beside ``arguments``' stand-in spine."""
+    (tmp_path / "spine.build.json").write_text(json.dumps(roster))
+
+
+def _packaged_sidecar_roster() -> dict:
+    """The packaged spec's stages and kinds as sidecar fields (lists), with no
+    geography block: the names a spine built on this code records, without the
+    block its writer adds where the spine drew its areas."""
+    stages, operations = cli._spine_request_roster()
+    return {
+        "stages": list(stages),
+        "operations": {stage: list(kinds) for stage, kinds in operations.items()},
+    }
+
+
+#: A spine built before the area stages, cut to what the posture check reads:
+#: it makes and keys its clones, frs_brma draws the BRMAs, and was_wealth runs
+#: without the main-residence localiser.
+_PRE_GEOGRAPHY_ROSTER = {
+    "stages": [
+        "frs_spine",
+        "geographic_expand",
+        "geographic_identity",
+        "frs_brma",
+        "was_wealth",
+    ],
+    "operations": {
+        "frs_spine": ["read_tables"],
+        "geographic_expand": ["expand_geographic_clones"],
+        "geographic_identity": ["key_households_by_clone_path"],
+        "frs_brma": [
+            "materialize_rules_engine_predictors",
+            "sample_categorical_from_count_table",
+        ],
+        "was_wealth": ["derive", "fit_weighted_qrf_chain"],
+    },
+}
+
+
+def _posture_refusal(roster, *, from_sidecar=True) -> str:
+    """The posture check's own refusal of ``roster``."""
+    from microcosm.build.uk_runtime.spine_posture import require_geography_first_spine
+
+    with pytest.raises(ValueError) as refused:
+        require_geography_first_spine(
+            roster["stages"],
+            roster["operations"],
+            roster.get("geography"),
+            from_sidecar=from_sidecar,
+        )
+    return str(refused.value)
+
+
+def _request_arguments(tmp_path, *extra, request_arguments=("--smoke",)):
+    """A dense request over a spine request, with staging disabled."""
+    request = tmp_path / "request.json"
+    request.write_text(json.dumps(list(request_arguments)))
+    ladder = tmp_path / "ladder.npz"
+    return cli.parse_args(
+        [
+            "--release-role",
+            "dense",
+            "--spine-request",
+            str(request),
+            "--ladder",
+            str(ladder),
+            "--ladder-sha256",
+            _placeholder(ladder, b"ladder stand-in"),
+            "--ledger-facts",
+            str(tmp_path / "ledger"),
+            "--ledger-facts-sha256",
+            PIN,
+            "--ledger-manifest-sha256",
+            PIN,
+            "--out",
+            str(tmp_path / "out"),
+            "--no-staging",
+            *extra,
+        ]
+    )
+
+
+def _without_geography(roster) -> dict:
+    return {key: value for key, value in roster.items() if key != "geography"}
+
+
+@pytest.mark.parametrize(
+    "roster",
+    [
+        pytest.param(
+            _packaged_sidecar_roster, id="the packaged roster but no geography block"
+        ),
+        pytest.param(lambda: _PRE_GEOGRAPHY_ROSTER, id="a pre-geography roster"),
+        pytest.param(
+            lambda: _without_geography(geography_first_sidecar_fields("frs_spine")),
+            id="every stage but no geography block",
+        ),
+    ],
+)
+def test_a_bound_spine_that_does_not_assign_areas_is_refused_before_any_input_is_pinned(
+    tmp_path, monkeypatch, roster
+):
+    """``--input-h5``: the sidecar's roster is checked before the ladder or the
+    spine is pinned, the frame read, the checkpoint authenticated or any graph
+    composed (microcosm#931), and the refusal is the posture check's own,
+    naming every missing name and nothing else."""
+    fields = roster()
+    _write_sidecar(tmp_path, fields)
+    calls = _record_preparation(monkeypatch)
+    with pytest.raises(ValueError) as refused:
+        cli.prepare_full_build(arguments(tmp_path))
+    message = str(refused.value)
+    assert message == _posture_refusal(fields)
+    assert "the bound spine's build sidecar lacks:" in message
+    assert message.endswith("geography block.")
+    assert calls == []
+
+
+@pytest.mark.parametrize("missing", SIDECAR_GEOGRAPHY_KEYS)
+def test_a_bound_spine_whose_geography_block_lacks_a_key_is_refused(
+    tmp_path, monkeypatch, missing
+):
+    """A sidecar that records every geography-first stage and operation but
+    whose block lacks one key is refused through the preparation, naming that
+    key alone, before anything is pinned."""
+    roster = geography_first_sidecar_fields("frs_spine")
+    del roster["geography"][missing]
+    _write_sidecar(tmp_path, roster)
+    calls = _record_preparation(monkeypatch)
+    with pytest.raises(ValueError) as refused:
+        cli.prepare_full_build(arguments(tmp_path))
+    assert str(refused.value) == _posture_refusal(roster)
+    assert str(refused.value).endswith(f"lacks: geography key {missing}.")
+    assert calls == []
+
+
+def test_a_bound_spine_whose_sidecar_cannot_be_read_is_refused_before_anything_is_pinned(
+    tmp_path, monkeypatch
+):
+    """An absent, malformed or non-object sidecar is refused before anything
+    is pinned, word for word as the bound loader refuses it, which it does
+    before it reads the frame."""
+    from microcosm.build.uk_runtime import calibration_run
+
+    load_bound_spine_checkpoint = calibration_run.load_bound_spine_checkpoint
+    calls = _record_preparation(monkeypatch)
+    args = arguments(tmp_path)
+    sidecar = tmp_path / "spine.build.json"
+    for text, needle in (
+        (None, "absent"),
+        ("{", "is invalid JSON"),
+        ("[]", "must be a JSON object"),
+    ):
+        if text is not None:
+            sidecar.write_text(text)
+        expected = f"input H5 build sidecar {needle}"
+        with pytest.raises(ValueError, match=expected) as refused:
+            cli.prepare_full_build(args)
+        with pytest.raises(ValueError) as loaded:
+            load_bound_spine_checkpoint(sidecar, None)
+        assert str(refused.value) == str(loaded.value)
+    assert calls == []
+
+
+def test_a_bound_spine_on_the_packaged_roster_goes_on_once_it_records_its_block(
+    tmp_path, monkeypatch
+):
+    """The packaged spec's roster is geography-first (microcosm#931): a bound
+    spine whose sidecar records its stages and kinds and a geography block
+    passes the posture check, and the preparation goes on to pin its first
+    input, the ladder."""
+    roster = {**_packaged_sidecar_roster(), "geography": synthetic_spine_geography()}
+    _write_sidecar(tmp_path, roster)
+    calls = _record_preparation(monkeypatch)
+    with pytest.raises(_StandInStopError):
+        cli.prepare_full_build(arguments(tmp_path))
+    assert calls == ["_pin"]
+
+
+def test_a_bound_spine_read_through_its_named_sidecar_goes_on_once_geography_first(
+    tmp_path, monkeypatch
+):
+    """A geography-first sidecar passes, read from ``--input-sidecar`` where
+    one is named (no sidecar lies beside the stand-in spine then) and from
+    beside the spine otherwise, and the preparation goes on to pin its first
+    input, the ladder."""
+    calls = _record_preparation(monkeypatch)
+    named = tmp_path / "named.build.json"
+    named.write_text(json.dumps(geography_first_sidecar_fields("frs_spine")))
+    args = arguments(tmp_path, "--input-sidecar", str(named))
+    with pytest.raises(_StandInStopError):
+        cli.prepare_full_build(args)
+    assert calls == ["_pin"]
+    # The same roster beside the spine, where no sidecar is named, passes too.
+    calls.clear()
+    _write_sidecar(tmp_path, geography_first_sidecar_fields("frs_spine"))
+    with pytest.raises(_StandInStopError):
+        cli.prepare_full_build(arguments(tmp_path))
+    assert calls == ["_pin"]
+
+
+def test_a_bound_spine_is_checked_again_on_the_sidecar_it_authenticates(
+    tmp_path, monkeypatch
+):
+    """The sidecar the bound loader authenticates is the one the build binds,
+    so its roster is checked again: a spine whose sidecar passed the early read
+    but whose authenticated sidecar does not assign areas is refused before
+    its graph is made."""
+    from microcosm.build.uk_runtime import calibration_run
+
+    pin = cli._pin
+    calls = _record_preparation(monkeypatch)
+    _write_sidecar(tmp_path, geography_first_sidecar_fields("frs_spine"))
+    # Past the early check the inputs are pinned for real and the frame stands
+    # in; the loader authenticates a sidecar changed since the early read.
+    monkeypatch.setattr(cli, "_pin", pin)
+    monkeypatch.setattr(cli, "load_uk_national_frame", lambda path: (object(), None))
+    monkeypatch.setattr(
+        cli, "require_uk_producer_isa_income_contract", lambda frame, *, label: None
+    )
+    monkeypatch.setattr(
+        calibration_run,
+        "load_bound_spine_checkpoint",
+        lambda *args, **kwargs: json.loads(json.dumps(_PRE_GEOGRAPHY_ROSTER)),
+    )
+    with pytest.raises(ValueError) as refused:
+        cli.prepare_full_build(arguments(tmp_path))
+    assert str(refused.value) == _posture_refusal(_PRE_GEOGRAPHY_ROSTER)
+    assert calls == []
+
+
+def test_a_spine_request_that_does_not_assign_areas_is_refused_before_it_is_read(
+    tmp_path, monkeypatch
+):
+    """``--spine-request``: the roster the request runs is checked, its stage
+    names and operation kinds only, before the request is parsed or its spine
+    composed; the request's spine has no sidecar block to read
+    (microcosm#931)."""
+    calls = _record_preparation(monkeypatch)
+    pre = _PRE_GEOGRAPHY_ROSTER
+    monkeypatch.setattr(
+        cli,
+        "_spine_request_roster",
+        lambda: (tuple(pre["stages"]), dict(pre["operations"])),
+    )
+    args = _request_arguments(tmp_path)
+    with pytest.raises(ValueError) as refused:
+        cli.prepare_full_build(args)
+    message = str(refused.value)
+    assert message == _posture_refusal(pre, from_sidecar=False)
+    assert "the spine request's stage roster lacks:" in message
+    assert "geography block" not in message and "geography key" not in message
+    assert calls == []
+    # A geography-first roster passes; the preparation goes on to pin the
+    # ladder, its first input, and has parsed no request.
+    first = _without_geography(geography_first_sidecar_fields("frs_spine"))
+    monkeypatch.setattr(
+        cli,
+        "_spine_request_roster",
+        lambda: (tuple(first["stages"]), dict(first["operations"])),
+    )
+    with pytest.raises(_StandInStopError):
+        cli.prepare_full_build(args)
+    assert calls == ["_pin"]
+
+
+def test_a_spine_request_reads_its_roster_without_composing_a_graph(
+    tmp_path, monkeypatch
+):
+    """The real request-roster reader runs under the recording stand-ins, so a
+    reader that composed the spine graph to read its roster would be caught.
+    The packaged roster has every geography-first name (microcosm#931), so
+    the dense line accepts it and the preparation goes on to pin the ladder
+    before anything is read or composed."""
+    from microcosm.build.country_spec import load_country_spec
+    from microcosm.build.uk_runtime.spine_posture import roster_failures, spec_roster
+
+    stages, operations = spec_roster(load_country_spec("uk"))
+    assert roster_failures(stages, operations, from_sidecar=False) == ()
+    calls = _record_preparation(monkeypatch)
+    with pytest.raises(_StandInStopError):
+        cli.prepare_full_build(_request_arguments(tmp_path))
+    assert calls == ["_pin"]
+
+
+def test_a_spine_request_is_checked_again_on_the_spine_it_composes(
+    tmp_path, monkeypatch
+):
+    """The spine a request composes is the one the build runs, so its own
+    roster is checked again: a composed spine that lacks the area stages is
+    refused before the build reads it, though the roster read early passed."""
+    from microcosm.build.uk_runtime import graph as uk_graph
+    from microcosm.build.uk_runtime import spine_build
+
+    pin = cli._pin
+    calls = _record_preparation(monkeypatch)
+    first = _without_geography(geography_first_sidecar_fields("frs_spine"))
+    monkeypatch.setattr(
+        cli,
+        "_spine_request_roster",
+        lambda: (tuple(first["stages"]), dict(first["operations"])),
+    )
+    pre = _PRE_GEOGRAPHY_ROSTER
+    composed = SimpleNamespace(
+        graph=None,
+        kernels=None,
+        sources={},
+        stages=tuple(
+            SimpleNamespace(
+                stage=name,
+                operations=tuple(
+                    SimpleNamespace(kind=kind) for kind in pre["operations"][name]
+                ),
+            )
+            for name in pre["stages"]
+        ),
+    )
+    # Past the early check the ladder is pinned for real, and the request
+    # composes the stand-in spine.
+    monkeypatch.setattr(cli, "_pin", pin)
+    monkeypatch.setattr(
+        spine_build,
+        "parse_uk_spine_args",
+        lambda argv: SimpleNamespace(release_candidate=False),
+    )
+    monkeypatch.setattr(spine_build, "prepare_uk_spine_execution", lambda raw: composed)
+    monkeypatch.setattr(
+        uk_graph,
+        "uk_spine_endpoint",
+        lambda graph: pytest.fail("the build read a spine its roster check missed"),
+    )
+    with pytest.raises(ValueError) as refused:
+        cli.prepare_full_build(_request_arguments(tmp_path))
+    assert str(refused.value) == _posture_refusal(pre, from_sidecar=False)
+    assert calls == []
+
+
+def test_a_spine_request_is_checked_on_the_packaged_roster_it_runs():
+    """No spine argument selects stages: a request runs the packaged UK spec's
+    whole roster, the one the spine build derives and composes, so the check
+    reads that spec's stage names and each stage's operation kinds."""
+    from microcosm.build.country_spec import load_country_spec
+    from microcosm.build.uk_runtime.spine_build import _uk_spine_stage_names
+
+    spec = load_country_spec("uk")
+    stages, operations = cli._spine_request_roster()
+    assert stages == tuple(stage.stage for stage in spec.sources.stages)
+    assert set(stages) == set(_uk_spine_stage_names(spec))
+    assert operations == {
+        stage.stage: tuple(operation.kind for operation in stage.operations)
+        for stage in spec.sources.stages
+    }
+
+
+def test_a_dense_build_on_a_spine_without_areas_fails_before_any_graph_runs(
+    tmp_path, monkeypatch, capsys
+):
+    """Through ``main``, the refusal closes the attempt failed, with the
+    refusal as its message and no graph composed or run; a dry run raises
+    it."""
+    from microcosm.build.logbook import load_spool_rows
+    from microcosm.build.uk_runtime import hmrc_uprating
+
+    monkeypatch.delenv("POPULACE_LOGBOOK_PREV_ROW_DIGEST", raising=False)
+    monkeypatch.setattr(
+        hmrc_uprating, "assert_installed_engine_is_pinned", lambda: "fixture"
+    )
+    for name in (
+        "run_graph",
+        "compile_graph",
+        "uk_full_graph",
+        "load_uk_national_frame",
+    ):
+        monkeypatch.setattr(
+            cli,
+            name,
+            lambda *a, _name=name, **k: pytest.fail(f"{_name} ran before the refusal"),
+        )
+    _write_sidecar(tmp_path, _packaged_sidecar_roster())
+    refusal = _posture_refusal(_packaged_sidecar_roster())
+    args = arguments(tmp_path)
+    monkeypatch.setattr(cli, "parse_args", lambda argv: args)
+    assert cli.main([]) == 1
+    assert refusal in capsys.readouterr().err
+    failure = json.loads((args.out / "failure.json").read_text())
+    assert (failure["error_type"], failure["message"]) == ("ValueError", refusal)
+    rows = load_spool_rows(args.out / "logbook-spool")
+    assert len(rows) == 1 and rows[0].disposition == "failed"
+    dry = arguments(tmp_path, "--dry-run", "--out", str(tmp_path / "dry"))
+    monkeypatch.setattr(cli, "parse_args", lambda argv: dry)
+    with pytest.raises(ValueError) as refused:
+        cli.main([])
+    assert str(refused.value) == refusal
+    assert not (tmp_path / "dry").exists()
+
+
+def test_the_full_build_samples_nothing_of_its_own():
+    """The config's rung is the spine's: no field samples the pool again, and
+    none chooses an assignment, a vintage or a lineage conversion
+    (microcosm#931)."""
+    import dataclasses
+
     config = UKFullBuildConfig(calibration_year=2025, source_sample_fraction=0.1)
-    assert config.sample_fraction == 1.0
     assert config.effective_sample_fraction == 0.1
-    with pytest.raises(ValueError, match="second time"):
-        replace(config, sample_fraction=0.1)
+    assert {field.name for field in dataclasses.fields(config)}.isdisjoint(
+        {
+            "sample_fraction",
+            "sample_seed",
+            "geography_assignment",
+            "source_vintage",
+            "constituency_vintage",
+            "source_lineage_modulus",
+        }
+    )
 
 
 def test_households_only_binds_the_census_family_on_the_selection_node():
@@ -357,7 +1329,7 @@ def test_cli_cold_and_required_replay_recreate_dataset_and_sidecars(
         collect_execution_evidence,
         load_run_evidence,
     )
-    from microcosm.graph.orrery import orrery_document_from_schema
+    from microcosm.graph.execution_overlay import load_execution_overlay
 
     schema = json.loads((out / "graph.schema.json").read_bytes())
     store = ContentStore(out / ".graph-store", create=False)
@@ -366,13 +1338,13 @@ def test_cli_cold_and_required_replay_recreate_dataset_and_sidecars(
         runs=load_run_evidence(out / "execution.evidence.json", store=store),
         store=store,
     )
-    snapshot = orrery_document_from_schema(schema, execution=overlay)
     assert any(
-        json.loads(node["id"]) == ["operation", "uk.full.export.readback"]
-        for node in snapshot["nodes"]
+        node["id"] == "uk.full.export.readback" for node in schema["graph"]["nodes"]
     )
     assert [phase["phase"] for phase in overlay["phases"]][-2:] == ["export", "final"]
-    assert not list(out.glob("*.orrery.json"))
+    # The build writes the overlay the collector projects; it projects nothing.
+    assert load_execution_overlay(out / "graph.execution.json") == overlay
+    assert not (out / "graph.orrery.json").exists()
     assert (out / f"{STEM}.targets.csv").read_text().startswith("name,target_name")
     cold = json.loads((out / cli.MANIFEST_FILENAME).read_text())["execution"]
     assert cold["nodes_total"] > 0 and cold["nodes_reused"] == 0
@@ -393,7 +1365,7 @@ def test_cli_cold_and_required_replay_recreate_dataset_and_sidecars(
             "Required replay repeated a completed numerical/evidence node"
         )
 
-    for kernel in (Fixture, Evidence, Holdout, Targets, Population):
+    for kernel in (Fixture, Evidence, Holdout, Targets):
         monkeypatch.setattr(kernel, "run", forbidden)
     args.resume = "require"
     assert cli.execute_full_build(prepared(tmp_path), args) == 0
@@ -416,15 +1388,122 @@ def test_cli_cold_and_required_replay_recreate_dataset_and_sidecars(
     assert not (out / "microcosm_uk_2025.h5").exists()
 
 
-def test_the_dense_gate_replay_signs_a_bound_attempt_the_contract_accepts(
-    tmp_path, monkeypatch
+@pytest.mark.parametrize("sized", (False, True), ids=("unsized", "sized"))
+def test_each_graph_phase_keeps_only_the_versions_it_reads(
+    tmp_path, monkeypatch, sized
 ):
-    """The six local outcomes of the graph's terminal document become a signed
-    battery report bound to the attempt, which the dense contract verifies."""
+    """Only the export phase keeps a population: the one the H5 is written from.
+
+    A graph run frees every version its caller does not name (#931). A sized
+    request writes the size checkpoint, but this graph runs no size search, so
+    the numerical phase keeps no pool. The build drops the numerical manifest,
+    which can hold the pool, before the export run starts.
+    """
+    pytest.importorskip("tables")
+    extra = ("--dataset-households", "2") if sized else ()
+    args = arguments(tmp_path, *extra)
+    build = prepared(tmp_path, size_households=2 if sized else None)
+    runs = []
+    manifests = []
+    run_graph = cli.run_graph
+
+    def recorded(compiled, **kwargs):
+        alive = [manifest() is not None for manifest in manifests]
+        manifest = run_graph(compiled, **kwargs)
+        runs.append((kwargs["retain_populations"], set(manifest.populations), alive))
+        manifests.append(weakref.ref(manifest))
+        return manifest
+
+    monkeypatch.setattr(cli, "run_graph", recorded)
+    # Reference counting alone must free the manifest; no collection may help.
+    gc.disable()
+    try:
+        assert cli.execute_full_build(build, args) == 0
+    finally:
+        gc.enable()
+    assert cli._writes_size_checkpoint(args) is sized
+    # The preflight, the numerical phase, the export and the certification run.
+    assert [retained for retained, _, _ in runs] == [
+        (),
+        (),
+        (build.full.population,),
+        (),
+    ]
+    assert all(set(retained) == attached for retained, attached, _ in runs)
+    # The export run, the third, starts with the second run's manifest gone.
+    _, _, alive_at_export = runs[2]
+    assert alive_at_export[1] is False
+
+
+@pytest.mark.parametrize(
+    ("extra", "searched", "kept"),
+    [
+        (("--dataset-households", "2"), True, ("uk.full.pool",)),
+        (("--dataset-households", "2"), False, ()),
+        (("--dataset-households", "2", "--no-size-checkpoint"), True, ()),
+        ((), True, ()),
+    ],
+    ids=("checkpointed", "no-size-search", "no-checkpoint", "unsized"),
+)
+def test_the_numerical_phase_keeps_the_pool_only_for_the_size_checkpoint(
+    tmp_path, extra, searched, kept
+):
+    """The size checkpoint reads the pool, so that phase keeps it when it runs."""
+    args = arguments(tmp_path, *extra)
+    compiled = SimpleNamespace(
+        order=("uk.full.pool", *(("uk.full.size_search",) if searched else ()))
+    )
+    assert cli._size_checkpoint_populations(args, compiled) == kept
+
+
+def test_the_kept_pool_is_the_version_the_declared_size_search_reads(tmp_path):
+    """The name the numerical phase keeps is a version of that phase's graph.
+
+    ``run_graph`` refuses a name that is not, but only when the numerical
+    phase starts, after the preflight. So the real dense declarations are
+    checked here: the size search reads the pool the checkpoint is built from.
+    """
+    from microcosm.build.country_spec import load_country_spec
+    from microcosm.build.uk_runtime.graph import uk_spine_endpoint, uk_spine_graph
+    from microcosm.build.uk_runtime.graph_build import UKFullBuildConfig, uk_full_graph
+    from microcosm.build.uk_runtime.graph_calibration import UKGraphCalibrationConfig
+    from microcosm.build.uk_runtime.graph_evidence import add_uk_spine_gate_nodes
+    from microcosm.build.uk_runtime.graph_terminal import append_uk_full_gate_nodes
+    from microcosm.graph import compile_graph
+
+    spine = add_uk_spine_gate_nodes(
+        uk_spine_graph(source_mode="split"),
+        spec=load_country_spec("uk"),
+        engine_identity="declaration-only",
+    )
+    full = uk_full_graph(
+        UKFullBuildConfig(
+            calibration_year=2025,
+            calibration=UKGraphCalibrationConfig(dataset_households=100),
+        ),
+        spine=spine,
+    )
+    graph = append_uk_full_gate_nodes(
+        full.graph,
+        calibration=full.calibration,
+        spine_stage_names=uk_spine_endpoint(spine).stage_names,
+        engine_identity="declaration-only",
+        review_date="2026-10-08",
+    )
+    numerical = compile_graph(cli._through(graph, "uk.full.gates.calibrated"))
+    kept = cli._size_checkpoint_populations(
+        arguments(tmp_path, "--dataset-households", "100"), numerical
+    )
+    assert kept == (numerical.versions[cli._SIZE_SEARCH],)
+    assert set(kept) <= set(numerical.versions.values())
+
+
+def test_the_dense_gate_replay_binds_an_attempt_the_contract_accepts(tmp_path):
+    """The six local outcomes of the graph's terminal document become a
+    battery report bound to the attempt, which the dense contract accepts."""
     from microcosm.build.uk_runtime.graph_national import replay_uk_dense_gate_battery
     from microcosm.data.contract import _check_uk_dense_gate_report
 
-    monkeypatch.setenv(SIGNING_KEY_ENV, TEST_SIGNING_KEY)
     document = json.loads(gate_payload("terminal", release_candidate=True))
     path = tmp_path / f"{STEM}.local_gates.json"
     report = replay_uk_dense_gate_battery(
@@ -436,7 +1515,7 @@ def test_the_dense_gate_replay_signs_a_bound_attempt_the_contract_accepts(
     assert json.loads(path.read_text()) == report
     assert set(report["gates"]) == set(UK_LOCAL_GATE_SCOPE)
     assert report["posture"] == "local_candidate"
-    assert report["shippable"] is True and "signing_error" not in report["attestation"]
+    assert report["shippable"] is True
     failures: list[str] = []
     _check_uk_dense_gate_report(
         report, failures=failures, attempt_id="uk-local-candidate-f100-s0-test"
@@ -452,17 +1531,19 @@ def test_the_dense_gate_replay_signs_a_bound_attempt_the_contract_accepts(
         )
 
 
-def test_the_dense_gate_replay_stays_unsigned_without_a_key_or_an_attempt(
+def test_the_dense_gate_replay_needs_no_key_and_an_unbound_one_never_ships(
     tmp_path, monkeypatch
 ):
+    """The local report carries no signature; only the attempt binding decides
+    whether a release candidate's report may ship."""
     from microcosm.build.uk_runtime.graph_national import (
         UK_DENSE_UNBOUND_RELEASE_ID,
         replay_uk_dense_gate_battery,
     )
     from microcosm.data.contract import _check_uk_dense_gate_report
 
+    monkeypatch.delenv(SIGNING_KEY_ENV, raising=False)
     document = json.loads(gate_payload("terminal", release_candidate=True))
-    monkeypatch.setenv(SIGNING_KEY_ENV, TEST_SIGNING_KEY)
     unbound = replay_uk_dense_gate_battery(
         document,
         report_path=tmp_path / "unbound.local_gates.json",
@@ -470,23 +1551,38 @@ def test_the_dense_gate_replay_stays_unsigned_without_a_key_or_an_attempt(
         release_candidate=True,
     )
     assert unbound["release_id"] == UK_DENSE_UNBOUND_RELEASE_ID
-    assert unbound["attestation"]["signature"] is None
-    assert "No Logbook attempt" in unbound["attestation"]["signing_error"]
     assert unbound["shippable"] is False
-    monkeypatch.delenv(SIGNING_KEY_ENV)
-    keyless = replay_uk_dense_gate_battery(
+    bound = replay_uk_dense_gate_battery(
         document,
-        report_path=tmp_path / "keyless.local_gates.json",
+        report_path=tmp_path / "bound.local_gates.json",
         release_id="uk-local-candidate-f100-s0-test",
         release_candidate=True,
     )
-    assert keyless["attestation"]["signature"] is None
-    assert SIGNING_KEY_ENV in keyless["attestation"]["signing_error"]
-    assert keyless["shippable"] is False and keyless["posture"] == "local_candidate"
-    monkeypatch.setenv(SIGNING_KEY_ENV, TEST_SIGNING_KEY)
+    signature_fields = {"signature", "signing_key_sha256", "signing_error"}
+    assert not signature_fields & set(bound["attestation"])
+    assert bound["shippable"] is True and bound["posture"] == "local_candidate"
     failures: list[str] = []
-    _check_uk_dense_gate_report(keyless, failures=failures)
-    assert any("signing error" in line for line in failures)
+    _check_uk_dense_gate_report(bound, failures=failures)
+    assert failures == []
+
+
+def test_the_build_records_whether_it_wrote_the_local_report():
+    assert cli._local_gate_report_state(None) == "not_written"
+    assert cli._local_gate_report_state({"attestation": {}}) == "written"
+
+
+def test_a_release_candidate_needs_no_signing_key(tmp_path, monkeypatch):
+    monkeypatch.delenv(SIGNING_KEY_ENV, raising=False)
+    try:
+        cli.validate_cli_args(arguments(tmp_path, "--release-candidate"))
+    except ValueError as error:
+        pytest.fail(f"a release candidate asked for a signing key: {error}")
+
+
+def test_the_national_role_checks_no_signing_key():
+    from microcosm.build.uk_runtime import national_role
+
+    assert not hasattr(national_role, "require_signing_key")
 
 
 def test_a_filtered_build_writes_no_local_gate_report(tmp_path, monkeypatch):
@@ -513,18 +1609,8 @@ def test_a_filtered_build_writes_no_local_gate_report(tmp_path, monkeypatch):
     assert not path.exists()
 
 
-def test_a_release_candidate_needs_the_signing_key_and_local_targets(
-    tmp_path, monkeypatch
-):
-    monkeypatch.delenv(SIGNING_KEY_ENV, raising=False)
-    release = arguments(tmp_path, "--release-candidate")
-    with pytest.raises(ValueError, match="needs the UK gate signing key"):
-        cli.validate_cli_args(release)
-    monkeypatch.setenv(SIGNING_KEY_ENV, base64.b64encode(b"\x05" * 16).decode())
-    with pytest.raises(ValueError, match="exactly 32 bytes"):
-        cli.validate_cli_args(release)
-    monkeypatch.setenv(SIGNING_KEY_ENV, TEST_SIGNING_KEY)
-    cli.validate_cli_args(release)
+def test_a_release_candidate_needs_local_targets(tmp_path):
+    cli.validate_cli_args(arguments(tmp_path, "--release-candidate"))
     with pytest.raises(ValueError, match="--target-geographies without"):
         cli.validate_cli_args(
             arguments(
@@ -539,14 +1625,44 @@ def test_a_release_candidate_needs_the_signing_key_and_local_targets(
     )
 
 
+def test_a_thin_brma_row_projects_with_its_figures(tmp_path, monkeypatch):
+    """María's ruling of 2026-10-26: a row resting on fewer than ten source
+    households carries its figures, so the manifest's error summaries and
+    family fit cover it, and the solve block counts nothing as withheld."""
+    pytest.importorskip("tables")
+    monkeypatch.setattr(support, "THIN_BRMA_ROW", True)
+    args = arguments(tmp_path, "--release-candidate")
+    assert cli.execute_full_build(prepared(tmp_path, release_candidate=True), args) == 0
+    manifest = json.loads((args.out / "rowwise_candidate_manifest.json").read_text())
+    solve = manifest["solve"]
+    assert solve["n_targets"] == 2
+    assert "model_figures_withheld" not in solve
+    assert solve["max_abs_relative_error"] == pytest.approx(0.1)
+    assert solve["median_abs_relative_error"] == pytest.approx(0.05)
+    assert sorted(row["family"] for row in manifest["fit"]["local_by_family"]) == [
+        "census_households",
+        "private_rent",
+    ]
+
+
 def test_dense_run_projects_the_rowwise_candidate_manifest(tmp_path):
     pytest.importorskip("tables")
     args = arguments(tmp_path, "--release-candidate")
-    assert cli.execute_full_build(prepared(tmp_path, release_candidate=True), args) == 0
+    build = prepared(tmp_path, release_candidate=True)
+    bind_synthetic_spine(args, build)
+    assert cli.execute_full_build(build, args) == 0
     out = args.out
     manifest = json.loads((out / "rowwise_candidate_manifest.json").read_text())
     assert manifest["schema_version"] == 4
     assert manifest["build_kind"] == "uk_rowwise_calibrated_candidate"
+    # The support block counts areas and states the minima (María's ruling
+    # of 2026-10-26 dropped their withholding, microcosm#1301).
+    support = manifest["support"]
+    assert (support["areas_checked"], support["min_nonzero_households"]) == (4, 1)
+    assert (
+        support["by_geography_level"]["constituency"]["min_nonzero_source_households"]
+        == 1
+    )
     assert manifest["release_role"] == "dense"
     assert manifest["release_id"] == UK_DENSE_RELEASE_ID
     assert manifest["parameters"]["release_role"] == "dense"
@@ -557,7 +1673,21 @@ def test_dense_run_projects_the_rowwise_candidate_manifest(tmp_path):
     )
     assert (manifest["parameters"]["n_clones"], manifest["parameters"]["epochs"]) == (
         15,
-        1500,
+        2000,
+    )
+    # The pool's clone count, sampling and areas are the spine's
+    # (microcosm#931): the manifest reads them from the request's spine
+    # binding, and its ladder gate from the export descriptor.
+    spine = build.bindings["spine"]
+    assert manifest["sampling"] == spine["sampling"]
+    assert manifest["identity"]["sampling"] == spine["sampling"]
+    assert manifest["geography"]["assignment"] == synthetic_geography_binding(15)
+    assert manifest["geography"]["ladder_gate"]["phase"] == "post_calibration"
+    assert manifest["geography"]["ladder_gate"]["passed"] is True
+    assert manifest["gate"] == manifest["geography"]["ladder_gate"]
+    assert "uk.full.export.prepare" in manifest["graph"]["artifacts"]
+    assert not {"uk.full.sample", "uk.full.geography_gate"} & set(
+        manifest["graph"]["artifacts"]
     )
     for key in (
         "solve",
@@ -603,7 +1733,11 @@ def test_dense_run_projects_the_rowwise_candidate_manifest(tmp_path):
     assert manifest["solve"]["target_weight_rule_override"] == {}
     assert manifest["solve"]["n_households"] == 2
     assert manifest["solve"]["pool_households"] == 2
-    assert manifest["fit"]["rotated_holdout"]["n_folds"] == 5
+    # The rotated holdout is an opt-in diagnostic (microcosm#1301): a release
+    # candidate that did not request it records the skip marker.
+    assert manifest["parameters"]["skip_holdout"] is True
+    assert manifest["fit"]["rotated_holdout"]["skipped"] is True
+    assert manifest["diagnostics"]["rotated_holdout"] == {"skipped": True}
     assert manifest["fit"]["local_by_family"][0]["family"] == "census_households"
     assert manifest["weights"]["realized_max_weight_ratio_vs_design"] == 1.0
     assert manifest["weights"]["household_weight_kind"] == "calibrated"
@@ -627,6 +1761,92 @@ def test_dense_run_projects_the_rowwise_candidate_manifest(tmp_path):
         path = Path(entry["path"])
         assert path.parent == out and path.is_file()
         assert hashlib.sha256(path.read_bytes()).hexdigest() == entry["sha256"]
+
+
+def _spine_weight_kinds_in_graph_order() -> tuple[str, str]:
+    """The kinds the spine's household weights take before and after its SPI
+    support channel, read from its declarations (microcosm#931): the spine
+    samples its root, its first stage, and makes its geographic clones on
+    design weights, the only kind geographic_expand takes and gives, before
+    the channel, whose packaged gate holds its weights to importance
+    weights."""
+
+    roster = [stage.stage for stage in load_country_spec("uk").sources.stages]
+    assert roster[0] == "frs_spine"
+    assert roster.index(GEOGRAPHIC_EXPAND_STAGE_NAME) < roster.index(
+        "spi_support_channel"
+    )
+    assert UK_GEOGRAPHIC_CLONES.weight_kinds == frozenset({WeightKind.DESIGN})
+    ((_, operation),) = geographic_expand_operation_parameters()
+    assert operation["weight_kind_out"] == WeightKind.DESIGN.value
+    gates = json.loads(files("microcosm.build.uk").joinpath("gates.json").read_text())
+    (channel,) = (
+        gate["parameters"]
+        for gate in gates["gates"]
+        if gate["id"] == "uk_stage_spi_support_channel_mass"
+    )
+    return WeightKind.DESIGN.value, channel["household_weight_kind"]
+
+
+@pytest.mark.parametrize("fraction", [1.0, 0.1])
+def test_the_dense_manifest_chains_the_weight_kinds_in_graph_order(tmp_path, fraction):
+    """The dense candidate manifest's household weight kind chain lists the
+    spine's sample (below f100) and geographic clones first, on design
+    weights, then the staged spine's importance weights and the calibration
+    (microcosm#931): both run at the start of the spine, before its SPI
+    support channel, and the dense line samples and clones nothing of its
+    own."""
+
+    pytest.importorskip("tables")
+    design, importance = _spine_weight_kinds_in_graph_order()
+    assert (design, importance) == ("design", "importance")
+    args = arguments(tmp_path)
+    build = prepared(tmp_path, spine_fraction=fraction)
+    bind_synthetic_spine(args, build)
+    assert cli.execute_full_build(build, args) == 0
+    manifest = json.loads((args.out / "rowwise_candidate_manifest.json").read_text())
+
+    weights = manifest["weights"]
+    assert weights["household_weight_kind"] == WeightKind.CALIBRATED.value
+    assert weights["household_weight_kind_chain"] == [
+        *([] if fraction == 1.0 else [{"stage": "sample", "kind": design}]),
+        {"stage": GEOGRAPHIC_EXPAND_STAGE_NAME, "kind": design},
+        {"stage": "staging", "kind": importance},
+        {"stage": "rowwise_calibration", "kind": WeightKind.CALIBRATED.value},
+    ]
+    assert manifest["sampling"]["fraction"] == fraction
+
+
+def test_release_candidate_holdout_is_opt_in(tmp_path, monkeypatch):
+    """microcosm#1301: a release candidate validates without the holdout and
+    records that it was not requested; --rotated-holdout runs it."""
+    from microcosm.build.uk_runtime.rowwise_cli import rowwise_parameters
+
+    release = arguments(tmp_path, "--release-candidate")
+    cli.validate_cli_args(release)
+    assert release.skip_holdout is True
+    assert rowwise_parameters(release, source_year=2024)["skip_holdout"] is True
+    rotated = arguments(tmp_path, "--release-candidate", "--rotated-holdout")
+    cli.validate_cli_args(rotated)
+    assert rotated.skip_holdout is False
+    assert rowwise_parameters(rotated, source_year=2024)["skip_holdout"] is False
+    national = cli.parse_args(_national_argv(tmp_path))
+    assert national.skip_holdout is False
+    assert rowwise_parameters(national, source_year=2024)["skip_holdout"] is False
+    with pytest.raises(SystemExit):
+        arguments(tmp_path, "--skip-holdout")
+
+
+def test_a_requested_holdout_projects_its_measured_folds(tmp_path):
+    pytest.importorskip("tables")
+    args = arguments(tmp_path, "--release-candidate", "--rotated-holdout")
+    build = prepared(tmp_path, release_candidate=True, rotated_holdout=True)
+    assert cli.execute_full_build(build, args) == 0
+    manifest = json.loads((args.out / "rowwise_candidate_manifest.json").read_text())
+    assert manifest["parameters"]["skip_holdout"] is False
+    assert manifest["fit"]["rotated_holdout"]["n_folds"] == 5
+    assert "skipped" not in manifest["fit"]["rotated_holdout"]
+    assert manifest["diagnostics"]["rotated_holdout"]["n_folds"] == 5
 
 
 def test_blocked_gate_projects_an_unreleasable_manifest(tmp_path):
@@ -689,7 +1909,7 @@ def test_dense_dry_run_starts_and_finishes_hosted_telemetry(tmp_path, monkeypatc
     monkeypatch.setattr(
         cli,
         "start_telemetry_emitter",
-        lambda requested, *, build_id, run_kind: (
+        lambda requested, *, build_id, run_kind, close_service_on_finish: (
             events.append(("start", build_id, run_kind)) or FakeEmitter()
         ),
     )
@@ -733,7 +1953,7 @@ def test_dense_preflight_failure_is_reported_by_early_emitter(tmp_path, monkeypa
     monkeypatch.setattr(
         cli,
         "start_telemetry_emitter",
-        lambda requested, *, build_id, run_kind: (
+        lambda requested, *, build_id, run_kind, close_service_on_finish: (
             events.append(("start", build_id, run_kind)) or FakeEmitter()
         ),
     )
@@ -853,7 +2073,7 @@ def test_main_runs_the_logbook_envelope_around_a_dense_build(tmp_path, monkeypat
     assert row.disposition == "iterating"
     assert row.artifact_location.endswith(f"{STEM}.h5")
     assert "published" in row.phases_reached
-    # The six local gates resolve in the signed local report; every other
+    # The six local gates resolve in the local report; every other
     # gate in the graph's full document, by its outcome position.
     assert row.gate_verdicts and all(
         item["verdict"] == "passed" for item in row.gate_verdicts.values()
@@ -1074,34 +2294,58 @@ def test_main_stages_the_bundle_locally_with_staging_local_only(
     assert "staged_manifest" not in manifest["outputs"]
 
 
+def test_an_attempt_refused_before_its_spine_is_bound_records_the_spines_rung(
+    tmp_path, monkeypatch
+):
+    """A failed attempt's Logbook row carries its build id's rung, the
+    spine's, read ahead of preparation, even where preparation refused before
+    it bound the spine (microcosm#931)."""
+    pytest.importorskip("tables")
+    monkeypatch.delenv("POPULACE_LOGBOOK_PREV_ROW_DIGEST", raising=False)
+    args = arguments(tmp_path)
+    (tmp_path / "spine.build.json").write_text(
+        json.dumps({"sampling": {"fraction": 0.1, "seed": 7}})
+    )
+
+    def refuse(args, **kwargs):
+        raise ValueError("the stand-in spine is refused")
+
+    monkeypatch.setattr(cli, "parse_args", lambda argv: args)
+    monkeypatch.setattr(cli, "prepare_full_build", refuse)
+    assert cli.main([]) == 1
+    (row,) = spool_rows(args.out)
+    assert row.disposition == "failed"
+    assert row.build_id.startswith("uk-local-candidate-f010-")
+    assert row.rung == "f010"
+    # The run itself bound nothing of the spine.
+    assert (args.n_clones, args.sample_fraction) == (None, 1.0)
+
+
 def test_sampled_run_stages_a_null_sample_block(tmp_path, monkeypatch):
     """A rung below f100 stages ``sample: null``, as the candidate tool did.
 
-    The contract's only sampling statement is ``{"mode": "full"}``. The driver
-    judges the rung on the effective fraction (pool times source spine), read
-    from the prepared build's configuration, so a ``--sample-fraction 0.1``
-    pool over a full spine stages no sample block while its Logbook row
-    carries the f010 rung.
+    The contract's only sampling statement is ``{"mode": "full"}``. The dense
+    line samples nothing of its own: its rung is its spine's (microcosm#931),
+    read from the prepared build's configuration, so a build on an f010 spine
+    stages no sample block, while its build id, its Logbook row, its recorded
+    parameters and its manifest carry the f010 rung.
     """
 
     pytest.importorskip("tables")
     from microcosm.build.staging_v2 import validate_v2_bundle
 
     arguments(tmp_path)  # writes the stand-ins the prepared build pins
-    build = prepared(tmp_path)
-    sampled = replace(
-        build,
-        full=replace(
-            build.full, config=replace(build.full.config, sample_fraction=0.1)
-        ),
+    # The stand-in spine's sidecar, which the build id's rung is read off
+    # before preparation (microcosm#931).
+    (tmp_path / "spine.build.json").write_text(
+        json.dumps({"sampling": {"fraction": 0.1, "seed": 578}})
     )
+    sampled = prepared(tmp_path, spine_fraction=0.1)
     assert sampled.full.config.effective_sample_fraction == 0.1
     staging_dir = tmp_path / "staging-bundle"
     status, out = run_dense_main(
         tmp_path,
         monkeypatch,
-        "--sample-fraction",
-        "0.1",
         "--staging-dir",
         str(staging_dir),
         staging="--staging-local-only",
@@ -1114,7 +2358,20 @@ def test_sampled_run_stages_a_null_sample_block(tmp_path, monkeypatch):
     assert bundle["progress"]["status"] == "completed"
     assert bundle["run_manifest"]["sample"] is None
     assert bundle["progress"]["sample"] is None
-    assert spool_rows(out)[0].rung == "f010"
+    (row,) = spool_rows(out)
+    assert row.rung == "f010"
+    # The build id, the staging run's id with it, carries the spine's rung.
+    assert row.build_id.startswith("uk-local-candidate-f010-")
+    assert runs == [row.build_id]
+    manifest = json.loads((out / cli.MANIFEST_FILENAME).read_text())
+    assert manifest["parameters"]["sample_fraction"] == 0.1
+    assert manifest["sampling"]["rung_token"] == "f010"
+    assert (manifest["rung_surface"]["rung"], manifest["rung_surface"]["fraction"]) == (
+        "f010",
+        0.1,
+    )
+    assert manifest["release_posture"]["full_rung"] is False
+    assert manifest["releasable"] is False
 
 
 # ---------------------------------------------------------------------------
@@ -1144,16 +2401,6 @@ def _drive_epochs(args, telemetry, epochs: int = 2) -> None:
                 "loss": 0.5 / epoch,
             }
         )
-
-
-def _remote_hub(monkeypatch, **kwargs):
-    from microcosm.build.uk_runtime import rowwise_staging
-    from test_support.microcosm_build.uk_rowwise_candidate import _FakeHub
-
-    hub = _FakeHub(**kwargs)
-    monkeypatch.setattr(rowwise_staging, "_hub_api", lambda: hub)
-    monkeypatch.setattr(rowwise_staging, "_hub_token", lambda: "hf_test_token")
-    return hub
 
 
 def test_no_staging_records_both_opt_outs(tmp_path, monkeypatch):
@@ -1204,6 +2451,62 @@ def test_invalid_local_telemetry_bundle_is_a_warning_not_the_runs_failure(
     assert rows and rows[0].disposition == "iterating"
 
 
+def _staged_epoch_rows(out) -> list[dict]:
+    run_id = single_run_id(out)
+    path = out / "staging" / "runs" / run_id / "calibration_progress.json"
+    rows: list[dict] = []
+
+    def walk(value):
+        if isinstance(value, dict):
+            if "epoch" in value and "loss" in value:
+                rows.append(value)
+            for item in value.values():
+                walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+
+    walk(json.loads(path.read_text()))
+    return rows
+
+
+@pytest.mark.parametrize("extra", [(), ("--target-geographies", "la")])
+def test_every_request_stages_its_epochs_with_their_loss(
+    tmp_path, monkeypatch, capsys, extra
+):
+    """María's ruling of 2026-10-26 dropped the withholding of microcosm#1262,
+    so the staged epochs and the emitter carry each epoch's loss again."""
+    pytest.importorskip("tables")
+    emitted: list[dict] = []
+    monkeypatch.setattr(
+        cli, "emit_calibration_progress", lambda event: emitted.append(dict(event))
+    )
+    status, out = run_dense_main(
+        tmp_path,
+        monkeypatch,
+        *extra,
+        staging="--staging-local-only",
+        on_prepare=_drive_epochs,
+    )
+    assert status == 0
+    rows = _staged_epoch_rows(out)
+    assert rows and emitted
+    losses = {row["loss"] for row in rows} | {event["loss"] for event in emitted}
+    assert losses == {0.5, 0.25}
+    assert "loss 0.25" in capsys.readouterr().err
+
+
+def test_a_national_request_stages_its_epochs_with_their_loss(tmp_path, monkeypatch):
+    args = cli.parse_args(_national_argv(tmp_path))
+    emitted: list[dict] = []
+    monkeypatch.setattr(
+        cli, "emit_calibration_progress", lambda event: emitted.append(dict(event))
+    )
+    observer = cli._solve_observer(args, None)
+    observer({"kind": "calibration_epoch", "epoch": 1, "epochs": 1, "loss": 0.25})
+    assert [event["loss"] for event in emitted] == [0.25]
+
+
 def test_telemetry_content_refusal_never_aborts_the_solve(
     tmp_path, monkeypatch, capsys
 ):
@@ -1234,15 +2537,13 @@ def test_telemetry_content_refusal_never_aborts_the_solve(
 
 
 def test_remote_staging_uploads_telemetry_and_the_bundle_in_one_commit(
-    tmp_path, monkeypatch, capsys
+    tmp_path, monkeypatch, capsys, fake_telemetry_emitters
 ):
     pytest.importorskip("tables")
     hub = _remote_hub(monkeypatch)
     status, out = run_dense_main(
         tmp_path,
         monkeypatch,
-        "--staging-upload-interval-seconds",
-        "0",
         staging=None,
         on_prepare=_drive_epochs,
     )
@@ -1252,7 +2553,9 @@ def test_remote_staging_uploads_telemetry_and_the_bundle_in_one_commit(
     manifest = json.loads((out / cli.MANIFEST_FILENAME).read_text())
 
     # Telemetry went to runs/<run_id>/ of the staging repository, artifacts
-    # included, under the fixed prefix and nothing else.
+    # included, under the fixed prefix and nothing else. The build's emitter
+    # committed it: the build itself uploaded nothing to the Hub.
+    assert hub.uploads == []
     telemetry_paths = hub.paths("policyengine/populace-uk-staging")
     assert telemetry_paths == sorted(
         f"runs/{run_id}/{name}"
@@ -1319,6 +2622,63 @@ def test_remote_staging_uploads_telemetry_and_the_bundle_in_one_commit(
     assert "dataset_staged" in rows[0].phases_reached
     assert rows[0].disposition == "iterating"
 
+    # The build handed the bundle to its own emitter: every file by path,
+    # with its role, and with the SHA-256 and size of the bytes committed.
+    (client,) = [emitter.client for emitter in fake_telemetry_emitters]
+    (request,) = client.bundle_requests
+    assert (request.repository, request.run_id, request.prefix) == (
+        "policyengine/populace-uk-private",
+        run_id,
+        "staged",
+    )
+    from microcosm.build.staging_dataset import output_role
+
+    roles = {item.name: item.role for item in request.files}
+    assert roles == {
+        **{
+            Path(entry["path"]).name: output_role(key)
+            for key, entry in manifest["outputs"].items()
+        },
+        cli.MANIFEST_FILENAME: "build_manifest",
+        "staged_manifest.json": "staged_manifest",
+        "sha256sums.txt": "checksums",
+    }
+    assert roles[dataset_name] == "dataset"
+    # The graph schema, its execution overlay and the upstream files it links
+    # carry the interface's Orrery input roles, so the emitter submits them
+    # to the collector as one orrery-inputs submission.
+    assert roles["graph.schema.json"] == "orrery_schema"
+    assert roles["graph.execution.json"] == "execution_overlay"
+    upstream = {name for name in roles if name.startswith("upstream-")}
+    assert {roles[name] for name in upstream} <= {"orrery_upstream"}
+    assert "graph.orrery.json" not in roles
+    for item in request.files:
+        assert Path(item.local_path) == out / item.name
+        committed = hub.files[
+            ("policyengine/populace-uk-private", f"staged/{run_id}/{item.name}")
+        ]
+        assert (item.sha256, item.bytes) == (
+            hashlib.sha256(committed).hexdigest(),
+            len(committed),
+        )
+    # The files the build rewrote after staging were all copied at hand-over.
+    copied = set(next(iter(client.copied_bundle_files.values())))
+    assert {cli.MANIFEST_FILENAME, "sha256sums.txt"} <= copied
+    # The manifest names the hand-over, so a re-stage can ask for its outcome.
+    assert manifest["staged_dataset_handover"] == {
+        "handover_id": request.handover_id(),
+        "repository": "policyengine/populace-uk-private",
+        "run_id": run_id,
+        "run_dir": str(out.resolve()),
+        "files": staged["files"],
+    }
+    # What the build recorded in its staging run, which re-stages keep.
+    assert manifest["staged_dataset_at_build"] == {
+        "mode": "local_and_remote",
+        "status": "uploaded",
+        "error_code": None,
+    }
+
     def sums_verify() -> None:
         for line in (out / "sha256sums.txt").read_text().splitlines():
             digest, name = line.split("  ")
@@ -1328,7 +2688,7 @@ def test_remote_staging_uploads_telemetry_and_the_bundle_in_one_commit(
     # uploaded touches nothing: the driver's record and revision stand, the
     # sidecars keep their bytes, and no commit is made.
     stager = load_tool("stage_uk_rowwise_candidate")
-    monkeypatch.setattr(stager, "_hub_api", lambda: hub)
+    monkeypatch.setattr(stager, "_start_bundle_emitter", _bundle_emitter_for(hub))
     sidecar_bytes = (out / "staged_manifest.json").read_bytes()
     capsys.readouterr()
     assert stager.main(["--run-dir", str(out)]) == 0
@@ -1415,6 +2775,861 @@ def test_remote_staging_failure_is_recorded_and_the_build_still_succeeds(
     assert (out / "sha256sums.txt").is_file() and (
         out / "staged_manifest.json"
     ).is_file()
+
+
+def test_a_bundle_file_the_emitter_did_not_copy_stays_as_handed_over(
+    tmp_path, monkeypatch, capsys
+):
+    """The emitter uploads an uncopied file from disk later, so the build
+    leaves it unchanged: here the manifest keeps its handed-over bytes and
+    the sums still verify, and the delivery record is printed instead."""
+    pytest.importorskip("tables")
+    hub = _remote_hub(
+        monkeypatch, client_options={"never_copy": {cli.MANIFEST_FILENAME}}
+    )
+    status, out = run_dense_main(tmp_path, monkeypatch, staging=None)
+    assert status == 0
+    captured = capsys.readouterr()
+    run_id = single_run_id(out)
+    remote_manifest = hub.files[
+        ("policyengine/populace-uk-private", f"staged/{run_id}/{cli.MANIFEST_FILENAME}")
+    ]
+    assert (out / cli.MANIFEST_FILENAME).read_bytes() == remote_manifest
+    assert "staged_dataset" not in json.loads(remote_manifest)
+    assert f"{cli.MANIFEST_FILENAME} stays as handed over" in captured.err
+    printed = json.loads(captured.out[captured.out.index("{") :])
+    assert printed["staged_dataset"]["status"] == "uploaded"
+    for line in (out / "sha256sums.txt").read_text().splitlines():
+        digest, name = line.split("  ")
+        assert hashlib.sha256((out / name).read_bytes()).hexdigest() == digest, name
+    assert "dataset_staged" in spool_rows(out)[0].phases_reached
+
+
+def test_a_build_with_the_hub_switched_off_hands_its_emitter_no_bundle(
+    tmp_path, monkeypatch, capsys, fake_telemetry_emitters
+):
+    """The Modal runner sets ``HF_HUB_OFFLINE=1`` for every build it runs, so
+    a build there uploads nothing from its container: the bundle is verified,
+    its sidecars are written, and it is recorded as local, to be staged from
+    the workstation once the outputs are copied back."""
+    pytest.importorskip("tables")
+    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+    hub = _remote_hub(monkeypatch)
+    status, out = run_dense_main(tmp_path, monkeypatch, staging=None)
+    assert status == 0
+    (client,) = [emitter.client for emitter in fake_telemetry_emitters]
+    assert "stage_dataset_bundle" not in client.calls
+    assert "check_write_access" not in client.calls
+    assert hub.paths("policyengine/populace-uk-private") == []
+    staged = json.loads((out / cli.MANIFEST_FILENAME).read_text())["staged_dataset"]
+    assert (staged["mode"], staged["status"], staged["repository"]) == (
+        "local_only",
+        "skipped",
+        None,
+    )
+    assert staged["prefix"] == f"staged/{single_run_id(out)}"
+    assert (out / "staged_manifest.json").is_file()
+    assert (out / "sha256sums.txt").is_file()
+    assert "HF_HUB_OFFLINE" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("error_code", "says", "never_says"),
+    [
+        ("UPLOAD_PENDING", "keeps the bundle queued", "stay local"),
+        ("CREDENTIAL_MISSING", "keeps the bundle queued", "stay local"),
+        ("REMOTE_DIFFERS", "another run id", "can be re-staged"),
+        ("EMITTER_UNAVAILABLE", "stay local", "queued"),
+        ("RECEIPT_UNRECOGNIZED", "stay local", "queued"),
+    ],
+)
+def test_the_staged_dataset_status_says_where_a_failed_bundle_is(
+    error_code, says, never_says
+):
+    from microcosm.build.uk_runtime import rowwise_staging
+
+    line = rowwise_staging._staged_dataset_line(
+        {
+            "status": "failed",
+            "error_code": error_code,
+            "repository": "policyengine/populace-uk-private",
+            "prefix": "staged/uk-attempt",
+            "mode": "local_and_remote",
+            "revision": None,
+        }
+    )
+    assert error_code in line
+    assert says in line
+    assert never_says not in line
+
+
+def test_a_staged_dense_bundle_names_its_build_and_candidate_release_for_the_collector(
+    tmp_path, monkeypatch, fake_telemetry_emitters
+):
+    """The hand-over carries the collector's provenance: the country, the
+    build's attempt ID (which its release build keeps, whatever run ID the
+    staging used), licensed data, and the release the build is a candidate
+    for, so the collector labels the staging tree with that release."""
+    pytest.importorskip("tables")
+    from microcosm_emitter_interface import CollectorProvenance
+
+    _remote_hub(monkeypatch)
+    status, out = run_dense_main(
+        tmp_path,
+        monkeypatch,
+        "--staging-run-id",
+        "uk-dense-staging-run",
+        staging=None,
+        on_prepare=_drive_epochs,
+    )
+    assert status == 0
+    (row,) = spool_rows(out)
+    assert row.build_id.startswith("uk-local-candidate-")
+    (client,) = [emitter.client for emitter in fake_telemetry_emitters]
+    (request,) = client.bundle_requests
+    assert request.run_id == "uk-dense-staging-run"
+    assert request.collector == CollectorProvenance(
+        country_code="UK",
+        build_id=row.build_id,
+        licensed_data=True,
+        release="microcosm-uk-2024-25-dense",
+    )
+
+
+def _one_bundle_run(
+    tmp_path,
+    monkeypatch,
+    manifest_extra,
+    *,
+    logbook_rows=None,
+    gate_report_release_id=None,
+):
+    """A one-output run directory and the re-stage command, with its emitters.
+
+    ``logbook_rows`` maps Logbook spool file names to the build ID each row
+    names; ``gate_report_release_id`` registers a dense local gate report
+    recording that ``release_id``. Returns the directory, the command module
+    and the list of emitters it starts.
+    """
+    from test_support.microcosm_build.emitter import FakeEmitterClient
+    from test_support.microcosm_build.uk_rowwise_candidate import _FakeHub
+
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    outputs = {}
+    files = {"dataset": ("microcosm_uk_2024_25_local.h5", b"synthetic rows")}
+    if gate_report_release_id is not None:
+        files["local_gate_report"] = (
+            "microcosm_uk_2024_25_local.local_gates.json",
+            json.dumps({"release_id": gate_report_release_id}).encode(),
+        )
+    for key, (name, data) in files.items():
+        (run_dir / name).write_bytes(data)
+        outputs[key] = {
+            "path": str(run_dir / name),
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "bytes": len(data),
+        }
+    if logbook_rows:
+        (run_dir / "logbook-spool").mkdir()
+        for name, build_id in logbook_rows.items():
+            (run_dir / "logbook-spool" / name).write_text(
+                json.dumps({"build_id": build_id})
+            )
+    manifest = {"outputs": outputs, **manifest_extra}
+    (run_dir / cli.MANIFEST_FILENAME).write_text(json.dumps(manifest))
+    stager = load_tool("stage_uk_rowwise_candidate")
+    hub = _FakeHub()
+    started: list[FakeEmitterClient] = []
+
+    def start():
+        started.append(FakeEmitterClient(hub_files=hub.files, hub_api=hub))
+        return started[-1]
+
+    monkeypatch.setattr(stager, "_start_bundle_emitter", start)
+    return run_dir, stager, started
+
+
+def _restage_one_bundle(
+    tmp_path,
+    monkeypatch,
+    manifest_extra,
+    argv_extra=(),
+    *,
+    logbook_build_id=None,
+    **run_options,
+):
+    """Re-stage a one-output run directory; return the bundle request it handed over.
+
+    ``logbook_build_id`` writes a Logbook spool row naming that build.
+    """
+    if logbook_build_id is not None:
+        run_options["logbook_rows"] = {"row.json": logbook_build_id}
+    run_dir, stager, started = _one_bundle_run(
+        tmp_path, monkeypatch, manifest_extra, **run_options
+    )
+    assert stager.main(["--run-dir", str(run_dir), *argv_extra]) == 0
+    (client,) = started
+    (request,) = client.bundle_requests
+    return run_dir, request
+
+
+def _restage_outcome(stager, argv) -> str:
+    """``staged`` when the command returns, else the message it exits with."""
+    try:
+        stager.main(argv)
+    except SystemExit as refusal:
+        return str(refusal)
+    return "staged"
+
+
+#: Two attempts' Logbook rows in one output directory. The spool names each
+#: row by its digest, so file-name order says nothing about which came first;
+#: here the earlier attempt's row sorts last.
+TWO_ATTEMPTS = {
+    "0aaa.json": "uk-local-candidate-f100-s42-20261112T100000Z-0000000b",
+    "ffff.json": "uk-local-candidate-f100-s42-20261112T090000Z-0000000a",
+}
+
+
+def test_the_restage_tool_takes_a_dense_build_id_from_its_gate_report(
+    tmp_path, monkeypatch, capsys
+):
+    """A dense build's local gate report records its attempt ID, as the
+    dense release assembler reads it; a retried output directory's earlier
+    Logbook row does not name the build."""
+    _run_dir, request = _restage_one_bundle(
+        tmp_path,
+        monkeypatch,
+        {"release_id": "microcosm-uk-2024-25-dense"},
+        ("--run-id", "uk-restaged-run"),
+        logbook_rows=TWO_ATTEMPTS,
+        gate_report_release_id=TWO_ATTEMPTS["0aaa.json"],
+    )
+    assert request.collector.build_id == TWO_ATTEMPTS["0aaa.json"]
+
+
+def test_the_restage_tool_refuses_logbook_rows_that_name_two_builds(
+    tmp_path, monkeypatch, capsys
+):
+    """Without a record of its own, a directory whose Logbook rows name two
+    builds does not say which built the bundle: the command stops before it
+    starts an emitter and asks for ``--build-id``."""
+    run_dir, stager, started = _one_bundle_run(
+        tmp_path,
+        monkeypatch,
+        {"release_id": "microcosm-uk-2024-25-dense"},
+        logbook_rows=TWO_ATTEMPTS,
+    )
+    outcome = _restage_outcome(
+        stager, ["--run-dir", str(run_dir), "--run-id", "uk-restaged-run"]
+    )
+    assert "name more than one build" in outcome
+    assert "--build-id" in outcome
+    assert started == []
+
+
+def test_the_restage_tool_names_the_build_given_with_build_id(
+    tmp_path, monkeypatch, capsys
+):
+    """``--build-id`` names the build when the directory's records cannot."""
+    run_dir, stager, started = _one_bundle_run(
+        tmp_path,
+        monkeypatch,
+        {"release_id": "microcosm-uk-2024-25-dense"},
+        logbook_rows=TWO_ATTEMPTS,
+    )
+    chosen = TWO_ATTEMPTS["ffff.json"]
+    outcome = _restage_outcome(
+        stager,
+        [
+            "--run-dir",
+            str(run_dir),
+            "--run-id",
+            "uk-restaged-run",
+            "--build-id",
+            chosen,
+        ],
+    )
+    assert outcome == "staged"
+    (client,) = started
+    (request,) = client.bundle_requests
+    assert request.collector.build_id == chosen
+
+
+@pytest.mark.parametrize(
+    "manifest_extra",
+    [{"build_id": "not a build id"}, {"build_id": "-starts-with-a-hyphen"}],
+)
+def test_the_restage_tool_refuses_a_build_id_before_starting_an_emitter(
+    tmp_path, monkeypatch, capsys, manifest_extra
+):
+    run_dir, stager, started = _one_bundle_run(tmp_path, monkeypatch, manifest_extra)
+    outcome = _restage_outcome(
+        stager, ["--run-dir", str(run_dir), "--run-id", "uk-attempt"]
+    )
+    assert "is not one the collector accepts" in outcome
+    assert started == []
+
+
+def test_the_restage_tool_stages_a_retried_directory_under_its_recorded_build(
+    tmp_path, monkeypatch, capsys
+):
+    """Without ``--run-id`` or a staged record, the run ID is the build the
+    directory records, not whichever Logbook row sorts last."""
+    _run_dir, request = _restage_one_bundle(
+        tmp_path,
+        monkeypatch,
+        {"release_id": "microcosm-uk-2024-25-dense"},
+        logbook_rows=TWO_ATTEMPTS,
+        gate_report_release_id=TWO_ATTEMPTS["0aaa.json"],
+    )
+    assert request.run_id == TWO_ATTEMPTS["0aaa.json"]
+    assert request.collector.build_id == TWO_ATTEMPTS["0aaa.json"]
+
+
+def test_the_restage_tool_refuses_a_build_id_the_directory_contradicts(
+    tmp_path, monkeypatch, capsys
+):
+    """``--build-id`` names a build only where the directory records none."""
+    recorded = "uk-frs-calibration-attempt-20261112T090000Z-0badcafe"
+    run_dir, stager, started = _one_bundle_run(
+        tmp_path,
+        monkeypatch,
+        {"build_id": recorded, "release_id": "microcosm-uk-2024-25-national"},
+    )
+    outcome = _restage_outcome(
+        stager,
+        [
+            "--run-dir",
+            str(run_dir),
+            "--build-id",
+            "uk-frs-calibration-attempt-20261112T100000Z-0000000b",
+        ],
+    )
+    assert "is not the build this directory records" in outcome
+    assert recorded in outcome
+    assert started == []
+
+
+@pytest.mark.parametrize(
+    "report", [b"not json", b"[]", b'{"release_id": ""}'], ids=["text", "list", "empty"]
+)
+def test_an_unusable_gate_report_leaves_the_build_id_to_the_logbook_row(
+    tmp_path, monkeypatch, capsys, report
+):
+    build = TWO_ATTEMPTS["ffff.json"]
+    run_dir, stager, started = _one_bundle_run(
+        tmp_path,
+        monkeypatch,
+        {"release_id": "microcosm-uk-2024-25-dense"},
+        logbook_rows={"ffff.json": build},
+        gate_report_release_id="placeholder",
+    )
+    report_path = run_dir / "microcosm_uk_2024_25_local.local_gates.json"
+    report_path.write_bytes(report)
+    manifest_path = run_dir / cli.MANIFEST_FILENAME
+    manifest = json.loads(manifest_path.read_text())
+    manifest["outputs"]["local_gate_report"].update(
+        sha256=hashlib.sha256(report).hexdigest(), bytes=len(report)
+    )
+    manifest_path.write_text(json.dumps(manifest))
+    outcome = _restage_outcome(stager, ["--run-dir", str(run_dir)])
+    assert outcome == "staged"
+    (client,) = started
+    (request,) = client.bundle_requests
+    assert request.collector.build_id == build
+
+
+def test_the_restage_tool_notes_a_build_named_by_its_run_id(
+    tmp_path, monkeypatch, capsys
+):
+    _restage_one_bundle(
+        tmp_path,
+        monkeypatch,
+        {"release_id": "microcosm-uk-2024-25-dense"},
+        ("--run-id", "uk-attempt"),
+    )
+    assert "names the build by its run ID, uk-attempt" in capsys.readouterr().err
+
+
+def test_the_restage_tool_keeps_the_staging_run_id_its_sidecar_records(
+    tmp_path, monkeypatch, capsys
+):
+    """A build staged under ``--staging-run-id`` whose manifest has no staged
+    record (interrupted during its upload wait) still names that run in its
+    ``staged_manifest.json``; a re-stage keeps it, and names the build by its
+    attempt ID."""
+    attempt = TWO_ATTEMPTS["0aaa.json"]
+    run_dir, stager, started = _one_bundle_run(
+        tmp_path,
+        monkeypatch,
+        {"release_id": "microcosm-uk-2024-25-dense"},
+        logbook_rows={"0aaa.json": attempt},
+        gate_report_release_id=attempt,
+    )
+    (run_dir / "staged_manifest.json").write_text(
+        json.dumps(
+            {
+                "schema_name": "microcosm.staged-dataset.manifest",
+                "run_id": "uk-dense-staging-run",
+            }
+        )
+    )
+    assert _restage_outcome(stager, ["--run-dir", str(run_dir)]) == "staged"
+    (client,) = started
+    (request,) = client.bundle_requests
+    assert request.run_id == "uk-dense-staging-run"
+    assert request.collector.build_id == attempt
+
+
+def test_local_only_also_stops_on_rows_that_name_two_builds(
+    tmp_path, monkeypatch, capsys
+):
+    """Without a run ID or a recorded build, the run ID is unknown even for a
+    local-only re-stage; ``--run-id`` names it."""
+    run_dir, stager, started = _one_bundle_run(
+        tmp_path,
+        monkeypatch,
+        {"release_id": "microcosm-uk-2024-25-dense"},
+        logbook_rows=TWO_ATTEMPTS,
+    )
+    outcome = _restage_outcome(stager, ["--run-dir", str(run_dir), "--local-only"])
+    assert "name more than one build" in outcome and "--run-id" in outcome
+    named = _restage_outcome(
+        stager,
+        ["--run-dir", str(run_dir), "--local-only", "--run-id", "uk-attempt"],
+    )
+    assert named == "staged"
+    assert started == []
+
+
+def test_the_restage_tool_accepts_a_build_id_equal_to_the_recorded_one(
+    tmp_path, monkeypatch, capsys
+):
+    recorded = "uk-frs-calibration-attempt-20261112T090000Z-0badcafe"
+    _run_dir, request = _restage_one_bundle(
+        tmp_path,
+        monkeypatch,
+        {"build_id": recorded, "release_id": "microcosm-uk-2024-25-national"},
+        ("--build-id", recorded),
+    )
+    assert request.collector.build_id == recorded
+    assert request.run_id == recorded
+
+
+def test_a_build_id_the_interface_refuses_leaves_the_bundle_unnamed_with_a_warning(
+    capsys,
+):
+    """A build's staging never raises: an unusable build ID hands the bundle
+    over without provenance, and says so."""
+    from microcosm.build.uk_runtime import rowwise_staging
+
+    assert (
+        rowwise_staging.bundle_provenance(
+            {"release_id": "microcosm-uk-2024-25-dense"}, build_id="not a build id"
+        )
+        is None
+    )
+    assert "is not one the collector accepts" in capsys.readouterr().err
+
+
+def test_the_restage_tool_names_a_national_build_and_its_release_for_the_collector(
+    tmp_path, monkeypatch, capsys
+):
+    """A national manifest records its build ID: a re-stage under another run
+    ID still names that build, and the release the manifest is a candidate for."""
+    from microcosm_emitter_interface import CollectorProvenance
+
+    _run_dir, request = _restage_one_bundle(
+        tmp_path,
+        monkeypatch,
+        {
+            "build_id": "uk-frs-calibration-attempt-20261112T090000Z-0badcafe",
+            "release_id": "microcosm-uk-2024-25-national",
+        },
+        ("--run-id", "uk-restaged-run"),
+    )
+    assert request.run_id == "uk-restaged-run"
+    assert request.collector == CollectorProvenance(
+        country_code="UK",
+        build_id="uk-frs-calibration-attempt-20261112T090000Z-0badcafe",
+        licensed_data=True,
+        release="microcosm-uk-2024-25-national",
+    )
+
+
+def test_the_restage_tool_takes_a_dense_build_id_from_its_logbook_row(
+    tmp_path, monkeypatch, capsys
+):
+    """A dense manifest records no build ID; its Logbook row does."""
+    from microcosm_emitter_interface import CollectorProvenance
+
+    _run_dir, request = _restage_one_bundle(
+        tmp_path,
+        monkeypatch,
+        {"release_id": "microcosm-uk-2024-25-dense"},
+        ("--run-id", "uk-restaged-run"),
+        logbook_build_id="uk-local-candidate-f100-s42-20261112T090000Z-0badcafe",
+    )
+    assert request.run_id == "uk-restaged-run"
+    assert request.collector == CollectorProvenance(
+        country_code="UK",
+        build_id="uk-local-candidate-f100-s42-20261112T090000Z-0badcafe",
+        licensed_data=True,
+        release="microcosm-uk-2024-25-dense",
+    )
+
+
+@pytest.mark.parametrize(
+    "manifest_extra",
+    [
+        {},
+        {"release_id": "populace-uk-2023"},
+        {"release_id": "microcosm-us-2024-national"},
+    ],
+    ids=["no release", "tagged release", "another country's release"],
+)
+def test_the_restage_tool_names_no_release_a_uk_build_cannot_publish_into(
+    tmp_path, monkeypatch, capsys, manifest_extra
+):
+    """Only a UK release that publishes into build folders is a candidate
+    release; otherwise the provenance names none, and the collector labels
+    the staging tree with the run ID. The build ID falls back to the run ID."""
+    from microcosm_emitter_interface import CollectorProvenance
+
+    _run_dir, request = _restage_one_bundle(
+        tmp_path, monkeypatch, manifest_extra, ("--run-id", "uk-attempt")
+    )
+    assert request.collector == CollectorProvenance(
+        country_code="UK", build_id="uk-attempt", licensed_data=True, release=None
+    )
+
+
+def test_the_restage_tool_hands_the_bundle_to_its_own_emitter(
+    tmp_path, monkeypatch, capsys
+):
+    """The re-stage command starts a short-lived emitter, refuses a stage
+    that emitter could not complete, and always closes it."""
+    from test_support.microcosm_build.emitter import FakeEmitterClient
+    from test_support.microcosm_build.uk_rowwise_candidate import _FakeHub
+
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    dataset = run_dir / "microcosm_uk_2024_25_local.h5"
+    dataset.write_bytes(b"synthetic rows")
+    manifest = {
+        "outputs": {
+            "dataset": {
+                "path": str(dataset),
+                "sha256": hashlib.sha256(dataset.read_bytes()).hexdigest(),
+                "bytes": dataset.stat().st_size,
+            }
+        }
+    }
+    (run_dir / cli.MANIFEST_FILENAME).write_text(json.dumps(manifest))
+    stager = load_tool("stage_uk_rowwise_candidate")
+    argv = ["--run-dir", str(run_dir), "--run-id", "uk-attempt"]
+    started: list[FakeEmitterClient] = []
+
+    def emitter(**options):
+        def start():
+            started.append(FakeEmitterClient(**options))
+            return started[-1]
+
+        return start
+
+    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+    monkeypatch.setattr(stager, "_start_bundle_emitter", emitter())
+    with pytest.raises(SystemExit, match="HF_HUB_OFFLINE"):
+        stager.main(argv)
+    assert started == []
+    monkeypatch.delenv("HF_HUB_OFFLINE")
+
+    read_only = {
+        "status": "checked",
+        "credential": "present",
+        "reachable": True,
+        "can_write": False,
+        "error_type": None,
+    }
+    monkeypatch.setattr(
+        stager, "_start_bundle_emitter", emitter(write_access=read_only)
+    )
+    with pytest.raises(SystemExit, match="read-only"):
+        stager.main(argv)
+    assert started[-1].closed and started[-1].bundle_requests == []
+
+    hub = _FakeHub()
+    monkeypatch.setattr(
+        stager, "_start_bundle_emitter", emitter(hub_files=hub.files, hub_api=hub)
+    )
+    waits: list[float] = []
+    real_stage_bundle = stager.stage_bundle
+
+    def stage_bundle(*args, **options):
+        waits.append(options["wait_seconds"])
+        return real_stage_bundle(*args, **options)
+
+    monkeypatch.setattr(stager, "stage_bundle", stage_bundle)
+    capsys.readouterr()
+    assert stager.main(argv) == 0
+    # The command waits longer than a build: finishing the upload is its job.
+    assert waits == [staging_dataset.RESTAGE_WAIT_SECONDS]
+    assert started[-1].closed
+    (request,) = started[-1].bundle_requests
+    assert {item.name: item.role for item in request.files}[dataset.name] == "dataset"
+    staged = json.loads((run_dir / cli.MANIFEST_FILENAME).read_text())["staged_dataset"]
+    assert staged["status"] == "uploaded" and staged["revision"] == hub.sha
+    assert json.loads(capsys.readouterr().out) == staged
+    for line in (run_dir / "sha256sums.txt").read_text().splitlines():
+        digest, name = line.split("  ")
+        assert hashlib.sha256((run_dir / name).read_bytes()).hexdigest() == digest
+
+
+def _pending_dense_build(tmp_path, monkeypatch, queue):
+    """A remote dense build whose emitter takes the hand-over and stops.
+
+    The emitter leaves the H5 on disk, as it does a real one of hundreds of
+    megabytes, and uploads it from there.
+    """
+    hub = _remote_hub(
+        monkeypatch,
+        client_options={
+            "queue": queue,
+            "deliver": False,
+            "answer_receipts": False,
+            "never_copy": {f"{STEM}.h5"},
+        },
+    )
+    status, out = run_dense_main(tmp_path, monkeypatch, staging=None)
+    assert status == 0
+    staged = json.loads((out / cli.MANIFEST_FILENAME).read_text())["staged_dataset"]
+    assert staged["error_code"] == "UPLOAD_PENDING"
+    return hub, out
+
+
+def test_a_moved_run_directory_is_handed_over_again_not_resumed(
+    tmp_path, monkeypatch, capsys
+):
+    """The build's queued job names its files at their old paths and can
+    never finish there, so the re-stage hands the moved directory over as a
+    new job; the emitter keeps retrying the old one."""
+    from test_support.microcosm_build.emitter import (
+        FakeEmitterClient,
+        FakeHandoverQueue,
+    )
+
+    queue = FakeHandoverQueue()
+    hub, out = _pending_dense_build(tmp_path, monkeypatch, queue)
+    (first,) = queue.jobs
+    moved = tmp_path / "moved"
+    shutil.move(str(out), str(moved))
+    stager = load_tool("stage_uk_rowwise_candidate")
+    monkeypatch.setattr(
+        stager,
+        "_start_bundle_emitter",
+        lambda: FakeEmitterClient(hub_files=hub.files, hub_api=hub, queue=queue),
+    )
+    capsys.readouterr()
+    assert stager.main(["--run-dir", str(moved)]) == 0
+    manifest = json.loads((moved / cli.MANIFEST_FILENAME).read_text())
+    assert manifest["staged_dataset"]["status"] == "uploaded"
+    assert manifest["staged_dataset"]["revision"] == hub.sha
+    record = manifest["staged_dataset_handover"]
+    assert record["handover_id"] != first
+    assert record["run_dir"] == str(moved.resolve())
+    assert manifest["staged_dataset_at_build"]["error_code"] == "UPLOAD_PENDING"
+    assert len(hub.commits) == 1
+    assert queue.jobs[first]["receipt"]["status"] == "pending"
+
+
+def test_the_restage_note_names_the_code_the_build_recorded(
+    tmp_path, monkeypatch, capsys
+):
+    """An earlier re-stage replaced the manifest's code; the build's staging
+    run and Logbook row still hold the build's own record."""
+    from test_support.microcosm_build.emitter import (
+        FakeEmitterClient,
+        FakeHandoverQueue,
+    )
+
+    queue = FakeHandoverQueue()
+    hub, out = _pending_dense_build(tmp_path, monkeypatch, queue)
+    stager = load_tool("stage_uk_rowwise_candidate")
+    # A first re-stage, by a user whose emitter finds no credential.
+    monkeypatch.setattr(
+        stager,
+        "_start_bundle_emitter",
+        lambda: FakeEmitterClient(hub_files=hub.files, queue=queue),
+    )
+    assert stager.main(["--run-dir", str(out)]) == 1
+    staged = json.loads((out / cli.MANIFEST_FILENAME).read_text())["staged_dataset"]
+    assert staged["error_code"] == "CREDENTIAL_MISSING"
+    monkeypatch.setattr(
+        stager,
+        "_start_bundle_emitter",
+        lambda: FakeEmitterClient(hub_files=hub.files, hub_api=hub, queue=queue),
+    )
+    capsys.readouterr()
+    assert stager.main(["--run-dir", str(out), "--wait-seconds", "60"]) == 0
+    err = capsys.readouterr().err
+    assert "still records failed (UPLOAD_PENDING)" in err
+    assert "CREDENTIAL_MISSING" not in err
+    assert "phase dataset_stage_failed" in err
+
+
+def _landed_dense_build(tmp_path, monkeypatch):
+    hub = _remote_hub(monkeypatch)
+    status, out = run_dense_main(tmp_path, monkeypatch, staging=None)
+    assert status == 0
+    manifest = json.loads((out / cli.MANIFEST_FILENAME).read_text())
+    assert manifest["staged_dataset"]["status"] == "uploaded"
+    return hub, out
+
+
+@pytest.mark.parametrize(
+    ("case", "expected_status"),
+    [
+        ("an output edited after landing", 1),
+        ("a stage to another repository that fails", 1),
+        ("a local-only re-stage", 0),
+    ],
+)
+def test_a_landed_record_stays_and_a_failed_attempt_still_exits_1(
+    tmp_path, monkeypatch, capsys, case, expected_status
+):
+    """A landed record is never replaced, but only an attempt that changed
+    nothing exits 0: a directory whose bytes differ from the remote bundle, or
+    a stage elsewhere that fails, is a failure the operator must see."""
+    from test_support.microcosm_build.emitter import FakeEmitterClient
+
+    pytest.importorskip("tables")
+    hub, out = _landed_dense_build(tmp_path, monkeypatch)
+    manifest_path = out / cli.MANIFEST_FILENAME
+    landed = json.loads(manifest_path.read_text())["staged_dataset"]
+    stager = load_tool("stage_uk_rowwise_candidate")
+    argv = ["--run-dir", str(out), "--wait-seconds", "60"]
+    if case == "an output edited after landing":
+        _edit_an_output(out)
+        monkeypatch.setattr(stager, "_start_bundle_emitter", _bundle_emitter_for(hub))
+    elif case == "a stage to another repository that fails":
+        argv += ["--repo-id", "policyengine/another-private"]
+        monkeypatch.setattr(
+            stager,
+            "_start_bundle_emitter",
+            lambda: FakeEmitterClient(hub_files=hub.files),
+        )
+    else:
+        argv += ["--local-only"]
+    capsys.readouterr()
+    assert stager.main(argv) == expected_status
+    assert json.loads(manifest_path.read_text())["staged_dataset"] == landed
+    assert "record stays" in capsys.readouterr().err
+    assert len(hub.commits) == 1
+
+
+def test_the_restage_note_names_what_a_local_only_build_recorded(
+    tmp_path, monkeypatch, capsys
+):
+    """A build that kept its bundle local recorded a skipped stage and the
+    phase dataset_stage_skipped; a re-stage's own failure never takes their
+    place in the note."""
+    from test_support.microcosm_build.emitter import (
+        FakeEmitterClient,
+        FakeHandoverQueue,
+    )
+    from test_support.microcosm_build.uk_rowwise_candidate import _FakeHub
+
+    pytest.importorskip("tables")
+    status, out = run_dense_main(tmp_path, monkeypatch, staging="--staging-local-only")
+    assert status == 0
+    hub = _FakeHub()
+    queue = FakeHandoverQueue()
+    stager = load_tool("stage_uk_rowwise_candidate")
+    # A first re-stage, by a user whose emitter finds no credential.
+    monkeypatch.setattr(
+        stager,
+        "_start_bundle_emitter",
+        lambda: FakeEmitterClient(hub_files=hub.files, queue=queue),
+    )
+    assert stager.main(["--run-dir", str(out), "--wait-seconds", "0"]) == 1
+    monkeypatch.setattr(
+        stager,
+        "_start_bundle_emitter",
+        lambda: FakeEmitterClient(hub_files=hub.files, hub_api=hub, queue=queue),
+    )
+    capsys.readouterr()
+    assert stager.main(["--run-dir", str(out), "--wait-seconds", "60"]) == 0
+    err = capsys.readouterr().err
+    assert "still records skipped" in err
+    assert "phase dataset_stage_skipped" in err
+    assert "CREDENTIAL_MISSING" not in err and "dataset_stage_failed" not in err
+
+
+def test_the_restage_tool_waits_three_hours_unless_told_otherwise():
+    """At 2 Mbit/s a 2.4 GB bundle takes about 2 hours 40 minutes."""
+    stager = load_tool("stage_uk_rowwise_candidate")
+    assert staging_dataset.RESTAGE_WAIT_SECONDS == 10_800.0
+    assert staging_dataset.RESTAGE_WAIT_SECONDS > (2.4e9 * 8 / 2e6)
+    parse = stager._parse_args
+    assert parse(["--run-dir", "run"]).wait_seconds == 10_800.0
+    assert parse(["--run-dir", "run", "--wait-seconds", "60"]).wait_seconds == 60.0
+    for value in ("-1", "nan", "soon"):
+        with pytest.raises(SystemExit):
+            parse(["--run-dir", "run", "--wait-seconds", value])
+
+
+def test_a_failed_refresh_after_a_passed_read_back_still_records_the_attempt(
+    tmp_path, monkeypatch, capsys
+):
+    """A best-effort refresh that fails after read-back passed fails nothing.
+
+    Read-back's verdict owns the delivery's error code (microcosm#1301), so
+    the run closes as built: no failure receipt, the manifest gains its
+    verified staging delivery, and the Logbook row is spooled.
+    """
+
+    pytest.importorskip("tables")
+    from test_support.microcosm_build import telemetry as telemetry_support
+    from test_support.microcosm_build.emitter import FakeEmitterClient
+
+    class RefreshFails(FakeEmitterClient):
+        """The emitter stops accepting run files once read-back has passed."""
+
+        read_back_started = False
+
+        def read_back_run_files(self, repository, run_id, *, wait_seconds=30.0):
+            answer = super().read_back_run_files(
+                repository, run_id, wait_seconds=wait_seconds
+            )
+            RefreshFails.read_back_started = True
+            self.accept_run_files = False
+            return answer
+
+    hub = _remote_hub(monkeypatch)
+    monkeypatch.setattr(
+        telemetry_support,
+        "client_factory",
+        lambda: RefreshFails(hub_files=hub.files, hub_api=hub),
+    )
+    status, out = run_dense_main(
+        tmp_path,
+        monkeypatch,
+        "--staging-read-back",
+        staging=None,
+    )
+
+    assert status == 0
+    assert RefreshFails.read_back_started
+    assert not (out / "failure.json").exists()
+    assert "staging hand-over failed" in capsys.readouterr().err
+    delivery = json.loads((out / cli.MANIFEST_FILENAME).read_text())["staging_delivery"]
+    assert delivery["read_back"] == "passed"
+    assert delivery["last_error_code"] is None
+    assert delivery["upload_attempts"] > delivery["upload_successes"] > 0
+    rows = spool_rows(out)
+    assert len(rows) == 1 and rows[0].disposition == "iterating"
 
 
 def test_no_staged_dataset_keeps_telemetry_remote_and_the_bundle_local(
@@ -2099,3 +4314,1200 @@ def test_a_sigterm_during_the_national_build_records_a_discarded_row(
     )
     rows = load_spool_rows(out / "logbook-spool")
     assert [row.disposition for row in rows] == ["discarded"]
+
+
+def test_inspection_export_is_candidate_only_and_dense_only(tmp_path):
+    args = arguments(tmp_path, "--inspection-export")
+    cli.validate_cli_args(args)
+    assert args.inspection_export
+    assert not arguments(tmp_path).inspection_export
+    with pytest.raises(ValueError, match="--inspection-export is candidate-only"):
+        cli.validate_cli_args(
+            arguments(tmp_path, "--release-candidate", "--inspection-export")
+        )
+    national = cli.parse_args(_national_argv(tmp_path, "--inspection-export"))
+    with pytest.raises(ValueError, match="--inspection-export"):
+        cli.validate_cli_args(national)
+
+
+def test_inspection_export_swaps_only_the_export_node():
+    from dataclasses import dataclass, field
+
+    from microcosm.build.uk_runtime import inspection_export
+    from microcosm.build.uk_runtime.graph_terminal import UKExportPrepareKernel
+
+    @dataclass(frozen=True)
+    class Node:
+        id: str
+        kernel: str
+        params: dict = field(default_factory=dict)
+
+    @dataclass(frozen=True)
+    class Graph:
+        nodes: tuple
+
+    export = Node(
+        "uk.full.export.prepare", UKExportPrepareKernel.ref, {"bindings": "{}"}
+    )
+    other = Node("uk.full.gates.calibrated", "gate@1")
+    swapped = inspection_export.use_inspection_export(Graph((other, export)))
+    nodes = {node.id: node for node in swapped.nodes}
+    assert nodes["uk.full.gates.calibrated"] is other
+    assert nodes["uk.full.export.prepare"].kernel == (
+        inspection_export.UKInspectionExportPrepareKernel.ref
+    )
+    assert nodes["uk.full.export.prepare"].params == {
+        "bindings": "{}",
+        "inspection_export": True,
+    }
+    assert export.params == {"bindings": "{}"}
+    with pytest.raises(ValueError, match="Expected one"):
+        inspection_export.use_inspection_export(Graph((other,)))
+
+
+def test_inspection_kernel_describes_past_a_gate_block_only_when_requested(monkeypatch):
+    from unittest import mock
+
+    from microcosm.build.uk_runtime import inspection_export
+
+    monkeypatch.setattr(inspection_export, "context_frame", lambda context: "frame")
+    # The stand-in keeps the description's own signature, so a call without
+    # an argument it requires, the solve year among them, fails here as it
+    # would on the real one.
+    describe = mock.create_autospec(
+        inspection_export.graph_terminal.describe_uk_export,
+        side_effect=lambda frame, *, bindings, solve_year: {
+            "frame": frame,
+            "bindings": bindings,
+            "solve_year": solve_year,
+        },
+    )
+    monkeypatch.setattr(
+        inspection_export.graph_terminal, "describe_uk_export", describe
+    )
+    kernel = inspection_export.UKInspectionExportPrepareKernel()
+    gate = SimpleNamespace(key="g" * 64)
+
+    def context(params):
+        return SimpleNamespace(
+            params={"solve_year": 2025, **params}, artifacts={"full_gates": gate}
+        )
+
+    result = kernel.run(
+        context({"bindings": '{"inspection_export":true}', "inspection_export": True})
+    )
+    descriptor = json.loads(result.artifacts["export_descriptor"])
+    assert descriptor["bindings"]["inspection_export"] is True
+    assert descriptor["bindings"]["artifacts"] == {"full_gates": "g" * 64}
+    # The node's solve year, as the export kernel passes it.
+    assert descriptor["solve_year"] == 2025
+    with pytest.raises(ValueError, match="requires inspection_export"):
+        kernel.run(context({"bindings": '{"inspection_export":true}'}))
+    with pytest.raises(ValueError, match="must record inspection_export"):
+        kernel.run(context({"bindings": "{}", "inspection_export": True}))
+
+
+def test_sized_dense_builds_take_the_doctrine_size_defaults(tmp_path):
+    """microcosm#1124: draw ceiling, refit floor and refit L2 default only when sized."""
+    from microcosm.build.uk_runtime import local_doctrine as doctrine
+
+    unsized = arguments(tmp_path)
+    cli.validate_cli_args(unsized)
+    assert (unsized.selection_pi_hi, unsized.baseline_pi_floor) == (1.0, 0.0)
+    assert unsized.refit_l2_lambda is None
+    assert cli.cli_size_l2(unsized, "refit") is None
+
+    sized = arguments(
+        tmp_path, "--dataset-households", str(doctrine.UK_LOCAL_DATASET_HOUSEHOLDS)
+    )
+    cli.validate_cli_args(sized)
+    assert sized.selection_pi_hi == doctrine.UK_LOCAL_SIZE_SELECTION_PI_HI == 0.5
+    assert sized.baseline_pi_floor == doctrine.UK_LOCAL_SIZE_BASELINE_PI_FLOOR == 0.5
+    l2 = cli.cli_size_l2(sized, "refit")
+    assert l2.l2_lambda == doctrine.UK_LOCAL_SIZE_REFIT_L2_LAMBDA
+    assert (l2.anchor, l2.basis) == ("uniform", "chi_square")
+    assert cli.cli_size_l2(sized, "selection") is None
+
+    explicit = arguments(
+        tmp_path,
+        "--dataset-households",
+        str(doctrine.UK_LOCAL_DATASET_HOUSEHOLDS),
+        "--selection-pi-hi",
+        "0.95",
+        "--baseline-pi-floor",
+        "0",
+        "--refit-l2-lambda",
+        "0",
+    )
+    cli.validate_cli_args(explicit)
+    assert (explicit.selection_pi_hi, explicit.baseline_pi_floor) == (0.95, 0.0)
+    assert cli.cli_size_l2(explicit, "refit") is None
+
+
+def test_the_doctrine_is_k15_2000_epochs_nation_grain():
+    from microcosm.build.uk_runtime import local_doctrine as doctrine
+
+    assert doctrine.UK_LOCAL_CLONE_COUNT == 15
+    assert doctrine.UK_LOCAL_SOLVE_EPOCHS == 2000
+    assert doctrine.UK_LOCAL_SOLVE_DOCTRINE.target_weight_rule == (
+        "nation_grain_family_equal_sqrt_count"
+    )
+    assert doctrine.UK_LOCAL_MAX_WEIGHT_RATIO == 10.0
+
+
+# ---------------------------------------------------------------------------
+# microcosm#1301: the gate clock and the solve-reuse guard of a second build
+# ---------------------------------------------------------------------------
+
+
+def test_the_gate_clock_lies_between_the_solve_clock_and_today(tmp_path):
+    from datetime import date, timedelta
+
+    today = date.today()
+    solve = (today - timedelta(days=3)).isoformat()
+    args = arguments(
+        tmp_path, "--review-date", solve, "--gate-review-date", today.isoformat()
+    )
+    cli.validate_cli_args(args)
+    assert cli._gate_review_date(args) == today
+    unsplit = arguments(tmp_path, "--review-date", solve)
+    cli.validate_cli_args(unsplit)
+    assert cli._gate_review_date(unsplit) == date.fromisoformat(solve)
+    early = (today - timedelta(days=4)).isoformat()
+    with pytest.raises(ValueError, match=f"--gate-review-date {early} precedes"):
+        cli.validate_cli_args(
+            arguments(tmp_path, "--review-date", solve, "--gate-review-date", early)
+        )
+    future = (today + timedelta(days=1)).isoformat()
+    with pytest.raises(ValueError, match="later than today"):
+        cli.validate_cli_args(
+            arguments(tmp_path, "--review-date", solve, "--gate-review-date", future)
+        )
+    # A future solve clock on its own stays admitted: a build that does not
+    # split the clocks may still evaluate on a planned sign-off date.
+    cli.validate_cli_args(arguments(tmp_path, "--review-date", future))
+
+
+def _signed(approved_on, *lines, expires_on=None):
+    """A synthetic sign-off approved on ``approved_on``, scoped to ``lines``,
+    expiring 28 days later unless ``expires_on`` says otherwise."""
+    from datetime import timedelta
+
+    from microcosm.build.uk_runtime.weighted_integrity import UKReviewedExclusion
+
+    expires_on = approved_on + timedelta(days=28) if expires_on is None else expires_on
+    return UKReviewedExclusion(
+        reason="Synthetic sign-off.",
+        approved_by="reviewer",
+        adjudication="microcosm#1301",
+        approved_on=approved_on.isoformat(),
+        expires_on=expires_on.isoformat(),
+        release_lines=lines or None,
+    )
+
+
+def _measure(name, approved_on, expires_on):
+    """A synthetic calibration measure exclusion, as the register loads it."""
+    return {
+        "name": name,
+        "reason": "Synthetic measure exclusion.",
+        "tracking": "microcosm#1301",
+        "approved_by": "reviewer",
+        "adjudication": "microcosm#1301",
+        "approved_on": approved_on.isoformat(),
+        "expires_on": expires_on.isoformat(),
+    }
+
+
+def _stand_in_registers(
+    monkeypatch,
+    *,
+    target_fit=None,
+    local=None,
+    input_mass=None,
+    areas=None,
+    bound=None,
+    degenerate=None,
+    measures=(),
+):
+    """Stand synthetic registers in for the committed ones the solve-reuse
+    guard reads, so a solve-reuse test never depends on what is signed on the
+    day it runs: the gate-only registers, the degenerate register and the
+    calibration measure exclusions."""
+    from microcosm.build.uk_runtime import (
+        measure_simulation,
+        terminal_gates,
+        weighted_integrity,
+    )
+
+    monkeypatch.setattr(
+        terminal_gates,
+        "uk_default_degenerate_reviewed_exclusions",
+        lambda: dict(degenerate or {}),
+    )
+    monkeypatch.setattr(
+        measure_simulation,
+        "load_uk_calibration_measure_exclusions",
+        lambda path=None: tuple(measures),
+    )
+    monkeypatch.setattr(
+        terminal_gates,
+        "uk_default_target_fit_reviewed_exclusions",
+        lambda: dict(target_fit or {}),
+    )
+    monkeypatch.setattr(
+        terminal_gates,
+        "uk_default_local_target_fit_reviewed_exclusions",
+        lambda: dict(local or {}),
+    )
+    monkeypatch.setattr(
+        weighted_integrity,
+        "uk_default_input_mass_reviewed_exclusions",
+        lambda: dict(input_mass or {}),
+    )
+    monkeypatch.setattr(
+        weighted_integrity,
+        "load_uk_local_area_support_exclusion_register",
+        lambda source, *, resource="local_area_support_exclusions.json": {
+            "exclusions": dict(areas or {}),
+            "bound_despite_support_floor": dict(bound or {}),
+        },
+    )
+
+
+@pytest.fixture
+def unsigned_registers(monkeypatch):
+    _stand_in_registers(monkeypatch)
+
+
+def _build_1_store(tmp_path) -> Path:
+    """Build 1's graph store, outside its --out, as the two-build recipe names it."""
+    store = tmp_path / "store"
+    store.mkdir(exist_ok=True)
+    return store
+
+
+def test_solve_reuse_is_refused_with_resume_forbid(tmp_path, unsigned_registers):
+    store = str(_build_1_store(tmp_path))
+    for extra in ((), ("--resume", "require")):
+        args = arguments(
+            tmp_path, "--require-solve-reuse", "--graph-store", store, *extra
+        )
+        cli.validate_cli_args(args)
+        assert args.require_solve_reuse is True
+    assert arguments(tmp_path).require_solve_reuse is False
+    with pytest.raises(ValueError, match="--resume forbid"):
+        cli.validate_cli_args(
+            arguments(
+                tmp_path,
+                "--require-solve-reuse",
+                "--graph-store",
+                store,
+                "--resume",
+                "forbid",
+            )
+        )
+
+
+def test_solve_reuse_names_build_1s_graph_store(tmp_path, unsigned_registers):
+    """The default store lies under --out, which a second build gives a new
+    directory, so it would hold no solve (microcosm#1301)."""
+    with pytest.raises(ValueError, match="needs --graph-store naming build 1's"):
+        cli.validate_cli_args(arguments(tmp_path, "--require-solve-reuse"))
+    missing = tmp_path / "no-such-store"
+    with pytest.raises(ValueError, match="is not a directory"):
+        cli.validate_cli_args(
+            arguments(tmp_path, "--require-solve-reuse", "--graph-store", str(missing))
+        )
+    assert not missing.exists()
+    # Build 1 may still take the default store.
+    cli.validate_cli_args(arguments(tmp_path))
+
+
+def test_solve_reuse_refuses_a_gate_clock_before_an_in_line_sign_off(
+    tmp_path, monkeypatch
+):
+    """A second build left on build 1's clock would replay the solve and then
+    fail every sign-off approved since as premature. It is refused before
+    anything runs, with the clock that puts them all in force (microcosm#1301)."""
+    from datetime import date, timedelta
+
+    from microcosm.build.uk_runtime import rowwise_cli
+
+    solve = date.today() - timedelta(days=10)
+
+    def day(offset):
+        return solve + timedelta(days=offset)
+
+    _stand_in_registers(
+        monkeypatch,
+        target_fit={
+            # In force from before the solve clock through day 8.
+            "national.in_force@2025": _signed(day(-20)),
+            # Scoped to the national line, so the local gates set it aside.
+            "national.scoped@2025": _signed(day(9), "national"),
+        },
+        local={"family/E06999999/metric": _signed(day(3), "local")},
+        input_mass={"efrs-post-calibration": {"column": _signed(day(1))}},
+        areas={"local_authority/E06999999": _signed(day(2), "local")},
+        # The area-support gate window-checks these whatever the line.
+        bound={"census_households": _signed(day(5), "national")},
+    )
+    signoffs = rowwise_cli.gate_only_signoffs()
+    assert set(signoffs["target_fit_reviewed_exclusions.json"]) == {
+        "national.in_force@2025"
+    }
+    windows = rowwise_cli.solve_reuse_windows()
+    assert rowwise_cli.gate_clock_conflicts(solve, windows) == {
+        "premature": {
+            "input_mass_reviewed_exclusions.json": {
+                "efrs-post-calibration/column": day(1).isoformat()
+            },
+            "local_area_support_exclusions.json": {
+                "bound_despite_support_floor/census_households": day(5).isoformat(),
+                "exclusions/local_authority/E06999999": day(2).isoformat(),
+            },
+            "local_target_fit_reviewed_exclusions.json": {
+                "family/E06999999/metric": day(3).isoformat()
+            },
+        },
+        "expired": {},
+    }
+    reuse = (
+        "--require-solve-reuse",
+        "--graph-store",
+        str(_build_1_store(tmp_path)),
+        "--review-date",
+        solve.isoformat(),
+    )
+    with pytest.raises(ValueError) as refused:
+        cli.validate_cli_args(arguments(tmp_path, *reuse))
+    message = str(refused.value)
+    assert f"on {solve.isoformat()} (--review-date; no --gate-review-date" in message
+    assert "before 4 in-line sign-off(s) take force" in message
+    assert (
+        f"Pass --gate-review-date on or after {day(5).isoformat()} and on or "
+        f"before {day(8).isoformat()}, the latest usable gate clock, when "
+        "target_fit_reviewed_exclusions.json:national.in_force@2025 expires."
+    ) in message
+    with pytest.raises(ValueError, match=f"on or after {day(5).isoformat()}"):
+        cli.validate_cli_args(
+            arguments(tmp_path, *reuse, "--gate-review-date", day(4).isoformat())
+        )
+    cli.validate_cli_args(
+        arguments(tmp_path, *reuse, "--gate-review-date", day(5).isoformat())
+    )
+    # A build that reuses no solve keeps its unsplit clock as before.
+    cli.validate_cli_args(arguments(tmp_path, "--review-date", solve.isoformat()))
+
+
+def _reuse_from(tmp_path, solve):
+    """A second build's arguments: build 1's store and solve clock."""
+    return (
+        "--require-solve-reuse",
+        "--graph-store",
+        str(_build_1_store(tmp_path)),
+        "--review-date",
+        solve.isoformat(),
+    )
+
+
+#: One entry per register the solve-reuse guard reads: (stand-in keyword, entry
+#: name, release lines, the refusal's label). The area-support gate
+#: window-checks its bound families whatever the line.
+_GUARDED_ENTRIES = (
+    (
+        "target_fit",
+        "national.lapsing@2025",
+        (),
+        "target_fit_reviewed_exclusions.json:national.lapsing@2025",
+    ),
+    (
+        "local",
+        "family/E06999999/metric",
+        ("local",),
+        "local_target_fit_reviewed_exclusions.json:family/E06999999/metric",
+    ),
+    (
+        "input_mass",
+        "column",
+        (),
+        "input_mass_reviewed_exclusions.json:efrs-post-calibration/column",
+    ),
+    (
+        "areas",
+        "local_authority/E06999999",
+        ("local",),
+        "local_area_support_exclusions.json:exclusions/local_authority/E06999999",
+    ),
+    (
+        "bound",
+        "census_households",
+        ("national",),
+        "local_area_support_exclusions.json:"
+        "bound_despite_support_floor/census_households",
+    ),
+    (
+        "degenerate",
+        "household.synthetic_constant",
+        ("local",),
+        "degenerate_reviewed_exclusions.json:household.synthetic_constant",
+    ),
+    (
+        "measures",
+        "obr.synthetic@2025",
+        None,
+        "calibration_measure_exclusions.json:obr.synthetic@2025",
+    ),
+)
+
+
+def _stand_in_one(monkeypatch, register, name, entry):
+    """Stand in registers holding ``entry`` alone, under ``name``."""
+    if register == "input_mass":
+        _stand_in_registers(
+            monkeypatch, input_mass={"efrs-post-calibration": {name: entry}}
+        )
+    elif register == "measures":
+        _stand_in_registers(monkeypatch, measures=[entry])
+    else:
+        _stand_in_registers(monkeypatch, **{register: {name: entry}})
+
+
+@pytest.mark.parametrize(("register", "name", "lines", "label"), _GUARDED_ENTRIES)
+def test_solve_reuse_refuses_a_gate_clock_past_an_expiry_it_depends_on(
+    tmp_path, monkeypatch, register, name, lines, label
+):
+    """An entry in force on build 1's clock may expire before build 2's: the
+    calibrated gates would fail it, or assembly refuse an expired measure
+    exclusion, after the solve replay. The gate clock is refused before it,
+    and the refusal names the entry and the latest usable gate clock, the end
+    of the range the sign-off drafter prints (microcosm#1301)."""
+    from datetime import date, timedelta
+
+    solve = date.today() - timedelta(days=10)
+
+    def day(offset):
+        return solve + timedelta(days=offset)
+
+    entry = (
+        _measure(name, day(-5), day(3))
+        if register == "measures"
+        else _signed(day(-5), *lines, expires_on=day(3))
+    )
+    _stand_in_one(monkeypatch, register, name, entry)
+    reuse = _reuse_from(tmp_path, solve)
+    # On build 1's clock and on the expiry itself, the entry is in force.
+    for clock in (day(0), day(3)):
+        cli.validate_cli_args(
+            arguments(tmp_path, *reuse, "--gate-review-date", clock.isoformat())
+        )
+    with pytest.raises(ValueError) as refused:
+        cli.validate_cli_args(
+            arguments(tmp_path, *reuse, "--gate-review-date", day(4).isoformat())
+        )
+    message = str(refused.value)
+    assert f"on {day(4).isoformat()} (--gate-review-date)" in message
+    assert (
+        "after 1 sign-off(s) the release depends on expired "
+        f"({label} ({day(3).isoformat()}))"
+    ) in message
+    assert (
+        f"Pass --gate-review-date on or after {solve.isoformat()} and on or "
+        f"before {day(3).isoformat()}, the latest usable gate clock, when "
+        f"{label} expires."
+    ) in message
+    solve_scoped = register in ("degenerate", "measures")
+    assert ("changes the solve and needs a third build" in message) is solve_scoped
+
+
+#: The registers whose line rule the guard shares with the calibrated gates
+#: (``battery_bindings._in_line``): (stand-in keyword, entry name).
+_LINE_SCOPED_ENTRIES = (
+    ("target_fit", "national.synthetic@2025"),
+    ("local", "family/E06999999/metric"),
+    ("input_mass", "column"),
+    ("areas", "local_authority/E06999999"),
+    ("degenerate", "household.synthetic_constant"),
+)
+
+
+@pytest.mark.parametrize("window", ["premature", "expired"])
+@pytest.mark.parametrize(("register", "name"), _LINE_SCOPED_ENTRIES)
+def test_the_solve_reuse_guard_holds_each_register_to_the_local_line(
+    tmp_path, monkeypatch, register, name, window
+):
+    """An entry out of its window on the gate clock refuses it only where the
+    calibrated gates evaluate it: an entry scoped to the national line stands
+    aside, as those gates set it aside, and the same entry on the local line,
+    or on every line, refuses the gate clock. Dropping the line rule for any
+    register the guard reads fails this test (microcosm#1301)."""
+    from datetime import date, timedelta
+
+    solve = date.today() - timedelta(days=10)
+    clock = solve + timedelta(days=5)
+    approved, expires = (
+        (clock + timedelta(days=1), clock + timedelta(days=29))
+        if window == "premature"
+        else (solve - timedelta(days=20), clock - timedelta(days=1))
+    )
+    reuse = (*_reuse_from(tmp_path, solve), "--gate-review-date", clock.isoformat())
+    _stand_in_one(
+        monkeypatch, register, name, _signed(approved, "national", expires_on=expires)
+    )
+    cli.validate_cli_args(arguments(tmp_path, *reuse))
+    phrase = "take force" if window == "premature" else "the release depends on expired"
+    for lines in (("local",), ()):
+        _stand_in_one(
+            monkeypatch, register, name, _signed(approved, *lines, expires_on=expires)
+        )
+        with pytest.raises(ValueError, match=phrase):
+            cli.validate_cli_args(arguments(tmp_path, *reuse))
+
+
+def test_solve_reuse_names_no_usable_gate_clock_when_the_windows_part(
+    tmp_path, monkeypatch
+):
+    from datetime import date, timedelta
+
+    solve = date.today() - timedelta(days=10)
+
+    def day(offset):
+        return solve + timedelta(days=offset)
+
+    _stand_in_registers(
+        monkeypatch,
+        local={"family/E06999999/metric": _signed(day(5), "local")},
+        degenerate={
+            "household.synthetic_constant": _signed(
+                day(-30), "local", expires_on=day(3)
+            )
+        },
+    )
+    with pytest.raises(ValueError) as refused:
+        cli.validate_cli_args(
+            arguments(
+                tmp_path,
+                *_reuse_from(tmp_path, solve),
+                "--gate-review-date",
+                day(4).isoformat(),
+            )
+        )
+    message = str(refused.value)
+    assert (
+        "before 1 in-line sign-off(s) take force (local_target_fit_reviewed_"
+        f"exclusions.json:family/E06999999/metric ({day(5).isoformat()})) and "
+        "after 1 sign-off(s) the release depends on expired (degenerate_"
+        "reviewed_exclusions.json:household.synthetic_constant "
+        f"({day(3).isoformat()}))"
+    ) in message
+    assert (
+        f"No gate clock is usable: the latest approval, {day(5).isoformat()}, "
+        f"is after the earliest expiry, {day(3).isoformat()}, when "
+        "degenerate_reviewed_exclusions.json:household.synthetic_constant "
+        "expires."
+    ) in message
+    assert "changes the solve and needs a third build" in message
+
+
+def test_the_solve_reuse_guard_reads_the_measure_exclusions_the_solve_applies(
+    tmp_path, monkeypatch
+):
+    from microcosm.build.uk_runtime import measure_simulation
+
+    _stand_in_registers(monkeypatch)
+    read = []
+    monkeypatch.setattr(
+        measure_simulation,
+        "load_uk_calibration_measure_exclusions",
+        lambda path=None: read.append(path) or (),
+    )
+    store = str(_build_1_store(tmp_path))
+    cli.validate_cli_args(
+        arguments(tmp_path, "--require-solve-reuse", "--graph-store", store)
+    )
+    override = tmp_path / "measure_exclusions.json"
+    cli.validate_cli_args(
+        arguments(
+            tmp_path,
+            "--require-solve-reuse",
+            "--graph-store",
+            store,
+            "--measure-exclusions",
+            str(override),
+        )
+    )
+    assert read == [None, override]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [("--gate-review-date", "today"), ("--require-solve-reuse",)],
+)
+def test_national_role_refuses_the_gate_clock_and_the_reuse_guard(tmp_path, extra):
+    from datetime import date
+
+    extra = tuple(date.today().isoformat() if x == "today" else x for x in extra)
+    national = cli.parse_args(_national_argv(tmp_path, *extra))
+    with pytest.raises(ValueError, match=extra[0]):
+        cli.validate_cli_args(national)
+
+
+def _with_calibrated_params(build, **params):
+    """The synthetic build with the calibrated gate node re-parameterised."""
+    graph = build.full.graph
+    nodes = tuple(
+        replace(node, params={**node.params, **params})
+        if node.id == "uk.full.gates.calibrated"
+        else node
+        for node in graph.nodes
+    )
+    return replace(build, full=replace(build.full, graph=replace(graph, nodes=nodes)))
+
+
+def test_the_solve_subgraph_is_every_strict_ancestor_of_the_calibrated_gates(
+    tmp_path,
+):
+    graph = prepared(tmp_path, size_households=2).full.graph
+    solve = {node.id for node in cli._solve_subgraph(graph).nodes}
+    assert solve == {
+        node.id for node in cli._through(graph, "uk.full.gates.calibrated").nodes
+    } - {"uk.full.gates.calibrated"}
+    assert {
+        "uk.full.calibrated",
+        "uk.full.gates.preflight",
+        "uk.full.holdout",
+        "uk.full.problem",
+    } <= solve
+    assert not solve & {"uk.full.export.prepare", "uk.full.gates.calibrated"}
+
+
+def test_required_solve_reuse_reruns_only_the_calibrated_gates(tmp_path, monkeypatch):
+    """A second build at a gate-only sign-off, into a new --out on build 1's
+    store: the gates re-run on a later clock while every solve node replays
+    from the store, and build 1's bundle stays as it was (microcosm#1301)."""
+    pytest.importorskip("tables")
+    store = str(_build_1_store(tmp_path))
+    first = arguments(tmp_path, "--dataset-households", "2", "--graph-store", store)
+    assert cli.execute_full_build(prepared(tmp_path, size_households=2), first) == 0
+    marker = (first.out / "build.json").read_bytes()
+
+    def forbidden(*args):
+        raise AssertionError("A required solve replay recomputed a solve node")
+
+    for kernel in (Fixture, Holdout, Targets, SizeReceipt):
+        monkeypatch.setattr(kernel, "run", forbidden)
+    evaluated = []
+    original = Evidence.run
+
+    def gates_only(self, context):
+        evaluated.append(context.params["phase"])
+        return original(self, context)
+
+    monkeypatch.setattr(Evidence, "run", gates_only)
+    args = arguments(
+        tmp_path,
+        "--dataset-households",
+        "2",
+        "--graph-store",
+        store,
+        "--require-solve-reuse",
+        "--out",
+        str(tmp_path / "build-2"),
+    )
+    second = _with_calibrated_params(
+        prepared(tmp_path, size_households=2), review_date="2026-10-16"
+    )
+    assert cli.execute_full_build(second, args) == 0
+    assert evaluated == ["terminal"]
+    assert (args.out / "build.json").is_file()
+    assert (first.out / "build.json").read_bytes() == marker
+    execution = json.loads((args.out / cli.MANIFEST_FILENAME).read_text())["execution"]
+    assert execution["nodes_reused"] > 0 and execution["nodes_computed"] > 0
+
+
+def test_required_solve_reuse_fails_before_the_gates_on_a_store_miss(
+    tmp_path, monkeypatch, unsigned_registers
+):
+    """The preflight is stored but the solve is not: the build stops with a
+    SolveReuseError naming what is missing, and neither solves nor gates."""
+    build = prepared(tmp_path)
+    graph = build.full.graph
+    store = _build_1_store(tmp_path)
+    cli.run_graph(
+        cli.compile_graph(cli._through(graph, "uk.full.gates.preflight")),
+        sources=build.sources,
+        store=cli.ContentStore(store),
+        kernels=build.kernels,
+    )
+
+    def forbidden(*args):
+        raise AssertionError("A required solve replay computed a node")
+
+    for kernel in (Fixture, Evidence, Holdout, Targets):
+        monkeypatch.setattr(kernel, "run", forbidden)
+    status, out = run_dense_main(
+        tmp_path,
+        monkeypatch,
+        "--require-solve-reuse",
+        "--graph-store",
+        str(store),
+        build=build,
+    )
+    assert status == 1
+    failure = json.loads((out / "failure.json").read_text())
+    assert failure["error_type"] == "SolveReuseError"
+    assert "'uk.full.holdout'" in failure["message"]
+    assert "'uk.full.gates.calibrated'" not in failure["message"]
+    assert "target_fit_reviewed_exclusions.json" in failure["message"]
+    assert not (out / cli.FULL_GATE_REPORT_FILENAME).exists()
+
+
+def test_required_solve_reuse_on_an_empty_store_fails_at_the_preflight(
+    tmp_path, monkeypatch, unsigned_registers
+):
+    def forbidden(*args):
+        raise AssertionError("A required solve replay computed a node")
+
+    for kernel in (Fixture, Evidence, Holdout, Targets):
+        monkeypatch.setattr(kernel, "run", forbidden)
+    status, out = run_dense_main(
+        tmp_path,
+        monkeypatch,
+        "--require-solve-reuse",
+        "--graph-store",
+        str(_build_1_store(tmp_path)),
+    )
+    assert status == 1
+    failure = json.loads((out / "failure.json").read_text())
+    assert failure["error_type"] == "SolveReuseError"
+    assert "'uk.full.gates.preflight'" in failure["message"]
+
+
+def _files(directory: Path) -> dict[str, bytes]:
+    return {
+        str(path.relative_to(directory)): path.read_bytes()
+        for path in sorted(directory.rglob("*"))
+        if path.is_file()
+    }
+
+
+@pytest.mark.parametrize(
+    "marker", ["build.json", "failure.json", "logbook-spool/row.json"]
+)
+def test_solve_reuse_refuses_an_out_that_holds_any_attempt(tmp_path, marker):
+    """A published bundle, a failed attempt's sidecar or any Logbook spool row
+    each refuse a second build's --out: a retry beside a failed attempt would
+    spool a second attempt's row there (microcosm#1301)."""
+    store = str(_build_1_store(tmp_path))
+    args = arguments(tmp_path, "--require-solve-reuse", "--graph-store", store)
+    out = Path(args.out)
+    # Other files, and a spool without rows, hold no attempt.
+    (out / "logbook-spool").mkdir(parents=True)
+    (out / "logbook-spool" / "row.json.tmp").write_text("{}")
+    (out / "notes.txt").write_text("operator notes")
+    cli.refuse_occupied_solve_reuse_output(args)
+    (out / marker).write_text("{}")
+    with pytest.raises(FileExistsError) as refused:
+        cli.refuse_occupied_solve_reuse_output(args)
+    assert f"already holds a build attempt ({marker})" in str(refused.value)
+    # A build that reuses no solve keeps the occupied-output rules it had.
+    cli.refuse_occupied_solve_reuse_output(arguments(tmp_path))
+
+
+def test_solve_reuse_refuses_a_retry_into_a_failed_attempts_out(
+    tmp_path, monkeypatch, unsigned_registers
+):
+    """A failed second build leaves failure.json and a Logbook row in its
+    --out. A retry into it is refused before its attempt opens, so the
+    directory keeps one attempt, as --verify and the assembler need."""
+
+    def forbidden(*args):
+        raise AssertionError("A required solve replay computed a node")
+
+    for kernel in (Fixture, Evidence, Holdout, Targets):
+        monkeypatch.setattr(kernel, "run", forbidden)
+    reuse = ("--require-solve-reuse", "--graph-store", str(_build_1_store(tmp_path)))
+    status, out = run_dense_main(tmp_path, monkeypatch, *reuse)
+    assert status == 1
+    assert (out / "failure.json").is_file()
+    (row,) = sorted((out / "logbook-spool").glob("*.json"))
+    before = _files(out)
+    with pytest.raises(FileExistsError) as refused:
+        run_dense_main(tmp_path, monkeypatch, *reuse)
+    assert (
+        f"already holds a build attempt (failure.json, logbook-spool/{row.name})"
+        in str(refused.value)
+    )
+    assert _files(out) == before
+
+
+def test_solve_reuse_refuses_an_out_that_holds_a_bundle(
+    tmp_path, monkeypatch, unsigned_registers
+):
+    """Build 2 into build 1's --out would replace the bundle its sign-off was
+    drafted from. It is refused before the attempt opens and writes nothing
+    there; a dry run is not refused, and a new --out runs (microcosm#1301)."""
+    pytest.importorskip("tables")
+    store = str(_build_1_store(tmp_path))
+    status, out = run_dense_main(tmp_path, monkeypatch, "--graph-store", store)
+    assert status == 0
+    before = _files(out)
+    reuse = ("--require-solve-reuse", "--graph-store", store)
+    with pytest.raises(
+        FileExistsError, match=r"already holds a build attempt \(build\.json"
+    ):
+        run_dense_main(tmp_path, monkeypatch, *reuse)
+    assert _files(out) == before
+    assert run_dense_main(tmp_path, monkeypatch, *reuse, "--dry-run")[0] == 0
+    assert _files(out) == before
+    second = tmp_path / "build-2"
+    status, written = run_dense_main(
+        tmp_path, monkeypatch, *reuse, "--out", str(second)
+    )
+    assert (status, written) == (0, second)
+    assert (second / "build.json").is_file()
+    assert _files(out) == before
+
+
+def test_target_geographies_can_name_the_brma_rows(tmp_path):
+    assert arguments(
+        tmp_path, "--target-geographies", "la,brma"
+    ).target_geographies == (
+        "la",
+        "brma",
+    )
+    with pytest.raises(SystemExit):
+        arguments(tmp_path, "--target-geographies", "la,ward")
+
+
+def test_the_thin_rows_only_switch_is_gone(tmp_path):
+    """María's ruling of 2026-10-26 dropped the withholding, and with it
+    --withhold-thin-rows-only; a script that still passes it is refused."""
+
+    with pytest.raises(SystemExit):
+        arguments(tmp_path, "--withhold-thin-rows-only")
+
+
+#: The dense line's localisation flags and their resource overrides, retired
+#: with the property, BRMA, private-rent and fuel-relief nodes (#931).
+_RETIRED_LOCALISATION_FLAGS = (
+    "--property-localisation",
+    "--price-paid-quantiles",
+    "--price-paid-quantiles-sha256",
+    "--voa-band-mix",
+    "--voa-band-mix-sha256",
+    "--scotgov-band-mix",
+    "--scotgov-band-mix-sha256",
+    "--brma-localisation",
+    "--brma-area-layer",
+    "--brma-area-layer-sha256",
+    "--private-rent-localisation",
+    "--brma-rent-quantiles",
+    "--brma-rent-quantiles-sha256",
+    "--rfdr-localisation",
+    "--rfdr-area-layer",
+    "--rfdr-area-layer-sha256",
+)
+
+
+@pytest.mark.parametrize("flag", _RETIRED_LOCALISATION_FLAGS)
+def test_the_dense_localisation_flags_are_gone(tmp_path, capsys, flag):
+    """The dense line takes its home values, BRMAs, private rents and
+    fuel-relief flags from the spine (#931), so a script that still passes a
+    retired localisation flag is refused, neither ignored nor read as an
+    abbreviation of a live flag."""
+
+    with pytest.raises(SystemExit):
+        arguments(tmp_path, flag, "none")
+    assert f"unrecognized arguments: {flag} none" in capsys.readouterr().err
+
+
+def test_a_dense_build_that_must_send_telemetry_stops_before_any_input_without_an_emitter(
+    tmp_path, monkeypatch
+):
+    """MICROCOSM_TELEMETRY_REQUIRED=1 and no emitter: the full build stops first.
+
+    It starts its emitter after reading and checking its arguments, so with
+    the real adapter (not the shared fixture's in-memory one) it stops before
+    its attempt reads an input or writes anything.
+    """
+    from microcosm.build import telemetry_emitter
+    from test_support.microcosm_build.telemetry import ADAPTER_START
+
+    monkeypatch.setattr(
+        telemetry_emitter.LocalTelemetryEmitter, "start", classmethod(ADAPTER_START)
+    )
+    monkeypatch.setenv("MICROCOSM_TELEMETRY_REQUIRED", "1")
+    monkeypatch.setenv(
+        "MICROCOSM_EMITTER_COMMAND", str(tmp_path / "missing" / "microcosm-emitter")
+    )
+    args = arguments(tmp_path)
+    monkeypatch.setattr(cli, "parse_args", lambda argv: args)
+
+    def went_on(*positional, **named):
+        pytest.fail("the build went on without the emitter it must use")
+
+    # The build's next step after starting its emitter.
+    monkeypatch.setattr(cli, "_dense_attempt", went_on)
+    before = sorted(tmp_path.rglob("*"))
+
+    with pytest.raises(telemetry_emitter.TelemetryRequiredError) as raised:
+        cli.main([])
+
+    assert raised.value.reason == "command_not_found"
+    assert sorted(tmp_path.rglob("*")) == before
+
+
+def _remote_uk_run(tmp_path, name, client=None):
+    """A remote UK staging run and the build's emitter, on one in-memory client.
+
+    The emitter stays open after the run's outcome, as the full build's does.
+    """
+    from microcosm.build.staging_v2 import StagingRunBundleWriterV2
+    from microcosm.build.telemetry_emitter import TelemetryRun
+    from test_support.microcosm_build.emitter import FakeEmitterClient
+    from test_support.microcosm_build.telemetry import FakeTelemetryEmitter
+
+    client = client if client is not None else FakeEmitterClient()
+    emitter = FakeTelemetryEmitter(
+        TelemetryRun(
+            run_id=name,
+            country_code="GB",
+            pipeline="uk_local_candidate",
+            candidate_id=name,
+            producer_id="producer-a",
+        ),
+        client=client,
+        close_service_on_finish=False,
+    )
+    bundle = StagingRunBundleWriterV2(
+        run_id=name,
+        country_code="GB",
+        operation_id="uk_full_build",
+        pipeline_id="uk_local_candidate",
+        pipeline_version="2026.10",
+        candidate_id=name,
+        local_dir=tmp_path / name,
+        release_id=None,
+        run_kind="smoke",
+        delivery_mode="local_and_remote",
+        repo_id="policyengine/populace-uk-staging",
+        emitter_client=client,
+    )
+    return bundle, emitter, client
+
+
+def _final_commit_events(emitter):
+    """The final-commit check's reports: progress events outside any stage."""
+    events = [
+        event
+        for event in emitter.events
+        if event["details"].get("check") == "staging_final_commit"
+    ]
+    assert all(
+        (event["event_type"], event["stage_id"]) == ("progress", None)
+        for event in events
+    )
+    return events
+
+
+def _final_commit_statuses(emitter):
+    return [event["status"] for event in _final_commit_events(emitter)]
+
+
+def _run_statuses(emitter):
+    return [event["status"] for event in emitter.events if event["event_type"] == "run"]
+
+
+def test_a_finalized_remote_run_confirms_its_final_commit_without_the_flag(
+    tmp_path, monkeypatch
+):
+    from microcosm.build.uk_runtime import rowwise_staging
+
+    bundle, emitter, client = _remote_uk_run(tmp_path, "uk-final-ok")
+    monkeypatch.setattr(rowwise_staging, "_ACTIVE_EMITTER", emitter)
+
+    rowwise_staging.finalize_staging_run_bundle(
+        SimpleNamespace(staging_read_back=False), bundle
+    )
+
+    assert client.read_back_waits == [120.0]
+    assert _final_commit_statuses(emitter) == ["completed"]
+    # Without --staging-read-back the run's own documents keep that record.
+    assert bundle.delivery_summary["read_back"] == "not_requested"
+
+
+def test_an_unconfirmed_final_commit_warns_and_the_build_goes_on(
+    tmp_path, monkeypatch, capsys
+):
+    from microcosm.build.uk_runtime import rowwise_staging
+
+    bundle, emitter, client = _remote_uk_run(tmp_path, "uk-final-missing")
+    client.read_back_answer = {
+        "status": "failed",
+        "files": 0,
+        "mismatched_paths": [],
+        "error_code": "NO_COMMITTED_FILES",
+    }
+    monkeypatch.setattr(rowwise_staging, "_ACTIVE_EMITTER", emitter)
+
+    rowwise_staging.finalize_staging_run_bundle(
+        SimpleNamespace(staging_read_back=False), bundle
+    )
+
+    assert _final_commit_statuses(emitter) == ["failed"]
+    (failed,) = _final_commit_events(emitter)
+    assert failed["details"]["reason"] == "NO_COMMITTED_FILES"
+    assert bundle.validate_local_bundle()["progress"]["status"] == "completed"
+    assert "not confirmed" in capsys.readouterr().err
+
+
+def test_a_failed_run_confirms_its_final_commit_before_its_outcome(
+    tmp_path, monkeypatch
+):
+    """The emitter drops events after a run's outcome, so the check goes first."""
+    from microcosm.build.uk_runtime import rowwise_staging
+
+    bundle, emitter, client = _remote_uk_run(tmp_path, "uk-final-failed")
+    monkeypatch.setattr(rowwise_staging, "_ACTIVE_EMITTER", emitter)
+
+    rowwise_staging.fail_staging_run_bundle(bundle, RuntimeError("solver exploded"))
+
+    assert client.read_back_waits == [120.0]
+    assert _final_commit_statuses(emitter) == ["completed"]
+    assert _run_statuses(emitter) == ["failed"]
+
+
+def test_a_terminated_run_checks_its_final_commit_by_receipt_only(
+    tmp_path, monkeypatch
+):
+    """The Hub comparison can take up to 60 seconds, past the grace a
+    supervisor gives after SIGTERM, so the check reads the receipt."""
+    from microcosm.build.termination import BuildTerminatedError
+    from microcosm.build.uk_runtime import rowwise_staging
+
+    bundle, emitter, client = _remote_uk_run(tmp_path, "uk-final-terminated")
+    monkeypatch.setattr(rowwise_staging, "_ACTIVE_EMITTER", emitter)
+
+    rowwise_staging.fail_staging_run_bundle(bundle, BuildTerminatedError())
+
+    assert "read_back_run_files" not in client.calls
+    (report,) = _final_commit_events(emitter)
+    assert (report["status"], report["details"]["method"]) == (
+        "completed",
+        "receipt",
+    )
+    assert _run_statuses(emitter) == ["failed"]
+
+
+def test_a_failed_uk_run_keeps_the_stage_it_failed_in(tmp_path, monkeypatch):
+    """The check's report must not end the build's stage or take its place."""
+    from microcosm.build.uk_runtime import rowwise_staging
+
+    bundle, emitter, client = _remote_uk_run(tmp_path, "uk-final-stage")
+    monkeypatch.setattr(rowwise_staging, "_ACTIVE_EMITTER", emitter)
+    emitter.transition_stage("calibration", message="Solving.")
+
+    rowwise_staging.fail_staging_run_bundle(bundle, RuntimeError("solver exploded"))
+
+    (failure,) = [event for event in emitter.events if event["event_type"] == "run"]
+    assert failure["details"]["failed_during"] == "calibration"
+    assert [
+        event["status"]
+        for event in emitter.events
+        if event["stage_id"] == "calibration"
+    ] == ["started", "failed"]
+
+
+def test_an_interrupt_during_the_check_still_records_the_failure(tmp_path, monkeypatch):
+    from microcosm.build.uk_runtime import rowwise_staging
+    from test_support.microcosm_build.emitter import FakeEmitterClient
+
+    class InterruptedReadBack(FakeEmitterClient):
+        def read_back_run_files(self, repository, run_id, *, wait_seconds=30.0):
+            raise KeyboardInterrupt
+
+    bundle, emitter, client = _remote_uk_run(
+        tmp_path, "uk-final-interrupted", client=InterruptedReadBack()
+    )
+    monkeypatch.setattr(rowwise_staging, "_ACTIVE_EMITTER", emitter)
+
+    try:
+        rowwise_staging.fail_staging_run_bundle(bundle, RuntimeError("solver exploded"))
+    except KeyboardInterrupt:
+        pytest.fail("the interrupt escaped the build's close-out")
+
+    assert _run_statuses(emitter) == ["failed"]
+    (report,) = _final_commit_events(emitter)
+    assert report["details"]["reason"] == "interrupted"
+
+
+def test_a_blocked_run_confirms_its_final_commit_before_its_outcome(tmp_path):
+    from microcosm.build.run_outcome import GateBlock
+    from microcosm.build.uk_runtime import rowwise_staging
+
+    bundle, emitter, client = _remote_uk_run(tmp_path, "uk-final-blocked")
+
+    rowwise_staging.close_run_blocked(
+        bundle,
+        emitter,
+        GateBlock.of(
+            "terminal",
+            ["uk_local_target_fit"],
+            gate_statuses={"uk_local_target_fit": "failed"},
+        ),
+    )
+
+    assert client.read_back_waits == [120.0]
+    assert _final_commit_statuses(emitter) == ["completed"]
+    assert _run_statuses(emitter) == ["blocked"]
+
+
+def test_an_interrupt_during_a_refusal_checks_by_receipt_only(tmp_path, monkeypatch):
+    """A SIGTERM that lands while a refusal unwinds closes the run blocked, and
+    its check must still fit the grace before SIGKILL."""
+    from microcosm.build.gate_battery import GateBatteryBlockedError
+    from microcosm.build.termination import BuildTerminatedError
+    from microcosm.build.uk_runtime import rowwise_staging
+
+    bundle, emitter, client = _remote_uk_run(tmp_path, "uk-final-refused")
+    monkeypatch.setattr(rowwise_staging, "_ACTIVE_EMITTER", emitter)
+    terminated = BuildTerminatedError()
+    terminated.__context__ = GateBatteryBlockedError(
+        "terminal",
+        ["[uk_local_target_fit] missed"],
+        tmp_path / "missing-report.json",
+        blocking_gate_ids=["uk_local_target_fit"],
+    )
+
+    rowwise_staging.fail_staging_run_bundle(bundle, terminated)
+
+    assert _run_statuses(emitter) == ["blocked"]
+    assert "read_back_run_files" not in client.calls
+    (report,) = _final_commit_events(emitter)
+    assert report["details"]["method"] == "receipt"
+
+
+def test_a_failure_whose_final_write_fails_is_not_reported_confirmed(
+    tmp_path, monkeypatch
+):
+    """Nothing new reached the emitter, so the run's earlier hand-over must
+    not pass for its final state."""
+    from microcosm.build.uk_runtime import rowwise_staging
+
+    bundle, emitter, client = _remote_uk_run(tmp_path, "uk-final-write-failed")
+    monkeypatch.setattr(rowwise_staging, "_ACTIVE_EMITTER", emitter)
+
+    def disk_full():
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(bundle, "_persist_bundle", disk_full)
+
+    rowwise_staging.fail_staging_run_bundle(bundle, RuntimeError("solver exploded"))
+
+    assert "read_back_run_files" not in client.calls
+    assert [
+        report["details"]["confirmed"] for report in _final_commit_events(emitter)
+    ] == [False]
+    assert _run_statuses(emitter) == ["failed"]

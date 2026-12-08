@@ -3,15 +3,15 @@
   "country": "us",
   "scope": "us_fiscal_targets",
   "source_repo": "PolicyEngine/chronicle",
-  "source_commit": "51aa40fd28e2ca81937752515e773d123fecfb71",
-  "build": "tools/build_us_chronicle_feed.py --skip-artifact: one `chronicle build-bundle --year Y --source <package>` per build year in chronicle_feed_scope.json, rows kept for exactly the scope's (record set, period) pairs and sorted by aggregate_fact_key. The commit is c5e5bf8 plus only the TY2023 Historic Table 2 state AGI-band package (tag microcosm-us-feed-940-v1, chronicle#291). Bare feed: `chronicle build-consumer-artifact` refuses it at this commit; see docs/us-chronicle-feed-repin.md.",
+  "source_commit": "13294b93baf9f18d347312827de2f95e8c14a62d",
+  "build": "tools/build_us_chronicle_feed.py --skip-artifact: one `chronicle build-bundle --year Y --source <package>` per build year in chronicle_feed_scope.json, rows kept for exactly the scope's (record set, period) pairs and sorted by aggregate_fact_key. The commit is Chronicle main 13294b93 (the merge of PolicyEngine/chronicle#451, 28 Nov 2026), so it needs no branch or tag. The scope is the 41b2fb2b scope with ten pairs renamed to the record sets that carry their true tax year (chronicle#117) or, for the JCT tax expenditures, their fiscal year, and the TY2023 copy of the W-2 tips table left out (microcosm#1760). The rows are on the chronicle.consumer_fact.v5 contract. Bare feed; see docs/us-chronicle-feed-repin.md.",
   "artifact_schema_version": null,
   "consumer_fact_schema_versions": [
-    "chronicle.consumer_fact.v3"
+    "chronicle.consumer_fact.v5"
   ],
-  "consumer_fact_schema_sha256": "bdb51e2a8115634633ba7448c4005930fd9c0bfbade5e1b079b6bc24da485d3d",
-  "fact_row_count": 40178,
-  "facts_sha256": "965a29ac9458edb58a05184917ee4a19772fd3dc7b4588db6eb6da5803641aac",
+  "consumer_fact_schema_sha256": "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970",
+  "fact_row_count": 62268,
+  "facts_sha256": "2e880fd33d8c6d0d96785552ccb92d4413ec6b0271ebe4bd01363a425c27720c",
   "manifest_sha256": null,
-  "scope_sha256": "f090102099b3d2c799a8f975a8156101dbb18925b526c3791a785f68944d020d"
+  "scope_sha256": "1dd7759c7b44afc3d9bee9803b33893dfa7e13d622c50dafb65ad72db40727eb"
 }

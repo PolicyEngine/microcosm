@@ -89,11 +89,17 @@ from microcosm.calibrate._target_loss_attribution import (  # noqa: E402
     TARGET_LOSS_BASIS_HASH_ALGORITHM,
 )
 from microcosm.calibrate.diagnostics import (  # noqa: E402 - after the compat gate
+    CALIBRATION_DIAGNOSTICS_ASSEMBLY_SCHEMA_VERSION,
     CALIBRATION_DIAGNOSTICS_SCHEMA_VERSION,
     diagnostics_payload,
     past_cap_census,
     target_surface_payload,
     write_calibration_diagnostics,
+)
+from microcosm.calibrate.dropped_matrix import (  # noqa: E402 - after compat gate
+    ConstraintMatrixDroppedError,
+    DroppedConstraintMatrix,
+    without_constraint_matrix,
 )
 from microcosm.calibrate.exact_k import (  # noqa: E402 - after the compat gate
     assert_exact_k_support,
@@ -185,6 +191,7 @@ __all__ = [
     "score_predictions",
     "ssa_population_projection",
     "static_aging",
+    "CALIBRATION_DIAGNOSTICS_ASSEMBLY_SCHEMA_VERSION",
     "CALIBRATION_DIAGNOSTICS_SCHEMA_VERSION",
     "DiagnosticsWriteFailure",
     "DiagnosticsWriteOutcome",
@@ -204,6 +211,8 @@ __all__ = [
     "TARGET_LOSS_ATTRIBUTION_WARNING_CODES",
     "TARGET_LOSS_BASIS_HASH_ALGORITHM",
     "CalibrationProblem",
+    "ConstraintMatrixDroppedError",
+    "DroppedConstraintMatrix",
     "CalibrationHierarchy",
     "CalibrationHierarchySeed",
     "CalibrationResult",
@@ -233,6 +242,7 @@ __all__ = [
     "effective_sample_size",
     "rebuild_calibration_result",
     "refit_l0_selection",
+    "without_constraint_matrix",
     "diagnostics_payload",
     "past_cap_census",
     "relative_error_loss",

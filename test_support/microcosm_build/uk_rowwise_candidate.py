@@ -11,7 +11,7 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -70,15 +70,33 @@ def _empty_support_exclusions_for_synthetic_rosters(
 
 
 @pytest.fixture(autouse=True)
+def _empty_local_target_fit_register_for_synthetic_cells(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Synthetic candidates never stand on the committed local cell receipts.
+
+    ``local_target_fit_reviewed_exclusions.json`` signs real local cells
+    after a build (microcosm#1301); evaluated on a synthetic candidate at a
+    fixed clock, an entry could read as not yet in force and fail a test
+    about the machinery. The register is pinned empty here; its committed
+    form is covered by ``test_uk_terminal_gates.py``.
+    """
+
+    import microcosm.build.uk_runtime.battery_bindings as battery_bindings
+
+    monkeypatch.setattr(
+        battery_bindings,
+        "uk_default_local_target_fit_reviewed_exclusions",
+        lambda: MappingProxyType({}),
+    )
+
+
+@pytest.fixture(autouse=True)
 def _spool_only_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("POPULACE_LEDGER_URL", raising=False)
     monkeypatch.delenv("POPULACE_LEDGER_KEY", raising=False)
     monkeypatch.delenv("POPULACE_LEDGER_API_KEY", raising=False)
     monkeypatch.delenv("POPULACE_LOGBOOK_PREV_ROW_DIGEST", raising=False)
-    monkeypatch.setenv(
-        "MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY",
-        base64.b64encode(b"\x07" * 32).decode("ascii"),
-    )
 
 
 def _fixture_hierarchy(
@@ -270,9 +288,9 @@ def _write_staging_h5(
                 f"2023:{source_id}" for source_id in source_household_ids
             ],
             "household_source_id": source_household_ids,
-            # The support channel the identity kernel keys on (microcosm#932)
-            # agrees with the support clone index: a non-zero index is an
-            # SPI support copy.
+            # The support channel, the SPI support branch's marker in the copy
+            # lineage (household_lineage.UK_COPY_LINEAGE), agrees with the
+            # support clone index: a non-zero index is an SPI support copy.
             "household_support_channel": pd.array(
                 ["spi" if index else "frs" for index in support_clone_indices],
                 dtype="string",
@@ -489,9 +507,11 @@ class _FakeHub:
             raise RuntimeError("403 Forbidden token=do-not-record")
         assert parent_commit == self.sha
         for operation in operations:
-            self.files[(repo_id, operation.path_in_repo)] = Path(
-                operation.path_or_fileobj
-            ).read_bytes()
+            # The emitter commits copied files from their bytes.
+            content = operation.path_or_fileobj
+            self.files[(repo_id, operation.path_in_repo)] = (
+                content if isinstance(content, bytes) else Path(content).read_bytes()
+            )
         self.commits.append(
             {
                 "repo_id": repo_id,
@@ -535,41 +555,9 @@ def _staging_run_setup(builder, monkeypatch, tmp_path, *, remote: bool = False):
     return input_h5, ladder_path, flags
 
 
-#: Unread stand-in atomic-area supports (microcosm#932): every dense request
-#: names the three, and these runs refuse or stub before the supports are read.
-_SUPPORT_FLAGS = (
-    "--atomic-support-ew",
-    "supports/ew.npz",
-    "--atomic-support-scotland",
-    "supports/scotland.npz",
-    "--atomic-support-ni",
-    "supports/ni.npz",
-)
-_SUPPORT_PINS = (
-    "--atomic-support-sha256-ew",
-    "c" * 64,
-    "--atomic-support-sha256-scotland",
-    "d" * 64,
-    "--atomic-support-sha256-ni",
-    "e" * 64,
-)
-
-
-def _toy_support_flags(tmp_path: Path) -> list[str]:
-    """The three toy supports written to disk, for a preparation that reads them."""
-    from test_support.microcosm_build.uk_atomic_support_fixtures import (
-        write_toy_supports,
-    )
-
-    _, paths = write_toy_supports(tmp_path / "supports")
-    flags = []
-    # ``write_toy_supports`` keeps ``SYSTEMS`` order: E&W, Scotland, NI.
-    for system, label in zip(paths, ("ew", "scotland", "ni"), strict=True):
-        flags += [f"--atomic-support-{label}", str(paths[system])]
-    return flags
-
-
 def _build_args(input_h5, ladder_path, flags, out, *extra):
+    """A dense request; its clone count and areas are its spine's
+    (microcosm#931), so it names no support and asserts no K."""
     return [
         "--input-h5",
         str(input_h5),
@@ -577,17 +565,13 @@ def _build_args(input_h5, ladder_path, flags, out, *extra):
         "dense",
         "--ladder",
         str(ladder_path),
-        *_SUPPORT_FLAGS,
         *flags,
         "--out",
         str(out),
-        "--n-clones",
-        "2",
         "--seed",
         "7",
         "--epochs",
         "2",
-        "--skip-holdout",
         *extra,
     ]
 
@@ -620,7 +604,6 @@ def _dense_argv(tmp_path: Path, *extra: str) -> list[str]:
         str(tmp_path / "ladder.npz"),
         "--ladder-sha256",
         "3" * 64,
-        *_SUPPORT_FLAGS,
         *extra,
     )
 

@@ -3,8 +3,10 @@
 Nothing imports both engines and CI installs one country extra per job, so
 every extra that installs policyengine-us is declared in conflict with every
 extra that installs policyengine-uk, and uv locks the two sides in separate
-forks. The US side stays on the core the certified US default was built with
-until its next certified build. The resolution checks read the committed
+forks. The US side pins the engine and core its next certified build is built
+with. The UK side pins core 3.34.10, the core the UK builds on main run on;
+without that pin uv would lock both sides to the US side's core. A lock change
+that moves either side has to move the pins below with it. The resolution checks read the committed
 ``uv.lock`` through ``uv export --frozen``, uv's own reading of what an install
 path gets, without the network or the environment.
 """
@@ -21,11 +23,18 @@ from packaging.requirements import Requirement
 
 from test_support.paths import REPOSITORY_ROOT
 
-#: What every US install path resolves until the next certified US build.
+#: What every US install path resolves: the engine the next certified US
+#: build is built with.
 US_ENGINE = {
-    "policyengine-core": "3.32.5",
-    "policyengine-us": "2.2.1",
-    "spm-calculator": "1.0.0",
+    "policyengine-core": "3.36.1",
+    "policyengine-us": "2.145.3",
+    "spm-calculator": "1.1.0",
+}
+#: What every UK install path resolves: the locked policyengine-uk on the UK
+#: side's own policyengine-core pin.
+UK_ENGINE = {
+    "policyengine-core": "3.34.10",
+    "policyengine-uk": "2.180.0",
 }
 ENGINE_PACKAGES = ("microcosm-build", "microcosm-data", "microcosm-frame")
 
@@ -63,12 +72,19 @@ def _uv_export(*args: str) -> subprocess.CompletedProcess[str]:
 
 
 def _resolved(requirements: str) -> dict[str, str]:
+    """Each exported package's version, or its URL for a direct reference."""
+
     versions = {}
     for line in requirements.splitlines():
         pin = line.split(";")[0].strip()
-        if "==" in pin and not pin.startswith(("#", "-")):
+        if pin.startswith(("#", "-")):
+            continue
+        if "==" in pin:
             name, version = pin.split("==", 1)
             versions[name.strip()] = version.strip()
+        elif " @ " in pin:
+            name, url = pin.split(" @ ", 1)
+            versions[name.strip()] = url.strip()
     return versions
 
 
@@ -90,6 +106,12 @@ def test_the_rule_covers_every_engine_extra() -> None:
 def test_every_us_engine_extra_pins_the_us_core(package: str, extra: str) -> None:
     requirements = _optional_dependencies(package)[extra]
     assert f"policyengine-core=={US_ENGINE['policyengine-core']}" in requirements
+
+
+@pytest.mark.parametrize(("package", "extra"), UK_EXTRAS)
+def test_every_uk_engine_extra_pins_the_uk_core(package: str, extra: str) -> None:
+    requirements = _optional_dependencies(package)[extra]
+    assert f"policyengine-core=={UK_ENGINE['policyengine-core']}" in requirements
 
 
 def _us_install_paths() -> list[tuple[str, ...]]:
@@ -115,6 +137,26 @@ def test_every_us_install_path_resolves_the_certified_us_engine(
     resolved = _resolved(result.stdout)
     assert {name: resolved.get(name) for name in US_ENGINE} == US_ENGINE
     assert "policyengine-uk" not in resolved
+
+
+def _uk_install_paths() -> list[tuple[str, ...]]:
+    extra_names = sorted({extra for _, extra in UK_EXTRAS})
+    return [
+        *(("--all-packages", "--extra", extra) for extra in extra_names),
+        *(("--package", package, "--extra", extra) for package, extra in UK_EXTRAS),
+    ]
+
+
+@pytest.mark.parametrize("args", _uk_install_paths(), ids=" ".join)
+def test_every_uk_install_path_resolves_the_locked_uk_engine(
+    args: tuple[str, ...],
+) -> None:
+    result = _uv_export(*args)
+
+    assert result.returncode == 0, result.stderr
+    resolved = _resolved(result.stdout)
+    assert {name: resolved.get(name) for name in UK_ENGINE} == UK_ENGINE
+    assert "policyengine-us" not in resolved
 
 
 def test_every_us_and_uk_pair_is_declared_and_locked_as_a_conflict() -> None:
@@ -160,4 +202,5 @@ def test_uv_refuses_every_us_and_uk_combination(args: tuple[str, ...]) -> None:
     result = _uv_export(*args)
 
     assert result.returncode != 0
-    assert "incompatible with the declared conflicts" in result.stderr
+    # uv wraps a long error at the terminal width, which differs between runners.
+    assert "incompatible with the declared conflicts" in " ".join(result.stderr.split())

@@ -2,19 +2,36 @@
 
 Numerical operations and verdicts belong to the composed graph. This module
 resolves requests, executes graph endpoints and atomically materializes their
-stored artifacts. Publication and signing remain explicit external services.
+stored artifacts. Publication remains an explicit external service.
 
 ``--release-role`` declares which UK dataset line the run builds and is
 required (microcosm#823): ``dense`` is the K-clone joint national + local
 surface under the local doctrine; ``national`` is the certified national
 line, the bound spine checkpoint solved as bound under the national doctrine
 (:mod:`microcosm.build.uk_runtime.graph_national`), with the seam-shaped
-evidence (``build_record.json``, the signed calibration-seam gate report,
+evidence (``build_record.json``, the calibration-seam gate report,
 the diagnostics, the frozen registries, the schema-4 national manifest;
 :mod:`microcosm.build.uk_runtime.national_role`) materialised from the
 graph's stored artifacts. Both lines are built here through the graph. The
 role supplies every unset solve default and refuses the other role's flags
-through :mod:`microcosm.build.uk_runtime.rowwise_cli`.
+through :mod:`microcosm.build.uk_runtime.rowwise_cli`. The dense line builds
+only on a geography-first spine: :func:`prepare_full_build` refuses any other
+before it pins an input or composes a graph
+(:mod:`microcosm.build.uk_runtime.spine_posture`, microcosm#931), and takes the
+spine's geographic clone count, sampling and areas as its own: its targets,
+measures and pool run on the spine's version as it stands, and the run's
+recorded clone count and rung are the spine's. Its engine blocks are one or
+the spine's K, and a release candidate needs an unsampled spine of the
+doctrine's K, built as a release candidate, whose geography binding is a
+release's (:func:`~microcosm.build.uk_runtime.country_adapter.uk_spine_geography_binding_failures`);
+on a bound spine its recorded resource and stage artifact pins must be the
+package's and its area definition the one the conditioned supports, which the
+build then takes, compose.
+The national line builds only on a geography-first spine of one geographic
+clone, and only once the degenerate-surface register's area-basis exclusion
+is signed for the national line and in force on the build's review date:
+:func:`prepare_national_build` refuses otherwise before it pins the input or
+does any engine work (microcosm#931).
 ``tools/build_uk_rowwise_candidate.py`` and ``tools/build_uk_full.py`` are
 stubs over :func:`main`, so every UK line is built by this one command.
 
@@ -35,7 +52,9 @@ read a rowwise-tool build.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
+import io
 import json
 import sys
 import tempfile
@@ -45,6 +64,7 @@ from collections.abc import Callable, Collection, Mapping
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
 
@@ -60,16 +80,17 @@ from microcosm.build.run_outcome import (
 from microcosm.build.termination import BuildTerminatedError, raise_on_sigterm
 from microcosm.graph import (
     ArtifactInput,
+    CompiledGraph,
     ContentStore,
     Graph,
     KernelRegistry,
     SourceRef,
+    StoreMiss,
     compile_graph,
     graph_to_json,
     run_graph,
 )
 from microcosm.graph.canonical import canonical_json
-from microcosm.graph.codecs import load_raw_bytes
 
 from ..logbook_adoption import (
     AttemptState,
@@ -87,18 +108,16 @@ from ..staging_cli import (
     validate_staged_dataset_arguments,
     validate_staging_arguments,
 )
-from ..staging_dataset import SHA256SUMS_FILENAME, refresh_sha256sums_entry
-from . import country_adapter, national_role
-from .atomic_area_support import (
-    IDENTITY_COLUMN,
-    uk_atomic_assignment_definition,
+from ..staging_dataset import (
+    AT_BUILD_RECORD_KEY,
+    HANDOVER_RECORD_KEY,
+    SHA256SUMS_FILENAME,
+    StagedBundleHandOver,
+    at_build_record,
+    handover_record,
+    refresh_sha256sums_entry,
 )
-from .atomic_area_support import (
-    SOURCES as ATOMIC_SUPPORT_SOURCES,
-)
-from .atomic_area_support import (
-    SYSTEMS as ATOMIC_SUPPORT_SYSTEMS,
-)
+from . import national_role
 from .calibration_run import (
     _write_json,
     load_bound_spine_checkpoint,
@@ -107,6 +126,15 @@ from .calibration_run import (
     spine_provenance_from_sidecar,
 )
 from .chronicle_feed import load_uk_chronicle_feed
+from .country_adapter import (
+    uk_spine_definition_failures,
+    uk_spine_geography_binding_failures,
+)
+from .dataset_size import (
+    UK_SIZE_L2_ANCHORS,
+    UK_SIZE_L2_BASES,
+    uk_size_search_bracket,
+)
 from .frs_release import load_uk_frs_release
 from .full_certification import (
     append_uk_full_certification_node,
@@ -135,9 +163,10 @@ from .graph_national import (
     register_uk_national_kernels,
     replay_uk_dense_gate_battery,
     replay_uk_national_gate_battery,
+    solved_national_measure_exclusions,
+    solved_national_registry,
     uk_national_graph,
 )
-from .graph_population import GEOGRAPHY_ASSIGNMENTS
 from .graph_targets import TARGET_SELECTION_TYPE, registry_from_payload
 from .graph_terminal import (
     FULL_DIAGNOSTICS_CSV_TYPE,
@@ -155,9 +184,15 @@ from .graph_terminal import (
     register_uk_terminal_kernels,
     rowwise_candidate_manifest_from_graph,
 )
+from .inspection_export import (
+    register_uk_inspection_export_kernel,
+    use_inspection_export,
+)
+from .local_doctrine import UK_LOCAL_L0_SEARCH_FLOOR, UK_LOCAL_ROW_METADATA_RULES
 from .national_doctrine import uk_doctrine_with_overrides
 from .national_frame import (
     load_uk_national_frame,
+    require_uk_producer_isa_income_contract,
     uk_release_export_frame,
     write_uk_national_frame,
 )
@@ -168,6 +203,7 @@ from .rowwise_cli import (
     REPOSITORY,
     candidate_clone_counts_argument,
     candidate_identity_digest,
+    cli_size_l2,
     git_commit,
     git_dirty,
     json_text,
@@ -188,7 +224,6 @@ from .rowwise_posture import (
 )
 from .rowwise_staging import (
     STAGED_DATASET_PHASES,
-    STAGING_UPLOAD_INTERVAL_SECONDS,
     block_staging_run_bundle,
     create_staging_run_bundle,
     emit_calibration_progress,
@@ -207,7 +242,19 @@ from .rowwise_staging import (
     thinned_epochs,
 )
 from .size_checkpoint import uk_size_checkpoint_identity
+from .solve_scope import UK_GATE_ONLY_RESOURCES, UK_POST_SOLVE_RESOURCES
+from .spine_posture import (
+    require_geography_first_spine,
+    require_national_exclusion_signed,
+    require_national_spine,
+    spec_roster,
+    stage_roster,
+)
 from .staging import UK_STAGED_DATASET_REPOSITORY, UK_STAGING_REPOSITORY
+from .weight_year import uk_dataset_year_frame
+
+if TYPE_CHECKING:
+    from microcosm.build.staging_v2 import StagingRunBundleWriterV2
 
 # The names the rowwise tool's tests call on either driver.
 _validate_cli_args = validate_cli_args
@@ -216,6 +263,7 @@ __all__ = [
     "UK_ROWWISE_DENSE_POSTURE",
     "PreparedUKFullBuild",
     "PreparedUKNationalBuild",
+    "SolveReuseError",
     "execute_full_build",
     "execute_national_build",
     "main",
@@ -226,18 +274,17 @@ __all__ = [
 ]
 
 #: The graph's full terminal gate document (every declared UK gate), as the
-#: evidence materialization names it. The package binds its bytes; the signed
+#: evidence materialization names it. The package binds its bytes; the
 #: local battery report takes the posture's ``*.local_gates.json`` name.
 FULL_GATE_REPORT_FILENAME = "uk.full.gates.calibrated.gate_report.json"
 
-#: CLI labels for the three UK atomic-area support systems, in SYSTEMS order.
-_SUPPORT_ARGUMENTS = dict(
-    zip(ATOMIC_SUPPORT_SYSTEMS, ("ew", "scotland", "ni"), strict=True)
-)
 
-
-def _run_graph_with_progress(compiled, *, execution=None, **kwargs):
+def _run_graph_with_progress(compiled, *, retain_populations, execution=None, **kwargs):
     """Run a graph and emit one lightweight update per completed node.
+
+    ``retain_populations`` names the versions the caller reads from the
+    returned manifest, often none. The run frees every other version once
+    nothing reads it, so each phase says what it keeps.
 
     ``execution`` (node id to cache hit) collects how this attempt reached each
     node. The first run to reach a node decides: a later run in the same
@@ -262,6 +309,7 @@ def _run_graph_with_progress(compiled, *, execution=None, **kwargs):
 
     manifest = run_graph(
         compiled,
+        retain_populations=retain_populations,
         _population_observer=observe,
         _population_observer_detach=False,
         **kwargs,
@@ -370,10 +418,11 @@ def _target_geographies(value: str) -> tuple[str, ...] | None:
     if (
         not levels
         or len(levels) != len(set(levels))
-        or set(levels) - {"country", "region", "constituency", "la"}
+        or set(levels) - {"country", "region", "constituency", "la", "brma"}
     ):
         raise argparse.ArgumentTypeError(
-            "Use all or a comma-separated subset of country,region,constituency,la."
+            "Use all or a comma-separated subset of "
+            "country,region,constituency,la,brma."
         )
     return levels
 
@@ -418,34 +467,30 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=sha256_argument,
         help="Pinned SHA-256 of --input-h5 (required with --input-h5).",
     )
+    # The supports a release candidate on a bound spine recomputes the
+    # spine's area definition from. They bind nothing: the dense line takes
+    # its areas from the spine (microcosm#931).
+    from .spine_build import SPINE_SUPPORT_FLAGS
+
+    for system, flag in SPINE_SUPPORT_FLAGS.items():
+        parser.add_argument(
+            flag,
+            type=Path,
+            help=(
+                f"With --input-h5 and --release-candidate only: the {system} "
+                "conditioned atomic-area support the bound spine's areas were "
+                "drawn on, held to sources.yaml's conditioned register. The "
+                "build recomputes the spine's area definition from the three "
+                "and refuses a spine whose geography binding names another; "
+                "nothing is drawn from them (microcosm#931)."
+            ),
+        )
     parser.add_argument(
         "--ladder",
         type=Path,
         help="Full-UK OA geography ladder NPZ (required by the dense role).",
     )
     parser.add_argument("--ladder-sha256", type=sha256_argument)
-    parser.add_argument(
-        "--geography-assignment",
-        choices=GEOGRAPHY_ASSIGNMENTS,
-        default="atomic",
-        help=(
-            "Dense role: atomic (default) is the identity-keyed single-stage "
-            "draw on the three UK atomic-area supports; legacy is the sequential "
-            "ladder draw, for measurement builds only."
-        ),
-    )
-    for system, label in _SUPPORT_ARGUMENTS.items():
-        parser.add_argument(
-            f"--atomic-support-{label}",
-            type=Path,
-            dest=f"atomic_support_{label}",
-            help=f"Atomic-area support NPZ for {system} (dense role, required with atomic).",
-        )
-        parser.add_argument(
-            f"--atomic-support-sha256-{label}",
-            type=sha256_argument,
-            dest=f"atomic_support_sha256_{label}",
-        )
     parser.add_argument(
         "--ledger-facts",
         type=Path,
@@ -457,21 +502,37 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--register-json", type=Path)
     parser.add_argument("--input-mass-reference", type=Path)
     parser.add_argument(
+        "--reference-surface",
+        type=Path,
+        help=(
+            "Dense role: the export surface and carried inputs of the dense "
+            "line's current build (reference_surface.json from "
+            "tools/resolve_uk_reference.py), which the export-surface and "
+            "input-coverage gates compare with (microcosm#1095)."
+        ),
+    )
+    parser.add_argument(
         "--native-scorecard",
         type=Path,
-        help="Measured incumbent-surface comparison bound to immutable candidate.json and its exact output bytes.",
+        help=(
+            "Optional diagnostic: a measured incumbent-surface comparison bound "
+            "to immutable candidate.json and its exact output bytes."
+        ),
     )
     parser.add_argument(
         "--matched-size-scorecard",
         type=Path,
-        help="Additional measured comparison with both populations at requested k.",
+        help=(
+            "Optional diagnostic: a further measured comparison with both "
+            "populations at the requested k."
+        ),
     )
     parser.add_argument(
         "--target-geographies",
         type=_target_geographies,
         default=None,
         metavar="all|country,...",
-        help="Default all: calibrate all applicable geographies together. country is an explicit filter in this same build.",
+        help="Default all: calibrate all applicable geographies together. country is an explicit filter in this same build; brma (Scotland's BRMA rent rows) binds on the BRMAs the spine reads off its areas. In the dense role, a selection without country stops the build at uk_universal_credit_coverage, which needs the two country-level Universal Credit rows.",
     )
     parser.add_argument(
         "--households-only",
@@ -481,12 +542,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--n-clones",
         type=int,
-        help="Geographic pool copies K; defaults to the role's doctrine clone count.",
+        help=(
+            "Dense role: an assertion of the bound spine's geographic clone "
+            "count K, which the build takes from the spine; refused where it "
+            "differs from the spine's, and with --candidate-clone-counts."
+        ),
     )
     parser.add_argument(
         "--candidate-clone-counts",
         type=candidate_clone_counts_argument,
-        help="Dry-run only comma-separated candidate clone counts.",
+        help=(
+            "Dry-run only, with --spine-request: comma-separated candidate "
+            "clone counts, each planned as the spine request's --n-clones."
+        ),
     )
     parser.add_argument(
         "--dataset-households",
@@ -497,14 +565,28 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--sample-fraction",
         type=float,
         default=1.0,
-        help="Optional pool sampling before cloning. Cannot resample an already sampled source spine.",
+        help=(
+            "Refused other than 1.0: the dense line takes its sampling from "
+            "the spine it binds; sample the spine at its own build."
+        ),
     )
     parser.add_argument(
-        "--sample-seed", type=int, help="Dense role only; defaults to the spine seed."
+        "--sample-seed",
+        type=int,
+        help="Refused: the dense line takes its sampling seed from its spine.",
     )
     parser.add_argument("--seed", type=int, help="Defaults to the role's seed.")
     parser.add_argument("--selection-seed", type=int)
-    parser.add_argument("--selection-pi-hi", type=float, default=1.0)
+    parser.add_argument(
+        "--selection-pi-hi",
+        type=float,
+        default=None,
+        help=(
+            "Inclusion-probability ceiling of the exact-count draw. Defaults to the "
+            "doctrine's 0.5 with --dataset-households, 1.0 otherwise."
+        ),
+    )
+    size_bracket = "[{:g}, {:g}]".format(*uk_size_search_bracket())
     parser.add_argument(
         "--selection-initial-lambda",
         type=float,
@@ -516,19 +598,56 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "there when the draw is feasible and within tolerance; a stale "
             "value costs probes, not feasibility (a warm and a cold search may "
             "settle on different penalties inside the budget window). Requires "
-            "--dataset-households."
+            "--dataset-households, and must lie in the size search's L0 bracket "
+            f"{size_bracket} (microcosm#1301): refused outside it, never clamped."
         ),
     )
     parser.add_argument(
         "--baseline-pi-floor",
         type=float,
-        default=0.0,
+        default=None,
         help=(
             "Floor on the inclusion probability the refit's Horvitz-Thompson "
             "baseline divides each selected row's dense weight by (microcosm#355). "
-            "0 (default) is the untrimmed baseline. Requires --dataset-households."
+            "Defaults to the doctrine's 0.5 with --dataset-households; 0 is the "
+            "untrimmed baseline. Requires --dataset-households."
         ),
     )
+    for size_stage, weights, default_note in (
+        (
+            "selection",
+            "the informed L0 size search's pre-gate weights",
+            "off by default",
+        ),
+        (
+            "refit",
+            "the exact-count refit's weights",
+            "with --dataset-households and no refit L2 flag, the doctrine's "
+            "chi-square penalty toward uniform weights at λ 0.0216; 0 turns it off",
+        ),
+    ):
+        parser.add_argument(
+            f"--{size_stage}-l2-lambda",
+            type=float,
+            default=None,
+            help=(
+                f"A chi-square L2 penalty on {weights} toward their anchor "
+                f"(microcosm#1124); {default_note}. Candidate-only; requires "
+                "--dataset-households."
+            ),
+        )
+        parser.add_argument(
+            f"--{size_stage}-l2-anchor",
+            choices=UK_SIZE_L2_ANCHORS,
+            default=None,
+            help=(
+                "'initial' (the stage's starting weights; the refit's is the "
+                "normalized Horvitz-Thompson baseline) or 'uniform' (their mean)."
+            ),
+        )
+        parser.add_argument(
+            f"--{size_stage}-l2-basis", choices=UK_SIZE_L2_BASES, default=None
+        )
     parser.add_argument(
         "--no-size-checkpoint",
         action="store_true",
@@ -546,20 +665,82 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--target-weight-rule",
-        choices=("uniform", "grain_equal", "family_equal"),
+        choices=(
+            "uniform",
+            "grain_equal",
+            "family_equal",
+            "loss_family_equal",
+            *UK_LOCAL_ROW_METADATA_RULES,
+        ),
         help="Defaults to the role's doctrine; any other admitted rule is a receipted override.",
     )
-    parser.add_argument("--engine-blocks", type=int, default=1)
+    parser.add_argument(
+        "--engine-blocks",
+        type=int,
+        default=1,
+        help=(
+            "Dense role: engine resolution blocks, 1 (the default) or one per "
+            "geographic clone, the spine's K; any other count is refused."
+        ),
+    )
     parser.add_argument("--source-year", type=int)
     parser.add_argument("--calibration-year", type=int)
-    parser.add_argument("--source-lineage-modulus", type=int)
     parser.add_argument(
-        "--expected-constituency-vintage",
-        help="Dense role only: constituency vintage required from the ladder.",
+        "--rotated-holdout",
+        action="store_true",
+        help=(
+            "Dense only: run the five-fold rotated local holdout, an opt-in "
+            "report-only diagnostic (microcosm#1301). Each fold repeats the "
+            "dense solve and, in a sized build, the size search and refit. "
+            "Without it the holdout is recorded as not requested and the "
+            "release claims no out-of-sample fit."
+        ),
     )
-    parser.add_argument("--skip-holdout", action="store_true")
-    parser.add_argument("--release-candidate", action="store_true")
-    parser.add_argument("--review-date", type=date.fromisoformat, default=date.today())
+    parser.add_argument(
+        "--inspection-export",
+        action="store_true",
+        help=(
+            "Candidate-only: export, package and stage the H5 for inspection "
+            "even when a structural full-build gate blocks the artifact. The "
+            "bundle stays unreleasable and the exit status still reports the "
+            "block. Refused with --release-candidate."
+        ),
+    )
+    parser.add_argument(
+        "--release-candidate",
+        action="store_true",
+        help=(
+            "Dense role: certify a release candidate. The spine must be "
+            "unsampled, at the doctrine's "
+            f"{UK_ROWWISE_DENSE_POSTURE.clone_count} geographic clones, built "
+            "as a release candidate, with a release's geography binding "
+            "(microcosm#931)."
+        ),
+    )
+    parser.add_argument(
+        "--review-date",
+        type=date.fromisoformat,
+        default=date.today(),
+        help=(
+            "The solve clock (default today): the date target compilation and "
+            "the source preflight evaluate reviewed entries on, and the "
+            "calibrated gates too unless --gate-review-date is given. A build "
+            "that reuses an earlier build's solve repeats its review date, so "
+            "a build whose solve a second build will reuse should name it."
+        ),
+    )
+    parser.add_argument(
+        "--gate-review-date",
+        type=date.fromisoformat,
+        default=None,
+        help=(
+            "Dense only: the calibrated gates' clock, the date they evaluate "
+            "their reviewed exclusions on (microcosm#1301); defaults to "
+            "--review-date. Never earlier than it, nor later than today. Only "
+            "the calibrated gate node and what follows it re-key, so a second "
+            "build at a gate-only sign-off reuses the first build's solve."
+        ),
+    )
     parser.add_argument(
         "--resume-size-checkpoint",
         type=Path,
@@ -578,18 +759,20 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="National role only: allow a Ledger artifact whose feed commit is not the committed Chronicle pin.",
     )
     parser.add_argument(
-        "--incumbent-h5",
+        "--reference-h5",
         type=Path,
-        help="National role only: the incumbent dataset the finished candidate is evaluated against.",
+        help=(
+            "National role only: the current national build the finished "
+            "candidate is compared with (microcosm#1095)."
+        ),
     )
     parser.add_argument(
-        "--incumbent-sha256",
-        help="National role only: the incumbent's SHA-256, verified before it is read.",
-    )
-    parser.add_argument(
-        "--incumbent-label",
-        default="enhanced_frs_2024_25",
-        help="National role only: the incumbent's label in the score receipt.",
+        "--reference-record",
+        type=Path,
+        help=(
+            "National role only: the cut's record of that build "
+            "(tools/resolve_uk_reference.py), checked against the file."
+        ),
     )
     parser.add_argument(
         "--logbook-prev-row-digest",
@@ -602,10 +785,32 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--graph-store",
         type=Path,
-        help="Persistent shared graph store; default <out>/.graph-store.",
+        help=(
+            "Persistent shared graph store; default <out>/.graph-store. A "
+            "build whose solve a second build will reuse should name it, and "
+            "--require-solve-reuse requires it."
+        ),
     )
     parser.add_argument(
         "--resume", choices=("auto", "require", "forbid"), default="auto"
+    )
+    parser.add_argument(
+        "--require-solve-reuse",
+        action="store_true",
+        help=(
+            "Dense only: before calibrating, require every node the calibrated "
+            "gates depend on (the spine, targets, preflight, solve, size stages "
+            "and holdout) from --graph-store, and fail with SolveReuseError "
+            "naming the missing nodes rather than re-solve (microcosm#1301). "
+            "The calibrated gates, export and certification still run. Needs "
+            "build 1's store named by --graph-store and an --out that holds no "
+            "earlier attempt (no build.json, failure.json or Logbook spool "
+            "row), and refuses a gate clock (--gate-review-date, else "
+            "--review-date) outside the window of an entry the build depends "
+            "on: before an in-line gate-only or degenerate-register sign-off's "
+            "approved_on, or after the expiry of one of them or of a measure "
+            "exclusion the solve applied. Refused with --resume forbid."
+        ),
     )
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument(
@@ -613,11 +818,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Validate the request and print the compiled operation inventory without fitting or writing files.",
     )
-    add_staging_arguments(
-        parser,
-        repository=UK_STAGING_REPOSITORY,
-        default_upload_interval_seconds=STAGING_UPLOAD_INTERVAL_SECONDS,
-    )
+    add_staging_arguments(parser, repository=UK_STAGING_REPOSITORY)
     add_staged_dataset_arguments(parser, repository=UK_STAGED_DATASET_REPOSITORY)
     args = parser.parse_args(argv)
     validate_staging_arguments(parser, args)
@@ -653,59 +854,6 @@ def _input_record(path: Path, pin: dict, *, pinned: bool) -> dict:
         "sha256": str(pin["sha256"]),
         "bytes": int(pin["size_bytes"]),
         "pin_verified": bool(pinned),
-    }
-
-
-def _prepare_geography(
-    args: argparse.Namespace, pins: dict, sources: dict[str, Path]
-) -> tuple[dict | None, dict]:
-    """Pin the three supports and declare the identity-keyed assignment.
-
-    The definition is the UK adapter's declaration over the admitted support
-    bytes at the build seed; its sha256 (and every keyed draw) moves iff a
-    support artifact or the seed moves. Each support enters ``pins`` as a
-    flat pin role named by its graph source, so the Logbook input-pins
-    digest, the candidate identity digest and the size-checkpoint identity
-    all bind it. Legacy builds bind nothing here.
-    """
-    if args.geography_assignment != "atomic":
-        return None, {"assignment": "legacy"}
-    # A release candidate builds on the registered supports (sources.yaml,
-    # the provenance register): the operator's pin proves the bytes are the
-    # ones requested, the register proves they are the ones reviewed.
-    register = (
-        country_adapter.uk_atomic_support_register()
-        if getattr(args, "release_candidate", False)
-        else None
-    )
-    support_pins = {}
-    payloads = {}
-    for system, label in _SUPPORT_ARGUMENTS.items():
-        path = getattr(args, f"atomic_support_{label}")
-        if path is None:
-            raise ValueError(
-                "Atomic geography assignment requires --atomic-support-ew, "
-                "--atomic-support-scotland and --atomic-support-ni."
-            )
-        pin = _pin(path, getattr(args, f"atomic_support_sha256_{label}"))
-        if register is not None and pin != register[system]:
-            raise ValueError(
-                f"--release-candidate requires the registered atomic-area support "
-                f"for --atomic-support-{label}: sha256 {pin['sha256']} "
-                f"({pin['size_bytes']} bytes) is not the sources.yaml row "
-                f"{register[system]['sha256']} ({register[system]['size_bytes']} bytes)."
-            )
-        pins[ATOMIC_SUPPORT_SOURCES[system]] = pin
-        support_pins[system] = pin
-        payloads[system] = load_raw_bytes(path)
-        sources[ATOMIC_SUPPORT_SOURCES[system]] = path
-    definition = uk_atomic_assignment_definition(payloads, seed=args.seed)
-    return definition, {
-        "assignment": "atomic",
-        "definition_sha256": hashlib.sha256(canonical_json(definition)).hexdigest(),
-        "support_pins": support_pins,
-        "identity": IDENTITY_COLUMN,
-        "stream": list(definition["stream"]),
     }
 
 
@@ -773,11 +921,378 @@ def _require_gate_kernel_completed(manifest, node_id: str) -> None:
             )
 
 
+def _read_spine_sidecar(path: Path) -> dict:
+    """A bound spine's build sidecar as a JSON object.
+
+    The refusals are ``load_bound_spine_checkpoint``'s, word for word, so a
+    sidecar that cannot be read is refused alike whichever reader meets it
+    first.
+    """
+    if not path.is_file():
+        raise ValueError(f"input H5 build sidecar absent: {path}")
+    try:
+        sidecar = json.loads(path.read_bytes())
+    except (json.JSONDecodeError, UnicodeError) as exc:
+        raise ValueError(f"input H5 build sidecar is invalid JSON: {path}") from exc
+    if not isinstance(sidecar, dict):
+        raise ValueError(f"input H5 build sidecar must be a JSON object: {path}")
+    return sidecar
+
+
+def _spine_request_roster() -> tuple[tuple[str, ...], dict[str, tuple[str, ...]]]:
+    """The stage names and operation kinds a spine request runs.
+
+    Every request runs the packaged UK spec's whole roster: no spine argument
+    selects stages, and the spine build derives its roster from that spec,
+    refusing a spine graph that disagrees with it. So the roster is read off
+    the spec, without parsing the request or composing its spine.
+    """
+    from microcosm.build.country_spec import load_country_spec
+
+    return spec_roster(load_country_spec("uk"))
+
+
+def _require_geography_first_spine(args: argparse.Namespace) -> None:
+    """Refuse a spine that does not assign areas, before any input is pinned.
+
+    The dense line builds only on a geography-first spine (microcosm#931;
+    :mod:`~microcosm.build.uk_runtime.spine_posture`). A bound spine
+    (``--input-h5``) is read off its build sidecar: the stages it ran, their
+    operation kinds and its ``geography`` block. A spine request's stage names
+    and operation kinds are read off the packaged spec it runs
+    (:func:`_spine_request_roster`); its spine runs inside the dense build's
+    own graph, so it has no block to read. The check only refuses: it reads
+    the sidecar before the spine is pinned, the bound checkpoint is still
+    authenticated after it, and :func:`prepare_full_build` checks the roster
+    it then binds again, the authenticated sidecar's or the composed spine's.
+    """
+    if args.input_h5 is not None:
+        sidecar = _read_spine_sidecar(
+            Path(args.input_sidecar or args.input_h5.with_suffix(".build.json"))
+        )
+        require_geography_first_spine(
+            sidecar.get("stages"), sidecar.get("operations"), sidecar.get("geography")
+        )
+    else:
+        stages, operations = _spine_request_roster()
+        require_geography_first_spine(stages, operations, from_sidecar=False)
+
+
+def _spine_request_arguments(args: argparse.Namespace) -> list[str]:
+    """The spine request's command arguments, as the spine build parses them.
+
+    ``--spine-h5`` is an output control of the checkpoint command: where the
+    request names none, one under ``--out`` is added. Preparation uses it only
+    for path configuration; the full graph writes its own H5.
+    """
+    raw_arguments = json.loads(args.spine_request.read_text())
+    if not isinstance(raw_arguments, list) or not all(
+        isinstance(x, str) for x in raw_arguments
+    ):
+        raise ValueError("The spine request must be a JSON array of command arguments.")
+    if "--spine-h5" not in raw_arguments and not any(
+        x.startswith("--spine-h5=") for x in raw_arguments
+    ):
+        raw_arguments += ["--spine-h5", str(args.out / "spine.h5")]
+    return raw_arguments
+
+
+def _spine_rung_token(args: argparse.Namespace) -> str:
+    """The rung token a dense attempt's build id carries: its spine's.
+
+    The id is minted before preparation reads the spine, so the rung is read
+    ahead, unauthenticated and for the label only: off the bound spine's build
+    sidecar (``--input-h5``) or the spine request's ``--sample-fraction``.
+    Where this early read cannot place the spine, the label is f100, and
+    preparation then reports the real error; it also refuses an attempt whose
+    label is not its bound spine's rung (microcosm#931).
+    """
+    fraction: object = 1.0
+    try:
+        if args.input_h5 is not None:
+            sidecar = _read_spine_sidecar(
+                Path(args.input_sidecar or args.input_h5.with_suffix(".build.json"))
+            )
+            sampling = sidecar.get("sampling") or {}
+            if isinstance(sampling, Mapping):
+                fraction = float(sampling.get("fraction", 1.0))
+        elif args.spine_request is not None:
+            from .spine_build import parse_uk_spine_args
+
+            # The spine's own parser, quietly: a request it refuses exits
+            # through argparse, and preparation reports that refusal.
+            with contextlib.redirect_stderr(io.StringIO()):
+                fraction = float(
+                    parse_uk_spine_args(_spine_request_arguments(args)).sample_fraction
+                )
+    except (OSError, TypeError, ValueError, SystemExit):
+        fraction = 1.0
+    return UK_SAMPLE_RUNG_TOKENS.get(fraction, UK_SAMPLE_RUNG_TOKENS[1.0])
+
+
+def _spine_sampling(fraction: float, seed: object) -> dict[str, object]:
+    """A spine's sampling as the dense build binds it: its rung, and the seed
+    it drew with (none at f100, where the root draws nothing).
+
+    A fraction that is not a scale-ladder rung is refused here, before the
+    run records it, naming the rungs only (microcosm#931).
+    """
+    fraction = float(fraction)
+    if fraction not in UK_SAMPLE_RUNG_TOKENS:
+        raise ValueError(
+            "The spine's sampling fraction is not a scale-ladder rung (one of "
+            + ", ".join(sorted(UK_SAMPLE_RUNG_TOKENS.values()))
+            + "): the dense line's rung is its spine's (microcosm#931)."
+        )
+    sampled = fraction != 1.0
+    return {
+        "fraction": fraction,
+        "seed": int(seed) if sampled and seed is not None else None,
+        "sampled": sampled,
+        "rung_token": UK_SAMPLE_RUNG_TOKENS[fraction],
+    }
+
+
+def _bound_spine_binding(sidecar: Mapping[str, object]) -> dict[str, object]:
+    """What a bound spine's authenticated sidecar binds the dense build to.
+
+    Its geographic clone count K (one where a sidecar predates the record, and
+    held to the frame's by the checkpoint authentication), its sampling (its
+    root's receipt, none at f100), its release posture and its geography block
+    with K beside it (microcosm#931).
+    """
+    clones = int(sidecar.get("geographic_clone_count", 1))
+    sampling = sidecar.get("sampling") or {}
+    return {
+        "geographic_clone_count": clones,
+        "sampling": _spine_sampling(
+            sampling.get("fraction", 1.0), sampling.get("seed")
+        ),
+        "release_posture": sidecar.get("release_posture"),
+        "geography": {
+            **dict(sidecar.get("geography") or {}),
+            "geographic_clone_count": clones,
+        },
+    }
+
+
+def _requested_spine_binding(
+    raw: argparse.Namespace, geography: Mapping[str, object] | None
+) -> dict[str, object]:
+    """What a spine request binds the dense build to: the request's
+    ``--n-clones``, ``--sample-fraction`` and ``--sample-seed``, the release
+    posture the spine build's sidecar writer gives the same request, and the
+    ``geography`` block its preparation composed, through the helper the
+    sidecar writer calls (``country_adapter.uk_spine_geography_binding``),
+    with K beside it (microcosm#931). The in-graph spine writes no sidecar,
+    so its preparation's block stands in for one: a spine whose roster runs
+    no area draw composes none, and its binding carries K alone."""
+    clones = int(raw.n_clones)
+    return {
+        "geographic_clone_count": clones,
+        "sampling": _spine_sampling(raw.sample_fraction, raw.sample_seed),
+        "release_posture": (
+            "non_release_smoke"
+            if raw.smoke
+            else "release_candidate"
+            if raw.release_candidate
+            else "development"
+        ),
+        "geography": {**dict(geography or {}), "geographic_clone_count": clones},
+    }
+
+
+def _without_spine_option(arguments: list[str], flag: str) -> list[str]:
+    """A spine request's arguments without ``flag`` and its value."""
+    kept: list[str] = []
+    skip = False
+    for item in arguments:
+        if skip:
+            skip = False
+        elif item == flag:
+            skip = True
+        elif not item.startswith(f"{flag}="):
+            kept.append(item)
+    return kept
+
+
+def _bind_spine_arguments(
+    args: argparse.Namespace,
+    binding: Mapping[str, object],
+    *,
+    requested: bool = False,
+) -> None:
+    """Make the run's clone count and sampling the bound spine's (microcosm#931).
+
+    The dense line takes K, the sampling rung and its seed from the spine it
+    binds, so the recorded run parameters, the identity digest, the size
+    checkpoint's identity and the Logbook rung are the spine's. An explicit
+    ``--n-clones`` is an assertion of the spine's K: one that differs is
+    refused, naming both K, and on a spine request (``requested``) pointing
+    at the request's own ``--n-clones``. ``--engine-blocks`` must be one or
+    the spine's K, and is refused otherwise, naming K.
+    """
+    clones = int(binding["geographic_clone_count"])
+    explicit = getattr(args, "_explicit_arguments", frozenset())
+    if "n_clones" in explicit and args.n_clones != clones:
+        if requested:
+            raise ValueError(
+                f"--n-clones {args.n_clones} differs from the spine request's "
+                f"--n-clones K = {clones}: the dense line takes K from its "
+                "spine; set the clone count in the spine request (microcosm#931)."
+            )
+        raise ValueError(
+            f"--n-clones {args.n_clones} differs from the bound spine's "
+            f"geographic clone count K = {clones}: the dense line takes K "
+            "from its spine (microcosm#931)."
+        )
+    if args.engine_blocks not in {1, clones}:
+        raise ValueError(
+            "--engine-blocks is neither one nor the spine's geographic clone "
+            f"count K = {clones}: the engine resolves the pool in one block or "
+            "one block per clone (microcosm#931)."
+        )
+    sampling = binding["sampling"]
+    args.n_clones = clones
+    args.sample_fraction = float(sampling["fraction"])
+    if sampling["seed"] is not None:
+        args.sample_seed = int(sampling["seed"])
+
+
+def _bound_spine_release_supports(
+    args: argparse.Namespace,
+) -> dict[str, bytes] | None:
+    """The conditioned supports a release candidate on a bound spine is held
+    to, by system, or ``None`` for any other build (microcosm#931).
+
+    A bound spine's sidecar names the definition its areas were drawn under
+    by its SHA-256, which the build recomputes from the conditioned supports
+    (``country_adapter.uk_spine_definition_failures``). So a release
+    candidate on ``--input-h5`` requires the three ``--spine-support-*``
+    flags (``spine_build.SPINE_SUPPORT_FLAGS``), each a file sources.yaml's
+    conditioned register holds
+    (``spine_build.registered_atomic_support_payloads``). A spine request's
+    preparation composes the definition from its own supports, and a build
+    that is not a release candidate reads nothing from them, so the flags are
+    refused on both. The refusals name flags only, and come before any input
+    is pinned.
+    """
+    from .spine_build import (
+        SPINE_SUPPORT_FLAGS,
+        _atomic_support_argument,
+        registered_atomic_support_payloads,
+    )
+
+    paths = {
+        system: getattr(args, _atomic_support_argument(flag), None)
+        for system, flag in SPINE_SUPPORT_FLAGS.items()
+    }
+    if not (args.release_candidate and args.input_h5 is not None):
+        given = [
+            flag
+            for system, flag in SPINE_SUPPORT_FLAGS.items()
+            if paths[system] is not None
+        ]
+        if given:
+            raise ValueError(
+                f"{', '.join(given)}: only a release candidate on a bound spine "
+                "(--input-h5 with --release-candidate) reads the conditioned "
+                "supports, to recompute that spine's area definition "
+                "(microcosm#931)."
+            )
+        return None
+    missing = [
+        flag for system, flag in SPINE_SUPPORT_FLAGS.items() if paths[system] is None
+    ]
+    if missing:
+        raise ValueError(
+            f"--release-candidate on a bound spine requires {', '.join(missing)}: "
+            "the conditioned atomic-area supports its areas were drawn on, from "
+            "which the build recomputes its area definition (microcosm#931)."
+        )
+    return registered_atomic_support_payloads(paths, flags=SPINE_SUPPORT_FLAGS)
+
+
+def _require_release_candidate_spine(
+    binding: Mapping[str, object],
+    *,
+    clone_count: int,
+    sidecar: Mapping[str, object] | None = None,
+    supports: Mapping[str, bytes] | None = None,
+) -> None:
+    """Refuse a release candidate on a spine a release cannot build on.
+
+    A dense release builds on a spine of the doctrine's ``clone_count``
+    geographic clones, which the spine build made as a release candidate (its
+    ``release_posture``), whose areas are the release line's: its geography
+    binding passes
+    :func:`~microcosm.build.uk_runtime.country_adapter.uk_spine_geography_binding_failures`
+    (microcosm#931). A sampled spine is refused before this, where its rung is
+    read. A spine request's binding carries the block its preparation
+    composed, through the helper the sidecar writer calls, so both routes are
+    held to the same check; a spine that runs no area draw, a bound spine
+    built before its area stages among them, records no block, and a release
+    candidate on one is refused here, as recording no geography binding.
+
+    A bound spine may have been built at another commit, so it is held to the
+    package this build runs from as well: its authenticated build
+    ``sidecar``'s ``resource_pins`` and ``stage_artifact_pins`` must be the
+    package's for the stages it ran
+    (:func:`~microcosm.build.uk_runtime.spine_build.uk_spine_package_pin_failures`),
+    and its block's ``definition_sha256`` must name the definition the
+    conditioned ``supports`` compose
+    (:func:`~microcosm.build.uk_runtime.country_adapter.uk_spine_definition_failures`).
+    A spine request composes both from the package and its supports here, so
+    it passes neither. The refusal names every failure, with K, never a
+    value.
+    """
+    clones = int(binding["geographic_clone_count"])
+    failures: list[str] = []
+    if clones != clone_count:
+        failures.append(
+            f"its geographic clone count is K = {clones}, not the doctrine's "
+            f"K = {clone_count}"
+        )
+    if binding.get("release_posture") != "release_candidate":
+        failures.append("it was not built as a release candidate")
+    geography = binding.get("geography") or {}
+    if set(geography) <= {"geographic_clone_count"}:
+        failures.append(
+            "it records no geography binding (a spine that runs no area draw "
+            "writes none)"
+        )
+    else:
+        failures.extend(
+            f"its geography binding's {failure}"
+            for failure in uk_spine_geography_binding_failures(
+                geography, clone_count=clones
+            )
+        )
+        if supports is not None:
+            failures.extend(
+                f"its geography binding's {failure}"
+                for failure in uk_spine_definition_failures(geography, supports)
+            )
+    if sidecar is not None:
+        from .spine_build import uk_spine_package_pin_failures
+
+        failures.extend(
+            f"its sidecar's {failure}"
+            for failure in uk_spine_package_pin_failures(sidecar)
+        )
+    if failures:
+        raise ValueError(
+            "--release-candidate builds only on a release-candidate spine "
+            "(microcosm#931): " + "; ".join(failures) + "."
+        )
+
+
 def prepare_full_build(
     args: argparse.Namespace, *, telemetry=None, attempt: dict | None = None
 ) -> PreparedUKFullBuild:
     from .calibration_run import load_bound_spine_checkpoint
     from .graph import uk_spine_endpoint
+    from .hmrc_uprating import assert_installed_engine_is_pinned
     from .spine_build import (
         _rules_engine,
         _rules_engine_provenance,
@@ -785,7 +1300,16 @@ def prepare_full_build(
         prepare_uk_spine_execution,
     )
 
+    # The engine freeze, before any input is read (microcosm#1095).
+    assert_installed_engine_is_pinned()
+    # The spine's posture, before any input is pinned or any graph composed:
+    # the dense line builds only on a spine that assigns areas (microcosm#931).
+    _require_geography_first_spine(args)
     posture = posture_of(args)
+    # The supports a release candidate on a bound spine recomputes its area
+    # definition from, held to the register before any input is pinned
+    # (microcosm#931); None for any other build.
+    release_supports = _bound_spine_release_supports(args)
     release = load_uk_frs_release()
     pins = {"ladder": _pin(args.ladder, args.ladder_sha256)}
     inputs = {
@@ -795,12 +1319,14 @@ def prepare_full_build(
     }
     sources = {"uk_ladder": args.ladder, "uk_ledger_facts": args.ledger_facts}
     provenance = None
+    bound_sidecar = None
     if args.input_h5 is not None:
         pins["dataset"] = _pin(args.input_h5, args.input_sha256)
         inputs["dataset"] = _input_record(
             args.input_h5, pins["dataset"], pinned=args.input_sha256 is not None
         )
         frame, _ = load_uk_national_frame(args.input_h5)
+        require_uk_producer_isa_income_contract(frame, label="--input-h5")
         sidecar_path = args.input_sidecar or args.input_h5.with_suffix(".build.json")
         gates_path = args.input_spine_gates or args.input_h5.with_suffix(
             ".spine_gates.json"
@@ -811,11 +1337,18 @@ def prepare_full_build(
             gate_report_path=gates_path,
             input_sha256=pins["dataset"]["sha256"],
         )
+        # The authenticated sidecar is the one the build binds, so its roster
+        # is checked again: one changed since the early read is refused too.
+        require_geography_first_spine(
+            sidecar.get("stages"), sidecar.get("operations"), sidecar.get("geography")
+        )
         spine = bound_spine_graph(frame)
         endpoint = "uk.full.spine_checkpoint"
-        weight_kind = frame.weights_for("household").kind.value
         time_period = str(frame.metadata["time_period"])
-        source_fraction = float((sidecar.get("sampling") or {}).get("fraction", 1.0))
+        # The checkpoint authentication held the sidecar's clone count to the
+        # frame's, so either is the spine's K.
+        spine_binding = _bound_spine_binding(sidecar)
+        bound_sidecar = sidecar
         stages = tuple(sidecar["stages"])
         _rules_engine()  # the uk extra must be installed; the identity is provenance
         engine_identity = hashlib.sha256(
@@ -831,29 +1364,30 @@ def prepare_full_build(
             "spine_provenance", endpoint, "spine_provenance", SPINE_PROVENANCE_TYPE
         )
     else:
-        raw_arguments = json.loads(args.spine_request.read_text())
-        if not isinstance(raw_arguments, list) or not all(
-            isinstance(x, str) for x in raw_arguments
-        ):
-            raise ValueError(
-                "The spine request must be a JSON array of command arguments."
-            )
-        # --spine-h5 is an output control of the checkpoint command. Preparation
-        # uses it only for path configuration; the full graph writes its own H5.
-        if "--spine-h5" not in raw_arguments and not any(
-            x.startswith("--spine-h5=") for x in raw_arguments
-        ):
-            raw_arguments += ["--spine-h5", str(args.out / "spine.h5")]
+        raw_arguments = _spine_request_arguments(args)
+        # A dry run over candidate clone counts plans each one as the spine
+        # request's own K (microcosm#931).
+        candidate = getattr(args, "_candidate_clone_count", None)
+        if candidate is not None:
+            raw_arguments = [
+                *_without_spine_option(raw_arguments, "--n-clones"),
+                "--n-clones",
+                str(int(candidate)),
+            ]
         raw = parse_uk_spine_args(raw_arguments)
         if args.release_candidate:
             raw.release_candidate = True
         prepared = prepare_uk_spine_execution(raw)
+        # The composed spine is the one the build runs, so its own roster is
+        # checked again: the early check read the packaged spec's.
+        require_geography_first_spine(
+            *stage_roster(prepared.stages), from_sidecar=False
+        )
         spine, kernels = prepared.graph, prepared.kernels
         sources.update(prepared.sources)
         endpoint = uk_spine_endpoint(spine).population
-        weight_kind = "importance"
         time_period = prepared.frs_release.time_period
-        source_fraction = raw.sample_fraction
+        spine_binding = _requested_spine_binding(raw, prepared.geography)
         stages = prepared.stage_names
         engine_identity = prepared.engine_identity
         inputs["dataset"] = {
@@ -863,9 +1397,21 @@ def prepare_full_build(
             "pin_verified": False,
             "spine_request": str(args.spine_request.resolve()),
         }
-    # The atomic-area supports are admitted after the spine so a spine
-    # refusal (sidecar, digest) is reported before a support one.
-    definition, geography_binding = _prepare_geography(args, pins, sources)
+    # The attempt's build id was minted with the spine's rung, read ahead of
+    # this; one that is not the bound spine's is refused, naming both rung
+    # tokens (microcosm#931).
+    labelled = getattr(args, "_build_id_rung", None)
+    rung = spine_binding["sampling"]["rung_token"]
+    if labelled is not None and labelled != rung:
+        raise ValueError(
+            f"The attempt's build id carries rung {labelled}, but the spine it "
+            f"binds is at rung {rung}: a dense build id takes its spine's rung "
+            "(microcosm#931)."
+        )
+    # The spine's clone count, sampling and geography binding are the build's
+    # (microcosm#931): they enter the recorded run parameters, and so the
+    # identity digest, before anything records them.
+    _bind_spine_arguments(args, spine_binding, requested=args.input_h5 is None)
     stage(
         telemetry,
         "input_pinning",
@@ -883,16 +1429,10 @@ def prepare_full_build(
         target_families=("census_households/constituency",)
         if args.households_only
         else None,
-        n_clones=args.n_clones,
-        sample_fraction=args.sample_fraction,
-        source_sample_fraction=source_fraction,
-        sample_seed=args.sample_seed,
+        n_clones=int(spine_binding["geographic_clone_count"]),
+        source_sample_fraction=float(spine_binding["sampling"]["fraction"]),
         seed=args.seed,
         engine_blocks=args.engine_blocks,
-        constituency_vintage=args.expected_constituency_vintage,
-        source_lineage_modulus=args.source_lineage_modulus,
-        geography_assignment=args.geography_assignment,
-        source_vintage=release.vintage,
         calibration=UKGraphCalibrationConfig(
             epochs=args.epochs,
             learning_rate=args.learning_rate,
@@ -901,8 +1441,13 @@ def prepare_full_build(
             selection_seed=args.selection_seed,
             selection_pi_hi=args.selection_pi_hi,
             selection_initial_lambda=args.selection_initial_lambda,
+            # microcosm#1301: the doctrine's L0 floor, which the warm start
+            # above is checked against; it has no command-line setting.
+            selection_l0_search_floor=UK_LOCAL_L0_SEARCH_FLOOR,
             baseline_pi_floor=args.baseline_pi_floor,
             target_weight_rule=args.target_weight_rule,
+            selection_l2=cli_size_l2(args, "selection"),
+            refit_l2=cli_size_l2(args, "refit"),
         ),
     )
     args._calibration_year = int(config.calibration_year)
@@ -915,9 +1460,22 @@ def prepare_full_build(
         state.identity_digest = candidate_identity_digest(
             pins=pins, args=args, source_year=config.source_year
         )
+    # The spine's rung (its sidecar's sampling, or the request's
+    # --sample-fraction): the dense line samples nothing more (microcosm#931).
     if args.release_candidate and config.effective_sample_fraction != 1.0:
         raise ValueError(
             "Sampled builds cannot request release-candidate certification."
+        )
+    # The release candidate's K pin, posture and geography binding: the
+    # doctrine's K, a release-candidate spine and the release line's areas;
+    # on a bound spine, also its recorded package pins and its area
+    # definition, recomputed from the conditioned supports (microcosm#931).
+    if args.release_candidate:
+        _require_release_candidate_spine(
+            spine_binding,
+            clone_count=int(posture.clone_count),
+            sidecar=bound_sidecar,
+            supports=release_supports,
         )
     feed = load_uk_chronicle_feed()
     for supplied, committed in (
@@ -936,14 +1494,18 @@ def prepare_full_build(
         if path is not None:
             sources[name] = path
             optional.append(name)
-    if args.input_mass_reference is not None:
-        sources["uk_input_mass_reference"] = args.input_mass_reference
+    for name, path in (
+        ("uk_input_mass_reference", args.input_mass_reference),
+        # The reference build's surface (microcosm#1095): the export-surface
+        # and input-coverage gates read it, and are evidence_absent without.
+        ("uk_reference_surface", getattr(args, "reference_surface", None)),
+    ):
+        if path is None:
+            continue
+        sources[name] = path
         spine = replace(
             spine,
-            sources=(
-                *spine.sources,
-                SourceRef("uk_input_mass_reference", "raw-bytes-v1"),
-            ),
+            sources=(*spine.sources, SourceRef(name, "raw-bytes-v1")),
         )
     checkpoint_identity = (
         None
@@ -956,11 +1518,9 @@ def prepare_full_build(
         config,
         spine=spine,
         spine_population=endpoint,
-        spine_weight_kind=weight_kind,
         optional_target_sources=tuple(optional),
         review_date=args.review_date.isoformat(),
         checkpoint_identity=checkpoint_identity,
-        atomic_geography_definition=definition,
     )
     if args.resume_size_checkpoint:
         from .size_checkpoint import (
@@ -980,6 +1540,7 @@ def prepare_full_build(
         spine_stage_names=stages,
         engine_identity=engine_identity,
         review_date=args.review_date,
+        gate_review_date=getattr(args, "gate_review_date", None),
         sample_fraction=config.effective_sample_fraction,
         release_candidate=args.release_candidate,
         spine_provenance=provenance,
@@ -992,10 +1553,20 @@ def prepare_full_build(
         "target_scope": "all"
         if config.geography_levels is None
         else list(config.geography_levels),
+        # Both clocks (microcosm#1301): the solve's, and the calibrated
+        # gates' (the solve's unless --gate-review-date moved it).
         "review_date": args.review_date.isoformat(),
+        "gate_review_date": _gate_review_date(args).isoformat(),
         "engine_identity": engine_identity,
         "release_candidate": args.release_candidate,
         "skip_holdout": args.skip_holdout,
+        # Recorded only when on, so a default request (and the export node's
+        # key) is unchanged.
+        **(
+            {"inspection_export": True}
+            if getattr(args, "inspection_export", False)
+            else {}
+        ),
         "targets": {
             "chronicle": {
                 "facts_sha256": feed.facts_sha256,
@@ -1003,12 +1574,19 @@ def prepare_full_build(
             },
             "paired_ladder_sha256": pins["ladder"]["sha256"],
         },
-        "geography": geography_binding,
+        # The spine the build binds and its geography binding (microcosm#931):
+        # the rowwise manifest reads its sampling and areas from here.
+        "spine": {
+            key: spine_binding[key]
+            for key in ("geographic_clone_count", "sampling", "release_posture")
+        },
+        "geography": dict(spine_binding["geography"]),
     }
     graph = add_uk_export_preparation(
         graph,
         population=full.population,
         bindings=bindings,
+        solve_year=int(config.calibration_year),
         artifact_inputs=(
             ArtifactInput(
                 "full_gates",
@@ -1018,6 +1596,9 @@ def prepare_full_build(
             ),
         ),
     )
+    if getattr(args, "inspection_export", False):
+        graph = use_inspection_export(graph)
+        register_uk_inspection_export_kernel(kernels)
     register_uk_full_kernels(
         kernels,
         progress_callback=None if args.dry_run else _solve_observer(args, telemetry),
@@ -1063,6 +1644,105 @@ def _through(graph: Graph, endpoint: str) -> Graph:
     return replace(
         graph, nodes=tuple(node for node in graph.nodes if node.id in needed)
     )
+
+
+def _gate_review_date(args: argparse.Namespace) -> date:
+    """The calibrated gates' clock: ``--gate-review-date``, else the solve's."""
+    gate_clock = getattr(args, "gate_review_date", None)
+    return args.review_date if gate_clock is None else gate_clock
+
+
+#: The node the solve sub-graph ends before: its strict ancestors are the
+#: solve, and it and its descendants are what a gate-only sign-off re-runs.
+_SOLVE_BOUNDARY = "uk.full.gates.calibrated"
+
+
+def _solve_subgraph(graph: Graph) -> Graph:
+    """The solve: every strict ancestor of the calibrated gates (microcosm#1301).
+
+    The spine, the target surface, the source preflight, the dense solve,
+    the size search, draw and refit, the installed population and the
+    holdout: everything a second build at a gate-only sign-off must find in
+    the graph store rather than compute.
+    """
+    through = _through(graph, _SOLVE_BOUNDARY)
+    return replace(
+        through,
+        nodes=tuple(node for node in through.nodes if node.id != _SOLVE_BOUNDARY),
+    )
+
+
+class SolveReuseError(RuntimeError):
+    """``--require-solve-reuse`` found the solve absent from the graph store."""
+
+
+def _solve_reuse_failure(miss: StoreMiss) -> SolveReuseError:
+    return SolveReuseError(
+        "--require-solve-reuse: the graph store does not hold the solve this "
+        f"build would reuse ({miss}). A solve is reused only when everything "
+        "that keys it matches the earlier build: the solve code at this "
+        "commit; --review-date, --release-candidate, the size, seed, epoch "
+        "and --selection-initial-lambda arguments and --engine-blocks; every "
+        "packaged UK resource but the gate-only registers "
+        f"({', '.join(sorted(UK_GATE_ONLY_RESOURCES))}) and the stock "
+        f"cells' land side ({', '.join(sorted(UK_POST_SOLVE_RESOURCES))}); the virtual "
+        "environment and platform; and --graph-store."
+    )
+
+
+def _run_solve_phase(compiled, *, required: bool, **kwargs):
+    """Run a phase of the solve, as a cache replay when reuse is required."""
+    if not required:
+        return _run_graph_with_progress(compiled, **kwargs)
+    try:
+        return _run_graph_with_progress(compiled, **{**kwargs, "resume": "require"})
+    except StoreMiss as miss:
+        raise _solve_reuse_failure(miss) from miss
+
+
+def refuse_occupied_solve_reuse_output(args: argparse.Namespace) -> None:
+    """Refuse a solve-reuse build into an ``--out`` that holds an attempt.
+
+    A second build writes its own bundle beside build 1's (microcosm#1301).
+    Publishing into build 1's ``--out`` would replace the bundle its
+    sign-off was drafted from, which ``draft_uk_dense_signoff.py --verify
+    --build-1`` compares build 2 with. A directory holds a bundle once its
+    ``build.json`` completion marker is published, whether the build passed,
+    was blocked or was refused. A failed attempt leaves ``failure.json`` and
+    a Logbook spool row (``logbook-spool/*.json``) instead, and a retry into
+    that ``--out`` would spool a second attempt's row beside the first:
+    ``--verify`` refuses a run directory whose spool names two attempts, and
+    the assembler takes the last row by file name. So any of the three
+    refuses the directory. As on the national line
+    (:func:`refuse_occupied_national_output`), the refusal runs before the
+    attempt opens and writes nothing into the directory. Dry runs write
+    nothing and are not refused.
+    """
+
+    if not getattr(args, "require_solve_reuse", False):
+        return
+    out = Path(args.out)
+    held = [
+        path.relative_to(out).as_posix()
+        for path in (
+            out / "build.json",
+            out / "failure.json",
+            *sorted((out / "logbook-spool").glob("*.json")),
+        )
+        if path.is_file()
+    ]
+    if held:
+        shown = ", ".join(held[:3]) + (
+            f" and {len(held) - 3} more" if len(held) > 3 else ""
+        )
+        raise FileExistsError(
+            f"--require-solve-reuse: --out {args.out} already holds a build "
+            f"attempt ({shown}). A second build publishes its own bundle and "
+            "Logbook row: here it would replace build 1's bundle, or spool its "
+            "row beside an earlier attempt's, and --verify refuses a run "
+            "directory whose spool names two attempts. Pass a new --out and "
+            "name build 1's store with --graph-store."
+        )
 
 
 def _payload(manifest, store, node: str, artifact: str) -> bytes:
@@ -1166,13 +1846,10 @@ def _argument_sources(args: argparse.Namespace) -> dict[str, Path]:
             ("measure_exclusions", args.measure_exclusions),
             ("register_json", args.register_json),
             ("input_mass_reference", args.input_mass_reference),
+            ("reference_surface", getattr(args, "reference_surface", None)),
             ("native_scorecard", args.native_scorecard),
             ("matched_size_scorecard", args.matched_size_scorecard),
             ("resume_size_checkpoint", args.resume_size_checkpoint),
-            *(
-                (f"atomic_support_{label}", getattr(args, f"atomic_support_{label}"))
-                for label in _SUPPORT_ARGUMENTS.values()
-            ),
         )
         if path is not None
     }
@@ -1210,6 +1887,134 @@ def _release_stem(posture) -> tuple[str, str]:
     )
 
 
+class _BuildKernel[Prepared](Protocol):
+    """A UK build body run inside its temporary output directory."""
+
+    def __call__(
+        self,
+        prepared: Prepared,
+        args: argparse.Namespace,
+        *,
+        telemetry: StagingRunBundleWriterV2 | None = None,
+        attempt: dict | None = None,
+        record: dict | None = None,
+    ) -> int: ...
+
+
+def _run_with_graph_inputs[Prepared](
+    execute: _BuildKernel[Prepared],
+    prepared: Prepared,
+    args: argparse.Namespace,
+    *,
+    telemetry: StagingRunBundleWriterV2 | None,
+    attempt: dict | None,
+    record: dict,
+) -> int:
+    """Write the Orrery inputs before temporary files disappear, even if a kernel raises."""
+    from .orrery_inputs import finalize_graph
+
+    try:
+        status = execute(
+            prepared, args, telemetry=telemetry, attempt=attempt, record=record
+        )
+    except BaseException as failure:
+        # An interrupt still preserves local evidence, but does not start
+        # Hugging Face staging.
+        interrupted = not isinstance(failure, Exception)
+        try:
+            _publish_failure_evidence(
+                args,
+                record,
+                telemetry=telemetry,
+                interrupted=interrupted,
+                build_id=getattr((attempt or {}).get("state"), "build_id", None),
+            )
+        except Exception as error:
+            print(
+                f"Graph failure evidence was not preserved ({type(error).__name__}); "
+                "the build's own error follows.",
+                file=sys.stderr,
+            )
+        raise
+    finalize_graph(args, manifest=record.get("manifest"))
+    return status
+
+
+def _publish_failure_evidence(
+    args: argparse.Namespace,
+    record: dict,
+    *,
+    telemetry: StagingRunBundleWriterV2 | None,
+    interrupted: bool,
+    build_id: str | None = None,
+) -> None:
+    """Publish a failed build's graph evidence beside its attempt evidence.
+
+    ``build_id`` is the attempt's build ID, which the staged evidence bundle
+    names for the collector.
+
+    A failed build leaves the output directory, including any earlier
+    successful bundle and its completion marker, unchanged. The graph files go
+    to a new directory under this attempt's durable evidence, which
+    ``failure.json`` already names. Incomplete H5 files and arbitrary
+    temporary JSON are never published.
+    """
+    from microcosm.build.artifact_files import publish_staged_bundle
+
+    from .orrery_inputs import (
+        EVIDENCE_MANIFEST_NAME,
+        FAILURE_BUNDLE_DIRECTORY,
+        FAILURE_MARKER_NAME,
+        finalize_graph,
+        stage_graph_evidence,
+    )
+
+    output = Path(args.attempt_evidence) / FAILURE_BUNDLE_DIRECTORY
+    graph = finalize_graph(
+        args,
+        manifest=record.get("manifest"),
+        published_root=output,
+    )
+    names = [*graph.files, EVIDENCE_MANIFEST_NAME]
+    staged = {name: args.out / name for name in names if (args.out / name).is_file()}
+    marker = args.out / FAILURE_MARKER_NAME
+    materialize_bytes(
+        canonical_json(
+            {
+                "schema_version": 1,
+                "kind": "uk_build_failed",
+                "releasable": False,
+                "outputs": {name: file_artifact(path) for name, path in staged.items()},
+            }
+        ),
+        marker,
+    )
+    staged["manifest"] = marker
+    publish_staged_bundle(
+        staged,
+        {role: output / path.name for role, path in staged.items()},
+        completion_role="manifest",
+    )
+    if interrupted:
+        return
+    try:
+        stage_graph_evidence(
+            args,
+            output,
+            run_id=(
+                telemetry.run_id
+                if telemetry is not None
+                else Path(args.attempt_evidence).name
+            ),
+            build_id=build_id,
+        )
+    except Exception as error:
+        print(
+            f"Graph evidence staging failed ({type(error).__name__}); files remain local.",
+            file=sys.stderr,
+        )
+
+
 def execute_full_build(
     prepared: PreparedUKFullBuild,
     args: argparse.Namespace,
@@ -1245,8 +2050,13 @@ def execute_full_build(
         staged_args.out = Path(temporary)
         staged_args.graph_store = graph_store
         staged_args.published_out = output
-        status = _execute_full_build(
-            prepared, staged_args, telemetry=telemetry, attempt=attempt, record=record
+        status = _run_with_graph_inputs(
+            _execute_full_build,
+            prepared,
+            staged_args,
+            telemetry=telemetry,
+            attempt=attempt,
+            record=record,
         )
         if not (staged_args.out / "build.json").exists():
             materialize_bytes(
@@ -1307,6 +2117,43 @@ def _refresh_completion(output: Path, roles: Mapping[str, Path]) -> None:
     materialize_bytes(canonical_json(completion), marker)
 
 
+def _kept_for_emitter(staged: StagedBundleHandOver, path: Path) -> bool:
+    """Whether ``path`` must keep its bytes because the emitter reads it later.
+
+    The emitter copies a bundle's small files when the bundle is handed over
+    and uploads every other file from disk; a changed one would make it refuse
+    the upload (``PRESERVED_BYTES_CHANGED``). Such a file keeps its handed-over
+    bytes; the staging records it would have gained are in the staging run's
+    ``staged_dataset`` artifact and in the manifest printed at the end.
+    """
+    if staged.may_rewrite(path.name):
+        return False
+    print(
+        f"warning: {path.name} stays as handed over: the emitter uploads it "
+        "from disk, so the build leaves it unchanged; its staging records are "
+        "in the staging run's artifacts and in the manifest printed below.",
+        file=sys.stderr,
+    )
+    return True
+
+
+def _record_staged_dataset(
+    manifest: dict, staged: StagedBundleHandOver, delivery: Mapping
+) -> None:
+    """The manifest's staging records: the delivery, and the emitter's hand-over.
+
+    The hand-over block lets a later re-stage ask for that hand-over's
+    outcome instead of handing over a second bundle; the at-build block keeps
+    what the staging run and Logbook row recorded, which re-stages leave.
+    """
+    manifest["staging_delivery"] = delivery
+    manifest["staged_dataset"] = staged.delivery
+    manifest[AT_BUILD_RECORD_KEY] = at_build_record(staged.delivery)
+    record = handover_record(staged)
+    if record is not None:
+        manifest[HANDOVER_RECORD_KEY] = record
+
+
 def _close_attempt(
     args: argparse.Namespace,
     attempt: dict,
@@ -1326,29 +2173,44 @@ def _close_attempt(
     if manifest is not None:
         append_phase(state, "published")
         args._gate_report = {"gates": record.get("gate_rows", {})}
-        staged_dataset = stage_dataset(
+        staged = stage_dataset(
             args,
             manifest=manifest,
             output_paths={"manifest": output / MANIFEST_FILENAME},
             run_id=state.build_id if telemetry is None else telemetry.run_id,
             staging_bundle=telemetry,
+            build_id=state.build_id,
         )
+        staged_dataset = staged.delivery
         append_phase(state, STAGED_DATASET_PHASES[staged_dataset["status"]])
         try:
             _close_staging(args, telemetry, classified, record)
         finally:
-            manifest["staging_delivery"] = staging_delivery(telemetry)
-            manifest["staged_dataset"] = staged_dataset
-            replace_manifest(output / MANIFEST_FILENAME, manifest)
-            if (output / SHA256SUMS_FILENAME).is_file():
-                refresh_sha256sums_entry(output, MANIFEST_FILENAME)
-            _refresh_completion(
-                output, {"rowwise_candidate_manifest": output / MANIFEST_FILENAME}
-            )
+            _record_staged_dataset(manifest, staged, staging_delivery(telemetry))
+            manifest_path = output / MANIFEST_FILENAME
+            sums_path = output / SHA256SUMS_FILENAME
+            # Only files the emitter copied, or that are not in the bundle,
+            # may change now.
+            if not _kept_for_emitter(staged, manifest_path):
+                replace_manifest(manifest_path, manifest)
+                if sums_path.is_file() and not _kept_for_emitter(staged, sums_path):
+                    refresh_sha256sums_entry(output, MANIFEST_FILENAME)
+                if not _kept_for_emitter(staged, output / "build.json"):
+                    _refresh_completion(
+                        output, {"rowwise_candidate_manifest": manifest_path}
+                    )
         state.artifact_location = local_artifact_reference(
             output / f"{stem}.h5", repository_hint=REPOSITORY
         )
     else:
+        from .orrery_inputs import stage_graph_evidence
+
+        stage_graph_evidence(
+            args,
+            output,
+            run_id=state.build_id if telemetry is None else telemetry.run_id,
+            build_id=state.build_id,
+        )
         _close_staging(args, telemetry, classified, record)
     spool_path = record_candidate_attempt(
         state=state,
@@ -1359,6 +2221,8 @@ def _close_attempt(
         disposition=classified.disposition,
         predecessor=attempt["predecessor"],
         spool_dir=output / "logbook-spool",
+        # The spine's rung: preparation set the run's fraction to the spine's
+        # (microcosm#931).
         rung=UK_SAMPLE_RUNG_TOKENS[args.sample_fraction],
     )
     print(f"Wrote Logbook row: {spool_path}", file=sys.stderr)
@@ -1391,7 +2255,7 @@ def _apply_graph_gate_verdicts(
 
     A battery report keys its gates (``#/gates/<id>``); a graph gate document
     lists outcomes (``#/report/outcomes/<index>``), so its caller passes the
-    outcome positions. Gates a signed scoped report also carries (the dense
+    outcome positions. Gates a scoped report also carries (the dense
     line's local battery) point at that report instead.
     """
     receipt = local_artifact_reference(report_path, repository_hint=REPOSITORY)
@@ -1420,16 +2284,13 @@ def _apply_graph_gate_verdicts(
 #: Why a filtered dense build ships no local gate report.
 LOCAL_GATE_REPORT_ABSENCE = (
     "The target filter selected no local targets, so the local fit claim the "
-    "signed local gate report attests does not apply; no report is written."
+    "local gate report attests does not apply; no report is written."
 )
 
 
 def _local_gate_report_state(report: Mapping | None) -> str:
-    """How the build left its local gate report: signed, unsigned, or absent."""
-    if report is None:
-        return "not_written"
-    attestation = report.get("attestation") or {}
-    return "unsigned" if "signing_error" in attestation else "signed"
+    """Whether the build wrote its local gate report."""
+    return "not_written" if report is None else "written"
 
 
 def _graph_gate_rows(document: Mapping) -> tuple[dict, dict[str, int]]:
@@ -1464,6 +2325,35 @@ def _close_staging(
         )
 
 
+#: The size search, and the pool version it reads. The size checkpoint is
+#: materialized from both, so the numerical phase keeps that pool for it.
+_SIZE_SEARCH = "uk.full.size_search"
+_SIZE_SEARCH_POOL = "uk.full.pool"
+
+
+def _writes_size_checkpoint(args: argparse.Namespace) -> bool:
+    """Whether the build may write the size checkpoint after the solve."""
+    return (
+        args.dataset_households is not None
+        and not args.no_size_checkpoint
+        and args.resume_size_checkpoint is None
+    )
+
+
+def _size_checkpoint_populations(
+    args: argparse.Namespace, compiled: CompiledGraph
+) -> tuple[str, ...]:
+    """The versions :func:`_materialize_size_checkpoint` may read from this run.
+
+    It may read the pool, and only when the build may write the checkpoint and
+    the graph runs the size search. A full-pool search writes none, and then
+    the pool is kept for nothing.
+    """
+    if _writes_size_checkpoint(args) and _SIZE_SEARCH in compiled.order:
+        return (_SIZE_SEARCH_POOL,)
+    return ()
+
+
 def _materialize_size_checkpoint(
     manifest, store, *, args: argparse.Namespace, pins: dict, source_year: int
 ) -> dict | None:
@@ -1484,14 +2374,12 @@ def _materialize_size_checkpoint(
     from .dataset_size import UKSizeSelection
     from .size_checkpoint import write_uk_size_checkpoint
 
-    if "uk.full.size_search" not in manifest.nodes:
+    if _SIZE_SEARCH not in manifest.nodes:
         return None
-    selection_meta = json.loads(
-        _payload(manifest, store, "uk.full.size_search", "selection")
-    )
+    selection_meta = json.loads(_payload(manifest, store, _SIZE_SEARCH, "selection"))
     if selection_meta.get("method") != "contribution_informed_l0":
         return None
-    pool = manifest.population("uk.full.pool")
+    pool = manifest.population(_SIZE_SEARCH_POOL)
     problem = decode_problem(_payload(manifest, store, "uk.full.problem", "problem"))
     initial = Frame(
         {entity: pool.table(entity) for entity in pool.entities},
@@ -1507,7 +2395,7 @@ def _materialize_size_checkpoint(
         problem=problem,
     )
     search = decode_calibration_result(
-        _payload(manifest, store, "uk.full.size_search", "result"),
+        _payload(manifest, store, _SIZE_SEARCH, "result"),
         frame=initial,
         problem=problem,
     )
@@ -1529,9 +2417,7 @@ def _materialize_size_checkpoint(
         provenance={
             "graph_artifacts": {
                 "dense": manifest.nodes["uk.full.dense"].opaque_artifacts["result"],
-                "search": manifest.nodes["uk.full.size_search"].opaque_artifacts[
-                    "result"
-                ],
+                "search": manifest.nodes[_SIZE_SEARCH].opaque_artifacts["result"],
             }
         },
     )
@@ -1574,6 +2460,10 @@ def _execute_full_build(
     # Preserve source evidence before downstream transforms can raise. Each is
     # an ancestor-closed checkpoint of this graph, with the same node keys/RNG.
     resume = args.resume
+    # microcosm#1301: with --require-solve-reuse every phase up to the
+    # calibrated gates is a cache replay, and a miss stops the build before
+    # any node computes.
+    reuse = bool(getattr(args, "require_solve_reuse", False))
     node_ids = {node.id for node in graph.nodes}
     for endpoint in (
         "spine.gates.assembled",
@@ -1582,8 +2472,10 @@ def _execute_full_build(
     ):
         if endpoint not in node_ids:
             continue
-        checkpoint = _run_graph_with_progress(
+        checkpoint = _run_solve_phase(
             compile_graph(_through(graph, endpoint)),
+            required=reuse,
+            retain_populations=(),
             sources=sources,
             store=store,
             kernels=kernels,
@@ -1597,8 +2489,10 @@ def _execute_full_build(
     # Persist preflight outcomes before any solver can reject them.
     stage(telemetry, "target_compilation", "started")
     preflight_graph = _through(graph, "uk.full.gates.preflight")
-    preflight = _run_graph_with_progress(
+    preflight = _run_solve_phase(
         compile_graph(preflight_graph),
+        required=reuse,
+        retain_populations=(),
         sources=sources,
         store=store,
         kernels=kernels,
@@ -1648,6 +2542,20 @@ def _execute_full_build(
             blocking_failure_count=len(blocking),
         )
         return 1
+    if reuse:
+        # The whole solve sub-graph, required from the store before the
+        # calibrated gates run on it; the manifest is dropped at once, since
+        # the numerical phase below replays the same nodes as hits.
+        _run_solve_phase(
+            compile_graph(_solve_subgraph(graph)),
+            required=True,
+            retain_populations=(),
+            sources=sources,
+            store=store,
+            kernels=kernels,
+            resume="require",
+            execution=execution,
+        )
     stage(
         telemetry,
         "calibration",
@@ -1657,8 +2565,10 @@ def _execute_full_build(
         epoch_every=staging_epoch_every(args),
         resumed_from_checkpoint=args.resume_size_checkpoint is not None,
     )
+    numerical = compile_graph(_through(graph, "uk.full.gates.calibrated"))
     manifest = _run_graph_with_progress(
-        compile_graph(_through(graph, "uk.full.gates.calibrated")),
+        numerical,
+        retain_populations=_size_checkpoint_populations(args, numerical),
         sources=sources,
         store=store,
         kernels=kernels,
@@ -1701,11 +2611,7 @@ def _execute_full_build(
         n_nonzero=diagnostics.get("n_nonzero"),
         realized_households=diagnostics.get("n_records"),
     )
-    if (
-        args.dataset_households is not None
-        and not args.no_size_checkpoint
-        and args.resume_size_checkpoint is None
-    ):
+    if _writes_size_checkpoint(args):
         receipt = _materialize_size_checkpoint(
             manifest,
             store,
@@ -1715,9 +2621,12 @@ def _execute_full_build(
         )
         if receipt is not None and state is not None:
             append_phase(state, "size_selection_checkpointed")
+    # The numerical manifest can hold the pool, and nothing reads it again.
+    # It goes now, so the pool is not resident through the export run.
+    del manifest
     _, enforcement = decode_full_gate_report(gate_report_bytes)
     gate_document = json.loads(gate_report_bytes)
-    # The signed local battery report, written before any refusal so a
+    # The local battery report, written before any refusal so a
     # blocked candidate leaves it too; the graph's enforcement still decides
     # the exit status. A filtered build that drops the local fit claim writes
     # none.
@@ -1763,10 +2672,19 @@ def _execute_full_build(
         local_gate_report=_local_gate_report_state(local_report),
     )
     if not enforcement["artifact_permitted"]:
-        return 1
+        if not getattr(args, "inspection_export", False):
+            return 1
+        print(
+            "warning: structural gates blocked the artifact "
+            f"({', '.join(enforcement['structural_failures'])}); "
+            "--inspection-export continues to an unreleasable inspection bundle.",
+            file=sys.stderr,
+            flush=True,
+        )
     stage(telemetry, "output_bundle", "started")
     manifest = _run_graph_with_progress(
         compile_graph(graph),
+        retain_populations=(full.population,),
         sources=sources,
         store=store,
         kernels=kernels,
@@ -1849,6 +2767,7 @@ def _execute_full_build(
     )
     final = _run_graph_with_progress(
         compile_graph(graph),
+        retain_populations=(),
         sources={
             **sources,
             "exported_dataset": dataset,
@@ -2030,24 +2949,49 @@ def refuse_occupied_national_output(args: argparse.Namespace) -> None:
 def prepare_national_build(
     args: argparse.Namespace, *, telemetry=None, attempt: dict | None = None
 ) -> PreparedUKNationalBuild:
-    """Bind the national request to its graph: the checkpoint, the doctrine, the register."""
+    """Bind the national request to its graph: the checkpoint, the doctrine, the register.
+
+    The national line builds only once the degenerate-surface register's
+    area-basis exclusion is signed for it and in force on ``--review-date``,
+    the build's own review date (the release cut reads the register again on
+    the day it certifies), and only on a geography-first spine of one
+    geographic clone (microcosm#931). Both are
+    refused before the input is pinned or any engine work: the exclusion
+    before any input is read, and the spine by its build sidecar, read ahead
+    of the checkpoint's authentication and checked again on the sidecar the
+    authentication returns. The register decides: an entry signed for the
+    national line, in force on the review date, lifts the first refusal with
+    no code change.
+    """
+    from .hmrc_uprating import assert_installed_engine_is_pinned
     from .spine_build import _rules_engine, _rules_engine_provenance
 
+    # The engine freeze, before the input H5 is read (microcosm#1095).
+    assert_installed_engine_is_pinned()
     posture = posture_of(args)
     national_role.require_bound_input(args)
+    require_national_exclusion_signed(args.review_date)
     release = load_uk_frs_release()
     input_h5 = national_role.require_file(args.input_h5, label="--input-h5")
+    sidecar_path = args.input_sidecar or input_h5.with_suffix(".build.json")
+    gates_path = args.input_spine_gates or input_h5.with_suffix(".spine_gates.json")
+    # The spine's clone count and roster, read off its build sidecar before
+    # the input is pinned (_read_spine_sidecar refuses an absent, unreadable
+    # or non-object sidecar as the authentication does).
+    require_national_spine(_read_spine_sidecar(Path(sidecar_path)))
     pins = {"dataset": _pin(input_h5, args.input_sha256)}
     inputs = {"dataset": _input_record(input_h5, pins["dataset"], pinned=True)}
     frame, _ = load_uk_national_frame(input_h5)
-    sidecar_path = args.input_sidecar or input_h5.with_suffix(".build.json")
-    gates_path = args.input_spine_gates or input_h5.with_suffix(".spine_gates.json")
-    load_bound_spine_checkpoint(
+    require_uk_producer_isa_income_contract(frame, label="--input-h5")
+    sidecar = load_bound_spine_checkpoint(
         sidecar_path,
         frame,
         gate_report_path=gates_path,
         input_sha256=pins["dataset"]["sha256"],
     )
+    # The authenticated sidecar is the one the build binds, so it is checked
+    # again: one changed since the early read is refused too.
+    require_national_spine(sidecar)
     spine = bound_spine_graph(frame)
     _rules_engine()  # the uk extra must be installed; the identity is provenance
     engine_identity = hashlib.sha256(
@@ -2180,8 +3124,13 @@ def execute_national_build(
         staged_args.out = Path(temporary)
         staged_args.graph_store = graph_store
         staged_args.published_out = output
-        status = _execute_national_build(
-            prepared, staged_args, telemetry=telemetry, attempt=attempt, record=record
+        status = _run_with_graph_inputs(
+            _execute_national_build,
+            prepared,
+            staged_args,
+            telemetry=telemetry,
+            attempt=attempt,
+            record=record,
         )
         if not (staged_args.out / "build.json").exists():
             materialize_bytes(
@@ -2267,6 +3216,7 @@ def _execute_national_build(
     stage(telemetry, "input_loading", "started")
     checkpoint = _run_graph_with_progress(
         compile_graph(_through(graph, "uk.full.spine_checkpoint")),
+        retain_populations=("uk.full.spine_checkpoint",),
         sources=sources,
         store=store,
         kernels=kernels,
@@ -2291,10 +3241,14 @@ def _execute_national_build(
             for entity in spine_frame.entities
         },
     )
+    # Nothing reads the loaded checkpoint again: each later run loads its own.
+    # It goes now, so the targets run and the solve do not hold a second spine.
+    del spine_frame, checkpoint
     # 2. The register: compiled inside the graph, frozen beside the outputs.
     stage(telemetry, "target_compilation", "started")
     targets = _run_graph_with_progress(
         compile_graph(_through(graph, NATIONAL_TARGETS_NODE)),
+        retain_populations=(),
         sources=sources,
         store=store,
         kernels=kernels,
@@ -2341,7 +3295,7 @@ def _execute_national_build(
         "chronicle_provenance": dict(registry_document["chronicle_provenance"]),
     }
     record["inputs"] = inputs
-    record["incumbent"] = national_role.incumbent_arguments(args)
+    record["reference"] = national_role.reference_arguments(args)
     # 3. The solve and the seam battery, evaluated in the graph.
     stage(
         telemetry,
@@ -2352,6 +3306,7 @@ def _execute_national_build(
     )
     manifest = _run_graph_with_progress(
         compile_graph(_through(graph, NATIONAL_GATES_NODE)),
+        retain_populations=(national.population,),
         sources=sources,
         store=store,
         kernels=kernels,
@@ -2371,7 +3326,17 @@ def _execute_national_build(
         append_phase(state, "national_calibration_solved")
     frame = manifest.population(national.population)
     result, problem = national_result_from_manifest(
-        manifest, store, frame=frame, registry=national_registry
+        manifest, store, frame=frame, registry_document=registry_document
+    )
+    # The support floor drops rows on the frame (microcosm#1095 U3): the
+    # diagnostics and the build record describe the rows the problem solved
+    # and every exclusion it bound; the written register stays the approved
+    # one, the scoring surface a frozen-register check re-derives.
+    inputs["measure_exclusions"] = solved_national_measure_exclusions(
+        registry_document, problem.bindings
+    )
+    solved_registry = solved_national_registry(
+        registry_document, inputs["measure_exclusions"]
     )
     evidence = json.loads(
         graph_payload(manifest, store, NATIONAL_GATES_NODE, "calibration_evidence")
@@ -2383,7 +3348,7 @@ def _execute_national_build(
         telemetry,
         "calibration",
         "completed",
-        target_count=len(national_registry.specs),
+        target_count=len(solved_registry.specs),
         entity_row_counts={
             entity: int(len(frame.table(entity))) for entity in frame.entities
         },
@@ -2412,7 +3377,6 @@ def _execute_national_build(
         "measure_resolution": evidence["calibration"].get("measure_resolution"),
         "register": evidence["register"],
         "spine_provenance": spine_provenance,
-        "score_vs_enhanced_frs": None,
     }
     stage(telemetry, "diagnostics", "started")
     diagnostics_outcome = write_uk_calibration_diagnostics(
@@ -2420,7 +3384,7 @@ def _execute_national_build(
         paths["calibration_diagnostics"],
         frame,
         target_geography_levels=evidence["target_geography_levels"],
-        target_registry=national_registry,
+        target_registry=solved_registry,
         build=build_block,
     )
     if isinstance(diagnostics_outcome, DiagnosticsWriteFailure):
@@ -2450,7 +3414,7 @@ def _execute_national_build(
         "completed",
         files=sorted(str(path.name) for path in sidecars.values()),
     )
-    # 6. The seam battery, replayed from the graph's phase report and signed.
+    # 6. The seam battery, replayed from the graph's phase report.
     stage(telemetry, "release_check_evaluation", "started")
     gate_report_path = paths["terminal_gates"]
     try:
@@ -2513,8 +3477,18 @@ def _execute_national_build(
     # 7. The H5, then the graph's readback of it.
     stage(telemetry, "candidate_h5_creation", "started")
     # The release boundary (microcosm#1063 c9): the reviewed export exclusions
-    # leave the candidate here, and the graph readback expects the same.
-    write_uk_national_frame(uk_release_export_frame(frame), paths["dataset"])
+    # leave the candidate here, with the national line's geographic clone
+    # indices (microcosm#931), and the graph readback expects the same. The
+    # weights are written at the dataset's year, so policyengine-uk's own
+    # projection returns the solved weights at the solve year (microcosm#796
+    # A19); the solve, its gates and its evidence keep the solved weights.
+    solve_year = int(registry_document["calibration_year"])
+    write_uk_national_frame(
+        uk_dataset_year_frame(
+            uk_release_export_frame(frame, line="national"), solve_year=solve_year
+        ),
+        paths["dataset"],
+    )
     if state is not None:
         append_phase(state, "staging_h5_written")
     stage(
@@ -2523,9 +3497,12 @@ def _execute_national_build(
         "completed",
         size_bytes=paths["dataset"].stat().st_size,
     )
-    continued = add_uk_national_readback(graph, population=national.population)
+    continued = add_uk_national_readback(
+        graph, population=national.population, solve_year=solve_year
+    )
     final = _run_graph_with_progress(
         compile_graph(continued),
+        retain_populations=(),
         sources={**sources, "exported_dataset": paths["dataset"]},
         store=store,
         kernels=kernels,
@@ -2655,10 +3632,14 @@ def _close_national_attempt(
 ) -> None:
     """Stage the published bundle, evaluate, close the telemetry, spool the row.
 
-    The seam's order: the manifest and the staged bundle first, the
-    incumbent evaluation after the bundle is on the Hub and before the
-    telemetry completes, then the build record and the manifest rewritten
-    with the delivery summary and the sums refreshed.
+    The seam's order: the manifest and the staged bundle's hand-over first,
+    then the comparison with the reference, which waits for no upload and runs before
+    the telemetry completes, then the build record and the manifest rewritten
+    with the delivery summary and the sums refreshed. The build record is
+    rewritten after the hand-over, so the bundle the emitter holds keeps the
+    earlier build record; a re-stage asks the emitter for that hand-over's
+    outcome (the manifest's ``staged_dataset_handover``) rather than hand
+    over the changed directory again.
     """
     from microcosm.build.staging_v2 import validate_staging_delivery
 
@@ -2671,17 +3652,19 @@ def _close_national_attempt(
     if manifest is not None:
         append_phase(state, "published")
         args._gate_report = record["gate_report"]
-        staged_dataset = stage_dataset(
+        staged = stage_dataset(
             args,
             manifest=manifest,
             output_paths=paths,
             run_id=state.build_id if telemetry is None else telemetry.run_id,
             staging_bundle=telemetry,
+            build_id=state.build_id,
         )
+        staged_dataset = staged.delivery
         append_phase(state, STAGED_DATASET_PHASES[staged_dataset["status"]])
-        evaluation = national_role.evaluate_against_incumbent(
+        evaluation = national_role.evaluate_against_reference(
             args,
-            incumbent=record.get("incumbent"),
+            reference=record.get("reference"),
             inputs=record["inputs"],
             output_paths=paths,
             telemetry=telemetry,
@@ -2692,37 +3675,52 @@ def _close_national_attempt(
             _close_staging(args, telemetry, classified, record)
         finally:
             delivery = staging_delivery(telemetry)
-            build_record = json.loads(paths["build_record"].read_text())
-            build_record["staging_delivery"] = validate_staging_delivery(delivery)
-            _write_json(paths["build_record"], build_record)
-            manifest["outputs"]["build_record"] = national_role.artifact_info(
-                paths["build_record"]
-            )
-            manifest["build_record"] = {
-                "path": str(paths["build_record"]),
-                "sha256": manifest["outputs"]["build_record"]["sha256"],
-            }
-            manifest["staging_delivery"] = delivery
-            manifest["staged_dataset"] = staged_dataset
+            _record_staged_dataset(manifest, staged, delivery)
             manifest["evaluation"] = evaluation
             if evaluation.get("status") == "completed":
                 manifest["outputs"]["score_receipt"] = evaluation["receipt"]
-            replace_manifest(paths["manifest"], manifest)
-            if (output / SHA256SUMS_FILENAME).is_file():
-                refresh_sha256sums_entry(output, paths["build_record"].name)
+            # Only files the emitter copied, or that are not in the bundle,
+            # may change now. The manifest records the build record's digest,
+            # so the build record changes only with the manifest.
+            rewritten: dict[str, Path] = {}
+            if not _kept_for_emitter(staged, paths["manifest"]):
+                if not _kept_for_emitter(staged, paths["build_record"]):
+                    build_record = json.loads(paths["build_record"].read_text())
+                    build_record["staging_delivery"] = validate_staging_delivery(
+                        delivery
+                    )
+                    _write_json(paths["build_record"], build_record)
+                    manifest["outputs"]["build_record"] = national_role.artifact_info(
+                        paths["build_record"]
+                    )
+                    manifest["build_record"] = {
+                        "path": str(paths["build_record"]),
+                        "sha256": manifest["outputs"]["build_record"]["sha256"],
+                    }
+                    rewritten["build_record"] = paths["build_record"]
+                replace_manifest(paths["manifest"], manifest)
+                rewritten["rowwise_candidate_manifest"] = paths["manifest"]
+            sums_path = output / SHA256SUMS_FILENAME
+            if sums_path.is_file() and not _kept_for_emitter(staged, sums_path):
+                if "build_record" in rewritten:
+                    refresh_sha256sums_entry(output, paths["build_record"].name)
                 if evaluation.get("status") == "completed":
                     national_role.list_sha256sums_entry(
                         output, paths["score_receipt"].name
                     )
-                refresh_sha256sums_entry(output, MANIFEST_FILENAME)
-            _refresh_completion(
-                output,
-                {
-                    "build_record": paths["build_record"],
-                    "rowwise_candidate_manifest": paths["manifest"],
-                },
-            )
+                if "rowwise_candidate_manifest" in rewritten:
+                    refresh_sha256sums_entry(output, MANIFEST_FILENAME)
+            if rewritten and not _kept_for_emitter(staged, output / "build.json"):
+                _refresh_completion(output, rewritten)
     else:
+        from .orrery_inputs import stage_graph_evidence
+
+        stage_graph_evidence(
+            args,
+            output,
+            run_id=state.build_id if telemetry is None else telemetry.run_id,
+            build_id=state.build_id,
+        )
         _close_staging(args, telemetry, classified, record)
     spool_path = record_candidate_attempt(
         state=state,
@@ -2749,6 +3747,7 @@ def _run_with_telemetry(
         args,
         build_id=build_id,
         run_kind="dry_run" if args.dry_run else "calibration",
+        close_service_on_finish=False,
     )
     emitter.transition_stage(
         "preflight",
@@ -2936,24 +3935,33 @@ def _record_failure(
             predecessor=attempt["predecessor"],
             base_dir=args.out.resolve(),
             spool_dir=args.out.resolve() / "logbook-spool",
-            rung=UK_SAMPLE_RUNG_TOKENS[args.sample_fraction],
+            # The attempt's rung, its build id's: the spine's, read ahead of
+            # preparation and held there to the bound spine's, so a refusal
+            # before the spine is bound records it too (microcosm#931).
+            rung=getattr(args, "_build_id_rung", None)
+            or UK_SAMPLE_RUNG_TOKENS[args.sample_fraction],
             pipeline=pipeline,
             disposition=disposition,
         )
 
 
 def _dry_run(args: argparse.Namespace) -> int:
-    """Plan without solving or writing; loop over candidate clone counts."""
+    """Plan without solving or writing.
+
+    With ``--candidate-clone-counts`` (a spine request only), the spine
+    request is planned once per candidate, each as its own ``--n-clones``:
+    the dense line's K is its spine's (microcosm#931).
+    """
     counts = args.candidate_clone_counts
     if counts is None:
         return execute_full_build(prepare_full_build(args), args)
     inventories = []
     for count in counts:
         planned = argparse.Namespace(**vars(args))
-        planned.n_clones = int(count)
+        planned._candidate_clone_count = int(count)
         prepared = prepare_full_build(planned)
         inventories.append(
-            {"n_clones": int(count), **prepared.full.operation_inventory()}
+            {"n_clones": int(planned.n_clones), **prepared.full.operation_inventory()}
         )
     print(json.dumps(inventories, indent=2))
     return 0
@@ -2980,10 +3988,11 @@ def _main(argv: list[str] | None = None) -> int:
         raise ValueError("--candidate-clone-counts is valid only with --dry-run.")
     started_at = time.perf_counter()
     started_ts = datetime.now(UTC)
+    # The id carries the spine's rung, read ahead of preparation, which
+    # refuses an attempt whose label is not its bound spine's (microcosm#931).
+    args._build_id_rung = _spine_rung_token(args)
     build_id = new_candidate_build_id(
-        seed=args.seed,
-        timestamp=started_ts,
-        rung=UK_SAMPLE_RUNG_TOKENS[args.sample_fraction],
+        seed=args.seed, timestamp=started_ts, rung=args._build_id_rung
     )
     return _run_with_telemetry(
         args,
@@ -3025,7 +4034,9 @@ def _dense_attempt(
 
     try:
         # The credential and chain checks still precede input loading, while
-        # the emitter records their failures.
+        # the emitter records their failures; a second build's occupied
+        # --out is refused first, before anything is written into it.
+        refuse_occupied_solve_reuse_output(args)
         preflight_staged_dataset(args)
         predecessor = resolve_predecessor(args.logbook_prev_row_digest)
         telemetry = create_staging_run_bundle(args, build_id=state.build_id)

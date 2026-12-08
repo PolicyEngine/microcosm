@@ -36,6 +36,7 @@ from microcosm.build.uk_runtime.calibration_run import (
 )
 from microcosm.build.uk_runtime.local_doctrine import (
     UK_LOCAL_CLONE_COUNT,
+    UK_LOCAL_ROW_METADATA_RULES,
     UK_LOCAL_SOLVE_DOCTRINE,
     UK_LOCAL_SOLVE_EPOCHS,
     UKLocalSolveDoctrine,
@@ -66,9 +67,6 @@ UK_DENSE_LEARNING_RATE = 0.15
 #: since #762; every dense receipt reads ``s42``).
 UK_DENSE_SEED = 42
 
-#: The constituency vintage the dense role requires from the ladder.
-UK_DENSE_CONSTITUENCY_VINTAGE = "2024_pcon"
-
 
 @dataclass(frozen=True)
 class UKRowwisePosture:
@@ -82,7 +80,6 @@ class UKRowwisePosture:
     seed: int
     target_weight_rule: str
     allowed_target_weight_rules: tuple[str, ...]
-    expected_constituency_vintage: str | None
     gate_scope: tuple[str, ...]
     gate_posture: str
     gate_policy_suffix: str
@@ -152,10 +149,6 @@ class UKRowwisePosture:
                 "the posture's target_weight_rule must be its doctrine's: "
                 f"{self.target_weight_rule!r} vs "
                 f"{self.doctrine.target_weight_rule!r}."
-            )
-        if (self.expected_constituency_vintage is None) != (not self.ladder_required):
-            raise ValueError(
-                "a constituency vintage is expected exactly on the ladder role."
             )
         if not self.gate_scope:
             raise ValueError("posture gate_scope must name at least one gate.")
@@ -239,8 +232,7 @@ UK_ROWWISE_NATIONAL_POSTURE = UKRowwisePosture(
     learning_rate=UK_NATIONAL_SOLVE_DOCTRINE.learning_rate,
     seed=UK_NATIONAL_SOLVE_DOCTRINE.seed,
     target_weight_rule=UK_NATIONAL_SOLVE_DOCTRINE.target_weight_rule,
-    allowed_target_weight_rules=("family_equal", "uniform"),
-    expected_constituency_vintage=None,
+    allowed_target_weight_rules=("loss_family_equal", "family_equal", "uniform"),
     gate_scope=tuple(UK_CALIBRATION_GATE_SCOPE),
     gate_posture="calibration_seam",
     gate_policy_suffix="calibration_seam_scope",
@@ -264,8 +256,13 @@ UK_ROWWISE_DENSE_POSTURE = UKRowwisePosture(
     learning_rate=UK_DENSE_LEARNING_RATE,
     seed=UK_DENSE_SEED,
     target_weight_rule=UK_LOCAL_SOLVE_DOCTRINE.target_weight_rule,
-    allowed_target_weight_rules=("grain_equal", "uniform"),
-    expected_constituency_vintage=UK_DENSE_CONSTITUENCY_VINTAGE,
+    # microcosm#1124: the row-metadata rules are receipted candidate-only
+    # overrides; a release candidate still refuses any rule but the default.
+    allowed_target_weight_rules=(
+        "grain_equal",
+        "uniform",
+        *UK_LOCAL_ROW_METADATA_RULES,
+    ),
     gate_scope=tuple(UK_LOCAL_GATE_SCOPE),
     gate_posture="local_candidate",
     gate_policy_suffix="local_candidate",

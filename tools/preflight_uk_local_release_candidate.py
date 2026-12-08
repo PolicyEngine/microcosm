@@ -2,35 +2,41 @@
 
 Two postures, both fail-closed and both printing every failure by name:
 
-``--env``  before the run: the signing key is present and well-formed, the
-           four pins are present and the pinned files exist with matching
-           digests, and the doctrine constants are the ruled ones.
-``--candidate-dir``  after the run: the manifest and the signed gate report
+``--env``  before the run: the four pins are present and the pinned files
+           exist with matching digests, and the doctrine constants are the
+           ruled ones.
+``--candidate-dir``  after the run: the manifest and the gate report
            say what a publishable release candidate must say — release
            posture attested, shippable, every release-blocking gate passed,
-           single-block engine, doctrine values, the A15 census household
+           an exact engine population (one block, or one block per clone
+           that the build recorded exact), doctrine values
+           (and, for a sized run, the size doctrine: 150,000 households under
+           the doctrine's draw, floor and refit penalty, selected by a size
+           search in the doctrine's L0 bracket), the spine's geography
+           binding a release's (the atomic law on the conditioned supports
+           ``sources.yaml`` registers, at the doctrine's 15 clones, the
+           run's ``n_clones``; microcosm#931), the A15 census household
            uprating and A17 tenure application and the
-           measure exclusions receipted, holdout measured, Logbook row
-           present, artifact digest recorded and matching.
+           measure exclusions receipted, the rotated holdout either not
+           requested (an opt-in diagnostic, microcosm#1301) or measured
+           with 5 folds, Logbook row present, artifact digest recorded and
+           matching.
 
 Exit 0 only when nothing failed. This is the check that stops a 3-hour run
-from ending in a manifest that cannot be released for a missing key or flag.
+from ending in a manifest that cannot be released for a missing pin or flag.
 """
 
 from __future__ import annotations
 
 import argparse
-import base64
 import glob
 import hashlib
 import json
 import math
-import os
 import sys
 from datetime import date
 from pathlib import Path
 
-SIGNING_KEY_ENV = "MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY"
 PIN_NAMES = ("spine", "ladder", "facts", "manifest")
 RELEASE_BLOCKING = "release_blocking"
 
@@ -49,26 +55,9 @@ def check_env(
     spine_h5: Path,
     ladder_npz: Path,
     ledger_dir: Path,
-    environ: dict[str, str] | None = None,
     verify_digests: bool = True,
 ) -> list[str]:
-    env = os.environ if environ is None else environ
     failures: list[str] = []
-    key = env.get(SIGNING_KEY_ENV, "")
-    if not key.strip():
-        failures.append(
-            f"{SIGNING_KEY_ENV} is not set: the gate report cannot be signed."
-        )
-    else:
-        try:
-            raw = base64.b64decode(key.strip(), validate=True)
-            if len(raw) != 32:
-                failures.append(
-                    f"{SIGNING_KEY_ENV} decodes to {len(raw)} bytes; the gate "
-                    "battery signs only with exactly 32."
-                )
-        except Exception:
-            failures.append(f"{SIGNING_KEY_ENV} is not valid base64.")
     if not pins_path.exists():
         failures.append(f"pins file missing: {pins_path}")
         return failures
@@ -94,23 +83,140 @@ def check_env(
     try:
         from microcosm.build.uk_runtime.local_doctrine import (
             UK_LOCAL_CLONE_COUNT,
+            UK_LOCAL_DATASET_HOUSEHOLDS,
+            UK_LOCAL_L0_SEARCH_FLOOR,
             UK_LOCAL_MAX_WEIGHT_RATIO,
             UK_LOCAL_SOLVE_DOCTRINE,
             UK_LOCAL_SOLVE_EPOCHS,
         )
 
-        ruled = (10.0, "grain_equal", 15, 1500)
+        ruled = (
+            10.0,
+            "nation_grain_family_equal_sqrt_count",
+            15,
+            2000,
+            SIZE_DOCTRINE["dataset_households"],
+            SIZE_SEARCH_BRACKET["lower"],
+        )
         found = (
             float(UK_LOCAL_MAX_WEIGHT_RATIO),
             UK_LOCAL_SOLVE_DOCTRINE.target_weight_rule,
             int(UK_LOCAL_CLONE_COUNT),
             int(UK_LOCAL_SOLVE_EPOCHS),
+            int(UK_LOCAL_DATASET_HOUSEHOLDS),
+            float(UK_LOCAL_L0_SEARCH_FLOOR),
         )
         if found != ruled:
             failures.append(f"doctrine constants {found} are not the ruled {ruled}.")
     except ImportError as error:
         failures.append(f"doctrine module not importable: {error}")
     return failures
+
+
+#: The local size doctrine (microcosm#1124, ruling of 2026-10-13, as amended
+#: for microcosm#1301): a sized release candidate ships this many households,
+#: drawn and refit under these settings, with no selection L2 penalty
+#: (refused for every run above), selected by a size search over this L0
+#: bracket. Restated here, like the solve doctrine, so the pre-flight checks
+#: the run against the ruling rather than against the code that ran it.
+SIZE_DOCTRINE = {
+    "dataset_households": 150_000,
+    "selection_pi_hi": 0.5,
+    "baseline_pi_floor": 0.5,
+}
+REFIT_L2_DOCTRINE = {
+    "lambda": 0.0215748772773509,
+    "anchor": "uniform",
+    "basis": "chi_square",
+}
+SIZE_SEARCH_BRACKET = {"lower": 1e-10, "upper": 10.0}
+
+
+def _size_failures(manifest: dict, parameters: dict) -> list[str]:
+    """A sized run must carry the size doctrine; an unsized one, no refit L2."""
+
+    requested = parameters.get("dataset_households")
+    if requested is None:
+        if parameters.get("refit_l2") is not None:
+            return ["a refit L2 penalty was applied without a size request."]
+        return []
+    failures = [
+        f"parameters.{key} = {parameters.get(key)!r}, expected the size "
+        f"doctrine's {value!r}."
+        for key, value in SIZE_DOCTRINE.items()
+        if parameters.get(key) != value
+    ]
+    if parameters.get("refit_l2") != REFIT_L2_DOCTRINE:
+        failures.append(
+            f"parameters.refit_l2 = {parameters.get('refit_l2')!r}, expected the "
+            f"size doctrine's {REFIT_L2_DOCTRINE!r}."
+        )
+    if parameters.get("resume_size_checkpoint") is not None:
+        failures.append(
+            "the selection was resumed from a size checkpoint; a release draws its own."
+        )
+    size = manifest.get("solve", {}).get("dataset_size")
+    if not isinstance(size, dict):
+        failures.append("solve.dataset_size is missing from a sized run.")
+    elif not (
+        size.get("requested_households") == size.get("realized_households") == requested
+    ):
+        failures.append(
+            "solve.dataset_size requested "
+            f"{size.get('requested_households')!r} / realized "
+            f"{size.get('realized_households')!r}, expected {requested!r}."
+        )
+    if isinstance(size, dict) and (
+        size.get("selection_search_bracket") != SIZE_SEARCH_BRACKET
+    ):
+        failures.append(
+            "solve.dataset_size.selection_search_bracket = "
+            f"{size.get('selection_search_bracket')!r}, expected the size "
+            f"doctrine's {SIZE_SEARCH_BRACKET!r}."
+        )
+    if manifest.get("release_posture", {}).get("size_doctrine") is not True:
+        failures.append("release_posture.size_doctrine is not true.")
+    return failures
+
+
+def _holdout_failures(manifest: dict, parameters: dict) -> list[str]:
+    """The rotated holdout is an opt-in diagnostic (microcosm#1301).
+
+    A run that did not request it records the skip marker and claims no
+    out-of-sample fit; a run that did must carry the five measured folds and
+    a finite mean. The record must agree with the request either way.
+    """
+
+    holdout = (manifest.get("fit") or {}).get("rotated_holdout")
+    if not isinstance(holdout, dict):
+        return ["fit.rotated_holdout is missing: neither measured nor skipped."]
+    requested_skip = parameters.get("skip_holdout")
+    if requested_skip not in (True, False):
+        return [
+            f"parameters.skip_holdout = {requested_skip!r}; the run must record "
+            "whether the holdout was requested."
+        ]
+    if holdout.get("skipped") is True:
+        if requested_skip is not True:
+            return [
+                "the rotated holdout was requested (--rotated-holdout) but the "
+                "run recorded it as skipped."
+            ]
+        return []
+    if requested_skip is True:
+        return [
+            "the rotated holdout was not requested but the run recorded a "
+            "measured holdout."
+        ]
+    mean = holdout.get("mean_holdout_loss")
+    if (
+        holdout.get("n_folds") != 5
+        or isinstance(mean, bool)
+        or not isinstance(mean, (int, float))
+        or not math.isfinite(mean)
+    ):
+        return ["rotated holdout is not measured with 5 folds and a finite mean."]
+    return []
 
 
 def check_candidate_dir(candidate_dir: Path, *, today: date | None = None) -> list[str]:
@@ -138,8 +244,8 @@ def check_candidate_dir(candidate_dir: Path, *, today: date | None = None) -> li
     doctrine = parameters.get("doctrine", {})
     expected = {
         "max_weight_ratio": 10.0,
-        "target_weight_rule": "grain_equal",
-        "solve_epochs": 1500,
+        "target_weight_rule": "nation_grain_family_equal_sqrt_count",
+        "solve_epochs": 2000,
         "clone_count": 15,
     }
     for key, value in expected.items():
@@ -147,27 +253,46 @@ def check_candidate_dir(candidate_dir: Path, *, today: date | None = None) -> li
             failures.append(
                 f"doctrine.{key} = {doctrine.get(key)!r}, expected {value!r}."
             )
-    if parameters.get("epochs") != 1500 or parameters.get("n_clones") != 15:
+    if parameters.get("epochs") != 2000 or parameters.get("n_clones") != 15:
         failures.append(
-            f"run parameters epochs={parameters.get('epochs')} n_clones={parameters.get('n_clones')} are not the doctrine's 1500 / 15."
+            f"run parameters epochs={parameters.get('epochs')} n_clones={parameters.get('n_clones')} are not the doctrine's 2000 / 15."
         )
-    if parameters.get("skip_holdout"):
-        failures.append("holdout was skipped.")
+    if parameters.get("selection_l2") is not None:
+        failures.append("a selection L2 penalty was applied (candidate-only).")
+    failures.extend(_size_failures(manifest, parameters))
     solve = manifest.get("solve", {})
     resolution = solve.get("measure_resolution", {})
-    if resolution.get("blocks") != 1:
+    blocks = resolution.get("blocks")
+    representation = resolution.get("engine_population_representation") or {}
+    # One block per clone stands for the pool when the build recorded it exact
+    # (rowwise_cli.release_verdict): every block scaled to the pool's mass and
+    # corrected to its share denominator, with a clean guard, so the measures
+    # equal one engine over the pool to float32 rounding (exact_basis
+    # pool_share_injection_with_population_guard, microcosm#931). The build
+    # decides exact once its blocks ran, and nothing else stands in for it.
+    # The run's n_clones is its spine's K, which the build takes from the
+    # spine it binds and holds its engine blocks to (one or K), so one block
+    # per clone is 15 blocks here (microcosm#931).
+    # The check does not require exact_basis, so a receipt from before the
+    # correction, when exact meant identical copies, passes too; whether it
+    # should is open for Max's review.
+    per_clone_exact = (
+        type(blocks) is int
+        and blocks > 1
+        and blocks == parameters.get("n_clones")
+        and representation.get("blocks") == blocks
+        and representation.get("mode") == "block_weights_scaled_to_pool"
+        and representation.get("exact") is True
+    )
+    if blocks != 1 and not per_clone_exact:
         failures.append(
-            f"engine resolved in {resolution.get('blocks')} blocks; release posture is 1."
+            f"engine resolved in {blocks} blocks without an exact pool "
+            "representation; release posture is one block, or one block per "
+            "clone recorded exact."
         )
     if solve.get("target_weight_rule_override"):
         failures.append("a target-weight-rule override was applied.")
-    holdout = manifest.get("fit", {}).get("rotated_holdout", {})
-    if (
-        holdout.get("skipped")
-        or holdout.get("n_folds") != 5
-        or holdout.get("mean_holdout_loss") is None
-    ):
-        failures.append("rotated holdout is not measured with 5 folds.")
+    failures.extend(_holdout_failures(manifest, parameters))
     uprating = manifest.get("census_household_uprating", {})
     if uprating.get("applied") is not True:
         failures.append("A15 census household uprating not applied.")
@@ -225,31 +350,24 @@ def check_candidate_dir(candidate_dir: Path, *, today: date | None = None) -> li
     for name in ("spine", "ladder"):
         if manifest.get("identity", {}).get(name, {}).get("pin_verified") is not True:
             failures.append(f"identity.{name}.pin_verified is not true.")
-    # The release line assigns geography with the identity-keyed atomic law
-    # on the registered supports (microcosm#932): the manifest's binding must
-    # say so, and its support pins must be the sources.yaml rows, not merely
-    # the digests the operator pinned.
-    assignment = (manifest.get("geography") or {}).get("assignment") or {}
-    if assignment.get("assignment") != "atomic":
-        failures.append(
-            f"geography.assignment.assignment is {assignment.get('assignment')!r}, "
-            "not 'atomic'."
-        )
-    else:
-        from microcosm.build.uk_runtime import country_adapter
+    # The release line's areas are the spine's (microcosm#931): the manifest
+    # records the spine's geography binding as geography.assignment, and it
+    # must be a release's, the identity-keyed atomic law on exactly the
+    # conditioned supports sources.yaml registers, whatever digests the
+    # operator pinned, on the spine's area stream at its declared seed, its
+    # pins held to that register, at the doctrine's clone count, the run's
+    # n_clones. The build's preparation holds a release candidate's spine to
+    # the same check (country_adapter.uk_spine_geography_binding_failures),
+    # which names fields only.
+    from microcosm.build.uk_runtime import country_adapter
 
-        register = country_adapter.uk_atomic_support_register()
-        support_pins = assignment.get("support_pins") or {}
-        for system, expected in register.items():
-            pin = support_pins.get(system) or {}
-            if (
-                pin.get("sha256") != expected["sha256"]
-                or pin.get("size_bytes") != expected["size_bytes"]
-            ):
-                failures.append(
-                    f"geography.assignment.support_pins.{system} is not the "
-                    "registered support (sources.yaml)."
-                )
+    failures.extend(
+        f"geography.assignment.{failure}."
+        for failure in country_adapter.uk_spine_geography_binding_failures(
+            (manifest.get("geography") or {}).get("assignment"),
+            clone_count=expected["clone_count"],
+        )
+    )
     dataset = manifest.get("outputs", {}).get("dataset", {})
     h5_path = Path(str(dataset.get("path", "")))
     if not h5_path.is_absolute():
@@ -273,12 +391,6 @@ def check_candidate_dir(candidate_dir: Path, *, today: date | None = None) -> li
             failures.append(
                 f"gate report blocked at phase {report.get('blocked_at_phase')!r}."
             )
-        attestation = report.get("attestation") or {}
-        if not any(
-            key in report or key in attestation
-            for key in ("signature", "hmac", "signed_by", "signature_sha256")
-        ):
-            failures.append("gate report carries no signature field.")
         for gate_id, entry in (report.get("gates") or {}).items():
             if (
                 entry.get("criticality") == RELEASE_BLOCKING
@@ -287,8 +399,8 @@ def check_candidate_dir(candidate_dir: Path, *, today: date | None = None) -> li
                 failures.append(
                     f"release-blocking gate {gate_id} status {entry.get('status')!r}."
                 )
-        # Authenticate the report exactly as the release contract will, so a
-        # signing defect surfaces right after the run rather than at assembly.
+        # Check the report exactly as the release contract will, so a defect
+        # surfaces right after the run rather than at assembly.
         try:
             from microcosm.data.contract import _check_uk_dense_gate_report
 
@@ -307,7 +419,7 @@ def check_candidate_dir(candidate_dir: Path, *, today: date | None = None) -> li
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument(
-        "--env", action="store_true", help="check the launch environment"
+        "--env", action="store_true", help="check the pinned launch inputs"
     )
     parser.add_argument("--pins", type=Path)
     parser.add_argument("--spine-h5", type=Path)
@@ -316,15 +428,27 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--skip-digests", action="store_true")
     parser.add_argument("--candidate-dir", type=Path, help="check a finished run")
     parser.add_argument(
+        "--incumbent-manifest",
+        type=Path,
+        help=(
+            "with --candidate-dir, the incumbent extraction manifest assembly "
+            "will attach"
+        ),
+    )
+    parser.add_argument(
         "--release-dir", type=Path, help="validate an assembled release directory"
     )
     args = parser.parse_args(argv)
+    if args.incumbent_manifest is not None and args.candidate_dir is None:
+        parser.error("--incumbent-manifest needs --candidate-dir")
     failures: list[str] = []
+    # The contract's warnings are printed but never fail the pre-flight.
+    warnings: list[str] = []
     if args.release_dir is not None:
         from microcosm.data.contract import ReleaseContractError, validate_release_dir
 
         try:
-            validate_release_dir(args.release_dir)
+            warnings += validate_release_dir(args.release_dir)
         except ReleaseContractError as error:
             failures += [str(line) for line in getattr(error, "failures", [str(error)])]
     if args.env:
@@ -349,14 +473,23 @@ def main(argv: list[str] | None = None) -> int:
         )
     if args.candidate_dir is not None:
         failures += check_candidate_dir(args.candidate_dir)
+        if (
+            args.incumbent_manifest is not None
+            and not args.incumbent_manifest.is_file()
+        ):
+            failures.append(f"incumbent manifest missing: {args.incumbent_manifest}")
     if not args.env and args.candidate_dir is None and args.release_dir is None:
         parser.error(
             "nothing to check: pass --env, --candidate-dir and/or --release-dir"
         )
+    for warning in warnings:
+        print(f"WARN {warning}", file=sys.stderr)
     for failure in failures:
         print(f"FAIL {failure}", file=sys.stderr)
     print(
-        "preflight: " + ("OK" if not failures else f"{len(failures)} failure(s)"),
+        "preflight: "
+        + ("OK" if not failures else f"{len(failures)} failure(s)")
+        + (f", {len(warnings)} warning(s)" if warnings else ""),
         file=sys.stderr,
     )
     return 0 if not failures else 1

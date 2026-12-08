@@ -96,6 +96,7 @@ def _finalize(
     *,
     person_outputs: tuple[str, ...] = (_TARGET,),
     diagnostics: list[dict[str, object]] | None = None,
+    **kwargs: object,
 ) -> Frame:
     return puf_support_module.finalize_us_puf_tax_detail_predictions(
         frame,
@@ -104,6 +105,7 @@ def _finalize(
         person_outputs=person_outputs,
         tax_unit_outputs=(),
         tail_bound_diagnostics=diagnostics,
+        **kwargs,
     )
 
 
@@ -150,16 +152,21 @@ def test_finalizer_clips_tail_without_changing_participation_or_lower_bits() -> 
     np.testing.assert_array_equal(actual, [0.0, 50.0, 100.0, 100.0])
     assert np.count_nonzero(actual > 0.0) == np.count_nonzero(raw > 0.0)
     np.testing.assert_array_equal(actual[:2].view(np.uint64), raw[:2].view(np.uint64))
-    assert diagnostics == [
-        {
-            "output": _TARGET,
-            "quantile": 0.999,
-            "bound_value": 100.0,
-            "clipped_row_count": 2,
-            "clipped_mass_before": 1_903.0,
-            "clipped_mass_after": 700.0,
-        }
-    ]
+    assert diagnostics[0] == {
+        "output": _TARGET,
+        "rule": "weighted_positive_donor_quantile",
+        "quantile": 0.999,
+        "bound_value": 100.0,
+        "clipped_row_count": 2,
+        "clipped_mass_before": 1_903.0,
+        "clipped_mass_after": 700.0,
+    }
+    # The recipient-share bound runs after the quantile cap; every draw is
+    # already within its slice, so it records the output and moves nothing.
+    assert len(diagnostics) == 2
+    assert diagnostics[1]["output"] == _TARGET
+    assert diagnostics[1]["rule"] == "recipient_share_slice_mass"
+    assert diagnostics[1]["clipped_row_count"] == 0
 
 
 def test_nonconfigured_output_is_bit_identical_through_finalizer() -> None:
@@ -174,12 +181,15 @@ def test_nonconfigured_output_is_bit_identical_through_finalizer() -> None:
     )
 
     diagnostics: list[dict[str, object]] = []
+    # Isolate the quantile map: the recipient-share bound covers every amount
+    # output and has its own tests (test_us_puf_recipient_share_bound.py).
     finalized = _finalize(
         frame,
         _tail_donor(**{_NONCONFIGURED_OUTPUT: [1.0, 2.0, 3.0]}),
         predictions,
         person_outputs=(_TARGET, _NONCONFIGURED_OUTPUT),
         diagnostics=diagnostics,
+        recipient_share_bound_outputs=(),
     )
 
     actual = _puf_person_values(finalized, _NONCONFIGURED_OUTPUT)
@@ -197,25 +207,64 @@ def test_active_tail_bound_requires_diagnostics_sink() -> None:
         )
 
 
-def test_tail_bound_rejects_overlap_with_snapped_outputs(
+def test_tail_bound_rejects_signed_mass_calibrated_outputs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
         puf_support_module,
-        "_PUF_TAX_DETAIL_SPARSE_PERSON_OUTPUTS",
-        puf_support_module._PUF_TAX_DETAIL_SPARSE_PERSON_OUTPUTS | {_TARGET},
+        "_PUF_TAX_DETAIL_SIGNED_MASS_CALIBRATED_PERSON_OUTPUTS",
+        puf_support_module._PUF_TAX_DETAIL_SIGNED_MASS_CALIBRATED_PERSON_OUTPUTS
+        | {_TARGET},
     )
     frame = _expanded_recipient_frame()
 
     with pytest.raises(
         ValueError,
-        match="tail bound is defined for passthrough outputs only",
+        match="passthrough and sparse snapped amount outputs only",
     ):
         _finalize(
             frame,
             _tail_donor(),
             pd.DataFrame({_TARGET: [1.0] * 4}, index=_recipient_index(frame)),
         )
+
+
+def test_sparse_snapped_tail_bound_keeps_every_value_on_the_grid_below_it() -> None:
+    # Collectibles is a sparse snapped output: its bound is lowered onto the
+    # donor grid, so the snap after it cannot carry a value past the bound.
+    collectibles = "long_term_capital_gains_on_collectibles"
+    assert collectibles in puf_support_module._PUF_TAX_DETAIL_SPARSE_PERSON_OUTPUTS
+    assert (
+        puf_support_module.puf_tax_detail_tail_bound_quantiles_identity()[collectibles]
+        == 0.999
+    )
+    frame = _expanded_recipient_frame()
+    donor = pd.DataFrame(
+        {collectibles: [100.0, 200.0, 300.0], "weight": [999.0, 0.5, 0.5]}
+    )
+    diagnostics: list[dict[str, object]] = []
+
+    finalized = _finalize(
+        frame,
+        donor,
+        pd.DataFrame(
+            {collectibles: [150.0, 250.0, 1_000.0, 5_000.0]},
+            index=_recipient_index(frame),
+        ),
+        person_outputs=(collectibles,),
+        diagnostics=diagnostics,
+        tail_bound_quantiles={collectibles: 0.999},
+    )
+
+    quantile_rows = [
+        row for row in diagnostics if row["rule"] == "weighted_positive_donor_quantile"
+    ]
+    assert len(quantile_rows) == 1
+    bound = float(quantile_rows[0]["bound_value"])
+    assert bound in {100.0, 200.0, 300.0}
+    values = _puf_person_values(finalized, collectibles)
+    assert np.all(values <= bound)
+    assert set(np.unique(values[values > 0.0])) <= {100.0, 200.0, 300.0}
 
 
 def test_tail_bound_rejects_no_positive_donor_support() -> None:

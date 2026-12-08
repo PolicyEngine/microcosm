@@ -6,17 +6,69 @@ loads and maps the ACS spine, transfers model input leaves from the dense
 donor, assigns the PUMA-anchored state/CD/county geography ladder, audits every
 fit's resolved typed weight kind, and writes the combined base. Calibration is
 deliberately downstream.
+
+``--location-rule block_v1`` (microcosm#696; default ``legacy``) replaces the
+PUMA-ladder assignment with one 2020 census block per household from
+``--block-ladder``: ACS rows draw within their observed PUMA, donor rows keep the
+block their ``block_v1`` base drew within their CPS source geography (a base
+located under any other rule is refused before the ACS fetch), and every
+geography derives from the block. The block-location gate is then a hard
+failure, and the rule, seed and both ladders' sha256 are recorded in the
+summary (``household_location``, ``orchestration``, ``geography_ladder``) and
+the staging H5's root attributes. The legacy default is unchanged.
+
+``--allow-default-donor-column COLUMN=REASON`` (repeatable; default none) lets
+the dense-donor coverage gate accept a transfer-consumed donor column although
+every donor value equals the engine default. It skips that one failure only:
+an absent, unknown or not transfer-consumed column is still refused, and so is
+an allowance for a column with donor signal. The summary records each
+allowance and its reason (``allowed_default_donor_columns``,
+``orchestration.allow_default_donor_columns``) and a reviewed limitation. It
+exists for the County Files proof of concept's patched donor (microcosm#922);
+without it the gate, the outputs and the summary are unchanged. Temporary for
+the County Files proof of concept (microcosm#1647); removal tracked in
+microcosm#1661. Do not use for the final County Files build: its donor is a
+new national build that carries these columns.
+
+Telemetry: after parsing its arguments the builder starts the emitter
+(``microcosm.build.program_telemetry``, pipeline ``us_acs_multispine_staging``),
+records a stage change at each main phase (``load_donor``,
+``fetch_acs_sources``, ``build_multispine``, ``local_inputs``,
+``audit_inputs``, ``export``) and then completion, or failure with the error.
+With ``MICROCOSM_TELEMETRY_REQUIRED=1``, which the Modal stage runner sets, an
+emitter that cannot be used stops the builder before it reads any input.
 """
 
 from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+if __name__ == "__main__":
+    # The same start-up step as tools/build_us_acs_multispine_base.py, for a
+    # direct run of this file: it comes before numpy loads and does not run on
+    # import. The helper is in tools/, which a direct run does not have on its
+    # path. E402 is ignored for this file in pyproject for this block.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from us_build_thread_environment import (
+        apply_resource_options,
+        set_build_thread_environment,
+    )
+
+    del sys.path[0]
+    # --memory-budget and --max-cores reach MICROCOSM_MEMORY_BUDGET and
+    # MICROCOSM_MAX_CORES first, so every thread count, and every child
+    # process, is held to them (tracker task 1.8 · 1).
+    apply_resource_options(sys.argv[1:])
+    set_build_thread_environment()
 
 import argparse
 import gc
 import hashlib
 import json
 import os
+from collections.abc import Mapping
 from dataclasses import replace
-from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -24,15 +76,50 @@ import pandas as pd
 
 from microcosm.build import (
     FitWeightRecord,
+    GateResult,
     default_valued_columns_gate,
+    host_resources,
     weights_audit_gate,
 )
+from microcosm.build.program_telemetry import program_telemetry
+from microcosm.build.resource_plan import BatchSize, InvocationPlans, resource_plan
+from microcosm.build.telemetry_emitter import LocalTelemetryEmitter
 from microcosm.build.us_runtime import acs_sources
+from microcosm.build.us_runtime.acs_inputs import acs_self_employment_identity_gate
 from microcosm.build.us_runtime.acs_local_hours import (
     ACS_UNDER15_ZERO_POLICY,
     acs_local_hours_signal_gate,
     acs_local_transfer_target_families,
     prepare_acs_local_hours_donor,
+)
+from microcosm.build.us_runtime.acs_local_immigration import (
+    ACS_LOCAL_IMMIGRATION_ISSUE,
+    acs_local_immigration_signal_gate,
+    require_acs_local_immigration_donor,
+    with_acs_local_immigration_inputs,
+)
+from microcosm.build.us_runtime.acs_local_income import (
+    ACS_LOCAL_INCOME_TRANSFER_ISSUE,
+    acs_local_income_transfer_signal_gate,
+    require_acs_local_income_donor,
+)
+from microcosm.build.us_runtime.acs_local_receipt_anchors import (
+    ACS_LOCAL_RECEIPT_ANCHOR_ISSUE,
+    acs_local_receipt_anchor_signal_gate,
+)
+from microcosm.build.us_runtime.acs_local_ssi_disability import (
+    ACS_LOCAL_SSI_DISABILITY_ISSUE,
+    acs_local_ssi_disability_signal_gate,
+    load_acs_local_ssi_disability_donor,
+    require_acs_local_ssi_disability_donor,
+    with_acs_local_ssi_disability_criteria,
+)
+from microcosm.build.us_runtime.acs_local_work_disability import (
+    ACS_DISABILITY_ITEMS,
+    ACS_LOCAL_DISABILITY_COLUMNS,
+    ACS_LOCAL_WORK_DISABILITY_ISSUE,
+    ACS_NATIVE_PROVENANCE,
+    acs_local_work_disability_signal_gate,
 )
 from microcosm.build.us_runtime.acs_multispine import (
     AcsMultispineResult,
@@ -45,6 +132,7 @@ from microcosm.build.us_runtime.acs_pums import (
 )
 from microcosm.build.us_runtime.acs_transfer import (
     ACS_DONOR_CHANNEL_AUTO,
+    ASEC_PUF_DONOR_SPINE,
     DEFAULT_ACS_TRANSFER_MAX_TARGETS_PER_FIT,
     TargetFamilies,
     acs_derived_transfer_expectations,
@@ -53,15 +141,48 @@ from microcosm.build.us_runtime.acs_transfer import (
     default_acs_transfer_target_families,
     resolve_acs_donor_channel,
 )
-from microcosm.build.us_runtime.base_pool import spine_column
+from microcosm.build.us_runtime.base_pool import (
+    ACS_POOL_DONOR_LOCATION_REFUSAL,
+    ACS_POOL_LOCATION_CLONES_REFUSAL,
+    DONOR_BLOCK_PRESERVED,
+    spine_column,
+)
+from microcosm.build.us_runtime.block_location import (
+    POPULACE_BLOCK_LADDER_SHA256_ATTR,
+    POPULACE_BLOCK_LADDER_VINTAGES_ATTR,
+    POPULACE_LOCATION_CLONES_ATTR,
+    POPULACE_LOCATION_RULE_ATTR,
+    POPULACE_LOCATION_SEED_ATTR,
+    US_LOCATION_RULE_BLOCK_V1,
+    US_LOCATION_RULE_CHOICES,
+    US_LOCATION_RULE_LEGACY,
+    UsLocationLadder,
+    load_us_location_ladder,
+    location_geography_columns,
+    us_block_location_gate,
+)
 from microcosm.build.us_runtime.h5_io import (
     assert_h5_unchanged,
     refuse_denied_frame,
     refuse_denied_pool_h5,
 )
+from microcosm.build.us_runtime.org_wages import (
+    require_us_occupation_and_work_experience_inputs,
+)
 from microcosm.build.us_runtime.puma_ladder import (
+    PUMA_LADDER_ARTIFACT_SHA256_ATTR,
+    PUMA_LADDER_VINTAGES_ATTR,
     UsPumaLadder,
     load_us_puma_ladder,
+)
+from microcosm.build.us_runtime.spm_independence_role import (
+    us_declared_dataset_source_inputs,
+)
+from microcosm.build.us_runtime.spm_measurement_gate import engine_scopes_spm_universe
+from microcosm.build.us_runtime.spm_role_source import NATIVE_SPM_ROLE
+from microcosm.build.us_runtime.ssi_disability_criteria import (
+    SIPP_2023_SSI_DISABILITY_DONOR_SHA256,
+    fetch_sipp_2023_ssi_disability_donor,
 )
 from microcosm.frame import (
     Frame,
@@ -85,6 +206,23 @@ _STAGING_EXPORT_FIXED_OVERHEAD_BYTES = 512 * 1024**2
 _PACKAGED_MANIFEST_REFERENCE = (
     "package:microcosm.build.us_runtime/acs_2024_1yr_sources.json"
 )
+#: The raw ACS items a native disability receipt must name (microcosm#1021).
+_NATIVE_DISABILITY_SOURCES: dict[str, tuple[str, ...]] = {
+    "is_disabled": ACS_DISABILITY_ITEMS,
+    "is_blind": ("DEYE",),
+}
+
+
+#: H5 root attributes that record a build's household location rule. The
+#: base-H5 line writes the first three under ``block_v1``, and the stacked pool
+#: writes all five; this line writes them (plus the PUMA ladder's
+#: ``PUMA_LADDER_ARTIFACT_SHA256_ATTR`` / ``PUMA_LADDER_VINTAGES_ATTR``) on its
+#: staging H5 only under ``block_v1`` (a legacy staging H5 is unchanged).
+LOCATION_RULE_ATTR = POPULACE_LOCATION_RULE_ATTR
+LOCATION_SEED_ATTR = POPULACE_LOCATION_SEED_ATTR
+LOCATION_CLONES_ATTR = POPULACE_LOCATION_CLONES_ATTR
+LOCATION_BLOCK_LADDER_SHA256_ATTR = POPULACE_BLOCK_LADDER_SHA256_ATTR
+LOCATION_BLOCK_LADDER_VINTAGES_ATTR = POPULACE_BLOCK_LADDER_VINTAGES_ATTR
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -147,6 +285,46 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Deterministic PUMA/CD/county assignment seed (default: 0).",
     )
     parser.add_argument(
+        "--location-rule",
+        choices=US_LOCATION_RULE_CHOICES,
+        default=US_LOCATION_RULE_LEGACY,
+        help=(
+            "Household location rule (default: legacy, the PUMA-ladder draw "
+            "seeded by --geography-seed). block_v1 (microcosm#696) gives every "
+            "household one 2020 census block drawn by population within its "
+            "finest source geography (ACS: observed PUMA; an ASEC-by-PUF donor "
+            "keeps the block its base drew) and derives every other geography "
+            "from the block. Requires --block-ladder and a --base-h5 built "
+            "with --location-rule block_v1, in which every donor carries a "
+            "block; any other base is refused."
+        ),
+    )
+    parser.add_argument(
+        "--location-seed",
+        default=0,
+        type=_nonnegative_int,
+        help="block_v1 location seed (default: 0; legacy refuses non-zero).",
+    )
+    parser.add_argument(
+        "--location-clones",
+        default=1,
+        type=_positive_int,
+        help=(
+            "block_v1 location clones per household (default: 1; values above "
+            "1 are refused on this line for now, see the error for why)."
+        ),
+    )
+    parser.add_argument(
+        "--block-ladder",
+        type=Path,
+        help=(
+            "Block-ladder NPZ carrying the per-block 2020 PUMA (required by, "
+            "and only accepted with, --location-rule block_v1). The PUMA "
+            "ladder is still loaded for its coverage summary and downstream "
+            "population targets."
+        ),
+    )
+    parser.add_argument(
         "--n-estimators",
         default=DEFAULT_N_ESTIMATORS,
         type=_positive_int,
@@ -155,7 +333,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--max-targets-per-fit",
         default=DEFAULT_ACS_TRANSFER_MAX_TARGETS_PER_FIT,
         type=_positive_int,
-        help="Maximum chained QRF targets retained at once (default: 8).",
+        help="Maximum QRF targets chained together in one ACS transfer batch (default: 8).",
     )
     parser.add_argument(
         "--donor-channel",
@@ -163,6 +341,16 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help=(
             "ASEC-by-PUF support channel used by transfer. The default selects "
             "the appropriate support channel for each input family."
+        ),
+    )
+    parser.add_argument(
+        "--sipp-donor",
+        type=Path,
+        help=(
+            "Local copy of the sha-pinned full SIPP 2023 public-use file "
+            "(pu2023.csv) for the ACS rows' SSI disability criteria "
+            f"({ACS_LOCAL_SSI_DISABILITY_ISSUE}). Defaults to the canonical "
+            "cache, downloading the pinned 3.73 GB file on first use."
         ),
     )
     parser.add_argument(
@@ -175,14 +363,68 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "identity is pinned into the staging summary."
         ),
     )
+    parser.add_argument(
+        "--allow-default-donor-column",
+        action="append",
+        metavar="COLUMN=REASON",
+        help=(
+            "Let the dense-donor coverage gate accept the transfer-consumed "
+            "donor column COLUMN although every donor value equals the engine "
+            "default, for the stated REASON; repeat for more columns (default: "
+            "none). Only that failure is skipped: an absent, unknown or not "
+            "transfer-consumed column is still refused, and so is an allowance "
+            "for a column with donor signal. Each allowance and its reason is "
+            "recorded in the summary (microcosm#922). Temporary for the County "
+            "Files proof of concept (microcosm#1647); removal tracked in "
+            "microcosm#1661. Do not use for the final County Files build."
+        ),
+    )
+    host_resources.add_resource_arguments(parser)
     return parser.parse_args(argv)
+
+
+#: The reviewed limitation an allowance adds to the staging summary.
+DEFAULT_DONOR_COLUMN_LIMITATION = "allowed_default_valued_donor_columns"
+DEFAULT_DONOR_COLUMN_ISSUE = "microcosm#922"
+
+
+def _default_donor_column_allowances(
+    values: list[str] | None,
+) -> dict[str, str]:
+    """``--allow-default-donor-column`` values as ``{column: reason}``."""
+
+    allowances: dict[str, str] = {}
+    for value in values or ():
+        column, separator, reason = value.partition("=")
+        column, reason = column.strip(), reason.strip()
+        if not separator or not column or not reason:
+            raise SystemExit(
+                f"--allow-default-donor-column {value!r} must be COLUMN=REASON "
+                "with a column name and a non-empty reason."
+            )
+        if column in allowances:
+            raise SystemExit(
+                f"--allow-default-donor-column names {column!r} more than once."
+            )
+        allowances[column] = reason
+    return allowances
 
 
 def _donor_release_identity(
     manifest_path: Path | None,
     base_sha256: str,
 ) -> dict[str, object] | None:
-    """Verify the donor H5 against its release manifest and pin its identity."""
+    """Verify the donor H5 against its release manifest and pin its identity.
+
+    The identity names the donor build so that
+    :func:`microcosm.data.build_folder_manifests.referenced_build` can find
+    its files (microcosm#1570). A donor whose manifest is in the build-folder
+    layout (``release`` and ``build`` as strings, no ``revision`` on its
+    artifacts) is named by ``repo_id``, ``release`` and ``build``; a donor
+    that keeps only its tag (a ``build`` object) by its ID, as
+    ``release_id``, and its ``revision``. A manifest with parts of both
+    layouts is refused.
+    """
 
     if manifest_path is None:
         return None
@@ -215,7 +457,39 @@ def _donor_release_identity(
             f"{entry.get('sha256')!r} for {name!r}. Refusing to transfer "
             "from an unverified donor."
         )
-    build = manifest.get("build") if isinstance(manifest.get("build"), dict) else {}
+    release, build = manifest.get("release"), manifest.get("build")
+    if "release" in manifest or isinstance(build, str):
+        if not (
+            isinstance(release, str) and release and isinstance(build, str) and build
+        ):
+            raise SystemExit(
+                f"Donor release manifest {manifest_path} is in neither layout: a "
+                "build-folder manifest names its release and its build as "
+                f"strings, a tagged one has a build object (release={release!r}, "
+                f"build={build!r})."
+            )
+        pinned = sorted(
+            key
+            for key, artifact in artifacts.items()
+            if isinstance(artifact, dict) and "revision" in artifact
+        )
+        if pinned:
+            raise SystemExit(
+                f"Donor release manifest {manifest_path} names release {release!r} "
+                f"and build {build!r}, but it pins revision on artifacts {pinned}; "
+                "a build folder has no tag."
+            )
+        return {
+            "manifest_path": str(manifest_path.resolve()),
+            "artifact": name,
+            "repo_id": entry.get("repo_id"),
+            "release": release,
+            "build": build,
+            "sha256": entry.get("sha256"),
+            "dataset_role": manifest.get("dataset_role"),
+            "is_default": manifest.get("is_default"),
+        }
+    build = build if isinstance(build, dict) else {}
     return {
         "manifest_path": str(manifest_path.resolve()),
         "artifact": name,
@@ -228,10 +502,122 @@ def _donor_release_identity(
     }
 
 
+#: The telemetry pipeline this builder reports under.
+TELEMETRY_PIPELINE = "us_acs_multispine_staging"
+#: The run's resource plan, beside the summary (tracker task 1.8 · 4): one
+#: entry per invocation, with the stages it finished.
+RESOURCE_PLAN_FILENAME = "resource_plan.json"
+
+
+def _validate_location_arguments(args: argparse.Namespace) -> None:
+    """Refuse location flags the selected rule would silently ignore."""
+
+    if args.location_rule == US_LOCATION_RULE_LEGACY:
+        if args.location_seed != 0 or args.location_clones != 1:
+            raise SystemExit(
+                "--location-seed and --location-clones apply only to "
+                "--location-rule block_v1; the legacy rule is seeded by "
+                f"--geography-seed (got --location-seed {args.location_seed}, "
+                f"--location-clones {args.location_clones})."
+            )
+        if args.block_ladder is not None:
+            raise SystemExit(
+                "--block-ladder is only used by --location-rule block_v1; the "
+                "legacy rule assigns geography from --puma-ladder."
+            )
+        return
+    if args.block_ladder is None:
+        raise SystemExit("--location-rule block_v1 requires --block-ladder.")
+    if args.location_clones > 1:
+        raise SystemExit(ACS_POOL_LOCATION_CLONES_REFUSAL)
+    if args.geography_seed != 0:
+        raise SystemExit(
+            "--geography-seed seeds only the legacy PUMA-ladder draw; under "
+            "--location-rule block_v1 use --location-seed (refusing "
+            f"--geography-seed {args.geography_seed} rather than ignoring it)."
+        )
+
+
+def _base_location_rule(path: Path) -> dict[str, object]:
+    """The donor base's recorded location rule, from its H5 root attributes.
+
+    A base H5 without :data:`LOCATION_RULE_ATTR` predates the attribute, so
+    its rule is recorded as ``legacy``.
+    """
+
+    with pd.HDFStore(path, mode="r") as store:
+        attributes = store.get_node("/")._v_attrs
+        names = set(attributes._v_attrnames)
+        recorded = {
+            key: _attribute_text(attributes[key])
+            for key in (LOCATION_RULE_ATTR, LOCATION_SEED_ATTR, LOCATION_CLONES_ATTR)
+            if key in names
+        }
+    return {
+        "location_rule": recorded.get(LOCATION_RULE_ATTR, US_LOCATION_RULE_LEGACY),
+        "recorded": LOCATION_RULE_ATTR in recorded,
+        "attributes": recorded,
+    }
+
+
+def _attribute_text(value: object) -> str:
+    if isinstance(value, bytes):
+        return value.decode("utf-8")
+    if isinstance(value, np.ndarray) and value.shape == ():
+        return _attribute_text(value.item())
+    return str(value)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
+    # The run's resource plan (tracker task 1.8 · 4): its telemetry run's
+    # first event carries it, and a file beside the summary keeps it once the
+    # run has finished.
+    plan = resource_plan(
+        host_resources.report_resource_budget(args),
+        options=args,
+        batch_size=BatchSize("--chunksize", args.chunksize),
+    )
+    with program_telemetry(
+        pipeline=TELEMETRY_PIPELINE, resource_plan=plan
+    ) as telemetry:
+        summary_path = args.summary or args.out_h5.with_suffix(".summary.json")
+        invocation = InvocationPlans(
+            Path(summary_path).parent / RESOURCE_PLAN_FILENAME,
+            plan,
+            telemetry_run_id=telemetry.run.run_id,
+        )
+        result = _build(args, telemetry)
+        if result == 0:
+            invocation.add(["all"])
+        return result
+
+
+def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
+    telemetry.transition_stage("load_donor")
     summary_path = args.summary or args.out_h5.with_suffix(".summary.json")
     _validate_artifact_paths(args, summary_path=summary_path)
+    _validate_location_arguments(args)
+    default_donor_allowances = _default_donor_column_allowances(
+        args.allow_default_donor_column
+    )
+    block_location = args.location_rule != US_LOCATION_RULE_LEGACY
+    block_ladder: UsLocationLadder | None = None
+    base_location: dict[str, object] | None = None
+    if block_location:
+        block_ladder = load_us_location_ladder(args.block_ladder)
+        if block_ladder.puma is None:
+            raise SystemExit(
+                f"--block-ladder {args.block_ladder} carries no per-block 'puma' "
+                "array; block_v1 ACS rows draw within their observed PUMA."
+            )
+        base_location = _base_location_rule(args.base_h5)
+        if base_location["location_rule"] != US_LOCATION_RULE_BLOCK_V1:
+            raise SystemExit(
+                f"--base-h5 {args.base_h5} records location rule "
+                f"{base_location['location_rule']!r}. "
+                f"{ACS_POOL_DONOR_LOCATION_REFUSAL}"
+            )
 
     manifest = acs_sources.load_acs_source_manifest(args.source_manifest)
     manifest_file = _manifest_file(args.source_manifest)
@@ -240,24 +626,61 @@ def main(argv: list[str] | None = None) -> int:
     donor_release = _donor_release_identity(args.donor_release_manifest, base_sha256)
     base = _load_base_frame(args.base_h5)
     _require_benefit_participation_inputs(base)
+    _require_donor_spm_independence_role(base)
+    _require_immigration_donor(base, period=args.period)
+    _require_income_donor(base)
+    _require_ssi_disability_donor(base)
+    _require_donor_work_experience(base)
     transfer_plan = declared_acs_transfer_target_families()
-    _require_dense_donor_coverage(
-        base,
-        donor_channel=args.donor_channel,
-        target_families=transfer_plan,
+    # Without an allowance the gate is called exactly as before.
+    allowance_options: dict[str, object] = {}
+    if default_donor_allowances:
+        allowance_options["allowed_default_columns"] = default_donor_allowances
+    allowed_default_columns = (
+        _require_dense_donor_coverage(
+            base,
+            donor_channel=args.donor_channel,
+            target_families=transfer_plan,
+            **allowance_options,
+        )
+        or {}
+    )
+    # microcosm#1022: resolve and verify the pinned SIPP donor before the ACS
+    # fetch and transfer, so an unavailable donor fails in minutes, not hours.
+    ssi_disability_donor, ssi_disability_identity = _load_ssi_disability_donor(
+        args.sipp_donor, period=args.period
     )
     base_rows = _row_counts(base)
     base_mass = float(base.weights_for("household").total)
     puma_ladder_sha256 = _sha256(args.puma_ladder)
     puma_ladder = load_us_puma_ladder(args.puma_ladder)
+    ladder_agreement: dict[str, object] | None = None
+    if block_location:
+        assert block_ladder is not None
+        ladder_agreement = _block_puma_ladder_agreement(block_ladder, puma_ladder)
 
+    telemetry.transition_stage("fetch_acs_sources")
     source = acs_sources.fetch_acs_pums_sources(
         args.inputs_dir,
         manifest=manifest,
     )
     if args.max_households is not None:
         source = replace(source, max_households=args.max_households)
+    drop_group_quarters_children = _drop_acs_group_quarters_children()
 
+    # The legacy call is unchanged; block_v1 adds its options only when set.
+    location_options: dict[str, object] = {}
+    if block_location:
+        location_options = {
+            "location_rule": args.location_rule,
+            "block_ladder": block_ladder,
+            "location_seed": args.location_seed,
+            "location_clones": args.location_clones,
+            "donor_location_rule": base_location["location_rule"]
+            if base_location is not None
+            else None,
+        }
+    telemetry.transition_stage("build_multispine")
     result = build_optional_acs_multispine(
         base,
         source,
@@ -268,15 +691,31 @@ def main(argv: list[str] | None = None) -> int:
             donor, seed=args.seed, period=args.period
         ),
         hours_under15_policy=args.hours_under15_policy,
+        work_disability_inputs=True,
+        income_transfer=True,
+        native_receipt_anchors=True,
+        # microcosm#1387: ACS SEMP already includes own-partnership income.
+        semp_covers_partnership_income=True,
         donor_channel=args.donor_channel,
         seed=args.seed,
         n_estimators=args.n_estimators,
         max_targets_per_fit=args.max_targets_per_fit,
         puma_ladder=puma_ladder,
         geography_seed=args.geography_seed,
+        drop_group_quarters_children=drop_group_quarters_children,
+        **location_options,
     )
     _require_puma_ladder_assignment(result)
+    location_gate = None
+    if block_location:
+        assert block_ladder is not None
+        location_gate = _require_block_location(result, block_ladder)
     _require_benefit_participation_transfer(result)
+    # microcosm#1022: the ACS rows' receives_snap is native household FS,
+    # written after the transfer and before pooling; gate the pooled frame.
+    receipt_anchors = _require_local_receipt_anchors(result)
+    self_employment_gate = _require_acs_self_employment_identity(result.frame)
+    _require_pooled_spm_independence_role(result)
     transfer_coverage = _require_default_transfer_coverage(
         result,
         base,
@@ -289,6 +728,36 @@ def main(argv: list[str] | None = None) -> int:
     # writer scratch at once.
     del base
     gc.collect()
+    telemetry.transition_stage("local_inputs")
+    # microcosm#1020: label the ACS rows' immigration status and fill every
+    # person's years_since_us_entry BEFORE the input-null audit. Left missing,
+    # they enter the reviewed-null register, whose fill is the engine default:
+    # every ACS person a citizen with a valid SSN, every clock 5 years.
+    result, immigration = _with_local_immigration(
+        result, seed=args.seed, period=args.period
+    )
+    gc.collect()
+    # microcosm#1021: the ACS rows' is_disabled/is_blind/weeks_worked were
+    # mapped natively before the transfer; gate them on the pooled frame.
+    work_disability = _require_local_work_disability(result)
+    gc.collect()
+    # microcosm#1022: the ACS rows' SNAP-relevant income leaves came from the
+    # separate ASEC-channel pass; gate them before the input-null audit.
+    income = _require_local_income_transfer(result)
+    gc.collect()
+    # microcosm#1022: run the donor's SIPP SSI disability-criteria model on
+    # the ACS rows (it reads the income pass's disability_benefits) and gate
+    # it before the input-null audit; left missing, the reviewed-null fill
+    # would fail every ACS person under 65 who is not blind.
+    result, ssi_disability = _with_local_ssi_disability(
+        result,
+        sipp_donor=ssi_disability_donor,
+        donor_identity=ssi_disability_identity,
+        seed=args.seed,
+    )
+    del ssi_disability_donor
+    gc.collect()
+    telemetry.transition_stage("audit_inputs")
     input_null_audit = _engine_input_null_audit(result.frame)
     gc.collect()
     hours_gate = acs_local_hours_signal_gate(
@@ -299,9 +768,27 @@ def main(argv: list[str] | None = None) -> int:
             "Local staging hours gate failed: " + "; ".join(hours_gate.failures)
         )
 
+    telemetry.transition_stage("export")
     args.out_h5.parent.mkdir(parents=True, exist_ok=True)
     staging_export_peak_bytes = _preflight_staging_export(result.frame)
-    _write_dataset(result.frame, args.out_h5, period=args.period)
+    if block_location:
+        assert block_ladder is not None
+        _write_dataset(
+            result.frame,
+            args.out_h5,
+            period=args.period,
+            root_attributes=location_root_attributes(
+                location_rule=args.location_rule,
+                location_seed=args.location_seed,
+                location_clones=args.location_clones,
+                block_ladder_sha256=str(block_ladder.sha256),
+                block_ladder_vintages=block_ladder.layer_vintages,
+                puma_ladder_sha256=puma_ladder_sha256,
+                puma_ladder_vintages=puma_ladder.layer_vintages,
+            ),
+        )
+    else:
+        _write_dataset(result.frame, args.out_h5, period=args.period)
 
     summary = _build_summary(
         args=args,
@@ -321,13 +808,43 @@ def main(argv: list[str] | None = None) -> int:
         puma_ladder=puma_ladder,
         puma_ladder_sha256=puma_ladder_sha256,
     )
+    if block_location:
+        assert block_ladder is not None and location_gate is not None
+        summary["household_location"] = _household_location_summary(
+            args,
+            result,
+            block_ladder=block_ladder,
+            puma_ladder_sha256=puma_ladder_sha256,
+            base_location=base_location,
+            ladder_agreement=ladder_agreement,
+            gate=location_gate,
+        )
+    if default_donor_allowances:
+        summary["orchestration"]["allow_default_donor_columns"] = dict(
+            default_donor_allowances
+        )
+        summary["allowed_default_donor_columns"] = allowed_default_columns
+        summary["reviewed_limitations"].append(
+            _default_donor_column_limitation(allowed_default_columns)
+        )
     summary["local_hours_source"] = result.provenance.get("local_hours_source")
+    summary["acs_self_employment_identity_gate"] = {
+        "name": self_employment_gate.name,
+        "passed": self_employment_gate.passed,
+        "failures": list(self_employment_gate.failures),
+        "details": dict(self_employment_gate.details),
+    }
     summary["local_hours_gate"] = {
         "name": hours_gate.name,
         "passed": hours_gate.passed,
         "failures": list(hours_gate.failures),
         "details": dict(hours_gate.details),
     }
+    summary.update(receipt_anchors)
+    summary.update(immigration)
+    summary.update(work_disability)
+    summary.update(income)
+    summary.update(ssi_disability)
     summary_path.parent.mkdir(parents=True, exist_ok=True)
     rendered = json.dumps(summary, indent=2, sort_keys=True, allow_nan=False) + "\n"
     summary_path.write_text(rendered, encoding="utf-8")
@@ -376,14 +893,385 @@ def _require_benefit_participation_inputs(base: Frame) -> None:
         )
 
 
+def _require_immigration_donor(base: Frame, *, period: int) -> None:
+    """Refuse, before any fetch or fit, a donor the immigration stage can't use."""
+
+    try:
+        require_acs_local_immigration_donor(base, time_period=period)
+    except ValueError as exc:
+        raise SystemExit(
+            f"Dense ASEC-by-PUF donor cannot seed the ACS local immigration "
+            f"stage ({ACS_LOCAL_IMMIGRATION_ISSUE}): {exc}"
+        ) from exc
+
+
+def _with_local_immigration(
+    result: AcsMultispineResult,
+    *,
+    seed: int,
+    period: int,
+) -> tuple[AcsMultispineResult, dict[str, object]]:
+    """Run and gate the ACS local immigration stage; return the summary entries.
+
+    The stage fills only missing ACS-row labels and every missing
+    ``years_since_us_entry``; its gate must pass before the staging H5 is
+    written, and the release tool refuses a staging summary without both
+    entries (``acs_local_immigration`` and ``acs_local_immigration_gate``).
+    """
+
+    try:
+        frame, receipt = with_acs_local_immigration_inputs(
+            result.frame, seed=seed, time_period=period
+        )
+    except ValueError as exc:
+        raise SystemExit(
+            f"ACS local immigration stage failed ({ACS_LOCAL_IMMIGRATION_ISSUE}): {exc}"
+        ) from exc
+    gate = acs_local_immigration_signal_gate(frame)
+    if not gate.passed:
+        raise SystemExit(
+            "Local staging immigration gate failed: " + "; ".join(gate.failures)
+        )
+    return replace(result, frame=frame), {
+        "acs_local_immigration": receipt,
+        "acs_local_immigration_gate": {
+            "name": gate.name,
+            "passed": gate.passed,
+            "failures": list(gate.failures),
+            "details": dict(gate.details),
+        },
+    }
+
+
+def _require_local_work_disability(result: AcsMultispineResult) -> dict[str, object]:
+    """Gate the ACS local work/disability inputs; return the summary entries.
+
+    ``build_optional_acs_multispine(work_disability_inputs=True)`` maps them
+    natively before the transfer and records the receipt in its provenance.
+    The gate must pass before the staging H5 is written, and the release tool
+    refuses a staging summary without both entries
+    (``acs_local_work_disability`` and ``acs_local_work_disability_gate``).
+    """
+
+    receipt = result.provenance.get("acs_local_work_disability")
+    if not isinstance(receipt, dict):
+        raise SystemExit(
+            "ACS multispine recorded no native work/disability receipt "
+            f"({ACS_LOCAL_WORK_DISABILITY_ISSUE}); the ACS rows' is_disabled "
+            "and is_blind would be ASEC-imputed and weeks_worked absent."
+        )
+    gate = acs_local_work_disability_signal_gate(result.frame, receipt=receipt)
+    if not gate.passed:
+        raise SystemExit(
+            "Local staging work/disability gate failed: " + "; ".join(gate.failures)
+        )
+    return {
+        "acs_local_work_disability": receipt,
+        "acs_local_work_disability_gate": {
+            "name": gate.name,
+            "passed": gate.passed,
+            "failures": list(gate.failures),
+            "details": dict(gate.details),
+        },
+    }
+
+
+def _require_local_receipt_anchors(result: AcsMultispineResult) -> dict[str, object]:
+    """Gate the ACS rows' native SNAP receipt anchor; return the summary entries.
+
+    ``build_optional_acs_multispine(native_receipt_anchors=True)`` replaces the
+    transferred ``receives_snap`` with household ``FS`` on every ACS SPM unit
+    and records the receipt in its provenance. The gate must pass before the
+    staging H5 is written, and the release tool refuses a staging summary
+    without both entries (``acs_local_receipt_anchors`` and
+    ``acs_local_receipt_anchors_gate``).
+    """
+
+    receipt = result.provenance.get("acs_local_receipt_anchors")
+    if not isinstance(receipt, dict):
+        raise SystemExit(
+            "ACS multispine recorded no receipt-anchor receipt "
+            f"({ACS_LOCAL_RECEIPT_ANCHOR_ISSUE}); the ACS rows' receives_snap "
+            "would be the QRF transfer, not the measured household FS."
+        )
+    gate = acs_local_receipt_anchor_signal_gate(result.frame, receipt=receipt)
+    if not gate.passed:
+        raise SystemExit(
+            "Local staging receipt-anchor gate failed: " + "; ".join(gate.failures)
+        )
+    return {
+        "acs_local_receipt_anchors": receipt,
+        "acs_local_receipt_anchors_gate": {
+            "name": gate.name,
+            "passed": gate.passed,
+            "failures": list(gate.failures),
+            "details": dict(gate.details),
+        },
+    }
+
+
+def _require_income_donor(base: Frame) -> None:
+    """Refuse, before any fetch or fit, a donor the income pass can't use."""
+
+    try:
+        require_acs_local_income_donor(base)
+    except ValueError as exc:
+        raise SystemExit(
+            "Dense ASEC-by-PUF donor cannot seed the ACS local income transfer "
+            f"({ACS_LOCAL_INCOME_TRANSFER_ISSUE}): {exc}"
+        ) from exc
+
+
+def _require_local_income_transfer(result: AcsMultispineResult) -> dict[str, object]:
+    """Gate the ACS local income transfer; return the summary entries.
+
+    ``build_optional_acs_multispine(income_transfer=True)`` runs the separate
+    ASEC-channel pass and records its receipt in its provenance. The gate must
+    pass before the staging H5 is written, and the release tool refuses a
+    staging summary without both entries (``acs_local_income_transfer`` and
+    ``acs_local_income_transfer_gate``).
+    """
+
+    receipt = result.provenance.get("acs_local_income_transfer")
+    if not isinstance(receipt, dict):
+        raise SystemExit(
+            "ACS multispine recorded no local income transfer receipt "
+            f"({ACS_LOCAL_INCOME_TRANSFER_ISSUE}); the ACS rows' child support, "
+            "workers' compensation, disability benefits and retirement "
+            "distributions would be default-filled zeros."
+        )
+    gate = acs_local_income_transfer_signal_gate(result.frame, receipt=receipt)
+    if not gate.passed:
+        raise SystemExit(
+            "Local staging income transfer gate failed: " + "; ".join(gate.failures)
+        )
+    return {
+        "acs_local_income_transfer": receipt,
+        "acs_local_income_transfer_gate": {
+            "name": gate.name,
+            "passed": gate.passed,
+            "failures": list(gate.failures),
+            "details": dict(gate.details),
+        },
+    }
+
+
+def _require_ssi_disability_donor(base: Frame) -> None:
+    """Refuse, before any fetch or fit, a donor without the SSI criteria."""
+
+    try:
+        require_acs_local_ssi_disability_donor(base)
+    except ValueError as exc:
+        raise SystemExit(
+            "Dense ASEC-by-PUF donor cannot anchor the ACS local SSI "
+            f"disability-criteria stage ({ACS_LOCAL_SSI_DISABILITY_ISSUE}): {exc}"
+        ) from exc
+
+
+def _load_ssi_disability_donor(
+    path: Path | None, *, period: int
+) -> tuple[pd.DataFrame, dict[str, object]]:
+    """The verified SIPP training frame and the identity its receipt pins.
+
+    ``path`` is ``--sipp-donor``; without it the pinned file is resolved
+    through the canonical cache the fiscal lane's SIPP stages share,
+    downloading it on first use. Either way the byte length and sha-256 are
+    verified before the training frame is built.
+    """
+
+    try:
+        resolved = path if path is not None else fetch_sipp_2023_ssi_disability_donor()
+        return load_acs_local_ssi_disability_donor(resolved, time_period=period)
+    except (OSError, ValueError) as exc:
+        raise SystemExit(
+            "The pinned full SIPP 2023 donor for the ACS local SSI disability "
+            f"criteria ({ACS_LOCAL_SSI_DISABILITY_ISSUE}) is unavailable: {exc} "
+            "Pass --sipp-donor with a local pu2023.csv (sha256 "
+            f"{SIPP_2023_SSI_DISABILITY_DONOR_SHA256}) or allow the pinned "
+            "download."
+        ) from exc
+
+
+def _with_local_ssi_disability(
+    result: AcsMultispineResult,
+    *,
+    sipp_donor: pd.DataFrame,
+    donor_identity: dict[str, object],
+    seed: int,
+) -> tuple[AcsMultispineResult, dict[str, object]]:
+    """Run and gate the ACS local SSI disability stage; return the summary entries.
+
+    The stage fills only missing ACS-row ``meets_ssi_disability_criteria``;
+    its gate must pass before the staging H5 is written, and the release tool
+    refuses a staging summary without both entries
+    (``acs_local_ssi_disability`` and ``acs_local_ssi_disability_gate``).
+    """
+
+    try:
+        frame, receipt = with_acs_local_ssi_disability_criteria(
+            result.frame,
+            sipp_donor=sipp_donor,
+            donor_identity=donor_identity,
+            seed=seed,
+        )
+    except ValueError as exc:
+        raise SystemExit(
+            "ACS local SSI disability-criteria stage failed "
+            f"({ACS_LOCAL_SSI_DISABILITY_ISSUE}): {exc}"
+        ) from exc
+    gate = acs_local_ssi_disability_signal_gate(frame, receipt=receipt)
+    if not gate.passed:
+        raise SystemExit(
+            "Local staging SSI disability-criteria gate failed: "
+            + "; ".join(gate.failures)
+        )
+    return replace(result, frame=frame), {
+        "acs_local_ssi_disability": receipt,
+        "acs_local_ssi_disability_gate": {
+            "name": gate.name,
+            "passed": gate.passed,
+            "failures": list(gate.failures),
+            "details": dict(gate.details),
+        },
+    }
+
+
+def _require_donor_spm_independence_role(base: Frame) -> None:
+    """Fail before any fit unless the donor delivers the source SPM role.
+
+    The engine declares ``is_spm_independent_minor_role`` a dataset source
+    input that may not be defaulted, and the ACS spine derives it only to
+    match a donor that carries it; a role-free donor would leave the staging
+    column absent or half-filled.
+    """
+
+    person = base.table("person")
+    if NATIVE_SPM_ROLE not in person:
+        raise SystemExit(
+            f"Dense ASEC-by-PUF donor carries no {NATIVE_SPM_ROLE}. The engine "
+            "declares it a dataset source input that may not be defaulted; build "
+            "the donor through the spm_independence_role stage (or the Build P "
+            "SPM role enrichment) first."
+        )
+    failure = _spm_role_column_failure(person[NATIVE_SPM_ROLE])
+    if failure is not None:
+        raise SystemExit(f"Dense ASEC-by-PUF donor {NATIVE_SPM_ROLE} {failure}")
+
+
+def _require_donor_work_experience(base: Frame) -> None:
+    """Keep historical donors from leaving ASEC job inputs null after pooling.
+
+    The local lane appends the donor's original rows to native ACS rows; it
+    never runs the fiscal ORG carry on those donor rows. The donor must
+    already carry the canonical occupation, industry and working inputs.
+    """
+
+    try:
+        require_us_occupation_and_work_experience_inputs(
+            base.table("person"), label="Dense ASEC-by-PUF donor"
+        )
+    except ValueError as error:
+        raise SystemExit(
+            f"{error} Build a fresh donor through the exact ASEC "
+            "WEIND/WEMIND restoration and fiscal org_wages carry first; "
+            "the ACS local lane preserves donor rows and cannot default these inputs."
+        ) from error
+
+
+def _drop_acs_group_quarters_children(engine_variables=None) -> bool:
+    """Whether to drop the ACS group-quarters children (microcosm#1263, d1484).
+
+    A group-quarters child under 15 can have no classified SPM adult. An
+    engine that does not scope SPM by measurement universe measures every
+    unit, so it refuses every SPM measurement on a population that keeps one;
+    the release's SPM measurement gate refuses to package such a population.
+    Drop them exactly while the installed engine (the release's built-with
+    engine) does not scope: once it does, they stay, declared outside the
+    universe, as the source rules.
+    """
+
+    if engine_variables is None:
+        from microcosm.data import stored_inputs
+
+        engine_variables = stored_inputs.installed_us_engine().variables
+    return not engine_scopes_spm_universe(engine_variables)
+
+
+def _require_pooled_spm_independence_role(
+    result: AcsMultispineResult,
+) -> dict[str, object]:
+    """Prove the staged role is complete, Boolean, and derived for the ACS rows."""
+
+    receipt = result.provenance.get("spm_independence_role")
+    if not isinstance(receipt, dict):
+        raise SystemExit(
+            "ACS multispine derived no SPM independence role for the ACS spine; "
+            f"refusing to stage {NATIVE_SPM_ROLE} as a reviewed null."
+        )
+    person = result.frame.table("person")
+    if NATIVE_SPM_ROLE not in person:
+        raise SystemExit(f"Combined multispine frame lost {NATIVE_SPM_ROLE}.")
+    column = person[NATIVE_SPM_ROLE]
+    missing = column.isna()
+    if missing.any():
+        tag = spine_column("person")
+        by_spine = (
+            {
+                str(spine): int(count)
+                for spine, count in person.loc[missing, tag]
+                .astype(str)
+                .value_counts()
+                .sort_index()
+                .items()
+            }
+            if tag in person
+            else {}
+        )
+        raise SystemExit(
+            f"Combined multispine frame leaves {NATIVE_SPM_ROLE} null on "
+            f"{int(missing.sum())} person row(s) (by spine {by_spine}); the "
+            "engine forbids a default for a declared dataset source input."
+        )
+    failure = _spm_role_column_failure(column)
+    if failure is not None:
+        raise SystemExit(f"Combined multispine frame {NATIVE_SPM_ROLE} {failure}")
+    tag = spine_column("person")
+    acs_rows = int(person[tag].eq(ACS_2024_1YR_SPINE).sum()) if tag in person else 0
+    if receipt.get("persons") != acs_rows:
+        raise SystemExit(
+            f"ACS SPM independence role receipt covers {receipt.get('persons')!r} "
+            f"person(s), but the combined frame holds {acs_rows} ACS person row(s)."
+        )
+    return receipt
+
+
+def _spm_role_column_failure(column: pd.Series) -> str | None:
+    if column.isna().any():
+        return f"is null on {int(column.isna().sum())} person row(s)."
+    if pd.api.types.infer_dtype(column, skipna=False) != "boolean":
+        return f"must be Boolean; found dtype {column.dtype}."
+    return None
+
+
 def _require_dense_donor_coverage(
     base: Frame,
     engine: Any | None = None,
     *,
     donor_channel: str | None = ACS_DONOR_CHANNEL_AUTO,
     target_families: TargetFamilies | None = None,
-) -> None:
-    """Fail unless every column consumed by the QRF plan has donor signal."""
+    allowed_default_columns: Mapping[str, str] | None = None,
+) -> dict[str, dict[str, object]]:
+    """Fail unless every column consumed by the QRF plan has donor signal.
+
+    ``allowed_default_columns`` (``--allow-default-donor-column``) maps a
+    column to the reason it may carry only the engine default. For those
+    columns the gate skips only the "every observed donor value equals the
+    engine default" failure. It still refuses a listed column that is absent
+    or has no observed value, one that is not transfer-consumed, one the
+    engine has no default for, and one with donor signal (a stale
+    allowance). Returns the applied allowances: column -> entity, engine
+    default and reason; empty without allowances.
+    """
 
     if engine is None:
         from microcosm.frame.adapters.policyengine_us import PolicyEngineUSEngine
@@ -400,8 +1288,23 @@ def _require_dense_donor_coverage(
         ) from exc
 
     failures: list[str] = []
+    allowances = dict(allowed_default_columns or {})
     present_values: dict[str, Any] = {}
     owners: dict[str, str] = {}
+    consumed = {column for columns in requirements.values() for column in columns}
+    allowance_defaults = engine.default_values(sorted(allowances)) if allowances else {}
+    for column in allowances:
+        if column not in consumed:
+            failures.append(
+                f"--allow-default-donor-column {column}: not a transfer-consumed "
+                "donor column of this plan, so there is nothing to allow."
+            )
+        elif column not in allowance_defaults:
+            failures.append(
+                f"--allow-default-donor-column {column}: the engine reports no "
+                "default for it (unknown, formula-owned or a declared source "
+                "input)."
+            )
     for entity, columns in requirements.items():
         if entity not in selected.entities:
             failures.extend(
@@ -436,18 +1339,65 @@ def _require_dense_donor_coverage(
     defaults = engine.default_values(sorted(present_values))
     default_gate = default_valued_columns_gate(present_values, defaults)
     default_valued = default_gate.details["default_valued_columns"]
+    allowed: dict[str, dict[str, object]] = {}
     for column, default in sorted(default_valued.items()):
+        if column in allowances:
+            allowed[column] = {
+                "entity": owners[column],
+                "engine_default": _json_scalar(default),
+                "reason": allowances[column],
+            }
+            continue
         failures.append(
             f"{owners[column]}.{column}: every observed donor value equals "
             f"the engine default ({default!r}); QRF transfer requires usable "
             "target/predictor signal."
         )
+    for column in sorted(set(allowances) & set(present_values) - set(default_valued)):
+        if column in allowance_defaults:
+            failures.append(
+                f"--allow-default-donor-column {column}: the donor has values "
+                "other than the engine default, so the allowance is stale."
+            )
 
     if failures:
         raise SystemExit(
             "Dense ASEC-by-PUF donor failed the hard ACS transfer-consumption "
             f"gate; selected channel={resolved_channel!r}:\n  " + "\n  ".join(failures)
         )
+    return allowed
+
+
+def _json_scalar(value: object) -> object:
+    """A NumPy scalar as its Python value, for the JSON summary."""
+
+    return value.item() if isinstance(value, np.generic) else value
+
+
+def _default_donor_column_limitation(
+    allowed: Mapping[str, Mapping[str, object]],
+) -> dict[str, object]:
+    """The reviewed limitation for ``--allow-default-donor-column`` columns."""
+
+    return {
+        "id": DEFAULT_DONOR_COLUMN_LIMITATION,
+        "status": "reviewed_default_valued_donor_columns",
+        "issue": DEFAULT_DONOR_COLUMN_ISSUE,
+        "affected_spines": [ASEC_PUF_DONOR_SPINE, ACS_2024_1YR_SPINE],
+        "columns": {column: dict(record) for column, record in allowed.items()},
+        "reason": (
+            "The dense-donor coverage gate accepted these transfer-consumed "
+            "donor columns although every donor value equals the engine "
+            "default (--allow-default-donor-column, with the reason recorded "
+            "for each column)."
+        ),
+        "treatment": (
+            "Donor rows keep the engine default in these columns. The QRF "
+            "transfer has no donor signal for them, so the ACS rows' values "
+            "carry no information from the donor either."
+        ),
+        "calibration_blocker": False,
+    }
 
 
 def _column_owner(frame: Frame, column: str) -> str | None:
@@ -482,6 +1432,33 @@ def _require_benefit_participation_transfer(result: AcsMultispineResult) -> None
             "ACS default transfer produced no takes_up_* benefit-participation "
             "input. Refusing to report a complete multispine base."
         )
+
+
+def _require_acs_self_employment_identity(frame: Frame) -> GateResult:
+    """Refuse staging whose ACS self-employment double-counts SEMP (#1380, #1387)."""
+
+    person = frame.table("person")
+    tag = spine_column("person")
+    if tag not in person.columns:
+        raise SystemExit(
+            f"Combined multispine frame has no {tag}; cannot select the ACS "
+            "rows the self-employment identity covers."
+        )
+    gate = acs_self_employment_identity_gate(
+        person,
+        rows=(
+            person[tag]
+            .astype("string")
+            .eq(ACS_2024_1YR_SPINE)
+            .fillna(False)
+            .to_numpy(dtype=bool)
+        ),
+    )
+    if not gate.passed:
+        raise SystemExit(
+            "ACS self-employment identity failed: " + "; ".join(gate.failures)
+        )
+    return gate
 
 
 def _require_puma_ladder_assignment(result: AcsMultispineResult) -> None:
@@ -519,6 +1496,182 @@ def _require_puma_ladder_assignment(result: AcsMultispineResult) -> None:
             "PUMA geography assignment still reports resolved input(s) as "
             f"deferred: {still_deferred}."
         )
+
+
+def _require_block_location(
+    result: AcsMultispineResult, block_ladder: UsLocationLadder
+) -> GateResult:
+    """Hard-gate a ``block_v1`` pool: every geography is its block's lookup."""
+
+    household = result.frame.table("household")
+    columns = location_geography_columns(block_ladder)
+    missing = [column for column in columns if column not in household]
+    if missing:
+        raise SystemExit(f"Block location omitted household column(s): {missing}.")
+    nulls = {
+        column: int(household[column].isna().sum())
+        for column in columns
+        if household[column].isna().any()
+    }
+    if nulls:
+        raise SystemExit(f"Block location left null household values: {nulls}.")
+    if not isinstance(result.provenance.get("household_location"), dict):
+        raise SystemExit(
+            "ACS multispine did not record the block_v1 household location."
+        )
+    gate = us_block_location_gate(household, block_ladder)
+    if not gate.passed:
+        raise SystemExit("Block location gate failed: " + "; ".join(gate.failures))
+    return gate
+
+
+def _block_puma_ladder_agreement(
+    block_ladder: UsLocationLadder, puma_ladder: UsPumaLadder
+) -> dict[str, object]:
+    """Refuse a block/PUMA ladder pair that is not the same 2020 geography.
+
+    Under ``block_v1`` each household's PUMA and congressional district come
+    from the block ladder, while the local release still takes its state and
+    CD population targets from the PUMA ladder
+    (``tools/build_us_acs_local_release.py:ladder_population``). The pair
+    must therefore carry the same PUMAs, the same districts and the same CD
+    vintage; that is checked here, before the transfer runs. The largest
+    per-state and per-district population differences are recorded, not
+    refused.
+    """
+
+    assert block_ladder.puma is not None  # checked when the ladder is loaded
+    plan = block_ladder.primary_congressional_district_plan
+    puma_cd_vintage = puma_ladder.layer_vintages["congressional_district"]
+    if plan != puma_cd_vintage:
+        raise SystemExit(
+            f"--block-ladder assigns {plan!r} congressional districts but "
+            f"--puma-ladder's population targets use {puma_cd_vintage!r}."
+        )
+    population = np.asarray(block_ladder.population, dtype=np.float64)
+    block_state = block_ladder.block_geoid // 10**13
+    block_cd = np.asarray(
+        block_ladder.congressional_district_plans[plan], dtype=np.int64
+    )
+    puma_state = np.asarray(puma_ladder.puma, dtype=np.int64) // 100_000
+    comparisons = {
+        "pumas": (
+            pd.Series(population).groupby(block_ladder.puma).sum(),
+            pd.Series(np.asarray(puma_ladder.puma_population, dtype=np.float64))
+            .groupby(np.asarray(puma_ladder.puma, dtype=np.int64))
+            .sum(),
+        ),
+        "states": (
+            pd.Series(population).groupby(block_state).sum(),
+            pd.Series(np.asarray(puma_ladder.puma_population, dtype=np.float64))
+            .groupby(puma_state)
+            .sum(),
+        ),
+        "congressional_districts": (
+            pd.Series(population).groupby(block_cd).sum(),
+            pd.Series(np.asarray(puma_ladder.cd_overlap_population, dtype=np.float64))
+            .groupby(np.asarray(puma_ladder.cd_overlap_cd, dtype=np.int64))
+            .sum(),
+        ),
+    }
+    record: dict[str, object] = {"congressional_district_plan": plan}
+    mismatched: list[str] = []
+    for name, (block_totals, puma_totals) in comparisons.items():
+        only_block = sorted(set(block_totals.index) - set(puma_totals.index))
+        only_puma = sorted(set(puma_totals.index) - set(block_totals.index))
+        shared = block_totals.index.intersection(puma_totals.index)
+        difference = (block_totals[shared] - puma_totals[shared]).abs()
+        record[name] = {
+            "block_ladder": int(len(block_totals)),
+            "puma_ladder": int(len(puma_totals)),
+            "only_in_block_ladder": [int(value) for value in only_block[:10]],
+            "only_in_puma_ladder": [int(value) for value in only_puma[:10]],
+            "max_abs_population_difference": (
+                float(difference.max()) if len(difference) else 0.0
+            ),
+        }
+        if only_block or only_puma:
+            mismatched.append(
+                f"{name}: {len(only_block)} only in --block-ladder "
+                f"(e.g. {only_block[:3]}), {len(only_puma)} only in "
+                f"--puma-ladder (e.g. {only_puma[:3]})"
+            )
+    if mismatched:
+        raise SystemExit(
+            "--block-ladder and --puma-ladder are not the same 2020 geography: "
+            + "; ".join(mismatched)
+            + "."
+        )
+    return record
+
+
+def location_root_attributes(
+    *,
+    location_rule: str,
+    location_seed: int,
+    location_clones: int,
+    block_ladder_sha256: str,
+    block_ladder_vintages: Mapping[str, str],
+    puma_ladder_sha256: str,
+    puma_ladder_vintages: Mapping[str, str],
+) -> dict[str, str]:
+    """H5 root attributes recording a ``block_v1`` location step.
+
+    The block ladder located every household; the PUMA ladder is still pinned
+    because the local release draws its state and CD population targets from
+    it. ``tools/build_us_acs_local_release.py`` writes the same attributes on
+    the calibrated artifact from the staging summary.
+    """
+
+    return {
+        LOCATION_RULE_ATTR: location_rule,
+        LOCATION_SEED_ATTR: str(int(location_seed)),
+        LOCATION_CLONES_ATTR: str(int(location_clones)),
+        LOCATION_BLOCK_LADDER_SHA256_ATTR: str(block_ladder_sha256),
+        LOCATION_BLOCK_LADDER_VINTAGES_ATTR: json.dumps(
+            dict(block_ladder_vintages), sort_keys=True
+        ),
+        PUMA_LADDER_ARTIFACT_SHA256_ATTR: str(puma_ladder_sha256),
+        PUMA_LADDER_VINTAGES_ATTR: json.dumps(
+            dict(puma_ladder_vintages), sort_keys=True
+        ),
+    }
+
+
+def _household_location_summary(
+    args: argparse.Namespace,
+    result: AcsMultispineResult,
+    *,
+    block_ladder: UsLocationLadder,
+    puma_ladder_sha256: str,
+    base_location: dict[str, object] | None,
+    ladder_agreement: dict[str, object] | None,
+    gate: GateResult,
+) -> dict[str, object]:
+    """The staging summary's ``household_location`` block (``block_v1`` only)."""
+
+    record = result.provenance["household_location"]
+    assert isinstance(record, dict)
+    return {
+        **record,
+        "block_ladder_path": str(args.block_ladder.resolve()),
+        "puma_ladder": {
+            "path": str(args.puma_ladder.resolve()),
+            "sha256": puma_ladder_sha256,
+            "role": (
+                "coverage summary and downstream state/CD population targets; "
+                "not used to assign geography under block_v1"
+            ),
+        },
+        "donor_base_location": base_location,
+        "ladder_agreement": ladder_agreement,
+        "gate": {
+            "name": gate.name,
+            "passed": gate.passed,
+            "failures": list(gate.failures),
+            "details": dict(gate.details),
+        },
+    }
 
 
 def _require_default_transfer_coverage(
@@ -586,6 +1739,29 @@ def _require_default_transfer_coverage(
         and native_hours["missing_rows"] == modeled_rows
     ):
         native_complete[native_hours_column] = native_hours
+    # microcosm#1021: the local lane maps is_disabled/is_blind natively on
+    # every ACS row (the six difficulty items, plus SSIP for is_disabled), so
+    # the null-only transfer has nothing to fit. Accept only an exact,
+    # complete native receipt; a partial or non-native one still needs a fit.
+    native_modeled_rows = {native_hours_column: modeled_rows}
+    for column in ACS_LOCAL_DISABILITY_COLUMNS:
+        native_flag = (
+            native_inputs.get(column) if isinstance(native_inputs, dict) else None
+        )
+        if (
+            column in expected
+            and isinstance(native_flag, dict)
+            and native_flag.get("entity") == "person"
+            and native_flag.get("provenance") == ACS_NATIVE_PROVENANCE
+            and isinstance(native_flag.get("source_columns"), list)
+            and set(_NATIVE_DISABILITY_SOURCES[column]).issubset(
+                native_flag["source_columns"]
+            )
+            and type(native_flag.get("missing_rows")) is int
+            and native_flag["missing_rows"] == 0
+        ):
+            native_complete[column] = native_flag
+            native_modeled_rows[column] = 0
     missing = sorted(set(expected) - set(entries) - set(native_complete))
     if missing:
         raise SystemExit(
@@ -615,11 +1791,15 @@ def _require_default_transfer_coverage(
             raw_unmodeled = entries[column].get("unmodeled_recipient_rows", 0)
         else:
             receipt = native_complete[column]
+            native_modeled = native_modeled_rows[column]
             if type(receipt.get("observed_rows")) is not int or receipt[
                 "observed_rows"
-            ] + modeled_rows != int(acs_mask.sum()):
-                raise SystemExit("ACS native hours receipt has incorrect row coverage.")
-            raw_unmodeled = receipt["missing_rows"] - modeled_rows
+            ] + native_modeled != int(acs_mask.sum()):
+                label = "hours" if column == native_hours_column else column
+                raise SystemExit(
+                    f"ACS native {label} receipt has incorrect row coverage."
+                )
+            raw_unmodeled = receipt["missing_rows"] - native_modeled
         if type(raw_unmodeled) is not int or raw_unmodeled < 0:
             raise SystemExit(
                 f"ACS imputation provenance for {column!r} has invalid "
@@ -727,7 +1907,7 @@ def _reviewed_limitations(
     if not isinstance(structural_pending, list):
         raise TypeError("transfer_coverage.structural_pending must be a list.")
 
-    return [
+    limitations = [
         {
             "id": "acs_group_quarters_housing_universe",
             "status": "reviewed_structural_absence",
@@ -771,66 +1951,253 @@ def _reviewed_limitations(
             "engine_input_nulls_excluding_group_quarters_housing": (other_native_nulls),
             "calibration_blocker": False,
         },
-        {
-            "id": "sub_puma_geographic_precision",
-            "status": "reviewed_probabilistic_assignment",
-            "observed_geography": {
-                "acs_2024_1yr": ["state_fips", "puma"],
-                "asec_puf": (
-                    [
-                        "state_fips",
-                        "tract_geoid",
-                        "congressional_district_geoid",
-                        "county_fips",
-                    ]
-                    if geography.get("donor_geography") == "preserved_assigned"
-                    else ["state_fips"]
+        (
+            _block_v1_sub_puma_limitation(geography)
+            if geography.get("location_rule") == US_LOCATION_RULE_BLOCK_V1
+            else {
+                "id": "sub_puma_geographic_precision",
+                "status": "reviewed_probabilistic_assignment",
+                "observed_geography": {
+                    "acs_2024_1yr": ["state_fips", "puma"],
+                    "asec_puf": (
+                        [
+                            "state_fips",
+                            "tract_geoid",
+                            "congressional_district_geoid",
+                            "county_fips",
+                        ]
+                        if geography.get("donor_geography") == "preserved_assigned"
+                        else ["state_fips"]
+                    ),
+                },
+                "assigned_geography": [
+                    "puma",
+                    "congressional_district_geoid",
+                    "county_fips",
+                ],
+                "donor_geography": geography.get("donor_geography"),
+                "unavailable_exact_geography": list(
+                    geography.get(
+                        "unresolved_sub_puma_inputs",
+                        ["block_geoid", "tract_geoid"],
+                    )
                 ),
-            },
-            "assigned_geography": [
-                "puma",
-                "congressional_district_geoid",
-                "county_fips",
-            ],
-            "donor_geography": geography.get("donor_geography"),
-            "unavailable_exact_geography": list(
-                geography.get(
-                    "unresolved_sub_puma_inputs",
-                    ["block_geoid", "tract_geoid"],
-                )
-            ),
-            "unavailable_exact_geography_scope": (
-                "acs_2024_1yr"
-                if geography.get("donor_geography") == "preserved_assigned"
-                else "acs_2024_1yr,asec_puf"
-            ),
-            "reason": (
-                "ACS PUMS identifies residence only through state and 2020 "
-                "PUMA; exact block, tract, county, and congressional district "
-                "cannot be recovered for a source microrecord."
-            ),
-            "treatment": (
-                (
-                    "Retain each ACS record's observed PUMA and assign its "
-                    "119th-CD/county from official population-weighted PUMA "
-                    "overlaps using the recorded seed. Donor records keep "
-                    "their certified block-ladder district/county, with PUMA "
-                    "derived exactly from the assigned 2020 tract. Do not "
-                    "synthesize ACS block or tract."
-                )
-                if geography.get("donor_geography") == "preserved_assigned"
-                else (
-                    "Retain each ACS record's observed PUMA, draw ASEC PUMA "
-                    "within native state, and assign 119th-CD/county from "
-                    "official population-weighted PUMA overlaps using the "
-                    "recorded seed. Do not synthesize block or tract."
-                )
-            ),
-            "assignment_seed": geography.get("seed"),
-            "layer_vintages": geography.get("layer_vintages", {}),
-            "calibration_blocker": False,
-        },
+                "unavailable_exact_geography_scope": (
+                    "acs_2024_1yr"
+                    if geography.get("donor_geography") == "preserved_assigned"
+                    else "acs_2024_1yr,asec_puf"
+                ),
+                "reason": (
+                    "ACS PUMS identifies residence only through state and 2020 "
+                    "PUMA; exact block, tract, county, and congressional district "
+                    "cannot be recovered for a source microrecord."
+                ),
+                "treatment": (
+                    (
+                        "Retain each ACS record's observed PUMA and assign its "
+                        "119th-CD/county from official population-weighted PUMA "
+                        "overlaps using the recorded seed. Donor records keep "
+                        "their certified block-ladder district/county, with PUMA "
+                        "derived exactly from the assigned 2020 tract. Do not "
+                        "synthesize ACS block or tract."
+                    )
+                    if geography.get("donor_geography") == "preserved_assigned"
+                    else (
+                        "Retain each ACS record's observed PUMA, draw ASEC PUMA "
+                        "within native state, and assign 119th-CD/county from "
+                        "official population-weighted PUMA overlaps using the "
+                        "recorded seed. Do not synthesize block or tract."
+                    )
+                ),
+                "assignment_seed": geography.get("seed"),
+                "layer_vintages": geography.get("layer_vintages", {}),
+                "calibration_blocker": False,
+            }
+        ),
     ]
+    spm_role = result.provenance.get("spm_independence_role")
+    if isinstance(spm_role, dict):
+        limitations.append(_spm_role_limitation(spm_role))
+    dropped = result.provenance.get("acs_group_quarters_children")
+    if isinstance(dropped, dict):
+        limitations.append(_group_quarters_children_limitation(dropped))
+    withheld = result.provenance.get("withheld_native_inputs")
+    if isinstance(withheld, dict) and withheld:
+        limitation = _withheld_native_inputs_limitation(withheld)
+        if limitation is not None:
+            limitations.append(limitation)
+    return limitations
+
+
+def _withheld_native_inputs_limitation(
+    withheld: Mapping[str, object],
+) -> dict[str, object] | None:
+    """Disclose withheld native inputs when the donor base lacks them."""
+
+    if "is_unmarried_partner_of_household_head" not in withheld:
+        return None
+    return {
+        "id": "acs_unmarried_partner_flag_withheld",
+        "status": "reviewed_inherited_absence",
+        "issue": "microcosm#38",
+        "column": "is_unmarried_partner_of_household_head",
+        "affected_spines": ["asec_puf", ACS_2024_1YR_SPINE],
+        "withheld_native_inputs": dict(withheld),
+        "reason": (
+            "The donor base carries no is_unmarried_partner_of_household_head "
+            "column (built before microcosm#38), so ACS staging withholds its "
+            "native RELSHIPP 22/24 unmarried-partner flag and leaves the "
+            "column off both spines. Consumer simulations therefore take the "
+            "engine default False across both spines, affecting "
+            "spm_unit_head_spouse_earned_cap and unmarried-partner head/spouse "
+            "checks."
+        ),
+        "treatment": (
+            "Recorded in orchestration.provenance.withheld_native_inputs and "
+            "withheld_native_inputs when present. Re-staging against a "
+            "post-#38 donor base restores Census PERRP / ACS RELSHIPP."
+        ),
+        "calibration_blocker": False,
+    }
+
+
+def _group_quarters_children_limitation(
+    receipt: dict[str, object],
+) -> dict[str, object]:
+    """Disclose the interim drop of ACS group-quarters children (d1484)."""
+
+    return {
+        "id": "acs_group_quarters_children_outside_spm_universe",
+        "status": "reviewed_interim_exclusion",
+        "affected_spine": ACS_2024_1YR_SPINE,
+        "rule": receipt.get("rule"),
+        "authority": receipt.get("authority"),
+        "decision": receipt.get("decision"),
+        "reason": (
+            "A group-quarters person under 15 is a one-person SPM unit with no "
+            "classified adult under any role, and the built-with engine measures "
+            "every SPM unit, so one such unit refuses every SPM measurement on "
+            "the release. The source places ACS group quarters outside the SPM "
+            "universe."
+        ),
+        "treatment": (
+            "Remove these records from the staged population before the "
+            "transfer. They leave every fiscal total as well as SPM "
+            "measurement; calibration to the PUMA-ladder population marginals "
+            "re-spreads their weight. Every other group-quarters record stays."
+        ),
+        "flip_condition": receipt.get("flip_condition"),
+        "counts": {
+            key: receipt.get(key)
+            for key in (
+                "group_quarters_households",
+                "households_dropped",
+                "persons_dropped",
+                "household_weight_share_dropped",
+            )
+        },
+        "calibration_blocker": False,
+    }
+
+
+def _spm_role_limitation(receipt: dict[str, object]) -> dict[str, object]:
+    """Document the ACS arm of the SPM independence role and what it cannot see."""
+
+    return {
+        "id": "acs_spm_independence_role_household_partition",
+        "status": "reviewed_source_derivation",
+        "affected_spine": ACS_2024_1YR_SPINE,
+        "affected_columns": {"person": [NATIVE_SPM_ROLE]},
+        "rule": receipt.get("rule"),
+        "partition": receipt.get("partition"),
+        "asec_rule": receipt.get("asec_rule"),
+        "reason": (
+            "ACS PUMS carries no Census SPM fields and no SPM_ID, so each ACS "
+            "household is one SPM unit. On that partition the ASEC rule's unit "
+            "head is the reference person (or a group-quarters record's sole "
+            "person) and its family branch is the reference person's spouse."
+        ),
+        "treatment": (
+            "Derive the role from RELSHIPP on the household partition; never "
+            "default it. The ASEC rule's unrelated-subfamily branch has no ACS "
+            "counterpart, and a household unit cannot see a teen who would head "
+            "a separate Census SPM unit. Group-quarters persons under 15 have "
+            "no classified adult under any role; the source places group "
+            "quarters outside the ACS SPM universe. When the staging drops "
+            "them, the acs_group_quarters_children_outside_spm_universe "
+            "limitation records it."
+        ),
+        "counts": {
+            key: receipt.get(key)
+            for key in (
+                "persons",
+                "role_true_persons",
+                "independent_minor_persons",
+                "housing_units_classified_only_by_role",
+                "group_quarters_units_without_classified_adult",
+            )
+        },
+        "validation": "experiments/acs-spm-role-asec-validation.md",
+        "calibration_blocker": False,
+    }
+
+
+def _block_v1_sub_puma_limitation(geography: dict[str, object]) -> dict[str, object]:
+    """The ``sub_puma_geographic_precision`` limitation under ``block_v1``.
+
+    Every household carries one 2020 block and every geography derived from
+    it; what stays unknowable is which block inside the source geography a
+    record's respondent actually lives in.
+    """
+
+    donor_geography = geography.get("donor_geography")
+    columns = list(geography.get("resolved_model_inputs", []))
+    if donor_geography != DONOR_BLOCK_PRESERVED:
+        raise ValueError(
+            "A block_v1 pool keeps every donor's block, so its donor geography "
+            f"must be {DONOR_BLOCK_PRESERVED!r}, not {donor_geography!r}."
+        )
+    donor_observed = ["state_fips", "block_geoid"]
+    donor_reason = (
+        "An ASEC-by-PUF donor's block is the one its block_v1 base-H5 build "
+        "drew within the donor's CPS source geography: its identified county, "
+        "else its state outside the counties that year's file identifies "
+        "(donor_base_location in the staging summary's household_location "
+        "records that build's rule). This stage keeps it rather than "
+        "redrawing it, and refuses a base located under any other rule."
+    )
+    return {
+        "id": "sub_puma_geographic_precision",
+        "status": "reviewed_probabilistic_assignment",
+        "location_rule": US_LOCATION_RULE_BLOCK_V1,
+        "assignment_rule": geography.get("assignment_rule"),
+        "observed_geography": {
+            "acs_2024_1yr": ["state_fips", "puma"],
+            "asec_puf": donor_observed,
+        },
+        "assigned_geography": columns,
+        "donor_geography": donor_geography,
+        "unavailable_exact_geography": [],
+        "unavailable_exact_geography_scope": None,
+        "reason": (
+            "ACS PUMS identifies residence only through state and 2020 PUMA, "
+            "so the block an ACS household occupies cannot be recovered for "
+            "a source microrecord; it is drawn. " + donor_reason
+        ),
+        "treatment": (
+            "Give each ACS household one 2020 census block drawn with "
+            "probability proportional to 2020 block population within its "
+            "observed PUMA, keep the block each donor's block_v1 base drew "
+            "within its CPS source geography, and derive block, tract, "
+            "county, place, SLDU/SLDL, CBSA, PUMA and congressional district "
+            "from the block through the block ladder. ACS rows therefore now "
+            "carry block/tract/place/SLD/CBSA, and no household's geographies "
+            "contradict each other."
+        ),
+        "assignment_seed": geography.get("seed"),
+        "layer_vintages": geography.get("block_layer_vintages", {}),
+        "calibration_blocker": False,
+    }
 
 
 def _acs_group_quarters_counts(frame: Frame) -> dict[str, int]:
@@ -886,6 +2253,49 @@ def _build_summary(
 ) -> dict[str, object]:
     output_rows = _row_counts(result.frame)
     output_mass = float(result.frame.weights_for("household").total)
+    block_location = args.location_rule != US_LOCATION_RULE_LEGACY
+    geography_ladder: dict[str, object] = {
+        "path": str(args.puma_ladder.resolve()),
+        "sha256": puma_ladder_sha256,
+        "pumas": len(puma_ladder),
+        "layer_vintages": puma_ladder.layer_vintages,
+        "seed": args.geography_seed,
+        "assignment": result.provenance["geography_ladder"],
+    }
+    orchestration: dict[str, object] = {
+        "chunksize": args.chunksize,
+        "acs_share": args.acs_share,
+        "max_households": args.max_households,
+        "seed": args.seed,
+        "geography_seed": args.geography_seed,
+        "n_estimators": args.n_estimators,
+        "max_targets_per_fit": args.max_targets_per_fit,
+        "donor_channel": args.donor_channel,
+        "provenance": result.provenance,
+    }
+    if block_location:
+        # The PUMA ladder no longer assigns geography; its sha stays pinned
+        # (population targets) and the block ladder's is recorded beside it.
+        household_location = result.provenance["household_location"]
+        assert isinstance(household_location, dict)
+        geography_ladder.update(
+            {
+                "seed": args.location_seed,
+                "location_rule": args.location_rule,
+                "block_ladder": {
+                    "path": str(args.block_ladder.resolve()),
+                    **dict(household_location["block_ladder"]),
+                },
+            }
+        )
+        orchestration.update(
+            {
+                "location_rule": args.location_rule,
+                "location_seed": args.location_seed,
+                "location_clones": args.location_clones,
+                "block_ladder_sha256": household_location["block_ladder"]["sha256"],
+            }
+        )
     return {
         "version": 1,
         "stage": "acs_2024_1yr_multispine_base",
@@ -913,25 +2323,8 @@ def _build_summary(
             manifest_path=args.source_manifest,
             manifest_sha256=manifest_sha256,
         ),
-        "geography_ladder": {
-            "path": str(args.puma_ladder.resolve()),
-            "sha256": puma_ladder_sha256,
-            "pumas": len(puma_ladder),
-            "layer_vintages": puma_ladder.layer_vintages,
-            "seed": args.geography_seed,
-            "assignment": result.provenance["geography_ladder"],
-        },
-        "orchestration": {
-            "chunksize": args.chunksize,
-            "acs_share": args.acs_share,
-            "max_households": args.max_households,
-            "seed": args.seed,
-            "geography_seed": args.geography_seed,
-            "n_estimators": args.n_estimators,
-            "max_targets_per_fit": args.max_targets_per_fit,
-            "donor_channel": args.donor_channel,
-            "provenance": result.provenance,
-        },
+        "geography_ladder": geography_ladder,
+        "orchestration": orchestration,
         "weights_audit": weights_audit,
         "transfer_coverage": transfer_coverage,
         "reviewed_engine_input_nulls": input_null_audit,
@@ -1016,6 +2409,9 @@ def _validate_artifact_paths(
     ladder = args.puma_ladder.resolve()
     if ladder == output:
         raise SystemExit("--puma-ladder must differ from --out-h5.")
+    block_ladder = getattr(args, "block_ladder", None)
+    if block_ladder is not None and block_ladder.resolve() in {output, summary}:
+        raise SystemExit("--block-ladder must differ from --out-h5 and --summary.")
 
 
 def _spine_totals(frame: Frame) -> dict[str, dict[str, Any]]:
@@ -1085,9 +2481,15 @@ def _write_dataset(
     *,
     period: int,
     artifact_kind: str = "nullable_precalibration_staging_h5",
+    root_attributes: dict[str, str] | None = None,
 ) -> None:
-    """Write a microcosm US H5 with one-table-at-a-time verification."""
+    """Write a microcosm US H5 with one-table-at-a-time verification.
 
+    ``root_attributes`` (text values) are set on the HDF5 root node and read
+    back; the default writes none, so a legacy file is unchanged.
+    """
+
+    frame.check_shared_columns()
     output = Path(path)
     output.unlink(missing_ok=True)
     try:
@@ -1127,8 +2529,19 @@ def _write_dataset(
                 ),
                 format="table",
             )
+            if root_attributes:
+                node_attributes = store.get_node("/")._v_attrs
+                for key, value in root_attributes.items():
+                    node_attributes[key] = str(value)
 
         with pd.HDFStore(output, mode="r") as store:
+            if root_attributes:
+                stored_attributes = store.get_node("/")._v_attrs
+                for key, value in root_attributes.items():
+                    if _attribute_text(stored_attributes[key]) != str(value):
+                        raise RuntimeError(
+                            f"Staging H5 root attribute {key!r} did not round-trip."
+                        )
             for entity in frame.entities:
                 expected = frame.table(entity)
                 if not len(expected):
@@ -1156,7 +2569,13 @@ def _engine_input_null_audit(
     frame: Frame,
     engine: Any | None = None,
 ) -> list[dict[str, object]]:
-    """Inventory nullable engine inputs for the reviewed-limitations summary."""
+    """Inventory nullable engine inputs for the reviewed-limitations summary.
+
+    Every entry becomes ``reviewed_engine_input_nulls``, which the local
+    release fills with the engine default. A declared dataset source input
+    (``policyengine_us.spm.DATASET_SOURCE_INPUTS``) may not be defaulted, so a
+    null one refuses the staging build instead of entering the register.
+    """
 
     if engine is None:
         from microcosm.frame.adapters.policyengine_us import PolicyEngineUSEngine
@@ -1188,6 +2607,20 @@ def _engine_input_null_audit(
                     "missing_rows_by_spine": by_spine,
                 }
             )
+    declared = us_declared_dataset_source_inputs(engine)
+    refused = [entry for entry in entries if entry["column"] in declared]
+    if refused:
+        detail = "; ".join(
+            f"{entry['entity']}.{entry['column']} ({entry['missing_rows']} null "
+            f"rows, by spine {entry['missing_rows_by_spine']})"
+            for entry in refused
+        )
+        raise SystemExit(
+            "Declared dataset source input(s) carry nulls and may not enter "
+            "reviewed_engine_input_nulls: policyengine_us.spm says the "
+            "declaration 'does not permit synthesizing a default value when "
+            f"data are absent'. {detail}"
+        )
     return entries
 
 

@@ -24,6 +24,10 @@ import pandas as pd
 
 from microcosm.calibrate import TargetRegistry
 from microcosm.frame import Frame, MassChangeRecord, WeightKind, engine_tables
+from microcosm.frame.adapters.policyengine_uk import (
+    UK_ISA_INCOME_CONTRACT,
+    UK_SAVINGS_INCOME_PROJECTION,
+)
 from microcosm.graph import (
     ArtifactInput,
     ArtifactOutput,
@@ -46,27 +50,36 @@ from microcosm.graph.canonical import canonical_json
 from microcosm.graph.codecs import SOURCE_CODECS
 
 from ..artifact_files import file_artifact
-from . import geography_ladder, national_frame
+from . import geography_ladder, national_frame, weight_year
 from .atomic_area_support import uk_area_code_frames, without_uk_native_alias_columns
+from .dataset_size import UK_SIZE_L2_PARAM_KEYS
+from .geographic_clones import ARTIFACT_CLONE_INDEX_COLUMN, ladder_clone_index_column
 from .geography_ladder import (
     UK_EXPORT_AREA_CODE_COLUMNS,
     export_area_code_columns,
     uk_geography_ladder_gate,
 )
 from .graph_population import context_frame, population_columns, population_slices
+from .high_value_home_gates import uk_high_value_home_evidence
+from .high_value_homes import (
+    load_uk_high_value_home_stock_facts,
+    load_vendored_obr_hvcts_facts,
+)
+from .local_doctrine import UK_LOCAL_L0_SEARCH_FLOOR
 from .national_frame import (
     UK_RELEASE_EXPORT_DROPPED_COLUMNS,
     _read_uk_national_tables,
     _write_uk_single_year_tables,
     uk_household_weight_kind,
+    uk_identifier_range_failures,
+    uk_isa_income_contract,
+    uk_release_identifier_tables,
+    uk_savings_income_projection,
     uk_time_period,
     validate_uk_national_frame,
 )
-from .rowwise_dataset import (
-    ARTIFACT_CLONE_INDEX_COLUMN,
-    ladder_clone_index_column,
-    load_uk_rowwise_dataset,
-)
+from .rowwise_dataset import load_uk_rowwise_dataset
+from .weight_year import uk_dataset_year_frame, uk_weight_projection_factor
 
 EXPORT_DESCRIPTOR_TYPE = ArtifactType("microcosm.uk.full-export-descriptor", 1)
 EXPORT_READBACK_TYPE = ArtifactType("microcosm.uk.full-export-readback", 1)
@@ -100,7 +113,9 @@ def _ladder_tables(frame: Frame) -> dict[str, pd.DataFrame]:
         dropped = [c for c in columns if c in renamed[entity]]
         if dropped:
             renamed[entity] = renamed[entity].drop(columns=dropped)
-    return renamed
+    # The identifiers leave inside the range policyengine-uk stores, with the
+    # build identifiers beside them (microcosm#1194).
+    return uk_release_identifier_tables(renamed)
 
 
 def _tables(frame: Frame) -> dict[str, pd.DataFrame]:
@@ -194,11 +209,17 @@ def _content_descriptor(
 
 
 def describe_uk_export(
-    frame: Frame, *, bindings: Mapping[str, object]
+    frame: Frame, *, bindings: Mapping[str, object], solve_year: int
 ) -> dict[str, object]:
-    """Validate and describe the maintained H5 layout without serializing it."""
+    """Validate and describe the maintained H5 layout without serializing it.
+
+    ``solve_year`` is the year the weights were solved at. The artifact
+    carries them at the dataset's year (``uk_runtime.weight_year``,
+    microcosm#796 A19); the geography gate reads the solved weights.
+    """
     validate_uk_national_frame(frame)
-    ladder = _ladder_tables(frame)
+    release = uk_dataset_year_frame(frame, solve_year=solve_year)
+    ladder = _ladder_tables(release)
     gate = uk_geography_ladder_gate(
         ladder["household"], frame.weights_for("household").values
     )
@@ -207,15 +228,26 @@ def describe_uk_export(
             "UK export geography integrity failed: " + "; ".join(gate.failures)
         )
     tables = {**ladder, "household": export_area_code_columns(ladder["household"])}
+    dataset_year = int(uk_time_period(release))
     return {
         "schema_version": 1,
         "kind": "uk_full_build_export",
         **_content_descriptor(
             tables,
-            time_period=uk_time_period(frame),
-            weight_kind=uk_household_weight_kind(frame),
-            mass_log=frame.mass_log,
+            time_period=uk_time_period(release),
+            weight_kind=uk_household_weight_kind(release),
+            mass_log=release.mass_log,
         ),
+        # The year the weights were solved at, the year the file carries them
+        # at, and the engine's own factor between the two. The division itself
+        # is inside the content identity, as the last record of the mass log.
+        "weight_year": {
+            "solve_year": int(solve_year),
+            "dataset_year": dataset_year,
+            "engine_projection_factor": uk_weight_projection_factor(
+                dataset_year, int(solve_year)
+            ),
+        },
         "bindings": dict(bindings),
         "geography_integrity": {"passed": gate.passed, "failures": list(gate.failures)},
         "area_codes": _area_codes_block(tables["household"]),
@@ -246,6 +278,10 @@ def materialize_uk_export(
 ) -> dict[str, object]:
     """Perform only the declared serialization, recreating files on cache hits."""
     _check_descriptor(descriptor)
+    # The weights leave at the dataset's year, as the descriptor declared.
+    frame = uk_dataset_year_frame(
+        frame, solve_year=int(descriptor["weight_year"]["solve_year"])
+    )
     tables = _tables(frame)
     current = _content_descriptor(
         tables,
@@ -263,7 +299,9 @@ def materialize_uk_export(
         time_period=uk_time_period(frame),
         weight_kind=uk_household_weight_kind(frame),
         mass_log=frame.mass_log,
+        isa_income_contract=uk_isa_income_contract(frame),
         path=destination,
+        savings_income_projection=uk_savings_income_projection(frame),
     )
     return file_artifact(destination)
 
@@ -289,7 +327,12 @@ def validate_uk_export(
     for key in ("time_period", "weight_kind", "mass_log", "hash_environment"):
         if actual[key] != descriptor[key]:
             failures.append(f"Exported {key} differs from its graph descriptor.")
+    if payload["isa_income_contract"] != dict(UK_ISA_INCOME_CONTRACT):
+        failures.append("Exported ISA income contract is not the producer's.")
+    if payload["savings_income_projection"] != UK_SAVINGS_INCOME_PROJECTION:
+        failures.append("Exported savings income projection is not the producer's.")
     failures.extend(_area_code_failures(payload["household"], descriptor))
+    failures.extend(uk_identifier_range_failures(payload))
     if file_artifact(path) != dataset:
         raise ValueError("UK exported file changed during graph readback validation.")
     return {
@@ -311,21 +354,67 @@ class UKExportPrepareKernel(KernelBase):
     )
 
     def implementation_hash(self) -> str:
-        return source_hash(sys.modules[__name__], national_frame, geography_ladder)
+        from microcosm.frame import materialize as frame_materialize
+        from microcosm.frame import table_copies as frame_table_copies
+        from microcosm.frame.adapters import policyengine_uk as uk_engine_adapter
+
+        from .. import gates
+        from . import (
+            atomic_area_support,
+            geographic_clones,
+            graph_population,
+            hmrc_uprating,
+            local_authority_input,
+            rowwise_dataset,
+            rowwise_geography,
+        )
+
+        # The descriptor also computes through the ladder gate's results and
+        # region codes (gates, rowwise_geography, local_authority_input), the
+        # area code frames (atomic_area_support), the engine tables
+        # (frame_materialize) and the clone index columns geographic_clones
+        # names, the engine's weight projection factor (hmrc_uprating's
+        # pins), the frame it rebuilds (graph_population) and the canonical
+        # encoding of the descriptor (microcosm#931). The dataset year's frame
+        # is rebuilt with the UK totals and carries the ISA income contract
+        # and the savings income projection the engine adapter defines
+        # (weight_year.uk_dataset_year_frame). The gate report it reads only
+        # admits it (_require_full_gate_admission).
+        return source_hash(
+            sys.modules[__name__],
+            national_frame,
+            geography_ladder,
+            weight_year,
+            gates,
+            atomic_area_support,
+            graph_population,
+            frame_table_copies,
+            hmrc_uprating,
+            local_authority_input,
+            rowwise_dataset,
+            geographic_clones,
+            rowwise_geography,
+            frame_materialize,
+            uk_engine_adapter,
+            canonical_json,
+        )
 
     def run(self, context: KernelContext) -> KernelResult:
         for value in context.artifacts.values():
             if value.type == FULL_GATE_REPORT_TYPE:
-                _, enforcement = decode_full_gate_report(value.payload)
-                if not enforcement["artifact_permitted"]:
-                    raise ValueError(
-                        "UK export preparation refused by a structural full-build gate."
-                    )
+                _require_full_gate_admission(
+                    value.payload,
+                    "UK export preparation refused by a structural full-build gate.",
+                )
         bindings = json.loads(str(context.params["bindings"]))
         bindings["artifacts"] = {
             name: value.key for name, value in context.artifacts.items()
         }
-        descriptor = describe_uk_export(context_frame(context), bindings=bindings)
+        descriptor = describe_uk_export(
+            context_frame(context),
+            bindings=bindings,
+            solve_year=int(context.params["solve_year"]),
+        )
         return KernelResult(artifacts={"export_descriptor": canonical_json(descriptor)})
 
 
@@ -339,7 +428,26 @@ class UKExportReadbackKernel(KernelBase):
     )
 
     def implementation_hash(self) -> str:
-        return source_hash(sys.modules[__name__], national_frame)
+        from microcosm.frame import materialize as frame_materialize
+        from microcosm.frame.adapters import policyengine_uk as uk_engine_adapter
+
+        from .. import artifact_files, trace
+
+        # The readback also computes through the file record it takes
+        # (artifact_files, trace's file digest), the H5 it reads back
+        # (frame_materialize's table reader, the engine adapter's contracts),
+        # the area code columns it checks (geography_ladder) and the
+        # canonical encoding of its report (microcosm#931).
+        return source_hash(
+            sys.modules[__name__],
+            national_frame,
+            artifact_files,
+            trace,
+            frame_materialize,
+            uk_engine_adapter,
+            geography_ladder,
+            canonical_json,
+        )
 
     def run(self, context: KernelContext) -> KernelResult:
         descriptor = json.loads(context.artifacts["export_descriptor"].payload)
@@ -355,6 +463,19 @@ class UKPackageInventoryKernel(KernelBase):
     capabilities = Capabilities(
         Determinism.DETERMINISTIC, numeric=Numeric.BITWISE, seed_source=SeedSource.NONE
     )
+
+    def implementation_hash(self) -> str:
+        from .. import artifact_files, trace
+
+        # The inventory records each evidence file through artifact_files
+        # (trace's file digest) and encodes itself canonically (microcosm#931).
+        return source_hash(
+            type(self),
+            artifact_files,
+            trace,
+            canonical_json,
+            dependencies=self.capabilities.dependencies,
+        )
 
     def run(self, context: KernelContext) -> KernelResult:
         report = json.loads(context.artifacts["export_readback"].payload)
@@ -413,6 +534,7 @@ def add_uk_export_preparation(
     *,
     population: str,
     bindings: Mapping[str, object],
+    solve_year: int,
     artifact_inputs: tuple[ArtifactInput, ...] = (),
 ) -> Graph:
     node = Node(
@@ -420,7 +542,10 @@ def add_uk_export_preparation(
         kernel=UKExportPrepareKernel.ref,
         population=population,
         inputs=population_slices(population_columns(graph, population)),
-        params={"bindings": canonical_json(dict(bindings)).decode()},
+        params={
+            "bindings": canonical_json(dict(bindings)).decode(),
+            "solve_year": int(solve_year),
+        },
         artifact_inputs=artifact_inputs,
         artifact_outputs=(ArtifactOutput("export_descriptor", EXPORT_DESCRIPTOR_TYPE),),
         description="Validate and describe exact H5 values, schema, weights and geographic lineage.",
@@ -516,6 +641,9 @@ FULL_GATE_REPORT_TYPE = ArtifactType("microcosm.uk.full-gate-report", 1)
 FULL_DIAGNOSTICS_TYPE = ArtifactType("microcosm.uk.full-calibration-diagnostics", 1)
 FULL_DIAGNOSTICS_CSV_TYPE = ArtifactType("microcosm.uk.full-target-diagnostics-csv", 1)
 FULL_SUPPORT_CSV_TYPE = ArtifactType("microcosm.uk.full-area-support-csv", 1)
+FULL_HIGH_VALUE_SUPPORT_CSV_TYPE = ArtifactType(
+    "microcosm.uk.full-high-value-home-support-csv", 1
+)
 FULL_HOLDOUT_TYPE = ArtifactType("microcosm.uk.full-rotated-holdout", 1)
 
 
@@ -591,6 +719,48 @@ def decode_full_gate_report(payload: bytes | Mapping):
     return report, enforcement
 
 
+def _require_one_reference(supporting: Mapping[str, Any]) -> None:
+    """Refuse references of two builds, or of another line than the dense one.
+
+    The dense line compares with one build, its current one (microcosm#1095):
+    both files come from ``tools/resolve_uk_reference.py`` for that build. A
+    national build's files agree with each other, so the line is checked too
+    (the review of microcosm#1574).
+    """
+
+    from .release_identity import UK_DENSE_RELEASE_ID
+
+    mass = supporting.get("input_mass_reference")
+    surface = supporting.get("reference_surface")
+    for name, evidence in (("input-mass reference", mass), ("surface", surface)):
+        if evidence is not None and not str(evidence.label).startswith(
+            f"{UK_DENSE_RELEASE_ID}@"
+        ):
+            raise ValueError(
+                f"The dense build's {name} names {evidence.label}, not a build of "
+                f"{UK_DENSE_RELEASE_ID}; resolve it with tools/resolve_uk_reference.py "
+                f"--release {UK_DENSE_RELEASE_ID}."
+            )
+    if mass is None or surface is None:
+        return
+    if (mass.label, mass.sha256) != (surface.label, surface.sha256):
+        raise ValueError(
+            f"The input-mass reference names {mass.label} ({mass.sha256}) but the "
+            f"reference surface names {surface.label} ({surface.sha256}); write "
+            "both from one reference with tools/resolve_uk_reference.py."
+        )
+
+
+def _require_full_gate_admission(payload: bytes | Mapping, refusal: str) -> None:
+    """Refuse with ``refusal`` unless a full gate report permits the artifact.
+
+    An admission read only: its caller computes nothing from the report.
+    """
+    _, enforcement = decode_full_gate_report(payload)
+    if not enforcement["artifact_permitted"]:
+        raise ValueError(refusal)
+
+
 def _spine_gate_evidence(context: KernelContext):
     from ..stage_evidence import decode_stage_evidence
 
@@ -640,6 +810,14 @@ def _source_gate_evidence(context: KernelContext, engine):
                 "uk_ledger_compiled_local_registries"
             ].items()
         },
+        "uk_ledger_compile_unsupported": {
+            int(period): tuple(rows)
+            for period, rows in surface["uk_ledger_compile_unsupported"].items()
+        },
+        "uk_ledger_compile_local_unsupported": {
+            int(period): tuple(rows)
+            for period, rows in surface["uk_ledger_compile_local_unsupported"].items()
+        },
         "exclusions_evaluated_on": date.fromisoformat(
             str(context.params["review_date"])
         ),
@@ -647,7 +825,22 @@ def _source_gate_evidence(context: KernelContext, engine):
 
 
 class UKFullGateKernel(KernelBase):
+    """The calibrated gate battery: every terminal gate, on the final weights.
+
+    Its terminal gates read the gate-only registers, so it keys on the full
+    country fingerprint and a sign-off re-keys it. The source preflight runs
+    under :class:`UKFullPreflightGateKernel` (microcosm#1301). Both phases
+    key on the code both compute through, this kernel's hash, and each on
+    its own, which its node carries as ``<phase>_code`` and the kernel
+    checks before it evaluates anything
+    (:data:`.gate_phase_codes.UK_FULL_GATE_PHASE_CODE`,
+    :func:`.gate_phase_codes.require_current_phase_code`; microcosm#931
+    ruling 6, and the module as ruled on 9 Nov (late)).
+    """
+
     ref = "uk.full-gates@1"
+    #: The battery phases this kernel evaluates; any other is refused.
+    phases: tuple[str, ...] = ("terminal",)
     capabilities = Capabilities(
         Determinism.DETERMINISTIC,
         numeric=Numeric.BITWISE,
@@ -660,15 +853,58 @@ class UKFullGateKernel(KernelBase):
         self.engine = coverage_engine
         self.engine_identity = engine_identity
 
-    def implementation_hash(self) -> str:
-        from .. import gate_battery
+    def _country_resources(self) -> str:
+        """Every packaged UK resource, the gate-only registers included."""
         from ..country_spec import load_country_spec
+
+        return load_country_spec("uk").fingerprint
+
+    def implementation_hash(self) -> str:
+        # The code both phases compute through (microcosm#931 ruling 6), as
+        # test_uk_graph derives it from the gates each declares and the branch
+        # of run each takes: this kernel's run, with the manifests,
+        # enforcement and source registries it reads and the reports it
+        # encodes; the battery, the gate registry and the shared gates'
+        # evaluators; and what both phases' gates compute through, among it
+        # the release input coverage, the frame surface it reads, the cut's
+        # reference surface it requires and the true-source counts it
+        # withholds by (reference_surface, receipt_counts; microcosm#1095),
+        # the target surfaces and their expected sets, the register loaders
+        # (terminal_gates), and the spine and local gate scopes (gate_scopes,
+        # not the runner that re-exports them). What only one phase computes
+        # through is that phase's own code, a node param that run checks
+        # (UK_FULL_GATE_PHASE_CODE, in gate_phase_codes, which this hash
+        # leaves out), so the preflight's own key, and with it the dense
+        # solve's, carries none of the terminal phase's; an edit to one of
+        # those still re-solves wherever a node upstream of the solve hashes
+        # it (gate_phase_codes.uk_terminal_only_code_hash).
+        import microcosm.calibrate.geography_constants as geography_constants
+        import microcosm.calibrate.hierarchy as calibrate_hierarchy
+        import microcosm.calibrate.registry as calibrate_registry
+        import microcosm.calibrate.target as calibrate_target
+        import microcosm.frame.materialize as frame_materialize
+        import microcosm.graph.canonical as canonical_encoder
+        from microcosm.frame.adapters import policyengine_uk as uk_engine_adapter
+
+        from .. import gate_battery, gates, stage_evidence
         from . import (
             battery_bindings,
-            diagnostics,
+            council_tax_constants,
             full_gates,
-            local_rowwise,
-            weighted_integrity,
+            gate_scopes,
+            geography_ladder,
+            graph_evidence,
+            graph_targets,
+            high_value_homes,
+            ledger_targets,
+            local_targets,
+            national_frame,
+            parity_reference,
+            receipt_counts,
+            reference_surface,
+            release_identity,
+            release_input_coverage,
+            terminal_gates,
         )
 
         return hashlib.sha256(
@@ -677,13 +913,34 @@ class UKFullGateKernel(KernelBase):
                     "code": source_hash(
                         sys.modules[__name__],
                         gate_battery,
+                        gates,
                         battery_bindings,
                         full_gates,
-                        local_rowwise,
-                        weighted_integrity,
-                        diagnostics,
+                        terminal_gates,
+                        stage_evidence,
+                        graph_evidence,
+                        graph_targets,
+                        gate_scopes,
+                        release_input_coverage,
+                        reference_surface,
+                        receipt_counts,
+                        national_frame,
+                        uk_engine_adapter,
+                        frame_materialize,
+                        release_identity,
+                        parity_reference,
+                        ledger_targets,
+                        local_targets,
+                        high_value_homes,
+                        geography_ladder,
+                        council_tax_constants,
+                        geography_constants,
+                        calibrate_registry,
+                        calibrate_target,
+                        calibrate_hierarchy,
+                        canonical_encoder,
                     ),
-                    "country_resources": load_country_spec("uk").fingerprint,
+                    "country_resources": self._country_resources(),
                 }
             )
         ).hexdigest()
@@ -691,20 +948,31 @@ class UKFullGateKernel(KernelBase):
     def run(self, context: KernelContext) -> KernelResult:
         from microcosm.calibrate.artifacts import decode_problem, decode_solution
 
+        phase = str(context.params["phase"])
+        if phase not in self.phases:
+            # Each phase keys on its own country resources (microcosm#1301):
+            # a node bound to the other kernel would be keyed on the wrong set.
+            raise ValueError(
+                f"{type(self).__name__} evaluates the {', '.join(self.phases)} "
+                f"phase only, not {phase!r}."
+            )
+
         from ..gate_battery import (
             EvidenceContext,
             evaluate_phase,
             gate_phase_report_payload,
         )
         from ..stage_evidence import encode_stage_evidence
-        from .battery_bindings import UK_GATE_REGISTRY
+        from .battery_bindings import UK_GATE_REGISTRY, uk_area_support_below_floor
         from .full_gates import (
             build_full_gate_context,
             uk_full_gate_manifest,
             uk_full_gate_scope_receipt,
         )
+        from .gate_phase_codes import require_current_phase_code
         from .geography_ladder import load_uk_oa_ladder
         from .local_rowwise import uk_ladder_area_support_summary
+        from .reference_surface import load_uk_reference_surface
         from .release_certification import rehydrate_uk_fit_weight_records
         from .weighted_integrity import load_uk_input_mass_reference
 
@@ -712,6 +980,7 @@ class UKFullGateKernel(KernelBase):
             raise ValueError(
                 "UK full gate engine identity differs from its declared binding."
             )
+        require_current_phase_code(context.params, phase, battery="full")
         selection = json.loads(context.artifacts["selection"].payload)["receipt"]
         gates = uk_full_gate_manifest(selection)
         from ..gate_battery import _gates_manifest_payload, _json_safe
@@ -732,7 +1001,6 @@ class UKFullGateKernel(KernelBase):
                     MassChangeRecord(**record) for record in state["mass_log"]
                 ),
             )
-        phase = str(context.params["phase"])
         diagnostics = []
         support = []
         output_artifacts = {}
@@ -791,6 +1059,11 @@ class UKFullGateKernel(KernelBase):
                 supporting["input_mass_reference"] = load_uk_input_mass_reference(
                     context.sources["uk_input_mass_reference"]
                 )
+            if "uk_reference_surface" in context.sources:
+                supporting["reference_surface"] = load_uk_reference_surface(
+                    context.sources["uk_reference_surface"]
+                )
+            _require_one_reference(supporting)
             household = frame.table("household").copy()
             household["household_weight"] = frame.weights_for("household").values
             summaries = uk_ladder_area_support_summary(
@@ -803,7 +1076,23 @@ class UKFullGateKernel(KernelBase):
                 ),
                 ignore_index=True,
             )
+            # Consumers of the local file see which areas sit below the
+            # support floor, under the gate's own floors (microcosm#1278).
+            support_frame["support_below_floor"] = uk_area_support_below_floor(
+                support_frame
+            )
             supporting["uk_area_support_summary"] = support_frame
+            # microcosm#1240 fix 8: the high-value homes evidence, once, on the
+            # calibrated pool; the per-area table is a candidate artifact only.
+            initial = np.asarray(problem.problem.initial_weights.values, dtype=float)
+            hv_evidence = uk_high_value_home_evidence(
+                household,
+                weights=household["household_weight"].to_numpy(dtype=float),
+                facts=load_uk_high_value_home_stock_facts(),
+                initial_weights=initial if len(initial) == len(household) else None,
+                obr_rows=load_vendored_obr_hvcts_facts(),
+            )
+            supporting["uk_high_value_home_evidence"] = hv_evidence.summary
             evidence = build_full_gate_context(
                 frame,
                 ordered_problem=problem,
@@ -814,7 +1103,15 @@ class UKFullGateKernel(KernelBase):
             )
             diagnostics = evidence.artifacts["target_diagnostics"]
             support = support_frame.to_dict(orient="records")
-            from .diagnostics import uk_calibration_diagnostics_payload
+            from microcosm.diagnostics import (
+                CalibrationDiagnosticsV8,
+                catalog_calibration_diagnostics,
+            )
+
+            from .diagnostics import (
+                uk_calibration_diagnostics_payload,
+                uk_hierarchy_label_choices,
+            )
             from .graph_targets import registry_from_payload
 
             selected_registry = registry_from_payload(
@@ -855,15 +1152,26 @@ class UKFullGateKernel(KernelBase):
                     "target_scope": selection["selector"],
                 },
             )
+            # Published as schema 9, as the canonical writer publishes it:
+            # one label per area, whichever publisher named it
+            # (uk_hierarchy_label_choices); an unresolved second label is
+            # refused (HierarchyLabelConflictError).
+            published_diagnostics = catalog_calibration_diagnostics(
+                CalibrationDiagnosticsV8.model_validate(complete_diagnostics),
+                label_choices=uk_hierarchy_label_choices(),
+            ).model_dump(mode="python", exclude_defaults=True)
             output_artifacts.update(
                 {
                     "calibration_diagnostics": encode_stage_evidence(
-                        _json_safe(complete_diagnostics)
+                        _json_safe(published_diagnostics)
                     ),
                     "target_diagnostics_csv": pd.DataFrame(diagnostics)
                     .to_csv(index=False)
                     .encode(),
                     "area_support_csv": support_frame.to_csv(index=False).encode(),
+                    "high_value_home_support_csv": hv_evidence.support.to_csv(
+                        index=False
+                    ).encode(),
                 }
             )
         else:
@@ -897,6 +1205,28 @@ class UKFullGateKernel(KernelBase):
         )
 
 
+class UKFullPreflightGateKernel(UKFullGateKernel):
+    """The source preflight, keyed on the solve's country resources.
+
+    The dense solve takes the preflight report as an input, so the
+    preflight's key is part of the solve's. Its gates read no gate-only
+    register (``solve_scope``), so it keys on the solve fingerprint: a
+    sign-off between the two release builds leaves it, and so the solve, a
+    cache hit (microcosm#1301). The code it runs is the calibrated kernel's,
+    and it keys on that kernel's hash and on its own code, which its node
+    carries as ``preflight_code`` (microcosm#931 ruling 6).
+    """
+
+    ref = "uk.full-gates.preflight@1"
+    phases = ("preflight",)
+
+    def _country_resources(self) -> str:
+        """Every packaged UK resource but the gate-only registers."""
+        from .solve_scope import uk_solve_fingerprint
+
+        return uk_solve_fingerprint()
+
+
 def append_uk_full_gate_nodes(
     graph: Graph,
     *,
@@ -904,18 +1234,30 @@ def append_uk_full_gate_nodes(
     spine_stage_names: tuple[str, ...],
     engine_identity: str,
     review_date,
+    gate_review_date=None,
     sample_fraction: float = 1.0,
     release_candidate: bool = False,
     spine_provenance: ArtifactInput | None = None,
     input_population: str = "uk.full.pool",
-    skip_holdout: bool = False,
+    skip_holdout: bool = True,
 ) -> Graph:
-    """Own source preflight before solve and final diagnostics after installation."""
+    """Own source preflight before solve and final diagnostics after installation.
+
+    ``review_date`` is the solve clock: target compilation and the source
+    preflight evaluate reviewed entries on it. ``gate_review_date`` (default:
+    the solve clock) is the calibrated gates' clock, the date their reviewed
+    exclusions are evaluated on (microcosm#1301). It may not precede the
+    solve clock, and only the calibrated node carries it, so a later gate
+    clock re-keys the calibrated gates and what follows them, never the solve.
+    """
+    from datetime import date
+
     from microcosm.calibrate.artifacts import PROBLEM_TYPE, RESULT_TYPE, SOLUTION_TYPE
 
     from ..gate_battery import _gates_manifest_payload
     from ..stage_evidence import STAGE_EVIDENCE_TYPE
     from .full_gates import uk_full_gate_manifest
+    from .gate_phase_codes import UK_FULL_GATE_PHASE_CODE
     from .graph_evidence import SPINE_BUILD_STATE_TYPE, SPINE_GATE_REPORT_TYPE
     from .graph_targets import TARGET_SELECTION_TYPE, TARGET_SURFACE_TYPE
 
@@ -933,6 +1275,19 @@ def append_uk_full_gate_nodes(
             _gates_manifest_payload(uk_full_gate_manifest())
         ).decode(),
     }
+    # The calibrated gates' own clock; absent or equal to the solve clock, the
+    # calibrated node's parameters are the shared ones, byte for byte.
+    gate_params = params
+    if gate_review_date is not None:
+        gate_clock = str(gate_review_date)
+        if date.fromisoformat(gate_clock) < date.fromisoformat(params["review_date"]):
+            raise ValueError(
+                f"The gate review date {gate_clock} precedes the solve review "
+                f"date {params['review_date']}: the calibrated gates may not "
+                "evaluate reviewed exclusions before the solve's own clock."
+            )
+        if gate_clock != params["review_date"]:
+            gate_params = {**params, "review_date": gate_clock}
     provenance = (
         (replace(spine_provenance, name="spine_provenance"),)
         if spine_provenance
@@ -967,9 +1322,18 @@ def append_uk_full_gate_nodes(
     )
     preflight = Node(
         "uk.full.gates.preflight",
-        UKFullGateKernel.ref,
+        UKFullPreflightGateKernel.ref,
         population=input_population,
-        params={**params, "phase": "preflight"},
+        # The preflight keys on its own code, as the calibrated node keys on
+        # its own, so neither phase's own key carries the other's
+        # (microcosm#931 ruling 6). Key chaining still re-keys a phase wherever
+        # a node upstream of it hashes the edited module, as gate_phase_codes'
+        # docstrings say.
+        params={
+            **params,
+            "phase": "preflight",
+            "preflight_code": UK_FULL_GATE_PHASE_CODE["preflight"](),
+        },
         artifact_inputs=common,
         artifact_outputs=(ArtifactOutput("gate_report", FULL_GATE_REPORT_TYPE),),
         description="Validate complete source/reference registries and spine stage ownership before dense calibration.",
@@ -983,10 +1347,10 @@ def append_uk_full_gate_nodes(
         else node
         for node in graph.nodes
     )
-    sources = ("uk_ladder",) + (
-        ("uk_input_mass_reference",)
-        if any(source.name == "uk_input_mass_reference" for source in graph.sources)
-        else ()
+    sources = ("uk_ladder",) + tuple(
+        name
+        for name in ("uk_input_mass_reference", "uk_reference_surface")
+        if any(source.name == name for source in graph.sources)
     )
     # The spine checkpoint's build state, when the bound checkpoint publishes
     # it: the input-coverage gate reads the stages' importance weights and
@@ -1014,7 +1378,15 @@ def append_uk_full_gate_nodes(
         population=calibration.population,
         inputs=population_slices(population_columns(graph, calibration.population)),
         sources=sources,
-        params={**params, "phase": "terminal"},
+        # Only the calibrated node keys on the code only it runs, so the
+        # preflight's own key, and the solve's, leave it out; an edit to it
+        # still re-solves wherever a node upstream of the solve hashes the
+        # module (gate_phase_codes.uk_terminal_only_code_hash).
+        params={
+            **gate_params,
+            "phase": "terminal",
+            "terminal_code": UK_FULL_GATE_PHASE_CODE["terminal"](),
+        },
         artifact_inputs=(
             *common,
             *build_state,
@@ -1050,6 +1422,9 @@ def append_uk_full_gate_nodes(
             ArtifactOutput("calibration_diagnostics", FULL_DIAGNOSTICS_TYPE),
             ArtifactOutput("target_diagnostics_csv", FULL_DIAGNOSTICS_CSV_TYPE),
             ArtifactOutput("area_support_csv", FULL_SUPPORT_CSV_TYPE),
+            ArtifactOutput(
+                "high_value_home_support_csv", FULL_HIGH_VALUE_SUPPORT_CSV_TYPE
+            ),
         ),
     )
     return replace(graph, nodes=(*nodes, preflight, holdout, final))
@@ -1058,11 +1433,10 @@ def append_uk_full_gate_nodes(
 def register_uk_full_gate_kernels(
     registry: KernelRegistry, *, coverage_engine, engine_identity: str
 ) -> None:
-    registry.register(
-        UKFullGateKernel(
-            coverage_engine=coverage_engine, engine_identity=engine_identity
+    for kernel in (UKFullPreflightGateKernel, UKFullGateKernel):
+        registry.register(
+            kernel(coverage_engine=coverage_engine, engine_identity=engine_identity)
         )
-    )
 
     registry.register(UKFullHoldoutKernel())
 
@@ -1081,9 +1455,71 @@ class UKFullHoldoutKernel(KernelBase):
     )
 
     def implementation_hash(self) -> str:
-        from ..country_spec import load_country_spec
-        from . import dataset_size, graph_targets, local_rowwise
+        import microcosm.calibrate.artifacts as calibrate_artifacts
+        import microcosm.calibrate.exact_k as calibrate_exact_k
+        import microcosm.calibrate.gates as calibrate_gates
+        import microcosm.calibrate.geography_constants as geography_constants
+        import microcosm.calibrate.hierarchy as calibrate_hierarchy
+        import microcosm.calibrate.initialization as calibrate_initialization
+        import microcosm.calibrate.matrix as calibrate_matrix
+        import microcosm.calibrate.monetary_binding as monetary_binding
+        import microcosm.calibrate.registry as calibrate_registry
+        import microcosm.calibrate.solve as calibrate_solve
+        import microcosm.calibrate.target as calibrate_target
+        import microcosm.calibrate.target_loss_rules as calibrate_target_loss_rules
+        import microcosm.calibrate.target_sets as calibrate_target_sets
+        from microcosm.frame import table_copies as frame_table_copies
+        from microcosm.frame.adapters import policyengine_uk as uk_engine_adapter
 
+        from .. import (
+            cross_grain,
+            declared_registers,
+            gate_battery,
+            holdout,
+            stage_evidence,
+        )
+        from . import (
+            council_tax_constants,
+            cross_grain_declarations,
+            dataset_size,
+            full_problem,
+            graph_population,
+            graph_targets,
+            high_value_homes,
+            ledger_targets,
+            local_doctrine,
+            local_geography,
+            local_rowwise,
+            local_target_census,
+            local_targets,
+            national_doctrine,
+            off_surface_cells,
+            scotland_brma_la_overlap,
+            size_checkpoint,
+            solve_progress,
+            support_floor,
+            target_sets,
+            target_weights,
+            uprating_holds,
+            weighted_integrity,
+        )
+        from .solve_scope import uk_solve_fingerprint
+
+        # The holdout also computes through the problem it reconstructs (the
+        # local surface: full_problem, ledger_targets, local_targets,
+        # cross_grain and its declarations, the off-surface cells, the
+        # uprating holds, the Scotland BRMA overlap, the council tax bands,
+        # high-value homes' metric names, the support floor, local_geography,
+        # geography_ladder, and the frame on national_frame's schema through
+        # graph_population), the folds and rowwise solves it runs (holdout,
+        # local_target_census, size_checkpoint, solve_progress,
+        # weighted_integrity, the engine adapter's contracts, and
+        # microcosm.calibrate's solver, matrix, gates, exact-K, initialisation,
+        # targets, registry, hierarchy, monetary checks and UK-wide geography),
+        # the problem it decodes (calibrate's artifacts), and its report's
+        # encoding (gate_battery's _json_safe, stage_evidence and the
+        # canonical encoder) (microcosm#931). The preflight report only
+        # admits it (_require_full_gate_admission).
         return hashlib.sha256(
             canonical_json(
                 {
@@ -1092,14 +1528,69 @@ class UKFullHoldoutKernel(KernelBase):
                         graph_targets,
                         local_rowwise,
                         dataset_size,
+                        local_doctrine,
+                        national_doctrine,
+                        target_weights,
+                        # The shared rules that compute the weights the
+                        # holdout re-applies (microcosm#1729).
+                        calibrate_target_loss_rules,
+                        full_problem,
+                        ledger_targets,
+                        local_targets,
+                        cross_grain,
+                        cross_grain_declarations,
+                        off_surface_cells,
+                        uprating_holds,
+                        scotland_brma_la_overlap,
+                        council_tax_constants,
+                        high_value_homes,
+                        support_floor,
+                        local_geography,
+                        geography_ladder,
+                        graph_population,
+                        frame_table_copies,
+                        national_frame,
+                        holdout,
+                        local_target_census,
+                        size_checkpoint,
+                        solve_progress,
+                        weighted_integrity,
+                        uk_engine_adapter,
+                        calibrate_solve,
+                        calibrate_matrix,
+                        calibrate_gates,
+                        calibrate_exact_k,
+                        calibrate_initialization,
+                        calibrate_target,
+                        calibrate_registry,
+                        calibrate_hierarchy,
+                        monetary_binding,
+                        geography_constants,
+                        calibrate_artifacts,
+                        gate_battery,
+                        stage_evidence,
+                        canonical_json,
+                        # The holdout rebuilds the problem inputs
+                        # (graph_targets.reconstruct_uk_full_problem_inputs):
+                        # each row's level comes from the declared level rule
+                        # (calibrate.target_sets through the UK adapter), and
+                        # the support floor's window from the review core
+                        # (microcosm#1759).
+                        calibrate_target_sets,
+                        target_sets,
+                        declared_registers,
                         dependencies=self.capabilities.dependencies,
                     ),
-                    "country_resources": load_country_spec("uk").fingerprint,
+                    # The holdout repeats the solve: it keys on the solve
+                    # fingerprint, as the target kernels do (microcosm#1301).
+                    "country_resources": uk_solve_fingerprint(),
                 }
             )
         ).hexdigest()
 
     def run(self, context: KernelContext) -> KernelResult:
+        from datetime import date
+
         from microcosm.calibrate.artifacts import decode_problem
 
         from ..gate_battery import _json_safe
@@ -1107,18 +1598,27 @@ class UKFullHoldoutKernel(KernelBase):
         from .graph_targets import reconstruct_uk_full_problem_inputs
         from .local_rowwise import rotated_uk_local_holdout
 
-        _, preflight = decode_full_gate_report(context.artifacts["preflight"].payload)
-        if not preflight["artifact_permitted"]:
-            raise ValueError(
-                "Rotated holdout cannot run after a blocking source preflight."
-            )
+        _require_full_gate_admission(
+            context.artifacts["preflight"].payload,
+            "Rotated holdout cannot run after a blocking source preflight.",
+        )
         if context.params["skip_holdout"]:
             report = {
                 "report_only": True,
                 "skipped": True,
-                "reason": "Explicit development request; no holdout claim.",
+                "reason": "Not requested: opt-in diagnostic; no out-of-sample claim.",
             }
         else:
+            # microcosm#1301: each fold's size search runs under the doctrine
+            # floor (select_uk_dataset_size's default); refuse a holdout that
+            # would measure folds under another floor than the build's search.
+            floor = context.params.get("selection_l0_search_floor")
+            if floor is not None and floor != UK_LOCAL_L0_SEARCH_FLOOR:
+                raise ValueError(
+                    f"The size search ran under an L0 floor of {floor!r}; the "
+                    "rotated holdout's fold searches run under the doctrine's "
+                    f"{UK_LOCAL_L0_SEARCH_FLOOR!r}."
+                )
             inputs = reconstruct_uk_full_problem_inputs(context)
             original = decode_problem(context.artifacts["problem"].payload)
             if original.entity_ids != tuple(
@@ -1144,6 +1644,15 @@ class UKFullHoldoutKernel(KernelBase):
                 selection_seed=context.params.get("selection_seed"),
                 selection_pi_hi=float(context.params["selection_pi_hi"]),
                 baseline_pi_floor=float(context.params["baseline_pi_floor"]),
+                selection_initial_lambda=context.params.get("selection_initial_lambda"),
+                # Every fold reviews the binding on the build's review date,
+                # inherited from uk.full.problem (microcosm#1278).
+                now=date.fromisoformat(str(context.params["review_date"])),
+                **{
+                    key: context.params[key]
+                    for key in UK_SIZE_L2_PARAM_KEYS
+                    if key in context.params
+                },
             )
         report = {
             **report,
@@ -1187,6 +1696,25 @@ def uk_full_holdout_node(
             "baseline_pi_floor": (
                 0.0 if size is None else size.params["baseline_pi_floor"]
             ),
+            # microcosm#1124: each fold's budget search starts where the main
+            # search started, so five folds do not each search from zero.
+            "selection_initial_lambda": (
+                None if size is None else size.params.get("initial_lambda")
+            ),
+            # microcosm#1301: and under the same L0 search floor.
+            "selection_l0_search_floor": (
+                None if size is None else size.params.get("l0_search_floor")
+            ),
+            # microcosm#1124: the size stages' L2 penalties, present only when on.
+            **(
+                {}
+                if size is None
+                else {
+                    key: size.params[key]
+                    for key in UK_SIZE_L2_PARAM_KEYS
+                    if key in size.params
+                }
+            ),
         },
         artifact_inputs=(
             *original.artifact_inputs,
@@ -1199,7 +1727,7 @@ def uk_full_holdout_node(
             ),
         ),
         artifact_outputs=(ArtifactOutput("holdout", FULL_HOLDOUT_TYPE),),
-        description="Preserve five rotated local-target holdouts with national constraints fixed in training and unchanged sizing doctrine.",
+        description="Optional (--rotated-holdout): preserve five rotated local-target holdouts with national constraints fixed in training and unchanged sizing doctrine; otherwise record that none was requested.",
     )
 
 
@@ -1246,6 +1774,11 @@ def materialize_uk_terminal_artifacts(
             "uk.full.gates.calibrated",
             "area_support_csv",
             ".area_support.csv",
+        ),
+        "high_value_home_support": (
+            "uk.full.gates.calibrated",
+            "high_value_home_support_csv",
+            ".high_value_home_support.csv",
         ),
         "holdout": ("uk.full.holdout", "holdout", ".holdout.json"),
         "target_registry": (
@@ -1307,6 +1840,32 @@ def _gate_rows(document: Mapping) -> dict[str, dict]:
     return rows
 
 
+def _reviewed_exclusions_stood_on(gate_rows: Mapping[str, Mapping]) -> dict:
+    """The names of the reviewed exclusions each signed-exclusion gate stood on.
+
+    One sorted list per gate a dense release names in its limitations, empty
+    when the gate stood on none or the report lacks it; dormant entries are
+    left out, as the release assembler leaves them out. The full gate report
+    does not ship, so the release contract holds the coverage's names and
+    the manifest's limitations to this record (microcosm#1301).
+    """
+    from microcosm.data.contract import _UK_DENSE_SIGNED_EXCLUSION_GATES
+
+    record: dict[str, list[str]] = {}
+    for gate_id in _UK_DENSE_SIGNED_EXCLUSION_GATES:
+        row = gate_rows.get(gate_id)
+        details = row.get("details") if isinstance(row, Mapping) else None
+        details = details if isinstance(details, Mapping) else {}
+        excluded = details.get("reviewed_exclusions")
+        dormant = set(map(str, details.get("dormant_exclusions") or ()))
+        record[gate_id] = (
+            sorted(set(map(str, excluded)) - dormant)
+            if isinstance(excluded, Mapping)
+            else []
+        )
+    return record
+
+
 def _fit_rows(target_rows: pd.DataFrame, materialization: Mapping[str, str]):
     """Split the terminal target diagnostics into local and national rows."""
     kinds = target_rows["name"].map(materialization)
@@ -1347,8 +1906,10 @@ def rowwise_candidate_manifest_from_graph(
     """
     from microcosm.calibrate.artifacts import decode_problem
 
-    from .calibration_run import UK_LOCAL_GATE_SCOPE
+    from .battery_bindings import uk_area_support_below_floor
     from .diagnostics import uk_fit_by_family, uk_support_limited_misses
+    from .gate_scopes import UK_LOCAL_GATE_SCOPE
+    from .geographic_expand import GEOGRAPHIC_EXPAND_STAGE_NAME
     from .graph_targets import registry_from_payload
     from .national_sampling import UK_SAMPLE_RUNG_TOKENS
     from .rowwise_cli import (
@@ -1356,6 +1917,7 @@ def rowwise_candidate_manifest_from_graph(
         local_vintage_census,
         release_verdict,
         rowwise_parameters,
+        size_doctrine_drift,
     )
 
     nodes = final_manifest.nodes
@@ -1391,15 +1953,14 @@ def rowwise_candidate_manifest_from_graph(
             )
         )
     )
+    # The gate node writes each area's floor flag (microcosm#1278); a table
+    # without one is flagged here under the same floors.
+    if "support_below_floor" not in support.columns:
+        support["support_below_floor"] = uk_area_support_below_floor(support)
+    support["support_below_floor"] = support["support_below_floor"].astype(bool)
     holdout = json.loads(
         _graph_payload(final_manifest, store, "uk.full.holdout", "holdout")
     )
-    geography_gate = json.loads(
-        _graph_payload(final_manifest, store, "uk.full.geography_gate", "gate")
-    )
-    sampling = json.loads(
-        _graph_payload(final_manifest, store, "uk.full.sample", "sampling")
-    )["receipt"]
     size_receipt = _optional_graph_json(
         final_manifest, store, "uk.full.size_refit", "size"
     )
@@ -1409,17 +1970,33 @@ def rowwise_candidate_manifest_from_graph(
         )
         or {}
     )
-    # The request's geography binding (assignment mode, definition digest,
-    # support pins, identity column, stream) travels in the export descriptor.
+    # The request's bindings travel in the export descriptor: the spine the
+    # build binds (its clone count, its sampling and its release posture) and
+    # the spine's geography binding (assignment, identity column, definition
+    # digest, support pins, stream, register and clone count), since the
+    # dense line takes its pool, sampling and areas from the spine
+    # (microcosm#931). The ladder gate is the descriptor's own geography
+    # integrity check, on the calibrated release frame.
     export_descriptor = (
         _optional_graph_json(
             final_manifest, store, "uk.full.export.prepare", "export_descriptor"
         )
         or {}
     )
-    geography_binding = dict(
-        (export_descriptor.get("bindings") or {}).get("geography") or {}
-    )
+    request_bindings = dict(export_descriptor.get("bindings") or {})
+    geography_binding = dict(request_bindings.get("geography") or {})
+    spine_binding = dict(request_bindings.get("spine") or {})
+    if not isinstance(spine_binding.get("sampling"), Mapping):
+        raise ValueError(
+            "The export descriptor's request binds no spine sampling: the dense "
+            "line's rung is its spine's (microcosm#931)."
+        )
+    sampling = dict(spine_binding["sampling"])
+    spine_fraction = float(sampling["fraction"])
+    ladder_gate = {
+        **dict(export_descriptor.get("geography_integrity") or {}),
+        "phase": "post_calibration",
+    }
     enforcement = dict(gate_document["enforcement"])
     gate_rows = _gate_rows(gate_document)
     local_scope = {
@@ -1441,8 +2018,9 @@ def rowwise_candidate_manifest_from_graph(
     representation = dict(bindings.get("measure_resolution", {})).get(
         "engine_population_representation"
     )
+    size_drift = size_doctrine_drift(args)
     releasable, release_posture = release_verdict(
-        sample_fraction=args.sample_fraction,
+        sample_fraction=spine_fraction,
         engine_blocks=args.engine_blocks,
         release_blocking_gates_passed=bool(
             enforcement["release_blocking_gates_passed"]
@@ -1466,6 +2044,8 @@ def rowwise_candidate_manifest_from_graph(
     local_rows = len(materialization) - ladder_rows - national_rows
     local_fit, national_fit = _fit_rows(target_rows, materialization)
     abs_errors = target_rows["abs_relative_error"].to_numpy(dtype=np.float64)
+    if not np.isfinite(abs_errors).all():
+        raise ValueError("A target row has a non-finite relative error.")
     support_by_grain = {
         ("la" if grain == "local_authority" else str(grain)): rows.reset_index(
             drop=True
@@ -1510,8 +2090,7 @@ def rowwise_candidate_manifest_from_graph(
             "uk.full.gates.calibrated",
             "uk.full.holdout",
             "uk.full.package",
-            "uk.full.sample",
-            "uk.full.geography_gate",
+            "uk.full.export.prepare",
             "uk.full.size_refit",
             "uk.full.spine_checkpoint",
         }
@@ -1565,8 +2144,8 @@ def rowwise_candidate_manifest_from_graph(
         "sampling": dict(sampling),
         "rung_surface": {
             **dict(bindings.get("rung_surface", {})),
-            "rung": UK_SAMPLE_RUNG_TOKENS[float(args.sample_fraction)],
-            "fraction": float(args.sample_fraction),
+            "rung": UK_SAMPLE_RUNG_TOKENS[spine_fraction],
+            "fraction": spine_fraction,
             "unreachable_check": "completed",
         },
         "outputs": {
@@ -1592,20 +2171,28 @@ def rowwise_candidate_manifest_from_graph(
                 ].nunique()
             ),
             "missing_geography_rows": 0,
-            "ladder_gate": {**geography_gate, "phase": "post_calibration"},
+            "ladder_gate": dict(ladder_gate),
             "assignment": geography_binding,
         },
-        "gate": {**geography_gate, "phase": "post_calibration"},
+        "gate": dict(ladder_gate),
         "weights": {
             "household_weight_kind": weight_kind,
+            # The household weights' kind at each step, in the graph's order
+            # (microcosm#931): the spine samples its FRS root below f100 and
+            # makes its geographic clones on the survey's design weights,
+            # before its SPI support channel makes them importance weights;
+            # the dense line stages the bound spine with those and calibrates.
             "household_weight_kind_chain": [
-                {"stage": "staging", "kind": "importance"},
                 *(
                     []
-                    if float(args.sample_fraction) == 1.0
-                    else [{"stage": "sample", "kind": "importance"}]
+                    if spine_fraction == 1.0
+                    else [{"stage": "sample", "kind": WeightKind.DESIGN.value}]
                 ),
-                {"stage": "ladder_clone", "kind": "importance"},
+                {
+                    "stage": GEOGRAPHIC_EXPAND_STAGE_NAME,
+                    "kind": WeightKind.DESIGN.value,
+                },
+                {"stage": "staging", "kind": WeightKind.IMPORTANCE.value},
                 {"stage": "rowwise_calibration", "kind": weight_kind},
             ],
             "mass_log_records_before_calibration": len(frame.mass_log) - 1,
@@ -1669,6 +2256,15 @@ def rowwise_candidate_manifest_from_graph(
                     }
                 }
             ),
+            **(
+                {}
+                if "target_loss_weight_receipt" not in bindings
+                else {
+                    "target_loss_weight_receipt": dict(
+                        bindings["target_loss_weight_receipt"]
+                    )
+                }
+            ),
             "measure_resolution": dict(bindings.get("measure_resolution", {})),
             "cross_grain": dict(bindings.get("cross_geography", {})),
             "binding_adjudications": dict(bindings.get("binding_adjudications", {})),
@@ -1688,12 +2284,18 @@ def rowwise_candidate_manifest_from_graph(
             ),
             "rotated_holdout": diagnostics["uk_diagnostics"].get("rotated_holdout"),
         },
+        # The counts and the minima: María's ruling of 2026-10-26 dropped the
+        # withholding of per-area support figures (microcosm#1301).
         "support": {
+            "areas_checked": int(len(support)),
+            "areas_below_floor": int(support["support_below_floor"].sum()),
             "min_assigned_households": int(support["assigned_households"].min()),
             "min_nonzero_households": int(support["nonzero_households"].min()),
             "min_effective_sample_size": float(support["effective_sample_size"].min()),
             "by_geography_level": {
                 str(level): {
+                    "areas_checked": int(len(rows)),
+                    "areas_below_floor": int(rows["support_below_floor"].sum()),
                     "min_assigned_households": int(rows["assigned_households"].min()),
                     "min_nonzero_households": int(rows["nonzero_households"].min()),
                     "min_effective_sample_size": float(
@@ -1736,13 +2338,18 @@ def rowwise_candidate_manifest_from_graph(
             for gate_id, payload in gate_rows.items()
             if not isinstance(payload, Mapping) or payload.get("status") != "passed"
         ),
-        "releasable": bool(releasable and args.dataset_households is None),
+        # microcosm#1124 (2026-10-13): a sized build is releasable only at the
+        # local size doctrine; no matched-size certification is required.
+        "releasable": bool(releasable and not size_drift),
         "release_posture": {
             **release_posture,
             **(
                 {}
                 if args.dataset_households is None
-                else {"size_certification_present": False}
+                else {
+                    "size_certification_present": False,
+                    "size_doctrine": not size_drift,
+                }
             ),
         },
         "census_household_uprating": dict(
@@ -1755,6 +2362,7 @@ def rowwise_candidate_manifest_from_graph(
                 (surface.get("measure_exclusions") or {}).items()
             )
         },
+        "reviewed_exclusions_stood_on": _reviewed_exclusions_stood_on(gate_rows),
         "blocked_at_f100": bool(blocking_failures),
         "blocking_failures": blocking_failures,
         "diagnostic_failures": diagnostic_lines,

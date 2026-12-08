@@ -1,6 +1,7 @@
 import hashlib
 import importlib.util
 import json
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -207,6 +208,7 @@ def _raw_asec_frame() -> Frame:
     person["P_SEQ"] = np.asarray([1, 2, 1], dtype=np.int64)
     person["A_LINENO"] = np.asarray([1, 2, 1], dtype=np.int64)
     person["A_AGE"] = np.asarray([31, 29, 50], dtype=np.int64)
+    person["PERRP"] = np.asarray([40, 43, 41], dtype=np.int64)
     tables["person"] = person
     return Frame(
         tables,
@@ -255,6 +257,25 @@ def _public_assistance_type_source() -> pd.DataFrame:
             "PERIDNUM": [f"{value:022d}" for value in (1, 2, 3)],
             "PAW_VAL": [0.0, 250.0, 125.0],
             "PAW_TYP": [0, 1, 2],
+        }
+    )
+    source.attrs["source_audit"] = {2022: {"rows": 3}}
+    return source
+
+
+def _pension_source() -> pd.DataFrame:
+    source = pd.DataFrame(
+        {
+            "source_year": [2022, 2022, 2022],
+            "PH_SEQ": [101, 101, 202],
+            "P_SEQ": [1, 2, 1],
+            "A_LINENO": [1, 2, 1],
+            "PERIDNUM": [f"{value:022d}" for value in (1, 2, 3)],
+            "PNSN_VAL": [0.0, 0.0, 0.0],
+            "PEN_SC1": [0, 0, 0],
+            "PEN_SC2": [0, 0, 0],
+            "PEN_VAL1": [0.0, 0.0, 0.0],
+            "PEN_VAL2": [0.0, 0.0, 0.0],
         }
     )
     source.attrs["source_audit"] = {2022: {"rows": 3}}
@@ -346,6 +367,11 @@ def _patch_raw_stage_sources(
     )
     monkeypatch.setattr(
         builder,
+        "load_asec_pension_sources",
+        lambda _paths, *, income_years: _pension_source(),
+    )
+    monkeypatch.setattr(
+        builder,
         "_builder_code_identity",
         lambda: {"source_sha256": "raw-stage-fixture"},
     )
@@ -423,6 +449,7 @@ class TestBaseBuildWeightsAudit:
         _imputed, weights_audit = builder.impute_and_audit_us_puf_support(
             clone_us_frame_for_puf_support(_minimal_us_puf_support_frame()),
             _support_donor(),
+            tail_bound_diagnostics=[],
             **_SUPPORT_FIT_KWARGS,
         )
 
@@ -439,6 +466,7 @@ class TestBaseBuildWeightsAudit:
         _imputed, weights_audit = builder.impute_and_audit_us_puf_support(
             clone_us_frame_for_puf_support(_minimal_us_puf_support_frame()),
             _support_donor(),
+            tail_bound_diagnostics=[],
             **_SUPPORT_FIT_KWARGS,
         )
         round_tripped = json.loads(json.dumps({"weights_audit": weights_audit}))
@@ -455,6 +483,7 @@ class TestBaseBuildWeightsAudit:
         builder = _load_support_builder_module()
         record = {
             "output": "non_sch_d_capital_gains",
+            "rule": "weighted_positive_donor_quantile",
             "quantile": 0.999,
             "bound_value": 100.0,
             "clipped_row_count": 2,
@@ -829,6 +858,11 @@ def test_raw_stage_copy_adds_only_exact_source_mappings(
         "load_asec_public_assistance_type_sources",
         lambda _paths, *, income_years: _public_assistance_type_source(),
     )
+    monkeypatch.setattr(
+        builder,
+        "load_asec_pension_sources",
+        lambda _paths, *, income_years: _pension_source(),
+    )
 
     raw, mappings = builder._asec_raw_source_mapping_frame(
         args,
@@ -840,10 +874,13 @@ def test_raw_stage_copy_adds_only_exact_source_mappings(
     assert "LKWEEKS" not in source.table("person")
     assert "ED_VAL" not in source.table("person")
     assert "PAW_TYP" not in source.table("person")
+    assert "PEN_VAL1" not in source.table("person")
+    assert "PEN_VAL2" not in source.table("person")
     assert raw.table("person")["LKWEEKS"].tolist() == [7.0, -1.0, 12.0]
     assert raw.table("person")["ED_VAL"].tolist() == [0.0, 500.0, 1_000.0]
     assert raw.table("person")["PAW_TYP"].tolist() == [0, 1, 2]
-    assert set(mappings) == {"ED_VAL", "LKWEEKS", "PAW_TYP"}
+    assert raw.table("person")["PERRP"].tolist() == [40, 43, 41]
+    assert set(mappings) == {"ED_VAL", "LKWEEKS", "PAW_TYP", "PEN_VAL1", "PEN_VAL2"}
     assert all(
         mapping["operation"] == "exact_source_join"
         and mapping["join_keys"] == ["source_year", "PERIDNUM"]
@@ -1000,6 +1037,7 @@ def test_pooled_source_stage_dual_exports_without_changing_legacy_checkpoints(
         "with_us_energy_subsidy_input",
         "with_us_retirement_contribution_inputs",
         "with_us_retirement_distribution_inputs",
+        "with_us_esi_premium_inputs",
         "with_us_immigration_inputs",
     )
     for name in identity_transforms:
@@ -1013,6 +1051,7 @@ def test_pooled_source_stage_dual_exports_without_changing_legacy_checkpoints(
         "us_eligibility_inputs_signal_gate",
         "us_pregnancy_signal_gate",
         "us_wic_claim_signal_gate",
+        "us_esi_premiums_signal_gate",
     ):
         monkeypatch.setattr(builder, name, lambda _frame: passing_gate)
 
@@ -1035,6 +1074,7 @@ def test_pooled_source_stage_dual_exports_without_changing_legacy_checkpoints(
     assert raw.table("person")["LKWEEKS"].tolist() == [7.0, -1.0, 12.0]
     assert raw.table("person")["ED_VAL"].tolist() == [0.0, 500.0, 1_000.0]
     assert raw.table("person")["PAW_TYP"].tolist() == [0, 1, 2]
+    assert raw.table("person")["PERRP"].tolist() == [40, 43, 41]
     assert "age" not in raw.table("person")
     assert [path.name for path in args.checkpoint_dir.glob("*.frame.h5")] == [
         "000_source_construction.frame.h5"
@@ -1086,6 +1126,7 @@ def test_completed_source_stage_repairs_raw_auxiliary_without_rewriting_legacy(
     repaired, _metadata = builder.load_asec_raw_stage_checkpoint(raw_path)
     assert repaired.table("person")["ED_VAL"].tolist() == [0.0, 500.0, 1_000.0]
     assert repaired.table("person")["PAW_TYP"].tolist() == [0, 1, 2]
+    assert repaired.table("person")["PERRP"].tolist() == [40, 43, 41]
 
 
 @pytest.mark.parametrize(
@@ -1180,6 +1221,7 @@ def test_source_and_preclone_stages_round_trip_design_weight_kind(
         "with_us_energy_subsidy_input",
         "with_us_retirement_contribution_inputs",
         "with_us_retirement_distribution_inputs",
+        "with_us_esi_premium_inputs",
         "with_us_immigration_inputs",
     )
     for name in identity_transforms:
@@ -1193,6 +1235,7 @@ def test_source_and_preclone_stages_round_trip_design_weight_kind(
         "us_eligibility_inputs_signal_gate",
         "us_pregnancy_signal_gate",
         "us_wic_claim_signal_gate",
+        "us_esi_premiums_signal_gate",
     ):
         monkeypatch.setattr(builder, name, lambda _frame: passing_gate)
     monkeypatch.setattr(builder, "_sha256", lambda _path: "fixture-sha256")
@@ -1289,6 +1332,110 @@ def test_outer_stage_resume_rejects_changed_builder_code(
         )
 
 
+def _resumable_builder_args(
+    builder,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+):
+    monkeypatch.setattr(
+        builder,
+        "_builder_code_identity",
+        lambda: {"source_sha256": "builder"},
+    )
+    return builder._parse_args(
+        [
+            "--base-h5",
+            str(tmp_path / "base.h5"),
+            "--puf-h5",
+            str(tmp_path / "puf.h5"),
+            "--out",
+            str(tmp_path / "out"),
+            "--without-block-ladder",
+            "--checkpoint-dir",
+            str(tmp_path / "checkpoints"),
+        ]
+    )
+
+
+@pytest.mark.parametrize(
+    "variable",
+    ("POPULACE_FIT_N_JOBS", "POPULACE_FIT_PREDICT_WORKERS"),
+)
+def test_outer_stage_resume_accepts_a_changed_qrf_thread_count(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    variable: str,
+) -> None:
+    builder = _load_support_builder_module()
+    args = _resumable_builder_args(builder, monkeypatch, tmp_path)
+    monkeypatch.delenv(variable, raising=False)
+    first_config = builder._open_stage_runtime(args).context.run_config
+    assert first_config["thread_environment"][variable] is None
+
+    monkeypatch.setenv(variable, "3")
+    resumed = builder._open_stage_runtime(args)
+
+    assert resumed.context.run_config == first_config
+
+
+@pytest.mark.parametrize(
+    ("variable", "first_value", "changed_value"),
+    (
+        ("OMP_NUM_THREADS", "1", "2"),
+        ("PYTHONHASHSEED", "0", "1"),
+        ("MICROCOSM_THREADS", "2", "3"),
+    ),
+)
+def test_outer_stage_resume_refuses_other_changed_environment_values(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    variable: str,
+    first_value: str,
+    changed_value: str,
+) -> None:
+    builder = _load_support_builder_module()
+    args = _resumable_builder_args(builder, monkeypatch, tmp_path)
+    monkeypatch.setenv(variable, first_value)
+    builder._open_stage_runtime(args)
+
+    monkeypatch.setenv(variable, changed_value)
+    with pytest.raises(ValueError, match="run_config differs"):
+        builder._open_stage_runtime(args)
+
+
+def test_outer_stage_resume_refuses_a_changed_blas_thread_count(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """With no thread variable set, OpenBLAS follows the host's CPUs."""
+
+    builder = _load_support_builder_module()
+    args = _resumable_builder_args(builder, monkeypatch, tmp_path)
+    monkeypatch.setattr(builder, "_blas_threads_in_use", lambda: [["openblas", 4]])
+    first_config = builder._open_stage_runtime(args).context.run_config
+    assert first_config["thread_environment"]["blas_threads_in_use"] == [
+        ["openblas", 4]
+    ]
+
+    monkeypatch.setattr(builder, "_blas_threads_in_use", lambda: [["openblas", 8]])
+    with pytest.raises(ValueError, match="run_config differs"):
+        builder._open_stage_runtime(args)
+
+
+def test_blas_threads_in_use_lists_each_loaded_blas_library(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    builder = _load_support_builder_module()
+    loaded_pools = [
+        {"user_api": "openmp", "internal_api": "openmp", "num_threads": 10},
+        {"user_api": "blas", "internal_api": "openblas", "num_threads": 6},
+        {"user_api": "blas", "internal_api": "openblas", "num_threads": 4},
+    ]
+    monkeypatch.setattr(builder, "threadpool_info", lambda: loaded_pools)
+
+    assert builder._blas_threads_in_use() == [["openblas", 4], ["openblas", 6]]
+
+
 def test_puf_donor_builder_threads_explicit_source_year_agi(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -1316,19 +1463,35 @@ def test_puf_donor_builder_threads_explicit_source_year_agi(
         captured["processed_tax_unit_weights"] = processed_tax_unit_weights
         return adjusted_gross_income
 
+    schedule_e = {
+        "partnership_income": np.asarray([10.0, 20.0]),
+        "passive_partnership_s_corp_income": np.asarray([1.0, 0.0]),
+    }
+
+    def fake_schedule_e(actual_source_path: Path, actual_arrays, *, receipt):
+        captured["schedule_e_source_path"] = actual_source_path
+        captured["schedule_e_arrays"] = actual_arrays
+        receipt["weighted_line_32"] = 30.0
+        return schedule_e
+
     def fake_donor(
         actual_arrays,
         *,
         adjusted_gross_income,
+        schedule_e_partnership_s_corp,
         donor_build_summary,
     ):
         captured["arrays"] = actual_arrays
         captured["adjusted_gross_income"] = adjusted_gross_income
+        captured["schedule_e"] = schedule_e_partnership_s_corp
         captured["donor_build_summary"] = donor_build_summary
         donor_build_summary["mortgage_field_quarantine"] = {"screened_record_count": 2}
         return "donor"
 
     monkeypatch.setattr(builder, "_source_year_puf_adjusted_gross_income", fake_agi)
+    monkeypatch.setattr(
+        builder, "_source_year_puf_partnership_s_corp_income", fake_schedule_e
+    )
     monkeypatch.setattr(builder, "puf_tax_unit_donor_from_arrays", fake_donor)
 
     donor_build_summary: dict[str, object] = {}
@@ -1345,9 +1508,13 @@ def test_puf_donor_builder_threads_explicit_source_year_agi(
     assert captured["processed_tax_unit_weights"] is arrays["household_weight"]
     assert captured["arrays"] is arrays
     assert captured["adjusted_gross_income"] is adjusted_gross_income
+    assert captured["schedule_e_source_path"] == source_path
+    assert captured["schedule_e_arrays"] is arrays
+    assert captured["schedule_e"] is schedule_e
     assert captured["donor_build_summary"] is donor_build_summary
     assert donor_build_summary == {
-        "mortgage_field_quarantine": {"screened_record_count": 2}
+        "mortgage_field_quarantine": {"screened_record_count": 2},
+        "schedule_e_line_32": {"weighted_line_32": 30.0},
     }
 
 
@@ -1529,9 +1696,10 @@ def test_named_stage_requires_checkpoint_directory() -> None:
 
 def test_main_legacy_all_has_no_checkpoint_side_effects(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     builder = _load_support_builder_module()
-    args = SimpleNamespace(stage="all", checkpoint_dir=None)
+    args = SimpleNamespace(stage="all", checkpoint_dir=None, out=tmp_path / "out")
     calls: list[object] = []
     sentinel_frame = object()
     monkeypatch.setattr(builder, "_parse_args", lambda _argv: args)
@@ -1560,6 +1728,7 @@ def test_main_checkpointed_all_dispatches_fresh_process_supervisor(
         stage="all",
         checkpoint_dir=tmp_path,
         target_year=2024,
+        out=tmp_path / "out",
     )
     calls: list[object] = []
     monkeypatch.setattr(builder, "_parse_args", lambda _argv: args)
@@ -1571,7 +1740,13 @@ def test_main_checkpointed_all_dispatches_fresh_process_supervisor(
     monkeypatch.setattr(
         builder,
         "_run_staged_all",
-        lambda actual_args: calls.append(actual_args),
+        # The parent's telemetry run comes along; its own tests are in
+        # test_us_modal_build_programs_telemetry.py. So do the ASEC digests
+        # the pin check computed (none here); their tests are in
+        # test_us_puf_support_base_parent_digests.py.
+        lambda actual_args, telemetry, *, verified_asec_sha256: calls.append(
+            actual_args
+        ),
     )
 
     builder.main([])
@@ -1629,7 +1804,9 @@ def test_completed_final_stage_repairs_missing_artifacts_and_alias(
     tmp_path: Path,
 ) -> None:
     builder = _load_support_builder_module()
-    checkpoint = tmp_path / "021_final_export.frame.h5"
+    # final_export's record names the previous step's checkpoint, which
+    # runtime.load returns.
+    checkpoint = tmp_path / "022_block_ladder_assignment.frame.h5"
     checkpoint.write_bytes(b"valid-checkpoint")
     output = tmp_path / "output.h5"
     summary = tmp_path / "summary.json"
@@ -1670,9 +1847,310 @@ def test_completed_final_stage_repairs_missing_artifacts_and_alias(
     )
 
     assert calls == [frame]
-    alias = tmp_path / builder.ALL_STAGE_CHECKPOINT_FILENAME
-    assert alias.is_file()
-    assert alias.stat().st_ino == checkpoint.stat().st_ino
+    _assert_hard_link(tmp_path / builder.ALL_STAGE_CHECKPOINT_FILENAME, checkpoint)
+
+
+def _final_export_args(tmp_path: Path, location_rule: str) -> SimpleNamespace:
+    return SimpleNamespace(
+        stage="final_export",
+        checkpoint_dir=tmp_path / "checkpoints",
+        location_rule=location_rule,
+    )
+
+
+_STEP_MARKER_COLUMN = "employment_income_before_lsr"
+
+
+def _frame_written_by_step(step_index: int) -> Frame:
+    """The fixture frame with two person columns set from the step's index.
+
+    ``employment_income_before_lsr`` holds the index, and ``source_row_id``
+    differs per step, so each step's frame also has its own frame identity
+    (which covers the pooled-provenance columns).
+    """
+
+    marked = _with_person_column(
+        _minimal_us_frame(),
+        _STEP_MARKER_COLUMN,
+        np.full(3, step_index, dtype="int64"),
+    )
+    return _with_person_column(
+        marked,
+        "source_row_id",
+        np.arange(3, dtype="int64") + 10 * step_index,
+    )
+
+
+def _step_markers(frame: Frame) -> list[int]:
+    return frame.table("person")[_STEP_MARKER_COLUMN].tolist()
+
+
+def _complete_steps_before_final_export(builder, args: SimpleNamespace):
+    """Complete every step before ``final_export`` as the staged build does.
+
+    ``primary_qrf_chain`` records its predecessor's checkpoint, as in the
+    build; every other step writes the fixture frame with one person column
+    set to its index, so a test can tell which step's frame it was given.
+    Returns the runtime and the names of the checkpoint files the steps
+    wrote, in pipeline order.
+    """
+
+    pipeline = builder._pipeline_for(args)
+    runtime = builder.StageRuntime(args.checkpoint_dir, pipeline, run_config={})
+    written_checkpoint_names: list[str] = []
+    for step_index, stage in enumerate(pipeline.names[:-1]):
+        if stage == "primary_qrf_chain":
+            runtime.complete_without_frame(stage)
+        else:
+            completed = runtime.complete(stage, _frame_written_by_step(step_index))
+            written_checkpoint_names.append(completed.path.name)
+    return runtime, written_checkpoint_names
+
+
+def _assert_hard_link(alias: Path, target: Path) -> None:
+    assert not alias.is_symlink()
+    assert alias.lstat().st_ino == target.stat().st_ino
+    assert alias.lstat().st_dev == target.stat().st_dev
+
+
+def _patch_final_export_dependencies(
+    monkeypatch: pytest.MonkeyPatch, builder, out_dir: Path
+) -> list[Frame]:
+    """Replace what ``final_export`` calls beyond the step runtime.
+
+    - ``_export_staged_result``: writes two small files in ``out_dir``
+      instead of the engine export, and records the frame it is given.
+    - ``_ensure_capital_gains_tail_manifest``: does nothing.
+    - ``_stage_run_config``: returns ``{}``, the run config
+      ``_complete_steps_before_final_export`` records, so the step's
+      runtime accepts the directory.
+    - ``profile_stage``: does nothing.
+
+    Returns the list that receives each frame the export is given.
+    """
+
+    exported_frames: list[Frame] = []
+
+    def export(_args, frame: Frame, _stage_metadata) -> dict[str, object]:
+        exported_frames.append(frame)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        output_h5 = out_dir / "base.h5"
+        summary_path = out_dir / "base.summary.json"
+        output_h5.write_bytes(b"fixture output h5")
+        summary_path.write_text('{"fixture": "summary"}', encoding="utf-8")
+        return {
+            "output_h5": str(output_h5),
+            "output_sha256": hashlib.sha256(output_h5.read_bytes()).hexdigest(),
+            "summary_path": str(summary_path),
+            "summary_sha256": hashlib.sha256(summary_path.read_bytes()).hexdigest(),
+        }
+
+    monkeypatch.setattr(builder, "_export_staged_result", export)
+    monkeypatch.setattr(
+        builder, "_ensure_capital_gains_tail_manifest", lambda _metadata: None
+    )
+    monkeypatch.setattr(builder, "_stage_run_config", lambda _args: {})
+    monkeypatch.setattr(
+        builder, "profile_stage", lambda *_args, **_kwargs: nullcontext()
+    )
+    return exported_frames
+
+
+@pytest.mark.parametrize("location_rule", ["legacy", "block_v1"])
+def test_staged_final_export_records_the_previous_checkpoint_without_writing_one(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    location_rule: str,
+) -> None:
+    builder = _load_support_builder_module()
+    args = _final_export_args(tmp_path, location_rule)
+    runtime, written_checkpoint_names = _complete_steps_before_final_export(
+        builder, args
+    )
+    steps = builder._pipeline_steps_for(args)
+    previous_checkpoint = args.checkpoint_dir / written_checkpoint_names[-1]
+    assert previous_checkpoint.name == f"{len(steps) - 2:03d}_{steps[-2]}.frame.h5"
+    previous_bytes = previous_checkpoint.read_bytes()
+    exported_frames = _patch_final_export_dependencies(
+        monkeypatch, builder, tmp_path / "out"
+    )
+    events: list[str] = []
+    fake_export = builder._export_staged_result
+
+    def recording_export(*export_args):
+        events.append("export")
+        return fake_export(*export_args)
+
+    @contextmanager
+    def recording_profiler(stage_name: str, checkpoint_dir: Path):
+        assert checkpoint_dir == args.checkpoint_dir
+        events.append(f"start profiling {stage_name}")
+        yield
+        events.append(f"finish profiling {stage_name} without an error")
+
+    @contextmanager
+    def recording_gate_shadow(_args):
+        # Saved only when the step calls it, unlike the real one, which also
+        # saves on exit: a step that leaves out its own call shows here.
+        yield lambda: events.append("save gate-shadow observations")
+
+    complete_without_frame = builder.StageRuntime.complete_without_frame
+
+    def recording_complete_without_frame(self, stage_name, **kwargs):
+        events.append(f"record {stage_name} as complete")
+        return complete_without_frame(self, stage_name, **kwargs)
+
+    link_all_stage_checkpoint = builder._link_all_stage_checkpoint
+
+    def recording_link(checkpoint_dir: Path, source: Path) -> None:
+        events.append(f"link alias to {source.name}")
+        link_all_stage_checkpoint(checkpoint_dir, source)
+
+    monkeypatch.setattr(builder, "_export_staged_result", recording_export)
+    monkeypatch.setattr(builder, "profile_stage", recording_profiler)
+    monkeypatch.setattr(builder, "_armed_stage_gate_shadow", recording_gate_shadow)
+    monkeypatch.setattr(
+        builder.StageRuntime,
+        "complete_without_frame",
+        recording_complete_without_frame,
+    )
+    monkeypatch.setattr(builder, "_link_all_stage_checkpoint", recording_link)
+
+    builder._run_outer_stage(args)
+
+    # The step runs inside the profiler, and its observations are saved
+    # before it is recorded as complete.
+    assert events == [
+        "start profiling final_export",
+        "export",
+        "save gate-shadow observations",
+        "record final_export as complete",
+        f"link alias to {previous_checkpoint.name}",
+        "finish profiling final_export without an error",
+    ]
+    # The export was given the previous step's frame, and no checkpoint file
+    # for final_export exists: only the alias was added.
+    assert [_step_markers(frame) for frame in exported_frames] == [[len(steps) - 2] * 3]
+    assert sorted(path.name for path in args.checkpoint_dir.glob("*.frame.h5")) == (
+        sorted([*written_checkpoint_names, builder.ALL_STAGE_CHECKPOINT_FILENAME])
+    )
+    assert not list(args.checkpoint_dir.glob("*final_export*"))
+    assert previous_checkpoint.read_bytes() == previous_bytes
+    context = json.loads(
+        (args.checkpoint_dir / "stage_run_context.json").read_text(encoding="utf-8")
+    )
+    assert context["completed"] == list(steps)
+    # Every step's frame has its own identity, so the identity comparison
+    # below tells the previous step's record from the others.
+    written_identities = [
+        record["identity"]["sha256"]
+        for record in context["stage_records"]
+        if record["wrote_frame"]
+    ]
+    assert len(set(written_identities)) == len(written_identities)
+    previous_record, final_record = context["stage_records"][-2:]
+    assert final_record["stage"] == "final_export"
+    assert final_record["wrote_frame"] is False
+    assert final_record["checkpoint_stage"] == steps[-2]
+    assert final_record["checkpoint_filename"] == previous_checkpoint.name
+    for key in ("checkpoint_filename", "checkpoint_sha256", "identity"):
+        assert final_record[key] == previous_record[key]
+    assert set(final_record["metadata"]) == {
+        "output_h5",
+        "output_sha256",
+        "summary_path",
+        "summary_sha256",
+    }
+    loaded = runtime.load("final_export")
+    assert loaded.path == previous_checkpoint
+    assert _step_markers(loaded.frame) == [len(steps) - 2] * 3
+    _assert_hard_link(
+        args.checkpoint_dir / builder.ALL_STAGE_CHECKPOINT_FILENAME,
+        previous_checkpoint,
+    )
+
+
+@pytest.mark.parametrize("location_rule", ["legacy", "block_v1"])
+def test_completed_final_export_repair_links_the_previous_checkpoint(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    location_rule: str,
+) -> None:
+    builder = _load_support_builder_module()
+    args = _final_export_args(tmp_path, location_rule)
+    _runtime, written_checkpoint_names = _complete_steps_before_final_export(
+        builder, args
+    )
+    exported_frames = _patch_final_export_dependencies(
+        monkeypatch, builder, tmp_path / "out"
+    )
+    builder._run_outer_stage(args)
+    context_path = args.checkpoint_dir / "stage_run_context.json"
+    context_bytes = context_path.read_bytes()
+    export_metadata = json.loads(context_bytes)["stage_records"][-1]["metadata"]
+    output_h5 = Path(export_metadata["output_h5"])
+    summary_path = Path(export_metadata["summary_path"])
+    alias = args.checkpoint_dir / builder.ALL_STAGE_CHECKPOINT_FILENAME
+    # A stop after the completion record was saved and before the alias was
+    # linked, with the export's files lost as well.
+    output_h5.unlink()
+    summary_path.unlink()
+    alias.unlink()
+
+    builder._run_outer_stage(args)
+
+    previous_index = len(builder._pipeline_steps_for(args)) - 2
+    assert [_step_markers(frame) for frame in exported_frames] == [
+        [previous_index] * 3,
+        [previous_index] * 3,
+    ]
+    repaired_sha256 = hashlib.sha256(output_h5.read_bytes()).hexdigest()
+    assert repaired_sha256 == export_metadata["output_sha256"]
+    assert summary_path.is_file()
+    _assert_hard_link(alias, args.checkpoint_dir / written_checkpoint_names[-1])
+    assert context_path.read_bytes() == context_bytes
+    assert not list(args.checkpoint_dir.glob("*final_export*"))
+
+
+def test_completed_final_export_that_wrote_its_own_frame_still_repairs(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """A record in which final_export wrote its own checkpoint still repairs.
+
+    The real command does not resume such a directory with later builder
+    code, because the recorded run config holds the builder's source digest
+    and a resume compares it. This test patches the run config so that it
+    matches, and checks the repair itself: ``runtime.load`` follows the older
+    record to ``NNN_final_export.frame.h5``.
+    """
+
+    builder = _load_support_builder_module()
+    args = _final_export_args(tmp_path, "legacy")
+    runtime, _written_checkpoint_names = _complete_steps_before_final_export(
+        builder, args
+    )
+    exported_frames = _patch_final_export_dependencies(
+        monkeypatch, builder, tmp_path / "out"
+    )
+    predecessor = runtime.load_predecessor("final_export")
+    export_metadata = builder._export_staged_result(
+        args, predecessor.frame, runtime.metadata
+    )
+    own_checkpoint = runtime.complete(
+        "final_export", predecessor.frame, metadata=export_metadata
+    ).path
+    final_index = len(builder.PIPELINE_STEPS) - 1
+    assert own_checkpoint.name == f"{final_index:03d}_final_export.frame.h5"
+    alias = args.checkpoint_dir / builder.ALL_STAGE_CHECKPOINT_FILENAME
+    alias.write_bytes(b"stale alias")
+    Path(export_metadata["output_h5"]).unlink()
+
+    builder._run_outer_stage(args)
+
+    assert len(exported_frames) == 2
+    assert Path(export_metadata["output_h5"]).is_file()
+    _assert_hard_link(alias, own_checkpoint)
 
 
 def test_staged_export_serializes_e01000_reconciliation(
@@ -1783,6 +2261,7 @@ def test_staged_export_serializes_e01000_reconciliation(
 
 def test_direct_named_stage_requires_fixed_python_hash_seed(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     builder = _load_support_builder_module()
     monkeypatch.delenv("PYTHONHASHSEED", raising=False)
@@ -1790,7 +2269,9 @@ def test_direct_named_stage_requires_fixed_python_hash_seed(
         builder,
         "_parse_args",
         lambda _argv: SimpleNamespace(
-            stage="source_construction", checkpoint_dir=Path("checkpoints")
+            stage="source_construction",
+            checkpoint_dir=Path("checkpoints"),
+            out=tmp_path / "out",
         ),
     )
     monkeypatch.setattr(
@@ -2322,6 +2803,7 @@ def test_main_runs_cps_only_inputs_before_clone_and_after_puf_then_fails_gate(
     for gate_name in (
         "us_eligibility_inputs_signal_gate",
         "us_pregnancy_signal_gate",
+        "us_esi_premiums_signal_gate",
     ):
         monkeypatch.setattr(
             builder,
@@ -2330,6 +2812,13 @@ def test_main_runs_cps_only_inputs_before_clone_and_after_puf_then_fails_gate(
                 "Gate", (), {"passed": True, "failures": (), "details": {}}
             )(),
         )
+    esi_premium_calls: list[object] = []
+
+    def fake_esi_premium_inputs(frame, *, seed, time_period):
+        esi_premium_calls.append((frame, seed, time_period))
+        return frame
+
+    monkeypatch.setattr(builder, "with_us_esi_premium_inputs", fake_esi_premium_inputs)
     monkeypatch.setattr(
         builder,
         "us_wic_claim_signal_gate",
@@ -2862,6 +3351,10 @@ def test_main_runs_cps_only_inputs_before_clone_and_after_puf_then_fails_gate(
         if failing_gate == "retirement_distributions"
         else []
     )
+    # microcosm#454: the ESI premium stage runs once, on the ASEC frame right
+    # after the direct retirement-distribution pass and before the clone; the
+    # clone carries its columns unchanged, so it never re-runs on the PUF half.
+    assert esi_premium_calls == [("retirement-distributions-direct", 7, 2024)]
 
 
 def test_resume_retirement_stage_forces_puf_imputation() -> None:
@@ -2888,6 +3381,29 @@ def test_main_summary_records_retirement_distribution_gate() -> None:
     assert '"passed": retirement_distributions_gate.passed' in source
     assert '"failures": list(retirement_distributions_gate.failures)' in source
     assert '"details": dict(retirement_distributions_gate.details)' in source
+
+
+def test_main_summary_records_esi_premium_gates() -> None:
+    """microcosm#454: the base summary carries the stage lineage twice, on the
+    ASEC frame and again on the support-cloned frame, in both build paths."""
+    builder = _load_support_builder_module()
+    source = Path(builder.__file__).read_text(encoding="utf-8")
+
+    assert '"esi_premiums_signal": {' in source
+    assert '"passed": esi_premiums_gate.passed' in source
+    assert '"details": dict(esi_premiums_gate.details)' in source
+    assert '"esi_premiums_post_clone_signal": {' in source
+    assert '"details": dict(esi_premiums_post_clone_gate.details)' in source
+    assert 'signals["esi_premiums_signal"] = _checked_gate_payload(' in source
+    assert (
+        'signals["esi_premiums_post_clone_signal"] = _checked_gate_payload(' in source
+    )
+    for name in ("esi_premiums_signal", "esi_premiums_post_clone_signal"):
+        assert f'        "{name}",' in source  # the staged summary requires it
+    boundaries = dict(builder.STAGE_BOUNDARIES)["pre_clone_enrichment"]
+    assert boundaries.index("with_us_esi_premium_inputs") == (
+        boundaries.index("with_us_retirement_distribution_inputs") + 1
+    )
 
 
 def test_main_summary_records_weeks_unemployed_gate() -> None:

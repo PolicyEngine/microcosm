@@ -121,8 +121,13 @@ from microcosm.frame import Frame
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
+    "SCF_2022_SUMMARY_EXTRACT_17_NOV_MEMBER_SHA256",
+    "SCF_2022_SUMMARY_EXTRACT_2025_DOLLAR_FACTOR",
+    "SCF_2022_SUMMARY_EXTRACT_DOLLAR_COLUMNS",
     "SCF_2022_SUMMARY_EXTRACT_MEMBER",
     "SCF_2022_SUMMARY_EXTRACT_MEMBER_SHA256",
+    "SCF_2022_SUMMARY_EXTRACT_ORIGINAL_MEMBER_SHA256",
+    "SCF_2022_SUMMARY_EXTRACT_READ_ATTR",
     "SCF_2022_SUMMARY_EXTRACT_URL",
     "SCF_2022_SUMMARY_EXTRACT_ZIP_SHA256",
     "SCF_FINANCIAL_ASSET_TARGET_COMPONENTS",
@@ -141,6 +146,8 @@ __all__ = [
     "impute_us_scf_financial_assets",
     "impute_us_scf_net_worth",
     "load_scf_2022_financial_asset_donor",
+    "read_scf_2022_summary_extract",
+    "require_pinned_scf_2022_summary_extract",
     "us_scf_wealth_signal_gate",
     "us_scf_wealth_stage_spec",
     "us_scf_wealth_summary",
@@ -167,13 +174,60 @@ SCF_2022_SUMMARY_EXTRACT_MEMBER = "rscfp2022.dta"
 #: a fixed public artifact, so the build pins both digests and refuses any
 #: payload that does not match — a silently reissued vintage cannot slip in
 #: (the ``build_us_block_ladder_artifact._sha256`` provenance convention).
-#: Verified against the Federal Reserve download on 2026-07-09.
+#: The Federal Reserve replaced the file on 2026-10-09, when it published the
+#: 2025 SCF: the extract it serves states every dollar value in 2025 dollars,
+#: and the original 2022-dollar file is no longer served (microcosm#1368). It
+#: reissued the file again on 2026-11-18 (Last-Modified 15:38:13 GMT). These
+#: pins are that reissue, checked against the Federal Reserve download on
+#: 2026-11-30 (3,668,441-byte zip, 34,487,960-byte member). Compared through
+#: :func:`read_scf_2022_summary_extract` with the original 2022-dollar member
+#: on the 16 columns the wealth and auto-loan loaders read: the same 22,975
+#: rows in the same (y1, yy1) order; the weight and the five demographic
+#: columns equal; and the eight dollar columns, converted back to 2022
+#: dollars, within 3.5e-16 relative of the original wherever the original is
+#: nonzero, with weighted totals within 1.8e-16 relative. Neither file holds a
+#: sentinel code in those 16 columns.
 SCF_2022_SUMMARY_EXTRACT_ZIP_SHA256 = (
-    "3bb4d890ae2463ff6039ec7692e375f544dd98a55a37ca2cb2340354b9cc9d80"
+    "474753142e74a474a93a46de2a3ffa3c11ba716fef6467006fe2413f31d23e79"
 )
 SCF_2022_SUMMARY_EXTRACT_MEMBER_SHA256 = (
+    "ab53e33ede4fed467016812f2c6dcd767c5b3838d757eca5c2818797590b174a"
+)
+#: The member this module pinned on 2026-11-17, before that reissue, from the
+#: 3,715,841-byte zip ``d4e139c6…`` (microcosm#1368 records that zip, served
+#: with Last-Modified 2026-10-09). It also states dollars in 2025 dollars, so
+#: a copy passed explicitly (``--scf-summary-extract``) is converted the same
+#: way. The default fetch does not return it: it caches the reissue in a
+#: folder of its own and leaves any copy of this member where it is. A release
+#: build that fetches refuses it, and so does Route A's input check.
+SCF_2022_SUMMARY_EXTRACT_17_NOV_MEMBER_SHA256 = (
+    "6ff73d5206ed9344a955ba66f8edee2d9f74297188f03e823346413cfacfc4e0"
+)
+#: The original 2022-dollar member (pinned 2026-07-09, served until
+#: 2026-10-09). A file with this digest is already in 2022 dollars and is read
+#: as it is.
+SCF_2022_SUMMARY_EXTRACT_ORIGINAL_MEMBER_SHA256 = (
     "6b8dd2d935a76ed225ddebc80fb2db22a467f0c80d9a1acaa67b4584aa4bafd1"
 )
+#: The republished extract's dollar values are the 2022 values times the
+#: Fed's CPI-U-RS ratio for 2025 over 2022 (4789 / 4376), as its tables apply
+#: it; dividing by the same ratio restores 2022 dollars (microcosm#1368).
+SCF_2022_SUMMARY_EXTRACT_2025_DOLLAR_FACTOR = 4789 / 4376
+#: The extract's dollar columns that Microcosm reads: the asset and net-worth
+#: targets and the three income predictors. Every other column read (weight,
+#: age, sex, race, marital status, children, implicate keys) is not dollars.
+SCF_2022_SUMMARY_EXTRACT_DOLLAR_COLUMNS: tuple[str, ...] = (
+    "liq",
+    "stocks",
+    "nmmf",
+    "bond",
+    "networth",
+    "wageinc",
+    "intdivinc",
+    "ssretinc",
+)
+#: ``DataFrame.attrs`` key recording which extract was read and how.
+SCF_2022_SUMMARY_EXTRACT_READ_ATTR = "scf_2022_summary_extract"
 #: Federal Reserve econres rejects the default urllib user-agent (HTTP 403), so
 #: the fetch presents a browser user-agent.
 _SCF_HTTP_USER_AGENT = (
@@ -492,26 +546,49 @@ def fetch_scf_2022_summary_extract(
     """Download, verify, and cache the SCF 2022 public summary extract.
 
     The extract is a fixed public artifact (a single Stata file in a zip), so
-    the build pins its SHA-256 and refuses any payload that does not match: a
-    reproducible, sha-verified cache. A cached member whose digest matches is
-    reused without a network call; a cached member whose digest has drifted is
-    re-fetched. The provisioning helper the release builder calls; unit tests
-    inject a donor table directly and never hit the network.
+    the build pins its SHA-256 and refuses any payload that does not match.
+    Only the member is cached, not the zip, in a folder named for the
+    member's SHA-256: ``<cache_dir>/<SHA-256>/rscfp2022.dta``. A member the
+    Federal Reserve reissues therefore lands in a folder of its own, beside
+    the copy of the one before it.
+
+    - A cache folder that is a symbolic link, a file or anything else but a
+      folder is refused before any download (:func:`_check_cache_root`).
+      Symbolic links in the folders above it are followed.
+    - A cached copy is returned without a network call when its digest
+      matches ``expected_member_sha256`` and the lookup can open it as a
+      regular file, reaching it from the cache folder down without following
+      a symbolic link (:func:`_cached_scf_member`). Any other copy counts as
+      missing.
+    - Otherwise the zip is downloaded, and both it and its member are checked
+      against their pins. A download that fails either check raises before
+      the fetch creates any folder or file in the cache. A verified member is
+      written by :func:`_install_scf_member`.
+
+    The cache is a convenience, not the build's protection: the release
+    builder checks the file it is given with
+    :func:`require_pinned_scf_2022_summary_extract`, and each loader parses
+    the bytes it hashed. The provisioning helper the release builder calls;
+    unit tests inject a donor table directly and never hit the network.
 
     Args:
-        cache_dir: Directory to cache the extracted ``.dta`` in. Defaults to
-            ``~/.cache/microcosm/scf``.
-        expected_member_sha256: Pinned SHA-256 of ``rscfp2022.dta``. Verified
-            on both the cache-hit and the fresh-download paths. ``None`` skips
-            member verification (only the no-network cache-return path uses it).
-        expected_zip_sha256: Pinned SHA-256 of the downloaded zip. Verified on
-            the fresh-download path. ``None`` skips zip verification.
+        cache_dir: The cache's root folder: missing, or a folder this process
+            can read (a cache hit needs only that; a download also writes in
+            it). Defaults to ``~/.cache/microcosm/scf``.
+        expected_member_sha256: Pinned SHA-256 of ``rscfp2022.dta``, checked
+            on a cache hit and on a download. ``None`` skips the member check:
+            no cached copy can then be matched, so the zip is always
+            downloaded, and its member is cached under its own SHA-256.
+        expected_zip_sha256: Pinned SHA-256 of the downloaded zip. ``None``
+            skips the zip check.
 
     Returns:
-        The path to the extracted, sha-verified ``rscfp2022.dta``.
+        The path to the cached, sha-verified ``rscfp2022.dta``.
 
     Raises:
         ValueError: If a freshly downloaded payload does not match its pin.
+        OSError: If the cache folder is not a folder (before any download),
+            or if reading the cache or writing to it fails.
     """
 
     import io
@@ -523,14 +600,13 @@ def fetch_scf_2022_summary_extract(
         if cache_dir is not None
         else Path.home() / ".cache" / "microcosm" / "scf"
     )
-    root.mkdir(parents=True, exist_ok=True)
-    target = root / SCF_2022_SUMMARY_EXTRACT_MEMBER
-    if target.exists() and target.stat().st_size > 0:
-        if expected_member_sha256 is None:
-            return target
-        if _sha256_hexdigest(target.read_bytes()) == expected_member_sha256:
-            return target
-        # A cached member that no longer matches the pin is stale; re-fetch.
+    _check_cache_root(root)
+    if expected_member_sha256 is not None:
+        cached = _cached_scf_member(
+            root, SCF_2022_SUMMARY_EXTRACT_MEMBER, expected_member_sha256
+        )
+        if cached is not None:
+            return cached
 
     request = urllib.request.Request(
         SCF_2022_SUMMARY_EXTRACT_URL,
@@ -556,17 +632,434 @@ def fetch_scf_2022_summary_extract(
                 f"{SCF_2022_SUMMARY_EXTRACT_MEMBER!r} failed sha-256 "
                 f"verification: expected {expected_member_sha256}, got {digest}."
             )
-    target.write_bytes(member_bytes)
+    return _install_scf_member(root, SCF_2022_SUMMARY_EXTRACT_MEMBER, member_bytes)
+
+
+def _check_cache_root(root: Path) -> None:
+    """Refuse a cache root that is there but is not a folder.
+
+    The fetches call this before they look up or download, so a cache folder
+    that is a symbolic link, a dangling link or a file fails at once rather
+    than after a download. It decides on ``os.lstat``: a missing ``root``
+    passes, and so does a folder; a symbolic link in the folders above
+    ``root`` is followed. This check is only an earlier error. The install
+    opens ``root`` without following a link whatever this check found
+    (:func:`_install_scf_member`), and that open is what keeps a write out
+    of a link's target. A missing ``root`` that cannot be created, such as
+    one under a dangling link or under a folder this process cannot write,
+    passes here and fails at the install, after a download.
+
+    Raises:
+        OSError: If ``root`` is there and is not a folder (the install's
+            "not a plain folder" message), or the error ``os.lstat`` gives
+            for any reason other than a missing ``root``, such as a file or
+            an unsearchable folder above it.
+    """
+
+    import errno
+    import os
+    import stat
+
+    try:
+        mode = os.lstat(root).st_mode
+    except FileNotFoundError:
+        return
+    if not stat.S_ISDIR(mode):
+        raise _not_a_plain_folder(errno.ENOTDIR, root)
+
+
+def _cached_scf_member(root: Path, member: str, digest: str) -> Path | None:
+    """The cache's copy of ``member`` whose SHA-256 is ``digest``, if it has one.
+
+    Symbolic links in the folders above ``root`` are followed. From ``root``
+    down, the lookup follows no link: it opens ``root``, then each folder and
+    file below it, without following a symbolic link at that name, and reads
+    each file through the handle it opened, so a link put in place after a
+    check cannot redirect the read. Each place is read and hashed again
+    rather than trusted by its name:
+
+    1. ``<root>/<digest>/<member>``, where :func:`_install_scf_member` writes.
+       If that folder is a plain folder, the member a regular file, and its
+       bytes match, that path is returned.
+    2. ``<root>/<member>``, where earlier versions of the SCF 2022 fetches
+       cached the member. If it is a regular file whose bytes match, the
+       bytes are installed in the folder of step 1 by
+       :func:`_install_scf_member` and that path is returned, so a fetch that
+       finds the member returns the same path whichever place held it. This
+       file itself is read, not written.
+
+    A ``root`` that is missing, a symbolic link or a file holds no copy, and
+    so does a place the lookup cannot open. The returned path was checked
+    when it was read and can name other bytes later; a caller that parses it
+    checks its bytes again, as the release builder does.
+
+    Returns:
+        The path in ``<root>/<digest>/``, or ``None`` if the lookup can open
+        no regular file with these bytes in either place.
+
+    Raises:
+        OSError: If a file opens but cannot be checked or read
+            (:func:`_read_cache_file`), or if step 2 finds a match but cannot
+            install it (:func:`_install_scf_member` raises), for example
+            because of a symbolic link or a file at ``<root>/<digest>``, a
+            folder at the member's path, or a folder it must create or write
+            that does not allow it.
+    """
+
+    import os
+
+    try:
+        root_handle = _open_cache_folder(root)
+    except OSError:
+        return None
+    try:
+        try:
+            folder_handle = _open_cache_folder(digest, root_handle)
+        except OSError:
+            folder_handle = None
+        if folder_handle is not None:
+            try:
+                folder_bytes = _read_cache_file(member, folder_handle)
+            finally:
+                os.close(folder_handle)
+            if folder_bytes is not None and _sha256_hexdigest(folder_bytes) == digest:
+                return root / digest / member
+        earlier_bytes = _read_cache_file(member, root_handle)
+    finally:
+        os.close(root_handle)
+    if earlier_bytes is not None and _sha256_hexdigest(earlier_bytes) == digest:
+        return _install_scf_member(root, member, earlier_bytes)
+    return None
+
+
+def _open_cache_folder(name: str | Path, parent_handle: int | None = None) -> int:
+    """Open a cache folder without following a symbolic link at ``name``.
+
+    ``name`` is opened relative to ``parent_handle`` when one is given.
+    Links in the folders above ``name`` are followed. The folder is opened
+    for reading, so a cache folder must be readable, not only searchable: a
+    folder this process may search but not read is one it cannot open.
+
+    Returns:
+        A read-only handle on the folder; the caller closes it.
+
+    Raises:
+        OSError: If ``name`` is missing, a symbolic link or not a folder, or
+            cannot be opened.
+    """
+
+    import os
+
+    return os.open(
+        name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_handle
+    )
+
+
+def _read_cache_file(name: str, folder_handle: int) -> bytes | None:
+    """The bytes of ``name`` in an open cache folder, if it is a regular file.
+
+    The file is opened relative to the folder, without following a symbolic
+    link and without waiting on a named pipe, checked to be a regular file,
+    and read through that handle.
+
+    Returns:
+        The file's bytes, or ``None`` if ``name`` is missing, a symbolic
+        link, anything other than a regular file, or cannot be opened.
+
+    Raises:
+        OSError: If the file opens but cannot be checked or read (for
+            example an I/O error); such a copy is not treated as missing.
+    """
+
+    import os
+    import stat
+
+    try:
+        handle = os.open(
+            name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder_handle
+        )
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(handle).st_mode):
+            return None
+        with os.fdopen(handle, "rb", closefd=False) as stream:
+            return stream.read()
+    finally:
+        os.close(handle)
+
+
+def _install_scf_member(root: Path, member: str, member_bytes: bytes) -> Path:
+    """Write member bytes to ``<root>/<their SHA-256>/<member>``.
+
+    Symbolic links in the folders above ``root`` are followed, and those
+    folders are created if missing. From ``root`` down, the install follows
+    no link. ``root`` and then ``<root>/<SHA-256>`` are each
+    created if missing and opened without following a symbolic link, the
+    second relative to the first, so a link or a file at either name makes
+    the install fail before it writes a file. The bytes go to a new
+    temporary file created in the opened folder
+    (``.<member>.<random>.partial``), are flushed to disk, and then take the
+    member's name in one ``os.replace``, so a reader of that path sees a
+    complete file. The create, the replace and the clean-up all name paths
+    relative to the opened folder, so none of them can be redirected by a
+    link put in place later. The path names its bytes, so an earlier file
+    there, whole or not, is replaced by a correct one; a folder there makes
+    the replace fail. Apart from ``<root>/<SHA-256>``, the temporary file and
+    the member, nothing in ``root`` is created or written. If the write or
+    the replace fails, the temporary file is removed and the error
+    propagates.
+
+    Returns:
+        The member's path, ``<root>/<SHA-256>/<member>``.
+
+    Raises:
+        OSError: If ``root`` or ``<root>/<SHA-256>`` is a symbolic link or a
+            file (the message says so), if creating or opening either fails
+            for another reason (that error, unchanged), if creating a
+            missing folder above ``root`` fails (a dangling link there gives
+            :class:`FileExistsError`), or if the write or the replace fails.
+    """
+
+    import os
+    import secrets
+
+    digest = _sha256_hexdigest(member_bytes)
+    root.parent.mkdir(parents=True, exist_ok=True)
+    root_handle = _make_cache_folder(root, None, root)
+    try:
+        folder_handle = _make_cache_folder(digest, root_handle, root / digest)
+    finally:
+        os.close(root_handle)
+    target = root / digest / member
+    temporary = f".{member}.{secrets.token_hex(8)}.partial"
+    try:
+        handle = os.open(
+            temporary,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+            0o644,
+            dir_fd=folder_handle,
+        )
+        try:
+            with os.fdopen(handle, "wb") as stream:
+                stream.write(member_bytes)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(
+                temporary,
+                member,
+                src_dir_fd=folder_handle,
+                dst_dir_fd=folder_handle,
+            )
+        except BaseException:
+            try:
+                os.unlink(temporary, dir_fd=folder_handle)
+            except FileNotFoundError:
+                pass
+            raise
+    finally:
+        os.close(folder_handle)
     return target
 
 
-def load_scf_2022_financial_asset_donor(path: str | Path) -> pd.DataFrame:
+def _make_cache_folder(name: str | Path, parent_handle: int | None, shown: Path) -> int:
+    """Create a cache folder if it is missing, then open it without following a link.
+
+    ``name`` is created and opened relative to ``parent_handle`` when one is
+    given (:func:`_open_cache_folder`). A symbolic link at ``name`` is not
+    followed.
+
+    Returns:
+        A read-only handle on the folder; the caller closes it.
+
+    Raises:
+        OSError: If a symbolic link or a file is at ``name`` (a message that
+            names ``shown`` and says so), or the original error if creating
+            or opening the folder fails for any other reason.
+    """
+
+    import errno
+    import os
+
+    try:
+        os.mkdir(name, dir_fd=parent_handle)
+    except FileExistsError:
+        pass
+    try:
+        return _open_cache_folder(name, parent_handle)
+    except OSError as error:
+        # macOS and current Linux give ENOTDIR for a link at ``name`` under
+        # O_DIRECTORY | O_NOFOLLOW; older Linux kernels give ELOOP.
+        if error.errno not in (errno.ELOOP, errno.ENOTDIR):
+            raise
+        raise _not_a_plain_folder(error.errno, shown) from error
+
+
+def _not_a_plain_folder(error_number: int, shown: Path) -> OSError:
+    """The error for a cache folder whose place holds a link or a file."""
+
+    return OSError(
+        error_number,
+        f"SCF cache folder {str(shown)!r} is not a plain folder (a symbolic "
+        "link or a file is in its place); no file was written",
+    )
+
+
+def _read_stata_payload(
+    payload: bytes, path: str | Path, **kwargs: object
+) -> pd.DataFrame:
+    """Parse Stata bytes read from ``path``, decompressing as the name implies.
+
+    Parsing the bytes already hashed, rather than reopening ``path``, ties the
+    parse to the digest; the compression pandas would infer from ``path``
+    (``.dta.gz``, ``.zip`` and the like) is passed explicitly, because a
+    buffer has no name to infer it from.
+    """
+
+    import io
+
+    from pandas.io.common import infer_compression
+
+    return pd.read_stata(
+        io.BytesIO(payload),
+        compression=infer_compression(str(path), "infer"),
+        **kwargs,
+    )
+
+
+_SCF_2022_SUMMARY_EXTRACT_CONVERTED = "2025_dollars_converted_to_2022_dollars"
+_SCF_2022_SUMMARY_EXTRACT_ORIGINAL = "2022_dollars"
+_SCF_2022_SUMMARY_EXTRACT_UNPINNED = "unpinned_file_read_as_is"
+
+
+def _scf_2022_summary_extract_read_case(digest: str) -> str:
+    """Which read case a summary-extract member's SHA-256 selects.
+
+    The pins are looked up when called, not bound at import, so a test can
+    substitute one.
+    """
+
+    if digest in (
+        SCF_2022_SUMMARY_EXTRACT_MEMBER_SHA256,
+        SCF_2022_SUMMARY_EXTRACT_17_NOV_MEMBER_SHA256,
+    ):
+        return _SCF_2022_SUMMARY_EXTRACT_CONVERTED
+    if digest == SCF_2022_SUMMARY_EXTRACT_ORIGINAL_MEMBER_SHA256:
+        return _SCF_2022_SUMMARY_EXTRACT_ORIGINAL
+    return _SCF_2022_SUMMARY_EXTRACT_UNPINNED
+
+
+def read_scf_2022_summary_extract(
+    path: str | Path, *, expected_member_sha256: str | None = None
+) -> pd.DataFrame:
+    """Read the SCF 2022 summary extract with its dollar columns in 2022 dollars.
+
+    The file is identified by its SHA-256. The pinned reissue
+    (:data:`SCF_2022_SUMMARY_EXTRACT_MEMBER_SHA256`) and the member pinned
+    before it (:data:`SCF_2022_SUMMARY_EXTRACT_17_NOV_MEMBER_SHA256`) state
+    dollars in 2025 dollars, so each of
+    :data:`SCF_2022_SUMMARY_EXTRACT_DOLLAR_COLUMNS` is divided by
+    :data:`SCF_2022_SUMMARY_EXTRACT_2025_DOLLAR_FACTOR`; a missing-data sentinel
+    code keeps its value. The original 2022-dollar extract
+    (:data:`SCF_2022_SUMMARY_EXTRACT_ORIGINAL_MEMBER_SHA256`) and any other
+    file, such as a test fixture, are read as they are, so no file is converted
+    twice. A release build refuses any other file first, with
+    :func:`require_pinned_scf_2022_summary_extract`, and passes the digest it
+    accepted as ``expected_member_sha256``. The file is read once, the digest
+    is taken from those bytes, and a buffer whose digest differs from
+    ``expected_member_sha256`` is refused, so the bytes parsed are always
+    bytes with the accepted digest.
+    ``attrs[SCF_2022_SUMMARY_EXTRACT_READ_ATTR]`` records the digest and which
+    case applied.
+
+    Raises:
+        ValueError: If ``expected_member_sha256`` is given and the bytes read
+            have another digest.
+    """
+
+    payload = Path(path).read_bytes()
+    digest = _sha256_hexdigest(payload)
+    if expected_member_sha256 is not None and digest != expected_member_sha256:
+        raise ValueError(
+            f"SCF 2022 summary extract {str(path)!r} has SHA-256 {digest}, not "
+            f"the {expected_member_sha256} checked before this read."
+        )
+    raw = _read_stata_payload(payload, path, convert_categoricals=False)
+    dollars = _scf_2022_summary_extract_read_case(digest)
+    if dollars == _SCF_2022_SUMMARY_EXTRACT_CONVERTED:
+        for column in SCF_2022_SUMMARY_EXTRACT_DOLLAR_COLUMNS:
+            if column not in raw.columns:
+                continue
+            values = pd.to_numeric(raw[column], errors="coerce")
+            raw[column] = values.where(
+                values.isin(_SCF_SENTINELS),
+                values / SCF_2022_SUMMARY_EXTRACT_2025_DOLLAR_FACTOR,
+            )
+    raw.attrs[SCF_2022_SUMMARY_EXTRACT_READ_ATTR] = {
+        "member_sha256": digest,
+        "dollars": dollars,
+    }
+    return raw
+
+
+def require_pinned_scf_2022_summary_extract(
+    path: str | Path, *, require_current: bool = False
+) -> str:
+    """Refuse a summary-extract member whose SHA-256 no pin names.
+
+    :func:`read_scf_2022_summary_extract` reads such a file as it stands, so
+    test fixtures load; a release build must not, because a file the Federal
+    Reserve reissues again could state its dollars another way. The release
+    builder calls this on the resolved path, the fetched file or the one
+    ``--scf-summary-extract`` names, before any stage reads it, and passes the
+    returned digest to each loader so that each read is of these bytes.
+
+    Args:
+        path: The summary-extract member (``rscfp2022.dta``).
+        require_current: Accept only the current reissue
+            (:data:`SCF_2022_SUMMARY_EXTRACT_MEMBER_SHA256`). The builder sets
+            it when it fetched the file, since the fetch verified that member;
+            an explicit ``--scf-summary-extract`` may name any pinned member.
+
+    Returns:
+        The member's SHA-256, one of the pinned members.
+
+    Raises:
+        ValueError: If the file is none of the pinned members, or
+            ``require_current`` is set and it is not the current reissue.
+    """
+
+    digest = _sha256_hexdigest(Path(path).read_bytes())
+    case = _scf_2022_summary_extract_read_case(digest)
+    if case == _SCF_2022_SUMMARY_EXTRACT_UNPINNED:
+        raise ValueError(
+            f"SCF 2022 summary extract {str(path)!r} has SHA-256 {digest}, "
+            "which is none of the pinned members: the reissue "
+            f"{SCF_2022_SUMMARY_EXTRACT_MEMBER_SHA256}, the member pinned "
+            f"before it {SCF_2022_SUMMARY_EXTRACT_17_NOV_MEMBER_SHA256}, or "
+            f"the original {SCF_2022_SUMMARY_EXTRACT_ORIGINAL_MEMBER_SHA256}."
+        )
+    if require_current and digest != SCF_2022_SUMMARY_EXTRACT_MEMBER_SHA256:
+        raise ValueError(
+            f"SCF 2022 summary extract {str(path)!r} has SHA-256 {digest}, not "
+            f"the reissue {SCF_2022_SUMMARY_EXTRACT_MEMBER_SHA256} the fetch "
+            "verified."
+        )
+    return digest
+
+
+def load_scf_2022_financial_asset_donor(
+    path: str | Path, *, expected_member_sha256: str | None = None
+) -> pd.DataFrame:
     """Read the SCF 2022 summary extract into a financial-asset donor table.
 
     Args:
         path: Path to the Federal Reserve SCF 2022 public summary extract
             (``rscfp2022.dta``, from
             ``https://www.federalreserve.gov/econres/files/scfp2022s.zip``).
+        expected_member_sha256: The digest the caller checked; the read is
+            refused if the bytes read differ
+            (:func:`read_scf_2022_summary_extract`).
 
     Returns:
         A household-grain donor DataFrame carrying the three liquid-asset
@@ -577,7 +1070,9 @@ def load_scf_2022_financial_asset_donor(path: str | Path) -> pd.DataFrame:
         ValueError: If the extract is missing a required source column.
     """
 
-    raw = pd.read_stata(path, convert_categoricals=False)
+    raw = read_scf_2022_summary_extract(
+        path, expected_member_sha256=expected_member_sha256
+    )
     required = {
         "liq",
         "stocks",
@@ -652,6 +1147,8 @@ _RECIPIENT_SS_PENSION_COLUMNS = (
     "social_security_dependents",
     "taxable_private_pension_income",
     "tax_exempt_private_pension_income",
+    "taxable_public_pension_income",
+    "tax_exempt_public_pension_income",
 )
 
 #: Raw/derived recipient person columns the predictor construction reads.

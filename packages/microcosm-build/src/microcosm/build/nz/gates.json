@@ -1,7 +1,7 @@
 {
   "version": 2,
   "country": "nz",
-  "policy": "New Zealand is greenfield and has no incumbent population, so parity, export_surface, and target_surface are absent. Public NZ facts and Treasury oracles govern the build. Gates whose thresholds are D1 method-card items (MC15 fit tolerances, effective sample size, weight ratio) stay not_applicable with the reason 'awaiting D1'; macro_realism waits on packaged evidence and reviewed bands. Donor support and release input coverage remain applicable and fail closed while their producers and checks are pending. Thresholds are never borrowed from Belgium, the US, the UK or Armenia and never set from a candidate. Active reference, profile, support, release-input-coverage, weights, nonzero, formula-ownership, and nonnegative gates fail closed.",
+  "policy": "New Zealand is greenfield and has no incumbent population, so parity, export_surface, and target_surface are absent. Public NZ facts and Treasury oracles govern the build. MC15 weight quality follows the 2026-10-10 D1 ruling d1281: original-source household ESS at least 4000 and max/positive-median at most 5 block release; scenario-complete cell diagnostics are mandatory and failing cells are suppressed. Global ESS 16000 and the tighter cell support screen are tracked, never blocking. The 2026-10-12 d1376 ruling requires every selected calibration target within 5%, every demography target within 2%, and national/regional administrative anchors within 5%; incomplete target families remain release blockers; macro_realism waits on packaged evidence and reviewed bands. Donor support and release input coverage remain applicable and fail closed while their producers and checks are pending. Thresholds are never borrowed from another country or set from a candidate.",
   "phases": [
     "terminal"
   ],
@@ -11,16 +11,64 @@
       "gate": "per_family_fit",
       "phase": "terminal",
       "criticality": "release_blocking",
-      "not_applicable": "awaiting D1: the ex-ante NZ per-family tolerances (method card MC15) are not yet ruled, and Chronicle has not yet supplied the complete cell-expanded NZ target inventory or covariance. Belgium and shared runner defaults may not silently govern New Zealand.",
-      "notes": "Activate with explicit NZ policy after the target harvest. Every hard family must report separately so an easy demographic family cannot hide a weak income or programme family."
+      "notes": "d1376, 2026-10-12; g8-method-addendum B7: every selected calibration target must be within 5%.",
+      "parameters": {
+        "within": 0.05,
+        "min_family_share": 1,
+        "hard_within": 0.05,
+        "min_hard_family_share": 1,
+        "min_family_size": 1,
+        "families": [
+          "demography",
+          "household_structure",
+          "housing_tenure",
+          "income",
+          "main_benefits",
+          "superannuation"
+        ]
+      },
+      "evidence_absent_blocks": true
+    },
+    {
+      "id": "demography_per_family_fit",
+      "gate": "per_family_fit",
+      "phase": "terminal",
+      "criticality": "release_blocking",
+      "parameters": {
+        "within": 0.02,
+        "min_family_share": 1,
+        "hard_within": 0.02,
+        "min_hard_family_share": 1,
+        "min_family_size": 1,
+        "families": [
+          "demography"
+        ]
+      },
+      "evidence_absent_blocks": true,
+      "notes": "d1376, 2026-10-12; g8-method-addendum B7: every demography target must be within 2%."
     },
     {
       "id": "national_and_region_admin_aggregates",
       "gate": "aggregate_admin",
       "phase": "terminal",
       "criticality": "release_blocking",
-      "not_applicable": "awaiting D1: reviewed fact-specific tolerances are not yet ruled, and the complete Chronicle NZ fact rows, projection basis to tax year 2026-27, and uncertainty are not yet bound.",
-      "notes": "Activate at country and region levels only after every hard reference resolves. Consume table leaves or totals, never both as independent targets."
+      "notes": "d1376, 2026-10-12; g8-method-addendum B7: national and regional administrative anchors within 5%; use declared leaves or totals.",
+      "parameters": {
+        "default_rtol": 0.05,
+        "families": [
+          "demography",
+          "household_structure",
+          "housing_tenure",
+          "income",
+          "main_benefits",
+          "superannuation"
+        ],
+        "geography_levels": [
+          "country",
+          "region"
+        ]
+      },
+      "evidence_absent_blocks": true
     },
     {
       "id": "calibration_reference_inventory",
@@ -29,7 +77,7 @@
       "criticality": "release_blocking",
       "parameters": {},
       "evidence_absent_blocks": true,
-      "notes": "Every table-level authoring contract must be replaced by generated cell-pinned Chronicle references with direct, prepared, or engine-derived bindings; every activated reference must enter the matrix."
+      "notes": "The generated G8-r1 cell-pinned Chronicle inventory declares active demography and tenure references with prepared-column bindings. Every activated reference must enter the matrix; parked statistical definitions, income contracts and receipt producers remain explicit release blockers."
     },
     {
       "id": "target_profile_coverage",
@@ -50,40 +98,238 @@
       "notes": "The active national profile must retain every family of the D1 MC5 calibration set (target_references.json). Accommodation Supplement and Working for Families references are held out (holdout_references.json) and must never be required here. Treasury model outputs (DistributionExplorer, IncomeExplorer) and official Budget reform scores are validation oracles, never calibration targets."
     },
     {
+      "id": "measurement_prefit",
+      "gate": "measurement_prefit",
+      "phase": "terminal",
+      "criticality": "release_blocking",
+      "evidence_absent_blocks": true,
+      "notes": "R2C-3 (2026-11-02), frozen before any candidate run: the summed count and the summed amount over the coarse stand-in table's 12 bands each within 75-125% of the aged IRD comparator; refuse when 3 or more of the 12 bands have a count or an amount outside 50-200% (a band counts once); every band at least 30 distinct source households and source-household Kish ESS at least 30, for count and amount contributions separately; and the run's required evidence present by alias. R2C-18: only aliases a graph node really produces are wired into nz.gates.terminal. G8-x1 wires all six: nz.evidence.income_identity, nz.evidence.omission_register and nz.evidence.native_bands produce identity_receipts, omission_register and native_band_report, and entitlement_graph.json's gate_evidence rows carry the VSI, VEX and VPT gaps as scenario_vsi, scenario_vex and scenario_vpt. A change to any number needs a new hub ruling first.",
+      "parameters": {
+        "tables": [
+          "ird_taxable_income_standin_ty2024"
+        ],
+        "roster_total_bounds": [
+          0.75,
+          1.25
+        ],
+        "band_bounds": [
+          0.5,
+          2.0
+        ],
+        "maximum_discrepant_bands": 2,
+        "minimum_source_households": 30,
+        "minimum_kish_ess": 30,
+        "required_evidence": [
+          "native_band_report",
+          "omission_register",
+          "scenario_vsi",
+          "scenario_vex",
+          "scenario_vpt",
+          "identity_receipts"
+        ]
+      }
+    },
+    {
       "id": "release_input_coverage",
       "gate": "release_input_coverage",
       "phase": "terminal",
       "criticality": "release_blocking",
-      "parameters": {},
+      "parameters": {
+        "allow_engine_optional": false
+      },
       "evidence_absent_blocks": true,
-      "notes": "Authenticate the exact Build P donor artifact and close every declared Frame/Axiom input. A missing substantive root input of any module bound in axiom_rules_bindings.json is a build failure, never an engine default."
+      "notes": "Authenticate the exact Build P donor artifact and close every declared Frame/Axiom input. A missing substantive root input of any module bound in axiom_rules_bindings.json is a build failure, never an engine default. allow_engine_optional is false: an engine default never closes an input here, and the gate names every engine-optional input it finds."
     },
     {
       "id": "donor_support_bounds",
       "gate": "support",
       "phase": "terminal",
       "criticality": "release_blocking",
-      "parameters": {},
+      "parameters": {
+        "structural_columns": [
+          {
+            "entity": "family",
+            "column": "family_id",
+            "reason": "CREATE synthesizes this column (the family id unit construction assigns); it carries identity or assignment, not donor support."
+          },
+          {
+            "entity": "family",
+            "column": "family_household_id",
+            "reason": "CREATE synthesizes this column (the family's household pointer); it carries identity or assignment, not donor support."
+          },
+          {
+            "entity": "family",
+            "column": "family_head_person_id",
+            "reason": "CREATE synthesizes this column (the family's head person pointer); it carries identity or assignment, not donor support."
+          },
+          {
+            "entity": "family",
+            "column": "family_source_household_id",
+            "reason": "CREATE synthesizes this column (the family's donor household lineage); it carries identity or assignment, not donor support."
+          },
+          {
+            "entity": "person",
+            "column": "person_family_id",
+            "reason": "CREATE synthesizes this column (each person's family membership); it carries identity or assignment, not donor support."
+          },
+          {
+            "entity": "person",
+            "column": "take_up_seed",
+            "reason": "CREATE synthesizes this column (a generated take-up seed derived from the donor person id and seed stream); it carries identity or assignment, not donor support."
+          },
+          {
+            "entity": "household",
+            "column": "donor_support_stratum",
+            "reason": "CREATE synthesizes this column (the donor support stratum label); it carries identity or assignment, not donor support."
+          },
+          {
+            "entity": "household",
+            "column": "source_household_id",
+            "reason": "The donor supplies this household identifier; it carries identity, not donor support."
+          },
+          {
+            "entity": "household",
+            "column": "reference_person_id",
+            "reason": "The donor supplies this reference-person pointer; it carries identity, not donor support."
+          },
+          {
+            "entity": "person",
+            "column": "parent_1_person_id",
+            "reason": "The donor supplies this first-parent pointer; it carries identity, not donor support."
+          },
+          {
+            "entity": "person",
+            "column": "parent_2_person_id",
+            "reason": "The donor supplies this second-parent pointer; it carries identity, not donor support."
+          },
+          {
+            "entity": "person",
+            "column": "partner_person_id",
+            "reason": "The donor supplies this partner pointer; it carries identity, not donor support."
+          },
+          {
+            "entity": "household",
+            "column": "household_region_code",
+            "reason": "geography.derive@1 assigns this household region from the atomic geography; it carries assignment, not donor support."
+          },
+          {
+            "entity": "household",
+            "column": "as_area",
+            "reason": "geography.derive@1 assigns this Accommodation Supplement area from the atomic geography; it carries assignment, not donor support."
+          },
+          {
+            "entity": "household",
+            "column": "as_area_alt",
+            "reason": "geography.derive@1 assigns this alternative Accommodation Supplement area from the atomic geography; it carries assignment, not donor support."
+          },
+          {
+            "entity": "person",
+            "column": "region_code",
+            "reason": "geography.person_location@1 projects the household region to each person; it carries assignment, not donor support."
+          }
+        ]
+      },
       "evidence_absent_blocks": true,
-      "notes": "Every direct or derived calibration measure and every substantive Axiom input must carry a donor-support receipt."
+      "notes": "Every direct or derived calibration measure and every substantive Axiom input must carry a donor-support receipt. structural_columns lists the columns that carry identity or assignment (ruling H34): the seven columns CREATE synthesizes, the five donor identifier and pointer columns, and the geography columns the support walk reaches. Composition refuses a row whose column a value-carrying node owns, that a money roster declares, or whose concept is observed (ruling H44 D)."
     },
     {
       "id": "calibration_weights_audit",
       "gate": "weights_audit",
       "phase": "terminal",
       "criticality": "release_blocking",
-      "parameters": {},
+      "parameters": {
+        "maximum_relative_mass_change": 0.02
+      },
       "evidence_absent_blocks": true,
-      "notes": "Household weights must receipt their design-to-calibrated transition and destination-population mass change. Family scoring resolves those weights through Frame; it may not persist a second ambiguous vector."
+      "notes": "Household weights must receipt their design-to-calibrated transition and destination-population mass change. Family scoring resolves those weights through Frame; it may not persist a second ambiguous vector. The NZ hub set maximum_relative_mass_change to 0.02 (ruling H33): d1376 holds each of the 64 demography cells within 2% (demography_per_family_fit, within 0.02), and those cells split the population by 16 regions and four age bands from the same Stats NZ June 2025 estimates that set CREATE's mass. Region 99 (Chatham Islands) sits outside every cell: the national figure reads 5,324,700 and the 16 regions sum to 5,324,100 (reference_inventory.json erp_bridges), so cells within 2% bound the total within about 2.01%. This gate can therefore fail when every cell passes, but only when every cell sits at the limit and region 99 moves too. G8-x reports the measured change, and any later edit goes through review like the solver settings."
     },
     {
       "id": "exported_nonzero",
       "gate": "exported_nonzero",
       "phase": "terminal",
       "criticality": "release_blocking",
-      "parameters": {},
+      "parameters": {
+        "exemptions": {
+          "accommodation_supplement_additional_resident_in_social_housing": "Axiom input closure default (False; Social Security Act 2018 s 65AAA definition of accommodation costs (accommodation_supplement_weekly_accommodation_costs)): No family is read as an additional resident of a social-housing tenancy: the donor does not record who holds a tenancy. The Treasury IncomeExplorer reproduction harness defaults it the same way (TheAxiomFoundation ops nz-lane/emtr_reproduction/run.py, ModelEvaluator.accommodation_values).",
+          "accommodation_supplement_area_let_to_nonresidents": "Axiom input closure default (0; Social Security Act 2018 Schedule 4 Part 7 clause 7 definition of weekly qualifying accommodation costs (accommodation_supplement_weekly_qualifying_accommodation_costs)): No floor-area facts; with total_premises_area 0 the module takes the branch that applies no area apportionment (Schedule 4 Part 7 clause 7). The Treasury IncomeExplorer reproduction harness defaults it the same way (TheAxiomFoundation ops nz-lane/emtr_reproduction/run.py, ModelEvaluator.accommodation_values).",
+          "accommodation_supplement_boarder": "Axiom input closure default (False; Social Security Act 2018 s 65AAA definition of accommodation costs (accommodation_supplement_weekly_accommodation_costs)): Boarders are closed at zero (method card MC8): the donor records no board paid or received between families of one household, so under the central rent allocation a non-reference family's housing costs are zero (under the per-adult-share scenario it takes a share of the rent instead), and the reference family's accommodation income from boarders and other residents is zero; this overstates the reference family's qualifying costs where it takes boarders.",
+          "accommodation_supplement_business_use_area": "Axiom input closure default (0; Social Security Act 2018 Schedule 4 Part 7 clause 7 definition of weekly qualifying accommodation costs (accommodation_supplement_weekly_qualifying_accommodation_costs)): No floor-area facts; with total_premises_area 0 the module takes the branch that applies no area apportionment (Schedule 4 Part 7 clause 7). The Treasury IncomeExplorer reproduction harness defaults it the same way (TheAxiomFoundation ops nz-lane/emtr_reproduction/run.py, ModelEvaluator.accommodation_values).",
+          "accommodation_supplement_concessionary_mortgage_payments_to_kainga_ora_or_crown": "Axiom input closure default (False; Social Security Act 2018 s 66 (accommodation_supplement_social_housing_exclusion_not_applies)): The lender's identity is not observed, so no mortgage is read as a concessionary Kainga Ora or Crown mortgage (s 66).",
+          "accommodation_supplement_disability_accommodation_or_care_funded_under_pae_ora_act": "Axiom input closure default (False; Social Security Act 2018 s 67 (accommodation_supplement_other_funding_exclusion_not_applies)): The transported population lives in private dwellings (the donor frame is a household survey), so no family is in funded residential or disability care.",
+          "accommodation_supplement_joint_owner_with_resident": "Axiom input closure default (False; Social Security Act 2018 s 65AAA definition of accommodation costs (accommodation_supplement_weekly_accommodation_costs)): The concept schema has no title or co-ownership facts; an owner-occupier is read as a sole owner. The Treasury IncomeExplorer reproduction harness defaults it the same way (TheAxiomFoundation ops nz-lane/emtr_reproduction/run.py, ModelEvaluator.accommodation_values).",
+          "accommodation_supplement_owner_weekly_payment_share": "Axiom input closure default (0; Social Security Act 2018 s 65AAA definition of accommodation costs (accommodation_supplement_weekly_accommodation_costs)): Read only for a joint owner, and nobody is a joint owner. The Treasury IncomeExplorer reproduction harness defaults it the same way (TheAxiomFoundation ops nz-lane/emtr_reproduction/run.py, ModelEvaluator.accommodation_values).",
+          "accommodation_supplement_partner_receiving_accommodation_supplement": "Axiom input closure default (False; Social Security Act 2018 s 67 (accommodation_supplement_other_funding_exclusion_not_applies)): Partners always share a family under the unit rule (method card MC7) and a family is assessed once, so no partner receives the supplement separately.",
+          "accommodation_supplement_receiving_or_eligible_for_student_allowance_grant": "Axiom input closure default (False; Social Security Act 2018 s 67 (accommodation_supplement_other_funding_exclusion_not_applies)): Student Allowance is not modelled in v0; a full-time tertiary student who would take the allowance's accommodation benefit instead is counted for the supplement, which overstates it.",
+          "accommodation_supplement_rent_paid_to_registered_community_housing_provider_social_housing": "Encoded via concept_mapping.json from fact:household.tenure == rented_nonprofit_social (Social Security Act 2018 s 66 social-housing exclusion): the v0 CPS donor records public-authority social housing (rented_public_authority) and private rent but has no separate non-profit community housing provider tenure category, so this indicator is structurally all-False in v0.",
+          "accommodation_supplement_residential_care_funded_under_residential_care_act": "Axiom input closure default (False; Social Security Act 2018 s 67 (accommodation_supplement_other_funding_exclusion_not_applies)): The transported population lives in private dwellings (the donor frame is a household survey), so no family is in funded residential or disability care.",
+          "accommodation_supplement_section_68_joint_tenant_exception_applies": "Axiom input closure default (False; Social Security Act 2018 s 67 (accommodation_supplement_other_funding_exclusion_not_applies)): Read only when a partner receives the supplement separately, which never happens here.",
+          "accommodation_supplement_self_contained_area_let_to_residents": "Axiom input closure default (0; Social Security Act 2018 Schedule 4 Part 7 clause 7 definition of weekly qualifying accommodation costs (accommodation_supplement_weekly_qualifying_accommodation_costs)): No floor-area facts; with total_premises_area 0 the module takes the branch that applies no area apportionment (Schedule 4 Part 7 clause 7). The Treasury IncomeExplorer reproduction harness defaults it the same way (TheAxiomFoundation ops nz-lane/emtr_reproduction/run.py, ModelEvaluator.accommodation_values).",
+          "accommodation_supplement_social_housing_weekly_contributions_paid": "Axiom input closure default (0; Social Security Act 2018 s 65AAA definition of accommodation costs (accommodation_supplement_weekly_accommodation_costs)): Read only for an additional resident in social housing, and nobody is. The Treasury IncomeExplorer reproduction harness defaults it the same way (TheAxiomFoundation ops nz-lane/emtr_reproduction/run.py, ModelEvaluator.accommodation_values).",
+          "accommodation_supplement_super_or_veterans_pension_income_above_schedule_5_limit": "Axiom input closure default (False; Social Security Act 2018 s 67 (accommodation_supplement_other_funding_exclusion_not_applies)): The superannuitant income test against the Schedule 5 limit is not modelled in v0; the s 67 exclusion is not applied, which overstates the supplement for higher-income superannuitants.",
+          "accommodation_supplement_total_premises_area": "Axiom input closure default (0; Social Security Act 2018 Schedule 4 Part 7 clause 7 definition of weekly qualifying accommodation costs (accommodation_supplement_weekly_qualifying_accommodation_costs)): No floor-area facts; with total_premises_area 0 the module takes the branch that applies no area apportionment (Schedule 4 Part 7 clause 7). The Treasury IncomeExplorer reproduction harness defaults it the same way (TheAxiomFoundation ops nz-lane/emtr_reproduction/run.py, ModelEvaluator.accommodation_values).",
+          "accommodation_supplement_weekly_board_and_lodgings_paid": "Axiom input closure default (0; Social Security Act 2018 s 65AAA definition of accommodation costs (accommodation_supplement_weekly_accommodation_costs)): Boarders are closed at zero (method card MC8): the donor records no board paid or received between families of one household, so under the central rent allocation a non-reference family's housing costs are zero (under the per-adult-share scenario it takes a share of the rent instead), and the reference family's accommodation income from boarders and other residents is zero; this overstates the reference family's qualifying costs where it takes boarders.",
+          "accommodation_supplement_weekly_boarder_payments_received": "Axiom input closure default (0; Social Security Act 2018 Schedule 4 Part 7 clause 7 definition of accommodation income (accommodation_supplement_weekly_accommodation_income)): Boarders are closed at zero (method card MC8): the donor records no board paid or received between families of one household, so under the central rent allocation a non-reference family's housing costs are zero (under the per-adult-share scenario it takes a share of the rent instead), and the reference family's accommodation income from boarders and other residents is zero; this overstates the reference family's qualifying costs where it takes boarders. The Treasury IncomeExplorer reproduction harness defaults it the same way (TheAxiomFoundation ops nz-lane/emtr_reproduction/run.py, ModelEvaluator.accommodation_values).",
+          "accommodation_supplement_weekly_contributions_received_from_additional_residents": "Axiom input closure default (0; Social Security Act 2018 Schedule 4 Part 7 clause 7 definition of accommodation income (accommodation_supplement_weekly_accommodation_income)): Boarders are closed at zero (method card MC8): the donor records no board paid or received between families of one household, so under the central rent allocation a non-reference family's housing costs are zero (under the per-adult-share scenario it takes a share of the rent instead), and the reference family's accommodation income from boarders and other residents is zero; this overstates the reference family's qualifying costs where it takes boarders. The Treasury IncomeExplorer reproduction harness defaults it the same way (TheAxiomFoundation ops nz-lane/emtr_reproduction/run.py, ModelEvaluator.accommodation_values).",
+          "accommodation_supplement_weekly_rent_received_from_other_residents": "Axiom input closure default (0; Social Security Act 2018 Schedule 4 Part 7 clause 7 definition of accommodation income (accommodation_supplement_weekly_accommodation_income)): Boarders are closed at zero (method card MC8): the donor records no board paid or received between families of one household, so under the central rent allocation a non-reference family's housing costs are zero (under the per-adult-share scenario it takes a share of the rent instead), and the reference family's accommodation income from boarders and other residents is zero; this overstates the reference family's qualifying costs where it takes boarders. The Treasury IncomeExplorer reproduction harness defaults it the same way (TheAxiomFoundation ops nz-lane/emtr_reproduction/run.py, ModelEvaluator.accommodation_values).",
+          "jobseeker_has_no_income": "Axiom input closure default (False; Social Security Act 2018 s 24 (jobseeker_no_or_minimum_income_requirement)): Whether the person's income reaches the zero-rate cutout is an output of the rates module, not an input any concept determines; s 24 is carried by jobseeker_income_less_than_zero_rate_cutout instead.",
+          "jobseeker_health_condition_injury_or_disability_limits_capacity_to_seek_or_undertake_work": "Axiom input closure default (False; Social Security Act 2018 s 22 (jobseeker_available_for_work)): The main s 22 branch is treated as met, so the health branch is not needed; health-limited capacity enters Supported Living Payment through has_disability instead.",
+          "jobseeker_in_full_time_employment": "Axiom input closure default (False; Social Security Act 2018 s 21 (jobseeker_work_gap)): Full-time employment is a threshold status on hours worked that no mapping transform computes (see the mapping's reason for fact:person.usual_weekly_hours). Treated as not in full-time employment, so the s 21 work gap holds for everyone; earnings then screen recipients only through the rates module's income test, which the receipt layer applies (receipt_requirements: a positive net weekly payment).",
+          "jobseeker_losing_earnings_through_health_condition_or_injury": "Axiom input closure default (False; Social Security Act 2018 s 21 (jobseeker_work_gap)): Read only with full-time employment, which is defaulted false.",
+          "jobseeker_section_25_discretionary_student_eligibility": "Axiom input closure default (False; Social Security Act 2018 ss 25 and 26 (jobseeker_not_ineligible)): MSD's s 25 discretion for full-time students is not modelled; full-time students (bound from enrolled_full_time) stay ineligible for Jobseeker Support.",
+          "jobseeker_support_living_with_parent": "Axiom input closure default (False; Social Security Act 2018 Schedule 4 Part 1 clauses 1 and 3 (jobseeker_support_gross_weekly_rate)): Living with a parent is not read from the parent pointers in v0 (no mapping transform flags a person who has a co-resident parent); this gives an under-20 who lives with a parent the higher rate, overstating their rate.",
+          "jobseeker_support_partner_ineligible_due_to_sanction_or_strike": "Axiom input closure default (False; Social Security Act 2018 Schedule 4 Part 1 clauses 1 and 3 (jobseeker_support_gross_weekly_rate)): Benefit sanctions and strike action are not observed, so no partner is read as ineligible for either.",
+          "jobseeker_support_partner_receives_main_benefit": "Axiom input closure default (False; Social Security Act 2018 Schedule 4 Part 1 clauses 1 and 3 (jobseeker_support_gross_weekly_rate)): Entitlement is assessed before the receipt layer assigns any benefit, so nobody is an existing recipient here. A partnered person's rate takes the branch for a partner who receives no main benefit; the receipt layer's net-payment screen reads that rate (receipt_requirements).",
+          "jobseeker_support_partner_receives_new_zealand_superannuation_or_veterans_pension": "Axiom input closure default (False; Social Security Act 2018 Schedule 4 Part 1 clauses 1 and 3 (jobseeker_support_gross_weekly_rate)): Entitlement is assessed before the receipt layer assigns any benefit, so nobody is an existing recipient here. A partnered person's rate takes the branch for a partner who receives neither; the receipt layer's net-payment screen reads that rate (receipt_requirements).",
+          "jobseeker_support_transferred_2013_no_dependent_children": "Axiom input closure default (False; Social Security Act 2018 Schedule 4 Part 1 clauses 1 and 3 (jobseeker_support_gross_weekly_rate)): A 2013 transfer from a former benefit is administrative history, not observed; a new grant is not a transfer.",
+          "jobseeker_support_youngest_dependent_child_age": "Axiom input closure default (0; Social Security Act 2018 Schedule 4 Part 1 clauses 1 and 3 (jobseeker_support_gross_weekly_rate)): Not read from the built units in v0 (the input is person-level and no mapping transform gives a person their unit's youngest child). Inert at rulespec-nz 8dc2507: the two rates it chooses between, jobseeker_support_single_youngest_child_14_or_older_weekly_rate (clause 1(e)) and jobseeker_support_single_with_dependent_children_weekly_rate (clause 1(f)), are both 521.52, and the income test does not read it.",
+          "jobseeker_temporary_income_reduces_rate_to_zero_but_otherwise_entitled": "Axiom input closure default (False; Social Security Act 2018 s 24 (jobseeker_no_or_minimum_income_requirement)): s 24 is carried by jobseeker_income_less_than_zero_rate_cutout.",
+          "jobseeker_unemployed_due_to_strike": "Axiom input closure default (False; Social Security Act 2018 ss 25 and 26 (jobseeker_not_ineligible)): Strike action is not observed; treated as not applying.",
+          "jobseeker_unemployed_or_on_leave_for_employment_related_training": "Axiom input closure default (False; Social Security Act 2018 ss 25 and 26 (jobseeker_not_ineligible)): Employment-related training leave is not observed; treated as not applying.",
+          "jobseeker_would_satisfy_available_for_work_but_for_work_test_exemption_circumstances": "Axiom input closure default (False; Social Security Act 2018 s 22 (jobseeker_available_for_work)): Work-test exemptions are adjudicated by MSD and not observed; the main s 22 branch is treated as met, so the exemption branch is not needed.",
+          "main_benefit_receiving_another_main_benefit": "Axiom input closure default (False; Social Security Act 2018 s 18 (main_benefit_concurrent_benefit_limit)): Entitlement is assessed before the receipt layer assigns any benefit, so nobody is an existing recipient here. Each main benefit's entitlement is assessed on its own; the s 18 one-main-benefit limit is enforced where receipt is assigned (receipt_requirements: at most one main benefit per person).",
+          "main_benefit_receiving_new_zealand_superannuation": "Axiom input closure default (False; Social Security Act 2018 s 18 (main_benefit_concurrent_benefit_limit)): The mapping binds it to positive public pension income, a donor program receipt that transport drops (concepts.split_for_transport), so on a transported frame that binding never runs. Entitlement is assessed before the receipt layer assigns any benefit, so nobody is an existing recipient here. The s 18 bar on a main benefit alongside New Zealand Superannuation is enforced where receipt is assigned (receipt_requirements: never NZS and a main benefit together).",
+          "main_benefit_receiving_veterans_pension": "Axiom input closure default (False; Social Security Act 2018 s 18 (main_benefit_concurrent_benefit_limit)): Veteran's Pension is not modelled in v0 and the concept schema has no veteran facts.",
+          "nz_super_all_shared_adults_are_exempt_dependent_children_or_temporary_visitors": "Axiom input closure default (False; New Zealand Superannuation and Retirement Income Act 2001 s 4A (nz_super_living_alone)): nz_super_living_alone (s 4A) reads this input only when nz_super_shares_residence_with_person_at_least_adult_age is true, and the axiom:nz concept binding now derives that input from household composition: another person in the same household is aged 18 or over. With this input false, every person who has no partner (nz_super_single) and shares a home with an adult gets the sharing rate, nz_super_single_not_living_alone_weekly_rate_before_tax (Schedule 1 Part 1 clause 1(b)). That includes a person whose only co-resident adults are exempt dependent children or temporary visitors. Section 4A counts that person as living alone, so this default understates NZS for that group. S5's reg 17 superannuitant base rate (as_rate_bridge.json) adds the same weekly amount for a single superannuitant unit, so the default lowers that base rate for the group too.",
+          "nz_super_elected_weekly_compensation_instead_of_superannuation": "Axiom input closure default (False; New Zealand Superannuation and Retirement Income Act 2001 s 7 (nz_super_age_requirement)): Electing ACC weekly compensation instead of superannuation (s 7) is not observed.",
+          "nz_super_overseas_application_residence_exception_applies": "Axiom input closure default (False; New Zealand Superannuation and Retirement Income Act 2001 s 8 (nz_super_residential_requirement)): Everyone is ordinarily resident in New Zealand, so the s 8 exception for an application made overseas is not needed.",
+          "social_security_continuous_residence_years_before_application": "Axiom input closure default (0; Social Security Act 2018 s 16 (social_security_residential_requirement)): Read only through the reciprocity-country branch of s 16, which is closed (social_security_ordinarily_resident_in_reciprocity_country is defaulted false).",
+          "social_security_only_temporary_entry_class_visa_holder": "Axiom input closure default (False; Social Security Act 2018 s 19 (social_security_lawful_presence_requirement)): No citizenship, visa or residence-history data exists in a transported frame (the donor is not New Zealand microdata). Nobody is treated as a temporary visa holder.",
+          "social_security_ordinarily_resident_in_reciprocity_country": "Axiom input closure default (False; Social Security Act 2018 s 16 (social_security_residential_requirement)): Everyone is ordinarily resident in New Zealand; the reciprocity branch does not apply.",
+          "social_security_refugee_or_protected_person": "Axiom input closure default (False; Social Security Act 2018 s 16 (social_security_residential_requirement)): No citizenship, visa or residence-history data exists in a transported frame (the donor is not New Zealand microdata). Citizenship carries the s 16 test, so the refugee exception is not needed.",
+          "social_security_regulations_treat_person_as_meeting_residence_requirement": "Axiom input closure default (False; Social Security Act 2018 s 16 (social_security_residential_requirement)): No regulation-based residence treatment is modelled; citizenship carries the s 16 test.",
+          "social_security_residence_class_visa_holder": "Axiom input closure default (False; Social Security Act 2018 s 16 (social_security_residential_requirement)): No citizenship, visa or residence-history data exists in a transported frame (the donor is not New Zealand microdata). Citizenship carries the s 16 test (social_security_new_zealand_citizen is defaulted true).",
+          "social_security_section_205_override_applies": "Axiom input closure default (False; Social Security Act 2018 s 19 (social_security_lawful_presence_requirement)): Read only when the s 19 lawful-presence test fails, which it never does here.",
+          "social_security_unlawfully_resident_or_present_in_new_zealand": "Axiom input closure default (False; Social Security Act 2018 s 19 (social_security_lawful_presence_requirement)): No citizenship, visa or residence-history data exists in a transported frame (the donor is not New Zealand microdata). Nobody is treated as unlawfully present.",
+          "sole_parent_living_apart_and_lost_or_lacks_partner_support": "Axiom input closure default (False; Social Security Act 2018 s 30 (sole_parent_relationship_requirement)): Single status (bound from the partner pointer) carries the s 30 relationship test; a partner living elsewhere is not observed.",
+          "sole_parent_lost_regular_support_due_to_partner_sentence_conditions": "Axiom input closure default (False; Social Security Act 2018 s 30 (sole_parent_relationship_requirement)): Single status carries the s 30 relationship test; a partner's sentence is not observed.",
+          "sole_parent_receiving_sole_parent_support": "Axiom input closure default (False; Social Security Act 2018 s 33 (sole_parent_support_expires_when_youngest_child_turns_age_limit)): Entitlement is assessed before the receipt layer assigns any benefit, so nobody is an existing recipient here. It feeds only the s 33 expiry output for an existing recipient (sole_parent_support_expires_when_youngest_child_turns_age_limit); the child-age limit for a new grant is applied through sole_parent_caring_for_dependent_children_under_age_limit, which the mapping binds.",
+          "sole_parent_split_care_court_order_exception_applies": "Axiom input closure default (False; Social Security Act 2018 s 32 (sole_parent_split_care_requirement)): Read only in a split-care situation, which is defaulted false.",
+          "sole_parent_split_care_entitlement_allocated_to_person": "Axiom input closure default (False; Social Security Act 2018 s 32 (sole_parent_split_care_requirement)): Read only in a split-care situation, which is defaulted false.",
+          "sole_parent_split_care_situation_applies": "Axiom input closure default (False; Social Security Act 2018 s 32 (sole_parent_split_care_requirement)): The concept schema has no shared-care or custody facts. Treated as no split care, so the s 32 test holds.",
+          "sole_parent_support_personal_earnings_used_for_childcare": "Axiom input closure default (0; Social Security Act 2018 Schedule 4 Part 2 clause 2 (sole_parent_support_income_disregarded_for_childcare)): The concept schema has no childcare-cost facts; no childcare earnings disregard is applied.",
+          "sole_parent_youngest_dependent_child_age": "Axiom input closure default (0; Social Security Act 2018 s 33 (sole_parent_support_expires_when_youngest_child_turns_age_limit)): Read only by the s 33 expiry test, which is false while sole_parent_receiving_sole_parent_support is defaulted false.",
+          "supported_living_blind_other_weekly_amounts_from_all_sources": "Axiom input closure default (0; Social Security Act 2018 Schedule 4 Part 3 clauses 3 and 4 (supported_living_blind_subsidy_weekly_amount)): Read only for a totally blind beneficiary, and nobody is flagged totally blind.",
+          "supported_living_cared_person_is_spouse_or_partner": "Axiom input closure default (False; Social Security Act 2018 s 40(1)(a) and (2) (supported_living_caring_full_time_care_requirement)): The concept schema has no carer or care-recipient facts, so the Supported Living Payment caring branch is closed in v0; this understates SLP carers.",
+          "supported_living_cared_person_would_otherwise_receive_institutional_care": "Axiom input closure default (False; Social Security Act 2018 s 40(1)(a) and (2) (supported_living_caring_full_time_care_requirement)): The concept schema has no carer or care-recipient facts, so the Supported Living Payment caring branch is closed in v0; this understates SLP carers.",
+          "supported_living_caring_payment_already_granted": "Axiom input closure default (False; Social Security Act 2018 s 40(1)(a) and (2) (supported_living_caring_full_time_care_requirement)): The concept schema has no carer or care-recipient facts, so the Supported Living Payment caring branch is closed in v0; this understates SLP carers. Entitlement is assessed before the receipt layer assigns any benefit, so nobody is an existing recipient here.",
+          "supported_living_caring_required_full_time_care_at_home": "Axiom input closure default (False; Social Security Act 2018 s 40(1)(a) and (2) (supported_living_caring_full_time_care_requirement)): The concept schema has no carer or care-recipient facts, so the Supported Living Payment caring branch is closed in v0; this understates SLP carers.",
+          "supported_living_caring_temporary_continuation_days": "Axiom input closure default (0; Social Security Act 2018 s 40(1)(a) and (2) (supported_living_caring_full_time_care_requirement)): The concept schema has no carer or care-recipient facts, so the Supported Living Payment caring branch is closed in v0; this understates SLP carers. Entitlement is assessed before the receipt layer assigns any benefit, so nobody is an existing recipient here.",
+          "supported_living_open_employment_trial_agreed_with_msd": "Axiom input closure default (False; Social Security Act 2018 s 39 (supported_living_open_employment_trial_preserves_entitlement)): Entitlement is assessed before the receipt layer assigns any benefit, so nobody is an existing recipient here. Nobody is on an s 39 open-employment trial.",
+          "supported_living_open_employment_trial_weeks": "Axiom input closure default (0; Social Security Act 2018 s 39 (supported_living_open_employment_trial_preserves_entitlement)): Read only by the s 39 trial output, which is false with no trial agreed.",
+          "supported_living_payment_caring": "Axiom input closure default (False; Social Security Act 2018 Schedule 4 Part 3 clauses 1 and 7 (supported_living_payment_schedule_weekly_rate_before_residential_care_halving)): The concept schema has no carer or care-recipient facts, so the Supported Living Payment caring branch is closed in v0; this understates SLP carers.",
+          "supported_living_payment_granted_for_restricted_work_capacity": "Axiom input closure default (False; Social Security Act 2018 s 39 (supported_living_open_employment_trial_preserves_entitlement)): Entitlement is assessed before the receipt layer assigns any benefit, so nobody is an existing recipient here. It feeds only the s 39 open-employment-trial output.",
+          "supported_living_payment_partner_receives_main_benefit": "Axiom input closure default (False; Social Security Act 2018 Schedule 4 Part 3 clauses 1 and 7 (supported_living_payment_schedule_weekly_rate_before_residential_care_halving)): Entitlement is assessed before the receipt layer assigns any benefit, so nobody is an existing recipient here. A partnered person's Supported Living Payment rate takes the branch for a partner who receives no main benefit; the receipt layer's net-payment screen reads that rate (receipt_requirements).",
+          "supported_living_payment_partner_receives_new_zealand_superannuation_or_veterans_pension": "Axiom input closure default (False; Social Security Act 2018 Schedule 4 Part 3 clauses 1 and 7 (supported_living_payment_schedule_weekly_rate_before_residential_care_halving)): Entitlement is assessed before the receipt layer assigns any benefit, so nobody is an existing recipient here. A partnered person's Supported Living Payment rate takes the branch for a partner who receives neither; the receipt layer's net-payment screen reads that rate (receipt_requirements).",
+          "supported_living_payment_partnered_long_term_residential_care_halving_applies": "Axiom input closure default (False; Social Security Act 2018 Schedule 4 Part 3 clauses 1 and 5 (supported_living_payment_gross_weekly_rate)): The transported population lives in private dwellings (the donor frame is a household survey), so no family is in funded residential or disability care.",
+          "supported_living_payment_totally_blind": "Axiom input closure default (False; Social Security Act 2018 Schedule 4 Part 3 clause 1 (supported_living_payment_income_disregard_for_restricted_or_blind)): Total blindness is not a concept; nobody is read as totally blind, so the blind earnings disregard does not apply.",
+          "supported_living_regular_open_employment_capacity_hours_per_week": "Axiom input closure default (0; Social Security Act 2018 s 35(3) (supported_living_restricted_work_capacity_severe)): Work capacity is assessed by MSD and not observed (the mapping does not bind work-capacity hours to usual hours worked, see its reason for fact:person.usual_weekly_hours). Set below the s 35(3) severity threshold (15 hours at rulespec-nz 8dc2507), so everyone flagged by has_disability meets the severity test; this overstates SLP entitlement, which the take-up draw calibrated to MSD counts absorbs (method card MC6).",
+          "supported_living_restricted_capacity_or_blindness_self_inflicted_to_qualify": "Axiom input closure default (False; Social Security Act 2018 s 36 (supported_living_restricted_or_blind_not_ineligible)): Self-inflicted restriction (s 36) is not observed; treated as not applying.",
+          "supported_living_terminal_condition": "Axiom input closure default (False; Social Security Act 2018 s 35(2) (supported_living_restricted_work_capacity_permanent)): Terminal illness is not observed; the s 35(2) duration branch carries the test.",
+          "supported_living_totally_blind": "Axiom input closure default (False; Social Security Act 2018 s 34(a) (supported_living_restricted_or_blind_requirement)): Total blindness is not a concept; restricted capacity carries s 34(a)."
+        }
+      },
       "evidence_absent_blocks": true,
-      "notes": "No all-zero stored calibration layer, substantive Axiom input, geography layer, or provenance banner may ship."
+      "notes": "No all-zero stored calibration layer, substantive Axiom input, geography layer, or provenance banner may ship. Reviewed exemptions cover only the 75 zero/false v0 Axiom closure defaults in nz/axiom_input_closure.json and the single CPS-unobserved rented_nonprofit_social CHP social-housing indicator."
     },
     {
       "id": "formula_owned_export",
@@ -93,6 +339,7 @@
       "parameters": {
         "formula_owned_columns": [
           "accommodation_supplement_cash_assets_within_limit",
+          "accommodation_supplement_entitled_weekly_payment",
           "accommodation_supplement_maximum_weekly_rate",
           "accommodation_supplement_non_beneficiary_income_reduction",
           "accommodation_supplement_non_rate_entitlement_requirements",
@@ -107,6 +354,7 @@
           "entitled_to_supported_living_payment_caring",
           "entitled_to_supported_living_payment_restricted_or_blind",
           "family_tax_credit_prescribed_amount",
+          "individual_income_tax_before_credits",
           "jobseeker_support_gross_weekly_rate",
           "jobseeker_support_net_weekly_payment",
           "jobseeker_support_weekly_income_test_reduction",
@@ -137,16 +385,193 @@
       "gate": "weight_ess",
       "phase": "terminal",
       "criticality": "release_blocking",
-      "not_applicable": "awaiting D1: the ex-ante NZ effective-sample-size floor (method card MC15) is not yet ruled.",
-      "notes": "Activate before a candidate release; never set the threshold from the candidate to make it pass."
+      "notes": "MC15 budget (b): Kish ESS on calibrated household weights summed by original source household, clones merged. The floor is an absolute count, independent of row count.",
+      "parameters": {
+        "aggregation_column": "source_household_id",
+        "required_weight_entity": "household",
+        "required_weight_kind": "calibrated",
+        "minimum_effective_sample_size": 4000
+      },
+      "evidence_absent_blocks": true
     },
     {
       "id": "weight_max_to_median_ratio",
       "gate": "weight_ratio",
       "phase": "terminal",
       "criticality": "release_blocking",
-      "not_applicable": "awaiting D1: the ex-ante NZ max-to-median weight-ratio threshold (method card MC15) is not yet ruled.",
-      "notes": "Activate before a candidate release; do not copy an empirical US, UK, Belgium, or Armenia fence."
+      "notes": "MC15 budget (b): max over positive median of original-source-aggregated calibrated household weights is at most 5, inclusive.",
+      "parameters": {
+        "aggregation_column": "source_household_id",
+        "required_weight_entity": "household",
+        "required_weight_kind": "calibrated",
+        "maximum_max_to_median_ratio": 5
+      },
+      "evidence_absent_blocks": true
+    },
+    {
+      "id": "reported_cell_support",
+      "gate": "cell_support",
+      "phase": "terminal",
+      "criticality": "release_blocking",
+      "parameters": {
+        "aggregation_column": "source_household_id",
+        "required_weight_entity": "household",
+        "required_weight_kind": "calibrated",
+        "required_scenarios": [
+          "S0",
+          "S1",
+          "S2",
+          "S3",
+          "S5",
+          "V1",
+          "V2",
+          "V3",
+          "V4",
+          "VHF",
+          "VSI",
+          "VEX",
+          "VPT"
+        ],
+        "required_cells": [
+          "income_decile_by_family_type/1/single",
+          "income_decile_by_family_type/1/couple",
+          "income_decile_by_family_type/1/sole_parent",
+          "income_decile_by_family_type/1/couple_with_children",
+          "income_decile_by_family_type/2/single",
+          "income_decile_by_family_type/2/couple",
+          "income_decile_by_family_type/2/sole_parent",
+          "income_decile_by_family_type/2/couple_with_children",
+          "income_decile_by_family_type/3/single",
+          "income_decile_by_family_type/3/couple",
+          "income_decile_by_family_type/3/sole_parent",
+          "income_decile_by_family_type/3/couple_with_children",
+          "income_decile_by_family_type/4/single",
+          "income_decile_by_family_type/4/couple",
+          "income_decile_by_family_type/4/sole_parent",
+          "income_decile_by_family_type/4/couple_with_children",
+          "income_decile_by_family_type/5/single",
+          "income_decile_by_family_type/5/couple",
+          "income_decile_by_family_type/5/sole_parent",
+          "income_decile_by_family_type/5/couple_with_children",
+          "income_decile_by_family_type/6/single",
+          "income_decile_by_family_type/6/couple",
+          "income_decile_by_family_type/6/sole_parent",
+          "income_decile_by_family_type/6/couple_with_children",
+          "income_decile_by_family_type/7/single",
+          "income_decile_by_family_type/7/couple",
+          "income_decile_by_family_type/7/sole_parent",
+          "income_decile_by_family_type/7/couple_with_children",
+          "income_decile_by_family_type/8/single",
+          "income_decile_by_family_type/8/couple",
+          "income_decile_by_family_type/8/sole_parent",
+          "income_decile_by_family_type/8/couple_with_children",
+          "income_decile_by_family_type/9/single",
+          "income_decile_by_family_type/9/couple",
+          "income_decile_by_family_type/9/sole_parent",
+          "income_decile_by_family_type/9/couple_with_children",
+          "income_decile_by_family_type/10/single",
+          "income_decile_by_family_type/10/couple",
+          "income_decile_by_family_type/10/sole_parent",
+          "income_decile_by_family_type/10/couple_with_children",
+          "beneficiary_superannuitant_other/beneficiary",
+          "beneficiary_superannuitant_other/superannuitant",
+          "beneficiary_superannuitant_other/other"
+        ],
+        "minimum_cell_ess": 100,
+        "maximum_contribution_cv": 2,
+        "maximum_single_donor_dollar_share": 0.1,
+        "target_minimum_cell_ess": 400,
+        "target_maximum_single_donor_dollar_share": 0.05
+      },
+      "evidence_absent_blocks": true,
+      "notes": "MC15: missing, malformed or scenario-incomplete source-household diagnostics block. MC15 suppresses cells below ESS 100, above contribution CV 2 or donor dollar share 10% and excludes them from reported output; proper suppression does not block. The classifier lists structural-zero cells separately. Subgroup rows report entitlement, without invented subgroup payment comparators. G8 addendum A2 explicitly expects structural-zero cells, and MC11's central exclude-and-count adds every variant: S0/beneficiary_superannuitant_other/superannuitant, S1/beneficiary_superannuitant_other/superannuitant, S2/beneficiary_superannuitant_other/superannuitant, S3/beneficiary_superannuitant_other/superannuitant, V1/beneficiary_superannuitant_other/superannuitant, V2/beneficiary_superannuitant_other/superannuitant, V3/beneficiary_superannuitant_other/superannuitant, V4/beneficiary_superannuitant_other/superannuitant, VHF/beneficiary_superannuitant_other/superannuitant, VSI/beneficiary_superannuitant_other/superannuitant, VEX/beneficiary_superannuitant_other/superannuitant, VPT/beneficiary_superannuitant_other/superannuitant. S5 pays superannuitant units, so its cell is not structurally zero. The machine-readable list is reporting_classifiers.json structural_zero_cells; reported amounts determine actual structural-zero diagnostics."
+    },
+    {
+      "id": "weight_effective_sample_size_target_a",
+      "gate": "weight_ess",
+      "phase": "terminal",
+      "criticality": "diagnostic",
+      "parameters": {
+        "aggregation_column": "source_household_id",
+        "required_weight_entity": "household",
+        "required_weight_kind": "calibrated",
+        "minimum_effective_sample_size": 16000
+      },
+      "notes": "MC15 target (a): report whether global original-source household ESS reaches 16000 on every build; never blocks release."
+    },
+    {
+      "id": "reported_cell_support_target_a",
+      "gate": "cell_support_target",
+      "phase": "terminal",
+      "criticality": "diagnostic",
+      "parameters": {
+        "aggregation_column": "source_household_id",
+        "required_weight_entity": "household",
+        "required_weight_kind": "calibrated",
+        "required_scenarios": [
+          "S0",
+          "S1",
+          "S2",
+          "S3",
+          "S5",
+          "V1",
+          "V2",
+          "V3",
+          "V4",
+          "VHF",
+          "VSI",
+          "VEX",
+          "VPT"
+        ],
+        "required_cells": [
+          "income_decile_by_family_type/1/single",
+          "income_decile_by_family_type/1/couple",
+          "income_decile_by_family_type/1/sole_parent",
+          "income_decile_by_family_type/1/couple_with_children",
+          "income_decile_by_family_type/2/single",
+          "income_decile_by_family_type/2/couple",
+          "income_decile_by_family_type/2/sole_parent",
+          "income_decile_by_family_type/2/couple_with_children",
+          "income_decile_by_family_type/3/single",
+          "income_decile_by_family_type/3/couple",
+          "income_decile_by_family_type/3/sole_parent",
+          "income_decile_by_family_type/3/couple_with_children",
+          "income_decile_by_family_type/4/single",
+          "income_decile_by_family_type/4/couple",
+          "income_decile_by_family_type/4/sole_parent",
+          "income_decile_by_family_type/4/couple_with_children",
+          "income_decile_by_family_type/5/single",
+          "income_decile_by_family_type/5/couple",
+          "income_decile_by_family_type/5/sole_parent",
+          "income_decile_by_family_type/5/couple_with_children",
+          "income_decile_by_family_type/6/single",
+          "income_decile_by_family_type/6/couple",
+          "income_decile_by_family_type/6/sole_parent",
+          "income_decile_by_family_type/6/couple_with_children",
+          "income_decile_by_family_type/7/single",
+          "income_decile_by_family_type/7/couple",
+          "income_decile_by_family_type/7/sole_parent",
+          "income_decile_by_family_type/7/couple_with_children",
+          "income_decile_by_family_type/8/single",
+          "income_decile_by_family_type/8/couple",
+          "income_decile_by_family_type/8/sole_parent",
+          "income_decile_by_family_type/8/couple_with_children",
+          "income_decile_by_family_type/9/single",
+          "income_decile_by_family_type/9/couple",
+          "income_decile_by_family_type/9/sole_parent",
+          "income_decile_by_family_type/9/couple_with_children",
+          "income_decile_by_family_type/10/single",
+          "income_decile_by_family_type/10/couple",
+          "income_decile_by_family_type/10/sole_parent",
+          "income_decile_by_family_type/10/couple_with_children",
+          "beneficiary_superannuitant_other/beneficiary",
+          "beneficiary_superannuitant_other/superannuitant",
+          "beneficiary_superannuitant_other/other"
+        ],
+        "minimum_cell_ess": 400,
+        "maximum_single_donor_dollar_share": 0.05
+      },
+      "notes": "MC15 target (a): flag every cell with ESS at least 400 and maximum donor dollar share at most 5%; tracked on every build and never release-blocking."
     },
     {
       "id": "macro_realism_nz",

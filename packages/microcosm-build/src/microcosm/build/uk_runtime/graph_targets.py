@@ -6,16 +6,19 @@ import hashlib
 import json
 import tempfile
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import numpy as np
 import pandas as pd
 
-from microcosm.build import cross_grain
-from microcosm.build.country_spec import load_country_spec
+import microcosm.calibrate.artifacts as calibrate_artifacts
+import microcosm.calibrate.matrix as calibrate_matrix
+import microcosm.calibrate.target_sets as calibrate_target_sets
+from microcosm.build import cross_grain, declared_registers
 from microcosm.calibrate import CalibrationHierarchy, TargetRegistry, TargetSpec
 from microcosm.calibrate.artifacts import (
     PROBLEM_TYPE,
@@ -25,7 +28,7 @@ from microcosm.calibrate.artifacts import (
     encode_problem,
 )
 from microcosm.calibrate.matrix import build_constraint_matrix
-from microcosm.calibrate.target_selection import select_targets
+from microcosm.calibrate.target_sets import select_by_levels
 from microcosm.graph import (
     ArtifactInput,
     ArtifactOutput,
@@ -44,13 +47,21 @@ from microcosm.graph import (
 from microcosm.graph.canonical import canonical_json
 from microcosm.graph.codecs import SOURCE_CODECS
 
-from . import full_measure, full_problem, ladder_targets, ledger_targets, local_doctrine
+from . import (
+    full_measure,
+    full_problem,
+    ladder_targets,
+    ledger_targets,
+    local_doctrine,
+    support_floor,
+    target_sets,
+    target_weights,
+)
 from .full_measure import resolve_uk_full_national_problem
 from .full_problem import build_uk_full_local_problem
 from .full_targets import CHRONICLE_SOURCE_CODEC, load_chronicle_source_bytes
 from .geography_ladder import load_uk_oa_ladder, uk_area_region_codes
 from .graph_population import (
-    GEOGRAPHY_GATE_TYPE,
     context_frame,
     population_columns,
     population_slices,
@@ -59,8 +70,15 @@ from .ladder_targets import (
     ladder_target_provenance,
     ladder_vs_chronicle_household_dispersion,
 )
-from .ledger_targets import uk_census_household_uprating, uk_ledger_households_total
+from .ledger_targets import (
+    load_uk_local_target_reference_membership,
+    uk_census_household_uprating,
+    uk_nation_households_reference,
+    uk_off_surface_cells,
+    uk_small_cell_deferred_cells,
+)
 from .local_rowwise import UKRowwiseNationalRows, prepare_uk_full_solve
+from .solve_scope import uk_solve_fingerprint
 
 TARGET_SURFACE_TYPE = ArtifactType("microcosm.uk.full-target-surface", 1)
 TARGET_SELECTION_TYPE = ArtifactType("microcosm.uk.full-target-selection", 1)
@@ -96,19 +114,14 @@ def registry_from_payload(payload: Mapping) -> TargetRegistry:
 
 
 def target_geography(spec: TargetSpec) -> str:
-    """Resolve explicit metadata without interpreting legacy registry buckets."""
+    """Resolve explicit metadata without interpreting legacy registry buckets.
 
-    metadata = spec.metadata
-    local = metadata.get("geography_level")
-    ledger = metadata.get("ledger_geography_level")
-    if local and ledger and local != ledger:
-        raise ValueError(f"Target {spec.name!r} has contradictory geography levels.")
-    level = local or ledger
-    if level not in {"country", "region", "constituency", "la"}:
-        raise ValueError(
-            f"Target {spec.name!r} has unsupported geography level {level!r}."
-        )
-    return str(level)
+    The rule is declared in ``uk/spec/target_sets.yaml`` (microcosm#1759): the
+    level is ``geography_level`` or ``ledger_geography_level``, the two must
+    agree when both are set, and it must be one of the five UK grains.
+    """
+
+    return target_sets.uk_target_level(spec)
 
 
 def _surface_records(frame: pd.DataFrame) -> list[dict]:
@@ -123,7 +136,7 @@ def _surface_records(frame: pd.DataFrame) -> list[dict]:
         # #855: the local surface carries each spec's CalibrationHierarchy;
         # store it exactly as TargetSpec.to_dict does.
         if key == "hierarchy":
-            return None if value is None else asdict(value)
+            return None if value is None else value.to_dict()
         return native(value)
 
     # Preserve the exact binary float values; decimal-rounding table codecs
@@ -200,7 +213,14 @@ class _TargetKernel(KernelBase):
     )
 
     def implementation_hash(self) -> str:
-        from . import full_targets
+        from . import (
+            full_targets,
+            high_value_homes,
+            measure_simulation,
+            receipt_counts,
+            weighted_integrity,
+        )
+        from .target_compile_modules import uk_target_compile_modules
 
         implementation = source_hash(
             type(self),
@@ -208,15 +228,49 @@ class _TargetKernel(KernelBase):
             full_problem,
             full_targets,
             cross_grain,
+            high_value_homes,
             ladder_targets,
             ledger_targets,
             local_doctrine,
+            # The measures full_measure and full_targets resolve, the high-value
+            # homes region rows among them (microcosm#1301): an edit there
+            # alone must re-key the measures and everything they feed.
+            measure_simulation,
+            support_floor,
+            # The review windows and canonical dates that measure_simulation
+            # and support_floor check their signed entries with (microcosm#1759).
+            declared_registers,
+            # The selection, the constraint matrices and their encoding, as
+            # the transport kernels hash them (microcosm#1492). The selection
+            # and the level rule read uk/spec/target_sets.yaml through the
+            # shared target sets (microcosm#1759); the file's normative
+            # content is in the solve fingerprint below.
+            calibrate_target_sets,
+            target_sets,
+            calibrate_matrix,
+            calibrate_artifacts,
+            # full_targets takes its exclusion clock from here. Hashed
+            # directly, not listed: the module also loads the registers only
+            # the validation checks read, which no listed module may. Its
+            # input-mass gate counts source households with receipt_counts
+            # (microcosm#1095), hashed beside it.
+            weighted_integrity,
+            receipt_counts,
+            *uk_target_compile_modules(),
+            # The canonical encoding of the artifacts all four kernels store
+            # and read (microcosm#931). What only one of them computes
+            # through, it hashes in its own implementation hash below;
+            # test_uk_graph derives each kernel's set from what its code names.
+            canonical_json,
         )
+        # The solve fingerprint: every packaged resource but the gate-only
+        # registers, which no compile module reads (microcosm#1301), so a
+        # sign-off between two release builds leaves the surface a cache hit.
         return hashlib.sha256(
             canonical_json(
                 {
                     "implementation": implementation,
-                    "country_spec": load_country_spec("uk").fingerprint,
+                    "country_spec": uk_solve_fingerprint(),
                 }
             )
         ).hexdigest()
@@ -225,9 +279,28 @@ class _TargetKernel(KernelBase):
 class UKFullTargetCompilationKernel(_TargetKernel):
     ref = "uk.full.target_compilation@1"
 
+    def implementation_hash(self) -> str:
+        from microcosm.build import chronicle_epoch
+
+        # The compilation also computes through the Chronicle schema versions
+        # and fact-key epochs ledger_artifact checks the facts against and
+        # records in their provenance (chronicle_epoch) (microcosm#931). It
+        # does not compute through the ONS household type domain
+        # (frs_relationships): ledger_targets checks the household-type
+        # bindings against it before it compiles, and that check only
+        # refuses, so test_uk_graph lists it refusal-only (microcosm#931,
+        # ruled 9 Nov (late)).
+        return hashlib.sha256(
+            canonical_json(
+                {
+                    "targets": super().implementation_hash(),
+                    "compilation": source_hash(chronicle_epoch),
+                }
+            )
+        ).hexdigest()
+
     def run(self, context: KernelContext) -> KernelResult:
         from .full_targets import load_uk_full_target_inputs
-        from .ledger_targets import uk_local_target_surface
 
         inputs = load_uk_full_target_inputs(
             context.sources["uk_ledger_facts"],
@@ -238,84 +311,129 @@ class UKFullTargetCompilationKernel(_TargetKernel):
                 str(context.params["review_date"])
             ),
         )
-        ladder = load_uk_oa_ladder(context.sources["uk_ladder"])
-        period = int(inputs["calibration_year"])
-        national = inputs["national_registry"]
-        local = inputs["local_registry"]
-        uprating = uk_census_household_uprating(
-            local,
-            uk_ledger_households_total(inputs["artifact"].facts, period=period),
-            period=period,
-        )
-        dispersion = ladder_vs_chronicle_household_dispersion(ladder, local.specs)
-        ladder_provenance = ladder_target_provenance(ladder)
-        surface, reconciliation = uk_local_target_surface(
-            full_problem._joint_surface_registry(local, national),
-            bound_national_target_ids=full_problem._national_contract_target_ids(
-                national
-            ),
-            period=period,
-            reviewed_unbound_higher_targets=inputs["reviewed_unbound_higher_targets"],
-            census_household_uprating=uprating,
-            area_region_codes=uk_area_region_codes(ladder),
-        )
-        full = TargetRegistry(
-            [
-                *_local_specs(surface),
-                *[
-                    replace(
-                        spec,
-                        metadata={
-                            **spec.metadata,
-                            "materialization": "uk_national_measure",
-                            "geography_level": target_geography(spec),
-                        },
-                    )
-                    for spec in national.specs
-                ],
-            ],
-            country="uk",
-        )
-        with Path(context.sources["uk_ladder"]).open("rb") as stream:
-            ladder_sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
-        payload = {
-            "registry": registry_payload(full),
-            "local_registry": registry_payload(local),
-            "national_registry": registry_payload(national),
-            "band_edge_registry": registry_payload(inputs["band_edge_registry"]),
-            "surface": _surface_records(surface),
-            "surface_columns": surface.columns.tolist(),
-            "cross_geography": reconciliation,
-            "census_household_uprating": reconciliation["census_household_uprating"],
-            "household_dispersion": dispersion,
-            "ladder_provenance": ladder_provenance,
-            "measure_exclusions": inputs["measure_exclusions"],
-            "reviewed_unbound_higher_targets": inputs[
-                "reviewed_unbound_higher_targets"
-            ],
-            "source_validation": {
-                "national_source_pin": inputs["national_source_pin"],
-                "local_source_pin": inputs["local_source_pin"],
-                "register_completeness": inputs["register_completeness"],
-                "ledger_provenance": inputs["ledger_provenance"],
-                "targets": {
-                    "chronicle": inputs["ledger_provenance"],
-                    "paired_ladder_sha256": ladder_sha256,
-                },
-            },
-            "uk_ledger_compiled_registries": {
-                str(period): registry_payload(registry)
-                for period, registry in inputs["uk_ledger_compiled_registries"].items()
-            },
-            "uk_ledger_compiled_local_registries": {
-                str(period): registry_payload(registry)
-                for period, registry in inputs[
-                    "uk_ledger_compiled_local_registries"
-                ].items()
-            },
-            "calibration_year": period,
-        }
+        payload = compile_uk_full_target_surface(inputs, context.sources["uk_ladder"])
         return KernelResult(artifacts={"surface": canonical_json(payload)})
+
+
+def compile_uk_full_target_surface(
+    inputs: Mapping[str, Any], ladder_path: str | Path
+) -> dict[str, Any]:
+    """The target-compilation node's payload from loaded inputs and a ladder.
+
+    Shared with ``tools/uk_target_surface_receipt.py`` so a receipt reads the
+    surface the graph would compile, uprating and reconciliation included.
+    """
+
+    from .ledger_targets import uk_local_target_surface
+    from .national_reconciliation import (
+        assert_uk_national_rows_unmoved,
+        assert_uk_subset_relations,
+    )
+
+    ladder = load_uk_oa_ladder(ladder_path)
+    period = int(inputs["calibration_year"])
+    with Path(ladder_path).open("rb") as stream:
+        ladder_sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
+    national = inputs["national_registry"]
+    local = inputs["local_registry"]
+    # microcosm#1123: the census household cells are uprated to the nations'
+    # official estimates summed (the nation and region bridge then places the
+    # level per leg); the LFS UK total stays a diagnostic with its gap.
+    uprating = uk_census_household_uprating(
+        local,
+        uk_nation_households_reference(
+            national, inputs["artifact"].facts, period=period
+        ),
+        period=period,
+    )
+    dispersion = ladder_vs_chronicle_household_dispersion(ladder, local.specs)
+    ladder_provenance = ladder_target_provenance(ladder)
+    surface, reconciliation = uk_local_target_surface(
+        full_problem._joint_surface_registry(local, national),
+        bound_national_target_ids=full_problem._national_contract_target_ids(national),
+        period=period,
+        reviewed_unbound_higher_targets=inputs["reviewed_unbound_higher_targets"],
+        census_household_uprating=uprating,
+        area_region_codes=uk_area_region_codes(ladder),
+        fanout_sum_controls=(inputs.get("national_reconciliation") or {}).get(
+            "fanout_sum_controls"
+        ),
+        deferred_cells=uk_small_cell_deferred_cells(
+            load_uk_local_target_reference_membership()
+        ),
+        off_surface_cells=uk_off_surface_cells(
+            load_uk_local_target_reference_membership()
+        ),
+    )
+    assert_uk_national_rows_unmoved(reconciliation)
+    # Parts <= whole on the values the solve binds: the full national register
+    # (measure-excluded bands included) against the reconciled local surface.
+    reconciliation["subset_relations"] = assert_uk_subset_relations(
+        inputs["band_edge_registry"], local_surface=surface
+    )
+    full = TargetRegistry(
+        [
+            *_local_specs(surface),
+            *[
+                replace(
+                    spec,
+                    metadata={
+                        **spec.metadata,
+                        "materialization": "uk_national_measure",
+                        "geography_level": target_geography(spec),
+                    },
+                )
+                for spec in national.specs
+            ],
+        ],
+        country="uk",
+    )
+    payload = {
+        "registry": registry_payload(full),
+        "local_registry": registry_payload(local),
+        "national_registry": registry_payload(national),
+        "band_edge_registry": registry_payload(inputs["band_edge_registry"]),
+        "surface": _surface_records(surface),
+        "surface_columns": surface.columns.tolist(),
+        "cross_geography": reconciliation,
+        "census_household_uprating": reconciliation["census_household_uprating"],
+        "household_dispersion": dispersion,
+        "ladder_provenance": ladder_provenance,
+        "measure_exclusions": inputs["measure_exclusions"],
+        "support_floor": inputs.get("support_floor"),
+        "reviewed_unbound_higher_targets": inputs["reviewed_unbound_higher_targets"],
+        "source_validation": {
+            "national_source_pin": inputs["national_source_pin"],
+            "local_source_pin": inputs["local_source_pin"],
+            "register_completeness": inputs["register_completeness"],
+            "ledger_provenance": inputs["ledger_provenance"],
+            "derived_fact_provenance": inputs.get("derived_fact_provenance"),
+            "targets": {
+                "chronicle": inputs["ledger_provenance"],
+                "paired_ladder_sha256": ladder_sha256,
+            },
+        },
+        "uk_ledger_compiled_registries": {
+            str(period): registry_payload(registry)
+            for period, registry in inputs["uk_ledger_compiled_registries"].items()
+        },
+        "uk_ledger_compiled_local_registries": {
+            str(period): registry_payload(registry)
+            for period, registry in inputs[
+                "uk_ledger_compiled_local_registries"
+            ].items()
+        },
+        "uk_ledger_compile_unsupported": {
+            str(period): [dict(row) for row in rows]
+            for period, rows in inputs["uk_ledger_compile_unsupported"].items()
+        },
+        "uk_ledger_compile_local_unsupported": {
+            str(period): [dict(row) for row in rows]
+            for period, rows in inputs["uk_ledger_compile_local_unsupported"].items()
+        },
+        "calibration_year": period,
+    }
+    return payload
 
 
 class UKFullTargetSelectionKernel(_TargetKernel):
@@ -337,8 +455,8 @@ class UKFullTargetSelectionKernel(_TargetKernel):
                     or f"{spec.family}/{target_geography(spec)}" in families
                 )
             )
-        selected = select_targets(
-            registry, geography_levels=levels, geography_resolver=target_geography
+        selected = select_by_levels(
+            registry, target_sets.uk_full_level_selection(), levels
         )
         if not len(selected.registry):
             raise ValueError("Full build target selection contains no constraints.")
@@ -353,12 +471,85 @@ class UKFullTargetSelectionKernel(_TargetKernel):
 class UKFullMeasureKernel(_TargetKernel):
     ref = "uk.full.measures@1"
 
-    def run(self, context: KernelContext) -> KernelResult:
-        gate = json.loads(context.artifacts["geography_gate"].payload)
-        if not gate["passed"]:
-            raise ValueError(
-                "Geography integrity gate failed: " + "; ".join(gate["failures"])
+    def implementation_hash(self) -> str:
+        import microcosm.calibrate.monetary_binding as monetary_binding
+        from microcosm.build import chronicle_epoch
+        from microcosm.frame import materialize as frame_materialize
+        from microcosm.frame import shared_columns as frame_shared_columns
+        from microcosm.frame import table_copies as frame_table_copies
+        from microcosm.frame.adapters import policyengine_uk as uk_engine_adapter
+
+        from . import (
+            annuity_trust_column,
+            atomic_area_support,
+            dfe_spring_term,
+            frs_annual_income,
+            graph_population,
+            hmrc_income,
+            income_tax_rate_classes,
+            lcfs_consumption,
+            local_rowwise,
+            national_calibration,
+            national_frame,
+            uc_target_measurements,
+        )
+
+        # The measures also compute through what the measure resolver and the
+        # engine blocks run (microcosm#931): the frame they rebuild on
+        # national_frame's schema (graph_population, national_frame), the
+        # engine's scratch frame (atomic_area_support, frame_materialize and
+        # the engine adapter's contracts), the resolver's inputs and measures
+        # (dfe_spring_term, frs_annual_income, hmrc_income,
+        # income_tax_rate_classes, lcfs_consumption and
+        # uc_target_measurements), the vendored facts' schema checks
+        # (chronicle_epoch), the measure inputs the calibration frame adapter
+        # injects (national_calibration), the national rows (local_rowwise)
+        # and the constraint matrix's monetary check (monetary_binding). The
+        # resolver reads the annuity and trust column where the frame carries
+        # it and zeros where it does not, so the measures bind its name too.
+        # It lives in annuity_trust_column, which holds nothing else, not in
+        # frs_spine, which writes the column, so this hash leaves frs_spine
+        # out, and on a bound spine an edit there leaves the measures' key
+        # alone (microcosm#931, ruled 9 Nov (late)). The frames the measures
+        # write check their shared columns' digests before each write
+        # (frame_shared_columns, microcosm#1683).
+        return hashlib.sha256(
+            canonical_json(
+                {
+                    "targets": super().implementation_hash(),
+                    "measures": source_hash(
+                        annuity_trust_column,
+                        atomic_area_support,
+                        chronicle_epoch,
+                        dfe_spring_term,
+                        frs_annual_income,
+                        graph_population,
+                        frame_table_copies,
+                        hmrc_income,
+                        income_tax_rate_classes,
+                        lcfs_consumption,
+                        local_rowwise,
+                        national_calibration,
+                        national_frame,
+                        uc_target_measurements,
+                        monetary_binding,
+                        frame_materialize,
+                        frame_shared_columns,
+                        uk_engine_adapter,
+                    ),
+                }
             )
+        ).hexdigest()
+
+    def run(self, context: KernelContext) -> KernelResult:
+        from .graph_evidence import require_uk_spine_gate_admission
+
+        # The spine's transferred gates admit the measures before they read
+        # the spine's version, where the composed spine declares them
+        # (microcosm#931). The dense line's own geography gate retired with
+        # its area draw; the spine's geography gates, registered later in
+        # #931, check the areas.
+        require_uk_spine_gate_admission(context)
         frame = context_frame(context)
         full = json.loads(context.artifacts["surface"].payload)
         selected = registry_from_payload(
@@ -383,7 +574,9 @@ class UKFullMeasureKernel(_TargetKernel):
         ) as scratch:
             # The national problem is compiled per engine block and stitched
             # in the pool's household order; the whole pool is never
-            # materialized (microcosm#932 follow-up, 2026-10-05).
+            # materialized (microcosm#932 follow-up, 2026-10-05). The frame
+            # must hold the spine's K geographic clones at every block count
+            # (microcosm#931).
             national_problem, rows, metrics, evidence = (
                 resolve_uk_full_national_problem(
                     frame,
@@ -394,9 +587,29 @@ class UKFullMeasureKernel(_TargetKernel):
                         full["band_edge_registry"]
                     ),
                     blocks=int(context.params["engine_blocks"]),
+                    clones=int(context.params["geographic_clones"]),
                     local_grains=grains,
                 )
             )
+        floor_document = full.get("support_floor")
+        floor_evidence = None
+        if national_problem is not None and floor_document is not None:
+            # microcosm#1095 U3: the pool's clones share their spine
+            # household's source id, so support counts spine households.
+            applied = support_floor.apply_uk_support_floor(
+                national,
+                national_problem,
+                source_ids=lambda: support_floor.uk_household_source_ids(frame),
+                floor=support_floor.uk_support_floor_from_payload(
+                    floor_document["declaration"]
+                ),
+                evaluated_on=date.fromisoformat(str(floor_document["evaluated_on"])),
+            )
+            national_problem = applied.problem
+            floor_evidence = {
+                "exclusions": applied.exclusions,
+                "receipt": applied.receipt,
+            }
         arrays = {
             f"metrics_{grain}": metrics[grain].to_numpy(dtype=np.float64)
             for grain in grains
@@ -415,6 +628,7 @@ class UKFullMeasureKernel(_TargetKernel):
             "grains": {grain: metrics[grain].columns.tolist() for grain in grains},
             "has_national": national_problem is not None,
             "evidence": evidence,
+            "support_floor": floor_evidence,
         }
         return KernelResult(artifacts={"measures": _pack(metadata, arrays)})
 
@@ -473,6 +687,14 @@ def reconstruct_uk_full_problem_inputs(context: KernelContext) -> UKFullProblemI
     metadata, arrays = decode_measures(
         context.artifacts["measures"].payload, selected=selected
     )
+    floor_document = full.get("support_floor")
+    national = support_floor.narrow_uk_registry_by_support_floor(
+        national,
+        (metadata.get("support_floor") or {}).get("exclusions", {}),
+        None
+        if floor_document is None
+        else support_floor.uk_support_floor_from_payload(floor_document["declaration"]),
+    )
     ids = frame.table("household")["household_id"].tolist()
     if ids != metadata["household_ids"]:
         raise ValueError("Measured contributions belong to a different household axis.")
@@ -521,6 +743,39 @@ def reconstruct_uk_full_problem_inputs(context: KernelContext) -> UKFullProblemI
 class UKFullProblemKernel(_TargetKernel):
     ref = "uk.full.problem@1"
 
+    def implementation_hash(self) -> str:
+        import microcosm.calibrate.monetary_binding as monetary_binding
+        from microcosm.frame import table_copies as frame_table_copies
+
+        from . import graph_population, local_geography, national_frame
+        from .target_compile_modules import uk_full_problem_loss_weight_modules
+
+        # Beside the target modules, the problem hashes the modules that
+        # decide the loss weights and scales it binds, so an edit to one of
+        # them re-keys the problem instead of replaying a stale vector.
+        # ``target_compile_modules`` names them and says why each is there.
+        # They are named, not imported here: the other kernels of this module
+        # run none of that code (microcosm#1729). The problem also computes
+        # through the frame it rebuilds on national_frame's schema
+        # (graph_population, national_frame), the area columns of the local
+        # surface matrix local_rowwise builds (local_geography) and the
+        # constraint matrix's monetary check (monetary_binding) (microcosm#931).
+        return hashlib.sha256(
+            canonical_json(
+                {
+                    "targets": super().implementation_hash(),
+                    "weights": source_hash(*uk_full_problem_loss_weight_modules()),
+                    "problem": source_hash(
+                        graph_population,
+                        frame_table_copies,
+                        national_frame,
+                        local_geography,
+                        monetary_binding,
+                    ),
+                }
+            )
+        ).hexdigest()
+
     def run(self, context: KernelContext) -> KernelResult:
         inputs = reconstruct_uk_full_problem_inputs(context)
         frame, local_problem = inputs.frame, inputs.local_problem
@@ -536,6 +791,9 @@ class UKFullProblemKernel(_TargetKernel):
             national_rows=national_rows,
             target_weight_rule=str(context.params["target_weight_rule"]),
             allow_empty_local_binding=inputs.country_only,
+            # The local binding adjudications are reviewed on the build's
+            # review date, not the wall clock (microcosm#1278).
+            now=date.fromisoformat(str(context.params["review_date"])),
         )
         problem = build_constraint_matrix(frame, prepared.target_set, "household")
         if problem.skipped:
@@ -553,6 +811,19 @@ class UKFullProblemKernel(_TargetKernel):
                 }
             )
         doctrine = local_doctrine.UK_LOCAL_SOLVE_DOCTRINE
+        weight_receipt = (
+            {}
+            if prepared.target_rows is None
+            else {
+                "target_loss_weight_receipt": target_weights.uk_target_loss_weight_receipt(
+                    prepared.target_rows,
+                    prepared.target_loss_weights,
+                    rule=str(context.params["target_weight_rule"]),
+                ),
+                # microcosm#1207: the family loss-share floors' check.
+                "family_loss_share_floors": prepared.family_loss_share_floor_receipt,
+            }
+        )
         payload = encode_problem(
             problem,
             entity_ids=ids,
@@ -571,13 +842,30 @@ class UKFullProblemKernel(_TargetKernel):
                 "mass_reason": prepared.mass_reason,
                 "target_loss_cap": doctrine.target_loss_cap,
                 "max_weight_ratio": doctrine.max_weight_ratio,
+                # microcosm#1240: the doctrine's scale rule and the row scales
+                # it yields (the default with the family floors), so the dense
+                # node solves under the rule the problem binds.
+                "scale_rule": doctrine.scale_rule,
+                "target_loss_scales": (
+                    None
+                    if prepared.target_loss_scales is None
+                    else np.asarray(
+                        prepared.target_loss_scales, dtype=np.float64
+                    ).tolist()
+                ),
+                "target_loss_scale_receipt": prepared.target_loss_scale_receipt,
                 "binding_adjudications": prepared.binding_adjudications,
                 "rung_surface": rung,
                 "bound_families": list(bound_families),
                 "measure_resolution": metadata["evidence"],
                 "cross_geography": cross,
-                "measure_exclusions": full["measure_exclusions"],
+                "measure_exclusions": {
+                    **full["measure_exclusions"],
+                    **(metadata.get("support_floor") or {}).get("exclusions", {}),
+                },
+                "support_floor": (metadata.get("support_floor") or {}).get("receipt"),
                 "calibration_year": full["calibration_year"],
+                **weight_receipt,
             },
         )
         return KernelResult(artifacts={"problem": payload})
@@ -586,30 +874,67 @@ class UKFullProblemKernel(_TargetKernel):
 def append_uk_target_nodes(
     graph: Graph,
     *,
-    population: str = "uk.full.expand",
+    population: str,
     calibration_year: int,
     time_period: str,
     geography_levels: tuple[str, ...] | None = None,
     target_families: tuple[str, ...] | None = None,
     engine_blocks: int = 1,
+    geographic_clones: int = 1,
     sample_fraction: float = 1.0,
     target_weight_rule: str = "uniform",
     optional_sources: tuple[str, ...] = (),
     review_date: str | None = None,
 ) -> Graph:
-    """Default all geographies. Scope is independent of K, k and solver outcomes."""
+    """Default all geographies. Scope is independent of K, k and solver outcomes.
+
+    ``population`` is the spine's version the targets read, the full build's
+    pool (microcosm#931). Where the graph declares the spine's transferred
+    gates, the measures take their admission: they refuse to read the version
+    unless that stored report admits it. ``geographic_clones`` is the spine's
+    clone count K: the measures refuse a frame that does not hold K clones,
+    at every block count, and ``engine_blocks`` must be one or K.
+    """
 
     if geography_levels is not None and not geography_levels:
         raise ValueError("An explicit geography selector must contain levels.")
     if target_families is not None and not target_families:
         raise ValueError("An explicit family selector must contain families.")
+    if (
+        isinstance(geographic_clones, bool)
+        or not isinstance(geographic_clones, int)
+        or geographic_clones < 1
+    ):
+        raise ValueError(
+            "The spine's geographic clone count K must be a positive integer."
+        )
+    if engine_blocks not in {1, geographic_clones}:
+        raise ValueError(
+            "Engine blocks must be one or one per geographic clone, "
+            f"K = {geographic_clones} (microcosm#931)."
+        )
     cells = population_columns(graph, population)
     slices = population_slices(cells)
     compile_sources = ("uk_ladder", "uk_ledger_facts", *optional_sources)
     common = {"time_period": time_period}
+    spine_gate_inputs: tuple[ArtifactInput, ...] = ()
+    spine_gate_params: dict[str, object] = {}
+    if any(node.id == "spine.gates.transferred" for node in graph.nodes):
+        from .graph_evidence import SPINE_GATE_REPORT_TYPE
+
+        gate = graph.node("spine.gates.transferred")
+        spine_gate_inputs = (
+            ArtifactInput("spine_gate", gate.id, "gate_report", SPINE_GATE_REPORT_TYPE),
+        )
+        spine_gate_params = {
+            "spine_gate_phase": "transferred",
+            "spine_gate_release_candidate": bool(gate.params["release_candidate"]),
+            "spine_gate_synthetic_smoke": bool(gate.params["synthetic_smoke"]),
+        }
     review_date = date.today().isoformat() if review_date is None else review_date
     date.fromisoformat(review_date)
-    contract_identity = load_country_spec("uk").fingerprint
+    # The solve fingerprint, as the target kernels hash it (microcosm#1301).
+    contract_identity = uk_solve_fingerprint()
     surface = ArtifactInput(
         "surface", "uk.full.target_compilation", "surface", TARGET_SURFACE_TYPE
     )
@@ -647,17 +972,13 @@ def append_uk_target_nodes(
             UKFullMeasureKernel.ref,
             population=population,
             inputs=slices,
-            params={**common, "engine_blocks": engine_blocks},
-            artifact_inputs=(
-                surface,
-                selection,
-                ArtifactInput(
-                    "geography_gate",
-                    "uk.full.geography_gate",
-                    "gate",
-                    GEOGRAPHY_GATE_TYPE,
-                ),
-            ),
+            params={
+                **common,
+                "engine_blocks": engine_blocks,
+                "geographic_clones": geographic_clones,
+                **spine_gate_params,
+            },
+            artifact_inputs=(surface, selection, *spine_gate_inputs),
             artifact_outputs=(ArtifactOutput("measures", MEASURE_TYPE),),
             description="Evaluate selected measures and compile temporary national contributions.",
         ),
@@ -670,6 +991,9 @@ def append_uk_target_nodes(
                 **common,
                 "sample_fraction": float(sample_fraction),
                 "target_weight_rule": target_weight_rule,
+                # The binding adjudications' review date; the rotated holdout
+                # inherits it with these parameters (microcosm#1278).
+                "review_date": review_date,
             },
             sources=("uk_ladder",),
             artifact_inputs=(

@@ -15,7 +15,6 @@ from microcosm.build.staging_cli import (
     validate_staging_arguments,
 )
 from microcosm.build.staging_storage import (
-    BestEffortUploadSession,
     HuggingFaceDatasetStorage,
     StagingRepositoryConfig,
 )
@@ -27,6 +26,7 @@ from microcosm.build.staging_v2 import (
     STAGING_CONTRACT_VERSION,
     STAGING_DOCUMENT_VERSION,
     StagingContentError,
+    StagingContentPolicy,
     StagingContractError,
     StagingReadBackError,
     StagingRunBundleWriterV2,
@@ -36,9 +36,11 @@ from microcosm.build.staging_v2 import (
     validate_v2_bundle,
     validate_v2_document,
 )
+from test_support.microcosm_build.emitter import FakeEmitterClient
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
+UK_STAGING = "policyengine/populace-uk-staging"
 
 ROOT = _TEST_PATHS.repository
 FIXTURE_ROOT = _TEST_PATHS.tests / "fixtures" / "staging"
@@ -103,8 +105,57 @@ def _recorder(tmp_path, **kwargs) -> StagingRunBundleWriterV2:
     return StagingRunBundleWriterV2(**defaults)
 
 
-def test_staging_run_bundle_writer_has_no_emitter_dependency() -> None:
+def _remote_recorder(tmp_path, emitter=None, **kwargs):
+    """A remote-mode recorder whose run files go to an in-memory emitter."""
+    emitter = emitter if emitter is not None else FakeEmitterClient()
+    options = {
+        "delivery_mode": "local_and_remote",
+        "repo_id": UK_STAGING,
+        "emitter_client": emitter,
+        **kwargs,
+    }
+    return _recorder(tmp_path, **options), emitter
+
+
+def _remote_files(emitter, repository=UK_STAGING) -> dict[str, bytes]:
+    return {
+        path: content
+        for (repo, path), content in emitter.hub_files.items()
+        if repo == repository
+    }
+
+
+class _AlteringEmitter(FakeEmitterClient):
+    """An emitter whose Hub copy of one path differs once it reads back."""
+
+    def __init__(self, path, alter) -> None:
+        super().__init__()
+        self.altered_path = path
+        self.alter = alter
+
+    def read_back_run_files(self, repository, run_id, *, wait_seconds=30.0):
+        key = (repository, self.altered_path)
+        self.hub_files[key] = self.alter(self.hub_files[key])
+        return super().read_back_run_files(
+            repository, run_id, wait_seconds=wait_seconds
+        )
+
+
+def test_staging_run_bundle_writer_sends_no_telemetry_events(tmp_path) -> None:
+    """The writer hands over its files; hosted telemetry stays the build's."""
     assert "emitter" not in inspect.signature(StagingRunBundleWriterV2).parameters
+    telemetry, emitter = _remote_recorder(tmp_path)
+    telemetry.stage("input_verification")
+    telemetry.complete()
+    telemetry.verify_remote()
+
+    assert emitter.run_file_requests
+    assert set(emitter.calls) <= {
+        "stage_run_files",
+        "run_files_receipt",
+        "read_back_run_files",
+    }
+    assert emitter.telemetry_messages == []
 
 
 def test_version_2_local_bundle_has_explicit_schemas_and_ordered_events(tmp_path):
@@ -304,14 +355,7 @@ def test_unknown_schema_version_is_incompatible():
 
 
 def test_running_document_cannot_report_completed_remote_read_back(tmp_path):
-    api = MemoryApi(tmp_path)
-    telemetry = _recorder(
-        tmp_path,
-        delivery_mode="local_and_remote",
-        repo_id="policyengine/populace-uk-staging",
-        api=api,
-        upload_interval_seconds=0,
-    )
+    telemetry, _ = _remote_recorder(tmp_path)
     telemetry.complete()
     telemetry.verify_remote()
     manifest = telemetry.validate_local_bundle()["run_manifest"]
@@ -351,68 +395,71 @@ def test_identifiers_and_paths_cannot_escape_contract_root(tmp_path):
 
 
 def test_remote_failures_are_best_effort_and_preserve_repository(tmp_path, capsys):
-    class FailingApi:
-        def upload_file(self, **kwargs):
-            raise RuntimeError("401 token=do-not-record")
-
-    telemetry = _recorder(
-        tmp_path,
-        delivery_mode="local_and_remote",
-        repo_id="policyengine/populace-uk-staging",
-        api=FailingApi(),
-        upload_interval_seconds=0,
+    telemetry, emitter = _remote_recorder(
+        tmp_path, FakeEmitterClient(accept_run_files=False)
     )
 
-    telemetry.stage("input_verification", force_upload=True)
+    telemetry.stage("input_verification")
 
     delivery = telemetry.delivery_summary
-    assert delivery["configured_repository"] == "policyengine/populace-uk-staging"
+    assert delivery["configured_repository"] == UK_STAGING
+    # The run start's three files, which the emitter did not accept, count as
+    # attempts; the stage event stays local.
+    assert len(emitter.run_file_requests) == 1
+    assert len(emitter.run_file_requests[-1].files) == 3
     assert delivery["upload_attempts"] == 3
     assert delivery["upload_successes"] == 0
     assert delivery["last_error_code"] == "UPLOAD_FAILED"
     assert telemetry.validate_local_bundle()["progress"]["status"] == "running"
-    assert "do-not-record" not in capsys.readouterr().err
+    assert "staging hand-over failed" in capsys.readouterr().err
+
+
+def test_a_build_without_an_emitter_records_the_failed_hand_over(tmp_path):
+    telemetry, _ = _remote_recorder(tmp_path, emitter_client=None)
+    telemetry.complete()
+
+    delivery = telemetry.delivery_summary
+    assert delivery["mode"] == "local_and_remote"
+    assert delivery["upload_successes"] == 0
+    assert delivery["last_error_code"] == "UPLOAD_FAILED"
+    assert telemetry.validate_local_bundle()["progress"]["status"] == "completed"
 
 
 def test_remote_read_back_validates_the_written_run(tmp_path):
-    api = MemoryApi(tmp_path)
-    telemetry = _recorder(
-        tmp_path,
-        delivery_mode="local_and_remote",
-        repo_id="policyengine/populace-uk-staging",
-        api=api,
-        upload_interval_seconds=0,
-    )
+    telemetry, emitter = _remote_recorder(tmp_path)
     telemetry.set_sample(_sample())
     telemetry.complete()
 
     telemetry.verify_remote()
 
-    assert isinstance(telemetry._upload_session, BestEffortUploadSession)
+    assert "read_back_run_files" in emitter.calls
+    assert {
+        (request.repository, request.run_id, request.prefix)
+        for request in emitter.run_file_requests
+    } == {(UK_STAGING, "uk-smoke-5-42", "runs")}
+    assert all(request.latest_pointer is None for request in emitter.run_file_requests)
+    assert all(request.run_index_entry is None for request in emitter.run_file_requests)
     assert telemetry.delivery_summary["read_back"] == "passed"
     assert telemetry.uploads_succeeded > 0
-    assert "runs/uk-smoke-5-42/run_manifest.json" in api.files
-    assert all(path.startswith("runs/uk-smoke-5-42/") for path in api.files)
-    remote_manifest = json.loads(api.files["runs/uk-smoke-5-42/run_manifest.json"])
+    remote = _remote_files(emitter)
+    assert "runs/uk-smoke-5-42/run_manifest.json" in remote
+    assert all(path.startswith("runs/uk-smoke-5-42/") for path in remote)
+    remote_manifest = json.loads(remote["runs/uk-smoke-5-42/run_manifest.json"])
     assert remote_manifest["delivery"]["read_back"] == "passed"
 
 
 def test_remote_read_back_requires_a_final_run_status(tmp_path):
-    api = MemoryApi(tmp_path)
-    telemetry = _recorder(
-        tmp_path,
-        delivery_mode="local_and_remote",
-        repo_id="policyengine/populace-uk-staging",
-        api=api,
-        upload_interval_seconds=0,
-    )
+    telemetry, emitter = _remote_recorder(tmp_path)
+    # Only the run's start has reached the emitter.
+    calls = list(emitter.calls)
+    files = dict(emitter.hub_files)
 
     with pytest.raises(StagingContractError, match="completed, blocked or failed"):
         telemetry.verify_remote()
 
     assert telemetry.delivery_summary["read_back"] == "not_requested"
-    assert api.files == {}
-    assert api.downloaded == []
+    assert emitter.hub_files == files
+    assert emitter.calls == calls
 
 
 @pytest.mark.parametrize("final_status", ["completed", "failed"])
@@ -467,121 +514,207 @@ def test_remote_read_back_rejects_schema_valid_content_changes(
     path,
     mutate,
 ):
-    api = MemoryApi(tmp_path)
-    telemetry = _recorder(
-        tmp_path,
-        delivery_mode="local_and_remote",
-        repo_id="policyengine/populace-uk-staging",
-        api=api,
-        upload_interval_seconds=0,
-    )
+    def altered(data):
+        document = json.loads(data)
+        mutate(document)
+        return json.dumps(document).encode()
+
+    telemetry, _ = _remote_recorder(tmp_path, _AlteringEmitter(path, altered))
     telemetry.complete()
-    download = telemetry._transport.download
 
-    def altered_download(path_in_repo, **kwargs):
-        data = download(path_in_repo, **kwargs)
-        if path_in_repo == path:
-            document = json.loads(data)
-            mutate(document)
-            return json.dumps(document).encode()
-        return data
-
-    telemetry._transport.download = altered_download
-
-    with pytest.raises(StagingReadBackError, match="does not match local"):
+    with pytest.raises(StagingReadBackError, match=f"differ.*{path}"):
         telemetry.verify_remote()
 
     assert telemetry.delivery_summary["read_back"] == "failed"
+    assert telemetry.delivery_summary["last_error_code"] == "READ_BACK_FAILED"
 
 
 def test_remote_producers_have_disjoint_run_scoped_upload_paths(tmp_path):
-    api = MemoryApi(tmp_path)
-    first = _recorder(
-        tmp_path / "first",
-        run_id="first",
-        candidate_id="first",
-        delivery_mode="local_and_remote",
-        repo_id="policyengine/populace-uk-staging",
-        api=api,
-        upload_interval_seconds=0,
+    emitter = FakeEmitterClient()
+    first, _ = _remote_recorder(
+        tmp_path / "first", emitter, run_id="first", candidate_id="shared"
     )
-    second = _recorder(
-        tmp_path / "second",
-        run_id="second",
-        candidate_id="second",
-        delivery_mode="local_and_remote",
-        repo_id="policyengine/populace-uk-staging",
-        api=api,
-        upload_interval_seconds=0,
+    second, _ = _remote_recorder(
+        tmp_path / "second", emitter, run_id="second", candidate_id="shared"
     )
 
     first_paths = {remote for _, remote in first._upload_paths()}
     second_paths = {remote for _, remote in second._upload_paths()}
 
-    assert first_paths.isdisjoint(second_paths)
-    assert all(path.startswith("runs/first/") for path in first_paths)
-    assert all(path.startswith("runs/second/") for path in second_paths)
+    filenames = ("run_manifest.json", "progress.json", "events.ndjson")
+    assert first_paths == {f"runs/first/{name}" for name in filenames}
+    assert second_paths == {f"runs/second/{name}" for name in filenames}
+    # The hand-over names the run to the emitter separately from these paths.
+    assert set(_remote_files(emitter)) == first_paths | second_paths
 
 
 def test_remote_delivery_matches_local_delivery_after_completion(tmp_path):
-    api = MemoryApi(tmp_path)
-    telemetry = _recorder(
-        tmp_path,
-        delivery_mode="local_and_remote",
-        repo_id="policyengine/populace-uk-staging",
-        api=api,
-        upload_interval_seconds=0,
-    )
+    telemetry, emitter = _remote_recorder(tmp_path)
 
     telemetry.complete()
 
+    # The documents carry the emitter's counts after the hand-over that
+    # delivered them; this emitter commits at once.
     expected = telemetry.delivery_summary
-    assert expected["upload_attempts"] == len(telemetry._upload_paths())
-    assert expected["upload_successes"] == expected["upload_attempts"]
+    assert expected["upload_successes"] == expected["upload_attempts"] > 0
+    remote = _remote_files(emitter)
     for filename in ("run_manifest.json", "progress.json"):
-        remote = json.loads(api.files[f"runs/uk-smoke-5-42/{filename}"])
-        assert remote["delivery"] == expected
+        document = json.loads(remote[f"runs/uk-smoke-5-42/{filename}"])
+        assert document["delivery"] == expected
+
+
+def test_delivery_counts_are_what_the_emitter_reported(tmp_path):
+    """Files the emitter has not committed yet do not count as delivered."""
+
+    class NotYetCommitted(FakeEmitterClient):
+        def _receipt(self, repository, run_id):
+            return {
+                **super()._receipt(repository, run_id),
+                "pending_files": 3,
+                "files_attempted": 0,
+                "files_committed": 0,
+                "commit_attempts": 0,
+                "commits": 0,
+            }
+
+    telemetry, emitter = _remote_recorder(tmp_path, NotYetCommitted())
+    telemetry.stage("input_verification")
+    telemetry.complete()
+
+    delivery = telemetry.delivery_summary
+    assert len(emitter.run_file_requests) >= 2
+    assert delivery["upload_attempts"] == delivery["upload_successes"] == 0
+    assert delivery["last_error_code"] is None
+    telemetry.validate_local_bundle()
 
 
 def test_remote_delivery_matches_local_delivery_after_read_back(tmp_path):
-    api = MemoryApi(tmp_path)
-    telemetry = _recorder(
-        tmp_path,
-        delivery_mode="local_and_remote",
-        repo_id="policyengine/populace-uk-staging",
-        api=api,
-        upload_interval_seconds=0,
-    )
+    telemetry, emitter = _remote_recorder(tmp_path)
     telemetry.complete()
 
-    counted_paths = len(telemetry._upload_paths())
     telemetry.verify_remote()
 
     expected = telemetry.delivery_summary
-    assert expected["upload_attempts"] == 3 * counted_paths
-    assert expected["upload_successes"] == expected["upload_attempts"]
+    assert expected["read_back"] == "passed"
+    assert expected["upload_successes"] == expected["upload_attempts"] > 0
+    remote = _remote_files(emitter)
     for filename in ("run_manifest.json", "progress.json"):
-        remote = json.loads(api.files[f"runs/uk-smoke-5-42/{filename}"])
-        assert remote["delivery"] == expected
+        document = json.loads(remote[f"runs/uk-smoke-5-42/{filename}"])
+        assert document["delivery"] == expected
 
 
-def test_remote_read_back_failure_is_explicit(tmp_path):
-    class UploadOnlyApi(MemoryApi):
-        def hf_hub_download(self, **kwargs):
-            raise RuntimeError("unavailable")
-
-    telemetry = _recorder(
-        tmp_path,
-        delivery_mode="local_and_remote",
-        repo_id="policyengine/populace-uk-staging",
-        api=UploadOnlyApi(tmp_path),
-        upload_interval_seconds=0,
-    )
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {
+            "status": "failed",
+            "files": 3,
+            "mismatched_paths": [],
+            "error_code": "REPOSITORY_UNAVAILABLE",
+        },
+        {"status": "pending", "files": 0, "mismatched_paths": [], "error_code": None},
+        {
+            "status": "unavailable",
+            "files": 0,
+            "mismatched_paths": [],
+            "error_code": None,
+        },
+    ],
+)
+def test_remote_read_back_failure_is_explicit(tmp_path, answer):
+    emitter = FakeEmitterClient()
+    emitter.read_back_answer = answer
+    telemetry, _ = _remote_recorder(tmp_path, emitter)
     telemetry.complete()
 
     with pytest.raises(StagingReadBackError, match="read-back failed"):
         telemetry.verify_remote()
     assert telemetry.delivery_summary["read_back"] == "failed"
+    assert telemetry.delivery_summary["last_error_code"] == "READ_BACK_FAILED"
+
+
+def test_read_back_fails_when_the_final_state_was_not_handed_over(tmp_path):
+    """The Hub can match what the emitter committed and still be stale."""
+
+    telemetry, emitter = _remote_recorder(tmp_path)
+    telemetry.stage("input_verification")
+    emitter.accept_run_files = False
+    telemetry.complete()
+
+    with pytest.raises(StagingReadBackError, match="not handed over"):
+        telemetry.verify_remote()
+    assert telemetry.delivery_summary["read_back"] == "failed"
+    assert telemetry.delivery_summary["last_error_code"] == "READ_BACK_FAILED"
+    assert "read_back_run_files" not in emitter.calls
+
+
+def test_remote_read_back_without_an_emitter_fails(tmp_path):
+    telemetry, _ = _remote_recorder(tmp_path, emitter_client=None)
+    telemetry.complete()
+
+    with pytest.raises(StagingReadBackError, match="read-back failed"):
+        telemetry.verify_remote()
+    assert telemetry.delivery_summary["read_back"] == "failed"
+
+
+def test_a_failed_refresh_after_a_passed_read_back_keeps_the_verified_delivery(
+    tmp_path, capsys
+):
+    """The read-back verdict owns the error code (microcosm#1301).
+
+    The refresh upload after a passed read-back is best effort. When it
+    fails, the delivery stays verified with no error code, the miss shows as
+    an attempt without a success, and the remote copy still shows the
+    delivery as it was before read-back; the run is not failed.
+    """
+
+    class RefreshFails(FakeEmitterClient):
+        def read_back_run_files(self, repository, run_id, *, wait_seconds=30.0):
+            answer = super().read_back_run_files(
+                repository, run_id, wait_seconds=wait_seconds
+            )
+            self.accept_run_files = False
+            return answer
+
+    telemetry, emitter = _remote_recorder(tmp_path, RefreshFails())
+    telemetry.set_sample(_sample())
+    telemetry.complete()
+
+    telemetry.verify_remote()
+
+    delivery = telemetry.delivery_summary
+    assert delivery["read_back"] == "passed"
+    assert delivery["last_error_code"] is None
+    assert delivery["upload_attempts"] > delivery["upload_successes"] > 0
+    bundle = telemetry.validate_local_bundle()
+    assert bundle["run_manifest"]["delivery"] == delivery
+    remote_manifest = json.loads(
+        _remote_files(emitter)["runs/uk-smoke-5-42/run_manifest.json"]
+    )
+    assert remote_manifest["delivery"]["read_back"] == "not_requested"
+    assert "staging hand-over failed" in capsys.readouterr().err
+
+
+def test_a_failed_read_back_keeps_its_error_code_through_later_uploads(tmp_path):
+    emitter = FakeEmitterClient()
+    emitter.read_back_answer = {
+        "status": "failed",
+        "files": 3,
+        "mismatched_paths": [],
+        "error_code": "REPOSITORY_UNAVAILABLE",
+    }
+    telemetry, _ = _remote_recorder(tmp_path, emitter)
+    telemetry.complete()
+    with pytest.raises(StagingReadBackError):
+        telemetry.verify_remote()
+
+    # A successful upload afterwards cannot clear the failed verdict's code.
+    telemetry._hand_over_run()
+
+    delivery = telemetry.delivery_summary
+    assert delivery["read_back"] == "failed"
+    assert delivery["last_error_code"] == "READ_BACK_FAILED"
+    assert telemetry.validate_local_bundle()["run_manifest"]["delivery"] == delivery
 
 
 def test_bundle_validation_checks_reviewed_artifact_digest(tmp_path):
@@ -623,10 +756,18 @@ def test_canonical_version_2_fixture_cases_validate():
         validate_v2_document(cases["unknown_version"])
 
 
-@pytest.mark.parametrize("version", ["v1", "v2", "v3"])
+@pytest.mark.parametrize("version", ["v2", "v3"])
 def test_contract_fixture_checksums_are_pinned(version):
     fixture_dir = FIXTURE_ROOT / version
-    for line in (fixture_dir / "SHA256SUMS").read_text().splitlines():
+    lines = (fixture_dir / "SHA256SUMS").read_text().splitlines()
+    assert lines, f"{version} SHA256SUMS has no entries"
+    on_disk = {
+        path.relative_to(fixture_dir).as_posix()
+        for path in fixture_dir.rglob("*")
+        if path.is_file() and path.name != "SHA256SUMS"
+    }
+    assert {line.split("  ", 1)[1] for line in lines} == on_disk
+    for line in lines:
         expected, relative_path = line.split("  ", 1)
         assert hashlib.sha256(
             (fixture_dir / relative_path).read_bytes()
@@ -802,15 +943,8 @@ def test_canonical_version_3_fixtures_are_reproducible():
     )
 
 
-def test_remote_read_back_downloads_every_run_scoped_file(tmp_path):
-    api = MemoryApi(tmp_path)
-    telemetry = _recorder(
-        tmp_path,
-        delivery_mode="local_and_remote",
-        repo_id="policyengine/populace-uk-staging",
-        api=api,
-        upload_interval_seconds=0,
-    )
+def test_remote_read_back_covers_every_run_scoped_file(tmp_path):
+    telemetry, emitter = _remote_recorder(tmp_path)
     diagnostic = tmp_path / "aggregate.json"
     diagnostic.write_text(json.dumps({"target_count": 3}))
     telemetry.add_artifact(
@@ -831,10 +965,23 @@ def test_remote_read_back_downloads_every_run_scoped_file(tmp_path):
     )
     telemetry.complete()
 
-    telemetry.verify_remote()
+    read_back = telemetry.verify_remote()
 
-    expected = {remote for _, remote in telemetry._upload_paths()}
-    assert set(api.downloaded) == expected
+    # Name every expected file independently of the writer's upload paths.
+    expected = {
+        f"runs/uk-smoke-5-42/{name}"
+        for name in (
+            "run_manifest.json",
+            "progress.json",
+            "events.ndjson",
+            "calibration_progress.json",
+            "artifacts/aggregate-diagnostics.json",
+        )
+    }
+    assert set(_remote_files(emitter)) == expected
+    assert emitter.committed_paths(UK_STAGING, "uk-smoke-5-42") == expected
+    assert read_back["files"] == len(expected)
+    assert telemetry.delivery_summary["read_back"] == "passed"
 
 
 @pytest.mark.parametrize(
@@ -846,13 +993,8 @@ def test_remote_read_back_downloads_every_run_scoped_file(tmp_path):
     ],
 )
 def test_remote_read_back_rejects_changed_declared_file(tmp_path, corrupt_path):
-    api = MemoryApi(tmp_path)
-    telemetry = _recorder(
-        tmp_path,
-        delivery_mode="local_and_remote",
-        repo_id="policyengine/populace-uk-staging",
-        api=api,
-        upload_interval_seconds=0,
+    telemetry, _ = _remote_recorder(
+        tmp_path, _AlteringEmitter(corrupt_path, lambda data: b"{}\n")
     )
     diagnostic = tmp_path / "aggregate.json"
     diagnostic.write_text(json.dumps({"target_count": 3}))
@@ -873,15 +1015,8 @@ def test_remote_read_back_rejects_changed_declared_file(tmp_path, corrupt_path):
         }
     )
     telemetry.complete()
-    download = telemetry._transport.download
 
-    def altered_download(path_in_repo):
-        data = download(path_in_repo)
-        return b"{}\n" if path_in_repo == corrupt_path else data
-
-    telemetry._transport.download = altered_download
-
-    with pytest.raises(StagingReadBackError, match="does not match local"):
+    with pytest.raises(StagingReadBackError, match=f"differ.*{corrupt_path}"):
         telemetry.verify_remote()
 
     assert telemetry.delivery_summary["read_back"] == "failed"
@@ -899,23 +1034,15 @@ def test_version_2_storage_prefix_is_fixed_to_runs(tmp_path):
 
 
 def test_version_2_accepts_explicit_configuration_for_another_country(tmp_path):
-    repo_id = "example/populace-ca-staging"
-    api = MemoryApi(tmp_path, repo_id=repo_id)
-    telemetry = _recorder(
-        tmp_path,
-        country_code="CA",
-        delivery_mode="local_and_remote",
-        repo_id=repo_id,
-        api=api,
-        upload_interval_seconds=0,
-    )
+    repo_id = "example/microcosm-ca-staging"
+    telemetry, emitter = _remote_recorder(tmp_path, country_code="CA", repo_id=repo_id)
 
     telemetry.complete()
 
     manifest = telemetry.validate_local_bundle()["run_manifest"]
     assert manifest["country_code"] == "CA"
     assert manifest["delivery"]["configured_repository"] == repo_id
-    assert api.files
+    assert _remote_files(emitter, repo_id)
 
 
 def test_version_2_cli_uses_country_owned_repository_configuration(monkeypatch):
@@ -929,30 +1056,9 @@ def test_version_2_cli_uses_country_owned_repository_configuration(monkeypatch):
 
     args = parser.parse_args([])
     assert args.staging_repo_id == "example/configured-staging"
-    assert args.staging_upload_interval_seconds == 30.0
     assert not hasattr(args, "staging_prefix")
     with pytest.raises(SystemExit):
         parser.parse_args(["--staging-prefix", "candidate-runs"])
-
-
-def test_version_2_cli_lets_a_long_running_command_slow_its_upload_cadence():
-    """A multi-hour solve at 30 s exhausts the Hub's commit budget (v20 run)."""
-
-    repository = StagingRepositoryConfig(
-        default_repo_id="example/default-staging",
-        repo_id_environment_variable="EXAMPLE_STAGING_REPO_ID",
-    )
-    parser = argparse.ArgumentParser()
-    add_staging_arguments(
-        parser, repository=repository, default_upload_interval_seconds=300
-    )
-    assert parser.parse_args([]).staging_upload_interval_seconds == 300.0
-    assert (
-        parser.parse_args(
-            ["--staging-upload-interval-seconds", "45"]
-        ).staging_upload_interval_seconds
-        == 45.0
-    )
 
 
 def test_typed_artifacts_reject_one_scalar_individual_record(tmp_path):
@@ -1004,266 +1110,420 @@ def test_staged_dataset_cli_follows_the_staging_mode_switch(monkeypatch):
         parse(["--staged-dataset-repo-id", " "])
 
 
-class CommitApi(MemoryApi):
-    """MemoryApi plus the commit surface the staged-dataset lane uses."""
-
-    def __init__(self, root: Path, repo_id: str = "example/private") -> None:
-        super().__init__(root, repo_id)
-        self.sha = "1" * 40
-        self.commits: list[tuple[str, str | None, list[str]]] = []
-
-    def file_exists(self, *, repo_id, filename, repo_type):
-        assert repo_id == self.repo_id and repo_type == "dataset"
-        return filename in self.files
-
-    def repo_info(self, *, repo_id, repo_type):
-        assert repo_id == self.repo_id and repo_type == "dataset"
-        return {"sha": self.sha}
-
-    def create_commit(
-        self, *, repo_id, operations, commit_message, repo_type, parent_commit
-    ):
-        assert repo_id == self.repo_id and repo_type == "dataset"
-        paths = []
-        for operation in operations:
-            self.files[operation.path_in_repo] = Path(
-                operation.path_or_fileobj
-            ).read_bytes()
-            paths.append(operation.path_in_repo)
-        self.commits.append((commit_message, parent_commit, paths))
-        self.sha = "2" * 40
-        return {"oid": self.sha}
-
-
-def test_storage_commits_several_files_at_once_and_reports_the_revision(tmp_path):
-    from huggingface_hub import CommitOperationAdd
-
-    api = CommitApi(tmp_path)
+def test_storage_only_reads_a_staged_file_through_the_hub_cache(tmp_path):
+    """Staged bundles go to the build's emitter, which owns every Hub write and
+    the credential checks; the storage only fetches a staged bundle's files."""
+    api = MemoryApi(tmp_path, "example/private")
+    api.files["staged/run/b.h5"] = b"binary"
     storage = HuggingFaceDatasetStorage("example/private", api=api)
-    first = tmp_path / "a.json"
-    second = tmp_path / "b.h5"
-    first.write_text("{}")
-    second.write_bytes(b"binary")
-
-    assert storage.head_revision() == "1" * 40
-    assert storage.file_exists("staged/run/a.json") is False
-    revision = storage.commit(
-        [
-            CommitOperationAdd(
-                path_in_repo="staged/run/a.json", path_or_fileobj=str(first)
-            ),
-            CommitOperationAdd(
-                path_in_repo="staged/run/b.h5", path_or_fileobj=str(second)
-            ),
-        ],
-        message="Stage run",
-        parent_commit="1" * 40,
-    )
-    assert revision == "2" * 40
-    assert api.commits == [
-        ("Stage run", "1" * 40, ["staged/run/a.json", "staged/run/b.h5"])
-    ]
-    assert storage.file_exists("staged/run/b.h5") is True
     assert storage.download_file("staged/run/b.h5").read_bytes() == b"binary"
+    assert api.downloaded == ["staged/run/b.h5"]
+    for removed in (
+        "upload",
+        "commit",
+        "file_exists",
+        "head_revision",
+        "last_commit",
+        "credential_role",
+        "credential_can_write",
+    ):
+        assert not hasattr(storage, removed), removed
 
 
-def test_storage_reports_the_credential_role_when_the_backend_can(tmp_path):
-    class RoleApi(CommitApi):
-        def whoami(self):
-            return {"name": "x", "auth": {"accessToken": {"role": "read"}}}
-
-    assert (
-        HuggingFaceDatasetStorage(
-            "example/private", api=RoleApi(tmp_path)
-        ).credential_role()
-        == "read"
+def _add_aggregate_artifact(telemetry, tmp_path, name):
+    source = tmp_path / f"{name}.json"
+    source.write_text(json.dumps({"target_count": 3, "mean_loss": 0.25}))
+    telemetry.add_artifact(
+        name,
+        source,
+        artifact_kind="aggregate_diagnostics",
+        classification="aggregate",
     )
-    assert (
-        HuggingFaceDatasetStorage(
-            "example/private", api=CommitApi(tmp_path)
-        ).credential_role()
-        is None
-    )
-
-
-def test_storage_commit_refuses_a_revisionless_backend(tmp_path):
-    class NoRevision(CommitApi):
-        def create_commit(self, **kwargs):
-            return {"oid": ""}
-
-    storage = HuggingFaceDatasetStorage("example/private", api=NoRevision(tmp_path))
-    with pytest.raises(RuntimeError, match="no revision"):
-        storage.commit([], message="empty")
-
-
-@pytest.mark.parametrize(
-    ("token", "expected"),
-    [
-        ({"role": "read"}, False),
-        ({"role": "write"}, True),
-        (
-            {
-                "role": "fineGrained",
-                "fineGrained": {"global": ["repo.write"], "scoped": []},
-            },
-            True,
-        ),
-        (
-            {
-                "role": "fineGrained",
-                "fineGrained": {
-                    "global": [],
-                    "scoped": [
-                        {
-                            "entity": {"type": "org", "name": "example"},
-                            "permissions": ["repo.write"],
-                        }
-                    ],
-                },
-            },
-            True,
-        ),
-        (
-            {
-                "role": "fineGrained",
-                "fineGrained": {
-                    "global": [],
-                    "scoped": [
-                        {
-                            "entity": {"type": "dataset", "name": "example/private"},
-                            "permissions": ["repo.content.read", "repo.write"],
-                        }
-                    ],
-                },
-            },
-            True,
-        ),
-        (
-            {
-                "role": "fineGrained",
-                "fineGrained": {
-                    "global": ["discussion.write"],
-                    "scoped": [
-                        {
-                            "entity": {"type": "user", "name": "someone"},
-                            "permissions": ["repo.write"],
-                        }
-                    ],
-                },
-            },
-            False,
-        ),
-        (
-            {
-                "role": "fineGrained",
-                "fineGrained": {
-                    "global": [],
-                    "scoped": [
-                        {
-                            "entity": {"type": "org", "name": "example"},
-                            "permissions": ["repo.content.read"],
-                        }
-                    ],
-                },
-            },
-            False,
-        ),
-        ({"role": "mystery"}, None),
-    ],
-)
-def test_storage_reads_whether_the_credential_can_write_this_repository(
-    tmp_path, token, expected
-):
-    class TokenApi(CommitApi):
-        def whoami(self):
-            return {"name": "x", "auth": {"accessToken": token}}
-
-    storage = HuggingFaceDatasetStorage("example/private", api=TokenApi(tmp_path))
-    assert storage.credential_can_write() is expected
-    # No whoami on the backend: the scope is unknown, never assumed.
-    assert (
-        HuggingFaceDatasetStorage(
-            "example/private", api=CommitApi(tmp_path)
-        ).credential_can_write()
-        is None
-    )
-
-
-class _RateLimitedApi(MemoryApi):
-    """Fail the next ``failures_left`` writes, as a rate-limited Hub does."""
-
-    def __init__(self, root: Path) -> None:
-        super().__init__(root)
-        self.failures_left = 0
-        self.calls = 0
-
-    def upload_file(self, **kwargs):
-        self.calls += 1
-        if self.failures_left > 0:
-            self.failures_left -= 1
-            raise RuntimeError("429 rate limited token=do-not-record")
-        super().upload_file(**kwargs)
 
 
 def _paused_remote_recorder(tmp_path):
-    api = _RateLimitedApi(tmp_path)
-    sleeps: list[float] = []
-    telemetry = _recorder(
-        tmp_path,
-        delivery_mode="local_and_remote",
-        repo_id="policyengine/populace-uk-staging",
-        api=api,
-        upload_interval_seconds=0,
-        sleep=sleeps.append,
-    )
+    emitter = FakeEmitterClient(accept_run_files=False)
+    telemetry, _ = _remote_recorder(tmp_path, emitter)
     telemetry.set_sample(_sample())
-    # Three consecutive failures pause remote writes for the rest of the run.
-    api.failures_left = 3
-    telemetry.stage("calibrating", force_upload=True)
+    # Three consecutive hand-overs the emitter does not accept (the run's
+    # start and two artifacts) pause the run's hand-overs until its final
+    # state.
+    for name in ("first-summary", "second-summary"):
+        _add_aggregate_artifact(telemetry, tmp_path, name)
     assert telemetry.delivery_summary["last_error_code"] == "UPLOAD_FAILED"
-    calls_paused = api.calls
-    telemetry.stage("diagnostics", force_upload=True)
-    assert api.calls == calls_paused
-    return telemetry, api, sleeps
+    requests_paused = len(emitter.run_file_requests)
+    _add_aggregate_artifact(telemetry, tmp_path, "third-summary")
+    assert len(emitter.run_file_requests) == requests_paused == 3
+    return telemetry, emitter
 
 
-def test_completion_flushes_the_terminal_state_after_paused_uploads(tmp_path):
+def test_completion_hands_over_the_final_state_after_paused_hand_overs(tmp_path):
     """The v20 last-mile gap: a paused run left its remote copy 'running'."""
 
-    telemetry, api, sleeps = _paused_remote_recorder(tmp_path)
-    # The first terminal attempt meets the limit again; the second, after a
-    # backed-off wait, lands.
-    api.failures_left = 3
+    telemetry, emitter = _paused_remote_recorder(tmp_path)
+    emitter.accept_run_files = True
     telemetry.complete()
-    assert sleeps == [15.0]
+
+    remote = _remote_files(emitter)
     prefix = telemetry.repo_run_prefix
-    assert json.loads(api.files[f"{prefix}/progress.json"])["status"] == "completed"
-    assert {f"{prefix}/run_manifest.json", f"{prefix}/events.ndjson"} <= set(api.files)
+    assert json.loads(remote[f"{prefix}/progress.json"])["status"] == "completed"
+    assert {f"{prefix}/run_manifest.json", f"{prefix}/events.ndjson"} <= set(remote)
+    assert emitter.run_file_requests[-2].flush is True
     delivery = telemetry.delivery_summary
     assert delivery["last_error_code"] is None
     assert delivery["upload_successes"] >= 3
     assert delivery["upload_attempts"] > delivery["upload_successes"]
 
 
-def test_failure_flushes_the_terminal_state_after_paused_uploads(tmp_path):
-    telemetry, api, sleeps = _paused_remote_recorder(tmp_path)
+def test_failure_hands_over_the_final_state_after_paused_hand_overs(tmp_path):
+    telemetry, emitter = _paused_remote_recorder(tmp_path)
+    emitter.accept_run_files = True
     telemetry.fail(RuntimeError("solver exploded"))
-    assert sleeps == []
     prefix = telemetry.repo_run_prefix
-    assert json.loads(api.files[f"{prefix}/progress.json"])["status"] == "failed"
+    remote = _remote_files(emitter)
+    assert json.loads(remote[f"{prefix}/progress.json"])["status"] == "failed"
     assert telemetry.delivery_summary["last_error_code"] is None
 
 
-def test_terminal_flush_gives_up_after_bounded_attempts(tmp_path, capsys):
-    telemetry, api, sleeps = _paused_remote_recorder(tmp_path)
-    api.failures_left = 100
+def test_a_final_state_the_emitter_does_not_accept_stays_local(tmp_path, capsys):
+    telemetry, emitter = _paused_remote_recorder(tmp_path)
     telemetry.complete()
-    assert sleeps == [15.0, 60.0]
-    assert telemetry.repo_run_prefix + "/progress.json" not in api.files
+    assert len(emitter.run_file_requests) == 4
+    assert telemetry.repo_run_prefix + "/progress.json" not in _remote_files(emitter)
     delivery = telemetry.delivery_summary
     assert delivery["last_error_code"] == "UPLOAD_FAILED"
     err = capsys.readouterr().err
-    assert "terminal state did not reach" in err
-    assert "do-not-record" not in err
-    # The local bundle is complete whatever the Hub did.
+    assert "final state was not handed over" in err
+    # The local bundle is complete whatever the emitter did.
     assert telemetry.validate_local_bundle()["progress"]["status"] == "completed"
+
+
+def _remote_run(tmp_path, emitter):
+    """A remote run handing its files to ``emitter``."""
+    return _recorder(
+        tmp_path,
+        delivery_mode="local_and_remote",
+        repo_id=UK_STAGING,
+        emitter_client=emitter,
+    )
+
+
+def test_the_run_start_is_handed_over_and_flushed(tmp_path):
+    """The run's folder exists on the Hub from its start, whatever follows."""
+    emitter = FakeEmitterClient()
+
+    telemetry = _remote_run(tmp_path, emitter)
+
+    # The start's hand-over, then the two documents that carry the delivery
+    # counts once more, since the emitter's commit changed them.
+    start, refresh = emitter.run_file_requests
+    assert start.flush is True and refresh.flush is True
+    assert {"run_manifest.json", "progress.json", "events.ndjson"} <= {
+        item.relative_path for item in start.files
+    }
+    assert {item.relative_path for item in refresh.files} == {
+        "run_manifest.json",
+        "progress.json",
+    }
+    prefix = telemetry.repo_run_prefix
+    progress = json.loads(_remote_files(emitter)[f"{prefix}/progress.json"])
+    assert (progress["status"], progress["current_stage"]) == ("running", "created")
+
+
+def test_only_the_start_result_files_and_end_are_handed_over(tmp_path):
+    """Progress between those points stays local, however long the run takes."""
+    emitter = FakeEmitterClient()
+    telemetry = _remote_run(tmp_path, emitter)
+    prefix = telemetry.repo_run_prefix
+    after_start = len(emitter.run_file_requests)
+
+    telemetry.stage("input_loading")
+    for epoch in range(1, 4):
+        telemetry.calibration_progress(
+            {"kind": "calibration_epoch", "epoch": epoch, "epochs": 3, "loss": 1.0}
+        )
+    telemetry.stage("diagnostics")
+    assert len(emitter.run_file_requests) == after_start
+
+    summary = tmp_path / "fit_summary.json"
+    summary.write_text(json.dumps({"targets": 3, "loss": 0.5}))
+    telemetry.add_artifact(
+        "fit_summary",
+        summary,
+        artifact_kind="aggregate_diagnostics",
+        classification="aggregate",
+    )
+    after_result = len(emitter.run_file_requests)
+    assert after_result > after_start
+    remote = _remote_files(emitter)
+    assert f"{prefix}/artifacts/fit_summary.json" in remote
+    manifest = json.loads(remote[f"{prefix}/run_manifest.json"])
+    assert [item["logical_name"] for item in manifest["artifacts"]] == ["fit_summary"]
+
+    telemetry.stage("release_check_evaluation")
+    assert len(emitter.run_file_requests) == after_result
+
+    telemetry.complete()
+    assert len(emitter.run_file_requests) > after_result
+    assert all(request.flush for request in emitter.run_file_requests)
+    remote = _remote_files(emitter)
+    progress = json.loads(remote[f"{prefix}/progress.json"])
+    assert (progress["status"], progress["current_stage"]) == ("completed", "complete")
+    calibration = json.loads(remote[f"{prefix}/calibration_progress.json"])
+    assert [row["epoch"] for row in calibration["events"]] == [1, 2, 3]
+
+
+def test_the_writer_has_no_commit_interval_clock_or_forced_stage_option():
+    """Every hand-over is forced, so neither an interval nor a flag applies."""
+    parameters = inspect.signature(StagingRunBundleWriterV2).parameters
+    assert "upload_interval_seconds" not in parameters
+    assert "monotonic" not in parameters
+    assert (
+        "force_upload"
+        not in inspect.signature(StagingRunBundleWriterV2.stage).parameters
+    )
+    assert (
+        "force_upload"
+        not in inspect.signature(StagingRunBundleWriterV2.add_artifact).parameters
+    )
+
+
+def test_the_staging_options_have_no_upload_interval():
+    parser = argparse.ArgumentParser()
+    add_staging_arguments(
+        parser,
+        repository=StagingRepositoryConfig(
+            default_repo_id=UK_STAGING,
+            repo_id_environment_variable="UK_STAGING_REPO_ID",
+        ),
+    )
+
+    assert "staging_upload_interval_seconds" not in vars(parser.parse_args([]))
+    with pytest.raises(SystemExit):
+        parser.parse_args(["--staging-upload-interval-seconds", "30"])
+
+
+def _closed_remote_run(tmp_path, emitter):
+    telemetry = _recorder(
+        tmp_path,
+        delivery_mode="local_and_remote",
+        repo_id=UK_STAGING,
+        emitter_client=emitter,
+    )
+    telemetry.complete()
+    return telemetry
+
+
+def test_a_completed_run_confirms_that_the_hub_holds_its_final_state(tmp_path):
+    emitter = FakeEmitterClient()
+    telemetry = _closed_remote_run(tmp_path, emitter)
+    assert callable(getattr(telemetry, "confirm_final_commit", None))
+
+    check = telemetry.confirm_final_commit(wait_seconds=120.0)
+
+    assert check.confirmed is True
+    assert check.reason is None
+    assert check.files_compared > 0
+    assert emitter.read_back_waits == [120.0]
+    # The opt-in read-back (--staging-read-back) keeps its own record.
+    assert telemetry.delivery_summary["read_back"] == "not_requested"
+
+
+def test_an_unconfirmed_final_commit_warns_without_raising(tmp_path, capsys):
+    emitter = FakeEmitterClient()
+    emitter.read_back_answer = {
+        "status": "failed",
+        "files": 3,
+        "mismatched_paths": [],
+        "error_code": "REPOSITORY_UNAVAILABLE",
+    }
+    telemetry = _closed_remote_run(tmp_path, emitter)
+    assert callable(getattr(telemetry, "confirm_final_commit", None))
+
+    check = telemetry.confirm_final_commit(wait_seconds=30.0)
+
+    assert check.confirmed is False
+    assert check.reason == "REPOSITORY_UNAVAILABLE"
+    assert telemetry.delivery_summary["read_back"] == "not_requested"
+    assert telemetry.validate_local_bundle()["progress"]["status"] == "completed"
+    err = capsys.readouterr().err
+    assert "final commit" in err and "not confirmed" in err
+
+
+def test_a_final_state_the_emitter_refused_is_not_read_back(tmp_path):
+    emitter = FakeEmitterClient()
+    telemetry = _recorder(
+        tmp_path,
+        delivery_mode="local_and_remote",
+        repo_id=UK_STAGING,
+        emitter_client=emitter,
+    )
+    emitter.accept_run_files = False
+    telemetry.complete()
+    assert callable(getattr(telemetry, "confirm_final_commit", None))
+
+    check = telemetry.confirm_final_commit(wait_seconds=120.0)
+
+    assert check.confirmed is False
+    assert check.reason == "not_handed_over"
+    assert "read_back_run_files" not in emitter.calls
+
+
+def test_a_local_only_run_has_no_final_commit_to_confirm(tmp_path):
+    telemetry = _recorder(tmp_path)
+    telemetry.complete()
+    assert callable(getattr(telemetry, "confirm_final_commit", None))
+
+    assert telemetry.confirm_final_commit(wait_seconds=120.0) is None
+
+
+class _MissingCredential(FakeEmitterClient):
+    """An emitter with no Hugging Face credential: every commit stays pending."""
+
+    def _receipt(self, repository, run_id):
+        return {
+            **super()._receipt(repository, run_id),
+            "pending_files": 3,
+            "last_error_code": "CREDENTIAL_MISSING",
+        }
+
+
+def test_a_receipt_check_confirms_without_reading_the_hub_back(tmp_path):
+    """The check after an interrupt: the Hub comparison can outlast the grace."""
+    emitter = FakeEmitterClient()
+    telemetry = _closed_remote_run(tmp_path, emitter)
+
+    assert "read_back" in inspect.signature(telemetry.confirm_final_commit).parameters
+    check = telemetry.confirm_final_commit(wait_seconds=30.0, read_back=False)
+
+    assert check.confirmed is True
+    assert check.method == "receipt"
+    assert "read_back_run_files" not in emitter.calls
+
+
+def test_a_missing_credential_ends_the_check_at_once(tmp_path):
+    """Waiting cannot help a commit that has no credential."""
+    emitter = _MissingCredential()
+    telemetry = _closed_remote_run(tmp_path, emitter)
+
+    check = telemetry.confirm_final_commit(wait_seconds=120.0)
+
+    assert check.confirmed is False
+    assert check.reason == "CREDENTIAL_MISSING"
+    assert "read_back_run_files" not in emitter.calls
+
+
+_MEBIBYTE = 1024 * 1024
+
+
+def _policy(**options) -> StagingContentPolicy:
+    """A content policy with the reviewed-table options, which version 2 needs."""
+    try:
+        return StagingContentPolicy(**options)
+    except TypeError:
+        pytest.fail(f"StagingContentPolicy takes no {sorted(options)}")
+
+
+def _json_file(path: Path, payload) -> Path:
+    path.write_text(json.dumps(payload))
+    return path
+
+
+def _validate(policy, logical_name, source) -> bytes:
+    return policy.validate_artifact(
+        logical_name=logical_name,
+        artifact_kind="aggregate_diagnostics",
+        source=source,
+        classification="aggregate",
+    )
+
+
+def test_a_reviewed_aggregate_table_may_hold_rows(tmp_path) -> None:
+    policy = _policy(aggregate_tables={"demographics": 5 * _MEBIBYTE})
+    rows = {"age_bands": [{"band": "0-4", "weighted_people": 19.5e6}]}
+
+    _validate(policy, "demographics", _json_file(tmp_path / "demographics.json", rows))
+
+    with pytest.raises(StagingContentError, match="record array"):
+        _validate(policy, "input_coverage", _json_file(tmp_path / "other.json", rows))
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        {"states": [{"state": "CA", "token": "not for the repository"}]},
+        {"bands": [{"name": "A. Person", "age": 41}]},
+        {"summary": {"households": [{"weight": 1.0}]}},
+    ],
+    ids=["sensitive key", "individual record", "row collection"],
+)
+def test_a_reviewed_table_still_passes_every_other_check(tmp_path, rows) -> None:
+    policy = _policy(aggregate_tables={"demographics": 5 * _MEBIBYTE})
+
+    with pytest.raises(StagingContentError):
+        _validate(policy, "demographics", _json_file(tmp_path / "rows.json", rows))
+
+
+def test_a_reviewed_table_has_its_own_size_limit_up_to_the_emitters(tmp_path) -> None:
+    policy = _policy(aggregate_tables={"calibration_diagnostics": 32 * _MEBIBYTE})
+    large = _json_file(
+        tmp_path / "large.json",
+        {"targets": [{"name": f"t{index}", "target": 1.0} for index in range(250_000)]},
+    )
+    assert 5 * _MEBIBYTE < large.stat().st_size < 32 * _MEBIBYTE
+
+    _validate(policy, "calibration_diagnostics", large)
+    policy.validate_remote_file(
+        "runs/run-1/artifacts/calibration_diagnostics.json", large.read_bytes()
+    )
+    with pytest.raises(StagingContentError, match="byte limit"):
+        policy.validate_remote_file("runs/run-1/events.ndjson", large.read_bytes())
+    with pytest.raises(StagingContractError, match="emitter"):
+        _policy(aggregate_tables={"calibration_diagnostics": 33 * _MEBIBYTE})
+
+
+def test_a_bundle_with_a_reviewed_table_validates_under_its_own_policy(
+    tmp_path,
+) -> None:
+    policy = _policy(aggregate_tables={"demographics": 5 * _MEBIBYTE})
+    recorder = _recorder(tmp_path, content_policy=policy)
+    recorder.add_artifact(
+        "demographics",
+        _json_file(tmp_path / "demographics.json", {"age_bands": [{"band": "0-4"}]}),
+        artifact_kind="aggregate_diagnostics",
+        classification="aggregate",
+    )
+    recorder.complete()
+
+    recorder.validate_local_bundle()
+    with pytest.raises(StagingContentError, match="record array"):
+        validate_staging_bundle(tmp_path / "telemetry", recorder.run_id)
+
+
+def test_an_artifact_past_the_emitters_request_limit_stays_out(tmp_path) -> None:
+    """The emitter refuses a whole hand-over past its request limit, documents
+    included, so an artifact that would take the run there is refused alone."""
+    recorder = _recorder(tmp_path, content_policy=_policy(max_artifact_bytes=100))
+    first = _json_file(tmp_path / "first.json", {"note": "a" * 60})
+    second = _json_file(tmp_path / "second.json", {"note": "b" * 60})
+    recorder.add_artifact(
+        "first", first, artifact_kind="validation_summary", classification="aggregate"
+    )
+    # Replacing an artifact counts only its new bytes.
+    recorder.add_artifact(
+        "first", first, artifact_kind="validation_summary", classification="aggregate"
+    )
+
+    with pytest.raises(StagingContentError, match="request limit"):
+        recorder.add_artifact(
+            "second",
+            second,
+            artifact_kind="validation_summary",
+            classification="aggregate",
+        )
+
+    manifest = json.loads(
+        (recorder.run_dir / "run_manifest.json").read_text(encoding="utf-8")
+    )
+    assert [artifact["logical_name"] for artifact in manifest["artifacts"]] == ["first"]
+    assert not (recorder.run_dir / "artifacts" / "second.json").exists()

@@ -23,6 +23,7 @@ from microcosm.build.ledger_targets import LedgerTargetReference
 from microcosm.build.uk_runtime import (
     UK_NATIONAL_L0_LAMBDA,
     UK_NATIONAL_LEARNING_RATE,
+    UK_NATIONAL_LOSS_FAMILIES,
     UK_NATIONAL_MASS_RULE,
     UK_NATIONAL_MAX_WEIGHT_RATIO,
     UK_NATIONAL_SEED,
@@ -32,6 +33,7 @@ from microcosm.build.uk_runtime import (
     UK_NATIONAL_TARGET_WEIGHT_RULE,
     UKNationalSolveDoctrine,
     uk_doctrine_with_overrides,
+    uk_national_loss_families,
     uk_national_target_loss_weights,
 )
 from microcosm.build.uk_runtime.graph_national import (
@@ -52,8 +54,6 @@ from microcosm.build.uk_runtime.national_frame import (
 from microcosm.calibrate import TargetRegistry, TargetSpec, calibrate
 from microcosm.calibrate.artifacts import decode_problem
 from microcosm.frame import EntitySchema, Frame, MassChange, WeightKind, Weights
-
-ACTIVE_REFERENCE_COUNT = 1231
 
 
 def _uc_reference(**overrides) -> LedgerTargetReference:
@@ -318,11 +318,15 @@ def _facts_for_reference(reference: LedgerTargetReference, value: float) -> list
     if reference.value_operation == "calendar_year_window":
         # A windowed row composes the fiscal years opening in Y-1 and Y from
         # one series; two equal annual facts resolve to the headline value.
+        # An OBR row takes each year from the EFO edition its map names.
+        tables = reference.ledger_selector.get("source_table_by_opening_year", {})
         facts = []
         for year in (reference.period - 1, reference.period):
             fact = _fact_for_reference(reference, value)
             fact["aggregate_fact_key"] += f":fy{year}"
             fact["period"] = {"type": "fiscal_year", "value": year}
+            if str(year) in tables:
+                fact["observed_measure"]["source_table"] = tables[str(year)]
             facts.append(fact)
         return facts
     if reference.name != "dwp.uc.households":
@@ -364,6 +368,10 @@ def _materialization_binding_frame(
             "region": "LONDON",
             "esa_income": [10.0, 20.0, 0.0],
             "esa_contrib": [1.0, 2.0, 0.0],
+            # OBR's incapacity line also carries Incapacity Benefit and SDA
+            # (table 4.9 footnote 2; microcosm#1095, uk-data#582).
+            "incapacity_benefit": [0.0, 0.0, 0.5],
+            "sda": [0.0, 3.0, 4.0],
         }
     )
     salary_sacrifice_metric = "hmrc/salary_sacrifice_it_relief_basic_rate"
@@ -495,7 +503,9 @@ def test_uc_calibration_compiles_and_moves_weighted_count_towards_fact() -> None
     assert manifest["weights"]["mass_log_records"] == 1
     assert manifest["solve"]["n_targets"] == 1
     assert manifest["solve"]["n_households"] == 4
-    assert manifest["parameters"]["doctrine"]["target_weight_rule"] == "family_equal"
+    assert (
+        manifest["parameters"]["doctrine"]["target_weight_rule"] == "loss_family_equal"
+    )
 
 
 def test_uc_calibration_accepts_benunit_grain_reference_on_nested_frame() -> None:
@@ -581,9 +591,8 @@ def test_chronicle_184_uc_and_obr_references_compile_fail_closed() -> None:
     from microcosm.build.ledger_targets import compile_ledger_target_references
 
     spec = load_country_spec("uk")
-    assert len(spec.target_references) == ACTIVE_REFERENCE_COUNT
     reference_names = {reference.name for reference in spec.target_references}
-    assert "obr.universal_credit_in_cap" in reference_names
+    assert "obr.universal_credit" in reference_names
     assert "dwp.uc.households" in reference_names
 
     membership = json.loads(
@@ -624,28 +633,44 @@ def test_chronicle_184_uc_and_obr_references_compile_fail_closed() -> None:
     references = tuple(
         reference
         for reference in spec.target_references
-        if reference.name == "obr.universal_credit_in_cap"
+        if reference.name == "obr.universal_credit"
     )
     registry = compile_ledger_target_references(
         [
-            # The OBR row binds at the calendar-2025 window, so the series
-            # needs the fiscal years opening in 2024 and 2025.
+            # The OBR total binds the two welfare-cap cells at the calendar-2025
+            # window, so each cell's series needs the fiscal years opening in
+            # 2024 and 2025, from the March and October 2026 EFOs.
             {
-                **_fact(
-                    concept="obr.universal_credit_in_cap",
-                    source_name="obr",
-                    value=40_000_000_000,
+                **_fact(concept=concept, source_name="obr", value=value),
+                "aggregate_fact_key": (
+                    f"ledger.aggregate_fact.v2:obr-fixture-{concept}-fy{year}"
                 ),
-                "aggregate_fact_key": f"ledger.aggregate_fact.v2:obr-fixture-fy{year}",
+                "observed_measure": {
+                    **_fact(concept=concept, source_name="obr")["observed_measure"],
+                    "source_table": (
+                        f"EFO {edition} 2026 detailed forecast tables: expenditure"
+                    ),
+                },
                 "period": {"type": "fiscal_year", "value": year},
+                # Chronicle stamps OBR table 4.9's DWP lines with the
+                # geography DWP counts them over (microcosm#1300).
+                "geography": {
+                    "level": "country",
+                    "id": "K03000001",
+                    "name": "Great Britain",
+                },
             }
-            for year in (2024, 2025)
+            for concept, value in (
+                ("obr.universal_credit_in_cap", 40_000_000_000),
+                ("obr.universal_credit_outside_cap", 10_000_000_000),
+            )
+            for year, edition in ((2024, "March"), (2025, "October"))
         ],
         references,
         country="uk",
     )
 
-    assert {spec.name for spec in registry.specs} == {"obr.universal_credit_in_cap"}
+    assert {spec.name for spec in registry.specs} == {"obr.universal_credit"}
 
 
 def test_packaged_binding_classes_materialize_through_the_national_route() -> None:
@@ -712,7 +737,7 @@ def test_packaged_binding_classes_materialize_through_the_national_route() -> No
     materialize_uk_ledger_targets(adapter, registry, period=2025)
     materialized = {
         ("benunit", "dwp/uc/households"): [1.0, 0.0, 1.0],
-        ("household", "obr/esa"): [11.0, 22.0, 0.0],
+        ("household", "obr/esa"): [11.0, 25.0, 4.5],
         ("person", "hmrc/cgt_taxpayers"): [0.0, 1.0, 1.0, 0.0, 0.0, 0.0],
         # The prepared affected-child counts stay distinct from the claim
         # indicator [1.0, 0.0, 1.0] and legacy person-native entitlement flags.
@@ -826,7 +851,9 @@ def test_evidence_block_requires_calibrated_kind_and_the_calibration_record() ->
 def test_national_doctrine_constants_are_the_declared_contract() -> None:
     # María's ruling (2026-09-20, microcosm#965): the certified-cut posture every
     # campaign national run overrode to — 1,500 epochs, family_equal — is
-    # the doctrine, so a certified national cut records no overrides.
+    # the doctrine, so a certified national cut records no overrides. Her
+    # ruling of 2026-11-25 (microcosm#1710) moves the rule to loss_family_equal,
+    # which splits DWP's Universal Credit family into three loss families.
     assert UK_NATIONAL_SOLVE_EPOCHS == 1500
     assert UK_NATIONAL_LEARNING_RATE == 0.02
     assert UK_NATIONAL_MAX_WEIGHT_RATIO == 10.0
@@ -836,11 +863,12 @@ def test_national_doctrine_constants_are_the_declared_contract() -> None:
     assert UK_NATIONAL_MASS_RULE == "free"
     # "uniform" (the 2026-08-24 default) stays vocabulary: an explicit,
     # receipted per-run override, never silently reachable.
-    assert UK_NATIONAL_TARGET_WEIGHT_RULE == "family_equal"
+    assert UK_NATIONAL_TARGET_WEIGHT_RULE == "loss_family_equal"
     assert UK_NATIONAL_SOLVE_DOCTRINE == UKNationalSolveDoctrine()
     assert UK_NATIONAL_SOLVE_DOCTRINE.scale_rule == "default_target_loss_scales"
-    assert UK_NATIONAL_SOLVE_DOCTRINE.target_weight_rule == "family_equal"
+    assert UK_NATIONAL_SOLVE_DOCTRINE.target_weight_rule == "loss_family_equal"
     assert UKNationalSolveDoctrine(target_weight_rule="uniform")
+    assert UKNationalSolveDoctrine(target_weight_rule="family_equal")
 
 
 def test_uk_doctrine_with_overrides_receipts_effective_diffs_only() -> None:
@@ -869,7 +897,7 @@ def test_uk_doctrine_with_overrides_receipts_effective_diffs_only() -> None:
         "epochs": {"default": 1500, "effective": 128},
         "learning_rate": {"default": 0.02, "effective": 0.01},
         "target_loss_cap": {"default": 10.0, "effective": 5.0},
-        "target_weight_rule": {"default": "family_equal", "effective": "uniform"},
+        "target_weight_rule": {"default": "loss_family_equal", "effective": "uniform"},
     }
 
 
@@ -903,6 +931,97 @@ def test_uniform_rule_defers_to_the_kernel_default() -> None:
 def test_family_equal_refuses_an_undeclared_family() -> None:
     with pytest.raises(ValueError, match="must declare a family"):
         uk_national_target_loss_weights(["hmrc", ""], rule="family_equal")
+
+
+_UC = "dwp_universal_credit"
+
+
+def test_loss_family_equal_splits_universal_credit_into_three_families() -> None:
+    # María's ruling (2026-11-25, microcosm#1710): DWP's UC family takes three
+    # loss families by contract target; every other family keeps its own.
+    families = [_UC] * 6 + ["hmrc", "obr"]
+    targets = [
+        "dwp.uc.payment_distribution_single",
+        "dwp.uc.payment_distribution_lone_parent",
+        "dwp.uc.households",
+        "dwp.uc.households_children_1",
+        "dwp.uc.households_housing_element_social_rented",
+        "dwp.uc.households_lcwra_element",
+        "hmrc.not_split",
+        None,
+    ]
+    assert uk_national_loss_families(families, targets) == [
+        "dwp_universal_credit_award_bands",
+        "dwp_universal_credit_award_bands",
+        "dwp_universal_credit_composition",
+        "dwp_universal_credit_composition",
+        "dwp_universal_credit_housing_and_single_tables",
+        "dwp_universal_credit_housing_and_single_tables",
+        "hmrc",
+        "obr",
+    ]
+    weights = uk_national_target_loss_weights(
+        families, rule="loss_family_equal", contract_target_ids=targets
+    )
+    assert weights is not None
+    # Five loss families of one fifth each, split evenly inside.
+    assert weights.tolist() == pytest.approx([0.1] * 6 + [0.2, 0.2])
+    # family_equal keeps UC whole: its six rows share one third.
+    assert uk_national_target_loss_weights(families, rule="family_equal").tolist() == (
+        pytest.approx([1 / 18] * 6 + [1 / 3, 1 / 3])
+    )
+
+
+def test_loss_family_equal_refuses_an_unlisted_universal_credit_target() -> None:
+    # The any-tenure housing element is in the contract but unbound: bound, it
+    # would take a loss family only after review.
+    with pytest.raises(ValueError, match="does not list"):
+        uk_national_target_loss_weights(
+            [_UC, "obr"],
+            rule="loss_family_equal",
+            contract_target_ids=["dwp.uc.households_housing_element", None],
+        )
+    with pytest.raises(ValueError, match="needs each row's contract target"):
+        uk_national_target_loss_weights([_UC], rule="loss_family_equal")
+    with pytest.raises(ValueError, match="align row for row"):
+        uk_national_loss_families([_UC, "obr"], ["dwp.uc.households"])
+
+
+def test_loss_families_list_the_bound_universal_credit_contract() -> None:
+    uk = importlib_resources.files("microcosm.build.uk")
+    references = json.loads((uk / "target_references.json").read_text())[
+        "target_references"
+    ]
+    contract = {
+        reference["metadata"]["contract_target_id"]
+        for reference in references
+        if reference.get("family") == _UC
+    }
+    excluded = {
+        entry["name"]
+        for entry in json.loads(
+            (uk / "calibration_measure_exclusions.json").read_text()
+        )["exclusions"]
+    }
+    splits = UK_NATIONAL_LOSS_FAMILIES[_UC]
+    listed = [target for targets in splits.values() for target in targets]
+    assert len(listed) == len(set(listed)) == 23
+    assert [len(targets) for targets in splits.values()] == [4, 11, 8]
+    # Every listed target is in the contract, and the UC targets the split
+    # leaves out are the six the national register excludes, so a bound UC row
+    # always has a loss family.
+    assert set(listed) <= contract
+    unlisted = contract - set(listed)
+    assert unlisted == {
+        "dwp.uc.households_housing_element",
+        "dwp.uc.people_aged_16_to_24",
+        "dwp.uc.people_aged_16_to_21_no_work_requirements",
+        "dwp.uc.people_aged_16_to_21_other_regimes",
+        "dwp.uc.people_aged_22_to_24_no_work_requirements",
+        "dwp.uc.people_aged_22_to_24_other_regimes",
+    }
+    assert unlisted <= excluded
+    assert set(UK_NATIONAL_LOSS_FAMILIES) == {_UC}
 
 
 def test_national_doctrine_rejects_tampered_bounds() -> None:

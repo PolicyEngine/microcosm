@@ -6,6 +6,7 @@ import copy
 import hashlib
 import json
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
@@ -13,11 +14,18 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from microcosm.calibrate.geography_constants import US_STATE_FIPS_TO_POSTAL
+from microcosm.build.ledger_cells import one_row_per_cell, restricting
+from microcosm.calibrate.geography_constants import (
+    US_STATE_FIPS_TO_NAME,
+    US_STATE_FIPS_TO_POSTAL,
+)
 
 SOURCE_CONGRESSIONAL_DISTRICT_PREFIX = "5001700US"
 CURRENT_CONGRESSIONAL_DISTRICT_PREFIX = "5001900US"
 CURRENT_CONGRESSIONAL_DISTRICT_VINTAGE = "119th_congress"
+#: The Congress whose plan ``CURRENT_CONGRESSIONAL_DISTRICT_PREFIX`` identifies,
+#: as the Census Bureau's district names spell it.
+CURRENT_CONGRESS_NAME = "119th Congress"
 #: The packaged default crosswalk, built from Census sources by
 #: ``tools/build_us_congressional_district_vintage_crosswalk.py`` and shipped
 #: under ``microcosm.build.us_runtime.data``. See the sibling ``.provenance.json``
@@ -32,6 +40,9 @@ CONGRESSIONAL_DISTRICT_VINTAGE_CROSSWALK_SHA256_ATTR = (
 CONGRESSIONAL_DISTRICT_VINTAGE_TARGET_ATTR = (
     "populace_congressional_district_vintage_target"
 )
+#: The key of a lineage contribution that names the other source facts of its
+#: row: copies of one quantity at one source district, which count one time.
+_COPIES_KEY = "also_given_by"
 
 
 def load_congressional_district_vintage_crosswalk(path: str | Path) -> pd.DataFrame:
@@ -118,6 +129,14 @@ _BOTH_VINTAGE_AT_LARGE_STATE_FIPS = frozenset(
     {"02", "10", "11", "38", "46", "50", "56"}
 )
 _PACKAGED_CROSSWALK_DISTRICT_COUNT = 436
+
+#: The Census Bureau numbers a non-voting delegate seat 98: the District of
+#: Columbia's district is ``1198``. The packaged crosswalk, like every district
+#: id in Microcosm, numbers each at-large seat ``00``. Chronicle's district
+#: packages use the Census number since PolicyEngine/chronicle#451, so a
+#: source fact at seat 98 is read at the seat 00 of its state (microcosm#1760).
+CENSUS_DELEGATE_DISTRICT = "98"
+AT_LARGE_DISTRICT = "00"
 
 
 def _district_roster_by_state(geoids: pd.Series) -> dict[str, list[str]]:
@@ -227,6 +246,24 @@ def translate_congressional_district_facts_to_current_vintage(
     source districts into one current district. Derived pieces are therefore
     aggregated before returning so downstream target compilation sees one fact
     per current geography/measure slice.
+
+    A slice is one quantity, whatever way a source row writes a dimension
+    that restricts nothing: a row that states ``income_range=all`` and a row
+    that leaves the dimension out add into one fact. Two facts of one
+    quantity at one district would reach the target compile as one target
+    shape, and it would keep one of them (review of microcosm#1791).
+
+    A source district counts one time. The rows of one quantity at one
+    source district are one row (:func:`microcosm.build.ledger_cells.one_row_per_cell`):
+    rows that give one value are copies, and the translated fact names the
+    copies of the row that it adds; rows that give different values refuse
+    the compile. Before, the translation added each of them, so a copy of a
+    row under a second fact id gave its district two times the value, and a
+    published total of the file hid it (review of microcosm#1791).
+
+    Raises:
+        LedgerRowConflictError: If the rows of one quantity at one source
+            district give different values.
     """
 
     prepared_crosswalk = _prepare_crosswalk(
@@ -247,8 +284,7 @@ def translate_congressional_district_facts_to_current_vintage(
         )
     }
     passthrough: list[dict[str, Any]] = []
-    translated: dict[tuple[str, ...], dict[str, Any]] = {}
-    contribution_order: list[tuple[str, ...]] = []
+    source_rows_read: list[_SourceDistrictRow] = []
     for fact in materialized_facts:
         geography = _mapping_at(fact, "geography")
         geography_id = str(geography.get("id") or "")
@@ -264,13 +300,39 @@ def translate_congressional_district_facts_to_current_vintage(
                 "Unsupported congressional-district geography id "
                 f"{geography_id!r}; expected {source_prefix!r} or {target_prefix!r}."
             )
-        source_rows = rows_by_source.get(geography_id)
-        if source_rows is None:
+        crosswalk_id = crosswalk_source_geography_id(
+            geography_id, source_prefix=source_prefix
+        )
+        if crosswalk_id not in rows_by_source:
             raise ValueError(
                 f"CD vintage crosswalk is missing source geography {geography_id!r}."
             )
-        source_value = _required_numeric_value(fact)
-        for row in source_rows.to_dict("records"):
+        source_rows_read.append(
+            _SourceDistrictRow(
+                fact=fact,
+                geography_id=geography_id,
+                crosswalk_id=crosswalk_id,
+                value=_required_numeric_value(fact),
+            )
+        )
+    translated: dict[tuple[str, ...], dict[str, Any]] = {}
+    # The keys of each quantity at each current district: one key, or one for
+    # each way that its source rows write a dimension that restricts nothing.
+    spellings: dict[tuple[str, ...], list[tuple[str, ...]]] = {}
+    # One row for each quantity at each source district, so the sums below
+    # count a source district one time.
+    for source_row, copies in one_row_per_cell(
+        source_rows_read,
+        cell=lambda row: (
+            row.crosswalk_id,
+            *_translated_quantity_key(row.fact, target_geography_id=""),
+        ),
+        row_id=lambda row: _source_record_id(row.fact),
+        value=lambda row: row.value,
+        step="the congressional district crosswalk (one quantity at one source district)",
+    ):
+        fact = source_row.fact
+        for row in rows_by_source[source_row.crosswalk_id].to_dict("records"):
             target_geography_id = str(row["target_geography_id"])
             share = float(row["share"])
             key = _translated_fact_key(
@@ -281,24 +343,155 @@ def translate_congressional_district_facts_to_current_vintage(
             if target_fact is None:
                 target_fact = _translated_fact_shell(
                     fact,
-                    source_geography_id=geography_id,
+                    source_geography_id=source_row.geography_id,
                     target_geography_id=target_geography_id,
                     target_vintage=target_vintage,
                     crosswalk_basis=crosswalk_basis,
                     key=key,
                 )
                 translated[key] = target_fact
-                contribution_order.append(key)
-            target_fact["value"] = _numeric_value(target_fact) + source_value * share
+                spellings.setdefault(
+                    _translated_quantity_key(
+                        fact, target_geography_id=target_geography_id
+                    ),
+                    [],
+                ).append(key)
+            target_fact["value"] = (
+                _numeric_value(target_fact) + source_row.value * share
+            )
             _append_lineage_contribution(
                 target_fact,
                 source_fact=fact,
-                source_geography_id=geography_id,
+                source_geography_id=source_row.geography_id,
                 target_geography_id=target_geography_id,
                 share=share,
                 crosswalk_basis=crosswalk_basis,
+                copies=tuple(_source_record_id(copy_.fact) for copy_ in copies),
             )
-    return tuple([*passthrough, *(translated[key] for key in contribution_order)])
+    return tuple(
+        [
+            *passthrough,
+            *(
+                _one_fact_of_a_quantity([translated[key] for key in sorted(keys)])
+                for keys in spellings.values()
+            ),
+        ]
+    )
+
+
+@dataclass(frozen=True)
+class _SourceDistrictRow:
+    """One source-plan district fact that the translation reads.
+
+    ``crosswalk_id`` is the district as the crosswalk names it (seat 98 is
+    read at seat 00), and ``value`` the fact's value as a number.
+    """
+
+    fact: Mapping[str, Any]
+    geography_id: str
+    crosswalk_id: str
+    value: float
+
+
+def prepare_congressional_district_vintage_crosswalk(
+    crosswalk: pd.DataFrame | Iterable[Mapping[str, Any]],
+    *,
+    source_prefix: str = SOURCE_CONGRESSIONAL_DISTRICT_PREFIX,
+    target_prefix: str = CURRENT_CONGRESSIONAL_DISTRICT_PREFIX,
+) -> pd.DataFrame:
+    """Check a crosswalk and read it into a frame, one time.
+
+    The translation and :func:`congressional_district_plans` accept a frame or
+    any iterable of row mappings. A one-shot iterable can be read only one
+    time, so a caller that needs both reads the crosswalk here and passes the
+    frame to each.
+    """
+
+    return _prepare_crosswalk(
+        crosswalk,
+        source_prefix=source_prefix,
+        target_prefix=target_prefix,
+    )
+
+
+@dataclass(frozen=True)
+class CongressionalDistrictPlans:
+    """The district ids of the two plans that a crosswalk joins.
+
+    ``source`` holds the old plan's districts and ``current`` the current
+    plan's, as the crosswalk names them.
+    :func:`translate_congressional_district_facts_to_current_vintage` puts
+    every district fact on a ``current`` id, so a district file that covers
+    every district holds one row of each source district before the
+    translation and one row of each current district after it.
+    """
+
+    source: frozenset[str]
+    current: frozenset[str]
+
+
+def congressional_district_plans(
+    crosswalk: pd.DataFrame | Iterable[Mapping[str, Any]],
+    *,
+    source_prefix: str = SOURCE_CONGRESSIONAL_DISTRICT_PREFIX,
+    target_prefix: str = CURRENT_CONGRESSIONAL_DISTRICT_PREFIX,
+) -> CongressionalDistrictPlans:
+    """The districts of the old and the current plan, as the crosswalk names them."""
+
+    prepared = _prepare_crosswalk(
+        crosswalk,
+        source_prefix=source_prefix,
+        target_prefix=target_prefix,
+    )
+    return CongressionalDistrictPlans(
+        source=frozenset(prepared["source_geography_id"]),
+        current=frozenset(prepared["target_geography_id"]),
+    )
+
+
+def congressional_district_vintage_sources(
+    fact: Mapping[str, Any],
+    *,
+    source_prefix: str = SOURCE_CONGRESSIONAL_DISTRICT_PREFIX,
+) -> tuple[str, ...]:
+    """The source districts that the translation added into a fact.
+
+    One entry for each source row that the crosswalk sent to this fact's
+    district, the state-total proxies included, as the crosswalk names the
+    source district (seat 98 is read at seat 00). The translation reads the
+    copies of a row as one row, so a source district is here one time. The
+    translation writes them in the fact's lineage. A fact that did not come
+    through the crosswalk has none.
+    """
+
+    contributions = (
+        _mapping_at(fact, "lineage").get("congressional_district_vintage_contributions")
+        or ()
+    )
+    return tuple(
+        crosswalk_source_geography_id(
+            str(contribution.get("source_geography_id") or ""),
+            source_prefix=source_prefix,
+        )
+        for contribution in contributions
+    )
+
+
+def crosswalk_source_geography_id(geography_id: str, *, source_prefix: str) -> str:
+    """The crosswalk's id of a source district: seat 98 is read at seat 00.
+
+    Any other id is returned as it is. The translated fact keeps the source
+    id in its lineage.
+    """
+
+    geoid = geography_id.removeprefix(source_prefix)
+    if (
+        geography_id.startswith(source_prefix)
+        and len(geoid) == 4
+        and geoid[2:] == CENSUS_DELEGATE_DISTRICT
+    ):
+        return f"{source_prefix}{geoid[:2]}{AT_LARGE_DISTRICT}"
+    return geography_id
 
 
 def _with_state_total_proxy_source_districts(
@@ -307,7 +500,22 @@ def _with_state_total_proxy_source_districts(
     prepared_crosswalk: pd.DataFrame,
     source_prefix: str,
 ) -> tuple[Mapping[str, Any], ...]:
-    """Add source-vintage CD proxy facts for states absent from source CD rows."""
+    """Add source-plan district facts for the one-seat states that a source lacks.
+
+    In a state with one seat, the state and its district are one area, so a
+    state total is the seat's value. Each source of SOI district rows (a
+    record set) fills the one seat of a state where it gives no district
+    row, from each SOI state total of a shape that its own district rows
+    have, in whichever record set that total sits. The gaps of a source are
+    its own: the district rows of another source in the state neither stop
+    nor make its fill. A state total never fills a seat in a state where its
+    own record set gives a district row: the seat row would be a second row
+    of that source at the seat. The state
+    rows stay, and bind at their own level. With one source of district
+    rows, as on the pinned feeds, a seat is filled where no SOI district row
+    sits. Two sources that then give one seat two values are refused after
+    the compile (:mod:`microcosm.build.ledger_cells`).
+    """
 
     source_ids_by_state: dict[str, set[str]] = {}
     for source_id in prepared_crosswalk["source_geography_id"].drop_duplicates():
@@ -315,47 +523,55 @@ def _with_state_total_proxy_source_districts(
         source_ids_by_state.setdefault(
             _source_state_fips(source_id, source_prefix=source_prefix), set()
         ).add(source_id)
-
-    source_cd_states_with_facts = {
-        _source_state_fips(
-            str(_mapping_at(fact, "geography").get("id") or ""),
-            source_prefix=source_prefix,
-        )
-        for fact in facts
-        if _is_source_soi_congressional_district_fact(
-            fact,
-            source_prefix=source_prefix,
-        )
-    }
-    source_cd_shapes = {
-        _proxy_shape_key(fact)
-        for fact in facts
-        if _is_source_soi_congressional_district_fact(
-            fact,
-            source_prefix=source_prefix,
-        )
-    }
-    proxy_source_by_state = {
+    one_seat = {
         state_fips: next(iter(source_ids))
         for state_fips, source_ids in source_ids_by_state.items()
-        if len(source_ids) == 1 and state_fips not in source_cd_states_with_facts
+        if len(source_ids) == 1
     }
-    if not proxy_source_by_state:
+
+    # The states and the shapes of each source's district rows.
+    district_sources: dict[str, tuple[set[str], set[tuple[str, ...]]]] = {}
+    for fact in facts:
+        if not _is_source_soi_congressional_district_fact(
+            fact,
+            source_prefix=source_prefix,
+        ):
+            continue
+        states, shapes = district_sources.setdefault(
+            _str_at(fact, "layout", "record_set_id"), (set(), set())
+        )
+        states.add(
+            _source_state_fips(
+                str(_mapping_at(fact, "geography").get("id") or ""),
+                source_prefix=source_prefix,
+            )
+        )
+        shapes.add(_proxy_shape_key(fact))
+    # The shapes that a source lacks in each one-seat state.
+    gaps: dict[str, set[tuple[str, ...]]] = {}
+    for states, shapes in district_sources.values():
+        for state_fips in one_seat.keys() - states:
+            gaps.setdefault(state_fips, set()).update(shapes)
+    if not gaps:
         return facts
 
+    # A state total fills a seat only where its own record set gives no
+    # district row in that state: there, its seat row would be a second row
+    # of the same source at the seat.
     proxy_facts = [
         _state_total_proxy_source_district_fact(
             fact,
-            source_geography_id=source_geography_id,
+            source_geography_id=one_seat[state_fips],
             source_prefix=source_prefix,
         )
         for fact in facts
-        for state_fips in [_state_fips_from_fact(fact)]
-        for source_geography_id in [proxy_source_by_state.get(state_fips or "")]
-        if source_geography_id is not None
-        and _is_state_proxy_candidate_fact(fact)
-        and source_cd_shapes
-        and _proxy_shape_key(fact) in source_cd_shapes
+        if _is_state_proxy_candidate_fact(fact)
+        and (state_fips := _state_fips_from_fact(fact) or "") in gaps
+        and _proxy_shape_key(fact) in gaps[state_fips]
+        and state_fips
+        not in district_sources.get(
+            _str_at(fact, "layout", "record_set_id"), (set(), set())
+        )[0]
     ]
     if not proxy_facts:
         return facts
@@ -368,6 +584,9 @@ def _state_total_proxy_source_district_fact(
     source_geography_id: str,
     source_prefix: str,
 ) -> dict[str, Any]:
+    # The copy keeps every field it does not rewrite. On a chronicle.consumer_fact.v5
+    # row that includes package_dimension_value_labels (microcosm#1509), still
+    # keyed by the state row's values; no code reads it, so no label changes.
     proxy = copy.deepcopy(dict(fact))
     source_geoid = source_geography_id.removeprefix(source_prefix)
     state_geography_id = str(_mapping_at(fact, "geography").get("id") or "")
@@ -468,13 +687,20 @@ def _source_state_fips(source_geography_id: str, *, source_prefix: str) -> str:
 
 
 def _proxy_shape_key(fact: Mapping[str, Any]) -> tuple[str, ...]:
+    """The quantity of a fact, as the fill of a one-seat state compares it.
+
+    A dimension whose value restricts nothing (``all``, or empty) is left
+    out, so a state total that states ``income_range=all`` has the shape of
+    district rows that leave it out (review of microcosm#1791).
+    """
+
     return (
         _source_name(fact),
         _measure_id(fact),
         _str_at(fact, "entity", "name"),
         _str_at(fact, "aggregation", "method"),
         _soi_return_universe(fact),
-        json.dumps(_mapping_at(fact, "dimensions"), sort_keys=True),
+        json.dumps(restricting(_mapping_at(fact, "dimensions")), sort_keys=True),
         json.dumps(_mapping_at(fact, "universe_constraints"), sort_keys=True),
     )
 
@@ -613,11 +839,17 @@ def _translated_fact_shell(
     crosswalk_basis: str,
     key: tuple[str, ...],
 ) -> dict[str, Any]:
+    # The copy keeps every field it does not rewrite. On a chronicle.consumer_fact.v5
+    # row that includes package_dimension_value_labels (microcosm#1509): package
+    # wording for the group-by district stays keyed by the source district's id,
+    # not the target's. No code reads the field (labels come from
+    # dimension_value_labels and layout.groupby_value_label, rewritten below), so
+    # no label changes; as with v4's geography.publisher_name, it is left as is.
     translated = copy.deepcopy(dict(fact))
     target_geoid = target_geography_id.removeprefix(
         CURRENT_CONGRESSIONAL_DISTRICT_PREFIX
     )
-    target_geography_label = _congressional_district_label(target_geography_id)
+    target_geography_label = congressional_district_label(target_geography_id)
     geography = dict(_mapping_at(translated, "geography"))
     geography["id"] = target_geography_id
     geography["level"] = "congressional_district"
@@ -672,23 +904,45 @@ def _translated_fact_shell(
     return translated
 
 
-def _congressional_district_label(geography_id: str) -> str:
-    """Return a reviewed display label for a Census congressional-district ID."""
+def congressional_district_label(geography_id: str) -> str:
+    """The Census Bureau's name for a current congressional district.
+
+    The Census Bureau names a 119th Congress district "Congressional District
+    1 (119th Congress), Alabama", an at-large seat "Congressional District (at
+    Large) (119th Congress), Alaska", and the District of Columbia's
+    non-voting seat (district ``00`` here, Census's ``98``) "Delegate District
+    (at Large) (119th Congress), District of Columbia". Chronicle's ACS
+    district facts carry these names for the same ids. The IRS SOI district
+    rows translated here and the ACS local release's population targets both
+    take their label from this function, so each district has one label
+    across target sources (microcosm#1335).
+    """
 
     geoid = geography_id.removeprefix(CURRENT_CONGRESSIONAL_DISTRICT_PREFIX)
-    if len(geoid) != 4 or not geoid.isdigit():
+    if (
+        not geography_id.startswith(CURRENT_CONGRESSIONAL_DISTRICT_PREFIX)
+        or len(geoid) != 4
+        or not geoid.isdigit()
+    ):
         raise ValueError(
             f"Invalid current congressional-district geography id {geography_id!r}."
         )
     state_fips, district = geoid[:2], geoid[2:]
-    postal = US_STATE_FIPS_TO_POSTAL.get(state_fips)
-    if postal is None:
+    state_name = US_STATE_FIPS_TO_NAME.get(state_fips)
+    if state_name is None:
         raise ValueError(
             f"Unknown state FIPS code in congressional-district id {geography_id!r}."
         )
     if district == "00":
-        return f"{postal} at-large congressional district"
-    return f"{postal} congressional district {int(district)}"
+        seat = (
+            "Delegate District"
+            if US_STATE_FIPS_TO_POSTAL[state_fips] == "DC"
+            else "Congressional District"
+        )
+        district_name = f"{seat} (at Large)"
+    else:
+        district_name = f"Congressional District {int(district)}"
+    return f"{district_name} ({CURRENT_CONGRESS_NAME}), {state_name}"
 
 
 def _append_lineage_contribution(
@@ -699,29 +953,72 @@ def _append_lineage_contribution(
     target_geography_id: str,
     share: float,
     crosswalk_basis: str,
+    copies: tuple[str, ...] = (),
+) -> None:
+    """Add one source row to a translated fact's lineage.
+
+    ``copies`` names the other source facts that give the same row
+    (:data:`_COPIES_KEY`). A row with no copy has no such key, so the lineage
+    of a feed with no copies is as it was.
+    """
+
+    contribution = {
+        "source_record_id": _source_record_id(source_fact),
+        "source_geography_id": source_geography_id,
+        "target_geography_id": target_geography_id,
+        "share": share,
+        "basis": crosswalk_basis,
+    }
+    if copies:
+        contribution[_COPIES_KEY] = sorted(copies)
+    _set_lineage_contributions(
+        target_fact, [*_lineage_contributions(target_fact), contribution]
+    )
+
+
+def _lineage_contributions(fact: Mapping[str, Any]) -> list[Any]:
+    return list(
+        _mapping_at(fact, "lineage").get("congressional_district_vintage_contributions")
+        or []
+    )
+
+
+def _set_lineage_contributions(
+    target_fact: dict[str, Any], contributions: list[Any]
 ) -> None:
     lineage = dict(_mapping_at(target_fact, "lineage"))
-    contributions = list(
-        lineage.get("congressional_district_vintage_contributions") or []
-    )
-    contributions.append(
-        {
-            "source_record_id": _source_record_id(source_fact),
-            "source_geography_id": source_geography_id,
-            "target_geography_id": target_geography_id,
-            "share": share,
-            "basis": crosswalk_basis,
-        }
-    )
     lineage["congressional_district_vintage_contributions"] = contributions
     lineage["source_record_ids"] = sorted(
         {
-            str(contribution["source_record_id"])
+            str(source_record_id)
             for contribution in contributions
-            if contribution.get("source_record_id")
+            for source_record_id in (
+                contribution.get("source_record_id"),
+                *(contribution.get(_COPIES_KEY) or ()),
+            )
+            if source_record_id
         }
     )
     target_fact["lineage"] = lineage
+
+
+def _one_fact_of_a_quantity(pieces: list[dict[str, Any]]) -> dict[str, Any]:
+    """One translated fact from the pieces of one quantity at one district.
+
+    The pieces differ only in how their source rows write a dimension that
+    restricts nothing, and the caller gives them in key order. The first one
+    gives the fact its id and its fields, so feed order does not choose; the
+    values add, and the fact names the source rows of every piece. One piece,
+    the case of a file that writes its rows one way, is returned as it is.
+    """
+
+    fact, *others = pieces
+    for other in others:
+        fact["value"] = _numeric_value(fact) + _numeric_value(other)
+        _set_lineage_contributions(
+            fact, [*_lineage_contributions(fact), *_lineage_contributions(other)]
+        )
+    return fact
 
 
 def _translated_fact_key(
@@ -729,6 +1026,13 @@ def _translated_fact_key(
     *,
     target_geography_id: str,
 ) -> tuple[str, ...]:
+    """The id key of a translated fact: its quantity, as its source rows write it.
+
+    The id of a translated fact is a digest of this key, so the key keeps the
+    dimensions as written. :func:`_translated_quantity_key` says which keys
+    are one quantity.
+    """
+
     return (
         _source_name(fact),
         _measure_id(fact),
@@ -740,6 +1044,28 @@ def _translated_fact_key(
         _str_at(fact, "layout", "groupby_dimension"),
         json.dumps(_mapping_at(fact, "dimensions"), sort_keys=True),
         json.dumps(_mapping_at(fact, "universe_constraints"), sort_keys=True),
+    )
+
+
+def _translated_quantity_key(
+    fact: Mapping[str, Any],
+    *,
+    target_geography_id: str,
+) -> tuple[str, ...]:
+    """The quantity of a translated fact at a current district.
+
+    :func:`_translated_fact_key` without the dimensions that restrict
+    nothing: source rows that state ``income_range=all`` and source rows that
+    leave it out are one quantity.
+    """
+
+    *head, _dimensions, constraints = _translated_fact_key(
+        fact, target_geography_id=target_geography_id
+    )
+    return (
+        *head,
+        json.dumps(restricting(_mapping_at(fact, "dimensions")), sort_keys=True),
+        constraints,
     )
 
 

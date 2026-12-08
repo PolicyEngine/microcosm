@@ -156,6 +156,85 @@ class TestRegistryIdentity:
         assert len(soi) == 1 and next(iter(soi)).name == "irs_soi/agi"
 
 
+def _geography_spec(
+    name: str, geography_id: str, label: str, *, level: str = "state"
+) -> TargetSpec:
+    return _spec(
+        name=name,
+        hierarchy=CalibrationHierarchy(
+            provider=HierarchyNode(id="census", label="US Census Bureau"),
+            category=HierarchyCategory(
+                id="population", label="Population", provider_id="census"
+            ),
+            geography=HierarchyGeography(id=geography_id, label=label, level=level),
+            dimensions=(),
+            target=HierarchyNode(id=name, label=f"{label} population"),
+        ),
+    )
+
+
+class TestGeographyLabels:
+    """One geography id has one label across a registry (microcosm#1335)."""
+
+    def test_a_us_registry_refuses_one_geography_id_with_two_labels(self) -> None:
+        specs = [
+            _geography_spec("usda_snap.me.households", "0400000US23", "Maine"),
+            _geography_spec("pop_state_23", "0400000US23", "ME"),
+        ]
+
+        with pytest.raises(
+            ValueError,
+            match=(
+                r"'0400000US23' is 'Maine' \(first on target "
+                r"'usda_snap\.me\.households'\) and 'ME' \(first on target "
+                r"'pop_state_23'\)"
+            ),
+        ):
+            TargetRegistry(specs, country="us")
+
+    def test_a_us_registry_accepts_one_label_per_geography_id(self) -> None:
+        specs = [
+            _geography_spec("usda_snap.me.households", "0400000US23", "Maine"),
+            _geography_spec("pop_state_23", "0400000US23", "Maine"),
+            _geography_spec("pop_state_33", "0400000US33", "New Hampshire"),
+            _spec(name="census/unlabelled"),
+        ]
+
+        registry = TargetRegistry(specs, country="us")
+
+        assert len(registry) == 4
+        assert len(registry.select(family="census")) == 4
+
+    def test_other_countries_report_two_labels_without_refusing(self) -> None:
+        # UK publishers name some regions and authorities differently; the
+        # UK registries report the variant until one name per code is chosen.
+        specs = [
+            _geography_spec(
+                "ons.yorkshire.population",
+                "E12000003",
+                "Yorkshire and The Humber",
+                level="region",
+            ),
+            _geography_spec(
+                "hmrc.yorkshire.income",
+                "E12000003",
+                "Yorkshire and the Humber",
+                level="region",
+            ),
+        ]
+
+        with pytest.warns(
+            UserWarning,
+            match=(
+                r"'E12000003' is 'Yorkshire and The Humber' \(first on target "
+                r"'ons\.yorkshire\.population'\) and 'Yorkshire and the Humber'"
+            ),
+        ):
+            registry = TargetRegistry(specs, country="uk")
+
+        assert len(registry) == 2
+
+
 class TestSpecDictCodec:
     def test_to_dict_from_dict_round_trip_with_and_without_hierarchy(self) -> None:
         with_hierarchy = _spec(se=12.5, metadata={"kind": "x"}, hierarchy=_hierarchy())
@@ -205,6 +284,81 @@ class TestArtifactRoundTrip:
         assert loaded.version == registry.version
         assert loaded.specs == registry.specs
         assert loaded.country == "us"
+
+    def test_a_registry_written_before_value_ranks_keeps_its_version(
+        self, tmp_path
+    ) -> None:
+        import hashlib
+
+        # The dataclasses.asdict encoding every format 3 file had before
+        # dimensions carried a value_rank: four keys per dimension.
+        raw_spec = json.loads(json.dumps(_spec(hierarchy=_hierarchy()).to_dict()))
+        assert raw_spec["hierarchy"]["dimensions"] == [
+            {"id": "sex", "label": "Sex", "value_id": "female", "value_label": "Female"}
+        ]
+        canonical = json.dumps(
+            {"country": "us", "specs": [raw_spec]},
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        version = hashlib.sha256(canonical.encode()).hexdigest()[:12]
+        path = tmp_path / "registry.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "populace_target_registry": 3,
+                    "country": "us",
+                    "version": version,
+                    "n_specs": 1,
+                    "specs": [raw_spec],
+                }
+            )
+        )
+
+        assert TargetRegistry.from_json(path).version == version
+
+    def test_a_value_rank_round_trips_and_moves_the_version(self, tmp_path) -> None:
+        unranked = _spec(hierarchy=_hierarchy())
+        dimension = unranked.hierarchy.dimensions[0]
+        ranked = _spec(
+            hierarchy=CalibrationHierarchy(
+                provider=unranked.hierarchy.provider,
+                category=unranked.hierarchy.category,
+                geography=unranked.hierarchy.geography,
+                dimensions=(
+                    HierarchyDimension(
+                        dimension.id,
+                        dimension.label,
+                        dimension.value_id,
+                        dimension.value_label,
+                        value_rank=1,
+                    ),
+                ),
+                target=unranked.hierarchy.target,
+            )
+        )
+        registry = TargetRegistry([ranked], country="us")
+        loaded = TargetRegistry.from_json(registry.to_json(tmp_path / "r.json"))
+
+        assert loaded.specs[0].hierarchy.dimensions[0].value_rank == 1
+        assert loaded.version == registry.version
+        assert registry.version != TargetRegistry([unranked], country="us").version
+
+    def test_a_written_registry_declares_format_4(self, tmp_path) -> None:
+        # Format 4 files may carry value_rank. A reader from before the
+        # field refuses revision 4 by name; under a format 3 marker it would
+        # accept the file and fail on the unexpected keyword.
+        path = TargetRegistry([_spec()], country="us").to_json(
+            tmp_path / "registry.json"
+        )
+
+        assert json.loads(path.read_text())["populace_target_registry"] == 4
+
+    def test_a_later_registry_format_is_refused_by_revision(self, tmp_path) -> None:
+        path = tmp_path / "registry.json"
+        path.write_text(json.dumps({"populace_target_registry": 5}))
+        with pytest.raises(ValueError, match=r"\[2, 3, 4\]"):
+            TargetRegistry.from_json(path)
 
     def test_hand_edit_is_detected(self, tmp_path) -> None:
         registry = TargetRegistry([_spec()], country="us")
