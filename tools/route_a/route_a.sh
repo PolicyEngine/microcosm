@@ -366,33 +366,70 @@ COMMIT_NOTES=()
 # entry per pooled year, pinning that year's digest. check_registry_pins.py
 # parses the registry, so a digest left in a comment, under another year or
 # outside the registry does not pass (round-1 review of #1559). It exits 3 for
-# a registry problem; anything else is the check failing (a source the running
-# Python cannot parse exits 4), not the commit.
+# a registry problem; anything else is the check failing (a source Python would
+# not compile exits 4), not the commit. git streams the blob's bytes straight to
+# the checker, because $(...) would drop a NUL byte, and each one's stderr goes
+# to its own file, so neither is read as a registry problem (review of #1953).
 check_registry_pins() {  # $1 = commit, $2 = file, $3 = registry, $4 = entry class, $5 = digest field, $6 = why the base needs the pin, then YEAR=SHA256...
-  local full=$1 rel=$2 registry=$3 entry=$4 field=$5 why=$6 file text problems problem rc
+  local full=$1 rel=$2 registry=$3 entry=$4 field=$5 why=$6 nl=$'\n'
+  local file listed tmp out status git_rc rc problems problem rest git_errors errors added
   shift 6
   file=${rel##*/}
-  if ! git -C "$MAIN" cat-file -e "$full:$rel" 2>/dev/null; then
+  # ls-tree prints nothing for an absent file and fails when git cannot read.
+  if ! listed=$(git -C "$MAIN" ls-tree "$full" -- "$rel" 2>&1); then
+    COMMIT_BLOCKERS+=("could not read $rel at $full: ${listed//"$nl"/ | }")
+    return
+  fi
+  if [ -z "$listed" ]; then
     COMMIT_BLOCKERS+=("$file is absent at $full ($why)")
     return
   fi
-  # Read first, so a git failure is not reported as the registry's problem,
-  # and keep git's stderr (a trace or hint) out of the source the check parses.
-  if ! text=$(git -C "$MAIN" show "$full:$rel" 2>/dev/null); then
-    problem=$(git -C "$MAIN" show "$full:$rel" 2>&1 >/dev/null)
-    COMMIT_BLOCKERS+=("could not read $rel at $full: ${problem//$'\n'/ | }")
+  if ! tmp=$(mktemp -d "${TMPDIR:-/tmp}/route_a_pins.XXXXXX"); then
+    COMMIT_BLOCKERS+=("the check of $registry in $file at $full could not start: mktemp -d failed")
     return
   fi
-  problems=$(printf '%s\n' "$text" | \
-    "$PYTHON" -I "$SCRIPT_DIR/check_registry_pins.py" "$registry" "$entry" "$field" "$@" 2>&1)
-  rc=$?
+  out=$(git -C "$MAIN" show "$full:$rel" 2>"$tmp/git" |
+    "$PYTHON" -I "$SCRIPT_DIR/check_registry_pins.py" "$registry" "$entry" "$field" "$@" 2>"$tmp/check"
+    printf '\n%s %s' "${PIPESTATUS[0]}" "${PIPESTATUS[1]}")
+  status=${out##*"$nl"}
+  problems=${out%"$nl"*}
+  git_rc=${status% *}
+  rc=${status#* }
+  git_errors=$(cat "$tmp/git" 2>/dev/null)
+  errors=$(cat "$tmp/check" 2>/dev/null)
+  rm -f "$tmp/git" "$tmp/check"
+  rmdir "$tmp" 2>/dev/null
+  # A failed read gave the checker partial input, so its verdict says nothing.
+  # A checker that stopped before reading can make git fail on the closed pipe,
+  # so its own failure comes first.
+  if [ "$git_rc" != 0 ]; then
+    case $rc in
+      0|3|4) [ -n "$git_errors" ] || git_errors="git show exited $git_rc"
+             COMMIT_BLOCKERS+=("could not read $rel at $full: ${git_errors//"$nl"/ | }")
+             return ;;
+    esac
+  fi
+  case $rc in
+    0|3) [ -z "$errors" ] || \
+           COMMIT_NOTES+=("the check of $registry in $file at $full also wrote to stderr: ${errors//"$nl"/ | }") ;;
+  esac
   case $rc in
     0) COMMIT_NOTES+=("$registry in $file at $full pins income years ${*%%=*} as the driver does") ;;
-    3) while IFS= read -r problem; do
+    3) added=0
+       rest=$problems
+       # Split without a here-string, whose temporary file can fail to open.
+       while [ -n "$rest" ]; do
+         problem=${rest%%"$nl"*}
+         case $rest in *"$nl"*) rest=${rest#*"$nl"} ;; *) rest= ;; esac
+         [ -n "$problem" ] || continue
          COMMIT_BLOCKERS+=("$file at $full: $problem ($why)")
-       done <<< "$problems" ;;
-    *) [ -n "$problems" ] || problems="no output"
-       COMMIT_BLOCKERS+=("the check of $registry in $file at $full failed (exit $rc): ${problems//$'\n'/ | }") ;;
+         added=1
+       done
+       [ "$added" = 1 ] || \
+         COMMIT_BLOCKERS+=("the check of $registry in $file at $full failed (exit 3) with no problem lines") ;;
+    *) [ -z "$errors" ] || problems=${problems:+$problems$nl}$errors
+       [ -n "$problems" ] || problems="no output"
+       COMMIT_BLOCKERS+=("the check of $registry in $file at $full failed (exit $rc): ${problems//"$nl"/ | }") ;;
   esac
 }
 check_commit() {  # $1 = build ref, $2 = preflight ref; fills COMMIT_BLOCKERS/COMMIT_NOTES
@@ -441,7 +478,7 @@ check_commit() {  # $1 = build ref, $2 = preflight ref; fills COMMIT_BLOCKERS/CO
     COMMIT_BLOCKERS+=("us/chronicle_feed.json at $full does not pin facts_sha256 $FEED_SHA (the release tool would refuse the feed); it pins ${pinned_feed:-no readable facts_sha256}: set FEED to that feed's file, FEED_SHA to its digest and FEED_BYTES to its size")
   fi
   check_registry_pins "$full" "$ASEC_PIN_REL" ASEC_SOURCE_ARTIFACTS AsecSourceArtifact sha256 \
-    "the base refuses a CLI pin its registry does not hold" \
+    "the base compares each CLI pin with this registry's entry for its year" \
     "2025=$ASEC_2025_SHA" "2024=$ASEC_2024_SHA" "2023=$ASEC_2023_SHA"
   check_registry_pins "$full" "$EDU_PIN_REL" ASEC_EDUCATION_ASSISTANCE_ARCHIVES AsecEducationArchive zip_sha256 \
     "the base refuses an archive its registry does not pin" \
