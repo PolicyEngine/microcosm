@@ -140,7 +140,8 @@ It contains:
     baseline whose totals the factors follow. `growth_ratio` is the weights'
     targeted growth over its growth, and is null without it. `aggregate` is
     PolicyEngine-US's population series, with each total's uprating chain
-    and every reference its parameters cite;
+    and the references in each chain parameter's metadata block (not those
+    attached to single values);
     `policyengine_us_growth_ratio` and `population_ratio` compare the
     weights with that series. The series cites an earlier CBO projection
     than the totals' baseline. The record shows each gap; it does not

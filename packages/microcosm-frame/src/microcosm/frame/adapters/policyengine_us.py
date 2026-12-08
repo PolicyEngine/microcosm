@@ -1579,13 +1579,14 @@ def series_provenance(
 ) -> dict[str, Any]:
     """Where national series come from, and the population behind them.
 
-    For receipts. Each path in ``series`` is followed through the parameters
-    it is uprated by (each parameter's ``metadata.uprating``) until one names
-    none. Every parameter met on the way, and the population series that
-    uprates PolicyEngine-US's weights, is listed once with the references its
-    metadata cites. A reference list names every source a parameter has
-    cited, so it may hold several vintages; which values come from which
-    vintage is not in the metadata.
+    For receipts. Each path in ``series`` is followed link by link until a
+    parameter names no next link (:func:`_next_link`): its ``uprating``, read
+    as policyengine-core reads it, or, when it has none, the parameter it is
+    ``derived_from``. Every parameter met on the way, and the population
+    series that uprates PolicyEngine-US's weights, is listed once with the
+    references in its metadata block; references attached to single values
+    are not collected. One parameter's list may name several vintages; which
+    values come from which vintage is not in the metadata.
 
     Args:
         series: Parameter paths, such as the totals :func:`uprating_series`
@@ -1596,10 +1597,13 @@ def series_provenance(
 
     Returns:
         ``{"population_series": path, "population": {year: value},
-        "series": {path: [path, uprating path, ...]},
-        "references": {parameter path: [reference, ...]}}``. A reference
-        is a ``{"title", "href"}`` mapping when the metadata gives one, else
-        the metadata's text.
+        "series": {path: [path, next link, ...]},
+        "references": {parameter path: [reference, ...]}}``, each reference
+        as :func:`_reference` gives it.
+
+    Raises:
+        ValueError: If a parameter's ``uprating`` or ``derived_from`` names
+            no parameter path, or a chain returns to a parameter in it.
     """
     if system is None:
         system = PolicyEngineUSEngine()._tax_benefit_system()
@@ -1610,8 +1614,7 @@ def series_provenance(
     def visit(path: str) -> Any:
         parameter = get_parameter(system.parameters, path)
         if path not in references:
-            metadata = getattr(parameter, "metadata", None) or {}
-            cited = metadata.get("reference") or []
+            cited = _metadata(parameter).get("reference") or []
             if isinstance(cited, (str, Mapping)):
                 cited = [cited]
             references[path] = [_reference(entry) for entry in cited]
@@ -1620,19 +1623,15 @@ def series_provenance(
     chains: dict[str, list[str]] = {}
     for path in series:
         chain = [path]
-        parameter = visit(path)
-        while True:
-            metadata = getattr(parameter, "metadata", None) or {}
-            following = metadata.get("uprating")
-            if not following:
-                break
+        following = _next_link(path, visit(path))
+        while following is not None:
             if following in chain:
                 raise ValueError(
-                    f"Parameter {path!r} is uprated in a cycle: "
+                    f"The links from parameter {path!r} form a cycle: "
                     f"{' -> '.join([*chain, following])}."
                 )
             chain.append(following)
-            parameter = visit(following)
+            following = _next_link(following, visit(following))
         chains[path] = chain
     population = visit(_POPULATION_SERIES)
     return {
@@ -1645,7 +1644,53 @@ def series_provenance(
     }
 
 
+def _metadata(parameter: Any) -> Mapping[str, Any]:
+    return getattr(parameter, "metadata", None) or {}
+
+
+def _next_link(path: str, parameter: Any) -> str | None:
+    """The parameter the values of ``parameter``, at ``path``, come from.
+
+    ``metadata["uprating"]`` is read as policyengine-core's
+    ``normalize_uprating_metadata`` reads it: a parameter path, ``"self"``
+    (the parameter extends its own values, which ends the chain) or a
+    mapping whose ``"parameter"`` is one of those. A parameter without an
+    ``uprating`` links to its ``metadata["derived_from"]``, as a
+    ``<total>_per_capita`` series PolicyEngine-US derives links to its total.
+    ``None`` ends the chain.
+
+    Raises:
+        ValueError: If the ``uprating`` or ``derived_from`` is present but
+            names no parameter path.
+    """
+    metadata = _metadata(parameter)
+    if metadata.get("uprating") is not None:
+        key = "uprating"
+        link = metadata[key]
+        if isinstance(link, Mapping):
+            link = link.get("parameter")
+        if link == "self":
+            return None
+    elif metadata.get("derived_from") is not None:
+        key = "derived_from"
+        link = metadata[key]
+    else:
+        return None
+    if not isinstance(link, str) or not link:
+        raise ValueError(
+            f"Parameter {path!r} has {key} metadata {metadata[key]!r}, "
+            "which names no parameter path."
+        )
+    return link
+
+
 def _reference(entry: Any) -> Any:
+    """One reference from a parameter's metadata, as text.
+
+    A mapping keeps the ``"title"`` and ``"href"`` it gives (those not
+    empty); a mapping with neither keeps every key. Anything else becomes
+    its text.
+    """
     if isinstance(entry, Mapping):
         return {
             key: str(entry[key]) for key in ("title", "href") if entry.get(key)

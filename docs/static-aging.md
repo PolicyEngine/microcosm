@@ -224,9 +224,11 @@ It evaluates those series at the projection years. CBO and IRS SOI calibration
 series, including the source totals behind derived `_per_capita` parameters,
 come back as totals; other series come back as indices.
 `series_provenance` follows each total through the parameters it is uprated
-by and lists the references each one's metadata cites, with the population
-series that grows the engine's weights. A reference list holds every source a
-parameter has cited, so it can name several vintages.
+by, reading each `uprating` as policyengine-core does, and through the total a
+derived `_per_capita` series comes from. It lists the references in each
+parameter's metadata block, with the population series that grows the engine's
+weights; references attached to single values are not collected. One
+parameter's list can name several vintages.
 `multi_year_dataset` exports a base-year bundle plus its projected years as a
 `USMultiYearDataset`, which the engine treats as already extended.
 
