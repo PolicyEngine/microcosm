@@ -81,7 +81,10 @@ def test_annual_files_preserve_base_shape_values_and_year(inputs, monkeypatch):
                 "employment_income_before_lsr": 2.0,
                 "miscellaneous_income": SignedScale(3.0, 4.0),
             },
-            demographic_fit=pd.DataFrame({"target": [1.0], "achieved": [1.0]}),
+            demographic_fit=pd.DataFrame(
+                {"base": [1.0], "target": [1.0], "achieved": [1.0]}
+            ),
+            nested_fit=(),
             fraction_within_10pct=1.0,
         )
         return SimpleNamespace(year=lambda requested: projection)
@@ -143,7 +146,10 @@ def test_the_base_year_keeps_the_base_build_s_dataset_key(inputs, monkeypatch):
     projection = SimpleNamespace(
         weights=Weights(np.array([2.0, 3.0, 4.0]), WeightKind.CALIBRATED),
         factors={},
-        demographic_fit=pd.DataFrame({"target": [1.0], "achieved": [1.0]}),
+        demographic_fit=pd.DataFrame(
+            {"base": [1.0], "target": [1.0], "achieved": [1.0]}
+        ),
+        nested_fit=(),
         fraction_within_10pct=1.0,
     )
     monkeypatch.setattr(

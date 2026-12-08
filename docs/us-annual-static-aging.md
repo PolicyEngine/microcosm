@@ -50,7 +50,15 @@ projected year's H5 is `microcosm_us_<year>`, written as
 
 The builder uses the frame-anchored demographic targets, SSA ages 80–84 pooled at
 80 and 85+ pooled at 85, 300 calibration epochs, seed 0, and a maximum weight ratio
-of 5. It records all settings in the manifest. Every projected year starts from
+of 5. `--aging-method raking` replaces the Adam calibration with bounded raking
+([static aging](static-aging.md#weight-method)): the weights nearest the base
+weights that meet every cell to `--margin-tolerance`, with each household's
+weight ratio between `--min-weight-ratio` (default 0) and `--max-weight-ratio`.
+A year whose cells no such weights meet fails the build. `--marital-margin`
+adds SSA's marital-status split within each age band of 15 and over and sex;
+it maps CPS `A_MARITL` codes 1, 2, 3 and 6 (married, including separated) to
+married, 4 to widowed, 5 to divorced and 7 to never married, and refuses a base
+without `A_MARITL`. It records all settings in the manifest. Every projected year starts from
 the original frame; years are calculated and serialized individually to avoid
 retaining the entire budget window in memory.
 
@@ -81,7 +89,10 @@ It contains:
 - `artifacts`: annual names mapped to relative H5 paths, hashes, years, entity row
   counts, ordered columns, and round-trip receipts.
 - Per-year projection receipt paths and hashes, containing the actual factors,
-  parameter series, demographic targets and achievements, and calibration fit.
+  parameter series, demographic targets and achievements, calibration fit, and
+  the weight shift from the base weights (KL and chi-square distance, weight
+  ratio range, effective sample size, share of households changed and largest
+  cell error); with `--marital-margin`, the marital cells' fit.
 
 A complete candidate is not a certified release. It is published only as a
 build of its own release, after a separate acceptance report passes and the

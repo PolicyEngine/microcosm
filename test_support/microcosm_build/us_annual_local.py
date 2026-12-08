@@ -240,20 +240,41 @@ def write_local_build_folder(
     return folder
 
 
-def write_ssa_csv(path: Path, years: Sequence[int] = (2024, 2025, 2026, 2027)) -> Path:
-    """An SSA population table: every age 0-100, each cell growing 1% a year."""
+#: The marital split of the SSA stand-in for ages 15 and over: never married,
+#: married, widowed, divorced. Ages under 15 are all never married.
+SSA_MARITAL_SHARES = {"Sin": 0.3, "Mar": 0.5, "Wid": 0.08, "Div": 0.12}
+
+
+def write_ssa_csv(
+    path: Path,
+    years: Sequence[int] = (2024, 2025, 2026, 2027),
+    *,
+    marital: bool = False,
+) -> Path:
+    """An SSA population table: every age 0-100, each cell growing 1% a year.
+
+    With ``marital``, each sex's total is also split by marital status
+    (:data:`SSA_MARITAL_SHARES`) in SSA's ``Sin``, ``Mar``, ``Wid`` and
+    ``Div`` columns, the same split every year.
+    """
     rows = []
     for year in years:
         growth = 1.01 ** (year - years[0])
         for age in range(101):
-            rows.append(
-                {
-                    "Year": year,
-                    "Age": age,
-                    "M Tot": 1_000.0 * growth * (1 + age % 7),
-                    "F Tot": 1_050.0 * growth * (1 + age % 5),
-                }
-            )
+            row = {
+                "Year": year,
+                "Age": age,
+                "M Tot": 1_000.0 * growth * (1 + age % 7),
+                "F Tot": 1_050.0 * growth * (1 + age % 5),
+            }
+            if marital:
+                for sex in ("M", "F"):
+                    total = row[f"{sex} Tot"]
+                    for code, share in SSA_MARITAL_SHARES.items():
+                        if age < 15:
+                            share = 1.0 if code == "Sin" else 0.0
+                        row[f"{sex} {code}"] = total * share
+            rows.append(row)
     pd.DataFrame(rows).to_csv(path, index=False)
     return path
 
@@ -307,7 +328,10 @@ def scaling_static_aging(scale: Mapping[int, float] | float = 1.1):
         projection = SimpleNamespace(
             weights=Weights(weights, WeightKind.CALIBRATED),
             factors=factors,
-            demographic_fit=pd.DataFrame({"base": [1.0], "achieved": [1.0]}),
+            demographic_fit=pd.DataFrame(
+                {"base": [1.0], "target": [1.0], "achieved": [1.0]}
+            ),
+            nested_fit=(),
             fraction_within_10pct=1.0,
         )
         return SimpleNamespace(year=lambda requested: projection)
@@ -366,18 +390,23 @@ def local_build_kwargs(
     *,
     output: str = "candidate",
     root_attributes: Mapping[str, str] | None = ROOT_ATTRIBUTES,
+    person_columns: Mapping[str, Sequence] | None = None,
+    marital_ssa: bool = False,
     **folder_options,
 ) -> dict:
-    """A local base build on disk and the builder arguments that project it."""
+    """A local base build on disk and the builder arguments that project it.
+
+    ``person_columns`` adds person columns to the base (one value per
+    person, in order); ``marital_ssa`` writes the SSA file's marital columns.
+    """
     root = tmp_path / "package"
     root.mkdir()
-    h5 = write_local_base(
-        root / LOCAL_FILE,
-        local_frame(default_households() if households is None else households),
-        root_attributes=root_attributes,
-    )
+    frame = local_frame(default_households() if households is None else households)
+    if person_columns:
+        frame = frame.with_columns("person", **dict(person_columns))
+    h5 = write_local_base(root / LOCAL_FILE, frame, root_attributes=root_attributes)
     folder = write_local_build_folder(root, h5, **folder_options)
-    ssa = write_ssa_csv(tmp_path / "ssa.csv")
+    ssa = write_ssa_csv(tmp_path / "ssa.csv", marital=marital_ssa)
     return {
         "base_build_dir": folder,
         "base_artifact_root": root,

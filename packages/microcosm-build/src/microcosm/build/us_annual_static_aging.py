@@ -97,9 +97,18 @@ import numpy as np
 import pandas as pd
 
 from microcosm.calibrate import (
+    ADAM,
+    AGING_METHODS,
+    DEFAULT_MARGIN_TOLERANCE,
+    DEFAULT_MAX_ITERATIONS,
+    MARITAL_AGE_BANDS,
+    RAKING,
     SeriesProjection,
+    age_band,
+    ssa_marital_projection,
     ssa_population_projection,
     static_aging,
+    weight_shift,
 )
 from microcosm.data.contract import US_LOCAL_RELEASE_ID, US_NATIONAL_RELEASE_ID
 from microcosm.frame import US_SCHEMA, Frame, SignedScale, WeightKind, Weights
@@ -168,6 +177,24 @@ _SHARE_COUNTY_COLUMNS = ("county_fips_2023", "county_fips")
 _SSA_AGE_TOP = 85
 _SSA_AGE_BANDS = MappingProxyType({80: 84})
 _AGE_CELL_COLUMN = "_ssa_age_cell"
+_MARITAL_BAND_COLUMN = "_ssa_marital_band"
+_MARITAL_COLUMN = "_ssa_marital_status"
+#: SSA's marital status for each CPS ASEC ``A_MARITL`` code. SSA splits each age
+#: and sex into never married, married, widowed and divorced; CPS's married
+#: spouse absent (3) and separated (6) count as married.
+CPS_MARITAL_STATUS = MappingProxyType(
+    {
+        1: "married",
+        2: "married",
+        3: "married",
+        4: "widowed",
+        5: "divorced",
+        6: "married",
+        7: "never_married",
+    }
+)
+#: The Adam settings the builder's signature defaults to; raking takes neither.
+_ADAM_DEFAULTS = MappingProxyType({"epochs": 300, "seed": 0})
 #: PyTables' own root attributes, which are not the artifact's.
 _PYTABLES_ROOT_ATTRIBUTES = frozenset(
     {"CLASS", "PYTABLES_FORMAT_VERSION", "TITLE", "VERSION"}
@@ -695,6 +722,38 @@ def age_cells(age: pd.Series) -> np.ndarray:
     return cells
 
 
+def marital_cells(person: pd.DataFrame) -> dict[str, np.ndarray]:
+    """Each person's SSA marital age band and status, from ``age`` and ``A_MARITL``.
+
+    The band is the lower edge of the person's :data:`MARITAL_AGE_BANDS` band,
+    taken from their SSA age cell (:func:`age_cells`), so CPS's code 80 (ages
+    80-84) falls in the 75 band with SSA's ages 80-84. Persons under the first
+    edge (15) get band -1 and status ``"under_15"``: they are outside the
+    margin, and their ``A_MARITL`` is not read. Every other person's code must
+    be one of :data:`CPS_MARITAL_STATUS`.
+    """
+    if "A_MARITL" not in person:
+        raise ValueError(
+            "the marital margin needs the base's person A_MARITL column (CPS "
+            "marital status), which this base does not store"
+        )
+    band = age_band(age_cells(person["age"]), MARITAL_AGE_BANDS)
+    adult = band >= 0
+    codes = pd.to_numeric(person["A_MARITL"], errors="coerce").to_numpy(
+        dtype=np.float64
+    )
+    known = np.isin(codes, list(CPS_MARITAL_STATUS))
+    if not known[adult].all():
+        bad = sorted({str(code) for code in person["A_MARITL"][adult & ~known]})
+        raise ValueError(
+            f"A_MARITL holds codes outside CPS's {sorted(CPS_MARITAL_STATUS)} for "
+            f"persons aged 15 or over: {bad[:10]}"
+        )
+    status = np.full(len(person), "under_15", dtype=object)
+    status[adult] = [CPS_MARITAL_STATUS[int(code)] for code in codes[adult]]
+    return {_MARITAL_BAND_COLUMN: band, _MARITAL_COLUMN: status}
+
+
 def aging_frame(frame: Frame, factored: Iterable[str]) -> Frame:
     """The slim frame static aging calibrates on the local line.
 
@@ -918,6 +977,11 @@ def build_annual_static_aging(
     epochs: int = 300,
     seed: int = 0,
     max_weight_ratio: float = 5.0,
+    aging_method: str = ADAM,
+    min_weight_ratio: float | None = None,
+    margin_tolerance: float | None = None,
+    max_iterations: int | None = None,
+    marital_margin: bool = False,
     base_dataset: str | None = None,
     base_build_dir: str | Path | None = None,
     base_artifact_root: str | Path | None = None,
@@ -933,8 +997,20 @@ def build_annual_static_aging(
     certification must independently verify that build's base SHA.
     ``base_dataset`` is the base build's dataset key, which the base year and
     the family keep (:func:`annual_dataset_names`). ``years`` picks the
-    projected years (:func:`projection_years`). A complete candidate is not a
-    certified release. Existing output directories are never reused,
+    projected years (:func:`projection_years`).
+
+    ``aging_method`` picks static aging's weight step. ``"adam"`` (default)
+    runs ``calibrate`` with ``epochs``, ``seed`` and ``max_weight_ratio``
+    exactly as before. ``"raking"`` finds the weights nearest the base weights
+    in KL distance that meet every cell to ``margin_tolerance``, with each
+    household's weight ratio in ``[min_weight_ratio, max_weight_ratio]``, and
+    fails the build when no such weights exist; ``epochs`` and ``seed`` must
+    stay at their defaults. ``marital_margin`` adds SSA's split of each
+    15-and-over age band and sex by marital status (:func:`marital_cells`)
+    within the age and sex cells; the base must store ``A_MARITL`` and the SSA
+    file its ``Sin``, ``Mar``, ``Wid`` and ``Div`` columns. Each year's
+    receipt records the weight shift from the base weights. A complete
+    candidate is not a certified release. Existing output directories are never reused,
     including failed attempts. A failure preserves its partial artifacts and
     status receipt.
     """
@@ -949,6 +1025,48 @@ def build_annual_static_aging(
         or end_year <= base_year
     ):
         raise ValueError("end_year must be an integer after integer base_year")
+    if aging_method not in AGING_METHODS:
+        raise ValueError(
+            f"aging_method must be one of {AGING_METHODS}, got {aging_method!r}"
+        )
+    if aging_method == RAKING:
+        moved = sorted(
+            name
+            for name, value in (("epochs", epochs), ("seed", seed))
+            if value != _ADAM_DEFAULTS[name]
+        )
+        if moved:
+            raise ValueError(
+                f"{', '.join(moved)} configure aging_method='adam'; raking "
+                "takes margin_tolerance and max_iterations instead"
+            )
+        aging_options = {
+            "method": RAKING,
+            "max_weight_ratio": max_weight_ratio,
+            "min_weight_ratio": min_weight_ratio,
+            "margin_tolerance": margin_tolerance,
+            "max_iterations": max_iterations,
+        }
+    else:
+        passed = [
+            name
+            for name, value in (
+                ("min_weight_ratio", min_weight_ratio),
+                ("margin_tolerance", margin_tolerance),
+                ("max_iterations", max_iterations),
+            )
+            if value is not None
+        ]
+        if passed:
+            raise ValueError(f"{', '.join(passed)} apply only to aging_method='raking'")
+        aging_options = {
+            "epochs": epochs,
+            "seed": seed,
+            "max_weight_ratio": max_weight_ratio,
+            "anchor": "frame",
+            "learning_rate": 0.02,
+            "l2_lambda": 0.0,
+        }
     explicit = (base_h5, base_sha256, parent_release, base_dataset)
     base_build: BaseBuild | None = None
     if base_build_dir is not None:
@@ -1074,6 +1192,17 @@ def build_annual_static_aging(
         aged_frame = aging_frame(frame, mapping)
     else:
         aged_frame = frame
+    nested = ()
+    if marital_margin:
+        marital = ssa_marital_projection(
+            ssa, band_column=_MARITAL_BAND_COLUMN, marital_column=_MARITAL_COLUMN
+        )
+        for year in range(base_year, end_year + 1):
+            marital.projection.for_year(year)
+        # The marital columns go on the frame static aging reads, never on the
+        # exported frame.
+        aged_frame = aged_frame.with_columns("person", **marital_cells(frame.person))
+        nested = (marital,)
     family = names[base_year]
     settings = {
         "base_year": base_year,
@@ -1087,6 +1216,34 @@ def build_annual_static_aging(
         "learning_rate": 0.02,
         "l2_lambda": 0.0,
     }
+    settings["aging_method"] = aging_method
+    if aging_method == RAKING:
+        for key in ("epochs", "seed", "learning_rate", "l2_lambda"):
+            del settings[key]
+        settings.update(
+            distance="kl",
+            min_weight_ratio=0.0 if min_weight_ratio is None else min_weight_ratio,
+            margin_tolerance=(
+                DEFAULT_MARGIN_TOLERANCE
+                if margin_tolerance is None
+                else margin_tolerance
+            ),
+            max_iterations=(
+                DEFAULT_MAX_ITERATIONS if max_iterations is None else max_iterations
+            ),
+        )
+    if marital_margin:
+        settings["marital_margin"] = {
+            "age_bands": list(MARITAL_AGE_BANDS),
+            "cps_marital_status": {
+                str(code): status for code, status in CPS_MARITAL_STATUS.items()
+            },
+            "rule": (
+                "SSA never married, married, widowed and divorced counts by "
+                "age band and sex, each band and sex scaled to its age and sex "
+                "targets; ages under 15 are outside the margin"
+            ),
+        }
     if years is not None or local:
         settings["years"] = list(projected)
     if local:
@@ -1155,12 +1312,8 @@ def build_annual_static_aging(
                     demographics=demographics,
                     series=SeriesProjection(totals=totals, indices=indices),
                     column_series=mapping,
-                    epochs=epochs,
-                    seed=seed,
-                    max_weight_ratio=max_weight_ratio,
-                    anchor="frame",
-                    learning_rate=0.02,
-                    l2_lambda=0.0,
+                    **aging_options,
+                    **({"nested": nested} if nested else {}),
                 )
                 projection = result.year(year)
                 year_weights = projection.weights.values
@@ -1176,7 +1329,22 @@ def build_annual_static_aging(
                         orient="records"
                     ),
                     "fraction_within_10pct": float(projection.fraction_within_10pct),
+                    "weight_shift": weight_shift(
+                        aged_frame.weights_for("household").values,
+                        year_weights,
+                        (projection.demographic_fit, *projection.nested_fit),
+                    ).to_dict(),
                 }
+                if nested:
+                    receipt["marital_fit"] = projection.nested_fit[0].to_dict(
+                        orient="records"
+                    )
+                if aging_method == RAKING:
+                    options = projection.calibration.options
+                    receipt["raking"] = {
+                        "iterations": options["iterations"],
+                        "max_relative_error": options["max_relative_error"],
+                    }
                 # The calibration result's frame shares the calibrated frame's
                 # tables (Frame.with_weights does not copy them); release the
                 # result, and its constraint matrix, before the export copies
@@ -1318,6 +1486,38 @@ def command_parser() -> argparse.ArgumentParser:
     parser.add_argument("--epochs", type=int, default=300)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--max-weight-ratio", type=float, default=5.0)
+    parser.add_argument(
+        "--aging-method",
+        choices=AGING_METHODS,
+        default=ADAM,
+        help=(
+            "Static aging's weight step: adam (default, as before) or raking "
+            "(the weights nearest the base weights that meet every cell)."
+        ),
+    )
+    parser.add_argument(
+        "--min-weight-ratio",
+        type=float,
+        help="Raking only: the lowest household weight ratio (default 0).",
+    )
+    parser.add_argument(
+        "--margin-tolerance",
+        type=float,
+        help="Raking only: the largest relative cell error (default 1e-9).",
+    )
+    parser.add_argument(
+        "--max-iterations",
+        type=int,
+        help="Raking only: the cap on Newton iterations (default 100).",
+    )
+    parser.add_argument(
+        "--marital-margin",
+        action="store_true",
+        help=(
+            "Add SSA's marital-status split within each 15-and-over age band "
+            "and sex (needs A_MARITL in the base)."
+        ),
+    )
     parser.add_argument(
         "--base-dataset",
         help=(

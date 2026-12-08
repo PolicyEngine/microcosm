@@ -25,6 +25,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from microcosm.build import us_annual_static_aging as annual
+from microcosm.calibrate import RakingInfeasibleError
 from test_support.microcosm_build.us_annual_local import (
     HOUSEHOLD_GEOGRAPHY,
     LOCAL_BUILD,
@@ -785,3 +786,299 @@ def test_the_command_takes_a_build_folder_and_years():
     assert args.years == [2026, 2027]
     assert args.base_build_dir == "package/releases/microcosm-us-2024-local"
     assert (args.base_h5, args.base_sha256, args.parent_release) == (None, None, None)
+
+
+# --- Aging method and the marital margin ------------------------------------------
+
+#: A_MARITL for default_households()' seven persons, in order: married, married,
+#: a child (never married), widowed, married, married, never married.
+_A_MARITL = [1, 1, 7, 4, 1, 1, 7]
+
+
+def _raking_kwargs(tmp_path: Path, **options) -> dict:
+    kwargs = local_build_kwargs(tmp_path, **options)
+    del kwargs["epochs"]  # epochs configure Adam; raking refuses a moved value
+    return kwargs
+
+
+def test_an_adam_build_passes_static_aging_the_previous_arguments(
+    tmp_path, monkeypatch
+):
+    """The default build's static_aging call and settings are those of the
+    builder before raking existed, plus the recorded method."""
+    install_engine_stand_ins(monkeypatch)
+    kwargs = local_build_kwargs(tmp_path)
+    calls: list = []
+    real_static_aging = annual.static_aging
+
+    def recording(frame, **options):
+        calls.append(options)
+        return real_static_aging(frame, **options)
+
+    monkeypatch.setattr(annual, "static_aging", recording)
+    manifest = annual.build_annual_static_aging(**kwargs, years=[2026])
+
+    (options,) = calls
+    assert set(options) == {
+        "base_year",
+        "years",
+        "demographics",
+        "series",
+        "column_series",
+        "epochs",
+        "seed",
+        "max_weight_ratio",
+        "anchor",
+        "learning_rate",
+        "l2_lambda",
+    }
+    assert (options["epochs"], options["seed"], options["max_weight_ratio"]) == (
+        2,
+        0,
+        5.0,
+    )
+    assert (options["anchor"], options["learning_rate"], options["l2_lambda"]) == (
+        "frame",
+        0.02,
+        0.0,
+    )
+    settings = manifest["settings"]
+    assert settings["aging_method"] == "adam"
+    assert (settings["epochs"], settings["seed"]) == (2, 0)
+    assert (settings["learning_rate"], settings["l2_lambda"]) == (0.02, 0.0)
+    assert "marital_margin" not in settings
+    receipt = json.loads((kwargs["output_dir"] / "projection_2026.json").read_text())
+    assert receipt["weight_shift"]["kl_distance"] >= 0.0
+    assert "raking" not in receipt and "marital_fit" not in receipt
+
+
+def test_a_raking_build_meets_every_cell_within_its_bounds(tmp_path, monkeypatch):
+    install_engine_stand_ins(monkeypatch)
+    kwargs = _raking_kwargs(tmp_path)
+    base = read_tables(kwargs["base_artifact_root"] / LOCAL_FILE)
+    base_weights = base["household"]["household_weight"].to_numpy()
+
+    manifest = annual.build_annual_static_aging(
+        **kwargs,
+        years=[2026, 2027],
+        aging_method="raking",
+        min_weight_ratio=0.5,
+        max_weight_ratio=2.0,
+    )
+
+    settings = manifest["settings"]
+    assert settings["aging_method"] == "raking"
+    assert settings["distance"] == "kl"
+    assert (settings["min_weight_ratio"], settings["max_weight_ratio"]) == (0.5, 2.0)
+    assert (settings["margin_tolerance"], settings["max_iterations"]) == (1e-9, 100)
+    assert not {"epochs", "seed", "learning_rate", "l2_lambda"} & set(settings)
+    for year in (2026, 2027):
+        output = kwargs["output_dir"]
+        receipt = json.loads((output / f"projection_{year}.json").read_text())
+        for cell in receipt["demographic_fit"]:
+            if cell["target"] > 0:
+                np.testing.assert_allclose(cell["achieved"], cell["target"], rtol=1e-9)
+        assert receipt["raking"]["max_relative_error"] <= 1e-9
+        shift = receipt["weight_shift"]
+        assert shift["max_margin_error"] <= 1e-9
+        weights = read_tables(output / f"microcosm_us_{year}_acs_local.h5")[
+            "household"
+        ]["household_weight"].to_numpy()
+        ratio = weights / base_weights
+        assert 0.5 <= ratio.min() and ratio.max() <= 2.0
+        # The fixture's cells all grow 1% a year, so the nearest weights scale
+        # every household alike.
+        np.testing.assert_allclose(ratio, 1.01 ** (year - 2024), rtol=1e-9)
+        assert shift["min_ratio"] == pytest.approx(1.01 ** (year - 2024))
+
+
+def test_a_raking_build_fails_closed_when_no_weights_meet_the_cells(
+    tmp_path, monkeypatch
+):
+    """Household 2 alone holds a 37-year-old woman and a 9-year-old boy, whose
+    cells grow at different rates: no weight meets both, so the build fails
+    and says so rather than writing weights that miss them."""
+    install_engine_stand_ins(monkeypatch)
+    kwargs = _raking_kwargs(tmp_path)
+    _nonuniform_ssa(kwargs)
+    with pytest.raises(RakingInfeasibleError, match="jointly|needs ratio"):
+        annual.build_annual_static_aging(**kwargs, years=[2026], aging_method="raking")
+    status = json.loads((kwargs["output_dir"] / "build_status.json").read_text())
+    assert status["status"] == "failed"
+    assert status["error"].startswith("RakingInfeasibleError")
+    assert not (kwargs["output_dir"] / "annual_manifest.json").exists()
+
+
+@pytest.mark.parametrize(
+    "options, match",
+    [
+        ({"aging_method": "newton"}, "aging_method must be one of"),
+        ({"aging_method": "raking", "epochs": 2}, "epochs configure"),
+        ({"aging_method": "raking", "seed": 1}, "seed configure"),
+        ({"min_weight_ratio": 0.5}, "apply only to aging_method='raking'"),
+        ({"max_iterations": 10}, "apply only to aging_method='raking'"),
+    ],
+)
+def test_aging_options_are_checked_before_any_work(tmp_path, options, match):
+    kwargs = {
+        "ssa_csv": tmp_path / "missing.csv",
+        "ssa_sha256": "0" * 64,
+        "model_source": tmp_path,
+        "model_commit": "c" * 40,
+        "model_version": "2.2.1",
+        "output_dir": tmp_path / "candidate",
+        "base_build_dir": tmp_path / "missing",
+    }
+    with pytest.raises(ValueError, match=match):
+        annual.build_annual_static_aging(**kwargs, **options)
+    assert not (tmp_path / "candidate").exists()
+
+
+@pytest.mark.parametrize("method", ["adam", "raking"])
+def test_the_marital_margin_reaches_static_aging_and_its_receipt(
+    tmp_path, monkeypatch, method
+):
+    install_engine_stand_ins(monkeypatch)
+    options = {"person_columns": {"A_MARITL": _A_MARITL}, "marital_ssa": True}
+    if method == "raking":
+        kwargs = _raking_kwargs(tmp_path, **options)
+    else:
+        kwargs = local_build_kwargs(tmp_path, **options)
+    seen: list = []
+    real_static_aging = annual.static_aging
+
+    def recording(frame, **options):
+        seen.append(
+            (
+                options["nested"],
+                frame.person[["_ssa_marital_band", "_ssa_marital_status"]].copy(),
+            )
+        )
+        return real_static_aging(frame, **options)
+
+    monkeypatch.setattr(annual, "static_aging", recording)
+    manifest = annual.build_annual_static_aging(
+        **kwargs, years=[2026], aging_method=method, marital_margin=True
+    )
+
+    ((nested, person),) = seen
+    (margin,) = nested
+    assert margin.within == ("_ssa_marital_band", "is_female")
+    assert person["_ssa_marital_band"].tolist() == [35, 35, -1, 75, 85, 85, 25]
+    assert person["_ssa_marital_status"].tolist() == [
+        "married",
+        "married",
+        "under_15",
+        "widowed",
+        "married",
+        "married",
+        "never_married",
+    ]
+    assert manifest["settings"]["marital_margin"]["age_bands"] == [
+        15,
+        25,
+        35,
+        45,
+        55,
+        65,
+        75,
+        85,
+    ]
+    receipt = json.loads((kwargs["output_dir"] / "projection_2026.json").read_text())
+    fit = pd.DataFrame(receipt["marital_fit"])
+    assert {"_ssa_marital_band", "is_female", "_ssa_marital_status"} <= set(fit)
+    widowed = fit[
+        (fit["_ssa_marital_band"] == 75)
+        & fit["is_female"]
+        & (fit["_ssa_marital_status"] == "widowed")
+    ]
+    assert widowed["base"].item() == pytest.approx(200.0)
+    if method == "raking":
+        supported = fit["target"] > 0
+        np.testing.assert_allclose(
+            fit.loc[supported, "achieved"], fit.loc[supported, "target"], rtol=1e-9
+        )
+    # The marital columns stay off the written year.
+    written = read_tables(kwargs["output_dir"] / "microcosm_us_2026_acs_local.h5")
+    assert "_ssa_marital_status" not in written["person"]
+    assert written["person"]["A_MARITL"].tolist() == _A_MARITL
+
+
+def test_the_marital_margin_needs_a_maritl_column_and_ssa_marital_columns(
+    tmp_path, monkeypatch
+):
+    install_engine_stand_ins(monkeypatch)
+    for name in ("no_maritl", "no_ssa_split"):
+        (tmp_path / name).mkdir()
+    kwargs = local_build_kwargs(tmp_path / "no_maritl", marital_ssa=True)
+    with pytest.raises(ValueError, match="A_MARITL"):
+        annual.build_annual_static_aging(**kwargs, years=[2026], marital_margin=True)
+    assert not kwargs["output_dir"].exists()
+    kwargs = local_build_kwargs(
+        tmp_path / "no_ssa_split", person_columns={"A_MARITL": _A_MARITL}
+    )
+    with pytest.raises(ValueError, match="marital-status columns"):
+        annual.build_annual_static_aging(**kwargs, years=[2026], marital_margin=True)
+    assert not kwargs["output_dir"].exists()
+
+
+def test_marital_cells_map_cps_codes_to_ssa_statuses():
+    person = pd.DataFrame(
+        {
+            "age": [10, 15, 82, 85, 40, 30, 50],
+            "A_MARITL": [0, 6, 4, 2, 3, 5, 7],
+        }
+    )
+    cells = annual.marital_cells(person)
+    assert cells["_ssa_marital_band"].tolist() == [-1, 15, 75, 85, 35, 25, 45]
+    assert cells["_ssa_marital_status"].tolist() == [
+        "under_15",
+        "married",
+        "widowed",
+        "married",
+        "married",
+        "divorced",
+        "never_married",
+    ]
+    for bad in (0, 8, None):
+        broken = person.assign(A_MARITL=[7, bad, 4, 2, 3, 5, 7])
+        with pytest.raises(ValueError, match="outside CPS"):
+            annual.marital_cells(broken)
+    with pytest.raises(ValueError, match="A_MARITL"):
+        annual.marital_cells(person.drop(columns=["A_MARITL"]))
+
+
+def test_the_command_takes_the_aging_options_by_the_builder_s_names():
+    import inspect
+
+    required = [
+        "--ssa-csv=ssa.csv",
+        f"--ssa-sha256={'b' * 64}",
+        "--model-source=model",
+        f"--model-commit={'c' * 40}",
+        "--model-version=2.2.1",
+        "--output-dir=candidate",
+    ]
+    defaults = annual.command_parser().parse_args(required)
+    assert defaults.aging_method == "adam"
+    assert defaults.marital_margin is False
+    assert (
+        defaults.min_weight_ratio,
+        defaults.margin_tolerance,
+        defaults.max_iterations,
+    ) == (None, None, None)
+    args = annual.command_parser().parse_args(
+        [
+            *required,
+            "--aging-method=raking",
+            "--min-weight-ratio=0.5",
+            "--margin-tolerance=1e-10",
+            "--max-iterations=50",
+            "--marital-margin",
+        ]
+    )
+    assert (args.aging_method, args.min_weight_ratio) == ("raking", 0.5)
+    assert (args.margin_tolerance, args.max_iterations) == (1e-10, 50)
+    assert args.marital_margin is True
+    parameters = inspect.signature(annual.build_annual_static_aging).parameters
+    assert set(vars(args)) <= set(parameters)

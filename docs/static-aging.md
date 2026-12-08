@@ -64,6 +64,51 @@ each year from the base-year weights. It skips cells that no record supports;
 they appear in the year's
 `demographic_fit` with a zero base.
 
+## Weight method
+
+`method` picks how each year's weights are found. Both methods start every
+year from the base-year weights.
+
+- `method="adam"` (the default) minimizes the cells' relative error with
+  `calibrate`'s Adam solver for `epochs` steps. It returns its best weights
+  even when some cells stay off, and it has no explicit distance objective:
+  `l2_lambda` with `l2_basis="chi_square"` adds one as a penalty.
+- `method="raking"` returns the weights nearest the base-year weights, in
+  Kullback-Leibler distance `sum(w log(w / d) - w + d)`, that meet every
+  cell to `margin_tolerance` (default `1e-9`) with each record's ratio
+  `w / d` in `[min_weight_ratio, max_weight_ratio]`. This is bounded
+  generalized raking (Deville and Särndal 1992; Deville, Särndal and Sautory
+  1993), solved by a damped Newton method on its convex dual in
+  `microcosm.calibrate.raking`. The answer does not depend on epochs,
+  learning rates or seeds. A household's weight carries all of its persons,
+  so each household's column counts its persons in each cell.
+
+Raking fails closed. A cell that needs an average ratio outside the bounds
+raises `RakingInfeasibleError` naming the cell; cells that no weights within
+the bounds meet together raise it after a linear program confirms it; a
+feasible problem that stops before meeting the tolerance raises
+`RakingConvergenceError`. Raking never loosens the bounds or drops a cell.
+Fine cells held only by households that also hold other cells may have no
+exact solution; Adam misses them silently, and raking refuses them.
+
+`YearProjection.shift` reports how far a year's weights moved from the
+base-year weights, under either method: the KL and chi-square distances, the
+smallest and largest weight ratio, the effective sample size before and
+after, the share of records whose weight changed, and the largest cell error.
+
+## Nested margins
+
+`nested` takes `NestedMargin`s: cells that split groups of the demographic
+cells further. `ssa_marital_projection` reads SSA's split of each age band
+(15–24 up to 85 and over) and sex into never married, married, widowed and
+divorced. Within each age band and sex, static aging scales the margin's
+targets to the group's demographic target, so the age and sex cells keep
+setting each group's size and the margin moves only the split within it.
+Under `anchor="frame"` a cell's target before scaling is the frame's own
+base-year count times SSA's growth for that cell. A base-year error in the
+frame's split, such as too many married persons aged 65 and over, therefore
+carries forward unchanged rather than growing or being corrected.
+
 ## Income and losses
 
 For a national-total column with both positive and negative values, the operator
