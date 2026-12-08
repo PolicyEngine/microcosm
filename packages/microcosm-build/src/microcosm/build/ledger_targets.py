@@ -5677,7 +5677,7 @@ def _not_after_target_period(
 def _reference_metadata(
     reference: LedgerTargetReference,
     *,
-    composed_geography: tuple[str, str, str] | None,
+    composed_geography: tuple[str, str, str] | None = None,
 ) -> dict[str, str]:
     metadata = dict(reference.metadata)
     metadata["ledger_value_operation"] = reference.value_operation
