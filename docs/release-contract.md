@@ -155,8 +155,7 @@ and runs no contract: it downloads the named build's manifests and dataset
 files from its folder, checks the files' SHA-256 values against the release
 manifest and runs the build's baseline simulation
 (`microcosm.build.release_simulation`) before it hands the promotion over. A
-BE build, which is not simulated, and a promotion with `--skip-simulation`
-download no dataset file.
+BE build, which is not simulated, downloads no dataset file.
 
 The step that finishes a build runs the contract first, data checks included,
 and records in `build_manifest.json` that it did: `complete_build_checks`

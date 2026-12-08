@@ -21,8 +21,8 @@ output has an error, a missing value, no total, or a zero or negative total
 (:func:`require_passed`). An annual build simulates each projected year's
 file and not its base year's, which its base build published. A BE build is
 not simulated: BE runs on the Axiom rules engine and EUROMOD, not on a
-PolicyEngine model package. ``--skip-simulation "<reason>"`` skips it for any
-build, and the reason is printed with the outcome (:func:`skipped`).
+PolicyEngine model package, and the reason is printed with the outcome. No
+option skips the simulation of a US or UK build.
 
 After a promotion of a release the dataset registry names,
 :func:`loaded_build` runs ``microcosm.data.load`` with no build named in the
@@ -73,7 +73,6 @@ __all__ = [
     "plan_simulation",
     "require_passed",
     "simulate",
-    "skipped",
 ]
 
 #: How many households the simulation samples from each dataset file.
@@ -232,8 +231,8 @@ class SimulationRefusedError(ValueError):
         super().__init__(
             f"the build's simulation refused it: {report.reason}. Nothing was "
             "handed over; fix the build, or, if the failure is the "
-            "environment's and not the build's, pass --skip-simulation with "
-            "the reason"
+            "environment's and not the build's (PyPI could not be reached, "
+            "for example), fix that and run the command again"
         )
         self.report = report
 
@@ -467,8 +466,7 @@ def find_uv() -> str:
     if not uv:
         raise ValueError(
             "the build's simulation runs in a throwaway uv environment, and uv "
-            "is not installed; install uv, or pass --skip-simulation with the "
-            "reason"
+            "is not installed; install uv and run the command again"
         )
     return uv
 
@@ -638,18 +636,6 @@ def require_passed(report: SimulationReport) -> SimulationReport:
     if not report.passed:
         raise SimulationRefusedError(report)
     return report
-
-
-def skipped(reason: str, *, plan: SimulationPlan | None = None) -> SimulationReport:
-    """The report of a simulation skipped with ``--skip-simulation``; ``plan``
-    keeps the build's versions for a check that still needs them.
-
-    Raises:
-        ValueError: If ``reason`` is blank.
-    """
-    if not reason.strip():
-        raise ValueError("--skip-simulation needs the reason the simulation is skipped")
-    return SimulationReport(status="skipped", reason=reason.strip(), plan=plan)
 
 
 class LoadCheckError(ValueError):

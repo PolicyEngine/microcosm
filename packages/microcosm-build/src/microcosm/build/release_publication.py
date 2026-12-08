@@ -71,10 +71,9 @@ environment with the build's own model and policyengine-core versions and its
 recorded Python (or, when it records none, this command's;
 :mod:`microcosm.build.release_simulation`), and refuses the build when the
 simulation finds an error, a missing value or a zero or negative total.
-``--preflight-only`` runs it too. A BE build is not simulated, and
-``--skip-simulation "<reason>"`` skips it for any build; either way the
-reason is printed. The result is the ``simulation`` block of the command's
-JSON output and a line on stderr.
+``--preflight-only`` runs it too. No option skips it. A BE build is not
+simulated, and the reason is printed. The result is the ``simulation`` block
+of the command's JSON output and a line on stderr.
 
 A promotion is of a build already on the Hub, so it reads the build from
 there, not from a local directory: ``microcosm-promote-release-build
@@ -84,8 +83,7 @@ its manifest. It refuses a build ``releases.json`` does not list or lists as
 withdrawn, downloads the build's manifests from its folder, refuses a
 compatibility recertification, then downloads the build's dataset files,
 refuses a file whose SHA-256 differs from the release manifest, and simulates
-them; a BE build, or one promoted with ``--skip-simulation``, downloads no
-dataset file.
+them; a BE build downloads no dataset file.
 
 Once the emitter reports the change landed, the command checks it
 (``check_after_hand_over`` in its output): an upload compares the SHA-256
@@ -94,8 +92,7 @@ values the Hub reports for the build's files with the files it handed over
 checks that ``microcosm.data.load``, run with no build named in a throwaway
 environment with the build's versions, returns the promoted build (for the
 releases the dataset registry names) or that ``releases.json`` names it as
-the release's current build (for every other release, and for any promotion
-with ``--skip-simulation``, which makes no environment). A failed check exits
+the release's current build (for every other release). A failed check exits
 1, says what differs and what to do (withdraw the build, or make the
 previous current build current again), and undoes nothing.
 
@@ -894,17 +891,13 @@ def _published_build(repository: str, release: str, build: str) -> PublishedBuil
     )
 
 
-def _simulate_upload(
-    prepared: BuildFolderRelease, *, skip_reason: str | None
-) -> SimulationReport:
+def _simulate_upload(prepared: BuildFolderRelease) -> SimulationReport:
     """Simulate a checked build's dataset files from their local copies.
 
     Raises:
         SimulationRefusedError: If the simulation refuses the build.
         ValueError: If its manifests lack what the simulation needs.
     """
-    if skip_reason is not None:
-        return release_simulation.skipped(skip_reason)
     from microcosm.data.compatibility_recertification import RECEIPT_FILE
 
     files = {item.name: item.path for item in prepared.files}
@@ -919,28 +912,14 @@ def _simulate_upload(
     return release_simulation.require_passed(release_simulation.simulate(plan, files))
 
 
-def _simulate_published(
-    published: PublishedBuild, *, skip_reason: str | None
-) -> SimulationReport:
+def _simulate_published(published: PublishedBuild) -> SimulationReport:
     """Download a published build's dataset files, check their SHA-256 values
     against its release manifest, and simulate them.
-
-    A skipped simulation downloads no dataset file; its report keeps the
-    build's plan when the manifests give one, for the load check after the
-    promotion.
 
     Raises:
         SimulationRefusedError: If the simulation refuses the build.
         ValueError: If a file cannot be downloaded or its SHA-256 differs.
     """
-    if skip_reason is not None:
-        try:
-            skipped_plan = release_simulation.plan_simulation(
-                published.release_manifest, published.build_manifest
-            )
-        except ValueError:
-            skipped_plan = None
-        return release_simulation.skipped(skip_reason, plan=skipped_plan)
     plan = release_simulation.plan_simulation(
         published.release_manifest, published.build_manifest
     )
@@ -1172,7 +1151,6 @@ def publish_release_build(
     parent_h5: Path | str | None = None,
     compatibility_wheels: tuple[Path | str, ...] = (),
     collector_wait_seconds: float = COLLECTOR_SUBMISSION_WAIT_SECONDS,
-    skip_simulation: str | None = None,
 ) -> ReleasePublication:
     """Check a build and hand it to the emitter to publish into its folder.
 
@@ -1188,8 +1166,7 @@ def publish_release_build(
     passes. A recertification is handed over only once the Hub shows its
     parent published with the manifest it carries, and never with
     ``make_current``. The build's simulation runs last before the hand-over
-    (:func:`~microcosm.build.release_simulation.simulate`), unless
-    ``skip_simulation`` gives the reason it is skipped, and raises
+    (:func:`~microcosm.build.release_simulation.simulate`) and raises
     ``SimulationRefusedError`` for a build it refuses. Once the publication has
     landed, it waits at most ``collector_wait_seconds`` for the collector to
     accept the build's submissions, and compares the hashes the Hub reports
@@ -1230,7 +1207,7 @@ def publish_release_build(
             repo_id=prepared.repository,
             artifact_root=artifact_root,
         )
-    simulation = _simulate_upload(prepared, skip_reason=skip_simulation)
+    simulation = _simulate_upload(prepared)
     previous = (
         _current_build(prepared.repository, prepared.release) if make_current else None
     )
@@ -1256,7 +1233,6 @@ def promote_release_build(
     client: ReleaseEmitter | None = None,
     wait_seconds: float = PROMOTION_WAIT_SECONDS,
     collector_wait_seconds: float = COLLECTOR_SUBMISSION_WAIT_SECONDS,
-    skip_simulation: str | None = None,
 ) -> ReleasePublication:
     """Make a published build, named by its local manifest, the current build.
 
@@ -1279,7 +1255,6 @@ def promote_release_build(
         client=client,
         wait_seconds=wait_seconds,
         collector_wait_seconds=collector_wait_seconds,
-        skip_simulation=skip_simulation,
     )
 
 
@@ -1291,7 +1266,6 @@ def promote_build(
     client: ReleaseEmitter | None = None,
     wait_seconds: float = PROMOTION_WAIT_SECONDS,
     collector_wait_seconds: float = COLLECTOR_SUBMISSION_WAIT_SECONDS,
-    skip_simulation: str | None = None,
 ) -> ReleasePublication:
     """Make a published build the release's current build.
 
@@ -1299,8 +1273,8 @@ def promote_build(
     Before the hand-over it refuses a build ``releases.json`` does not list
     or lists as withdrawn, downloads the build's manifests, refuses a
     compatibility recertification, which is never current, and downloads,
-    checks and simulates the build's dataset files (:func:`_simulate_published`)
-    unless ``skip_simulation`` gives the reason not to. The promotion names
+    checks and simulates the build's dataset files (:func:`_simulate_published`).
+    The promotion names
     the build for the collector, so the emitter submits ``releases.json`` once
     the promotion has landed; it then waits at most ``collector_wait_seconds``
     for the collector to accept it, and checks that the promotion gives the
@@ -1324,7 +1298,7 @@ def promote_build(
             "which never becomes its release's current build; load it with "
             "build=."
         )
-    if skip_simulation is None and not is_be_release(release):
+    if not is_be_release(release):
         # The simulation needs uv, and a registry release's load check after
         # the hand-over this checkout's project folders too; refuse now,
         # before downloading the dataset files (about 10 GB for a US
@@ -1333,10 +1307,7 @@ def promote_build(
         release_simulation.find_uv()
         if _registry_spec(repository, release) is not None:
             release_simulation.microcosm_data_projects()
-    simulation = _simulate_published(published, skip_reason=skip_simulation)
-    # The load check runs in the same kind of throwaway environment, so
-    # --skip-simulation skips it too, for releases.json.
-    loads = skip_simulation is None and simulation.plan is not None
+    simulation = _simulate_published(published)
     outcome = _hand_over(
         request,
         client=client,
@@ -1352,7 +1323,9 @@ def promote_build(
                 repository,
                 release,
                 build,
-                environment=simulation.plan.environment if loads else None,
+                environment=(
+                    simulation.plan.environment if simulation.plan is not None else None
+                ),
             ),
         )
     return outcome
@@ -1395,17 +1368,6 @@ def withdraw_release_build(
     )
 
 
-#: The help of ``--skip-simulation``, which both commands take.
-_SKIP_SIMULATION_HELP = (
-    "Hand the change over without simulating the build first, for the reason "
-    "given, which the output records. Without it, the build's baseline must "
-    "run without an error, a missing value or a zero or negative total. It "
-    "skips the throwaway uv environment altogether: a promotion downloads no "
-    "dataset file, and its check afterwards reads releases.json instead of "
-    "loading the build."
-)
-
-
 def _print_outcome(outcome: ReleasePublication) -> None:
     """Print an outcome: its JSON on stdout; its simulation and explanation
     on stderr."""
@@ -1446,9 +1408,6 @@ def _promote_parser() -> argparse.ArgumentParser:
             f"{PROMOTION_WAIT_SECONDS:.0f})."
         ),
     )
-    parser.add_argument(
-        "--skip-simulation", metavar="REASON", help=_SKIP_SIMULATION_HELP
-    )
     return parser
 
 
@@ -1469,7 +1428,6 @@ def promote_main(argv: list[str] | None = None) -> int:
             args.release,
             args.build,
             wait_seconds=args.wait_seconds,
-            skip_simulation=args.skip_simulation,
         )
     except SimulationRefusedError as refusal:
         _print_refused_simulation(refusal, "promote")
@@ -1619,9 +1577,6 @@ def _parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
-        "--skip-simulation", metavar="REASON", help=_SKIP_SIMULATION_HELP
-    )
-    parser.add_argument(
         "--allow-missing-staging",
         action="store_true",
         help=(
@@ -1726,7 +1681,6 @@ def _run(args: argparse.Namespace) -> int:
                 if args.wait_seconds is None
                 else args.wait_seconds
             ),
-            skip_simulation=args.skip_simulation,
         )
     else:
         refusal = publication_refusal(
@@ -1758,7 +1712,7 @@ def _run(args: argparse.Namespace) -> int:
             }
             if prepared.contract_warnings:
                 verdict["contract_warnings"] = list(prepared.contract_warnings)
-            simulation = _simulate_upload(prepared, skip_reason=args.skip_simulation)
+            simulation = _simulate_upload(prepared)
             verdict["simulation"] = simulation.as_json()
             print(json.dumps(verdict))
             print(simulation.summary(), file=sys.stderr)
@@ -1775,7 +1729,6 @@ def _run(args: argparse.Namespace) -> int:
                 if args.wait_seconds is None
                 else args.wait_seconds
             ),
-            skip_simulation=args.skip_simulation,
         )
     _print_outcome(outcome)
     return 0 if outcome.succeeded else 1

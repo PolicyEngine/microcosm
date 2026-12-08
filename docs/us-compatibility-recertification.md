@@ -308,8 +308,8 @@ recorded commit.
    directory's name.
 
 6. **Preflight**, which reads nothing from the Hub but installs the tested
-   model and Core versions from PyPI to simulate the build (pass
-   `--skip-simulation "<reason>"` where PyPI cannot be reached), and then
+   model and Core versions from PyPI to simulate the build, so it must run
+   where PyPI can be reached, and then
    **publish** on the owner's go:
 
    ```bash
