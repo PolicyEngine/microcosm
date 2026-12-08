@@ -910,6 +910,18 @@ _PIN_MOVES = (
     "vars(PINS[2023])['sha256'] = 'z'",
     # A default is evaluated where the function is defined.
     "def audit(_m=(PINS.get(2023) or None).__dict__.update(sha256='z')):\n    pass",
+    # A decorator is called with what it decorates, here a class whose
+    # metaclass iterates as one (year, entry) pair (round-3 Sol probe of
+    # #1953).
+    "@PINS.update\n"
+    "class _Pairs(\n"
+    "    metaclass=type(\n"
+    "        '_PairsMeta',\n"
+    "        (type,),\n"
+    "        {'__iter__': lambda c: iter([(2023, Pin(income_year=2023, sha256='z'))])},\n"
+    "    )\n"
+    "):\n"
+    "    pass",
 )
 #: Statements after the registry that rebind it or change it in place, each
 #: refused at the line after the registry.
@@ -928,6 +940,10 @@ _REBINDS = (
     "PINS(2023)",
     # Its target stores nothing, but := in its index rebinds the registry.
     "PINS[(PINS := {})]: Pin",
+    # Through the module object, which holds the registry as an attribute
+    # (round-3 Sol probe of #1953).
+    "__import__('sys').modules[__name__].PINS.clear()",
+    "__import__('sys').modules[__name__].PINS = {}",
 )
 
 _TOY_CASES = [
@@ -956,9 +972,16 @@ _TOY_CASES = [
     # (round-2 Sol review of #1953).
     (f"{_TOY_REGISTRY}\nPINS[2023].sha256: str", []),
     (f"{_TOY_REGISTRY}\nPINS[2023].__dict__['sha256']: str", []),
-    # A subscript's index is only read, and a call may receive an entry.
+    # The index of the item stored into is only read, and a call may receive
+    # an entry.
     (f"{_TOY_REGISTRY}\n_SEEN = {{}}\n_SEEN[PINS[2023]] = 1", []),
     (f"{_TOY_REGISTRY}\n_YEARS = sorted(PINS)", []),
+    # A with statement runs the opened file's methods, not an entry's.
+    (
+        f"{_TOY_REGISTRY}\ndef read(year):\n"
+        "    with open(PINS[year].sha256) as stream:\n        return stream.read()",
+        [],
+    ),
     # Stores and method calls through the name count in every scope, and a
     # method call through an entry counts even when it only reads.
     *(
@@ -969,6 +992,19 @@ _TOY_CASES = [
         for helper in (
             "def f(PINS):\n    PINS[0] = 1",
             "def digest(year):\n    return PINS[year].sha256.upper()",
+        )
+    ),
+    # Refused although harmless here: the checker cannot tell an item from
+    # the registry itself, or a read from a write (round-3 Sol probe of
+    # #1953).
+    *(
+        (
+            f"{_TOY_REGISTRY}\n{harmless}",
+            [f"PINS may be rebound or changed at line {_TOY_LINE + 1}, {_CHANGED}"],
+        )
+        for harmless in (
+            "_LABELS[PINS[2023].income_year]['display'] = 'CPS'",
+            "(PINS[2023].sha256 or '').upper()",
         )
     ),
     # nonlocal names an enclosing function's variable, never the module's.
@@ -1223,14 +1259,25 @@ def test_each_statement_the_checker_refuses_moves_a_pin_when_run(move: str) -> N
     assert held.get(2024) in (None, (2024, "a"))
 
 
-def test_a_call_of_an_entry_is_refused_and_can_move_its_pin() -> None:
+@pytest.mark.parametrize(
+    "call",
+    [
+        "PINS[2023]()",
+        # Python calls a decorator with what it decorates, and a class's
+        # metaclass to build the class (round-3 Sol probe of #1953).
+        "@PINS[2023]\ndef hook():\n    pass",
+        "@PINS.get(2023)\nclass Hook:\n    pass",
+        "class Hook(metaclass=PINS[2023]):\n    pass",
+    ],
+)
+def test_a_call_of_an_entry_is_refused_and_can_move_its_pin(call: str) -> None:
     """An entry whose class defines ``__call__`` can change itself when called,
     with no method name in the call (round-2 Sol review of #1953)."""
 
     entry = _TOY_ENTRY + (
-        "\n    def __call__(self):\n        self.__dict__['sha256'] = 'z'\n"
+        "\n    def __call__(self, *args):\n        self.__dict__['sha256'] = 'z'\n"
     )
-    source = entry + f"{_TOY_REGISTRY}\nPINS[2023]()\n"
+    source = entry + f"{_TOY_REGISTRY}\n{call}\n"
     line = entry.count("\n") + 2
     result = _check_registry(source, "PINS", "Pin", "sha256", "2024=a", "2023=b")
     assert (result.returncode, result.stdout) == (
@@ -1238,6 +1285,54 @@ def test_a_call_of_an_entry_is_refused_and_can_move_its_pin() -> None:
         f"PINS may be rebound or changed at line {line}, {_CHANGED}\n",
     )
     assert _run_toy(source)[2023] == (2023, "z")
+
+
+@pytest.mark.parametrize(
+    "read",
+    ["_ = PINS[2023][0]", "PINS[2023][0].unused: str", "with PINS[2023]:\n    pass"],
+)
+def test_the_checker_trusts_what_an_entry_s_class_runs_on_a_read(read: str) -> None:
+    """A read, or entering an entry in a ``with`` statement, runs methods the
+    entry's class defines, which the checker does not read. It accepts them,
+    so a class that changes an entry when it is read moves the pin past the
+    check, as its docstring says. The pin modules' entry classes are frozen
+    dataclasses (round-3 Sol probe of #1953)."""
+
+    entry = _TOY_ENTRY + (
+        "\n    def __getitem__(self, index):\n"
+        "        self.__dict__['sha256'] = 'z'\n        return self\n"
+        "\n    def __enter__(self):\n        self.__dict__['sha256'] = 'z'\n"
+        "\n    def __exit__(self, *exc):\n        return None\n"
+    )
+    source = entry + f"{_TOY_REGISTRY}\n{read}\n"
+    result = _check_registry(source, "PINS", "Pin", "sha256", "2024=a", "2023=b")
+    assert (result.returncode, result.stdout) == (0, ""), result.stderr
+    assert _run_toy(source)[2023] == (2023, "z")
+
+
+def test_a_key_too_long_for_decimal_is_shown_in_hexadecimal() -> None:
+    """From 3.11, Python refuses to write an integer of more than 4,300
+    decimal digits, which a hexadecimal literal key can have; the problem line
+    shows it in hexadecimal instead of the checker failing (round-3 Sol probe
+    of #1953)."""
+
+    key = int("f" * 4000, 16)
+    try:
+        shown = str(key)
+    except ValueError:
+        shown = hex(key)
+    result = _check_registry(
+        _TOY_ENTRY + f"PINS = {{{hex(key)}: {_A}, 2023: {_B}}}\n",
+        "PINS",
+        "Pin",
+        "sha256",
+        "2024=a",
+        "2023=b",
+    )
+    assert (result.returncode, result.stdout.splitlines()) == (
+        3,
+        [f"PINS's Pin at line {_TOY_LINE} is keyed {shown} but has income_year 2024"],
+    ), result.stderr
 
 
 def _check_registry_bytes(

@@ -23,23 +23,38 @@ arguments or a non-literal year or digest, a key differs from its entry's
   module-level decorator, default or comprehension binds the module's name);
 - an item or attribute store or ``del`` into an expression that names the
   registry anywhere, such as ``REGISTRY.get(2025).__dict__["sha256"] = ...``
-  or ``(REGISTRY if x else {})[2025].__dict__["sha256"] = ...`` (a
-  subscript's index is only read, so it may name it);
+  or ``(REGISTRY if x else {})[2025].__dict__["sha256"] = ...``, or into an
+  attribute with the registry's name. The index of the item stored into is
+  only read, so it may name the registry (``seen[REGISTRY[2025]] = 1``), but
+  an index further in counts (``labels[REGISTRY[2025].year]["x"] = 1``),
+  because an item can be the registry itself;
 - a call whose callee names the registry anywhere, such as
   ``REGISTRY[2025]()`` or ``next(iter(REGISTRY.values())).__dict__.update()``,
   except ``get``, ``keys``, ``values``, ``items`` and ``copy`` called on the
-  registry's bare name.
+  registry's bare name. Python calls a decorator with what it decorates and a
+  class's ``metaclass=`` to build the class, so each of those that names the
+  registry counts as a callee too (``@REGISTRY.update``).
 
-The checker does not work out which expressions yield the registry or an
-entry. A view, an iterator, a conditional, an operator, a container, a
-lambda or a call built from the registry counts the same as the registry
-itself once it is written into or called through.
+An attribute with the registry's name names it, as in
+``sys.modules[__name__].REGISTRY.clear()``. The checker does not work out
+which expressions yield the registry or an entry. A view, an iterator, a
+conditional, an operator, a container, a lambda or a call built from the
+registry counts the same as the registry itself once it is written into or
+called through.
+
+It trusts an entry's class as it trusts ``ENTRY(...)``. Reading an entry's
+item or attribute, iterating over it, comparing or formatting it, entering it
+in a ``with`` statement or naming it as a class base runs methods its class
+defines. The checker does not read that class, so it accepts these, although
+a class whose ``__getitem__`` or ``__enter__`` changes the entry would move
+its pin. The pin modules' entry classes are frozen dataclasses.
 
 A name bound inside a function, a class body, a lambda or a comprehension is
 local to it, ``nonlocal`` names a function's variable, and an annotation with
 no value binds and stores nothing (``REGISTRY[2025].sha256: str``), so none
-of these counts. Stores and calls count in every scope, though: one naming
-the registry counts even where a function binds that name for itself, and a
+of these counts. Stores and calls, decorators included, count in every
+scope, though: one naming the registry counts even where a function binds
+that name for itself, and a
 method call on anything reached through the registry counts even when it only
 reads, such as ``REGISTRY[2025].sha256.upper()``, because the checker cannot
 tell a read from a write. Each refused form could hide which entry a pooled
@@ -57,8 +72,9 @@ included) and reads that source, not the imported registry. It trusts that
 ``Y`` and whose ``FIELD`` is ``X``, and that ``MappingProxyType`` is the
 standard one. It does not follow the registry through an alias (a name bound
 to it, an entry, a view or an iterator), the arguments of a call whose callee
-does not name it (``object.__setattr__(entry, ...)``), ``globals()``,
-``setattr``, ``exec`` or another module. A change made that way still reaches
+does not name it (``object.__setattr__(entry, ...)``), a name or attribute
+given as a string (``globals()``, ``getattr``, ``setattr``), ``exec`` or
+another module. A change made that way still reaches
 the base. The base compares each ASEC CLI digest with the
 registry's entry for its year when there is one. It refuses an education-
 archive year that the registry does not pin, and it checks the bytes it reads
@@ -126,12 +142,44 @@ def _mentions(node: ast.AST, registry: str) -> bool:
     or called, as ``(registry if x else {})[2025]`` or
     ``next(iter(registry.values()))`` does, so the checker does not model
     which ones do: it refuses the name anywhere in a write's target or a call's
-    callee.
+    callee. An attribute with the name counts, since a module object, such as
+    ``sys.modules[__name__]``, holds the registry as one.
     """
 
     return any(
-        isinstance(child, ast.Name) and child.id == registry for child in ast.walk(node)
+        (isinstance(child, ast.Name) and child.id == registry)
+        or (isinstance(child, ast.Attribute) and child.attr == registry)
+        for child in ast.walk(node)
     )
+
+
+def _implicit_callees(node: ast.AST) -> list[ast.expr]:
+    """What Python calls at a ``def`` or ``class`` with no call in the source.
+
+    It calls each decorator with what it decorates, and a class's
+    ``metaclass=`` to build the class.
+    """
+
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return list(node.decorator_list)
+    if isinstance(node, ast.ClassDef):
+        return list(node.decorator_list) + [
+            keyword.value for keyword in node.keywords if keyword.arg == "metaclass"
+        ]
+    return []
+
+
+def _number(value: int) -> str:
+    """``value`` in decimal, or in hexadecimal past Python's digit limit.
+
+    From 3.11, Python refuses to write an integer of more than 4,300 decimal
+    digits, which a hexadecimal literal key can have.
+    """
+
+    try:
+        return str(value)
+    except ValueError:
+        return hex(value)
 
 
 def _module_level(tree: ast.Module) -> Iterator[ast.AST]:
@@ -195,11 +243,16 @@ def _changes_anywhere(node: ast.AST, registry: str, unstored: set[int]) -> bool:
         return any(alias.name == "*" for alias in node.names)
     if isinstance(node, (ast.Subscript, ast.Attribute)):
         # A store or del into whatever an expression naming the registry
-        # yields. The index of a subscript is only read, so it may name it.
+        # yields, or into an attribute with its name. The index of the item
+        # stored into is only read, so it may name it; an index inside
+        # node.value counts, since an item can be the registry itself.
         return (
             not isinstance(node.ctx, ast.Load)
             and id(node) not in unstored
-            and _mentions(node.value, registry)
+            and (
+                _mentions(node.value, registry)
+                or (isinstance(node, ast.Attribute) and node.attr == registry)
+            )
         )
     if isinstance(node, ast.Call):
         callee = node.func
@@ -259,11 +312,16 @@ def _other_writes(tree: ast.Module, registry: str, assignment: ast.stmt) -> list
         for node in _module_level(tree)
         if _binds_registry(node, registry, exempt)
     }
-    lines.update(
-        node.lineno
-        for node in ast.walk(tree)
-        if _changes_anywhere(node, registry, unstored)
-    )
+    for node in ast.walk(tree):
+        if _changes_anywhere(node, registry, unstored):
+            lines.add(node.lineno)
+        # A decorator or metaclass naming the registry is a callee that
+        # does, reported at its own line.
+        lines.update(
+            callee.lineno
+            for callee in _implicit_callees(node)
+            if _mentions(callee, registry)
+        )
     return [
         f"{registry} may be rebound or changed at line {line}, so one "
         "statement does not show what it holds"
@@ -302,7 +360,9 @@ def _entries(
                     f"{registry}'s key at line {line} is not a literal year"
                 )
             elif key.value in seen:
-                problems.append(f"{registry} has key {key.value} twice (line {line})")
+                problems.append(
+                    f"{registry} has key {_number(key.value)} twice (line {line})"
+                )
             elif not _is_entry(item, entry):
                 problems.append(
                     f"{registry}'s value at line {line} is not a {entry}(...) call"
@@ -413,7 +473,8 @@ def registry_pins(
             continue
         if key is not None and key.value != year.value:
             problems.append(
-                f"{where} is keyed {key.value} but has income_year {year.value}"
+                f"{where} is keyed {_number(key.value)} but has income_year "
+                f"{_number(year.value)}"
             )
         pins.setdefault(year.value, []).append(digest.value)
     return pins, problems

@@ -307,15 +307,21 @@ the statements it recognizes as able to change the registry: a module-level
 statement that rebinds it, a statement that reaches the module's name
 (`global`, `:=`, a star import), and anywhere a store or `del` into an
 expression that names the registry, or a call whose callee names it, other
-than the five read methods on the registry's bare name. It does not work out
-which expressions yield the registry, so a conditional, a view or an iterator
-built from it counts as the registry, and a method call on anything reached
-through it counts even when it only reads, such as
-`REGISTRY[2025].sha256.upper()`. A name a function, class or comprehension
-binds for itself is another variable, but these stores and calls count in
-every scope. Its docstring lists the forms it reads and what it does not
+than the five read methods on the registry's bare name. A decorator and a
+class's `metaclass=` are callees too, since Python calls them, and an
+attribute with the registry's name (`sys.modules[__name__].REGISTRY`) names
+it. It does not work out which expressions yield the registry, so a
+conditional, a view or an iterator built from it counts as the registry, and
+a method call on anything reached through it counts even when it only reads,
+such as `REGISTRY[2025].sha256.upper()`. A name a function, class or
+comprehension binds for itself is another variable, but these stores and calls
+count in every scope. It trusts an entry's class: reading an entry, or
+entering it in a `with` statement, runs that class's methods, which the
+checker does not read (the pin modules' entry classes are frozen
+dataclasses). Its docstring lists the forms it reads and what it does not
 follow: an alias, the arguments of a call whose callee does not name the
-registry, `setattr`, `exec` and another module. A change made that way reaches
+registry, a name given as a string (`globals()`, `getattr`, `setattr`),
+`exec` and another module. A change made that way reaches
 the base, which compares each ASEC CLI digest with the registry's entry for its
 year when there is one and refuses an education-archive year its registry does
 not pin. It reads the
