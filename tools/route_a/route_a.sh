@@ -1518,15 +1518,17 @@ else
   log "preflight-release: $(cat "$RUN/preflight-release-sup/ACCEPTED"); report $RUN/preflight-release.json"
 fi
 
-# --- 8. Publisher preflight, offline: microcosm-publish-release-build checks
-# the build with its release contract and lists what it would publish when
-# --preflight-only is set, and starts no emitter. Secrets are stripped as
-# overnight_chain.sh does. It takes no --extra-file: the command publishes
-# every artifact the release manifest lists, a --scf-education-debt build's
-# two fit tables included. ---
+# --- 8. Publisher preflight, reading nothing from the Hub:
+# microcosm-publish-release-build checks the build with its release contract,
+# simulates a sample of it in a throwaway uv environment (which installs the
+# build's model and policyengine-core from PyPI, so the stage names the
+# driver's uv), and lists what it would publish when --preflight-only is set,
+# and starts no emitter. Secrets are stripped as overnight_chain.sh does. It
+# takes no --extra-file: the command publishes every artifact the release
+# manifest lists, a --scf-education-debt build's two fit tables included. ---
 if ! stage_done publisher-preflight; then
   write_config publisher-preflight 24 16 22 7200 14400 "$W" "$PF_ENV" -- "${NOSECRETS[@]}" \
-    "PATH=$W/.venv/bin:/usr/bin:/bin:/usr/sbin:/sbin" "$W/.venv/bin/microcosm-publish-release-build" \
+    "PATH=$W/.venv/bin:/usr/bin:/bin:/usr/sbin:/sbin" "UV=$UV" "$W/.venv/bin/microcosm-publish-release-build" \
     "$REL_DIR" --repo-id policyengine/populace-us --artifact-root "$REL_OUT/artifacts" --preflight-only
   run_stage publisher-preflight 0 16 22
 fi

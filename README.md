@@ -622,22 +622,24 @@ country's programmes (UK: `universal_credit`, `child_benefit`,
 `state_pension`, `pension_credit`, `housing_benefit`; US: `snap`, `ssi`,
 `eitc`, `refundable_ctc`, `social_security`) has a missing value or a zero or
 negative weighted total. A promotion first refuses a build `releases.json`
-does not list or lists as withdrawn, and downloads the build's manifests and
-dataset files from its folder on the Hub, refusing a file whose SHA-256
-differs from the release manifest. A BE build, which runs on the Axiom rules
-engine and EUROMOD, is not simulated, and `--skip-simulation "<reason>"`
-skips the simulation for any build; either way the reason is printed. The
-result is the `simulation` block of the printed outcome and a line on
-stderr. Once the change has landed, the command checks it
+does not list or lists as withdrawn, downloads the build's manifests from its
+folder on the Hub and refuses a compatibility recertification, then downloads
+the build's dataset files, refusing a file whose SHA-256 differs from the
+release manifest. A BE build, which runs on the Axiom rules engine and
+EUROMOD, is not simulated, and `--skip-simulation "<reason>"` skips the
+simulation for any build; either way the reason is printed, and a promotion
+downloads no dataset file. The result is the `simulation` block of the
+printed outcome and a line on stderr. Once the change has landed, the command checks it
 (`check_after_hand_over`): an upload compares the SHA-256 values the Hub
 reports for the build's files with the files it handed over (a file the
 Hub keeps out of LFS by its git blob SHA-1), and a promotion checks that
 `microcosm.data.load`, run with no build named in a throwaway environment
 with the build's versions, returns the promoted build for the four releases
 the dataset registry names, and that `releases.json` names it as current for
-every other release. A failed check exits 1, says what differs and what to
-do (withdraw the build, or make the previous current build current again),
-and undoes nothing.
+every other release and for a promotion with `--skip-simulation`, which makes
+no throwaway environment. A failed check exits 1, says what differs and what
+to do (withdraw the build, or, if it is at fault, make the previous current
+build current again), and undoes nothing.
 
 A publication names its build for the
 collector: country `UK` with licensed data for the UK releases, `US`

@@ -181,7 +181,9 @@ def _load(arguments: argparse.Namespace) -> dict[str, Any]:
     from microcosm.data.loader import download_certified
 
     load(arguments.country, arguments.year, variant=arguments.variant)
-    # The download the load made is cached, so this reads which build it was.
+    # Which build releases.json names as current; it reads releases.json
+    # again, so a promotion landing between the two reads would make it name
+    # a build the load did not return.
     _path, certified = download_certified(
         arguments.country, arguments.year, variant=arguments.variant
     )

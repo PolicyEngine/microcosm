@@ -80,9 +80,11 @@ there, not from a local directory: ``microcosm-promote-release-build
 <repository> <release> <build>`` names the build as the withdraw command does,
 and ``--promote`` with a release directory reads only those three names from
 its manifest. It refuses a build ``releases.json`` does not list or lists as
-withdrawn, downloads the build's manifests and dataset files from its folder,
-refuses a file whose SHA-256 differs from the release manifest, and refuses a
-compatibility recertification, then simulates the build.
+withdrawn, downloads the build's manifests from its folder, refuses a
+compatibility recertification, then downloads the build's dataset files,
+refuses a file whose SHA-256 differs from the release manifest, and simulates
+them; a BE build, or one promoted with ``--skip-simulation``, downloads no
+dataset file.
 
 Once the emitter reports the change landed, the command checks it
 (``check_after_hand_over`` in its output): an upload compares the SHA-256
@@ -91,7 +93,8 @@ values the Hub reports for the build's files with the files it handed over
 checks that ``microcosm.data.load``, run with no build named in a throwaway
 environment with the build's versions, returns the promoted build (for the
 releases the dataset registry names) or that ``releases.json`` names it as
-the release's current build (for every other release). A failed check exits
+the release's current build (for every other release, and for any promotion
+with ``--skip-simulation``, which makes no environment). A failed check exits
 1, says what differs and what to do (withdraw the build, or make the
 previous current build current again), and undoes nothing.
 
@@ -469,9 +472,10 @@ class ReleasePublication:
                 f"one ({withdraw})"
             )
         return (
-            f"make the previous current build {previous} current again "
-            f"(microcosm-promote-release-build {self.repository} {self.release} "
-            f"{previous}), then withdraw this one ({withdraw})"
+            f"if this build is at fault, make the previous current build "
+            f"{previous} current again (microcosm-promote-release-build "
+            f"{self.repository} {self.release} {previous}), then withdraw this "
+            f"one ({withdraw})"
         )
 
     def _receipt_explanation(self) -> str:
@@ -768,15 +772,18 @@ def _download_build_file(repository: str, release: str, build: str, name: str) -
 
 
 def _releases_record(repository: str) -> ReleasesRecord | None:
-    """The repository's ``releases.json`` at ``main``, or None when it has
-    none (test seam).
+    """The repository's ``releases.json`` at ``main``, read afresh from the
+    Hub and never from the local cache, or None when it has none (test seam).
 
     Raises:
         ValueError: If it cannot be read or is not a valid record.
     """
     try:
         path = _hub_api().hf_hub_download(
-            repo_id=repository, filename=RELEASES_RECORD_PATH, repo_type="dataset"
+            repo_id=repository,
+            filename=RELEASES_RECORD_PATH,
+            repo_type="dataset",
+            force_download=True,
         )
     except _listing_errors() as error:
         if _is_absent_entry_error(error):
@@ -1014,8 +1021,10 @@ def _check_promotion(
     """Check that a landed promotion gives the promoted build.
 
     For a release the dataset registry names, ``microcosm.data.load`` with no
-    build named, in a throwaway environment with the build's versions, must
-    return it; for any other, ``releases.json`` must name it as current.
+    build named, in a throwaway environment with ``environment``'s versions,
+    must return it; for any other, or with no ``environment`` (the simulation
+    was skipped, and its environment with it), ``releases.json`` must name it
+    as current.
     """
     spec = _registry_spec(repository, release)
     if spec is not None and environment is not None:
@@ -1262,9 +1271,12 @@ def promote_build(
             "build=."
         )
     simulation = _simulate_published(published, skip_reason=skip_simulation)
-    if _registry_spec(repository, release) is not None:
-        # The load check after the hand-over needs both; refuse now, before
-        # anything changes, if it could not run.
+    # The load check after the hand-over runs in the same kind of throwaway
+    # environment, so --skip-simulation skips it too, for releases.json.
+    loads = skip_simulation is None and simulation.plan is not None
+    if loads and _registry_spec(repository, release) is not None:
+        # The load check needs both; refuse now, before anything changes, if
+        # it could not run.
         release_simulation.microcosm_data_projects()
         release_simulation.find_uv()
     outcome = _hand_over(
@@ -1282,9 +1294,7 @@ def promote_build(
                 repository,
                 release,
                 build,
-                environment=(
-                    None if simulation.plan is None else simulation.plan.environment
-                ),
+                environment=simulation.plan.environment if loads else None,
             ),
         )
     return outcome
@@ -1331,7 +1341,10 @@ def withdraw_release_build(
 _SKIP_SIMULATION_HELP = (
     "Hand the change over without simulating the build first, for the reason "
     "given, which the output records. Without it, the build's baseline must "
-    "run without an error, a missing value or a zero or negative total."
+    "run without an error, a missing value or a zero or negative total. It "
+    "skips the throwaway uv environment altogether: a promotion downloads no "
+    "dataset file, and its check afterwards reads releases.json instead of "
+    "loading the build."
 )
 
 

@@ -107,7 +107,8 @@ BE_SKIP_REASON = (
 SIMULATION_TIMEOUT_SECONDS = 3600.0
 #: How long the load check may take, including the dataset download.
 LOAD_TIMEOUT_SECONDS = 3600.0
-#: How much of a failed environment's stderr a refusal quotes.
+#: How much of a failed environment's stderr the JSON result keeps; the
+#: refusal quotes only its last line.
 _STDERR_TAIL_CHARACTERS = 2_000
 #: Variables that point ``uv`` or Python at this process's environment; the
 #: throwaway environment must not start from it.
@@ -370,7 +371,8 @@ def environment_command(
 ) -> list[str]:
     """The ``uv`` command that runs the script with ``arguments`` in a
     throwaway environment, with ``projects`` (local project directories)
-    installed too."""
+    installed too, as editable installs, so the environment runs their code
+    as it is now and never a wheel ``uv`` built from an earlier commit."""
     command = [
         uv,
         "run",
@@ -384,7 +386,7 @@ def environment_command(
         f"policyengine-core=={environment.core_version}",
     ]
     for project in projects:
-        command += ["--with", str(project)]
+        command += ["--with-editable", str(project)]
     return [*command, "python", "-I", str(SCRIPT), *arguments]
 
 
@@ -429,12 +431,19 @@ def find_uv() -> str:
 
 
 def _run_in_environment(argv: Sequence[str], *, timeout: float) -> CommandResult:
-    """Run ``argv`` and return its exit code and stderr (test seam)."""
+    """Run ``argv`` and return its exit code and stderr (test seam).
+
+    The command reads its Hugging Face credential from ``HF_TOKEN``, then
+    ``HUGGINGFACE_TOKEN``; ``huggingface_hub`` reads only the first, so the
+    environment gets the second as ``HF_TOKEN`` when only it is set.
+    """
     environment = {
         name: value
         for name, value in os.environ.items()
         if name not in _INHERITED_ENVIRONMENT
     }
+    if not environment.get("HF_TOKEN") and environment.get("HUGGINGFACE_TOKEN"):
+        environment["HF_TOKEN"] = environment["HUGGINGFACE_TOKEN"]
     completed = subprocess.run(
         list(argv),
         capture_output=True,
@@ -471,12 +480,13 @@ def _run_script(
         except subprocess.TimeoutExpired:
             return {"error": f"the environment did not finish within {timeout:.0f} s"}
         if finished.exit_code != 0 or not output.is_file():
-            tail = finished.stderr.strip()[-_STDERR_TAIL_CHARACTERS:]
+            lines = [line for line in finished.stderr.splitlines() if line.strip()]
             return {
                 "error": (
                     f"the environment exited with {finished.exit_code}"
-                    + (f": {tail}" if tail else "")
-                )
+                    + (f": {lines[-1].strip()}" if lines else "")
+                ),
+                "stderr": finished.stderr.strip()[-_STDERR_TAIL_CHARACTERS:],
             }
         try:
             result = json.loads(output.read_text())
