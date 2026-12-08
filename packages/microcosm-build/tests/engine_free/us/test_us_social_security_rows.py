@@ -160,6 +160,9 @@ def test_fixed_age_growth_on_both_bases():
         for age in range(62, 91)
     ]
     assert (round(min(spread), 4), round(max(spread), 4)) == (1.2197, 1.4136)
+    ages = list(range(62, 91))
+    assert ages[spread.index(min(spread))] == 73
+    assert ages[spread.index(max(spread))] == 84
     with pytest.raises(BackcastInputError, match="Unknown basis"):
         rows.fixed_age_growth(62, 2019, 2024, awi, cola, basis="june")
     with pytest.raises(BackcastInputError, match="No average wage index"):
@@ -179,18 +182,34 @@ def test_the_g_table_compares_g_with_ssa_by_single_age():
     assert not {"men", "women", "sex"} & set(table.columns)
 
 
+#: #957's published retirement totals in billions of dollars (its body's CSV,
+#: ``ss_retirement_b``) for the years after 2025, by method.
+PUBLISHED_LATER_TOTALS = {
+    ("uniform", 2030): 1590.7383369903478,
+    ("static_aging", 2030): 1590.738335781819,
+    ("uniform", 2035): 2010.101329765727,
+    ("static_aging", 2035): 2010.1013301105447,
+}
+
+
 def test_both_957_methods_reach_the_same_retirement_total():
-    # The average follows the total: both methods grow the weighted retirement
-    # total with the engine's Social Security series.
+    # The average follows the total: both methods reach the same 2025 total.
+    totals = {
+        method: count * average  # millions of dollars
+        for method, (count, average) in rows.PUBLISHED_2025.items()
+    }
+    assert totals["static_aging"] == pytest.approx(totals["uniform"], rel=1e-8)
+    assert round(totals["static_aging"] / 1000, 3) == 1_203.160
+    cbo = rows.ENGINE_CBO_SOCIAL_SECURITY
+    assert round(100 * (cbo[2025] / cbo[2024] - 1), 2) == 8.31
+    # The 2025 uniform figures define the inferred base, so they cannot test
+    # it; #957's later totals, under both methods, are the base grown by the
+    # same series, which checks the inference.
     base_count, base_average = rows.published_run_base()
-    growth = (
-        rows.ENGINE_CBO_SOCIAL_SECURITY[2025] / rows.ENGINE_CBO_SOCIAL_SECURITY[2024]
-    )
-    assert round(100 * (growth - 1), 2) == 8.31
-    for count, average in rows.PUBLISHED_2025.values():
-        total = count * average  # millions of dollars
-        assert total == pytest.approx(base_count * base_average * growth, rel=1e-8)
-        assert round(total / 1000, 3) == 1_203.160
+    base_total = base_count * base_average / 1000  # billions of dollars
+    assert round(base_total, 3) == 1_110.833
+    for (_method, year), total in PUBLISHED_LATER_TOTALS.items():
+        assert total == pytest.approx(base_total * cbo[year] / cbo[2024], rel=2e-9)
 
 
 def _table_5a11(groups, *, columns=None, cells=None) -> bytes:
@@ -250,6 +269,20 @@ def test_table_5a11_reads_the_columns_under_its_all_retired_workers_heading():
 
 def test_the_doc_tables_match_the_module(g_table):
     doc = _doc_rows()
+    # Headings name the columns the cells below are checked against.
+    assert doc["2024 to 2025, retired workers"] == [["Count growth", "Average growth"]]
+    assert doc["Method"] == [
+        ["Count, December", "Average, December", "Count, calendar", "Average, calendar"]
+    ]
+    assert doc["Age"] == [
+        ["G, 2014 to 2019", "SSA, 2014 to 2019", "G, 2019 to 2024", "SSA, 2019 to 2024"]
+    ]
+    assert doc["Ages"] == [
+        ["2014 to 2019: mean gap", "Nearer G", "2019 to 2024: mean gap", "Nearer G"]
+    ]
+    assert {label for label in doc if label.isdigit()} == {
+        str(age) for age in rows.SINGLE_AGES
+    }
     run = rows.published_run_row()
     growth_rows = {
         "Static aging (#957)": "static_aging",

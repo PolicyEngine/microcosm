@@ -7,8 +7,8 @@ read) and constants whose sources sit beside them. Neither runs an engine or
 reads a frame. Neither is a registered test: no tolerance or pass rule is set,
 so each reports numbers, not a verdict. The figures below come from running
 the module on the committed captures. `test_us_social_security_rows.py` checks
-every table below against the module's output, and the per-age statements
-about G as well.
+every table below, cells and headings, against the module's output, and pins
+the per-age spans and the January-basis extremes stated in the text.
 
 ## #957 against SSA's retired workers
 
@@ -52,6 +52,11 @@ growth out of the uniform 2025 figures:
 - average: $22,967.59 / [(1,575,309 / 1,454,424) / (349,806,000 / 346,588,000)]
   = $21,402.00.
 
+#957's 2030 and 2035 rows check the inference: under both methods, their
+retirement totals equal this 2024 total ($1,110.833 billion) grown by the same
+series (2,082,769 and 2,631,845 million dollars in 2030 and 2035) to within
+two parts in a billion.
+
 **The SSA side** reads Table 2 of the Monthly Statistical Snapshot: retired
 workers in current-payment status (thousands) and their published average
 monthly benefit, for December 2023, 2024 and 2025 and November 2024 and 2025.
@@ -63,11 +68,17 @@ Limits:
 
 - Only the count is a forecast. The average follows a total the engine sets.
   Under both methods the weighted retirement total grows from 2024 to 2025
-  with the engine's Social Security series, 1,575,309 / 1,454,424 million
-  dollars (+8.31%): through per-capita growth and the population under the
-  uniform extension, and through a factor on the column under static aging.
-  #957's published 2025 figures give the same total under both, $1,203.160
-  billion (recipients times mean benefit). The series' 2025 value may include
+  with CBO's Social Security benefits series in the engine
+  (`calibration/gov/cbo/social_security.yaml`, which the IRS SOI series that
+  `social_security_retirement` uprates by follows past 2021): 1,575,309 /
+  1,454,424 million dollars, +8.31%. It grows through per-capita growth and
+  the population under the uniform extension, and through a factor on the
+  column under static aging. #957's published 2025 figures give the same
+  total under both, $1,203.160 billion (recipients times mean benefit). That
+  growth is not on SSA's calendar basis: the series' 2025 value comes from
+  CBO's February 2026 budget projections, likely by fiscal year (inferred),
+  and its 2024 value differs from SSA's calendar-year 2024 benefit payments
+  (1,471,373 million dollars, Table 4.A3). The 2025 value may include
   retroactive payments under the Social Security Fairness Act (inferred;
   nothing here separates them).
 - One year and one component: retired workers, 2024 to 2025.
@@ -189,5 +200,7 @@ retrieval date and its sha256.
   editions (December 2014, 2019 and 2024).
 - SSA Office of the Chief Actuary, national average wage indexing series,
   1951 to 2025, and cost-of-living adjustments, 1975 to 2026.
+- SSA Office of the Chief Actuary, Table 4.A3 (OASDI benefit payments by
+  calendar year), the backcast's capture.
 - [#957](https://github.com/PolicyEngine/microcosm/pull/957)'s body, for its
   2025 figures and the policyengine-us commit it ran.
