@@ -710,8 +710,8 @@ def render(results: list, verdict: dict, builds: Path) -> str:
         "",
         "## Sections (whole table; seeds " + " / ".join(map(str, seeds)) + ")",
         "",
-        "| Section | RTI employees k | RTI pay £bn | Frame employees ÷ RTI | Less proprietors ÷ RTI | Paybill ÷ RTI | Pay per head ÷ RTI | In-frame employees ÷ RTI | Gap share, employees | Gap share, pay | Statuses 5-6 share of frame | Status 7 share of frame |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|",
+        "| Section | RTI employees k | RTI pay £bn | Frame employees ÷ RTI | Less proprietors ÷ RTI | Paybill ÷ RTI | Pay per head ÷ RTI | In-frame employees ÷ RTI | Gap share, employees | Gap share, pay | Statuses 5-6 share of frame | Status 7 share of frame | Out-of-frame share of frame |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]  # fmt: skip
 
     def _row(key: str, entries: list[dict]) -> str:
@@ -731,7 +731,8 @@ def render(results: list, verdict: dict, builds: Path) -> str:
             f"{fmt([x['paybill_over_rti'] for x in w])} | {fmt([x['pay_per_head_over_rti'] for x in w])} | "
             f"{fmt([e['ratios']['in_frame_only']['employees_over_rti'] for e in entries])} | "
             f"{fmt([e['gap_share_of_national']['employees'] for e in entries])} | {fmt([e['gap_share_of_national']['pay'] for e in entries])} | "
-            f"{share('in_frame_statuses_5_6')} | {share('in_frame_status_7')} |"
+            f"{share('in_frame_statuses_5_6')} | {share('in_frame_status_7')} | "
+            f"{fmt([1.0 - e['frame']['in_frame_only']['weighted_employees'] / max(e['frame']['whole_table']['weighted_employees'], 1.0) for e in entries])} |"
         )  # fmt: skip
 
     for s in UK_FIRM_RTI_FRAME_SECTIONS:
@@ -748,7 +749,7 @@ def render(results: list, verdict: dict, builds: Path) -> str:
     for key, row in results[0]["step"]["record"]["by_section"]["rti_only"].items():
         out.append(
             f"| {key} (RTI only) | {row['payrolled_employees'] / 1e3:,.1f} | {row['aggregate_pay_gbp'] / 1e9:.2f} | – | – | – | – | – | "
-            f"{row['employees_share_of_national']:.3f} | {row['pay_share_of_national']:.3f} | – | – |"
+            f"{row['employees_share_of_national']:.3f} | {row['pay_share_of_national']:.3f} | – | – | – |"
         )  # fmt: skip
     ranks = [
         sorted(
