@@ -4,9 +4,12 @@ Before ``microcosm-publish-release-build`` hands an upload or a promotion to
 the emitter, it runs a baseline simulation of each of the build's dataset
 files, so a build the country model cannot simulate never reaches the Hub or
 becomes current. Each file runs in a throwaway environment that ``uv`` makes
-with the build's own model package, policyengine-core and Python (major and
-minor) versions: those its release manifest says it was built with, or, for a
-compatibility recertification, those its loader receipt tested. The
+with the build's own model package and policyengine-core versions (those its
+release manifest says it was built with, or, for a compatibility
+recertification, those its loader receipt tested) and Python (major and
+minor) version: its build manifest's ``runtime.python``, else
+``code.runtime.python``, else, for a build that records none (a UK dense
+build), the Python this command runs on. The
 environment runs :mod:`microcosm.build.release_simulation_script`, which
 takes a random sample of :data:`SAMPLE_HOUSEHOLDS` households with the seed
 :data:`SAMPLE_SEED` (the same rule for every build), scales their weights so
@@ -24,7 +27,8 @@ build, and the reason is printed with the outcome (:func:`skipped`).
 After a promotion of a release the dataset registry names,
 :func:`loaded_build` runs ``microcosm.data.load`` with no build named in the
 same kind of environment, with this checkout's ``microcosm-data`` installed,
-and reports which build it returned.
+and reports which build it returned. It tells a load that ran and refused
+the build from one that could not run (:class:`LoadCheckError`).
 """
 
 from __future__ import annotations
@@ -517,7 +521,10 @@ def _run_script(
         try:
             finished = _run_in_environment(command, timeout=timeout)
         except subprocess.TimeoutExpired:
-            return {"error": f"the environment did not finish within {timeout:.0f} s"}
+            return {
+                "error": f"the environment did not finish within {timeout:.0f} s",
+                "error_kind": "environment",
+            }
         if finished.exit_code != 0 or not output.is_file():
             lines = [line for line in finished.stderr.splitlines() if line.strip()]
             return {
@@ -526,12 +533,18 @@ def _run_script(
                     + (f": {lines[-1].strip()}" if lines else "")
                 ),
                 "stderr": finished.stderr.strip()[-_STDERR_TAIL_CHARACTERS:],
+                "error_kind": "environment",
             }
         try:
             result = json.loads(output.read_text())
         except ValueError as error:
-            return {"error": f"the script wrote no JSON result ({error})"}
-    return result if isinstance(result, Mapping) else {"error": "no JSON object"}
+            return {
+                "error": f"the script wrote no JSON result ({error})",
+                "error_kind": "environment",
+            }
+    if not isinstance(result, Mapping):
+        return {"error": "no JSON object", "error_kind": "environment"}
+    return result
 
 
 def _first_line(text: object) -> str:
@@ -640,11 +653,16 @@ def skipped(reason: str, *, plan: SimulationPlan | None = None) -> SimulationRep
 
 
 class LoadCheckError(ValueError):
-    """The load check could not run; ``stderr`` holds the tail of the
-    environment's stderr, if it failed."""
+    """The load check failed. ``ran`` is true when ``microcosm.data.load``
+    ran and raised (it refuses the build), false when the environment failed
+    or the Hub could not be reached; ``stderr`` holds the tail of a failed
+    environment's stderr."""
 
-    def __init__(self, message: str, *, stderr: str | None = None) -> None:
+    def __init__(
+        self, message: str, *, ran: bool = False, stderr: str | None = None
+    ) -> None:
         super().__init__(message)
+        self.ran = ran
         self.stderr = stderr
 
 
@@ -676,6 +694,7 @@ def loaded_build(
         raise LoadCheckError(
             f"microcosm.data.load({country!r}, {year}, variant={variant!r}) "
             f"failed: {result.get('error') or 'it named no build'}",
+            ran=result.get("error_kind") not in {"environment", "transport"},
             stderr=result.get("stderr"),
         )
     return build

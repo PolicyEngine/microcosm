@@ -67,8 +67,9 @@ calibration diagnostics submission already names the build it made current.
 
 Before an upload or a promotion is handed over, the command runs a baseline
 on a fixed sample of each of the build's dataset files, in a throwaway
-environment with the build's own model, policyengine-core and Python versions
-(:mod:`microcosm.build.release_simulation`), and refuses the build when the
+environment with the build's own model and policyengine-core versions and its
+recorded Python (or, when it records none, this command's;
+:mod:`microcosm.build.release_simulation`), and refuses the build when the
 simulation finds an error, a missing value or a zero or negative total.
 ``--preflight-only`` runs it too. A BE build is not simulated, and
 ``--skip-simulation "<reason>"`` skips it for any build; either way the
@@ -474,10 +475,15 @@ class ReleasePublication:
         """
         check = self.check_after_hand_over
         if check is not None and not check.compared:
+            then = (
+                "make another build current before withdrawing this one"
+                if self.current
+                else "withdraw the build"
+            )
             return (
                 "the check could not run, so nothing is known to differ; repeat "
-                "it once the cause above is fixed, and withdraw or replace the "
-                "build only if it then finds a difference"
+                "it once the cause above is fixed, and only if it then finds a "
+                f"difference {then}"
             )
         withdraw = (
             f"microcosm-withdraw-release-build {self.repository} {self.release} "
@@ -792,6 +798,11 @@ def _download_build_file(repository: str, release: str, build: str, name: str) -
         ) from error
 
 
+class _ReleasesRecordReadError(ValueError):
+    """``releases.json`` could not be read from the Hub, as opposed to read
+    and found invalid."""
+
+
 def _releases_record(repository: str) -> ReleasesRecord | None:
     """The repository's ``releases.json`` at ``main``, read afresh from the
     Hub and never from the local cache, or None when it has none (test seam).
@@ -809,7 +820,7 @@ def _releases_record(repository: str) -> ReleasesRecord | None:
     except _listing_errors() as error:
         if _is_absent_entry_error(error):
             return None
-        raise ValueError(
+        raise _ReleasesRecordReadError(
             f"could not read {RELEASES_RECORD_PATH} from {repository} "
             f"({type(error).__name__}: {error})"
         ) from error
@@ -1055,7 +1066,15 @@ def _check_promotion(
             loaded = release_simulation.loaded_build(
                 environment, country=spec.country, year=spec.year, variant=spec.variant
             )
-        except ValueError as error:
+        except (ValueError, OSError) as error:
+            if isinstance(error, release_simulation.LoadCheckError) and error.ran:
+                # The load ran and refused the build, which is now current.
+                return CheckAfterHandOver(
+                    "load",
+                    False,
+                    f"{error} (the promoted build {build} is current)",
+                    stderr=error.stderr,
+                )
             return CheckAfterHandOver(
                 "load",
                 False,
@@ -1072,8 +1091,15 @@ def _check_promotion(
         return CheckAfterHandOver("load", True, f"{call} returns build {build}")
     try:
         record = _releases_record(repository)
-    except ValueError as error:
-        return CheckAfterHandOver("releases_json", False, str(error), compared=False)
+    except (ValueError, OSError) as error:
+        # Read but invalid is a difference; not read at all, a check that
+        # could not run.
+        return CheckAfterHandOver(
+            "releases_json",
+            False,
+            str(error),
+            compared=not isinstance(error, (_ReleasesRecordReadError, OSError)),
+        )
     entry = None if record is None else record.releases.get(release)
     current = None if entry is None else entry.current
     if current != build:
@@ -1298,11 +1324,15 @@ def promote_build(
             "which never becomes its release's current build; load it with "
             "build=."
         )
-    if skip_simulation is None and _registry_spec(repository, release) is not None:
-        # The load check after the hand-over needs both; refuse now, before
-        # the simulation (up to an hour a file) and before anything changes.
-        release_simulation.microcosm_data_projects()
+    if skip_simulation is None and not is_be_release(release):
+        # The simulation needs uv, and a registry release's load check after
+        # the hand-over this checkout's project folders too; refuse now,
+        # before downloading the dataset files (about 10 GB for a US
+        # local-area build), simulating them (up to an hour a file) or
+        # changing anything.
         release_simulation.find_uv()
+        if _registry_spec(repository, release) is not None:
+            release_simulation.microcosm_data_projects()
     simulation = _simulate_published(published, skip_reason=skip_simulation)
     # The load check runs in the same kind of throwaway environment, so
     # --skip-simulation skips it too, for releases.json.

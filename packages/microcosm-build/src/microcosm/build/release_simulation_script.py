@@ -3,7 +3,9 @@
 ``uv`` starts it with ``python -I`` in an environment holding only the build's
 model package and policyengine-core (and, for ``load``, this checkout's
 ``microcosm-data``), so it imports nothing else from Microcosm. It writes its
-result as one JSON object to ``--output``, with ``error`` set when it fails.
+result as one JSON object to ``--output``, with ``error`` set when it fails
+and ``error_kind`` saying whether the Hub could not be reached
+(:func:`error_kind`).
 
 ``simulate`` reads the year the dataset file stores, writes a sample of the
 file's households (:func:`write_sample`) and computes the weighted total of
@@ -190,6 +192,35 @@ def _load(arguments: argparse.Namespace) -> dict[str, Any]:
     return {"release": certified.release_id, "build": certified.build}
 
 
+def _is_transport_error(error: BaseException) -> bool:
+    try:
+        import httpx
+    except ImportError:  # pragma: no cover - huggingface_hub 1.x requires it
+        return False
+    return isinstance(error, httpx.TransportError)
+
+
+def error_kind(error: BaseException) -> str:
+    """``transport`` when ``error``, or an error that caused it, means the
+    Hub could not be reached or could not answer now: a connection failure
+    (offline mode included), a timeout, or an HTTP 429 or 5xx answer.
+    ``refused`` for anything else, such as the loader refusing the build or
+    a file the Hub does not have."""
+    seen: set[int] = set()
+    current: BaseException | None = error
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, (ConnectionError, TimeoutError)) or (
+            _is_transport_error(current)
+        ):
+            return "transport"
+        status = getattr(getattr(current, "response", None), "status_code", None)
+        if isinstance(status, int) and (status == 429 or status >= 500):
+            return "transport"
+        current = current.__cause__ or current.__context__
+    return "refused"
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -214,7 +245,10 @@ def main(argv: list[str] | None = None) -> int:
         result = (_simulate if arguments.command == "simulate" else _load)(arguments)
         result["error"] = None
     except Exception as error:  # noqa: BLE001 - reported to the command
-        result = {"error": f"{type(error).__name__}: {error}"}
+        result = {
+            "error": f"{type(error).__name__}: {error}",
+            "error_kind": error_kind(error),
+        }
     Path(arguments.output).write_text(json.dumps(result))
     return 0
 
