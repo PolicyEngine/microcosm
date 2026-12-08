@@ -21,7 +21,13 @@ Usage::
         --builds <dir with seed{N}/> --fit3c-results <results.pkl> \\
         --t2b-results <tier2-T2b-tool-results.json> --out <dir> \\
         [--ods <Annual_UK_VAT_Statistics_2024-25.ods>] [--fallback <dir>] \\
-        [--seeds 42 43 44]
+        [--seeds 42 43 44] [--fallback-f3]
+
+``--fallback-f3`` (post hoc, the reviewer's P6 ruling of 2026-12-08 15:06
+UTC): if R7, P1-P5, P6a and P7 hold on every seed and P6 is the only miss,
+the tool goes on under fallback F3: Q2's gross flows come from fixtures
+(F-fix), amendment 1's gross flows are a memo, and diagnostic D6 is printed.
+The status is then "runs under fallback F3; P6 fails" and the exit code 3.
 """
 
 from __future__ import annotations
@@ -45,6 +51,9 @@ import pandas as pd
 from microcosm.build.trace import sha256_file
 from microcosm.build.uk_runtime import firm_vat_mix_level as level
 from microcosm.build.uk_runtime.firm_abs_check import UK_FIRM_ABS_COMPARABLE_SECTIONS
+from microcosm.build.uk_runtime.firm_bpe_coverage import (
+    read_uk_firm_bpe_coverage_source,
+)
 from microcosm.build.uk_runtime.firm_sut_ratio import read_uk_firm_sut_source
 from microcosm.build.uk_runtime.firm_table import uk_firm_sic_sections
 from microcosm.build.uk_runtime.firm_tax_doubles import uk_firm_tax_doubles
@@ -72,6 +81,21 @@ MIX = FIXTURES / "firm_vat_composition_2024"
 CONSUMPTION = FIXTURES / "firm_supply_use_2024"
 SUT = FIXTURES / "firm_sut_industry_2024"
 ABS = MIX / "abs_section_turnover.csv"
+# Post hoc (P6 ruling 5.3): BPE Table 5 blocks for F3's F-fix gross flows.
+BPE = FIXTURES / "firm_bpe_2025"
+ATTRIBUTES = FIXTURES / "firm_attributes_2025"
+F3_STATUS = "runs under fallback F3; P6 fails"
+P6_RULING = "2026-12-08 15:06 UTC"
+Q2_RANGE_LABELS = (
+    "mix output tax / 903,800",
+    "mix input tax / 726,700",
+    "(O + a1 + a2) / 903,800, central",
+    "(I + |a3|) / 726,700, central",
+)
+PROVENANCE_LINE = (
+    "rests on the rates being those 3c scored: shown by provenance "
+    "(P6 ruling, section 4), not by P6"
+)
 CASH_M = 170_994.0
 BASE_COMMIT = "b0aca4fe1"
 ALLOWED_CHANGES = (
@@ -597,7 +621,7 @@ def _seed_figures(
     permit = level.registration_permit(fix["taxable"], net_target_share)
     return {
         "Q1": q1,
-        "Q2": q2,
+        "Q2_memo": q2,
         "a4": a4,
         "terms": terms,
         "residual": residual,
@@ -673,6 +697,9 @@ def _range_rows(seed: int, f: dict, no_frame_m: float) -> list[dict[str, Any]]:
             {
                 "seed": seed,
                 "figure": label,
+                "note": "range written for the F-Tm figure"
+                if f["Q2"]["source"].startswith("F-fix") and label in Q2_RANGE_LABELS
+                else "",
                 "value": float(value),
                 "range": (low, high),
                 "in_range": low <= value <= high,
@@ -694,6 +721,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ods", type=Path, default=None)
     parser.add_argument("--fallback", type=Path, default=None)
     parser.add_argument("--seeds", type=int, nargs="+", default=[42, 43, 44])
+    parser.add_argument("--fallback-f3", action="store_true")
     args = parser.parse_args(argv)
     out = args.out.resolve()
     for root in (args.builds, args.fallback):
@@ -777,13 +805,36 @@ def main(argv: list[str] | None = None) -> int:
     say("")
     say("| Seed | " + " | ".join(keys) + " |")
     say("|---|" + "---|" * len(keys))
+    others_hold = all_hold
+    p6_misses = []
     for seed in args.seeds:
         cells = []
         for key in keys:
             holds = bool(p_rows[seed].get(key, {}).get("holds", False))
             all_hold &= holds
+            if key == "P6":
+                if not holds:
+                    p6_misses.append(seed)
+            else:
+                others_hold &= holds
             cells.append("holds" if holds else "FAILS")
         say(f"| {seed} | " + " | ".join(cells) + " |")
+    f3 = bool(args.fallback_f3 and others_hold and p6_misses and not all_hold)
+    if args.fallback_f3 and all_hold:
+        say("")
+        say("F3 not needed: every class P condition holds.")
+    if f3:
+        say("")
+        say(
+            "**P6 fails on "
+            + (
+                "every seed"
+                if len(p6_misses) == len(args.seeds)
+                else f"seeds {p6_misses}"
+            )
+            + " (not evaluable: no band could be checked). Stop S5 fired. Fallback F3 "
+            f"applies by the reviewer's ruling of {P6_RULING}. Q2 is on F-fix, post hoc.**"
+        )
     say("")
     for seed in args.seeds:
         row = p_rows[seed]
@@ -803,7 +854,7 @@ def main(argv: list[str] | None = None) -> int:
                     f"{'checked, ' + ('passes' if b['passes'] else 'FAILS') if b['checked'] else 'not checked'}"
                 )
 
-    if not all_hold:
+    if not all_hold and not f3:
         say("")
         say("**R7 or a class P condition fails: no figure is read (stop and report).**")
         _write(
@@ -858,6 +909,59 @@ def main(argv: list[str] | None = None) -> int:
             item["ref"],
             fix,
             net,
+        )
+
+    # Q2: F-fix under F3 (post hoc, P6 ruling 5.3); else amendment 1's flows.
+    t9 = level.HMRC_VAT_TABLE_9["2024-25"]
+    f_fix = None
+    if f3:
+        bpe = read_uk_firm_bpe_coverage_source(BPE, ATTRIBUTES)
+        f_fix = level.f_fix_gross_flows(
+            fix["rates"],
+            bpe.blocks,
+            dict(sut.target_input_ratio),
+            dict(sut.sections["output"]),
+        )
+        covered = {
+            letter
+            for block in f_fix["by_block"].index
+            for letter in str(bpe.blocks.loc[block, "sections"]).split()
+        }
+        f_fix["not_covered"] = [
+            s for s in fix["source"].shares.index if s not in covered
+        ] + [s for s in ("U",) if s not in fix["source"].shares.index]
+    checked_band_failed = any(
+        b["checked"] and b["passes"] is False
+        for d in p6.values()
+        for b in d["bands"].values()
+    )
+    for seed, item in loaded.items():
+        f = figures[seed]
+        terms = f["terms"]
+        if f3:
+            f["Q2"] = {
+                "source": "F-fix (F3, post hoc)",
+                "output_tax": f_fix["output_tax"],
+                "input_tax": f_fix["input_tax"],
+                "net": f_fix["net"],
+                "M": f["Q1"]["M"],
+                "output_over_t9": f_fix["output_tax"] / t9["output_tax"],
+                "input_over_t9": f_fix["input_tax"] / t9["input_tax"],
+                "output_plus_a1_a2_over_t9": (
+                    f_fix["output_tax"] + terms["a1"].central + terms["a2"].central
+                )
+                / t9["output_tax"],
+                "input_plus_a3_over_t9": (f_fix["input_tax"] + abs(terms["a3"].central))
+                / t9["input_tax"],
+            }
+        else:
+            f["Q2"] = dict(f["Q2_memo"]) | {"source": "F-Tm (amendment 1)"}
+        f["D6"] = (
+            level.d6_forward_liability(
+                item["cells"]["T"], item["cells"]["Tm"], fix["rates"]
+            )
+            if f3
+            else None
         )
 
     # P1 after: the parquet files are unchanged by the tool.
@@ -949,15 +1053,38 @@ def main(argv: list[str] | None = None) -> int:
                     unexpected.append(
                         f"seed {seed}: unscaled / solver {stage} {band} = {_sig(r)}"
                     )
-        for band, b in p6[seed]["bands"].items():
-            if not b["checked"]:
-                unexpected.append(f"seed {seed}: P6 band {band} not checked")
+        if not f3:
+            for band, b in p6[seed]["bands"].items():
+                if not b["checked"]:
+                    unexpected.append(f"seed {seed}: P6 band {band} not checked")
         for band in level.CALIBRATED_BANDS[-2:]:
-            rho_b = float(f["Q2"]["rho_by_band"].get(band, float("nan")))
+            rho_b = float(f["Q2_memo"]["rho_by_band"].get(band, float("nan")))
             if not 0.90 <= rho_b <= 1.10:
                 unexpected.append(
                     f"seed {seed}: rho_b {band} = {_sig(rho_b)} outside 0.90–1.10"
+                    + (" (in-sample since the P6 output)" if f3 else "")
                 )
+    if f3:
+        unchecked = sum(
+            not b["checked"] for d in p6.values() for b in d["bands"].values()
+        )
+        total_checks = sum(len(d["bands"]) for d in p6.values())
+        unexpected.insert(
+            0,
+            "S5 fired: P6 fails on "
+            + (
+                "every seed"
+                if len(p6_misses) == len(args.seeds)
+                else f"seeds {p6_misses}"
+            ),
+        )
+        unexpected.insert(
+            1,
+            f"all {total_checks} band × seed checks recorded 'not checked'"
+            if unchecked == total_checks
+            else f"{unchecked} of {total_checks} band × seed checks recorded 'not checked'",
+        )
+        unexpected.insert(2, "F3 in use")
     for key in ("O1_bar_met", "O2_first_to_pin", "O3_tilt_drives", "O4_permitted"):
         if len({o[key] for o in outcomes.values()}) > 1:
             unexpected.append(
@@ -981,9 +1108,14 @@ def main(argv: list[str] | None = None) -> int:
         range_rows,
         surprises,
         unexpected,
+        f_fix=f_fix,
+        memo=not checked_band_failed,
     )
     results_json = {
-        "runs": True,
+        "runs": not f3,
+        "status": F3_STATUS if f3 else "runs",
+        "fallback": "F3" if f3 else None,
+        "f_fix_gross_flows": f_fix,
         "r7": r7,
         "p7": p7["parts"],
         "p": _jsonable({s: {k: v for k, v in r.items()} for s, r in p_rows.items()}),
@@ -1010,13 +1142,14 @@ def main(argv: list[str] | None = None) -> int:
     }
     _write(out, lines, results_json)
     print("\n".join(lines))
-    return 0
+    return 3 if f3 else 0
 
 
 def _figures_json(f: dict) -> dict:
     out = dict(f)
     out["terms"] = {k: vars(t) for k, t in f["terms"].items()}
     out["Q2"] = {k: v for k, v in f["Q2"].items()}
+    out["Q2_memo"] = {k: v for k, v in f["Q2_memo"].items()}
     out["Q7"] = {k: v for k, v in f["Q7"].items() if k != "by_band_section"}
     out["Q7_by_band_section"] = f["Q7"]["by_band_section"].reset_index()
     return out
@@ -1033,10 +1166,21 @@ def _render(
     range_rows: list,
     surprises: list,
     unexpected: list,
+    *,
+    f_fix: dict | None = None,
+    memo: bool = True,
 ) -> None:
     bases = fix["bases"]
     say("")
-    say("**T9 runs** (R7 and every class P condition hold; R1–R6 are the test file).")
+    if f_fix is not None:
+        say(
+            f"**T9 {F3_STATUS}** (R7, P1–P5, P6a and P7 hold; P6 fails; R1–R9 are the "
+            "test file; R8 and R9 are post hoc)."
+        )
+    else:
+        say(
+            "**T9 runs** (R7 and every class P condition hold; R1–R9 are the test file)."
+        )
     say("")
     say("## Bases and fixture terms (F-fix)")
     say("")
@@ -1069,8 +1213,44 @@ def _render(
         f"- Taxable share by group: { {g: round(v, 4) for g, v in fix['taxable'].items()} }; left out: {fix['left_out']}"
     )
 
+    if f_fix is not None:
+        say("")
+        say(
+            "## Q2, gross flows: F-fix fallback (F3), post hoc. Not on the registered draw."
+        )
+        say("")
+        t9 = level.HMRC_VAT_TABLE_9["2024-25"]
+        q2 = next(iter(figures.values()))["Q2"]
+        say(
+            f"- Output: O_fix {_sig(f_fix['output_tax'])}; ÷ 903,800 = {_sig(q2['output_over_t9'])}; "
+            f"(O_fix + a1 + a2, central) ÷ {t9['output_tax']:,.0f} = {_sig(q2['output_plus_a1_a2_over_t9'])}"
+        )
+        say(
+            f"- Input: I_fix {_sig(f_fix['input_tax'])}; ÷ 726,700 = {_sig(q2['input_over_t9'])}; "
+            f"(I_fix + |a3|, central) ÷ {t9['input_tax']:,.0f} = {_sig(q2['input_plus_a3_over_t9'])}"
+        )
+        say(
+            f"- Net_fix {_sig(f_fix['net'])} (beside M per seed below; not an identity under F3)."
+        )
+        say("- By band: not available under F3.")
+        say(
+            f"- Not covered: {f_fix['not_covered']} (K: BPE publishes no figure); unpublished blocks "
+            f"{f_fix['unpublished']}; sections left out of a block {f_fix['left_out']}; dropped blocks {f_fix['dropped']}"
+        )
+        say("")
+        say(
+            "| Block (indicative) | turnover | output rate | input rate | output tax | input tax |"
+        )
+        say("|---|---|---|---|---|---|")
+        for block, r in f_fix["by_block"].iterrows():
+            say(
+                f"| {block} | {_sig(r['turnover_m'])} | {_sig(r['output_rate'])} | {_sig(r['input_rate'])} | "
+                f"{_sig(r['output_tax'])} | {_sig(r['input_tax'])} |"
+            )
+
     for seed, f in figures.items():
-        q1, q2, terms, u, bar = f["Q1"], f["Q2"], f["terms"], f["residual"], f["bar"]
+        q1, terms, u, bar = f["Q1"], f["terms"], f["residual"], f["bar"]
+        q2 = f["Q2"]
         say("")
         say(f"## Seed {seed}")
         say("")
@@ -1090,31 +1270,77 @@ def _render(
             f"- unscaled ÷ solver, pre: { {b: round(v, 4) for b, v in q1['unscaled_over_solver']['pre'].items()} }"
         )
         say("")
-        say("**Q2, gross flows (post, draw basis; exact in total and by band).**")
-        say(
-            f"- output {_sig(q2['output_tax'])} (÷ 903,800 = {_sig(q2['output_over_t9'])}); input {_sig(q2['input_tax'])} (÷ 726,700 = {_sig(q2['input_over_t9'])}); output − input {_sig(q2['liability'])}"
-        )
-        say(
-            f"- (O + a1 + a2) ÷ 903,800 = {_sig(q2['output_plus_a1_a2_over_t9'])}; (I + |a3|) ÷ 726,700 = {_sig(q2['input_plus_a3_over_t9'])} (central)"
-        )
-        say("")
-        say("| Band | output | input | net | ρ_b |")
-        say("|---|---|---|---|---|")
-        for band in level.BANDS:
-            if band in q2["by_band"].index:
-                r = q2["by_band"].loc[band]
-                say(
-                    f"| {band} | {_sig(r['output_tax'])} | {_sig(r['input_tax'])} | {_sig(r['liability'])} | {_sig(q2['rho_by_band'].get(band))} |"
-                )
-        say("")
-        say(
-            "By section (indicative): "
-            + "; ".join(
-                f"{sec} {_sig(r['output_tax'])}/{_sig(r['input_tax'])}"
-                for sec, r in q2["by_section"].iterrows()
+        if f_fix is not None:
+            say(
+                f"**Q2 under F3 (F-fix, one figure for every seed):** net {_sig(q2['net'])} beside M "
+                f"{_sig(q2['M'])}: not an identity under F3: F-fix has no size distribution, no "
+                "registration propensity and no draw."
             )
-        )
-        say("")
+            say("")
+        if memo:
+            m2 = f["Q2_memo"]
+            if f_fix is not None:
+                say(
+                    "**Memo, not the Q2 figure: amendment 1's gross flows on F-Tm. Post hoc status: "
+                    "unverified, P6 fails. Read by no range, trigger, clause or outcome** (except the "
+                    "ρ_b trigger, in-sample since the P6 output)."
+                )
+            else:
+                say(
+                    "**Q2, gross flows (post, draw basis; exact in total and by band).**"
+                )
+            say(
+                f"- output {_sig(m2['output_tax'])} (÷ 903,800 = {_sig(m2['output_over_t9'])}); input {_sig(m2['input_tax'])} (÷ 726,700 = {_sig(m2['input_over_t9'])}); output − input {_sig(m2['liability'])}"
+            )
+            say(
+                f"- (O + a1 + a2) ÷ 903,800 = {_sig(m2['output_plus_a1_a2_over_t9'])}; (I + |a3|) ÷ 726,700 = {_sig(m2['input_plus_a3_over_t9'])} (central)"
+            )
+            say("")
+            say("| Band | output | input | net | ρ_b |")
+            say("|---|---|---|---|---|")
+            for band in level.BANDS:
+                if band in m2["by_band"].index:
+                    r = m2["by_band"].loc[band]
+                    say(
+                        f"| {band} | {_sig(r['output_tax'])} | {_sig(r['input_tax'])} | {_sig(r['liability'])} | {_sig(m2['rho_by_band'].get(band))} |"
+                    )
+            say("")
+            say(
+                "By section (indicative): "
+                + "; ".join(
+                    f"{sec} {_sig(r['output_tax'])}/{_sig(r['input_tax'])}"
+                    for sec, r in m2["by_section"].iterrows()
+                )
+            )
+            say("")
+        else:
+            say(
+                "Memo (amendment 1's gross flows) not printed: a checked P6 band failed."
+            )
+            say("")
+        if f.get("D6") is not None:
+            d6 = f["D6"]
+            say(
+                "**D6 (post hoc diagnostic, no threshold, no verdict; read by nothing).** Saved and "
+                "predicted mix liability, unscaled, post-solve."
+            )
+            say("")
+            say(
+                "| Band | saved | predicted (coarse) | gap | predicted (fine) | gap | ρ_b |"
+            )
+            say("|---|---|---|---|---|---|---|")
+            for band, b in d6["bands"].items():
+                say(
+                    f"| {band} | {_sig(b['saved'])} | {_sig(b['predicted_coarse'])} | {b['gap_coarse']:+.4%} | "
+                    f"{_sig(b['predicted_fine'])} | {b['gap_fine']:+.4%} | {_sig(b['rho'])} |"
+                )
+            t = d6["total"]
+            say(
+                f"| seven bands | {_sig(t['saved'])} | {_sig(t['predicted_coarse'])} | {t['gap_coarse']:+.4%} | "
+                f"{_sig(t['predicted_fine'])} | {t['gap_fine']:+.4%} | — |"
+            )
+            say(f"- sections with no rate: {d6['no_rate_sections']}")
+            say("")
         say("**Q3, the account (F-Tm post).** H = M + Σ a + u.")
         say("")
         say("| Term | central | low | high | half-range | pinned | note |")
@@ -1131,6 +1357,8 @@ def _render(
         say(
             f"- a4 by section: { {k: round(v, 1) for k, v in f['a4']['by_section'].items()} }"
         )
+        if f_fix is not None:
+            say(f"- a4 {PROVENANCE_LINE}.")
         say("")
         say("**Q4, the bar.**")
         say(
@@ -1168,6 +1396,8 @@ def _render(
             )
         say("")
         say("**Q6, sections (F-Tm post, scaled as 3c).**")
+        if f_fix is not None:
+            say(f"Q6 {PROVENANCE_LINE}.")
         say("")
         say("| Section | mix | HMRC | ratio | with allowance (a) | same sign |")
         say("|---|---|---|---|---|---|")
@@ -1198,6 +1428,8 @@ def _render(
         tilt = f["Q8"]
         say("")
         say("**Q8, the tilt (a8).**")
+        if f_fix is not None:
+            say(f"- a8's pound figure {PROVENANCE_LINE}.")
         for key in ("sut", "frame", "abs"):
             say(
                 f"- {key}: weights { {k: round(v, 4) for k, v in tilt['weights'][key].items()} }; G net rate {_sig(tilt['rates'][key])}"
@@ -1230,12 +1462,12 @@ def _render(
     say("")
     say("## Figures beside their ranges")
     say("")
-    say("| Seed | Figure | Value | Range | In range | Outside twice |")
-    say("|---|---|---|---|---|---|")
+    say("| Seed | Figure | Value | Range | In range | Outside twice | Note |")
+    say("|---|---|---|---|---|---|---|")
     for row in range_rows:
         low, high = row["range"]
         say(
-            f"| {row['seed']} | {row['figure']} | {_sig(row['value'])} | {_sig(low)}–{_sig(high)} | {'yes' if row['in_range'] else 'no'} | {'YES' if row['outside_twice'] else 'no'} |"
+            f"| {row['seed']} | {row['figure']} | {_sig(row['value'])} | {_sig(low)}–{_sig(high)} | {'yes' if row['in_range'] else 'no'} | {'YES' if row['outside_twice'] else 'no'} | {row['note']} |"
         )
     say("")
     say("## Surprises (report-only)")

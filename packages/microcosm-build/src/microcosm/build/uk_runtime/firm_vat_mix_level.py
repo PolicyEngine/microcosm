@@ -992,3 +992,154 @@ def registration_permit(
         "lower_half": sorted(lower),
         "permitted": rho >= RHO_PERMITS and short_low,
     }
+
+
+# --- post hoc (P6 ruling, 2026-12-08 15:06 UTC) ------------------------------
+#
+# P6 failed on every seed because its exclusion rule left no band to check.
+# The reviewer's ruling applies fallback F3: Q2's gross flows from fixtures
+# (``f_fix_gross_flows``). ``d6_forward_liability`` is a diagnostic with no
+# threshold and no verdict. Both are post hoc; nothing above is changed.
+
+
+def f_fix_gross_flows(
+    rates: SectionRates,
+    blocks: pd.DataFrame,
+    input_ratio: Mapping[str, float],
+    output_weight: Mapping[str, float],
+) -> dict[str, Any]:
+    """F3's gross flows on F-fix (post hoc, P6 ruling 5.3), £m.
+
+    ``blocks`` is the BPE coverage source's block table (columns
+    ``sections``, space-separated letters; ``target_k``; ``published``).
+    Each published block's turnover is ``target_k`` / 1000. Per section, the
+    output rate is 0.20 x standard + 0.05 x reduced and the input rate per
+    pound of turnover is input VAT rate x unrounded recovery x step 1's
+    target input ratio. A block of several sections averages them by SUT
+    output. Sections with no rate, ratio or weight are left out and listed;
+    a block left with none is dropped and listed.
+    """
+
+    rows = []
+    left_out: dict[str, list[str]] = {}
+    dropped: list[str] = []
+    unpublished: list[str] = []
+    for block, info in blocks.iterrows():
+        if not bool(info["published"]):
+            unpublished.append(str(block))
+            continue
+        sections = str(info["sections"]).split()
+        present = [
+            s
+            for s in sections
+            if s in rates.output_rate.index and s in input_ratio and s in output_weight
+        ]
+        missing = [s for s in sections if s not in present]
+        if missing:
+            left_out[str(block)] = missing
+        if not present:
+            dropped.append(str(block))
+            continue
+        weights = np.array([float(output_weight[s]) for s in present])
+        a = np.array([float(rates.output_rate[s]) for s in present])
+        i = np.array(
+            [
+                float(rates.input_rate[s])
+                * float(rates.recovery_raw[s])
+                * float(input_ratio[s])
+                for s in present
+            ]
+        )
+        turnover = float(info["target_k"]) / 1000.0
+        a_b = float(np.average(a, weights=weights))
+        i_b = float(np.average(i, weights=weights))
+        rows.append(
+            {
+                "block": str(block),
+                "turnover_m": turnover,
+                "output_rate": a_b,
+                "input_rate": i_b,
+                "output_tax": a_b * turnover,
+                "input_tax": i_b * turnover,
+            }
+        )
+    by_block = pd.DataFrame(rows).set_index("block")
+    output = float(by_block["output_tax"].sum())
+    input_tax = float(by_block["input_tax"].sum())
+    return {
+        "output_tax": output,
+        "input_tax": input_tax,
+        "net": output - input_tax,
+        "by_block": by_block,
+        "left_out": left_out,
+        "dropped": dropped,
+        "unpublished": unpublished,
+    }
+
+
+def d6_forward_liability(
+    t_cell: Mapping[str, Any], tm_cell: Mapping[str, Any], rates: SectionRates
+) -> dict[str, Any]:
+    """D6 (post hoc, P6 ruling 5.5): no threshold, no verdict.
+
+    Per post-solve cell, unscaled: predicted mix liability
+    (a - c_g) x turnover_m x rho_b + c_g x L_P / 0.20 for each rounding
+    regime g, with rho_b the band's draw over saved turnover and L_P cell T's
+    saved paper liability. A section with no rate adds its saved liability
+    to both sides and is listed.
+    """
+
+    paper = t_cell["band_section_post"]["liability_m"]
+    table = tm_cell["band_section_post"]
+    draw = tm_cell["band_turnover_m"]
+    regimes = {"coarse": rates.recovery_coarse, "fine": rates.recovery_fine}
+    no_rate: set[str] = set()
+    bands: dict[str, dict[str, float]] = {}
+    for band in (*CALIBRATED_BANDS, UNCALIBRATED_BANDS[-1]):
+        cells = [k for k in table.index if k[0] == band]
+        saved_turnover = float(sum(float(table.loc[k, "turnover_m"]) for k in cells))
+        rho = float(draw.get(band, 0.0)) / saved_turnover if saved_turnover else 0.0
+        saved = 0.0
+        predicted = {g: 0.0 for g in regimes}
+        for key in cells:
+            section = key[1]
+            l_m = float(table.loc[key, "liability_m"])
+            saved += l_m
+            if section not in rates.output_rate.index:
+                no_rate.add(section)
+                for g in regimes:
+                    predicted[g] += l_m
+                continue
+            a = float(rates.output_rate[section])
+            l_p = float(paper.get(key, 0.0))
+            turnover = float(table.loc[key, "turnover_m"])
+            for g, recovery in regimes.items():
+                c = float(rates.input_rate[section]) * float(recovery[section])
+                predicted[g] += (a - c) * turnover * rho + c * l_p / STANDARD_RATE
+        bands[band] = {
+            "saved": saved,
+            "predicted_coarse": predicted["coarse"],
+            "predicted_fine": predicted["fine"],
+            "gap_coarse": (predicted["coarse"] - saved) / abs(saved)
+            if saved
+            else float("nan"),
+            "gap_fine": (predicted["fine"] - saved) / abs(saved)
+            if saved
+            else float("nan"),
+            "rho": rho,
+        }
+    saved_all = sum(b["saved"] for b in bands.values())
+    totals = {
+        "saved": saved_all,
+        **{
+            f"predicted_{g}": sum(b[f"predicted_{g}"] for b in bands.values())
+            for g in regimes
+        },
+    }
+    for g in regimes:
+        totals[f"gap_{g}"] = (
+            (totals[f"predicted_{g}"] - saved_all) / abs(saved_all)
+            if saved_all
+            else float("nan")
+        )
+    return {"bands": bands, "total": totals, "no_rate_sections": sorted(no_rate)}

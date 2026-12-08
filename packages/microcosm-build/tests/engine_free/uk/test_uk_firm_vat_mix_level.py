@@ -534,3 +534,85 @@ def test_spearman_with_ties_hand():
     # Ranks x = (1, 2.5, 2.5, 4), y = (1, 3, 2, 4): rho = 4.5 / sqrt(4.5 x 5).
     assert close(level.spearman([1, 2, 2, 3], [1, 3, 2, 4]), math.sqrt(0.9))
     assert close(level.spearman([3, 2, 1], [1, 2, 3]), -1.0)
+
+
+# --- R8 and R9: post hoc (P6 ruling, 2026-12-08 15:06 UTC) -------------------------
+
+
+def test_f_fix_gross_flows_hand():
+    # Blocks: X alone; Z alone; "Y W V" (V has no mix row); K unpublished.
+    rates = level.section_rates(_shares())
+    blocks = pd.DataFrame(
+        {
+            "sections": ["X", "Z", "Y W V", "K"],
+            "target_k": [1_000_000.0, 500_000.0, 2_000_000.0, float("nan")],
+            "published": [True, True, True, False],
+        },
+        index=pd.Index(["X", "Z", "YWV", "K"], name="block"),
+    )
+    ratio = {"X": 0.6, "Z": 0.5, "Y": 0.4, "W": 0.7, "V": 0.3}
+    weight = {"X": 1.0, "Z": 1.0, "Y": 1.0, "W": 3.0, "V": 5.0}
+    out = level.f_fix_gross_flows(rates, blocks, ratio, weight)
+    a_x = 0.2 * 0.8 + 0.05 * 0.2
+    # Block YWV: a = (0.1 x 1 + 0.2 x 3) / 4; i = (0.1 x 0.5 x 0.4 + 0.2 x 1 x 0.7 x 3) / 4.
+    a_ywv = (0.1 * 1 + 0.2 * 3) / 4
+    i_ywv = (0.1 * 0.5 * 0.4 * 1 + 0.2 * 1.0 * 0.7 * 3) / 4
+    output = a_x * 1_000 + 0.0 * 500 + a_ywv * 2_000
+    input_tax = 0.1 * 1.0 * 0.6 * 1_000 + 0.2 * 1.0 * 0.5 * 500 + i_ywv * 2_000
+    assert close(out["output_tax"], output)
+    assert close(out["input_tax"], input_tax)
+    assert close(out["net"], output - input_tax)
+    assert out["left_out"] == {"YWV": ["V"]}
+    assert out["unpublished"] == ["K"]
+    assert out["dropped"] == []
+    assert close(out["by_block"].loc["YWV", "turnover_m"], 2_000.0)
+
+
+def test_f_fix_drops_a_block_with_no_section():
+    rates = level.section_rates(_shares())
+    blocks = pd.DataFrame(
+        {"sections": ["X", "V"], "target_k": [1e6, 1e6], "published": [True, True]},
+        index=["X", "V"],
+    )
+    out = level.f_fix_gross_flows(rates, blocks, {"X": 0.5}, {"X": 1.0})
+    assert out["dropped"] == ["V"] and out["left_out"] == {"V": ["V"]}
+    assert close(out["output_tax"], (0.2 * 0.8 + 0.05 * 0.2) * 1_000)
+
+
+def test_d6_forward_liability_equals_saved_when_draw_is_the_propensity_split():
+    rates = level.section_rates(_shares())
+    cells = {
+        (BIG, "X"): (500.0, 300.0),
+        (BIG, "Z"): (100.0, 60.0),
+        (SMALL, "Y"): (40.0, 10.0),
+        (BELOW, "X"): (8.0, 5.0),
+    }
+    index = pd.MultiIndex.from_tuples(list(cells), names=["band", "section"])
+    paper, mix, turnover = [], [], []
+    for (_, section), (t, ic) in cells.items():
+        c = rates.input_rate[section] * rates.recovery_coarse[section]
+        paper.append(0.2 * (t - ic))
+        mix.append(rates.output_rate[section] * t - c * ic)
+        turnover.append(t)
+    draw: dict[str, float] = {}
+    for (band, _), (t, _) in cells.items():
+        draw[band] = draw.get(band, 0.0) + t
+    t_cell = {
+        "band_section_post": pd.DataFrame(
+            {"liability_m": paper, "turnover_m": turnover}, index=index
+        )
+    }
+    tm_cell = {
+        "band_section_post": pd.DataFrame(
+            {"liability_m": mix, "turnover_m": turnover}, index=index
+        ),
+        "band_turnover_m": draw,
+    }
+    out = level.d6_forward_liability(t_cell, tm_cell, rates)
+    for band in (BIG, SMALL, BELOW):
+        b = out["bands"][band]
+        assert close(b["predicted_coarse"], b["saved"])
+        assert close(b["predicted_fine"], b["saved"])
+        assert abs(b["gap_coarse"]) <= 1e-12
+    assert close(out["total"]["predicted_coarse"], sum(mix))
+    assert out["no_rate_sections"] == []
