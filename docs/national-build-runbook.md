@@ -11,9 +11,10 @@ countries:
 | 2. Upload and promotion | Checks the release directory against the release contract, runs a basic simulation, hands the build to the emitter, and later makes it the release's current build | `microcosm-publish-release-build`, and `microcosm-promote-release-build` | Microcosm and the emitter |
 | 3. .py's certification | Pins a published build in policyengine.py's bundle | policyengine.py's `certify-data` (for the UK, through `tools/certify_uk_cut_in_policyengine_py.py`) | policyengine.py |
 
-Only step 1 checks the data. Step 2 checks that the files are complete and
-unchanged and that the build loads and simulates; it never repeats a data
-check. Step 3 checks compatibility with policyengine.py only.
+Step 1 runs every data check. For a build it certified, step 2 checks only
+that the files are complete and unchanged and that the build loads and
+simulates; it repeats no data check. Step 3 checks compatibility with
+policyengine.py only.
 [The release contract](release-contract.md) states what each step enforces
 and which function does it; this runbook says how to run each step.
 
@@ -578,8 +579,13 @@ built again.
 current build. Both hand the change to the emitter, which writes the build
 into its own folder, `releases/<release>/<build>/`, records it in the
 repository's `releases.json` in one commit, and submits it to the collector.
-Neither runs a data check: certification ran them, and the build manifest's
-`build_checks` record says so.
+For a national build certified by `tools/certify_build.py`, upload runs no
+data check: certification ran them, and the build manifest's `build_checks`
+record says so. Upload still runs the full release contract, data checks
+included, for a build without that record (an older build, or a US build
+whose certification refused at its final checks), for a UK local-area build,
+and for a US source enrichment or compatibility recertification
+([the release contract](release-contract.md)).
 
 ```bash
 # check everything and list what would be uploaded; starts no emitter
