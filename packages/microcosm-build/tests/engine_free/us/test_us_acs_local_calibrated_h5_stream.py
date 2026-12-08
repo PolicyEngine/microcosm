@@ -28,6 +28,8 @@ from test_support.microcosm_build.frame_contents import (
     frame_constructor_calls,
     frame_contents_sha256,
     h5_datasets_sha256,
+    platform_independent_floats,
+    with_platform_independent_floats,
     with_receipts,
 )
 from test_support.paths import paths_for
@@ -1307,14 +1309,16 @@ def test_the_column_labels_name_is_kept(tmp_path, monkeypatch) -> None:
 #: tool stopped copying every table: ``frame_contents_sha256`` of the
 #: projection that drops the formula-owned columns, of the lean checkpoint
 #: load and of the staging frame the calibrated write loads, and
-#: ``h5_datasets_sha256`` of the calibrated H5 it writes.
-_PROJECTED_SHA256 = "f60d485f37ea068b164fd1db8b345726bf4b736983c61e411cd5b5a7c17954ac"
-_LEAN_FRAME_SHA256 = "cc10bf7505936ba7cfbca92c75368754298f6982b3c728a645e8621ccb372292"
+#: ``h5_datasets_sha256`` of the calibrated H5 it writes. The fixture's
+#: floats and calibrated weights are rounded with
+#: ``platform_independent_floats``, so the digests hold on macOS and Linux.
+_PROJECTED_SHA256 = "18fd6b0b3e255cc83081397a491d34f713ea802894ddb70cb3aebbd3f8067c12"
+_LEAN_FRAME_SHA256 = "f141f551e81e91888c1de56f8829610d82e67c18dc77da11898d81dee99f6a73"
 _CALIBRATED_WRITE_FRAME_SHA256 = (
-    "3032ad806afbb5c2168c9d654761ee8faba1931ac8ce298378485ba32ec414b6"
+    "b662a5dbfee8b3b039c8dbc16e99d1d1d45038e952957ca48dea40dadab30ba3"
 )
 _CALIBRATED_H5_DATASETS_SHA256 = (
-    "196d615e9cf354c952da3a38eda985a80a1cddd05e7e819ec74be60b4679ff9e"
+    "f36d3ae50408143134e3ccf3e981743b3499ce14bed0849506e7f3e0d65f16f3"
 )
 
 
@@ -1388,12 +1392,13 @@ def test_the_release_tool_frames_and_calibrated_h5_are_unchanged(
     tmp_path, monkeypatch
 ) -> None:
     module = _load_tool_module()
-    frame = _staging_frame()
+    frame = with_platform_independent_floats(_staging_frame())
     lean_frame, _ = module.load_lean_frame(
         _write_lean_checkpoint_of(frame, tmp_path / "lean.h5")
     )
     _install_stand_ins(module, monkeypatch)
-    args, weights = _run_inputs(module, tmp_path, frame)
+    args, drawn_weights = _run_inputs(module, tmp_path, frame)
+    weights = platform_independent_floats(drawn_weights)
     projected, _ = module._without_columns(with_receipts(frame), _FORMULA_OWNED)
     loaded = _staging_frame_of_the_calibrated_write(module, args)
     module._write_calibrated_artifact(

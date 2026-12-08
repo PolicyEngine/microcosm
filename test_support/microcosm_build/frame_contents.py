@@ -14,6 +14,9 @@ the write times that make two writes of the same data differ in their bytes.
 unchanged but in memory of its own, which a step that builds through
 ``Frame.replace_tables`` does not have. :func:`frame_constructor_calls`
 records each call of the ``Frame`` constructor, which copies every table.
+
+:func:`with_platform_independent_floats` rounds a fixture's floats so that a
+digest measured on macOS also holds on Linux.
 """
 
 from __future__ import annotations
@@ -28,7 +31,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from microcosm.frame import Frame, MassChangeRecord
+from microcosm.frame import Frame, MassChangeRecord, Weights
 
 
 def numpy_columns(table: pd.DataFrame) -> list[str]:
@@ -225,4 +228,55 @@ def with_receipts(frame: Frame) -> Frame:
             ),
         ),
         metadata={**frame.metadata, "fixture_receipt": {"step": "before the stage"}},
+    )
+
+
+#: Floats in a fixture whose digest is pinned are rounded to multiples of this.
+_PLATFORM_INDEPENDENT_STEP = 2.0**-16
+
+
+def platform_independent_floats(values: np.ndarray) -> np.ndarray:
+    """``values`` rounded to multiples of 2**-16, keeping their data type and NaNs.
+
+    NumPy's ``Generator.normal`` and ``Generator.uniform`` return
+    ``loc + scale * draw``. NumPy's macOS arm64 build computes that as one
+    fused multiply-add, with one rounding, and its Linux x86-64 build rounds
+    after the multiply and after the add, so a fixture drawn with them can
+    differ in its last bit between the two. Scaling by a power of two is
+    exact, so rounding to a multiple of 2**-16 gives the same values on both,
+    unless a value lies within its last bit of halfway between two multiples.
+    """
+
+    scale = 1.0 / _PLATFORM_INDEPENDENT_STEP
+    return np.round(values * scale) / scale
+
+
+def with_platform_independent_floats(frame: Frame) -> Frame:
+    """``frame`` with every NumPy float column and weight rounded by
+    :func:`platform_independent_floats`, for fixtures whose digest is pinned."""
+
+    if frame.links:
+        raise ValueError("with_platform_independent_floats takes frames without links.")
+    tables = {}
+    for entity in frame.entities:
+        table = frame.table(entity).copy()
+        for column in table.columns:
+            dtype = table[column].dtype
+            if isinstance(dtype, np.dtype) and dtype.kind == "f":
+                table[column] = platform_independent_floats(table[column].to_numpy())
+        tables[entity] = table
+    weights = {}
+    for entity in frame.weighted_entities:
+        entity_weights = frame.weights_for(entity)
+        weights[entity] = Weights(
+            platform_independent_floats(np.asarray(entity_weights.values)),
+            entity_weights.kind,
+        )
+    return Frame(
+        tables,
+        frame.schema,
+        weights,
+        frame.strata,
+        mass_log=frame.mass_log,
+        metadata=frame.metadata,
     )

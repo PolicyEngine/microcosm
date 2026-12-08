@@ -25,6 +25,7 @@ from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.frame_contents import (
     frame_columns_in_other_memory,
     frame_contents_sha256,
+    with_platform_independent_floats,
     with_receipts,
 )
 
@@ -903,17 +904,21 @@ def test_refuses_misaligned_engine_values() -> None:
 # Results are built without copying the input frame's tables (2.2 · 5).
 
 #: ``frame_contents_sha256`` of the fixture's assigned and recorded results,
-#: measured before the stage stopped copying every table.
+#: measured before the stage stopped copying every table. The fixture's
+#: floats and weights are rounded with ``with_platform_independent_floats``,
+#: so the digests hold on macOS and Linux.
 _ASSIGNED_RESULT_SHA256 = (
-    "af7095ae85e33dea013fbae6ad6ad184ff1aa9c0a885f54f6b6885fc53b346cc"
+    "2f089818f449314d11a15b0079e9c552ea7b0f5e275129508439000d2111a243"
 )
 _RECORDED_RESULT_SHA256 = (
-    "af7095ae85e33dea013fbae6ad6ad184ff1aa9c0a885f54f6b6885fc53b346cc"
+    "2f089818f449314d11a15b0079e9c552ea7b0f5e275129508439000d2111a243"
 )
 
 
 def _small_assigned() -> tuple[Frame, Frame, dict]:
-    frame = with_receipts(_frame(n_donor=40, n_acs_households=300))
+    frame = with_receipts(
+        with_platform_independent_floats(_frame(n_donor=40, n_acs_households=300))
+    )
     result, receipt = _assign(frame)
     return frame, result, receipt
 
