@@ -21,6 +21,7 @@
   "seed_protocol": {
    "enum": [
     "legacy-v1",
+    "legacy-v1.1",
     "derived-v2"
     ]
   },

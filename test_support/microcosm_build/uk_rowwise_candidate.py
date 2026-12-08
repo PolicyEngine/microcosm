@@ -97,10 +97,6 @@ def _spool_only_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("POPULACE_LEDGER_KEY", raising=False)
     monkeypatch.delenv("POPULACE_LEDGER_API_KEY", raising=False)
     monkeypatch.delenv("POPULACE_LOGBOOK_PREV_ROW_DIGEST", raising=False)
-    monkeypatch.setenv(
-        "MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY",
-        base64.b64encode(b"\x07" * 32).decode("ascii"),
-    )
 
 
 def _fixture_hierarchy(
