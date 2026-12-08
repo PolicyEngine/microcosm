@@ -797,6 +797,18 @@ def test_reported_unsubsidized_marketplace_coverage_at_interview_reads_now_mrkun
             }
         )
     ).tolist() == [True, False, False]
+    # Mixed-schema pooled rows: missing NOW_MRK falls back row-wise to the
+    # canonical Marketplace flag instead of dropping the anchor.
+    assert reported_unsubsidized_marketplace_coverage_at_interview(
+        pd.DataFrame(
+            {
+                "NOW_MRKUN": [np.nan, np.nan, np.nan],
+                "NOW_MRK": [np.nan, 2.0, 1.0],
+                "has_marketplace_health_coverage_at_interview": [True, True, False],
+                "NOW_MRKS": [2.0, 2.0, 2.0],
+            }
+        )
+    ).tolist() == [True, False, True]
     with pytest.raises(ValueError, match="NOW_MRKUN must carry Census ASEC"):
         reported_unsubsidized_marketplace_coverage_at_interview(
             pd.DataFrame({"NOW_MRKUN": [True, False]})

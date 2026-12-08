@@ -736,3 +736,23 @@ class TestDeriveUsAcaPriceResponseInputs:
         )
         with pytest.raises(ValueError, match="must be False on positive-PTC"):
             derive_us_aca_price_response_inputs(df)
+
+    def test_refuses_off_domain_subsidized_take_up_true(self) -> None:
+        df = pd.DataFrame(
+            {
+                "state_fips": ["06"],
+                "aca_fpl_band": ["gt_500"],
+                "is_aca_ptc_eligible": [False],
+                "takes_up_aca_if_eligible": [True],
+                "takes_up_unsubsidized_aca_marketplace": [False],
+                "tax_unit_weight": [0.0],
+                "stable_tax_unit_draw": [0.5],
+                "aca_fill_draw": [0.5],
+                "aca_ptc_slcsp": [6_000.0],
+                "assigned_aca_ptc": [0.0],
+                "aca_magi": [100_000.0],
+                "aca_fpg": [15_060.0],
+            }
+        )
+        with pytest.raises(ValueError, match="must be False on off-domain"):
+            derive_us_aca_price_response_inputs(df)

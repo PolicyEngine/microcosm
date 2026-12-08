@@ -114,6 +114,7 @@ from microcosm.build.us_runtime.support_provenance import (
 )
 from microcosm.build.us_runtime.take_up import with_us_take_up_inputs
 from microcosm.build.us_runtime.take_up_contract import (
+    TakeUpContract,
     TakeUpProgram,
     load_take_up_contract,
 )
@@ -3079,6 +3080,26 @@ def _complete_schedule_d_input(frame: Frame) -> PoolStageOutput:
     )
 
 
+def _assert_no_model_simulated_take_up_columns(
+    frame: Frame,
+    *,
+    boundary: str,
+    contract: TakeUpContract | None = None,
+) -> None:
+    resolved = contract if contract is not None else load_take_up_contract()
+    for program in resolved.programs:
+        if (
+            program.engine_class == "model_simulated"
+            or program.populace_treatment == "model_simulated"
+        ):
+            if program.variable in frame.table(program.entity).columns:
+                raise ValueError(
+                    f"{boundary}: formula-owned model_simulated take-up variable "
+                    f"{program.variable!r} must not be present on the "
+                    f"{program.entity!r} pool table."
+                )
+
+
 def seed_multispine_pool_inputs(
     frame: Frame,
     *,
@@ -3757,6 +3778,14 @@ def run_multispine_pool_path(
             raise AssertionError("Simulated resume checkpoint has no evaluation frame.")
         simulation_frame = canonicalize_frame_string_dtypes(
             resume.simulation_frame,
+            boundary="multispine pool simulated evaluation resume",
+        )
+        _assert_no_model_simulated_take_up_columns(
+            current,
+            boundary="multispine pool simulated persistent resume",
+        )
+        _assert_no_model_simulated_take_up_columns(
+            simulation_frame,
             boundary="multispine pool simulated evaluation resume",
         )
 

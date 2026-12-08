@@ -1150,6 +1150,11 @@ def derive_us_aca_price_response_inputs(
             "takes_up_unsubsidized_aca_marketplace must be False on positive-PTC "
             "on-domain tax units so 2024 APTC take-up remains invariant."
         )
+    if (~on_domain & takes_up_sub).any():
+        raise ValueError(
+            "takes_up_aca_if_eligible must be False on off-domain $0-PTC tax "
+            "units before unsubsidized monotonicity is applied."
+        )
 
     if subsidized_anchor_column in result.columns:
         anchored_sub = (
@@ -1276,7 +1281,7 @@ def derive_us_aca_price_response_inputs(
     )
     p_ref_f32 = p_ref.astype(np.float32)
 
-    draw = np.empty(n, dtype=np.float32)
+    draw = np.full(n, np.nan, dtype=np.float32)
 
     # 1. Anchored on-domain takers -> [0, 0.5 * p_ref)
     anc_on_mask = on_domain & takes_up_sub & anchored_sub

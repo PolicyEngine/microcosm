@@ -460,19 +460,23 @@ def reported_unsubsidized_marketplace_coverage_at_interview(
     mrks = _parse_census_yes_no_numeric(
         person, CPS_REPORTED_SUBSIDIZED_MARKETPLACE_RAW_COLUMN
     )
+    canonical_mkt = (
+        person["has_marketplace_health_coverage_at_interview"]
+        .fillna(False)
+        .to_numpy(dtype=bool)
+        if "has_marketplace_health_coverage_at_interview" in person.columns
+        else None
+    )
     if "NOW_MRK" in person.columns:
-        has_mrk = (
-            _parse_census_yes_no_numeric(person, "NOW_MRK")
-            .eq(1)
-            .fillna(False)
-            .to_numpy(dtype=bool)
-        )
-    elif "has_marketplace_health_coverage_at_interview" in person.columns:
-        has_mrk = (
-            person["has_marketplace_health_coverage_at_interview"]
-            .fillna(False)
-            .to_numpy(dtype=bool)
-        )
+        now_mrk = _parse_census_yes_no_numeric(person, "NOW_MRK")
+        now_mrk_observed = now_mrk.notna().to_numpy(dtype=bool)
+        now_mrk_yes = now_mrk.eq(1).fillna(False).to_numpy(dtype=bool)
+        if canonical_mkt is not None:
+            has_mrk = np.where(now_mrk_observed, now_mrk_yes, canonical_mkt)
+        else:
+            has_mrk = now_mrk_yes
+    elif canonical_mkt is not None:
+        has_mrk = canonical_mkt
     else:
         return result
 
