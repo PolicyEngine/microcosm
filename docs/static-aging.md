@@ -743,6 +743,28 @@ years uses an identity factor. If only one year has weighted support, the
 operator raises an error: positive factors cannot create or remove support.
 Both `frame_for` and the US dataset exporter apply factors in float64.
 
+## Column groups
+
+A column's own factor makes its own weighted total grow by its series' growth.
+When several columns are parts of one total, such as the types of Social
+Security benefit, that rule spreads the reweighting's effect unevenly: a type
+whose recipients the new weights favour gets a factor below `g`, and a type they
+disfavour gets one above it, although the series says nothing about the split.
+
+`static_aging(column_groups={"name": (column, ...)})` gives a group's members
+one shared factor instead: `g * B / A`, where `B` and `A` are the members'
+summed weighted totals under the base and projected weights. Each member keeps
+the base year's amount per record times that factor, so the members' sum grows
+by `g` and each member's own total moves with its weighted count. Members may
+sit on different entities; each uses its own entity's weights. A group whose
+members have both signs pools positive amounts and losses separately, as a
+single mixed-sign column does.
+
+Every member must follow the same national total, a column may sit in one
+group only, and index columns cannot be grouped. `YearProjection.column_groups`
+records each group's growth, factor and pooled totals. Groups change factors
+only, never weights.
+
 ## What it is not
 
 Static aging reweights the base cross-section once per year. Each output keeps

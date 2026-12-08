@@ -18,7 +18,11 @@ keeps them apart:
   separately to positive amounts and losses, preserving each record's sign
   even when the net total cancels. A column that follows a per-person rate or a price
   index gets the index ratio. Applying the factors to the base-year values
-  gives the year's values.
+  gives the year's values. Columns named in a column group share one pooled
+  factor instead: the one that makes their summed weighted total grow by the
+  series' growth (:class:`ColumnGroupFactor`). A group suits components of
+  one total, such as the types of Social Security benefit, whose split the
+  reweighting may move in ways the total's growth says nothing about.
 
 Program counts and totals are therefore predictions the projected frame makes,
 and :func:`score_predictions` compares them with an external projection
@@ -1356,6 +1360,63 @@ def _uncovered_persons(
 
 
 @dataclass(frozen=True)
+class ColumnGroupFactor:
+    """The one factor a column group's members share in one year.
+
+    The factor makes the members' summed weighted total under the year's
+    weights grow from the base year by the series' growth, so each member's
+    own total moves with the group's: a member whose records the reweighting
+    favoured grows more than the series, one it disfavoured less. When the
+    members' values have both signs, positive amounts and losses are pooled
+    and scaled separately, as a single mixed-sign column is.
+
+    Attributes:
+        name: The group's name.
+        columns: The member columns, in the order given.
+        series: The national total every member follows.
+        growth: The series' value in the year over its base-year value.
+        factor: The factor applied to every member: a float, or a
+            :class:`~microcosm.frame.SignedScale` when the members' values
+            have both signs.
+        base_positive, base_negative: The members' summed weighted positive
+            amounts and losses under the base-year weights.
+        aged_positive, aged_negative: The same under the year's weights,
+            before the factor.
+    """
+
+    name: str
+    columns: tuple[str, ...]
+    series: str
+    growth: float
+    factor: ScaleFactor
+    base_positive: float
+    base_negative: float
+    aged_positive: float
+    aged_negative: float
+
+    def to_dict(self) -> dict[str, object]:
+        """A JSON-ready record of the group's factor and totals."""
+        if isinstance(self.factor, SignedScale):
+            factor: object = {
+                "positive": self.factor.positive,
+                "negative": self.factor.negative,
+            }
+        else:
+            factor = float(self.factor)
+        return {
+            "name": self.name,
+            "columns": list(self.columns),
+            "series": self.series,
+            "growth": self.growth,
+            "factor": factor,
+            "base_positive": self.base_positive,
+            "base_negative": self.base_negative,
+            "aged_positive": self.aged_positive,
+            "aged_negative": self.aged_negative,
+        }
+
+
+@dataclass(frozen=True)
 class YearProjection:
     """One projected year.
 
@@ -1415,6 +1476,9 @@ class YearProjection:
             and ``base``.
         uncovered: The persons in no demographic cell, whom the year's fit
             does not cover (:class:`UncoveredPersons`), under either method.
+        column_groups: One :class:`ColumnGroupFactor` per column group, in
+            the order given; every member's entry in :attr:`factors` is its
+            group's factor.
     """
 
     year: int
@@ -1428,6 +1492,7 @@ class YearProjection:
     skipped_cells: pd.DataFrame | None = None
     zero_source_cells: pd.DataFrame | None = None
     uncovered: UncoveredPersons | None = None
+    column_groups: tuple[ColumnGroupFactor, ...] = ()
 
     @property
     def fraction_within_10pct(self) -> float:
@@ -1552,6 +1617,7 @@ def static_aging(
     distance_form: str | None = None,
     ratio_bounds: str | None = None,
     pooling: CellPooling | None = None,
+    column_groups: Mapping[str, Sequence[str]] | None = None,
 ) -> StaticAgingResult:
     """Project ``frame`` from ``base_year`` to each of ``years``.
 
@@ -1624,6 +1690,11 @@ def static_aging(
             ladder's last rung pools demographic cells; unset, the ladder
             fails after its wide rung. Each pooling step is built only when
             the ladder reaches it.
+        column_groups: ``group name -> member columns``. Every member must be
+            in ``column_series``, all members of a group must follow the same
+            national total, and a column may sit in one group only. The
+            members share one pooled factor (:class:`ColumnGroupFactor`);
+            columns outside every group keep their own factor.
 
     Returns:
         A :class:`StaticAgingResult` with one :class:`YearProjection` per year.
@@ -1784,6 +1855,7 @@ def static_aging(
                 "SeriesProjection does not carry."
             )
         frame.column_entity(column)  # raises if the column is absent
+    groups = _checked_column_groups(column_groups, column_series, series)
     nested = tuple(nested)
     if anchor == "projection":
         for margin in nested:
@@ -2042,7 +2114,28 @@ def static_aging(
             part.fit(year_person_weights, part_year.values)
             for part, part_year in zip(nested_parts, nested_years, strict=True)
         )
-        factors = _factors(result.frame, frame, base_year, year, series, column_series)
+        group_factors = tuple(
+            _group_factor(
+                name,
+                members,
+                result.frame,
+                frame,
+                base_year,
+                year,
+                series,
+                column_series[members[0]],
+            )
+            for name, members in groups.items()
+        )
+        factors = _factors(
+            result.frame,
+            frame,
+            base_year,
+            year,
+            series,
+            column_series,
+            groups=group_factors,
+        )
         projections.append(
             YearProjection(
                 year=year,
@@ -2064,6 +2157,7 @@ def static_aging(
                 uncovered=_uncovered_persons(
                     uncovered, base_weights, year_person_weights
                 ),
+                column_groups=group_factors,
             )
         )
         # Drop this year's kept step before the next year's ladder: it holds
@@ -3592,6 +3686,55 @@ def _constant_measure(values: np.ndarray) -> Callable[[Frame], np.ndarray]:
     return measure
 
 
+def _checked_column_groups(
+    column_groups: Mapping[str, Sequence[str]] | None,
+    column_series: Mapping[str, str],
+    series: SeriesProjection,
+) -> dict[str, tuple[str, ...]]:
+    """``column_groups`` checked against the column map and the series."""
+    groups: dict[str, tuple[str, ...]] = {}
+    owner: dict[str, str] = {}
+    for name, members in (column_groups or {}).items():
+        if not isinstance(name, str) or not name:
+            raise ValueError("A column group needs a non-empty string name.")
+        if isinstance(members, str):
+            raise ValueError(
+                f"Column group {name!r} must list its member columns, not a "
+                "single string."
+            )
+        members = tuple(members)
+        if not members:
+            raise ValueError(f"Column group {name!r} has no member columns.")
+        if len(set(members)) != len(members):
+            raise ValueError(f"Column group {name!r} lists a column twice.")
+        unmapped = [column for column in members if column not in column_series]
+        if unmapped:
+            raise ValueError(
+                f"Column group {name!r} names columns without a mapped series: "
+                f"{unmapped}."
+            )
+        for column in members:
+            if column in owner:
+                raise ValueError(
+                    f"Column {column!r} is in column groups {owner[column]!r} "
+                    f"and {name!r}; a column may sit in one group only."
+                )
+            owner[column] = name
+        followed = sorted({column_series[column] for column in members})
+        if len(followed) != 1:
+            raise ValueError(
+                f"Column group {name!r} pools columns that follow different "
+                f"series {followed}; its members must follow one national total."
+            )
+        if followed[0] not in series.totals:
+            raise ValueError(
+                f"Column group {name!r} follows index {followed[0]!r}; a group "
+                "pools columns that follow one national total."
+            )
+        groups[name] = members
+    return groups
+
+
 def _factors(
     aged: Frame,
     base: Frame,
@@ -3599,20 +3742,22 @@ def _factors(
     year: int,
     series: SeriesProjection,
     column_series: Mapping[str, str],
+    *,
+    groups: Sequence[ColumnGroupFactor] = (),
 ) -> dict[str, ScaleFactor]:
+    """Each mapped column's factor; a column in one of ``groups`` takes its
+    group's pooled factor."""
+    pooled = {column: group.factor for group in groups for column in group.columns}
     factors: dict[str, ScaleFactor] = {}
     for column, name in column_series.items():
+        if column in pooled:
+            factors[column] = pooled[column]
+            continue
         entity = base.column_entity(column)
         values = base.table(entity)[column].to_numpy(dtype=float)
         if not np.isfinite(values).all():
             raise ValueError(f"Column {column!r} contains non-finite values.")
-        base_value = series.value(name, base_year)
-        projected_value = series.value(name, year)
-        if base_value == 0.0:
-            raise ValueError(f"Series {name!r} has a zero base-year value.")
-        growth = projected_value / base_value
-        if not np.isfinite(growth) or growth <= 0.0:
-            raise ValueError(f"Series {name!r} must have finite positive growth.")
+        growth = _series_growth(series, name, base_year, year)
         if name in series.totals:
             base_weights = base.resolve_weights(entity).values
             aged_weights = aged.resolve_weights(entity).values
@@ -3649,26 +3794,109 @@ def _factors(
     return factors
 
 
+def _series_growth(
+    series: SeriesProjection, name: str, base_year: int, year: int
+) -> float:
+    base_value = series.value(name, base_year)
+    projected_value = series.value(name, year)
+    if base_value == 0.0:
+        raise ValueError(f"Series {name!r} has a zero base-year value.")
+    growth = projected_value / base_value
+    if not np.isfinite(growth) or growth <= 0.0:
+        raise ValueError(f"Series {name!r} must have finite positive growth.")
+    return growth
+
+
+def _group_factor(
+    group: str,
+    members: tuple[str, ...],
+    aged: Frame,
+    base: Frame,
+    base_year: int,
+    year: int,
+    series: SeriesProjection,
+    name: str,
+) -> ColumnGroupFactor:
+    """The pooled factor of one column group: every member's values and
+    weights are concatenated, so each sign's totals are the members' sums."""
+    values, base_weights, aged_weights = [], [], []
+    for column in members:
+        entity = base.column_entity(column)
+        column_values = base.table(entity)[column].to_numpy(dtype=float)
+        if not np.isfinite(column_values).all():
+            raise ValueError(f"Column {column!r} contains non-finite values.")
+        values.append(column_values)
+        base_weights.append(base.resolve_weights(entity).values)
+        aged_weights.append(aged.resolve_weights(entity).values)
+    pooled = np.concatenate(values)
+    base_w = np.concatenate(base_weights)
+    aged_w = np.concatenate(aged_weights)
+    growth = _series_growth(series, name, base_year, year)
+    label = f"Column group {group!r}"
+    positive, negative = pooled > 0, pooled < 0
+    totals = {
+        "base_positive": float((base_w[positive] * pooled[positive]).sum()),
+        "base_negative": float((base_w[negative] * pooled[negative]).sum()),
+        "aged_positive": float((aged_w[positive] * pooled[positive]).sum()),
+        "aged_negative": float((aged_w[negative] * pooled[negative]).sum()),
+    }
+    factor: ScaleFactor
+    if not positive.any() and not negative.any():
+        factor = 1.0
+    elif positive.any() and negative.any():
+        factor = SignedScale(
+            positive=_component_factor(
+                pooled[positive],
+                base_w[positive],
+                aged_w[positive],
+                growth,
+                group,
+                label=label,
+            ),
+            negative=_component_factor(
+                pooled[negative],
+                base_w[negative],
+                aged_w[negative],
+                growth,
+                group,
+                label=label,
+            ),
+        )
+    else:
+        factor = _component_factor(pooled, base_w, aged_w, growth, group, label=label)
+    return ColumnGroupFactor(
+        name=group,
+        columns=members,
+        series=name,
+        growth=growth,
+        factor=factor,
+        **totals,
+    )
+
+
 def _component_factor(
     values: np.ndarray,
     base_weights: np.ndarray,
     aged_weights: np.ndarray,
     growth: float,
     column: str,
+    *,
+    label: str | None = None,
 ) -> float:
     """Scale one sign's gross total without creating or removing support."""
+    what = label if label is not None else f"Column {column!r}"
     base_total = float((base_weights * values).sum())
     aged_total = float((aged_weights * values).sum())
     if base_total == 0.0 and aged_total == 0.0:
         return 1.0
     if base_total == 0.0 or aged_total == 0.0:
         raise ValueError(
-            f"Column {column!r} cannot preserve gross growth with a positive "
+            f"{what} cannot preserve gross growth with a positive "
             "factor because a component has zero weighted support."
         )
     factor = growth * base_total / aged_total
     if not np.isfinite(factor) or factor <= 0.0:
-        raise ValueError(f"Column {column!r} has no finite positive aging factor.")
+        raise ValueError(f"{what} has no finite positive aging factor.")
     return factor
 
 

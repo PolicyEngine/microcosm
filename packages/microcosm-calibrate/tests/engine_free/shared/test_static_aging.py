@@ -5204,3 +5204,269 @@ def test_readers_refuse_an_age_cut_above_the_files_open_top_age(tmp_path) -> Non
     assert (
         ssa_population_projection(ssa, age_top=100).for_year(2025)["age"].max() == 100
     )
+
+
+# Column groups: members of one national total share one pooled factor.
+
+GROUP_GROWTH = {2025: 1.08, 2026: 1.20}
+
+
+def _benefit_columns(frame: Frame) -> Frame:
+    """Three benefit types on the banded frame: two person columns that
+    reweighting moves in opposite directions, one household column."""
+    person = frame.person
+    old = person["age"] >= 65
+    working = (person["age"] >= 25) & (person["age"] < 65)
+    household = frame.table("household")
+    return frame.with_columns(
+        "person",
+        retirement=np.where(old, 20_000.0, 0.0),
+        disability=np.where(working & (person["person_id"] % 7 == 0), 15_000.0, 0.0),
+    ).with_columns(
+        "household",
+        survivors=np.where(household["household_id"] % 5 == 0, 9_000.0, 0.0),
+    )
+
+
+def _benefit_series(frame: Frame) -> tuple[SeriesProjection, dict[str, str]]:
+    series, mapping = _series(frame)
+    totals = dict(series.totals)
+    totals["ss"] = {
+        BASE_YEAR: 1.0e9,
+        **{year: 1.0e9 * growth for year, growth in GROUP_GROWTH.items()},
+    }
+    mapping = {
+        **mapping,
+        "retirement": "ss",
+        "disability": "ss",
+        "survivors": "ss",
+    }
+    return SeriesProjection(totals=totals, indices=series.indices), mapping
+
+
+def _weighted_total(frame: Frame, column: str) -> float:
+    entity = frame.column_entity(column)
+    return float(
+        np.dot(frame.resolve_weights(entity).values, frame.table(entity)[column])
+    )
+
+
+@pytest.fixture(scope="module")
+def grouped():
+    frame, projection = _banded()
+    frame = _benefit_columns(frame)
+    series, mapping = _benefit_series(frame)
+    options = dict(
+        base_year=BASE_YEAR,
+        years=(2025, 2026),
+        demographics=projection,
+        series=series,
+        column_series=mapping,
+        method=RAKING,
+        min_weight_ratio=0.8,
+        max_weight_ratio=1.5,
+    )
+    per_column = static_aging(frame, **options)
+    pooled = static_aging(
+        frame,
+        **options,
+        column_groups={"social_security": ("retirement", "disability", "survivors")},
+    )
+    return frame, per_column, pooled
+
+
+def test_a_column_group_grows_its_members_sum_by_the_series(grouped) -> None:
+    frame, _, pooled = grouped
+    members = ("retirement", "disability", "survivors")
+    base_sum = sum(_weighted_total(frame, column) for column in members)
+    for projection in pooled.years:
+        factors = projection.factors
+        assert len({factors[column] for column in members}) == 1
+        aged = pooled.frame_for(frame, projection.year)
+        year_sum = sum(_weighted_total(aged, column) for column in members)
+        assert year_sum == pytest.approx(
+            base_sum * GROUP_GROWTH[projection.year], rel=1e-12
+        )
+        (group,) = projection.column_groups
+        assert group.name == "social_security"
+        assert group.columns == members
+        assert group.series == "ss"
+        assert group.growth == pytest.approx(GROUP_GROWTH[projection.year])
+        assert group.factor == factors["retirement"]
+        assert group.base_positive == pytest.approx(base_sum, rel=1e-12)
+        assert group.base_negative == 0.0 and group.aged_negative == 0.0
+        assert group.factor == pytest.approx(
+            group.growth * group.base_positive / group.aged_positive, rel=1e-15
+        )
+
+
+def test_the_pooled_factor_lies_between_the_members_own_factors(grouped) -> None:
+    """The pooled factor is a weighted mediant of the members' own factors:
+    it moves money toward the members the reweighting disfavoured."""
+    frame, per_column, pooled = grouped
+    members = ("retirement", "disability", "survivors")
+    for year in (2025, 2026):
+        own = [per_column.year(year).factors[column] for column in members]
+        shared = pooled.year(year).factors["retirement"]
+        assert min(own) <= shared <= max(own)
+        # The 65-and-over cells grow, so retirement's own factor is the lowest
+        # and the pooled factor sits strictly above it.
+        assert own[0] == min(own) < shared
+        aged = pooled.frame_for(frame, year)
+        growth = _weighted_total(aged, "retirement") / _weighted_total(
+            frame, "retirement"
+        )
+        assert growth > GROUP_GROWTH[year]
+
+
+def test_a_column_group_leaves_weights_and_other_factors_alone(grouped) -> None:
+    _, per_column, pooled = grouped
+    assert per_column.year(2026).column_groups == ()
+    for year in (2025, 2026):
+        assert np.array_equal(
+            pooled.year(year).weights.values, per_column.year(year).weights.values
+        )
+        assert (
+            pooled.year(year).factors["employment_income"]
+            == per_column.year(year).factors["employment_income"]
+        )
+        assert (
+            pooled.year(year).factors["rent"] == per_column.year(year).factors["rent"]
+        )
+
+
+def test_group_factor_matches_a_hand_computed_pooled_factor() -> None:
+    """Two person columns and one household column, weights by hand."""
+    from microcosm.calibrate.static_aging import _group_factor
+    from microcosm.frame import MassChange
+
+    frame = Frame(
+        {
+            "person": pd.DataFrame(
+                {
+                    "person_id": [1, 2, 3],
+                    "person_household_id": [1, 1, 2],
+                    "a": [100.0, 0.0, 50.0],
+                    "b": [0.0, 30.0, 10.0],
+                }
+            ),
+            "household": pd.DataFrame({"household_id": [1, 2], "c": [20.0, 0.0]}),
+        },
+        SCHEMA,
+        {"household": Weights(np.array([2.0, 4.0]), WeightKind.CALIBRATED)},
+    )
+    aged = frame.with_weights(
+        "household",
+        Weights(np.array([3.0, 4.0]), WeightKind.CALIBRATED),
+        mass=MassChange(factor=None, reason="test demographic change"),
+    )
+    series = SeriesProjection(totals={"ss": {2024: 10.0, 2025: 11.0}})
+    group = _group_factor("g", ("a", "b", "c"), aged, frame, 2024, 2025, series, "ss")
+    # Persons take their household's weight: base 2, 2, 4; year 3, 3, 4.
+    base = 2 * 100 + 4 * 50 + 2 * 30 + 4 * 10 + 2 * 20
+    year = 3 * 100 + 4 * 50 + 3 * 30 + 4 * 10 + 3 * 20
+    assert (group.base_positive, group.aged_positive) == (base, year)
+    assert group.factor == pytest.approx(1.1 * base / year, rel=1e-15)
+    assert group.to_dict() == {
+        "name": "g",
+        "columns": ["a", "b", "c"],
+        "series": "ss",
+        "growth": pytest.approx(1.1),
+        "factor": pytest.approx(1.1 * base / year),
+        "base_positive": base,
+        "base_negative": 0.0,
+        "aged_positive": year,
+        "aged_negative": 0.0,
+    }
+
+
+def test_a_mixed_sign_group_scales_each_pooled_sign_by_the_growth() -> None:
+    from microcosm.calibrate.static_aging import _group_factor
+    from microcosm.frame import MassChange, SignedScale
+
+    frame = Frame(
+        {
+            "person": pd.DataFrame(
+                {
+                    "person_id": [1, 2],
+                    "person_household_id": [1, 2],
+                    "gains": [100.0, 0.0],
+                    "net": [40.0, -80.0],
+                }
+            ),
+            "household": pd.DataFrame({"household_id": [1, 2]}),
+        },
+        SCHEMA,
+        {"household": Weights(np.ones(2), WeightKind.CALIBRATED)},
+    )
+    aged = frame.with_weights(
+        "household",
+        Weights(np.array([1.0, 3.0]), WeightKind.CALIBRATED),
+        mass=MassChange(factor=None, reason="test demographic change"),
+    )
+    series = SeriesProjection(totals={"total": {2024: 1.0, 2025: 1.25}})
+    group = _group_factor(
+        "g", ("gains", "net"), aged, frame, 2024, 2025, series, "total"
+    )
+    assert isinstance(group.factor, SignedScale)
+    # Positive amounts: 100 and 40, both on household 1 (weight 1 then 1).
+    assert group.factor.positive == pytest.approx(1.25 * 140 / 140)
+    # Losses: -80 on household 2 (weight 1 then 3).
+    assert group.factor.negative == pytest.approx(1.25 * -80 / -240)
+    assert group.to_dict()["factor"] == {
+        "positive": group.factor.positive,
+        "negative": group.factor.negative,
+    }
+
+
+def test_an_all_zero_group_keeps_its_values_and_still_checks_the_series() -> None:
+    from microcosm.calibrate.static_aging import _group_factor
+
+    frame = _frame(n_households=3)
+    frame = frame.with_columns("person", a=0.0, b=0.0)
+    valid = SeriesProjection(totals={"ss": {2024: 1.0, 2025: 1.1}})
+    group = _group_factor("g", ("a", "b"), frame, frame, 2024, 2025, valid, "ss")
+    assert group.factor == 1.0
+    missing = SeriesProjection(totals={"ss": {2024: 1.0}})
+    with pytest.raises(KeyError, match="no value for 2025"):
+        _group_factor("g", ("a", "b"), frame, frame, 2024, 2025, missing, "ss")
+
+
+@pytest.mark.parametrize(
+    "groups, match",
+    [
+        ({"": ("retirement",)}, "non-empty string name"),
+        ({"g": "retirement"}, "not a single string"),
+        ({"g": ()}, "no member columns"),
+        ({"g": ("retirement", "retirement")}, "lists a column twice"),
+        ({"g": ("retirement", "benefit")}, "without a mapped series"),
+        (
+            {"g": ("retirement",), "h": ("retirement", "disability")},
+            "one group only",
+        ),
+        ({"g": ("retirement", "employment_income")}, "different series"),
+        ({"g": ("rent",)}, "follows index"),
+    ],
+)
+def test_column_groups_are_checked_before_any_work(groups, match, monkeypatch) -> None:
+    module = importlib.import_module("microcosm.calibrate.static_aging")
+
+    def no_calibration(*args, **kwargs):
+        raise AssertionError("calibration ran before the column groups were checked")
+
+    monkeypatch.setattr(module, "bounded_raking", no_calibration)
+    monkeypatch.setattr(module, "calibrate", no_calibration)
+    frame, projection = _banded()
+    frame = _benefit_columns(frame)
+    series, mapping = _benefit_series(frame)
+    with pytest.raises(ValueError, match=match):
+        static_aging(
+            frame,
+            base_year=BASE_YEAR,
+            years=(2025,),
+            demographics=projection,
+            series=series,
+            column_series=mapping,
+            method=RAKING,
+            column_groups=groups,
+        )
