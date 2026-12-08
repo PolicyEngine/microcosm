@@ -55,9 +55,10 @@ How it works:
   workers before new workers start; an idle worker keeps the memory it holds,
   which the reading already counts. A hold starts at the first check that
   finds too little room and ends when the parent next checks and finds room
-  for everything it was about to hand out or start, or when the run ends,
-  so its time includes any time at the end of a run when nothing was waiting
-  to go out (the last units running, or the caller holding a result).
+  for everything it was about to hand out or start, or when the run ends or
+  the pool closes. A pass with nothing to hand out or start leaves a hold on,
+  so its time includes such passes: every worker busy, the window of units
+  ahead full, or the last units running at the end of a run.
   The pool's report counts the holds, the time held, the lowest reading and
   the units sent while holding, and ``report_hold``, called in the parent,
   is told when a hold starts and ends (tracker task 2.6 · 3).
@@ -282,8 +283,10 @@ class WorkerPoolReport:
         holds: Times the pool started holding new work because free memory,
             less the growth still to come, was below the planned worker peak.
         held_seconds: Seconds spent holding, the current hold included. A
-            hold ends only when a check finds room or the run ends, so this
-            includes time at the end of a run when nothing was waiting.
+            hold ends only when a check finds room, the run ends or the pool
+            closes; a pass with nothing to hand out or start leaves it on, so
+            this includes such passes (all workers busy, or the window of
+            units ahead full) and the end of a run.
         lowest_free_memory_bytes: The lowest reading of the machine's free
             memory taken to decide whether to hold; ``None`` without a planned
             worker peak or before the first.
@@ -317,8 +320,8 @@ class MemoryHold:
         planned_worker_peak_bytes: The pool's planned worker peak.
         held_seconds: How long the hold lasted; ``None`` when it starts.
         run_ended: True when the hold ended because the run did (every
-            result handed back, or the run stopped), not because memory was
-            freed.
+            result handed back, the run stopped, or the pool closed), not
+            because memory was freed.
     """
 
     holding: bool
@@ -986,6 +989,9 @@ class WorkerPool:
         if self._closed:
             return
         self._closed = True
+        # A map paused between results has not run its end; its hold, if any,
+        # ends with the pool.
+        self._end_hold()
         shared = self._shared
         # The memory thread stops at its next poll. It is not joined: a garbage
         # collection can close the pool from the memory thread itself, or from a
@@ -1178,6 +1184,7 @@ class WorkerPool:
             return
         self._last_free_memory = check.free
         self._last_growth = check.growth
+        assert check.free is not None
         if check.growth_when_refused is not None:
             if self._hold_started is None:
                 with self._shared.lock:
@@ -1198,6 +1205,9 @@ class WorkerPool:
         """End the current hold, if any: memory was freed or the run ended."""
         if self._hold_started is None:
             return
+        # A hold starts only after a reading, with a planned peak set.
+        assert self._last_free_memory is not None
+        assert self._settings.planned_worker_peak_bytes is not None
         with self._shared.lock:
             held_seconds = time.monotonic() - self._hold_started
             self._held_seconds += held_seconds
