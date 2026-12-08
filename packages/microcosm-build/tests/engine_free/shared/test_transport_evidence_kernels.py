@@ -181,20 +181,21 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # microcosm#168/#232: us_runtime re-exports the CMS 2024 OEP FPL-band
         # ACA take-up propensity and subsidy-depth diagnostics module.
         "microcosm.build.us_runtime.aca_take_up",
-        # microcosm#1405: the gate battery refuses a signing key the committed
-        # registry does not let sign, so it imports
-        # microcosm.data.gate_signing_keys, and with it the microcosm.data
-        # package, whose __init__ imports contract, loader, registry and
-        # release, and through them the rest.
+        # us_runtime.household_batches imports
+        # microcosm.data.compatibility_recertification, and with it the
+        # microcosm.data package, whose __init__ imports contract, loader,
+        # registry and release, and through them the rest.
         "microcosm.data",
         "microcosm.data.annual_projections",
+        # microcosm#1881: release imports the build checks, which judge
+        # whether upload repeats the release contract's data checks.
+        "microcosm.data.build_checks",
         # microcosm#1570: compatibility_recertification reads a parent's
         # files from where build_folder_manifests.referenced_build says.
         "microcosm.data.build_folder_manifests",
         "microcosm.data.compatibility_recertification",
         "microcosm.data.contract",
         "microcosm.data.denied_pools",
-        "microcosm.data.gate_signing_keys",
         "microcosm.data.h5_boolean_append",
         "microcosm.data.h5_enrichment",
         "microcosm.data.loader",
@@ -207,6 +208,19 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # microcosm#1683: microcosm.frame.bundle imports the shared-column
         # check, so a binding that reaches the frame bundle reaches it.
         "microcosm.frame.shared_columns",
+        # microcosm#1760, decision 2: us_runtime.fiscal_targets gives the
+        # state rows of 14 SOI quantities the level of the newer national
+        # control in the compile. It reads the declared pass from
+        # us_runtime.cross_grain_declarations and runs it through
+        # us_runtime.target_nesting, on the shared operator (cross_grain) and
+        # its row-level pass (cross_grain_controls).
+        "microcosm.build.cross_grain",
+        "microcosm.build.cross_grain_controls",
+        "microcosm.build.us_runtime.cross_grain_declarations",
+        "microcosm.build.us_runtime.target_nesting",
+        # Review of microcosm#1791: us_runtime.fiscal_targets ends its compile
+        # with the shared rule of one value for each calibration cell.
+        "microcosm.build.ledger_cells",
     ]
 )
 BATTERY = "toy.gates.terminal"
@@ -2861,7 +2875,7 @@ class TestSupportRoster:
             counts[row["class"]] = counts.get(row["class"], 0) + 1
         assert counts == {
             "closure_default": 92,
-            "derived": 323,
+            "derived": 326,
             # Rule 1 (d3058): mortgage principal is pending, so no node reads
             # it and the roster leaves it out.
             "normalized": 10,
