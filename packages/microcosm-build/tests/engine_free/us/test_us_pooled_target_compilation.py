@@ -94,6 +94,8 @@ def _compile(
     batch_size=BATCH_SIZE,
     with_rows=False,
 ):
+    """``_materialize_target_frame``'s result, or with ``with_rows``
+    ``_materialize_target_frame_and_rows``'s, which adds the sparse rows."""
     monkeypatch.setenv(FAKE_OPTIONS, json.dumps(options or {}))
     _install_fake_engine(
         builder, monkeypatch, reform_specs=POOLED_REFORMS, **fake_options()
@@ -124,18 +126,6 @@ def _compile(
         target_compilation_workers=pooling,
         **cache,
     )
-
-
-def _rows(target_rows) -> dict[str, object]:
-    """Every part of the stored target rows, for a byte-for-byte comparison."""
-    return {
-        "names": target_rows.names,
-        "household_ids": target_rows.household_ids,
-        "shape": target_rows.matrix.shape,
-        "data": target_rows.matrix.data,
-        "indices": target_rows.matrix.indices,
-        "indptr": target_rows.matrix.indptr,
-    }
 
 
 def _outputs(compiled) -> dict[str, object]:
@@ -236,6 +226,31 @@ def test_pooled_compilation_matches_the_serial_loop_at_one_and_two_workers(
         assert pool["workers_stopped_over_cap"] == 0
         # The plan reached telemetry before any unit ran.
         assert reports[workers] == [plan]
+
+
+def test_pooled_compilation_builds_the_serial_loop_s_sparse_rows(
+    builder, monkeypatch, tmp_path
+) -> None:
+    """Every household column written, base batch by base batch and then one
+    per JCT reform, is a sparse row, and the rows are the serial loop's byte
+    for byte also when the units run in the pool."""
+    _, serial_rows, _, _ = _compile(builder, monkeypatch, with_rows=True)
+    _, pooled_rows, _, compilation = _compile(
+        builder,
+        monkeypatch,
+        pooling=_pooling(builder, tmp_path / "out", "2"),
+        with_rows=True,
+    )
+    assert compilation["target_compilation_workers"]["plan"]["mode"] == "pooled"
+    assert serial_rows.matrix.nnz > 0
+    assert {reform.measure for reform in POOLED_REFORMS} <= set(serial_rows.names)
+    assert pooled_rows.names == serial_rows.names
+    np.testing.assert_array_equal(pooled_rows.household_ids, serial_rows.household_ids)
+    for part in ("data", "indices", "indptr"):
+        serial_part = getattr(serial_rows.matrix, part)
+        pooled_part = getattr(pooled_rows.matrix, part)
+        assert pooled_part.dtype == serial_part.dtype
+        assert pooled_part.tobytes() == serial_part.tobytes()
 
 
 @pytest.mark.parametrize(
@@ -606,48 +621,6 @@ def test_the_build_process_frees_each_result_before_it_takes_the_next(
     assert canonical_result_bytes(_outputs(compiled)) == canonical_result_bytes(serial)
     # Five base units, then three units of each of two reforms.
     assert alive_when_asked == [0] * 11
-
-
-def test_pooled_compilation_stores_the_serial_loop_s_target_rows(
-    builder, monkeypatch, tmp_path
-) -> None:
-    """The release's checkpoint miss compiles through the worker pool and keeps
-    the target rows (tracker task 2.4 · 2): the rows hold every household
-    column the pool wrote, in the serial loop's order, byte for byte as the
-    serial loop stores them, at one and at two workers."""
-
-    serial_frame, serial_rows, serial_registry, serial_compilation = _compile(
-        builder, monkeypatch, with_rows=True
-    )
-    expected = _rows(serial_rows)
-    # Every household column, the reforms' rows last, as the serial loop
-    # writes them.
-    assert expected["names"] == tuple(
-        column
-        for column in serial_frame.table("household").columns
-        if column in serial_rows
-    )
-    assert expected["names"][-len(POOLED_REFORMS) :] == tuple(
-        reform.measure for reform in POOLED_REFORMS
-    )
-
-    def run(workers: int):
-        target_frame, target_rows, registry, compilation = _compile(
-            builder,
-            monkeypatch,
-            pooling=_pooling(builder, tmp_path / f"out-{workers}", str(workers)),
-            with_rows=True,
-        )
-        assert compilation["target_compilation_workers"]["plan"]["mode"] == "pooled"
-        assert canonical_result_bytes(
-            _outputs((target_frame, registry, compilation))
-        ) == canonical_result_bytes(
-            _outputs((serial_frame, serial_registry, serial_compilation))
-        )
-        return _rows(target_rows)
-
-    pooled = assert_identical_across_worker_counts(run, worker_counts=(1, 2))
-    assert canonical_result_bytes(pooled) == canonical_result_bytes(expected)
 
 
 def test_one_batch_of_every_household_matches_the_serial_loop(

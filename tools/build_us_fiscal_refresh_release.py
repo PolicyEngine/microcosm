@@ -10933,6 +10933,7 @@ def _compile_targets_in_pool(
     refuse_population_aggregates: bool | None,
     reforms: Sequence[SimpleTaxExpenditureReform],
     reform_compiled: Callable[[SimpleTaxExpenditureReform, np.ndarray], None],
+    target_rows: TargetRowAssembler | None = None,
 ) -> tuple[dict[str, np.ndarray], dict[str, object], dict[str, object]]:
     """Run the base pass and the passes of ``reforms`` in the shared pool.
 
@@ -10945,7 +10946,8 @@ def _compile_targets_in_pool(
     values)`` is called as each reform's last unit is placed. The first
     failure in unit order is raised as the serial loop would raise it
     (:func:`_raise_target_compilation_failure`). The batch files are removed
-    when this returns or raises.
+    when this returns or raises. With ``target_rows``, each base batch's
+    columns are also added to it as sparse rows as they are placed.
 
     Returns the base columns in write order, the base pass's receipt (the
     serial loop's) and the record's ``units`` and ``pool``.
@@ -11036,6 +11038,8 @@ def _compile_targets_in_pool(
                         n_households=n_households,
                         column_order=column_order,
                     )
+                    if target_rows is not None:
+                        target_rows.add_batch(batches[unit.batch_start], batch_columns)
                     del batch_columns
                     _advance_work(
                         pass_name="base", batch=unit.batch_stop, batches=len(batches)
@@ -11211,9 +11215,7 @@ def _materialize_target_frame(
 
     With ``target_rows``, every household column written here is also added
     to it as a sparse row, in write order: the base pass's columns batch by
-    batch (all households in one batch when the pool compiled them), then one
-    row per requested JCT reform, in the reform loop's order. The rows are the
-    same either way.
+    batch, then one row per requested JCT reform, in the reform loop's order.
     """
     if (
         target_materialization_cache_dir is not None
@@ -11315,15 +11317,12 @@ def _materialize_target_frame(
             refuse_population_aggregates=refuse_population_aggregates,
             reforms=tuple(to_compile),
             reform_compiled=reform_compiled,
+            target_rows=target_rows,
         )
         materialized = {
             entity: base_frame.table(entity).copy() for entity in base_frame.entities
         }
         hh = materialized["household"]
-        if target_rows is not None:
-            # The pool placed every household's base columns, so they go to
-            # the rows as one batch, in the serial loop's column order.
-            target_rows.add_batch(np.arange(n_households), base_columns)
         for column in tuple(base_columns):
             hh[column] = base_columns.pop(column)
         del base_columns
@@ -11464,11 +11463,10 @@ def _materialize_target_frame_and_rows(
     """:func:`_materialize_target_frame`, plus its columns as sparse rows.
 
     The target frame, registry and compilation record are the ones
-    :func:`_materialize_target_frame` returns, which compiles in the worker
-    pool when ``target_compilation_workers`` asks for it (tracker task
-    2.3 · 1). The rows hold every household
-    column it writes, in write order, each without its zeros, as float64
-    values with int32 indices (decision 1.1 · 3).
+    :func:`_materialize_target_frame` returns, in this process or in the
+    shared worker pool as ``target_compilation_workers`` asks. The rows hold
+    every household column it writes, in write order, each without its zeros,
+    as float64 values with int32 indices (decision 1.1 · 3).
     """
 
     assembler = TargetRowAssembler(
