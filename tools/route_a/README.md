@@ -306,15 +306,19 @@ keyed by each entry's `income_year`, optionally in `MappingProxyType` or
 it trusts `ENTRY(income_year=Y, FIELD=X)` to store Y and X. It also refuses
 the statements it recognizes as able to change the registry: a module-level
 statement that rebinds it, a statement that reaches the module's name
-(`global`, `:=`, a star import), and anywhere a store or `del` into an
+(`global`, `:=`, a star import), an augmented assignment to its bare name
+anywhere (in a class body it can read the module's registry and change it in
+place), and anywhere a store or `del` into an
 expression that names the registry, or a call whose callee names it, other
 than the five read methods on the registry's bare name and any method of the
 new dict `REGISTRY.copy()` returns (`REGISTRY.copy().popitem()` changes only
 that dict). Those exemptions hold only where the name is the module's
 registry: a name another scope binds may be any object, whose `copy` may
 return the registry itself (`def reset(REGISTRY): REGISTRY.copy().clear()`
-counts), and so may a class body's own read when the class has bases or
-keywords, whose metaclass may prepare the name. A decorator, a class's metaclass and a raised exception or cause
+counts), and so may a class body's own read, which reads the body's namespace
+first: a metaclass may have filled it, or the body itself through `locals()`.
+A type parameter with the registry's name denies these exemptions
+everywhere. A decorator, a class's metaclass and a raised exception or cause
 are callees too, since Python calls them. A metaclass is the value of
 `metaclass=`, the last `'metaclass'` value of a `**` dict display with string
 keys, or all of any other `**` unpacking; a raise of a call whose callee does
@@ -325,10 +329,9 @@ unless the `len` the call finds may be another: a scope the call looks `len`
 up in binds or deletes it (its own, an enclosing function's or the module's;
 `global len` in a function sends its lookups and bindings, and those of
 functions inside it that do not bind `len`, to the module's); the call runs
-in a class body's own scope, which reads the namespace the class's metaclass
-prepared first, unless the body declares `global len` or the class has no
-bases and no keywords (`type` prepares an empty namespace) and the source
-never names `__build_class__` or `__builtins__`; the module stores or
+in a class body's own scope, unless the body declares `global len`: that
+scope reads the body's namespace first, which the metaclass may have filled
+and the body itself may fill through `locals()`; the module stores or
 deletes an attribute named `len` on any object (`builtins.len = ...`, but
 also `notes.len = 3`; an annotation with no value stores nothing); a type
 parameter is named `len`, since the checker does not model type-parameter
@@ -340,27 +343,37 @@ call's argument (`seen[REGISTRY[2025]] = 1` passes). It does not work out
 which expressions yield the registry, so a conditional, a view or an iterator
 built from it counts as the registry, and a method call on anything reached
 through it counts even when it only reads, such as
-`REGISTRY[2025].sha256.upper()`. A read of the registry that runs before the
-module binds it (an earlier top-level statement, a class body, decorator,
-default or annotation there, or the registry's own value, but not a function's
-body) counts too, since importing the module stops there. A name a function, class or comprehension
-binds for itself is another variable, but these stores and calls count in
-every scope. It trusts an entry's class: any use of an entry other than
+`REGISTRY[2025].sha256.upper()`. A read of the registry that may run before
+the module binds it (an earlier top-level statement, a class body, decorator,
+default or annotation there, the registry's own value, or a target stored
+into before the registry's name, as in `seen[len(REGISTRY)] = REGISTRY =
+{...}`, but not a function's body) counts too, since importing the module may
+stop there. That check is a best effort: its walk is static, so it also
+counts a read Python may skip (in a branch that does not run, a `try` that
+catches `NameError`, a generator expression's body or a deferred
+annotation), which costs an edit. A name a function or comprehension binds
+for itself is another variable, and a class body's binding holds only once
+it runs; these stores and calls count in every scope. It trusts an entry's class: any use of an entry other than
 calling it (reading, iterating, comparing, formatting, an operator, a `with`
 statement, a class base, which runs `__mro_entries__`, or assigning it in a
 class body, which runs `__set_name__`) runs that class's methods, which the
 checker does not read (the pin modules' entry classes are frozen
 dataclasses). Its promise, within that trust and the limits below: a source
-it accepts runs with each pooled year resolving to the entry the source
-shows. Every exemption (the builtin `len`, the read methods, a bare copy's
-methods, the index stored into, an annotation with no value) is one Python
-cannot use to change the registry, except through the code the checker trusts
-as stated: the index goes to the target's `__setitem__` or `__delitem__`. A
+it accepts, if it imports, runs with each pooled year resolving to the entry
+the source shows. Every exemption (the builtin `len`, the read methods, a
+bare copy's methods, the index stored into, an annotation with no value) is
+one Python cannot use to change the registry, except through code the
+checker trusts or does not follow as stated: the index goes to the target's
+`__setitem__` or `__delitem__`, and a namespace written through an object can
+put another object under a name. A
 refusal may be of code that changes
 nothing (`notes.len = 3`, a read-only method call through an entry), which
 costs an edit, never a wrong pin. Its docstring lists the forms it reads and
-what it does not follow: an alias; a name given as a string (`globals()`,
-`getattr`, `setattr`); `exec`; another module; a function that reads the
+what it does not follow: an alias; a name given as a string (`getattr`,
+`setattr`); a namespace written through an object rather than bound by a
+statement (`globals()`, `locals()`, `vars()`, a frame's `f_locals`, a trace
+function, a function rebuilt by `types.FunctionType` with globals of its
+own); `exec`; another module; a function that reads the
 registry and is called before the module binds it; and code Python hands the
 registry or an entry to as an argument, written or implicit: a call whose
 callee does not name the registry, the other operand of an operator or
@@ -368,9 +381,10 @@ comparison (`REGISTRY == other` and `REGISTRY | other` call `other.__eq__`
 or `other.__ror__` with it, or with the dict behind a `MappingProxyType`), a
 container's `__contains__`, and a class pattern's `__instancecheck__`
 (`match REGISTRY: case Ready():`). The same limits hold for `len`: one
-rebound through a string or keyword name (`globals()["len"] = f`,
-`setattr(builtins, "len", f)`, `vars(builtins).update(len=f)`, a function
-rebuilt by `types.FunctionType` with its own globals), through `exec` or in
+rebound through a string or keyword name or written through a namespace
+(`globals()["len"] = f`, `setattr(builtins, "len", f)`,
+`vars(builtins).update(len=f)`, `locals().update(len=f)` at module level, a
+function rebuilt by `types.FunctionType` with its own globals), through `exec` or in
 another module is taken for the builtin. A change made any of these ways
 reaches the base, which compares each ASEC CLI digest with the registry's
 entry for its year when there is one and refuses an education-archive year

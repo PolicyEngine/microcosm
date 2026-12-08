@@ -39,7 +39,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path, PurePosixPath
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from urllib.parse import urlsplit
 
 import pytest
@@ -913,6 +913,9 @@ _PIN_MOVES = (
     "vars(PINS[2023])['sha256'] = 'z'",
     # A default is evaluated where the function is defined.
     "def audit(_m=(PINS.get(2023) or None).__dict__.update(sha256='z')):\n    pass",
+    # A class body's augmented assignment reads the module's registry and
+    # changes it in place (round-8 hunt of #1953).
+    f"class Overlay: PINS |= {{2023: {_pin(2023, 'z')}}}",
     # A decorator is called with what it decorates, here a class whose
     # metaclass iterates as one (year, entry) pair (round-3 Sol probe of
     # #1953).
@@ -968,13 +971,19 @@ _HARMLESS_REFUSALS = (
             "_ = __builtins__",
         )
     ),
-    # A class with a base may have a metaclass that prepares len (round-7
-    # Sol review of #1953: one with no bases and no keywords passes).
-    "class Cached(object): pinned = __import__('functools').lru_cache(maxsize=len(PINS))(str)",
+    # A class body's own read may find a name its metaclass prepared or its
+    # body put in through locals(), whatever its bases (round-8 hunt of
+    # #1953), so neither len nor a read method is exempt there.
+    "class Cached: pinned = __import__('functools').lru_cache(maxsize=len(PINS))(str)",
+    "class Snapshot: PINS = PINS.copy()",
+    # A type parameter with the registry's name binds in a scope the checker
+    # does not model, so no read method is exempt anywhere.
+    "_FIRST = PINS.get(2024)\ndef first[PINS](pins: PINS) -> PINS: return pins",
 )
 
-#: The problem for a read of the registry that runs before the module binds it.
-_EARLY = "before the module binds it, so importing the module stops there"
+#: The problem for a read of the registry that may run before the module
+#: binds it.
+_EARLY = "before the module binds it, so importing the module may stop there"
 #: Reads of the registry that run before the module binds it, each with the
 #: line it reads on, counted from the toy registry's first line.
 _EARLY_READS = (
@@ -988,6 +997,18 @@ _EARLY_READS = (
     ("def pinned(year, pins=PINS):\n    return pins[year]", 0),
     ("_YEARS = [year for year in PINS]", 0),
     ("_SELF = __import__('sys').modules[__name__].PINS", 0),
+    # A class body reads the module's name until it binds its own, and an
+    # annotation with no value binds nothing (round-8 hunt of #1953).
+    ("class Defaults:\n    PINS = PINS", 1),
+    ("PINS: dict\n_SIZE = len(PINS)", 1),
+)
+#: Reads the checker counts as before the binding although Python skips or
+#: survives them, each with its line as in ``_EARLY_READS``: the walk is
+#: static, so each costs an edit (round-8 hunt of #1953).
+_HARMLESS_EARLY_READS = (
+    ("_LAZY = (PINS[year] for year in (2024, 2023))", 0),
+    ("if False:\n    _SIZE = len(PINS)", 1),
+    ("try:\n    _PREVIOUS = PINS\nexcept NameError:\n    _PREVIOUS = None", 1),
 )
 
 _TOY_CASES = [
@@ -1143,34 +1164,25 @@ _TOY_CASES = [
     ),
     # Over a list of entries too (round-5 Sol review of #1953).
     (f"PINS = {{p.income_year: p for p in [{_A}, {_B}]}}", []),
-    # A class with no bases and no keywords is built by type, whose namespace
-    # starts empty; a function's or lambda's body runs only when called; an
-    # annotation with no value binds nothing, and an annotated registry's
-    # annotation runs after the store (round-7 Sol review of #1953).
-    (
-        f"{_TOY_REGISTRY}\nclass Cached:\n"
-        "    pinned = __import__('functools').lru_cache(maxsize=len(PINS))(str)",
-        [],
-    ),
-    (
-        f"{_TOY_REGISTRY}\nclass Cached():\n"
-        "    @__import__('functools').lru_cache(maxsize=len(PINS))\n"
-        "    def pinned(self, year):\n        return PINS[year].sha256",
-        [],
-    ),
+    # A function's or lambda's body runs only when called; an annotation with
+    # no value binds nothing, and an annotated registry's annotation runs
+    # after the store (round-7 Sol review of #1953). A target stored into
+    # after the registry's name reads the bound registry (round-8 hunt).
     (f"def pinned(year):\n    return PINS[year].sha256\n{_TOY_REGISTRY}", []),
     (f"first = lambda: PINS[2023]\n{_TOY_REGISTRY}", []),
     (f"PINS: dict\n{_TOY_REGISTRY}", []),
     (f"PINS: type(PINS) = {{2024: {_A}, 2023: {_B}}}", []),
-    (f"{_TOY_REGISTRY}\nclass Snap:\n    first = PINS.copy().popitem()", []),
-    # Unless the source names a builtin a class may be built through.
-    *(
-        (
-            f"{_TOY_REGISTRY}\n_ = {name}\nclass Snap:\n"
-            "    first = PINS.copy().popitem()",
-            [f"PINS may be rebound or changed at line {_TOY_LINE + 3}, {_CHANGED}"],
-        )
-        for name in ("__builtins__", "__build_class__")
+    (f"_SEEN = {{}}\nPINS = _SEEN[len(PINS)] = {{2024: {_A}, 2023: {_B}}}", []),
+    # A target stored into before the registry's name reads it unbound, and
+    # an augmented assignment in a class body reads the module's name before
+    # it stores (round-8 hunt of #1953).
+    (
+        f"_SEEN = {{}}\n_SEEN[len(PINS)] = {_TOY_REGISTRY}",
+        [f"PINS is read at line {_TOY_LINE + 1}, {_EARLY}"],
+    ),
+    (
+        f"class Early:\n    PINS |= {{}}\n{_TOY_REGISTRY}",
+        [f"PINS may be rebound or changed at line {_TOY_LINE + 1}, {_CHANGED}"],
     ),
     (
         f"{_TOY_REGISTRY}\nclass Base:\n"
@@ -1200,14 +1212,14 @@ _TOY_CASES = [
         )
         for harmless in _HARMLESS_REFUSALS
     ),
-    # A read that runs before the module binds the registry stops the import
-    # (round-7 Sol review of #1953).
+    # A read that may run before the module binds the registry may stop the
+    # import (round-7 Sol review of #1953), counted statically (round-8 hunt).
     *(
         (
             f"{early}\n{_TOY_REGISTRY}",
             [f"PINS is read at line {_TOY_LINE + line}, {_EARLY}"],
         )
-        for early, line in _EARLY_READS
+        for early, line in (*_EARLY_READS, *_HARMLESS_EARLY_READS)
     ),
     (
         f"PINS = {{2024: {_A}, 2023: {_B}, **({{}} if len(PINS) else {{}})}}",
@@ -1461,11 +1473,20 @@ def test_the_registry_checker_reads_each_year_s_entry(
 
 
 def _run_toy(source: str | bytes) -> dict[int, tuple[int, str]]:
-    """Run a toy module and return what its registry holds."""
+    """Run a toy module and return what its registry holds.
 
-    namespace: dict[str, object] = {"__name__": "toy_registry"}
-    exec(compile(source, "<toy registry>", "exec", dont_inherit=True), namespace)
-    pins = namespace["PINS"]
+    The module is in ``sys.modules`` while it runs, as an imported one is, so
+    ``sys.modules[__name__]`` finds it.
+    """
+
+    module = ModuleType("toy_registry")
+    sys.modules[module.__name__] = module
+    try:
+        code = compile(source, "<toy registry>", "exec", dont_inherit=True)
+        exec(code, module.__dict__)
+    finally:
+        del sys.modules[module.__name__]
+    pins = module.__dict__["PINS"]
     return {year: (pin.income_year, pin.sha256) for year, pin in pins.items()}
 
 
@@ -1506,10 +1527,26 @@ def test_each_early_read_the_checker_refuses_stops_the_import(
     early: str, line: int
 ) -> None:
     """Each read in ``_EARLY_READS`` runs before the module binds the
-    registry, so importing it raises and no pooled year resolves."""
+    registry, so importing it raises and no pooled year resolves. The module
+    is in ``sys.modules``, so a read through it fails only for the order."""
 
-    with pytest.raises((NameError, KeyError, AttributeError)):
+    with pytest.raises((NameError, AttributeError)):
         _run_toy(_TOY_ENTRY + f"{early}\n{_TOY_REGISTRY}\n")
+    assert _run_toy(_TOY_ENTRY + f"{_TOY_REGISTRY}\n{early}\n") == {
+        2024: (2024, "a"),
+        2023: (2023, "b"),
+    }
+
+
+@pytest.mark.parametrize(("early", "line"), _HARMLESS_EARLY_READS)
+def test_each_harmless_early_read_imports_with_its_pins(early: str, line: int) -> None:
+    """The checker counts the reads in ``_HARMLESS_EARLY_READS`` though the
+    module imports: its walk is static, so the refusal costs an edit."""
+
+    assert _run_toy(_TOY_ENTRY + f"{early}\n{_TOY_REGISTRY}\n") == {
+        2024: (2024, "a"),
+        2023: (2023, "b"),
+    }
 
 
 #: An object whose ``copy`` returns the module's registry itself.
@@ -1529,8 +1566,17 @@ _SNAPSHOT = "class Snapshot:\n    def copy(self):\n        return PINS\n\n\n"
             "class Hooks(metaclass=Meta):\n    PINS.copy().clear()",
             True,
         ),
-        # Harmless here, but the argument may be any object.
+        # A class body can fill its own namespace through locals(), with no
+        # metaclass (round-8 hunt of #1953).
+        (
+            "class Swap:\n    locals().update(PINS=Snapshot())\n"
+            "    PINS.copy().clear()",
+            True,
+        ),
+        # Harmless here, but the argument may be any object, and a class
+        # body's own read may be another object.
         ("def first(PINS):\n    return PINS.get(2023)\n\n\nfirst({})", False),
+        ("class Snap:\n    first = PINS.copy().popitem()", False),
     ],
 )
 def test_a_registry_name_another_scope_binds_gets_no_exemption(
@@ -1538,8 +1584,10 @@ def test_a_registry_name_another_scope_binds_gets_no_exemption(
 ) -> None:
     """The read methods and a copy's methods are exempt only on the module's
     registry: a name a function, lambda or comprehension binds, or a class
-    body's own read of a prepared namespace, may be any object, whose
-    ``copy`` may return the registry (round-7 Sol review of #1953)."""
+    body's own read, may be any object, whose ``copy`` may return the
+    registry (round-7 Sol review and round-8 hunt of #1953). A class body
+    reads its namespace first, which a metaclass or the body itself can
+    fill."""
 
     source = _TOY_ENTRY + f"{_TOY_REGISTRY}\n{_SNAPSHOT}{statement}\n"
     line = 1 + next(
@@ -1702,6 +1750,37 @@ def test_the_checker_trusts_code_python_hands_the_registry_to(
     assert _run_toy(source)[2023] == (2023, "z")
 
 
+@pytest.mark.parametrize(
+    "written",
+    [
+        # A function rebuilt with its own globals finds another PINS, whose
+        # copy returns the registry.
+        "class Snapshot:\n    def copy(self):\n        return PINS\n\n\n"
+        "def reset():\n    PINS.copy().clear()\n\n\n"
+        "import types\n\n"
+        "types.FunctionType(reset.__code__, {'PINS': Snapshot()})()",
+        # A function's locals() mapping names the registry with no string.
+        "def shadow():\n"
+        f"    PINS = {{2024: {_pin(2024, 'z')}, 2023: {_B}}}\n"
+        "    return locals()\n\n\n"
+        "globals().update(shadow())",
+    ],
+)
+def test_the_checker_does_not_follow_a_namespace_written_through_an_object(
+    written: str,
+) -> None:
+    """A namespace written through an object (``globals()``, ``locals()``,
+    ``vars()``, a frame's ``f_locals``, a trace function, a function rebuilt
+    with its own globals) is outside the checker, as its docstring says, so
+    code written that way moves a pin past the check (round-8 hunt of #1953).
+    The pin modules have none of these forms."""
+
+    source = _TOY_ENTRY + f"{_TOY_REGISTRY}\n{written}\n"
+    result = _check_registry(source, "PINS", "Pin", "sha256", "2024=a", "2023=b")
+    assert (result.returncode, result.stdout) == (0, ""), result.stderr
+    assert _run_toy(source) != {2024: (2024, "a"), 2023: (2023, "b")}
+
+
 #: An entry class that is an exception: raising it builds an instance, which
 #: changes the class's pin (round-3 Sol review of #1953).
 _EXCEPTION_ENTRY = """
@@ -1835,13 +1914,13 @@ def test_raising_an_exception_built_by_a_call_counts_only_as_that_call() -> None
             "    def hook():\n        pass\n\n\ninstall()",
             True,
         ),
-        # A class is built another way when the source names
-        # __build_class__ (round-7 Sol review of #1953). Not run: it would
-        # change the test process's builtin.
+        # A class body can fill its own namespace through locals(), so one
+        # with no bases and no keywords may find another len too (round-8
+        # hunt of #1953).
         (
-            "import builtins\nbuiltins.__build_class__ = builtins.__build_class__\n"
-            "class Hooks:\n    @len(PINS)\n    def hook(self):\n        pass",
-            False,
+            f"class Hooks:\n    locals().update(len={_LEN})\n\n    @len(PINS)\n"
+            "    def hook(self):\n        pass",
+            True,
         ),
         # Not run: the captured rest is a dict, so calling it raises.
         (

@@ -23,6 +23,9 @@ arguments or a non-literal year or digest, a key differs from its entry's
   ``def``, ``class``, ``except ... as``, a ``match`` capture or an import;
 - a star import, or ``global`` or ``:=`` naming it anywhere (a ``:=`` in a
   module-level decorator, default or comprehension binds the module's name);
+- an augmented assignment to the name anywhere: it reads the name first, and
+  in a class body that read can find the module's registry, which
+  ``REGISTRY |= {...}`` then changes in place;
 - an item or attribute store or ``del`` into an expression that names the
   registry anywhere, such as ``REGISTRY.get(2025).__dict__["sha256"] = ...``
   or ``(REGISTRY if x else {})[2025].__dict__["sha256"] = ...``, or into an
@@ -57,12 +60,10 @@ passes), unless the ``len`` the call finds may be another:
   enclosing function's or the module's. ``global len`` in a function sends
   its lookups and bindings, and the lookups of functions inside it that do
   not bind ``len``, to the module's;
-- the call runs in a class body's own scope, which reads the namespace the
-  class's metaclass prepared before anything else, unless the body declares
-  ``global len``, or the class has no bases and no keywords, so ``type``
-  builds it with an empty namespace, and the source never names
-  ``__build_class__`` or ``__builtins__``, through which a class may be
-  built another way;
+- the call runs in a class body's own scope, unless the body declares
+  ``global len``: that scope reads the body's namespace first, which the
+  metaclass's ``__prepare__`` may have filled and the body itself may fill
+  through ``locals()``;
 - the module stores or deletes an attribute named ``len`` anywhere, on any
   object, since the object may be ``builtins`` (``builtins.len = ...``, but
   also ``notes.len = 3``; an annotation with no value stores nothing);
@@ -90,14 +91,19 @@ pin. The pin modules' entry classes are frozen dataclasses.
 
 A name bound inside a function, a class body, a lambda or a comprehension is
 local to it, and ``nonlocal`` names a function's variable, so none of these
-counts. Where the registry's name finds such a binding, though, it is not the
-registry, so the read methods and a copy's methods are not exempt on it:
-``def reset(REGISTRY): REGISTRY.copy().clear()`` counts, since the argument's
-``copy`` may return the registry. Nor are they on a class body's own read
-when the class has bases or keywords, since its metaclass may prepare the
-name. An annotation with no value stores nothing
-(``REGISTRY[2025].sha256: str``) and binds nothing at module level; inside
-a function, ``len: int`` makes ``len`` local, as above. Stores and calls,
+binds the registry. A class body's own read reads the body's namespace
+first: its metaclass may have filled it, the body may fill it through
+``locals()``, and a name the body binds holds there only once that binding
+runs. So where the registry's name finds a function's, lambda's or
+comprehension's binding, or is a class body's own read, it may not be the
+registry, and the read methods and a copy's methods are not exempt on it:
+``def reset(REGISTRY): REGISTRY.copy().clear()`` counts, since the
+argument's ``copy`` may return the registry. Nor are they exempt anywhere
+when a type parameter takes the registry's name, since the checker does not
+model type-parameter scopes. An annotation with no value stores nothing
+(``REGISTRY[2025].sha256: str``) and binds nothing at module level; inside a
+function the checker counts ``len: int`` as making ``len`` local, as Python
+does, and ``(len): int`` too, which Python does not. Stores and calls,
 decorators and raises included, count in every scope, though: one naming the
 registry counts even where a function binds that name for itself, and a
 method call on anything reached through the registry counts even when it only
@@ -105,24 +111,35 @@ reads, such as ``REGISTRY[2025].sha256.upper()``, because the checker cannot
 tell a read from a write. Each refused form could hide which entry a pooled
 year resolves to.
 
-It also exits 3 when the module reads the registry before it binds it: in an
-earlier top-level statement, including a class body and a function's
-decorators, defaults and annotations there, or in the registry's own value.
-Importing the module stops there with a ``NameError``, so no year resolves.
-A function's body runs only when called, so a read there does not count,
-and a read that a scope other than the module's binds is not of the
-registry. A function that reads it and is called before the module binds it
+It also exits 3 when a read of the registry may run on import before the
+module binds it: in an earlier top-level statement, including a class body
+and a function's decorators, defaults and annotations there; in the
+registry's own value; or in a target its statement stores into before the
+registry's name (``seen[len(REGISTRY)] = REGISTRY = {...}``). Such a read
+raises ``NameError`` and stops the import, which fails the build loudly
+rather than moving a pin, so this check is a best effort. A read in a
+function's or lambda's body, which runs only when called, does not count,
+nor does one whose name a function, lambda or comprehension binds. A class
+body's own read does count, since it finds the module's name until the body
+binds its own. The walk is static, so it also counts a read Python may skip:
+one in a branch that does not run, in a ``try`` that catches ``NameError``,
+in a generator expression's body, in an annotation that Python 3.14 or
+``from __future__ import annotations`` defers, or through an attribute with
+the registry's name on another object. Such a refusal costs an edit. A
+function that reads the registry and is called before the module binds it
 is not followed.
 
 What it promises, within the trust and limits stated here: a source it
-accepts runs with each pooled year resolving to the entry the source shows.
-Every exemption from a refusal (the builtin ``len``, the read methods, the
-methods of a bare copy, the index stored into, an annotation with no value)
-is one Python cannot use to change the registry, except through the code the
-checker trusts as stated: the index goes to the target's ``__setitem__`` or
-``__delitem__``. A refusal may be of code
-that changes nothing, such as ``notes.len = 3`` or a read-only method call
-through an entry: that costs an edit, never a wrong pin.
+accepts, if it imports, runs with each pooled year resolving to the entry
+the source shows. Every exemption from a refusal (the builtin ``len``, the
+read methods, the methods of a bare copy, the index stored into, an
+annotation with no value) is one Python cannot use to change the registry,
+except through code the checker trusts or does not follow as stated: the
+index goes to the target's ``__setitem__`` or ``__delitem__``, and a
+namespace written through an object can put another object under a name. A
+refusal may be of code that changes nothing, such as ``notes.len = 3`` or a
+read-only method call through an entry: that costs an edit, never a wrong
+pin.
 
 It exits 4 when Python reports a syntax or encoding error compiling the
 source: a broken file, syntax newer than the running Python, a NUL byte and
@@ -139,8 +156,14 @@ included) and reads that source, not the imported registry. It trusts that
 ``Y`` and whose ``FIELD`` is ``X``, and that ``MappingProxyType``, bare or
 as ``types.MappingProxyType``, is the standard one. It does not follow the
 registry through an alias (a name bound to it, an entry, a view or an
-iterator), a name or attribute given as a string (``globals()``,
-``getattr``, ``setattr``), ``exec`` or another module. Nor does it follow
+iterator), a name or attribute given as a string (``getattr``,
+``setattr``), ``exec`` or another module. Nor does it follow a namespace
+written through an object rather than bound by a statement: ``globals()``,
+``locals()`` and ``vars()`` (``globals()["REGISTRY"] = ...``,
+``globals().update(...)``), a frame's ``f_locals`` or a trace function, or a
+function rebuilt by ``types.FunctionType`` with globals of its own. A name
+written that way can make a lookup the checker reads as the module's
+registry, or as the builtin ``len``, find another object. Nor does it follow
 code Python hands the registry or an entry to as an argument, written or
 implicit:
 
@@ -152,8 +175,9 @@ implicit:
 - a class pattern's ``__instancecheck__`` (``match REGISTRY: case Ready():``).
 
 The same limits hold for ``len``: one rebound through a name given as a
-string or a keyword (``globals()["len"] = f``, ``setattr(builtins, "len",
-f)``, ``vars(builtins).update(len=f)``, a function rebuilt by
+string or a keyword or written through a namespace (``globals()["len"] =
+f``, ``setattr(builtins, "len", f)``, ``vars(builtins).update(len=f)``,
+``locals().update(len=f)`` at module level, a function rebuilt by
 ``types.FunctionType`` with globals of its own), through ``exec`` or in
 another module is still taken for the builtin. A change made any of these
 ways still reaches the base. The base compares each ASEC CLI digest with the
@@ -264,16 +288,12 @@ def _mentions(
 class _Scope:
     """A namespace Python looks names up in, and the watched names it binds."""
 
-    __slots__ = ("kind", "parent", "plain", "binds", "global_names")
+    __slots__ = ("kind", "parent", "binds", "global_names")
 
-    def __init__(self, kind: str, parent: _Scope | None, plain: bool = False) -> None:
+    def __init__(self, kind: str, parent: _Scope | None) -> None:
         # "module", "class", "function" or "comprehension".
         self.kind = kind
         self.parent = parent
-        # A class body whose namespace starts empty: one with no bases and no
-        # keywords, built by ``type``, whose ``__prepare__`` returns an empty
-        # dict.
-        self.plain = plain
         # The watched names this scope binds, and those that ``global`` sends
         # to the module.
         self.binds: set[str] = set()
@@ -295,18 +315,21 @@ class _Scope:
         module's last, then the builtins. A scope that declares ``global
         name``, or encloses this one as a function that does, sends the
         lookup straight to the module. ``"module"`` means the lookup reaches
-        the module's namespace, ``"local"`` that a scope other than the
-        module's binds the name, and ``"prepared"`` that the lookup is a class
-        body's own and reads the namespace its metaclass's ``__prepare__``
-        returned first, which may hold a name the body never binds.
+        the module's namespace, and ``"local"`` that a function, lambda or
+        comprehension binds the name. ``"prepared"`` means the lookup is a
+        class body's own: it reads the body's namespace first, which the
+        metaclass's ``__prepare__`` may have filled and the body itself may
+        fill through ``locals()``, and falls back to the module's until the
+        body's own binding of the name runs. So it may find the module's
+        object or another.
         """
 
         if self.kind == "module" or name in self.global_names:
             return "module"
+        if self.kind == "class":
+            return "prepared"
         if name in self.binds:
             return "local"
-        if self.kind == "class" and not self.plain:
-            return "prepared"
         scope = self.parent
         while scope is not None and scope.kind != "module":
             if scope.kind != "class":
@@ -401,26 +424,23 @@ def _resolve(tree: ast.Module, registry: str) -> _Resolution:
 
     ``module_names`` holds the ids of the registry's Name nodes whose lookup
     finds the module's registry: no scope it looks in binds the name, and it
-    is not a class body's own lookup of a prepared namespace. It is empty when
-    a type parameter takes the registry's name, since the checker does not
-    model type-parameter scopes.
+    is not a class body's own lookup (see :meth:`_Scope.finds`). It is empty
+    when a type parameter takes the registry's name, since the checker does
+    not model type-parameter scopes.
 
     ``builtin_lens`` holds the ids of the ``len(registry)`` calls that call
     the builtin ``len``, which returns an integer whatever its argument is.
-    A call does when no scope it looks ``len`` up in binds the name and the
-    lookup is not a class body's own of a prepared namespace, and
-    the module stores or deletes no attribute named ``len`` anywhere, which
-    could be ``builtins.len`` (an annotation with no value stores nothing),
-    names no type parameter ``len`` and never names ``__builtins__``.
+    A call does when no scope it looks ``len`` up in binds the name, the
+    lookup is not a class body's own, and the module stores or deletes no
+    attribute named ``len`` anywhere, which could be ``builtins.len`` (an
+    annotation with no value stores nothing), names no type parameter
+    ``len`` and never names ``__builtins__``.
 
     ``global name`` sends a scope's own bindings of the name to the module;
     the declaration alone binds nothing. A decorator, default, annotation,
     base or class keyword runs in the scope around its function or class, as
     does a comprehension's first iterable; the rest of a function, class body
-    or comprehension runs in its own scope. A class with no bases and no
-    keywords is built by ``type``, whose namespace starts empty, unless the
-    source names ``__build_class__``, which builds every class, or
-    ``__builtins__``, which supplies it.
+    or comprehension runs in its own scope.
     """
 
     watched = {"len", registry}
@@ -431,7 +451,6 @@ def _resolve(tree: ast.Module, registry: str) -> _Resolution:
         if isinstance(node, ast.AnnAssign) and node.value is None
     }
     named = set().union(*(_identifiers(node) for node in every))
-    plain_classes = not ({"__build_class__", "__builtins__"} & named)
     len_moves = "__builtins__" in named
     registry_typed = False
     for node in every:
@@ -494,11 +513,7 @@ def _resolve(tree: ast.Module, registry: str) -> _Resolution:
             work.extend((part, inner) for part in body)
             continue
         if isinstance(node, ast.ClassDef):
-            inner = _Scope(
-                "class",
-                scope,
-                plain=plain_classes and not node.bases and not node.keywords,
-            )
+            inner = _Scope("class", scope)
             scopes.append(inner)
             if node.name in watched:
                 scope.binds.add(node.name)
@@ -702,6 +717,10 @@ def _changes_anywhere(
 
     if isinstance(node, ast.Global):
         return registry in node.names
+    if isinstance(node, ast.AugAssign):
+        # It reads the name before it stores, and a class body's read can
+        # find the module's registry, which ``|=`` then changes in place.
+        return isinstance(node.target, ast.Name) and node.target.id == registry
     if isinstance(node, ast.NamedExpr):
         # := in a comprehension binds in the enclosing scope, which may be
         # the module's.
@@ -818,13 +837,16 @@ def _other_writes(
 def _evaluated_before(
     tree: ast.Module, registry: str, assignment: ast.stmt
 ) -> list[ast.AST]:
-    """The nodes Python evaluates on import before the registry is bound.
+    """The nodes Python may evaluate on import before the registry is bound.
 
     That is every top-level statement before the first one that binds the
     registry at module level and, when that one is ``assignment``, its value
-    (Python evaluates an annotation after the store). A function's or
+    and the targets it stores into before the registry's name, left to
+    right (Python evaluates an annotation after the store). A function's or
     lambda's body runs only when called, so it is left out; its decorators,
-    defaults and annotations run where it is defined.
+    defaults and annotations run where it is defined. The walk is static, so
+    it keeps parts Python may skip: a branch that does not run, a generator
+    expression's body, an annotation Python defers.
     """
 
     # An annotation with no value binds nothing.
@@ -844,6 +866,11 @@ def _evaluated_before(
     stack: list[ast.AST] = list(tree.body[:first])
     if tree.body[first] is assignment and assignment.value is not None:
         stack.append(assignment.value)
+        # ``seen[len(REGISTRY)] = REGISTRY = {...}`` stores into seen first.
+        for target in getattr(assignment, "targets", []):
+            if isinstance(target, ast.Name) and target.id == registry:
+                break
+            stack.append(target)
     found: list[ast.AST] = []
     while stack:
         node = stack.pop()
@@ -879,11 +906,13 @@ def _evaluated_before(
 def _early_reads(
     tree: ast.Module, registry: str, assignment: ast.stmt, resolution: _Resolution
 ) -> list[str]:
-    """One problem per line that reads ``registry`` before it is bound.
+    """One problem per line that may read ``registry`` before it is bound.
 
-    Python raises ``NameError`` there on import, so the module never runs to
-    its pins. A read whose lookup a scope other than the module's binds does
-    not count; one through an attribute with the registry's name does.
+    Python raises ``NameError`` there on import unless the read is skipped
+    or caught, so the module may never run to its pins. A read whose name a
+    function, lambda or comprehension binds does not count. A class body's
+    own read does, since it finds the module's name until the body binds its
+    own, and so does an attribute with the registry's name on any object.
     """
 
     where = {id(node): found for node, found in resolution.reads}
@@ -904,7 +933,7 @@ def _early_reads(
     }
     return [
         f"{registry} is read at line {line}, before the module binds it, so "
-        "importing the module stops there"
+        "importing the module may stop there"
         for line in sorted(lines)
     ]
 
