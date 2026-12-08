@@ -1034,9 +1034,10 @@ def _check_promotion(
 
     For a release the dataset registry names, ``microcosm.data.load`` with no
     build named, in a throwaway environment with ``environment``'s versions,
-    must return it; for any other, or with no ``environment`` (the simulation
-    was skipped, and its environment with it), ``releases.json`` must name it
-    as current.
+    must return it; for any other, ``releases.json`` must name it as current.
+    A promotion of a registry release always passes the environment its
+    simulation used; only a BE build, which is not simulated, comes without
+    one, and the registry names no BE release.
     """
     spec = _registry_spec(repository, release)
     if spec is not None and environment is not None:

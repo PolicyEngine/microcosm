@@ -872,20 +872,27 @@ def test_a_promotion_refuses_a_build_releases_json_does_not_list(
 def test_a_be_promotion_skips_the_simulation_and_says_why(
     tmp_path, monkeypatch, capsys
 ) -> None:
+    """A BE build is not simulated, so its promotion needs no uv."""
     client, hub = _promotion(tmp_path, monkeypatch, BE_RELEASE)
     environment = FakeEnvironment().install(monkeypatch, client)
+
+    def no_uv():
+        raise ValueError("uv is not installed")
+
+    monkeypatch.setattr(release_simulation, "find_uv", no_uv)
 
     exit_code = release_publication.promote_main(
         ["policyengine/populace-be-private", BE_RELEASE, BUILD]
     )
 
     output = capsys.readouterr()
-    assert exit_code == 0
+    assert exit_code == 0, output.err
     assert environment.calls == []
     assert not any(path.endswith(".h5") for path in hub.downloads)
     simulation = json.loads(output.out)["simulation"]
     assert simulation["status"] == "skipped"
     assert "EUROMOD" in simulation["reason"]
+    assert "EUROMOD" in output.err
 
 
 def test_the_promote_command_takes_no_option_that_skips_the_simulation(
