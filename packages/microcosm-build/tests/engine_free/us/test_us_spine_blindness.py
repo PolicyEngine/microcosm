@@ -584,6 +584,9 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # frame for scoring projection methods; never a build stage, and it
         # treats no release population.
         "survey_backcast.py",
+        # Engine-free Social Security rows over committed SSA captures and
+        # published constants; reads no frame and treats no population.
+        "social_security_rows.py",
         # Bake-off arm accounting, split mirror and ESS; evaluates support mixes,
         # never transforms a population.
         "support_mix.py",

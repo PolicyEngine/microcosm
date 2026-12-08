@@ -38,6 +38,62 @@
       "retrieved": "2026-12-07",
       "sha256": "6806c14ebe0591b145705ea4288b09215411db69aa1a256f2accedb48b5de75d"
     },
+    "ssa_stat_snapshot_2024-11.html": {
+      "publisher": "Social Security Administration",
+      "title": "Monthly Statistical Snapshot, November 2024; ssa.gov refuses scripted requests, so the bytes are the Internet Archive's raw capture of the SSA URL",
+      "url": "https://web.archive.org/web/20250512053932id_/https://www.ssa.gov/policy/docs/quickfacts/stat_snapshot/2024-11.html",
+      "original_url": "https://www.ssa.gov/policy/docs/quickfacts/stat_snapshot/2024-11.html",
+      "retrieved": "2026-12-08",
+      "sha256": "c9198316c8484eae1dbf50298889ddd70716cfcfdd1e0c7a0faed69011068490"
+    },
+    "ssa_stat_snapshot_2025-11.html": {
+      "publisher": "Social Security Administration",
+      "title": "Monthly Statistical Snapshot, November 2025; ssa.gov refuses scripted requests, so the bytes are the Internet Archive's raw capture of the SSA URL",
+      "url": "https://web.archive.org/web/20260101023756id_/https://www.ssa.gov/policy/docs/quickfacts/stat_snapshot/2025-11.html",
+      "original_url": "https://www.ssa.gov/policy/docs/quickfacts/stat_snapshot/2025-11.html",
+      "retrieved": "2026-12-08",
+      "sha256": "ee97bfa021eeec13a577fdfb637f60fcfd3d736cba9df943912b039fd5e4cddc"
+    },
+    "ssa_supplement_2015_table5a.html": {
+      "publisher": "Social Security Administration",
+      "title": "Annual Statistical Supplement, 2015, OASDI benefits in current-payment status (tables 5.A), including Table 5.A1.1, retired workers by age, December 2014; ssa.gov refuses scripted requests, so the bytes are the Internet Archive's raw capture of the SSA URL",
+      "url": "https://web.archive.org/web/20260613023724id_/https://www.ssa.gov/policy/docs/statcomps/supplement/2015/5a.html",
+      "original_url": "https://www.ssa.gov/policy/docs/statcomps/supplement/2015/5a.html",
+      "retrieved": "2026-12-08",
+      "sha256": "eab4cc1ef062d9938b49909f9e0feb1c2d2e13d5e2b2f757dfd47b2b13072f28"
+    },
+    "ssa_supplement_2020_table5a.html": {
+      "publisher": "Social Security Administration",
+      "title": "Annual Statistical Supplement, 2020, OASDI benefits in current-payment status (tables 5.A), including Table 5.A1.1, retired workers by age, December 2019; ssa.gov refuses scripted requests, so the bytes are the Internet Archive's raw capture of the SSA URL",
+      "url": "https://web.archive.org/web/20260608233732id_/https://www.ssa.gov/policy/docs/statcomps/supplement/2020/5a.html",
+      "original_url": "https://www.ssa.gov/policy/docs/statcomps/supplement/2020/5a.html",
+      "retrieved": "2026-12-08",
+      "sha256": "8d8e5cb1faa9f5355dce64c2e6ce760cb9a7e0d60cc0870369134a6532a8b0d2"
+    },
+    "ssa_supplement_2025_table5a.html": {
+      "publisher": "Social Security Administration",
+      "title": "Annual Statistical Supplement, 2025, OASDI benefits in current-payment status (tables 5.A), including Table 5.A1.1, retired workers by age, December 2024; ssa.gov refuses scripted requests, so the bytes are the Internet Archive's raw capture of the SSA URL",
+      "url": "https://web.archive.org/web/20260518000046id_/https://www.ssa.gov/policy/docs/statcomps/supplement/2025/5a.html",
+      "original_url": "https://www.ssa.gov/policy/docs/statcomps/supplement/2025/5a.html",
+      "retrieved": "2026-12-08",
+      "sha256": "7f3e2575cf6acb7f8ebcc5f318557dba357980fede82c59c5c0b3dfb06e241cc"
+    },
+    "ssa_oact_awi_series.html": {
+      "publisher": "Social Security Administration, Office of the Chief Actuary",
+      "title": "National average wage indexing series, 1951-2025; ssa.gov refuses scripted requests, so the bytes are the Internet Archive's raw capture of the SSA URL",
+      "url": "https://web.archive.org/web/20261127190029id_/https://www.ssa.gov/oact/cola/AWI.html",
+      "original_url": "https://www.ssa.gov/oact/cola/AWI.html",
+      "retrieved": "2026-12-08",
+      "sha256": "591641ad1feb63bf7d1b5a0679e38c8a101539535f8578c39080876e7480a518"
+    },
+    "ssa_oact_cola_series.html": {
+      "publisher": "Social Security Administration, Office of the Chief Actuary",
+      "title": "Social Security cost-of-living adjustments, 1975-2026 (each effective with benefits payable for December of its year); ssa.gov refuses scripted requests, so the bytes are the Internet Archive's raw capture of the SSA URL",
+      "url": "https://web.archive.org/web/20261129121142id_/https://www.ssa.gov/oact/cola/colaseries.html",
+      "original_url": "https://www.ssa.gov/oact/cola/colaseries.html",
+      "retrieved": "2026-12-08",
+      "sha256": "4c75fcd8f5ef0571766a70bc4ac15b9ccd2b7bebc33ef2d5dd27da8938960f41"
+    },
     "ssa_oact_table4a3.html": {
       "publisher": "Social Security Administration, Office of the Chief Actuary",
       "title": "Table 4.A3: Old-Age, Survivors, and Disability Insurance Trust Funds, operations by calendar year",

@@ -67,7 +67,7 @@ def test_every_capture_matches_its_digest_and_nothing_is_unlisted():
         data = CAPTURE_ROOT.joinpath(name).read_bytes()
         assert hashlib.sha256(data).hexdigest() == capture.sha256, name
         assert capture.url.startswith("https://")
-        assert capture.retrieved == "2026-12-07"
+        assert capture.retrieved in ("2026-12-07", "2026-12-08")
         assert us.read_capture(name, captures) == data
 
 
