@@ -299,7 +299,7 @@ class TestShippedManifest:
 
     def test_congressional_district_family_declares_one_surface_doctrine(self) -> None:
         family = load_target_parity_manifest().by_name[
-            "irs_soi.congressional_district_2022"
+            "irs_soi.congressional_district_2023"
         ]
 
         assert family.status == COMPILED_STATUS

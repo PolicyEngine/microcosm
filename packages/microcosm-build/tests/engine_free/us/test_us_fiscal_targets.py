@@ -6,6 +6,7 @@ import dataclasses
 
 from microcosm.build.ledger_cells import LedgerCellConflictError
 from microcosm.build.us_runtime import (
+    SOI_CONGRESSIONAL_DISTRICT_RECORD_SET_ID,
     congressional_district_vintage,
     source_vintage,
 )
@@ -1262,16 +1263,26 @@ def test_pinned_feed_national_state_surface_restores_the_fences(
     Keeping the filer count's Historic Table 2 state rows and its US row
     (ruled 7 December 2026) took it to 27,653 (full a2c0261bfc3a) and 6,347
     (90acdb8028d1): the 52 rows bind, and 427 district rows nest in the state
-    rows (its nine at-large rows leave with the others')."""
+    rows (its nine at-large rows leave with the others').
+
+    The move of the SOI state, US and district rows to tax year 2023
+    (microcosm#1760) took it to 27,436 (full bdd8f541c79e) and 6,449
+    (4c88dc9efc48). The TY2023 state AGI-band package splits the top band of
+    taxable interest at $1 million (+204 state rows, -102). The TY2023
+    district file is on the 118th Congress's plan and has no EITC amount
+    (-427 district rows). Montana has two districts on that plan, so its rows
+    nest, and only the seven seats of the seven at-large states leave (+2
+    rows for each of the 49 measures). 34 district rows are outside the
+    bridge's band, not 44 (+10)."""
     from microcosm.calibrate import TargetRegistry
 
     registry, surface, _ = pinned_feed_national_state_surface
-    assert len(registry.specs) == 27_653
+    assert len(registry.specs) == 27_436
     builder = _load_repo_tool("build_us_fiscal_refresh_release")
     full, _ = builder._select_target_surface(registry.specs, "full")
-    assert TargetRegistry(full, country="us").version == "a2c0261bfc3a"
-    assert len(surface.specs) == 6_347
-    assert surface.version == "90acdb8028d1"
+    assert TargetRegistry(full, country="us").version == "bdd8f541c79e"
+    assert len(surface.specs) == 6_449
+    assert surface.version == "4c88dc9efc48"
     chip = [
         spec
         for spec in surface.specs
@@ -1422,19 +1433,21 @@ def test_pinned_feed_capital_gains_rows_take_the_table_1_4_level(
     """The 51 Historic Table 2 state capital-gains rows take their level from
     Table 1.4 ty2023, the concept capital_gains_gross measures, and not from
     the congressional-district US row that shares its period stamp and sorts
-    first in the feed (microcosm#1035). The return counts sum to 12,289,836,
-    99.2% of the national 12,392,020 target, as in the Build P release; with
-    the CD row as control they summed to 29,599,604."""
+    first in the feed (microcosm#1035). The return counts sum to 12,291,490,
+    99.2% of the national 12,392,020 target (12,289,836 on the TY2022 state
+    rows, as in the Build P release); with the CD row as control they summed
+    to 29,599,604. Since the move of the SOI state rows to tax year 2023
+    (microcosm#1760) the share total is the TY2023 Historic Table 2 US row."""
     _, surface, _ = pinned_feed_national_state_surface
     expected = {
         "net_capital_gains_returns": (
             "irs_soi.ty2023.table_1_4.all.net_capital_gains_returns",
-            "0.406751165649407",
-            12_289_835.97216556,
+            "0.420327225166408",
+            12_291_490.33755695,
         ),
         "net_capital_gains_amount": (
             "irs_soi.ty2023.table_1_4.all.net_capital_gains_amount",
-            "0.771900044145164",
+            "1.02404716379382",
             None,
         ),
     }
@@ -1450,7 +1463,7 @@ def test_pinned_feed_capital_gains_rows_take_the_table_1_4_level(
         for spec in rows:
             assert spec.metadata["uprating_index_source_record_id"] == control_id
             assert spec.metadata["soi_share_total_source_record_id"] == (
-                f"irs_soi.ty2022.historic_table_2.us.all.{measure}"
+                f"irs_soi.ty2023.historic_table_2.us.all.{measure}"
             )
             assert spec.metadata["uprating_factor"] == factor
             assert spec.metadata["soi_source_concept"] == (
@@ -1479,7 +1492,10 @@ def test_pinned_feed_no_soi_state_family_sums_past_its_national_target(
     families of the charitable deduction, SALT and real estate taxes are
     compared with Table 2.1, their national control: 67. Since 7 December
     2026 the filer count's state rows bind, and compare with its US row: 68.
-    Some quantities still carry two national rows a few percent apart, so the
+    Since the move of the SOI state rows to tax year 2023 (microcosm#1760) the
+    state AGI-band package splits the top band of taxable interest at $1
+    million, as the Historic Table 2 US rows do, so the return counts and
+    amounts of the two bands compare: 72. Some quantities still carry two national rows a few percent apart, so the
     bound is the larger of them."""
     _, surface, _ = pinned_feed_national_state_surface
     quantity = _soi_quantity
@@ -1494,7 +1510,7 @@ def test_pinned_feed_no_soi_state_family_sums_past_its_national_target(
         else:
             national.setdefault(quantity(spec), []).append(spec.value)
     compared = {key: total for key, total in states.items() if key in national}
-    assert len(compared) == 68
+    assert len(compared) == 72
     assert {
         key[:2]: total / max(national[key])
         for key, total in compared.items()
@@ -1539,28 +1555,35 @@ def test_pinned_feed_congressional_district_capital_gains_nest_in_the_table_1_4_
 ) -> None:
     """On the full surface the district file's capital-gains rows nest in
     their Historic Table 2 state rows, which row 1 put at the Table 1.4
-    ty2023 level (microcosm#1038, microcosm#1760): 427 district rows of each
-    measure in 43 states. Each block adds up to its state row and takes the
-    state row's control and period. The nine seats of the eight states that
-    are at-large on the source plan leave, and their state rows bind. The
-    districts sum to 0.969 of the Table 1.4 returns and 0.957 of the amount:
-    the rest is in the eight states without districts and in the returns
-    that the HT2 state rows leave out of the US row. Before the one call
-    the file's rows were shares of the file's own total times the control,
-    and on the c5e5bf8 feed they shipped as line-7 levels, 2.41x the
-    returns control."""
+    ty2023 level (microcosm#1038, microcosm#1760). Each block adds up to its
+    state row and takes the state row's control and period. The seven seats
+    of the seven states that are at-large on the source plan (the 118th
+    Congress's, since the move to tax year 2023) leave, and their state rows
+    bind: 429 district rows of the returns, in 44 states. The amount rows of
+    Arkansas and Iowa leave too, because the factor of each state is outside
+    the bridge's band around the median: 421 rows, in 42 states. The
+    districts sum to 0.974 of the Table 1.4 returns and 0.948 of the amount:
+    the rest is in the states without district rows and in the returns that
+    the HT2 state rows leave out of the US row. Before the one call the
+    file's rows were shares of the file's own total times the control, and
+    on the c5e5bf8 feed they shipped as line-7 levels, 2.41x the returns
+    control."""
     registry, _, _ = pinned_feed_national_state_surface
     specs = {spec.name: spec for spec in registry.specs}
-    for measure, control_id, share in (
+    for measure, control_id, row_count, state_count, share in (
         (
             "net_capital_gains_returns",
             "irs_soi.ty2023.table_1_4.all.net_capital_gains_returns",
-            0.9693,
+            429,
+            44,
+            0.9735,
         ),
         (
             "net_capital_gains_amount",
             "irs_soi.ty2023.table_1_4.all.net_capital_gains_amount",
-            0.9568,
+            421,
+            42,
+            0.9477,
         ),
     ):
         rows = [
@@ -1571,11 +1594,11 @@ def test_pinned_feed_congressional_district_capital_gains_nest_in_the_table_1_4_
         ]
         assert collections.Counter(
             spec.metadata["ledger_geography_level"] for spec in rows
-        ) == {"congressional_district": 427}
+        ) == {"congressional_district": row_count}
         blocks: dict[str, list] = collections.defaultdict(list)
         for spec in rows:
             blocks[spec.metadata["cross_grain_parent"]].append(spec)
-        assert len(blocks) == 43
+        assert len(blocks) == state_count
         for parent_name, children in blocks.items():
             parent = specs[parent_name]
             assert parent.metadata["ledger_geography_level"] == "state"
@@ -1616,19 +1639,21 @@ def test_pinned_feed_no_congressional_district_family_sums_past_its_national_tar
 
     The band is two-sided. Coverage (0.92-0.99 of Historic Table 2) keeps
     every compared family above 0.85 of its national target on this feed
-    (lowest: the charitable amount, 0.940; highest: the EITC amount, 0.985),
-    so a family below that has lost rows or reads another concept; each
-    compared family must also keep its district rows. 40 of the 50 families
-    have a national comparator on this surface; the rest are compared under
-    other keys or not at all. Since the re-pin to Chronicle 13294b93 the file
-    has no state or US rows of its own (chronicle#451), and its newly read
-    measures are deferred (microcosm#1760). Since the re-pin to e24e290e a
-    universe counts through the mask it implies, so the charitable deduction
-    compares with its Table 2.1 row (itemized returns), as the state-sum test
-    below does. Since the one call of microcosm#1760 each district row nests
-    in its state row. Since 7 December 2026 the compile keeps the filer
-    count's state and US rows, so its district rows nest too, and its family
-    compares with its US row."""
+    (lowest: rental and royalty income, 0.947; highest: the EITC claims,
+    0.987), so a family below that has lost rows or reads another concept;
+    each compared family must also keep its district rows. 39 of the 49
+    families have a national comparator on this surface; the rest are
+    compared under other keys or not at all. Since the re-pin to Chronicle
+    13294b93 the file has no state or US rows of its own (chronicle#451), and
+    its newly read measures are deferred (microcosm#1760). Since the re-pin
+    to e24e290e a universe counts through the mask it implies, so the
+    charitable deduction compares with its Table 2.1 row (itemized returns),
+    as the state-sum test below does. Since the one call of microcosm#1760
+    each district row nests in its state row. Since 7 December 2026 the
+    compile keeps the filer count's state and US rows, so its district rows
+    nest too, and its family compares with its US row. The TY2023 district
+    file has no EITC amount, so the move to tax year 2023 (microcosm#1760)
+    took one family from each count."""
     registry, _, _ = pinned_feed_national_state_surface
     builder = _load_repo_tool("build_us_fiscal_refresh_release")
     full, _ = builder._select_target_surface(registry.specs, "full")
@@ -1645,7 +1670,7 @@ def test_pinned_feed_no_congressional_district_family_sums_past_its_national_tar
         elif level == "country":
             national.setdefault(_soi_quantity(spec), []).append(spec.value)
     compared = {key: sums for key, sums in district_file.items() if key in national}
-    assert (len(district_file), len(compared)) == (50, 40)
+    assert (len(district_file), len(compared)) == (49, 39)
     assert {level for sums in district_file.values() for level in sums} == {
         "congressional_district"
     }
@@ -1716,10 +1741,15 @@ def test_pinned_feed_corrects_the_translated_congressional_district_specs(
     """Until the re-pin to Chronicle 13294b93 most source-vintage corrections
     landed on congressional-district facts that the vintage crosswalk re-keys
     (``current_cd.*``), which the feed stamped ty2023. The feed there stamps
-    them TY2022, so no spec carries a correction, and every district spec
-    reads TY2022 or, as an aged share, the control's period (microcosm#1040,
-    microcosm#1760)."""
+    them with the file's own tax year, so no spec carries a correction, and
+    every district spec reads that year or, as an aged share, the control's
+    period (microcosm#1040, microcosm#1760). The year is TY2023 since the
+    move of the SOI district rows to tax year 2023, and TY2022 before it."""
     registry, _, _ = pinned_feed_national_state_surface
+    # irs_soi.ty2023.congressional_district_2023.all_returns -> "2023".
+    file_year = SOI_CONGRESSIONAL_DISTRICT_RECORD_SET_ID.split(".")[1].removeprefix(
+        "ty"
+    )
     assert not [
         spec.name
         for spec in registry.specs
@@ -1732,7 +1762,7 @@ def test_pinned_feed_corrects_the_translated_congressional_district_specs(
         or "uprating_index_source_vintage_correction" in spec.metadata
     ]
     assert all(
-        spec.metadata["source_period"] == "2022"
+        spec.metadata["source_period"] == file_year
         or (
             "uprating_factor" in spec.metadata
             and spec.metadata["source_period"] == spec.metadata["uprating_to_period"]

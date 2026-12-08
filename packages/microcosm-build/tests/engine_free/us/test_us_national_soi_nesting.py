@@ -355,7 +355,8 @@ def test_the_second_copy_of_the_own_total_stops_binding_too() -> None:
     set, and the declaration retires it with the first."""
 
     (pair,) = [pair for pair in us_national_soi_nesting().pairs if pair.retire_also]
-    assert (pair.lower_measure, pair.retire_also) == ("return_count", ("state_2022",))
+    assert (pair.lower_measure, pair.retire_also) == ("return_count", ("state_2023",))
+    (copy_family,) = pair.retire_also
     count = {
         "measure": "return_count",
         "variable": "count",
@@ -375,7 +376,7 @@ def test_the_second_copy_of_the_own_total_stops_binding_too() -> None:
         _spec(
             "copy",
             100.0,
-            record_set="irs_soi.ty2022.state_2022.us.return_count",
+            record_set=f"irs_soi.ty2023.{copy_family}.us.return_count",
             level="country",
             **count,
         ),
@@ -1021,40 +1022,41 @@ def test_the_band_rule_reads_the_period_that_a_state_total_is_at() -> None:
 
 #: Each pair on the pinned feed: the factor of its state rows (the newer
 #: national value over the Historic Table 2 US total, both as published), and
-#: the sum of its state rows over the control after the pass.
+#: the sum of its state rows over the control after the pass. Since the move
+#: of the SOI state and US rows to tax year 2023 (microcosm#1760) the two
+#: national values are of one tax year, so each factor is within 2% of 1.
 PINNED_PAIRS = {
-    "adjusted_gross_income": (1.034062, 0.9928),
-    "return_count": (1.005955, 0.9941),
-    "wages_salaries_amount": (1.051009, 0.9921),
-    "wages_salaries_returns": (1.006934, 0.9947),
-    "taxable_ira_distributions_amount": (1.007976, 0.9967),
-    "taxable_ira_distributions_returns": (1.016079, 0.9973),
-    "taxable_pension_income_amount": (1.037289, 0.9950),
-    "taxable_pension_income_returns": (0.986314, 0.9956),
-    "taxable_social_security_amount": (1.156103, 0.9977),
-    "taxable_social_security_returns": (1.050732, 0.9968),
-    "unemployment_compensation_amount": (1.033383, 0.9966),
-    "unemployment_compensation_returns": (1.010681, 0.9979),
-    "itemized_deductions_amount": (1.061997, 0.9967),
-    "taxable_income_amount": (1.022693, 0.9919),
+    "adjusted_gross_income": (1.003409, 0.9938),
+    "return_count": (1.004083, 0.9942),
+    "wages_salaries_amount": (1.003245, 0.9926),
+    "wages_salaries_returns": (1.004278, 0.9948),
+    "taxable_ira_distributions_amount": (1.008188, 0.9967),
+    "taxable_ira_distributions_returns": (1.001315, 0.9974),
+    "taxable_pension_income_amount": (1.003564, 0.9952),
+    "taxable_pension_income_returns": (0.995492, 0.9957),
+    "taxable_social_security_amount": (1.006912, 0.9979),
+    "taxable_social_security_returns": (1.004228, 0.9969),
+    "unemployment_compensation_amount": (1.015871, 0.9977),
+    "unemployment_compensation_returns": (0.998194, 0.9984),
+    "itemized_deductions_amount": (1.018871, 0.9972),
+    "taxable_income_amount": (1.003316, 0.9931),
     # The three Schedule A items under Table 2.1 (re-pin to Chronicle
     # e24e290e, microcosm#1760).
-    "charitable_amount": (0.959231, 0.9950),
-    "charitable_returns": (0.971228, 0.9987),
-    "limited_state_local_taxes_amount": (0.987186, 0.9990),
-    "limited_state_local_taxes_returns": (0.997299, 0.9988),
-    "real_estate_taxes_amount": (1.022698, 0.9988),
-    "real_estate_taxes_claims": (0.992795, 0.9991),
+    "charitable_amount": (1.005020, 0.9966),
+    "charitable_returns": (1.016065, 0.9988),
+    "limited_state_local_taxes_amount": (1.003451, 0.9990),
+    "limited_state_local_taxes_returns": (1.013272, 0.9989),
+    "real_estate_taxes_amount": (1.008324, 0.9989),
+    "real_estate_taxes_claims": (1.015693, 0.9992),
 }
 #: The district rows of each paired measure that the district file binds:
 #: eleven of the fourteen of microcosm#1243 (wages and taxable income are
 #: deferred there) and the two charitable measures (SALT and real estate taxes
-#: are deferred). Each has 427 rows: 436 districts less the nine of the states
-#: that are at-large on the source plan. The band unbinds the ten of one state
-#: for the charitable amount.
-PINNED_DISTRICT_ROWS = {
-    measure: 427
-    for measure in (
+#: are deferred). Each has 429 rows: 436 districts less the seven of the states
+#: that are at-large on the source plan, the 118th Congress's since the move
+#: to tax year 2023. No state of these measures is out of the band.
+PINNED_DISTRICT_ROWS = dict.fromkeys(
+    (
         "adjusted_gross_income",
         "return_count",
         "taxable_ira_distributions_amount",
@@ -1067,8 +1069,10 @@ PINNED_DISTRICT_ROWS = {
         "unemployment_compensation_returns",
         "itemized_deductions_amount",
         "charitable_returns",
-    )
-} | {"charitable_amount": 417}
+        "charitable_amount",
+    ),
+    429,
+)
 
 
 def test_the_pinned_feed_nests_the_twenty_pairs() -> None:
@@ -1153,14 +1157,18 @@ def test_the_pinned_feed_nests_the_twenty_pairs() -> None:
             for key in ("uprating_index", "uprating_to_period", "aging_factor"):
                 assert metadata[key] == state.metadata[key], (spec.name, key)
     assert district_rows == PINNED_DISTRICT_ROWS
-    # No Historic Table 2 US total of a paired measure is left, nor its copy.
+    # No Historic Table 2 US total of a paired measure is left, nor the copy
+    # that a pair retires with it.
+    retired_families = {
+        "historic_table_2",
+        *(family for pair in nesting.pairs for family in pair.retire_also),
+    }
     assert not [
         spec.name
         for spec in registry.specs
         if spec.metadata.get("ledger_geography_level") == "country"
         and fiscal_targets._soi_all_returns_total_key(spec) is not None
-        and fiscal_targets._soi_all_returns_total_key(spec)[1]
-        in ("historic_table_2", "state_2022")
+        and fiscal_targets._soi_all_returns_total_key(spec)[1] in retired_families
         and spec.metadata.get("source_measure_id") in PINNED_PAIRS
     ]
     # A state AGI band follows its state total onto the control's period.

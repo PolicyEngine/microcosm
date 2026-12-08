@@ -320,29 +320,40 @@ nesting receipts. At its end, it checks again that each district block adds
 up to its state row, after the passes that run later (the AGI bands, the
 restamps and aging).
 
-On the pinned feed the compile holds 27,653 targets (28,095 before) and
-`national_state` 6,347 (6,295 before). National `full` binds the 21,306
+On the feed of tax year 2022 the compile held 27,653 targets (28,095 before)
+and `national_state` 6,347 (6,295 before). National `full` bound the 21,306
 district rows of local `state_cd`, so 494 of the district file's 21,800 rows
-leave it: 450 in the eight states that are at-large on the source plan (nine
-seats for each of 50 measures), which copy their state rows, and 44 rows of
-states whose factor is outside the band (charitable amount 10, ordinary
+left it: 450 in the eight states that are at-large on the source plan (nine
+seats for each of 50 measures), which copied their state rows, and 44 rows
+of states whose factor was outside the band (charitable amount 10, ordinary
 dividends 2, qualified dividends 2, rental and royalty income 26, tax-exempt
-interest 4). The 20,879 district rows of the other 49 measures have the
-values of the local rule before, to a relative difference of 7.0e-16 at
-most, and the aging factor of their state row. Their metadata moves:
-`cross_grain_value_before` and `cross_grain_factor` are read before aging
-and before any pair's factor, the 854 taxable-interest district rows take
-their state row's rebase and period keys, and the keys of the retired rules
-leave (`soi_share_total_source_record_id`, and the two concept keys of the
-capital-gains rows). So the versions of local `full` and `state_cd` move.
+interest 4). When the one call came, the 20,879 district rows of the other
+49 measures had the values of the local rule before, to a relative
+difference of 7.0e-16 at most, and the aging factor of their state row.
+Their metadata moved: `cross_grain_value_before` and `cross_grain_factor`
+are read before aging and before any pair's factor, the 854
+taxable-interest district rows take their state row's rebase and period
+keys, and the keys of the retired rules left
+(`soi_share_total_source_record_id`, and the two concept keys of the
+capital-gains rows). So the versions of local `full` and `state_cd` moved.
+
+Since the move of the SOI rows to tax year 2023 (8 December 2026,
+[the re-pin page](us-chronicle-feed-repin.md)) the compile holds 27,436
+targets and `national_state` 6,449. The district file of tax year 2023 is
+on the 118th Congress's plan and has 49 measures (no EITC amount). National
+`full` binds 20,987 district rows, so 377 of the file's 21,364 rows leave
+it: 343 in the seven states that are at large on that plan (one seat for
+each measure; Montana has two districts there, and they nest), and 34 rows
+of states whose factor is outside the band (the capital-gains amount of
+Arkansas and Iowa 8, New York's rental and royalty income 26).
 
 **The filer count at every level** (ruled 7 December 2026). The district
 file's `tax_filer_individual_count` is the number of individuals on returns
 (IRS column N2: filers, spouses and dependents). The first district targets
 (#187, 26 June 2026) compiled it at district geography only, and that commit
 gives no reason. So the compile dropped the 51 Historic Table 2 state rows
-and the 11 US rows of tax year 2022 (all returns and ten AGI classes) that
-the feed has. National `full` bound its 436 district rows raw, and local
+and the 11 US rows (all returns and ten AGI classes) that the feed has.
+National `full` bound its 436 district rows raw, and local
 `state_cd` kept them off through the register of district measures with no
 state parent. Now the compile keeps the filer count at every level, like
 every other SOI measure:
@@ -351,13 +362,15 @@ every other SOI measure:
   of all returns binds in the national modes. Its ten US AGI classes do not:
   the compile drops an AGI slice whose year is not the build year, unless a
   pass uprates it;
-- its 427 district rows outside the at-large states nest in their state
-  rows. Their factors are 0.985 to 1.008 of the median, 1.016: the district
-  file counts about 1.6% fewer individuals than Historic Table 2, as it
-  counts fewer returns. Each block closes to 3.7e-16;
+- its 429 district rows outside the at-large states nest in their state
+  rows. Their factors are 0.99992 to 1.0075 of the median, 1.0001: the
+  district file of tax year 2023 counts about as many individuals as
+  Historic Table 2. Each block closes to 2.2e-16. On the files of tax year
+  2022 there were 427 district rows, and the district file counted about
+  1.6% fewer individuals than Historic Table 2 (the median factor was 1.016);
 - the register of district measures with no state parent is empty, so a
   district measure with no state parent stops the compile;
-- it is a count, so aging leaves it at its tax year 2022 value, as it leaves
+- it is a count, so aging leaves it at its tax year 2023 value, as it leaves
   every SOI count. Its loss basis is a count too: a ledger row's
   `ledger_measure_unit` now gives its basis under the national mapping, as
   under the local one (`target_loss_weights.fiscal_target_value_basis`). The
@@ -365,7 +378,8 @@ every other SOI measure:
   has no "return". On the pinned feed the unit and the name rules agree on
   every other row, so no other row's basis moves.
 
-The compile gains 479 rows, and every other target keeps its value
+When this rule came, on the feed of tax year 2022, the compile gained 479
+rows, and every other target kept its value
 (`tools/compare_us_target_registries.py`). Like the return counts, this
 count depends on who the model treats as a filer (microcosm#1644).
 
@@ -379,18 +393,22 @@ which is the total of the state rows' own file, and a newer row of
 Publication 1304 (Table 1.1, 1.2 or 1.4, tax year 2023). No weight vector
 meets both. For two of them the state rows summed to more than the smaller
 national row. Six more, of three Schedule A items, joined at the re-pin of 7
-December 2026 (see "Three Schedule A items under Table 2.1" below).
+December 2026 (see "Three Schedule A items under Table 2.1" below). Since the
+move of the SOI rows to tax year 2023 (8 December 2026), the two national
+rows of a pair are of one tax year. They still differ, by up to 1.9%, so the
+rule below still applies.
 
-**The rule.** The newer row is the national control. Each state row takes
-one factor, the newer national value over the Historic Table 2 US total. So a
-state row keeps its share of the total of its own file. The state rows are
-not scaled to sum to the national row: the Historic Table 2 US total also
-counts returns of other areas, so the states sum to 99.2% to 99.8% of the
-control. The Historic Table 2 US row stops binding. The return count has a
-second copy of that total (`state_2022`), which stops binding too.
+**The rule.** The Publication 1304 row is the national control, and it is
+not older than the state rows' own file. Each state row takes one factor, the
+control's value over the Historic Table 2 US total. So a state row keeps its
+share of the total of its own file. The state rows are not scaled to sum to
+the national row: the Historic Table 2 US total also counts returns of other
+areas, so the states sum to 99.3% to 99.9% of the control. The Historic
+Table 2 US row stops binding. The return count has a second copy of that
+total (`state_2023`), which stops binding too.
 
 **In the model.** The pass is a derived control of the kind `scaled`
-(`newer_national_soi_control_vs_historic_table_2_states`): the newer national
+(`newer_national_soi_control_vs_historic_table_2_states`): the control's
 value times the state rows' share of their own file's total. The shared
 `cross_grain_controls.scaled_control` holds the arithmetic, and the operator
 divides the control among the state rows. A state is a control level too (it
@@ -415,7 +433,7 @@ total follow it:
   own data (`uprating_from_period`), not by the period its value sits at.
 
 **The keys.** A state row of a paired quantity carries the operator's keys:
-`cross_grain_parent` is the newer national row, `cross_grain_control` is
+`cross_grain_parent` is the national control row, `cross_grain_control` is
 `<pass id>:<measure>`, and `cross_grain_factor` and
 `cross_grain_value_before` are those of the pass, before aging. So a parent
 key is not only on district and county rows. A reader that wants the rows
@@ -423,12 +441,13 @@ under a state parent must also read the level, and the readers in the tree
 do (the hold-out rules, the loss weights, the closure check).
 
 **The guard.** A pair is on the declared list only after its concept match
-is checked, and the compile holds each pair to it: the newer row, the US
+is checked, and the compile holds each pair to it: the control row, the US
 total and the state rows must bind one quantity and each carry the declared
 publisher concept (`ledger_source_concept`), or the compile refuses. A row
-with no concept is refused too. The pass has no bound on its factor: the
-factor is the change of the quantity between two tax years, which can be
-large in a real year. It refuses a factor that is zero or negative.
+with no concept is refused too. The pass has no bound on its factor: when the
+control is of a newer tax year than the state rows, the factor holds the
+change of the quantity between the two years, which can be large in a real
+year. It refuses a factor that is zero or negative.
 
 **What the pass leaves, and what it refuses.** The pass plans each pair into
 one shape, then applies the plans
@@ -437,12 +456,12 @@ one shape, then applies the plans
 | Shape | What the registry holds for the pair | What the pass does |
 |---|---|---|
 | Absent | No row | Nothing |
-| No control | Rows of the pair, and no newer national row | Leaves them, and records it |
-| Control only | The newer row, and no state row or US total of the own file | Leaves it, and records it |
+| No control | Rows of the pair, and no national control row | Leaves them, and records it |
+| Control only | The control row, and no state row or US total of the own file | Leaves it, and records it |
 | Older control | A control older than the state rows' own file | Leaves the rows, and records it |
-| Scale | The newer row and the US total of the own file | The US total stops binding. Each state row takes the pair's factor; the district pass of the same call then divides it among its district rows |
+| Scale | The control row and the US total of the own file | The US total stops binding. Each state row takes the pair's factor; the district pass of the same call then divides it among its district rows |
 
-Where the newer row binds beside state rows, the pass needs the US total
+Where the control row binds beside state rows, the pass needs the US total
 of the state rows' own file and tax year. Without one the compile refuses:
 those rows would keep the level of their own year under a control of
 another. A district row takes the level of its state row in the district
@@ -458,63 +477,74 @@ the factor of each pair, the rows that stopped binding, and the pairs it
 left with the reason. The national tool
 keeps no nesting receipts, so a national build has the metadata only.
 
-| Quantity (Historic Table 2 measure) | Control | Factor | Historic Table 2 US over the control's table, tax year 2022 | States over the control, after |
-|---|---|---:|---:|---:|
-| `adjusted_gross_income` | Table 1.1 | 1.0341 | 0.9965 | 0.9928 |
-| `return_count` | Table 1.1 | 1.0060 | 0.9896 | 0.9941 |
-| `wages_salaries_amount` | Table 1.4 | 1.0510 | 0.9969 | 0.9921 |
-| `wages_salaries_returns` | Table 1.4 | 1.0069 | 0.9947 | 0.9947 |
-| `taxable_ira_distributions_amount` | Table 1.4 | 1.0080 | 0.9929 | 0.9967 |
-| `taxable_ira_distributions_returns` | Table 1.4 | 1.0161 | 1.0091 | 0.9973 |
-| `taxable_pension_income_amount` | Table 1.4 | 1.0373 | 0.9857 | 0.9950 |
-| `taxable_pension_income_returns` | Table 1.4 | 0.9863 | 0.9977 | 0.9956 |
-| `taxable_social_security_amount` | Table 1.4 | 1.1561 | 0.9943 | 0.9977 |
-| `taxable_social_security_returns` | Table 1.4 | 1.0507 | 0.9922 | 0.9968 |
-| `unemployment_compensation_amount` | Table 1.4 | 1.0334 | 0.9898 | 0.9966 |
-| `unemployment_compensation_returns` | Table 1.4 | 1.0107 | 0.9829 | 0.9979 |
-| `itemized_deductions_amount` | Table 1.2 | 1.0620 | 0.9738 | 0.9967 |
-| `taxable_income_amount` | Table 1.2 | 1.0227 | 0.9970 | 0.9919 |
-| `charitable_amount` | Table 2.1 | 0.9592 | 0.9937 | 0.9950 |
-| `charitable_returns` | Table 2.1 | 0.9712 | 0.9931 | 0.9987 |
-| `limited_state_local_taxes_amount` | Table 2.1 | 0.9872 | 1.0079 | 0.9990 |
-| `limited_state_local_taxes_returns` | Table 2.1 | 0.9973 | 0.9957 | 0.9988 |
-| `real_estate_taxes_amount` | Table 2.1 | 1.0227 | 0.9936 | 0.9988 |
-| `real_estate_taxes_claims` | Table 2.1 | 0.9928 | 0.9986 | 0.9991 |
+| Quantity (Historic Table 2 measure) | Control | Factor | Historic Table 2 US over the control's table, tax year 2022 | The same, tax year 2023 | States over the control, after |
+|---|---|---:|---:|---:|---:|
+| `adjusted_gross_income` | Table 1.1 | 1.0034 | 0.9965 | 0.9966 | 0.9938 |
+| `return_count` | Table 1.1 | 1.0041 | 0.9896 | 0.9959 | 0.9942 |
+| `wages_salaries_amount` | Table 1.4 | 1.0032 | 0.9969 | 0.9968 | 0.9926 |
+| `wages_salaries_returns` | Table 1.4 | 1.0043 | 0.9947 | 0.9957 | 0.9948 |
+| `taxable_ira_distributions_amount` | Table 1.4 | 1.0082 | 0.9929 | 0.9919 | 0.9967 |
+| `taxable_ira_distributions_returns` | Table 1.4 | 1.0013 | 1.0091 | 0.9987 | 0.9974 |
+| `taxable_pension_income_amount` | Table 1.4 | 1.0036 | 0.9857 | 0.9964 | 0.9952 |
+| `taxable_pension_income_returns` | Table 1.4 | 0.9955 | 0.9977 | 1.0045 | 0.9957 |
+| `taxable_social_security_amount` | Table 1.4 | 1.0069 | 0.9943 | 0.9931 | 0.9979 |
+| `taxable_social_security_returns` | Table 1.4 | 1.0042 | 0.9922 | 0.9958 | 0.9969 |
+| `unemployment_compensation_amount` | Table 1.4 | 1.0159 | 0.9898 | 0.9844 | 0.9977 |
+| `unemployment_compensation_returns` | Table 1.4 | 0.9982 | 0.9829 | 1.0018 | 0.9984 |
+| `itemized_deductions_amount` | Table 1.2 | 1.0189 | 0.9738 | 0.9815 | 0.9972 |
+| `taxable_income_amount` | Table 1.2 | 1.0033 | 0.9970 | 0.9967 | 0.9931 |
+| `charitable_amount` | Table 2.1 | 1.0050 | 0.9937 | 0.9950 | 0.9966 |
+| `charitable_returns` | Table 2.1 | 1.0161 | 0.9931 | 0.9842 | 0.9988 |
+| `limited_state_local_taxes_amount` | Table 2.1 | 1.0035 | 1.0079 | 0.9966 | 0.9990 |
+| `limited_state_local_taxes_returns` | Table 2.1 | 1.0133 | 0.9957 | 0.9869 | 0.9989 |
+| `real_estate_taxes_amount` | Table 2.1 | 1.0083 | 0.9936 | 0.9917 | 0.9989 |
+| `real_estate_taxes_claims` | Table 2.1 | 1.0157 | 0.9986 | 0.9845 | 0.9992 |
 
-The factor is on the published values (tax year 2023 over tax year 2022). At
-the build year an amount moves by its factor over one year of aging, because
-the old rows were aged one year more: the state rows of an amount of the
-first fourteen move by 0.978 to 1.122, and those of the three Schedule A items
-by 0.931 (charitable), 0.958 (SALT) and 0.993 (real estate taxes). A count
-moves by its factor.
+The factor is on the published values of one tax year: the control's value
+over the Historic Table 2 US total, both of tax year 2023. So the fifth
+column is one over the factor, and each factor is within 2% of 1 (0.9955 to
+1.0189). On the feed of tax year 2022 the state rows were of tax year 2022,
+so the factor also held the change between the two tax years (0.959 to
+1.156). At the move to tax year 2023, a paired state row moved at the build
+year by its state's change from tax year 2022 to 2023, over the change of the
+Historic Table 2 US total. The amounts of the first fourteen moved by 0.592
+(Florida's unemployment compensation) to 1.530 (Utah's), and their counts by
+0.736 (Alabama's unemployment compensation returns) to 1.317 (Utah's). The
+amounts of the three Schedule A items moved by 0.655 (Wyoming's charitable
+deduction) to 1.590 (North Dakota's), and their counts by 0.937 (Iowa's real
+estate taxes claims) to 1.092 (Tennessee's).
 
-**The concept check of each pair** (the fourth column is its second half):
+**The concept check of each pair** (the fourth and fifth columns):
 
-- on the pinned feed, the Historic Table 2 US row and the newer row of each
-  pair carry the same publisher concept and the same return universe, with
-  no other filter. The three Schedule A items are the exception: Table 2.1
-  counts itemized returns, and both rows carry the itemizer mask (see "Three
-  Schedule A items under Table 2.1" below);
-- in the same tax year (2022) the two tables agree within 2.7% for every
-  pair. Twelve come from the feed (Table 1.1 and Table 1.4 of tax year 2022).
-  The two Table 1.2 pairs come from the IRS file `22in12ms.xls` as Chronicle
-  pins it at `13294b93` (sha256 `ffc483e1…`), which the feed's scope does not
-  hold. This is the range that microcosm#1243 gives (0.974 to 1.009). The
-  six Table 2.1 pairs come from the IRS file `22in21id.xls` as Chronicle pins
-  it at `e24e290e` (sha256 `0ebe5254…`): they agree within 0.8%, and within
-  1.6% in tax year 2023, which Chronicle reads too.
+- on the pinned feed, the Historic Table 2 US row and the control row of
+  each pair carry the same publisher concept and the same return universe,
+  with no other filter. The three Schedule A items are the exception:
+  Table 2.1 counts itemized returns, and both rows carry the itemizer mask
+  (see "Three Schedule A items under Table 2.1" below);
+- in one tax year the two tables agree within 2.7% for every pair in tax
+  year 2022, and within 1.9% in tax year 2023. The rows of tax year 2023 are
+  all in the pinned feed. Of tax year 2022, twelve pairs came from the feed
+  before the move (Historic Table 2, and Tables 1.1 and 1.4). The two
+  Table 1.2 pairs come from the IRS file `22in12ms.xls` as Chronicle pins it
+  at `13294b93` (sha256 `ffc483e1…`), which the feed's scope does not hold.
+  This is the range that microcosm#1243 gives (0.974 to 1.009). The six
+  Table 2.1 pairs come from the IRS file `22in21id.xls` as Chronicle pins it
+  at `e24e290e` (sha256 `0ebe5254…`): they agree within 0.8%, and within
+  1.6% in tax year 2023.
 
-**On the pinned feed** (Chronicle `e24e290e`): 1,020 state rows take a
-factor (20 quantities, 51 states); the 20 Historic Table 2 US rows of the
-pairs and the second copy of the US return count stop binding; 408 state AGI
-band rows follow; and 5,541 district-file rows of 13 measures nest in the
-state rows after them (427 of each measure, and 417 of the charitable
-amount, whose Washington districts are out of the band). The compile holds
-27,653 targets and `national_state` 6,347. Before the one call, 5,668
-district-file rows (436 of each) took the factor of their quantity beside
-their state rows, and the compile held 28,095. With the first fourteen pairs on the earlier feed
-(`13294b93`), the compile went from 28,116 to 28,101 targets and
-`national_state` from 6,316 to 6,301.
+**On the pinned feed** (Chronicle `e24e290e`, tax year 2023): 1,020 state
+rows take a factor (20 quantities, 51 states); the 20 Historic Table 2 US
+rows of the pairs and the second copy of the US return count stop binding;
+408 state AGI band rows follow; and 5,577 district-file rows of 13 measures
+nest in the state rows after them (429 of each measure). The compile holds
+27,436 targets and `national_state` 6,449. On the feed of tax year 2022,
+5,541 district-file rows nested (427 of each measure, and 417 of the
+charitable amount, whose Washington districts were out of the band), and the
+compile held 27,653 targets and `national_state` 6,347. Before the one call,
+5,668 district-file rows (436 of each) took the factor of their quantity
+beside their state rows, and the compile held 28,095. With the first
+fourteen pairs on the earlier feed (`13294b93`), the compile went from
+28,116 to 28,101 targets and `national_state` from 6,316 to 6,301.
 
 ## Three Schedule A items under Table 2.1
 
@@ -528,8 +558,9 @@ tax year 2023 (returns with itemized deductions):
 
 - **The charitable deduction has its US row.** Chronicle's package of the
   Historic Table 2 US row did not read the column. chronicle#461 (merged as
-  `e24e290e`) reads it, and the re-pin brings the 22 rows of tax year 2022
-  (two measures, 11 AGI classes).
+  `e24e290e`) reads it for tax years 2022 and 2023. The re-pin brought the
+  22 rows of tax year 2022 (two measures, 11 AGI classes), and the pinned
+  feed holds those of tax year 2023 since the move of 8 December 2026.
 - **The return universe counts through its mask.** Table 2.1 counts returns
   with itemized deductions, and Historic Table 2 all returns. Only itemizers
   claim these Schedule A items (lines 5b, 5e and 14), so a row of either
@@ -550,7 +581,7 @@ On the earlier feed the state rows of the charitable deduction summed to
 1.069 of the national row (amount) and to 1.028 (returns): the 2022 state sum
 was 3.7% above the 2023 national value, and the state rows were aged one
 year more. The SALT and real estate taxes rows bound two national rows that
-differ by 4.4% and 0.8%. Now the states of each of the six sum to 0.995 to
+differ by 4.4% and 0.8%. Now the states of each of the six sum to 0.997 to
 0.999 of the Table 2.1 row (the table above). The hold-out went with the
 gaps: the known gap's rows (`held_out_of_national_solve`), the predicate
 `held_out_known_gap` and the receipt's `held_out_known_gap_targets`. The
@@ -730,16 +761,23 @@ measured on those inputs:
 
 | Measure | Legs | Median factor | Lowest and highest, as a ratio to the median | Legs outside 0.8 to 1.25 |
 |---|---:|---:|---|---:|
-| `adjusted_gross_income` | 51 | 1.1246 | 0.998 to 1.052 | 0 |
-| `return_count` | 51 | 1.0059 | 0.9997 to 1.0005 | 0 |
+| `adjusted_gross_income` | 51 | 1.0911 | 0.997 to 1.038 | 0 |
+| `return_count` | 51 | 1.0041 | 0.9995 to 1.0002 | 0 |
 
-The medians are gaps that every state has. A state row now carries the factor
-of the national-to-state pass (1.0341 for adjusted gross income and 1.0060
-for the return count), and an amount is then aged from tax year 2023 to the
-target year; a count is not aged. Before that pass the medians were 1.1207
-and 1.0000, and the ratios to the median were the same. The states farthest
-from the median are Montana (1.052) and Wyoming (1.038). So the bound unbinds
-no county leg on these inputs, and it changes no county value.
+The medians are gaps that every state has. A state row carries the factor of
+the national-to-state pass (1.0034 for adjusted gross income and 1.0041 for
+the return count), and an amount is then aged from tax year 2023 to the
+target year (1.0872); a count is not aged. Without the pass and the aging,
+the medians are 1.0001 and 1.0000: the county file and Historic Table 2 of
+tax year 2023 give about the same state totals. The states farthest from the
+median are Arkansas (1.038) for adjusted gross income and South Dakota
+(0.9995) for the return count. So the bound unbinds no county leg on these
+inputs, and it changes no county value.
+
+These are the inputs of tax year 2023 (microcosm#1760). On those of tax year
+2022 the medians were 1.1246 and 1.0059, the states farthest from the median
+were Montana (1.052) and Wyoming (1.038), and the bound unbound no leg there
+either.
 
 ## The coverage test
 

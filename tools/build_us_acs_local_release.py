@@ -6540,22 +6540,26 @@ def state_cd_reviewed_limitations(materialize_rss: dict) -> list[dict]:
         if excluded
         else " No state's district rows are excluded for the mapping."
     )
+    # The plan of the district file, as the compile read it from its crosswalk.
+    source_plan = str((surface.get("crosswalk") or {}).get("source_plan"))
+    ordinal = source_plan.removesuffix("_congress")
     return [
         {
-            "id": "cd_soi_117th_plan_population_crosswalk",
+            "id": "cd_soi_source_plan_population_crosswalk",
             "status": "reviewed_construction",
             "reason": (
-                "The SOI congressional-district file (22incd.csv, TY2022) is "
-                "tabulated on the 117th-Congress plan. Its district rows are "
-                "mapped onto the households' 119th-plan districts by the "
-                "packaged 2020-block population crosswalk (built from the "
-                "block plan registry since #1043), so each 119th district "
-                "target assumes returns spread with population inside every "
-                "117th/119th intersection." + exclusion
+                "The SOI congressional-district file is tabulated on the "
+                f"{ordinal}-Congress plan, the plan of the Congress in office "
+                "in its tax year. Its district rows are mapped onto the "
+                "households' 119th-plan districts by the packaged 2020-block "
+                "population crosswalk of that plan (built from the block plan "
+                "registry), so each 119th district target assumes returns "
+                f"spread with population inside every {ordinal}/119th "
+                "intersection." + exclusion
             ),
             "treatment": (
-                "A household 117th-plan district column "
-                "(congressional_district_geoid__117th_congress, from the "
+                f"A household {ordinal}-plan district column "
+                f"(congressional_district_geoid__{source_plan}, from the "
                 "location v1 block draw with the plan registry attached) lets "
                 "these targets bind as exact block sums with no crosswalk."
             ),

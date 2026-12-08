@@ -13,7 +13,7 @@ one the model measures, and how `fiscal_targets.py` combines them
 | Table 1.4 (`23in14ar.xls`) | col 37 / 38, "Sales of capital assets reported on Form 1040, Schedule D: Taxable net gain" | Schedule D returns that net to a gain, and that gain |
 | Table 1.4 | col 39 / 40, "Taxable net loss" | Schedule D returns that net to a loss, and the loss after the $3,000 limit |
 | Table 1.4 | col 35 / 36, "Capital gain distributions reported on Form 1040" | Returns that report only distributions, without Schedule D |
-| Historic Table 2 (`22in55cmcsv.csv`), congressional-district file (`22incd.csv`) | N01000 / A01000 | "Number of returns with net capital gain (less loss)" and its amount, at Form 1040 line 7 (both documentation guides) |
+| Historic Table 2 (`22in55cmcsv.csv`, `23in55cmcsv.csv`), congressional-district file (`22incd.csv`, `23incd.csv`) | N01000 / A01000 | "Number of returns with net capital gain (less loss)" and its amount, at Form 1040 line 7 (both documentation guides) |
 
 Line 7 carries a Schedule D gain, a loss-limited Schedule D loss, or
 distributions reported without Schedule D (2022 Form 1040 instructions, line
@@ -36,7 +36,8 @@ small in dollars. The counts differ by 2.36x.
 
 The congressional-district file covers a subset of HT2: it leaves out
 territories, APO/FPO and foreign addresses and returns without a matched ZIP
-code. Its US N01000 is 98.0% of HT2's.
+code. Its US N01000 was 98.0% of HT2's in TY2022. In TY2023 the file has no
+US row, and its districts sum to 29,233,660, 99.2% of HT2's N01000.
 
 ## What the model measures
 
@@ -137,11 +138,15 @@ the invariant across all 63 SOI state families on the surface.
 Since microcosm#1760 the district rows nest in their HT2 state rows (see
 "How the targets combine" above), so the two families no longer split the
 control in two ways: the district rows of a state add up to its HT2 state
-row. On the e24e290e feed, 427 district rows of each measure in 43 states
-sum to 0.969 of the Table 1.4 returns and 0.957 of the amount; the rest is
-in the eight states that are at-large on the source plan, whose state rows
-bind, and in the other areas of HT2's US row. This section is the history
-of microcosm#1038.
+row. On the e24e290e feed with the SOI rows of tax year 2023, the 429
+district rows of the returns in 44 states sum to 0.974 of the Table 1.4
+returns, and the 421 district rows of the amount in 42 states to 0.948 of
+the amount. The rest is in the seven states that are at large on the source
+plan (the 118th), whose state rows bind, in Arkansas and Iowa, whose amount
+blocks are outside the band and whose state rows bind, and in the other
+areas of HT2's US row. On the files of tax year 2022, 427 district rows of
+each measure in 43 states summed to 0.969 and 0.957. This section is the
+history of microcosm#1038.
 
 The release tool's default `--target-surface` is `full`, which also carries
 the congressional-district file's rows: a US row, 51 state rows and 436

@@ -111,24 +111,25 @@ from. The pinned feed has the direct fact, so it has no such row.
 
 ## What the declarations select
 
-On the pinned `e24e290e` feed (the re-pin of 7 December 2026,
-microcosm#1760), with the national-to-state pass of decision 2 of
+On the pinned `e24e290e` feed, with the SOI rows of tax year 2023 (8
+December 2026, microcosm#1760), the national-to-state pass of decision 2 of
 microcosm#1760 (twenty pairs) and the one call over the SOI levels, which
 nests every district row in the compile. The `TargetRegistry` version is an
-order-sensitive content hash. The last two columns give the counts on the
-two previous pins: `13294b93` (30 November 2026), and `41b2fb2`, where the
-counts and versions were the same as on main `0f963ac77`, before the
-declarations:
+order-sensitive content hash. The last three columns give the counts on the
+same feed with the SOI rows of tax year 2022 (the re-pin of 7 December
+2026), and on the two previous pins: `13294b93` (30 November 2026), and
+`41b2fb2`, where the counts and versions were the same as on main
+`0f963ac77`, before the declarations:
 
-| Product | Mode | Targets | Registry version | On `13294b93` | On `41b2fb2` |
-|---|---|---:|---|---:|---:|
-| `national` | `full` | 27,653 | `a2c0261bfc3a` | 28,099 | 31,748 |
-| `national` | `national_state` | 6,347 | `90acdb8028d1` | 6,197 | 6,102 |
-| `local` | `state` | 4,635 compiled + 487 population = **5,122** | `6dbcf385f957` (compiled), `a92cbfcb891d` (with population) | 5,071 | 4,380 + 487 = 4,867 |
-| `local` | `totals` | 255 compiled | `90e0995f7349` | 255 | 255 |
-| `local` | `full` | 25,941 compiled | `f90c724d6b31` | 25,463 | 29,977 |
-| `local` | `state_cd` | 25,941 compiled | `f90c724d6b31` | 25,463 | 26,425 |
-| `local` | `state_county` | 4,635 compiled, then the county rows | `6dbcf385f957` (compiled) | 4,584 | 4,380 |
+| Product | Mode | Targets | Registry version | With the SOI rows of tax year 2022 | On `13294b93` | On `41b2fb2` |
+|---|---|---:|---|---:|---:|---:|
+| `national` | `full` | 27,436 | `bdd8f541c79e` | 27,653 | 28,099 | 31,748 |
+| `national` | `national_state` | 6,449 | `4c88dc9efc48` | 6,347 | 6,197 | 6,102 |
+| `local` | `state` | 4,737 compiled + 487 population = **5,224** | `bb83bc2d3fb4` (compiled), `cb4444c1688e` (with population) | 5,122 | 5,071 | 4,380 + 487 = 4,867 |
+| `local` | `totals` | 255 compiled | `f22a85a75c13` | 255 | 255 | 255 |
+| `local` | `full` | 25,724 compiled | `97a516117559` | 25,941 | 25,463 | 29,977 |
+| `local` | `state_cd` | 25,724 compiled | `97a516117559` | 25,941 | 25,463 | 26,425 |
+| `local` | `state_county` | 4,737 compiled, then the county rows | `bb83bc2d3fb4` (compiled) | 4,635 | 4,584 | 4,380 |
 
 At the re-pin `full` began to nest its district rows in the Historic Table 2
 state row, as `state_cd` does, and the district file lost its own state rows,
@@ -181,6 +182,18 @@ at-large states nest in the state rows. National `full` goes to 27,653 and
 4,635 compiled rows, and local `full` and `state_cd` from 25,463 to 25,941.
 Every other target keeps its value.
 
+Then the SOI state, US, district and county rows moved from tax year 2022 to
+tax year 2023 (8 December 2026; [US Chronicle feed
+re-pin](us-chronicle-feed-repin.md)). The state AGI-band package of tax year
+2023 splits the top band of taxable interest at $1 million, so every mode
+with state rows gains 102 state rows. The district file of tax year 2023 is
+on the 118th Congress's plan and has no EITC amount: its 427 district rows
+leave, Montana's two districts nest (98 rows more), and 34 district rows are
+outside the bridge's band, not 44 (10 more). National `full` goes to 27,436
+and `national_state` to 6,449. Local `state` and `state_county` go to 4,737
+compiled rows, and local `full` and `state_cd` to 25,724. The values move
+too, those of `totals` included.
+
 The 487 population rows are 51 state and 436 district totals from the
 ladder with SHA256 `39a2ab2a…` (`--geographies state,cd`).
 `packages/microcosm-build/tests/engine_free/us/test_us_target_sets.py` pins
@@ -195,7 +208,7 @@ builds use `state`. Their state rows, by family:
 
 | Family | `national` `national_state` | `local` `state` |
 |---|---:|---:|
-| `irs_soi` | 4,482 | 4,482 |
+| `irs_soi` | 4,584 | 4,584 |
 | `usda_snap` | 102 | 102 |
 | `cms_medicaid` | 132 | 51 (enrollment only) |
 | `census_population` | 918 (51 states × 18 age bands) | 51 (ladder totals, built) |
@@ -203,9 +216,9 @@ builds use `state`. Their state rows, by family:
 | `ssa` | 102 | — |
 | `state_income_tax` | 44 | — |
 | `hhs_acf_tanf` | 29 | — |
-| **State rows** | **5,911** | **4,686** |
+| **State rows** | **6,013** | **4,788** |
 
-The two modes have the same 4,482 IRS SOI state rows, with the same values.
+The two modes have the same 4,584 IRS SOI state rows, with the same values.
 `national_state` also has 436 country rows (382 of them IRS SOI). `local` `state` has none, and it
 has 436 district population rows. Whether the local build fits the national
 rows and the full state set is decision 1 of microcosm#1728.
@@ -333,15 +346,18 @@ On the pinned feed:
 | `usda_snap` | `country` | 2 | every local mode |
 | `cms_medicaid` | `country` | 3 | every local mode |
 | `irs_soi` | `country` | 382 | every local mode |
-| `irs_soi` | `congressional_district` | 21,306 | `state` and `state_county` |
+| `irs_soi` | `congressional_district` | 20,987 | `state` and `state_county` |
 
-The district rows are the rows that the compile nests (microcosm#1760): 50
-measures x 436 districts, less the 450 rows of the eight states that are
-at-large on the source plan and the 44 rows of the five blocks outside the
-bridge's band. Before the one call over the SOI levels they were 21,800, the
-district file's 50 bound measures x 436 districts, as the file gives them.
-They were 20,879 while the compile dropped the filer count's state rows, so
-that its district rows had no state row to nest in. The country count was
+The district rows are the rows that the compile nests (microcosm#1760): 49
+measures x 436 districts of the 119th Congress, less the 343 rows of the
+seven states that are at large on the district file's plan (the 118th), and
+the 34 rows of the three blocks outside the bridge's band. Before the one
+call over the SOI levels they were 21,800, the district file's 50 bound
+measures x 436 districts, as the file gives them. They were 20,879 while the
+compile dropped the filer count's state rows, so that its district rows had
+no state row to nest in, and 21,306 on the district file of tax year 2022
+(50 measures, less 450 rows of eight at-large states and 44 rows of five
+blocks outside the band). The country count was
 387 before the rule of one target for each calibration cell, 385 before the
 re-pin to `e24e290e`, and 381 before the filer count's US row. On the
 previous pin, `41b2fb2`, the two SOI counts were 441 and 22,996, and at the

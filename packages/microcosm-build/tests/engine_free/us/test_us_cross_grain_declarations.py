@@ -86,9 +86,20 @@ def _same(new, old) -> bool:
     return True
 
 
+#: The registers that a ruling changed after the move, with the value each
+#: holds now. Every other register is the literal it replaces.
+RULED_SINCE_THE_MOVE = {
+    # The compile keeps the filer count's state and US rows, so its district
+    # rows nest like every other measure (ruled 7 December 2026,
+    # microcosm#1760), and no district measure is unparented.
+    "STATE_CD_UNPARENTED_CD_MEASURES": {},
+}
+
+
 @pytest.mark.parametrize("name", DISTRICT_REGISTERS)
 def test_a_district_register_is_the_literal_it_replaces(district_tool, name) -> None:
-    assert _same(getattr(district_tool, name), getattr(reference, name))
+    expected = RULED_SINCE_THE_MOVE.get(name, getattr(reference, name))
+    assert _same(getattr(district_tool, name), expected)
 
 
 @pytest.mark.parametrize("name", COUNTY_REGISTERS)
@@ -369,7 +380,7 @@ def test_the_national_pass_declares_each_pair_one_time_with_its_concept() -> Non
         pair.lower_measure: pair.retire_also
         for pair in nesting.pairs
         if pair.retire_also
-    } == {"return_count": ("state_2022",)}
+    } == {"return_count": ("state_2023",)}
     # Each pair gives the evidence of its concept match.
     for pair in _scaled(dict(declarations.load_us_cross_grain_declarations()))["pairs"]:
         assert pair["source_concept"] in pair["reason"]

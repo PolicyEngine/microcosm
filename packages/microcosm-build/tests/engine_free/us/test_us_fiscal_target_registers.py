@@ -11,7 +11,10 @@ order, so an equal digest is the same register.
 Four registers moved with the feed re-pin to Chronicle 13294b93
 (microcosm#1760), and their digests with them: the two SOI measure maps take
 Historic Table 2's QBI ids, the restamp register is empty (no fact of that
-feed is restamped), and ``deferred_district_measures`` is new.
+feed is restamped), and ``deferred_district_measures`` is new. The support
+exclusions moved again when the SOI state, US and district rows moved to tax
+year 2023 (microcosm#1760): their 19 Historic Table 2 entries name the tax
+year 2023 cells.
 
 The pinned-feed tests compile the pinned feed under four flag sets and pin
 the full registry JSON, and pin the exclusion receipt; they were measured
@@ -57,7 +60,7 @@ PINNED_REGISTERS = {
         "dbe04076e64d03cd561a0ce2087db3d36e87e93d7f7b1405633d23267e098d49"
     ),
     ("fiscal_targets", "US_FISCAL_TARGET_SUPPORT_EXCLUSIONS"): (
-        "0557e4028686d83baffb643546ce607f3ccdad925fdd3069d20461fac4ef45ac"
+        "91ea81c11459b013713ba441f3bc884483eeeca450f92f6ce355c51cc249da35"
     ),
     ("fiscal_targets", "US_FISCAL_TARGET_ALL_VINTAGE_SUPPORT_EXCLUSIONS"): (
         "8bf5ae5682a618737d7d2868e72a2f0433b3febc6d63741cbaa4a59074019444"
@@ -102,26 +105,31 @@ PINNED_REGISTERS = {
 #: state rows and its US row (ruled 7 December 2026; 27,173 and 27,303
 #: before): 479 rows more, the 52 rows and the 427 district rows that nest in
 #: the state rows. Every other target keeps its value.
+#: Measured again for the move of the SOI state, US and district rows to tax
+#: year 2023 (microcosm#1760; 27,652 and 27,782 before): 102 state rows more
+#: (the split taxable-interest band) and 319 district rows fewer (no EITC
+#: amount in the district file, Montana's two districts nest, 34 rows outside
+#: the band, not 44), and the SOI values move.
 PINNED_COMPILES = {
     "unaged": (
-        27_652,
-        "cca523db0e74",
-        "af76aeee2aeb7622b1b36348b518071aae2dedf3d77bb3f0756f222e85857bb8",
+        27_435,
+        "4ef8d088f106",
+        "e91310c27d6fa56f5bcd63936c01ccc5be6271284d759b25307ad9e21708f68c",
     ),
     "aged": (
-        27_652,
-        "03e4239c45bd",
-        "00dc109b9bde08f134a8aa3c52eaf3e25dac3feb0233cf0c3b3f715f2aaf66a6",
+        27_435,
+        "7f17dd983308",
+        "34012f8b8c0c40d3cdf63a032429d5b4592afd00c4b0a578b92f874caa114331",
     ),
     "unaged_student_loans": (
-        27_782,
-        "85cace2ec516",
-        "a3ed33ffc2588b8a00caa1627ce82f21c3b05d2024b9900579fea43e1bfd530b",
+        27_565,
+        "c6215f762db5",
+        "977fb8ac7112f3e25d859b6a17f98e9db4deb3b3f3185aa0fd1befc2ad499d42",
     ),
     "aged_student_loans": (
-        27_782,
-        "413bb8db4292",
-        "6198f2d84294fe46ab2d419d67c74d597dc7d5dc5290b62dc253854efc98c355",
+        27_565,
+        "d56c6fa165e4",
+        "1d4aea38c7f12f62074d301dc734f5850d9c7e608f14a72ece55505af2638740",
     ),
 }
 COMPILE_FLAGS = {
@@ -133,8 +141,11 @@ COMPILE_FLAGS = {
     },
     "aged_student_loans": {"age_targets": True, "student_loan_targets": True},
 }
+#: Measured again for the move to tax year 2023 (``b5db31d9…`` before): the
+#: receipt names the excluded cells and the deferred district rows of tax year
+#: 2023.
 PINNED_EXCLUSION_RECEIPT_SHA256 = (
-    "b5db31d9a2c2c71788d2d17dc9b957ec577c52609f463b25cd1911a67af9d442"
+    "72920b188768c229e9fc434f2c90f1800ec8148c94127c4341225dcca7ce081f"
 )
 
 #: The register sections of the file, and the names the code gives them.

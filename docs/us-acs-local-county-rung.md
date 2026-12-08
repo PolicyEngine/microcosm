@@ -308,11 +308,13 @@ ineligible.
 County facts do not come from `--feed`. They have their own pin,
 `packages/microcosm-build/src/microcosm/build/us/chronicle_county_facts.json`,
 with scope `chronicle_county_facts_scope.json` (scope name `us_county_facts`),
-built at Chronicle commit `3e9d3a0694e8ca7e31ed5319c3ceb1bde92b12e0` on the
+built at Chronicle commit `e24e290e131a067b82c04b591c5d1378b341dcad` on the
 `chronicle.consumer_fact.v5` row contract. The file holds 180,326 rows
 (922 MB, SHA256
-`67b0998aa2ee1aeed6637dab6a846f405246706508074b1c1b5bab7bd98c8bea`): IRS SOI
-county TY2022, Census PEP county vintage 2024, and the ACS 2020-2024 5-year county tables B01003, B11001, B19001,
+`d5c7b63e57b2ad7d8f2da84b1ccc9703f641052aa4e6eb766b7d08cd2a10abfa`): IRS SOI
+county TY2023 (the tax year of the SOI state rows that the county rows nest
+in, since 8 December 2026, microcosm#1760; TY2022 before, SHA256
+`67b0998a…`), Census PEP county vintage 2024, and the ACS 2020-2024 5-year county tables B01003, B11001, B19001,
 B19013, B19025, B19051 and B19061. The main feed, its scope and the target
 parity resources are unchanged; [the re-pin notes](us-chronicle-feed-repin.md#the-county-facts-pin-microcosm922)
 say why the county facts are a separate file.
@@ -352,12 +354,14 @@ facts records nothing new, so its run identity keeps its pre-county bytes.
 
 The inspected Chronicle publisher inputs have two concrete issues:
 
-- **Kalawao:** the SOI CSV has 3,143 counties and omits `15005` Kalawao County.
+- **Kalawao:** the SOI CSV has 3,143 counties and omits `15005` Kalawao County,
+  in tax year 2023 as in tax year 2022.
   PEP and five ACS tables carry all 3,144. B19013 has 3,143 (it has no De Baca
   County, `35011`), and B01003 reaches 3,144 only across its two record sets.
   The [IRS 2022 county users guide](https://www.irs.gov/pub/irs-soi/22incydocguide.docx)
   says items with fewer than 20 returns for a county were excluded, so
-  Kalawao's SOI value is missing, not zero. The guide does not say whether
+  Kalawao's SOI value is missing, not zero. (This page has not read the
+  guide of tax year 2023.) The guide does not say whether
   Kalawao's returns are counted in another county's row. The rung therefore
   declares one combined SOI cell, {15005, 15009} with Maui as host
   (`DECLARED_SOI_COMBINED_CELLS`), for the SOI families only. The cell's
@@ -387,11 +391,14 @@ The inspected Chronicle publisher inputs have two concrete issues:
 
 SOI facts carry `geography.level = "county"` and Census-style IDs such as
 `0500000US01001`; the row geography is authoritative even though the record
-set itself groups all counties. SOI geography metadata says vintage `2022`,
+set itself groups all counties. SOI geography metadata says vintage `2023`,
 PEP says `2024`; actual county-code inventories must agree across the county facts,
-ladder, and households. The audited raw publisher artifact hashes are
-`2c04ff235bcbacb990b316bf79c7c628089a9a4c1dd9593ac51f74a109b13343`
-for `22incyallnoagi.csv` and
+ladder, and households. The raw publisher artifact hashes are
+`f5cfc2b9bd4ed26e1e07d3405e2f167842b8463fb2201c652aa70c47847f4374`
+for `23incyallnoagi.csv` (Chronicle's `irs_soi/county_2023` package, as the
+facts' source metadata gives it; the audited
+`2c04ff235bcbacb990b316bf79c7c628089a9a4c1dd9593ac51f74a109b13343` for
+`22incyallnoagi.csv` before 8 December 2026) and
 `abcc8720d669e793bbfdcd440eeec37a78db3b452adbe4ccd1eadf7c72b522b9`
 for `co-est2024-alldata.csv`.
 
@@ -465,8 +472,8 @@ starting settings, not evidence that the production tradeoff is acceptable.
 ```bash
 export COUNTY_FEED=/path/to/pinned/consumer_facts_us.jsonl
 export COUNTY_FEED_SHA256='<the main pin facts_sha256>'
-export COUNTY_FACTS=/path/to/consumer_facts_us_county_3e9d3a0.jsonl
-export COUNTY_FACTS_SHA256='67b0998aa2ee1aeed6637dab6a846f405246706508074b1c1b5bab7bd98c8bea'
+export COUNTY_FACTS=/path/to/consumer_facts_us_county_e24e290.jsonl
+export COUNTY_FACTS_SHA256='d5c7b63e57b2ad7d8f2da84b1ccc9703f641052aa4e6eb766b7d08cd2a10abfa'
 export COUNTY_STAGING_H5=/path/to/acs_multispine_staging.h5
 export COUNTY_STAGING_SUMMARY=/path/to/acs_multispine_staging.summary.json
 export COUNTY_LADDER=/path/to/matching_us_puma_ladder.npz

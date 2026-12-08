@@ -9,7 +9,7 @@ tax year is on the plan of the Congress in office in that year:
 | File | Source plan | IRS SOI district file | Other use |
 |---|---|---|---|
 | `congressional_district_vintage_crosswalk.csv` | `117th_congress` | tax year 2022 | the national location draw reads it (its digest is pinned there) |
-| `congressional_district_vintage_crosswalk_118_to_119.csv` | `118th_congress` | tax year 2023 | none |
+| `congressional_district_vintage_crosswalk_118_to_119.csv` | `118th_congress` | tax year 2023 | the target compile's default: the pinned feed's district file is tax year 2023 |
 
 `microcosm.build.us_runtime.congressional_district_vintage`
 (`translate_congressional_district_facts_to_current_vintage`) translates the

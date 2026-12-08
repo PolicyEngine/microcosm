@@ -142,6 +142,7 @@ from microcosm.build.us_runtime import (
     CONGRESSIONAL_DISTRICT_VINTAGE_TARGET_ATTR,
     CURRENT_CONGRESSIONAL_DISTRICT_VINTAGE,
     ORG_2024_DONOR_CONTENT_SHA256,
+    PACKAGED_CONGRESSIONAL_DISTRICT_VINTAGE_CROSSWALK_RESOURCES,
     SCF_2025_FULL_EXTRACT,
     SCF_2025_SUMMARY_EXTRACT,
     SIPP_2023_FINANCIAL_ASSET_DONOR_SHA256,
@@ -188,6 +189,7 @@ from microcosm.build.us_runtime import (
     load_scf_2022_financial_asset_donor,
     load_scf_2025_education_debt_donor,
     load_sipp_2023_tip_donor,
+    packaged_congressional_district_vintage_crosswalk_path,
     read_sipp_december_person_rows,
     reported_subsidized_marketplace_coverage_at_interview,
     ssi_take_up_prior_basis_from_artifact,
@@ -898,12 +900,11 @@ DIRECT_ACTIVE_ALIASES = (
     "soi-table-2-5-eitc-agi-children-2023",
     "soi-filing-season-week47-2024-eitc-total",
     "soi-table-4-3",
-    "soi-state-2022",
-    "soi-historic-table-2",
-    "soi-historic-table-2-state-agi-2022",
+    "soi-state-2023",
+    "soi-historic-table-2-2023",
     "soi-historic-table-2-state-agi-2023",
-    "soi-historic-table-2-state-broad-2022",
-    "soi-historic-table-2-state-eitc-2022",
+    "soi-historic-table-2-state-broad-2023",
+    "soi-historic-table-2-state-eitc-2023",
     "soi-w2-statistics-2020",
     "ssa-annual-statistical-supplement-2025",
     "usda-snap-fy69-to-current",
@@ -924,7 +925,7 @@ REVIEWED_EXCLUDED_ALIASES = (
     "cms-nhe-historical-service-source",
     "hhs-acf-liheap-fy2023-national-profile",
     "hhs-acf-liheap-fy2024-national-profile",
-    "soi-congressional-district-2022",
+    "soi-congressional-district-2023",
     "ssa-ssi-table-7b1-2024",
 )
 
@@ -4632,9 +4633,19 @@ def _assert_cd_vintage_support_matches(
     )
     actual_target = support_provenance.get(CONGRESSIONAL_DISTRICT_VINTAGE_TARGET_ATTR)
     failures: list[str] = []
-    if actual_sha256 != expected_sha256:
+    # The support's households and the compile's targets share the current
+    # plan. Their crosswalks may come from different plans: the location draw
+    # reads the packaged 117th crosswalk, and the compile reads the crosswalk
+    # of the district file's plan. So the support carries the release's
+    # crosswalk or a packaged one, onto the current plan.
+    packaged_sha256 = {
+        _sha256(packaged_congressional_district_vintage_crosswalk_path(plan))
+        for plan in PACKAGED_CONGRESSIONAL_DISTRICT_VINTAGE_CROSSWALK_RESOURCES
+    }
+    if actual_sha256 not in {expected_sha256, *packaged_sha256}:
         failures.append(
-            f"crosswalk sha256 {actual_sha256!r} != expected {expected_sha256!r}"
+            f"crosswalk sha256 {actual_sha256!r} is neither the release's "
+            f"{expected_sha256!r} nor a packaged one {sorted(packaged_sha256)}"
         )
     if actual_target != CURRENT_CONGRESSIONAL_DISTRICT_VINTAGE:
         failures.append(
@@ -12969,7 +12980,7 @@ def _select_target_surface(
 
 CONGRESSIONAL_DISTRICT_SOURCE_ALIASES = (
     "census-acs-s0101-congressional-district-age-2024",
-    "soi-congressional-district-2022",
+    "soi-congressional-district-2023",
 )
 
 

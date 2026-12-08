@@ -36,7 +36,7 @@ Release gates may *fail* a certification on a held-out poverty regression;
 
 For raw survey margins, prefer an administrative source when one covers the
 same cell and concept — e.g. congressional-district income binds from
-`irs_soi.congressional_district_2022`, while ACS (the
+`irs_soi.congressional_district_2023`, while ACS (the
 `census_acs` source) supplies CD population and structure. Every US calibrated
 artifact compiles the same national + state + congressional-district target
 registry (`us_runtime/fiscal_targets.py::compile_us_fiscal_target_registry`);

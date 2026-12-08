@@ -716,7 +716,7 @@ def test_shipped_manifest_has_one_compiled_district_family_with_its_note() -> No
         if us_target_family_vintage_free_id(family.name) == _CD_FAMILY
     ]
     assert [family.name for family in district] == [
-        "irs_soi.congressional_district_2022"
+        f"irs_soi.{SOI_CONGRESSIONAL_DISTRICT_RECORD_SET_ID.split('.')[2]}"
     ]
     assert district[0].status == COMPILED_STATUS
     assert district[0].note == tool._COMPILED_FAMILY_NOTES[_CD_FAMILY]
@@ -747,7 +747,7 @@ def test_exact_district_pins_name_the_pinned_feed_scope_district_file() -> None:
         SOI_CONGRESSIONAL_DISTRICT_RECORD_SET_ID
     }
     package_ids = {pair["package_id"] for pair in pairs}
-    assert package_ids == {"soi-congressional-district-2022"}
+    assert len(package_ids) == 1
     assert package_ids <= set(hard_target_package_aliases())
 
 
@@ -795,9 +795,10 @@ def test_household_district_distribution_refuses_another_district_file() -> None
 
 
 def test_pinned_feed_district_match_is_unchanged_fact_by_fact() -> None:
-    """On the pinned feed the family match decides exactly as the
-    ``.congressional_district_2022.`` literal it replaced, fact by fact, so
-    neither guard moves a target. It also agrees with the release tools'
+    """On the pinned feed the family match decides exactly as a literal of
+    the pinned district file's family (``.congressional_district_2022.`` when
+    it replaced one, ``.congressional_district_2023.`` since the move to tax
+    year 2023), fact by fact, so neither guard moves a target. It also agrees with the release tools'
     vintage-free spec prefix on every SOI fact's record-set spec id. The
     column register drops district facts only (microcosm#1038). Since the
     feed re-pin to Chronicle 13294b93 the district file reads the PTC from
@@ -815,13 +816,12 @@ def test_pinned_feed_district_match_is_unchanged_fact_by_fact() -> None:
         expected_facts_sha256=load_us_chronicle_feed().facts_sha256,
         expected_manifest_sha256=None,
     ).facts
+    literal = f".{SOI_CONGRESSIONAL_DISTRICT_RECORD_SET_ID.split('.')[2]}."
     matched = Counter()
     for fact in facts:
         record_set_id = fiscal_targets._str_at(fact, "layout", "record_set_id")
         is_cd = fiscal_targets._is_soi_congressional_district_record_set(fact)
-        assert is_cd is (".congressional_district_2022." in record_set_id), (
-            record_set_id
-        )
+        assert is_cd is (literal in record_set_id), record_set_id
         measure_id = fiscal_targets._measure_id(fact)
         excluded = fiscal_targets._is_source_column_concept_exclusion(fact)
         assert is_cd or not excluded, record_set_id

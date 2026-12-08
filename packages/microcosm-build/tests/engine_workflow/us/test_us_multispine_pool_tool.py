@@ -390,8 +390,11 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # and so does the national_state exclusion that loses its
             # known-gap hold-out (microcosm#1760). The local modes' two
             # district rules leave the target sets when the compile nests
-            # every district row in one call (microcosm#1760).
-            "spec_sha256": "a0692c04a801ee92e8467da5e1da9fe397b7d66490410b291b196a54c9f6214a",
+            # every district row in one call (microcosm#1760). The move of the
+            # SOI rows to tax year 2023 moves it again: the feed and county
+            # pins with their scopes, the registers, the declarations, and the
+            # district record set and source plan (microcosm#1760).
+            "spec_sha256": "7e3f4e79d5e2a9af09fc61a1d5b0daeb5ffb9fb2c0fca27fdd0d3bfb38d8b34a",
         },
     }
 

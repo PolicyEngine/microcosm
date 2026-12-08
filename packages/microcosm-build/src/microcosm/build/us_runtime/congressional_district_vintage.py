@@ -44,12 +44,13 @@ PACKAGED_CONGRESSIONAL_DISTRICT_VINTAGE_CROSSWALK_RESOURCES: Mapping[str, str] =
 )
 #: The plan of the district facts in the pinned US feed: the plan of the
 #: Congress in office in the district file's tax year (the IRS SOI district
-#: file for tax year 2022 is on the 117th Congress's plan). The default
+#: file for tax year 2023 is on the 118th Congress's plan). The default
 #: crosswalk is the packaged crosswalk of this plan. A compile translates the
 #: district facts of one plan and refuses a district fact of another plan, so
 #: a feed on another plan passes that plan's crosswalk
-#: (:func:`packaged_congressional_district_vintage_crosswalk_path`).
-DEFAULT_CONGRESSIONAL_DISTRICT_SOURCE_PLAN = "117th_congress"
+#: (:func:`packaged_congressional_district_vintage_crosswalk_path`). The
+#: location draw keeps the 117th plan's crosswalk, named by file and sha256.
+DEFAULT_CONGRESSIONAL_DISTRICT_SOURCE_PLAN = "118th_congress"
 DEFAULT_CONGRESSIONAL_DISTRICT_VINTAGE_CROSSWALK_RESOURCE = (
     PACKAGED_CONGRESSIONAL_DISTRICT_VINTAGE_CROSSWALK_RESOURCES[
         DEFAULT_CONGRESSIONAL_DISTRICT_SOURCE_PLAN

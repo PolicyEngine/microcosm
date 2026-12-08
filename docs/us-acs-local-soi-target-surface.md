@@ -192,9 +192,10 @@ storage](#target-matrix-storage) replaces this.
 ## The `state_cd` surface
 
 `state_cd` binds district-level SOI targets. It is the `state` surface plus
-the district rows of the TY2022 SOI congressional-district file (`22incd.csv`,
-record set `irs_soi.ty2022.congressional_district_2022.all_returns`), each
-nested in its Historic Table 2 state row, so that every state concept has one
+the district rows of the TY2023 SOI congressional-district file (`23incd.csv`,
+record set `irs_soi.ty2023.congressional_district_2023.all_returns`, on the
+118th Congress's plan; the TY2022 file `22incd.csv` until 8 December 2026),
+each nested in its Historic Table 2 state row, so that every state concept has one
 vintage. The compile nests the district rows before any mode selects
 (`us_runtime.target_nesting.nest_soi_levels`, microcosm#1760): in one call
 with the national-to-state pass, the shared cross-grain operator divides each
@@ -226,8 +227,8 @@ Why Historic Table 2:
   2026-09-23 run), so a `state_cd` build is comparable to them state by state.
 - **The district file's level in a state is off in ways the shares are not.**
   Its taxable-interest rows are not rebased to Table 4.3 (Historic Table 2's
-  are; the rebase factor here is about 2.40). A within-state share is
-  unaffected by a level factor common to the state.
+  are). A within-state share is unaffected by a level factor common to the
+  state.
 - **Two vintages of one concept are contradictory constraints**; the solve can
   only split the difference.
 
@@ -245,35 +246,44 @@ own values, after the state row took its national control. So the factor of
 a paired quantity also holds the pair's factor, which is the same in every
 state. The band compares each factor with its quantity's median, so the
 pair's factor does not change which blocks the band drops. On the pinned
-feed, by measure across the 43 states with district rows, most measures have
-a median factor from 0.98 to 1.07.
+feed, by measure across the 44 states with district rows, every measure but
+the capital-gains returns has a median factor from 0.985 to 1.063 over the
+blocks that the band keeps.
 
-- **Counts and amounts cluster near 1.02.** Both files are tax year 2022, so
+- **Counts and amounts cluster near 1.00.** Both files are tax year 2023, so
   a factor is the level difference between the two publications, times the
   pair's factor for a paired quantity. The median `return_count` factor is
-  1.023, the pair's 1.006 times 1.017: the district file's districts count
-  about 1.7% fewer returns than Historic Table 2. The median AGI factor is
-  1.054, the pair's 1.034 times 1.019. Before the re-pin to `13294b93` the
-  district file was stamped tax year 2023 (PR #1040, #1030), so it was aged
-  one year less, and the amount factors clustered near 1.05.
-- **Taxable interest reflects a known level difference** (amounts 2.35 to
-  2.70, median 2.47, the Table 4.3 rebase; returns median 1.11). When the
-  factor was read after aging, the amounts were 2.28 to 2.62, median 2.40:
-  the district rows aged from 2022 and the state row from the rebase's 2023.
-- **Capital gains reflect a concept difference** (amounts 0.77 to 1.00,
-  median 0.82; returns 0.41 to 0.42, median 0.41). The Historic Table 2 state
-  row is a share of the Table 1.4 Schedule D control, and the district file's
-  rows count the returns with a line-7 gain or loss. A district keeps its
-  share of its state's line-7 rows, the assumption that the share step of the
-  state rows also makes ([US SOI capital-gains
-  concepts](us-soi-capital-gains-concepts.md)). Before the one call the
-  district rows were shares of the same control, and the factors sat near 1
-  (amounts 0.93 to 1.20, median 0.98; returns 0.98 to 1.00).
-- **The largest single-state factors** are on qualified and ordinary dividends
-  (Hawaii, 2.47 and 2.10), charitable contributions (Washington, 1.33),
-  tax-exempt interest (Utah, 1.39) and rental income (New York, 0.70), where
-  the two tables disagree about one state's level. The factor band below drops
-  those blocks.
+  1.0042, the pair's 1.0041 times 1.0001: the district file counts about as
+  many returns as Historic Table 2. The median AGI factor is 1.0035, the
+  pair's 1.0034 times 1.0001. On the files of tax year 2022 these medians
+  were 1.023 and 1.054 (the district file counted about 1.7% fewer returns),
+  and the pairs' factors held the change between two tax years. Before the
+  re-pin to `13294b93` the district file was stamped tax year 2023 (PR #1040,
+  #1030), so it was aged one year less, and the amount factors clustered
+  near 1.05.
+- **Taxable interest** (amounts 1.005 to 1.223, median 1.023; returns median
+  0.985). The Table 4.3 rebase of the Historic Table 2 state rows is 1.0053:
+  both are of tax year 2023. On the files of tax year 2022 the amounts were
+  2.35 to 2.70, median 2.47, because the rebase (2.352) also held the change
+  between the two tax years: Historic Table 2's US total of taxable interest
+  is $133.1 billion in tax year 2022 and $311.5 billion in tax year 2023, and
+  Table 4.3 of tax year 2023 gives $313.1 billion.
+- **Capital gains reflect a concept difference** (amounts 1.03 to 1.31 where
+  the band keeps them, median 1.06; returns 0.420 to 0.423, median 0.420).
+  The Historic Table 2 state row is a share of the Table 1.4 Schedule D
+  control, and the district file's rows count the returns with a line-7 gain
+  or loss. A district keeps its share of its state's line-7 rows, the
+  assumption that the share step of the state rows also makes ([US SOI
+  capital-gains concepts](us-soi-capital-gains-concepts.md)). On the files of
+  tax year 2022 the amounts were 0.77 to 1.00, median 0.82, and the returns
+  median 0.41. Before the one call the district rows were shares of the same
+  control, and the factors sat near 1 (amounts 0.93 to 1.20, median 0.98;
+  returns 0.98 to 1.00).
+- **The largest single-state gaps** are on the capital-gains amount
+  (Arkansas, 1.80, and Iowa, 1.48, against a median of 1.06) and on rental
+  and royalty income (New York, 1.92, against 1.01), where the two tables
+  disagree about one state's level. The factor band below drops those
+  blocks.
 
 `materialize_rss.json` records the table of the blocks the band keeps under
 `soi_surface.factor_by_measure`.
@@ -303,25 +313,29 @@ over every state's block of the concept, out-of-band blocks included. The
 receipt records each block that the bound takes off under `bridge.unbound`,
 with its factor.
 
-On the pinned feed the band drops five blocks:
+On the pinned feed the band drops three blocks (the median is over all 44
+blocks of the measure):
 
 | State | Measure | Factor | Median | Relative |
 |---|---|---:|---:|---:|
-| Hawaii | `qualified_dividends_amount` | 2.47 | 1.04 | 2.37 |
-| Hawaii | `ordinary_dividends_amount` | 2.10 | 1.04 | 2.03 |
-| Washington | `charitable_amount` | 1.33 | 1.01 | 1.32 |
-| Utah | `tax_exempt_interest_amount` | 1.39 | 1.06 | 1.32 |
-| New York | `rental_royalty_income_amount` | 0.70 | 1.02 | 0.68 |
+| Arkansas | `net_capital_gains_amount` | 1.80 | 1.06 | 1.69 |
+| Iowa | `net_capital_gains_amount` | 1.48 | 1.06 | 1.39 |
+| New York | `rental_royalty_income_amount` | 1.92 | 1.01 | 1.91 |
 
-That removes 44 district rows (Washington 10, Hawaii 2 x 2, New York 26,
-Utah 4). Since the one call, Washington's factor and its median hold the
-charitable pair's factor, 0.959 (they were 1.38 and 1.05), and its relative
-gap does not move. The largest gaps the band keeps are 1.22x (Wisconsin partnership and
-S-corporation income, West Virginia capital gains) and 1.20x (Mississippi
-capital gains); every other kept block is within 1.19x. So on this feed any
-tolerance above the largest kept gap (1.220) and below Utah's (1.316) drops
-the same five. The band is a reviewed tolerance, not an estimate; changing it
-moves the contract counts below, which a feed-gated test pins.
+That removes 34 district rows (Arkansas 4, Iowa 4, New York 26). The largest
+gaps the band keeps are 1.226x (West Virginia capital gains), 1.217x
+(Arkansas charitable amount, and New Jersey rental and royalty income at
+0.822) and 1.195x (Pennsylvania taxable interest). So on this feed any
+tolerance above the largest kept gap (1.226) and below Iowa's (1.386) drops
+the same three. The band is a reviewed tolerance, not an estimate; changing
+it moves the contract counts below, which a feed-gated test pins.
+
+On the files of tax year 2022 the band dropped five other blocks, 44 rows:
+Hawaii's qualified and ordinary dividends (relative 2.37 and 2.03),
+Washington's charitable amount (1.32), Utah's tax-exempt interest (1.32)
+and New York's rental and royalty income (0.68). The largest gap it kept
+was 1.22x. New York's rental and royalty income is out of the band on both
+files, below the median in tax year 2022 and above it in tax year 2023.
 
 Before the re-pin, the compile had no Historic Table 2 state target for
 charitable contributions, the QBI deduction or the interest-paid deduction.
@@ -343,8 +357,13 @@ the keys of every row that the shared cross-grain operator reconciles.
 | Rows | Rows on the pinned feed | Why |
 |---|---:|---|
 | District rows of the 14 measures in the `deferred_district_measures` register | 6,104 | The compiler drops them (`us/fiscal_target_registers.json`, one reason per measure). Twelve would be new district targets, which are for microcosm#1731: CTC, real estate taxes, taxable income, wages, and SALT and the premium tax credit, which the district file reads from the right IRS column since chronicle#451 (microcosm#1038). The district file's mortgage interest (`mortgage_interest_paid_*`, column A19300) is one part of the interest-paid deduction and binds no variable under that id; which variable it binds is a decision of its own |
-| District rows of states with one district on the 117th plan (AK, DE, DC, MT, ND, SD, VT, WY) | 450 | The district row is the whole state, so it carries no district information. Through the crosswalk it is 9 districts on the 119th plan (Montana's row splits by population) x 50 measures |
-| District rows of the five out-of-band blocks | 44 | The factor band (above) |
+| District rows of states with one district on the 118th plan (AK, DE, DC, ND, SD, VT, WY) | 343 | The district row is the whole state, so it carries no district information. Through the crosswalk it is 7 districts on the 119th plan x 49 measures. Montana has two districts on the 118th plan, so its rows nest. On the 117th plan, the plan of the file of tax year 2022, Montana had one district, and these rows were 9 districts x 50 measures, 450 rows |
+| District rows of the three out-of-band blocks | 34 | The factor band (above) |
+
+The district file of tax year 2023 has no EITC amount: Chronicle leaves out
+IRS column A59660, whose units are mixed (chronicle#449). So the 427 district
+rows of that measure on the file of tax year 2022 have no successor, and the
+district surface binds 49 measures.
 
 North Carolina's district rows are bound. Before #1043 the packaged
 117th→119th crosswalk was built from NC's 2016 plan rather than the 2019 plan
@@ -352,7 +371,10 @@ the 117th Congress used, and 37.0% of NC's population mapped to a different
 119th district than the block plan registry (#1041) puts it in. #1043 rebuilt
 the crosswalk from the registry. `STATE_CD_EXCLUDED_CD_STATES` is empty, and a
 test pins the crosswalk digest it was reviewed against, so a later crosswalk
-change forces the same review.
+change forces the same review. Since the move to the district file of tax
+year 2023, that digest is the 118th→119th crosswalk's (`e3b65d94…`), which is
+built from the Census block equivalency files of the two plans (see District
+plans below).
 
 ### Counts on the pinned feed
 
@@ -360,37 +382,50 @@ change forces the same review.
 |---|---:|
 | `usda_snap` | 102 |
 | `cms_medicaid` (enrollment) | 51 |
-| `irs_soi` state, Historic Table 2 | 4,482 |
-| `irs_soi` district (427 districts x 50 measures, less 44 banded) | 21,306 |
-| **Admin specs** | **25,941** |
+| `irs_soi` state, Historic Table 2 | 4,584 |
+| `irs_soi` district (429 districts x 49 measures, less 34 banded) | 20,987 |
+| **Admin specs** | **25,724** |
 
-Every district row nests in a Historic Table 2 parent. The 2,145 (state,
+Every district row nests in a Historic Table 2 parent. The 2,153 (state,
 concept) district blocks each sum to their parent within 1e-9. Adding the 487
-population marginals gives 26,428 targets, before the holdout. The Historic
+population marginals gives 26,211 targets, before the holdout. The Historic
 Table 2 state count includes the 408 state AGI-band rows of #940 and, since
 the 2026-11-30 re-pin, the 204 state rows of charitable contributions and the
-QBI deduction, and since 7 December 2026 the 51 state rows of the filer count
-(individuals on returns), which the compile dropped before. On the previous
-pin (Chronicle `41b2fb2`) the surface had 26,425 admin specs: 4,227 Historic Table 2 state rows, 302 district-file state rows
-under the level bridges and 21,743 district rows (51 measures, less 34
-banded). The feed-gated test
+QBI deduction, since 7 December 2026 the 51 state rows of the filer count
+(individuals on returns), which the compile dropped before, and since 8
+December 2026 the 102 state rows of the top taxable-interest band, which the
+band package of tax year 2023 splits at $1 million. On the files of tax year
+2022 the surface had 25,941 admin specs (4,482 Historic Table 2 state rows
+and 21,306 district rows: 427 districts x 50 measures, less 44 banded). On
+the previous pin (Chronicle `41b2fb2`) the surface had 26,425 admin specs:
+4,227 Historic Table 2 state rows, 302 district-file state rows under the
+level bridges and 21,743 district rows (51 measures, less 34 banded). The
+feed-gated test
 `test_pinned_feed_state_cd_surface_matches_its_contract` pins these counts
 and the reconciliation.
 
 ### District plans
 
-The SOI district file is tabulated on the 117th-Congress plan and the
-households carry 119th-plan districts (drawn within their PUMA from the
-ladder). The compiler maps the 117th rows onto the 119th plan with the
-packaged 2020-block population crosswalk, which #1043 builds from the block
-plan registry (#1041); `state_cd` uses that mapping as is and records the
-crosswalk's sha256. The mapping assumes returns spread with population inside
-each 117th/119th intersection. A household column on the 117th plan
-(`congressional_district_geoid__117th_congress`, written by the location v1
-block draw once the registry is attached) would let these targets bind as
-exact block sums with no crosswalk; the district rows are materialized
-against one named household column, so that change is a parameter, not a
-rewrite.
+The SOI district file of tax year 2023 is tabulated on the 118th-Congress
+plan, and the households carry 119th-plan districts (drawn within their PUMA
+from the ladder). The compiler maps the 118th rows onto the 119th plan with
+the packaged 2020-block population crosswalk of that plan
+(`congressional_district_vintage_crosswalk_118_to_119.csv`, sha256
+`e3b65d94…`), built from the Census block equivalency files of the two plans
+([the crosswalk notes](../packages/microcosm-build/src/microcosm/build/us_runtime/data/CONGRESSIONAL_DISTRICT_VINTAGE_CROSSWALK.md)).
+The two plans differ only in the five states that were redrawn for the 119th
+Congress (Alabama, Georgia, Louisiana, New York and North Carolina). The
+compile reads the source plan from the crosswalk, and `state_cd` uses that
+mapping as is and records the crosswalk's sha256. The file of tax year 2022
+was on the 117th plan, and the compile mapped it with the 117th→119th
+crosswalk, which #1043 builds from the block plan registry (#1041); the
+location draw still names that one. The mapping assumes returns spread with
+population inside each intersection of the two plans. A household column on
+the file's plan (`congressional_district_geoid__118th_congress`, which the
+location v1 block draw writes when that plan of the registry is attached to
+its ladder) would let these targets bind as exact block sums with no
+crosswalk; the district rows are materialized against one named household
+column, so that change is a parameter, not a rewrite.
 
 ### Sigma
 

@@ -70,7 +70,7 @@ US_PACKAGE_DIR = (
 MANIFEST_PATH = US_PACKAGE_DIR / "target_parity_manifest.json"
 FEED_FAMILIES_PATH = US_PACKAGE_DIR / "target_parity_feed_families.json"
 
-DEFAULT_FEED_NAME = "consumer_facts_us_e24e290.jsonl"
+DEFAULT_FEED_NAME = "consumer_facts_us_e24e290_ty2023.jsonl"
 DEFAULT_FEED_PATH = (
     Path.home() / "PolicyEngine" / "_buildh-runtime" / "inputs" / DEFAULT_FEED_NAME
 )
@@ -121,7 +121,7 @@ _NAMESPACE_EXCLUSIONS: dict[str, tuple[str, str, str, dict[str, str]]] = {
         "BEA regional (state) account aggregate us-data did not calibrate to "
         "(only state wages were a regional target, and it is deferred). State "
         "income is fit from IRS SOI state tables and Census STC, compiled.",
-        "compiled siblings irs_soi.state_2022 and "
+        "compiled siblings irs_soi.state_2023 and "
         "census_stc.individual_income_tax_collections; sample fact "
         "bea_regional.cy2023.state_personal_income.us.amount",
         _fence(

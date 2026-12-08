@@ -544,28 +544,29 @@ def test_a_district_row_that_is_not_of_the_district_file_is_refused(tool) -> Non
 #: district rows are in, and its nine at-large rows leave with the others'
 #: (4,431, 20,879 and 25,310 before; 441 at-large rows and 436 with no state
 #: parent).
+#: Since the move of the SOI rows to tax year 2023 (microcosm#1760) the state
+#: AGI-band package splits the top band of taxable interest (102 state rows
+#: more), and the district file is on the 118th Congress's plan with 49
+#: measures (no EITC amount). Seven states are at large there, one seat each
+#: (Montana's two districts nest), and the band unbinds three legs, not five
+#: (4,482, 21,306 and 25,788 before; 450 at-large rows and 44 out of band).
 PINNED_COUNTS = {
-    "historic_table_2_state": 4_482,
+    "historic_table_2_state": 4_584,
     "cd_file_state": 0,
-    "congressional_district": 21_306,
-    "congressional_district_by_parent_basis": {"historic_table_2": 21_306},
-    "total": 25_788,
+    "congressional_district": 20_987,
+    "congressional_district_by_parent_basis": {"historic_table_2": 20_987},
+    "total": 25_571,
 }
 PINNED_DROPPED = {
-    "at_large_on_source_plan": 450,
-    "rebase_out_of_band:charitable_amount": 10,
-    "rebase_out_of_band:ordinary_dividends_amount": 2,
-    "rebase_out_of_band:qualified_dividends_amount": 2,
+    "at_large_on_source_plan": 343,
+    "rebase_out_of_band:net_capital_gains_amount": 8,
     "rebase_out_of_band:rental_royalty_income_amount": 26,
-    "rebase_out_of_band:tax_exempt_interest_amount": 4,
 }
 #: The legs that the band unbinds: (state, concept).
 PINNED_UNBOUND = {
-    ("15", "ordinary_dividends_amount"),
-    ("15", "qualified_dividends_amount"),
+    ("05", "net_capital_gains_amount"),
+    ("19", "net_capital_gains_amount"),
     ("36", "rental_royalty_income_amount"),
-    ("49", "tax_exempt_interest_amount"),
-    ("53", "charitable_amount"),
 }
 
 
@@ -629,4 +630,4 @@ def test_the_pinned_feed_surface_follows_the_rule(tool) -> None:
         ("qualified_business_income_deduction_amount", "qbi_amount"),
         ("qualified_business_income_deduction_returns", "qbi_claims"),
     }
-    assert sum(measures.values()) == 21_306
+    assert sum(measures.values()) == 20_987

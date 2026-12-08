@@ -139,6 +139,99 @@ ids (the 118th-Congress district, or the state row's value), not the derived
 row's. No code reads the field, so no label, value or refusal changes; v4's
 `geography.publisher_name` is copied the same way.
 
+## The 2026-12-08 move to tax year 2023 (microcosm#1760)
+
+Ruled on 8 December 2026. The feed stays at Chronicle `e24e290e`, and the
+scope moves the IRS SOI state, US and district rows from tax year 2022 to tax
+year 2023. Chronicle gives each of those packages a twin of tax year 2023
+with the same measure ids. The national tables that control the state rows
+(Publication 1304 Tables 1.1, 1.2, 1.4 and 2.1) are of tax year 2023, so a
+state row and its national control are now of one tax year. The district
+file of tax year 2023 is on the 118th Congress's plan, so the compile reads
+the packaged 118th->119th crosswalk (sha256 `e3b65d94…`,
+[the crosswalk page](../packages/microcosm-build/src/microcosm/build/us_runtime/data/CONGRESSIONAL_DISTRICT_VINTAGE_CROSSWALK.md)).
+The location draw keeps the 117th crosswalk, which it names by file and
+sha256.
+
+- **Scope.** 654 pairs (705 before). The pairs of tax year 2023 replace
+  those of tax year 2022 for Historic Table 2 (the US record set and the 51
+  state broad and 51 state EITC record sets), the four US rows of the state
+  file (`state_2023`) and the district file (`congressional_district_2023`).
+  The 51 state AGI-band record sets of tax year 2022 leave, because the
+  pairs of tax year 2023 (in the scope since microcosm#940) carry the same
+  measures.
+- **Build.** `tools/build_us_chronicle_feed.py --skip-artifact` from a clean
+  checkout at `e24e290e`, with no network: 60,018 rows (62,290 before), all
+  on `chronicle.consumer_fact.v5`, `facts_sha256` `b49adecb…`. Home:
+  `~/PolicyEngine/_buildh-runtime/inputs/consumer_facts_us_e24e290_ty2023.jsonl`.
+  The district file of tax year 2023 has no EITC amount: Chronicle leaves
+  out IRS column A59660, whose units are mixed (chronicle#449). The four
+  EITC amounts by number of children are there, and they add up to the
+  total.
+- **County facts.** The county file of tax year 2023, the tax year of the
+  state rows that the county rows nest in: 180,326 rows, `facts_sha256`
+  `d5c7b63e…`, scope `40f31852…`. Home:
+  `~/PolicyEngine/_buildh-runtime/inputs/us-county-facts-e24e290-ty2023/`.
+  Both county files have rows for the same 3,143 counties.
+- **Exclusions and critical targets.** The 19 support exclusions of
+  Historic Table 2 move to their cells of tax year 2023
+  (`us/fiscal_target_registers.json`); each reason is about the support of
+  the base data, which does not depend on the tax year. Each US critical
+  target names the Historic Table 2 US row of both tax years, because a
+  release carries one.
+- **Parity resources.** Regenerated on the new feed: 32 compiled families
+  and 64 reviewed exclusions, as before. `irs_soi.historic_table_2` holds
+  6,288 facts (8,124 before), and the district family holds 46,216 (46,652).
+- **ESI anchor.** The three BEA B4923C rows are the same in both feeds
+  (`experiments/us-feed-e24e290e-ty2023/anchor_rows.json`, the third
+  row-changing report that `test_us_esi_premiums.py` follows).
+- **The compile change**, from `tools/compare_us_target_registries.py`: the
+  code before this change on the feed of tax year 2022 against the code after
+  it on this feed, at the build year 2024
+  (`experiments/us-feed-e24e290e-ty2023/registry_comparison.md`). "Renamed"
+  is the same quantity at the same place under a new tax year:
+
+  | Source | Level | Before | After | Changed, renamed or not (ratio) | New | Gone |
+  |---|---|---:|---:|---|---:|---:|
+  | District file, tax year 2022 | district | 21,306 | 0 | | 0 | 21,306 |
+  | District file, tax year 2023 | district | 0 | 20,987 | | 20,987 | 0 |
+  | Historic Table 2, state AGI bands | state | 1,320 | 1,422 | 1,218 (0.426 to 1.315) | 204 | 102 |
+  | Historic Table 2, state rows | state | 2,652 | 2,652 | 2,652 (-4.58 to 49.4) | 0 | 0 |
+  | Historic Table 2, state EITC | state | 510 | 510 | 510 (0.864 to 1.132) | 0 | 0 |
+  | Historic Table 2, US rows | country | 50 | 50 | 50 (0.615 to 1.183) | 0 | 0 |
+  | State file, US row of the EITC with three children or more | country | 1 | 1 | 1 (1.024) | 0 | 0 |
+  | 42 other groups | | 1,814 | 1,814 | 0 | 0 | 0 |
+  | **Total** | | **27,653** | **27,436** | **4,431** | **21,191** | **21,408** |
+
+  - **The state AGI bands.** The package of tax year 2023 splits the top
+    band of taxable interest at $1 million: 102 state rows of the
+    `500k_plus` band leave and 204 rows of the `500k_to_1m` and `1m_plus`
+    bands come. The 408 band rows of row 3 keep their names: they are shares
+    of their state total, which is now the state's own total of tax year
+    2023 times the national factor (0.952 to 1.050 of before). Every ratio
+    below 0.64 is a taxable-interest row of the band under $1 (the lowest,
+    0.426).
+  - **The state rows** move by the state's own change between the two years
+    over the nation's, and more where a value is small or near zero: New
+    York's rental and royalty income changes sign, and the District of
+    Columbia's is 49 times its value of tax year 2022. Hawaii's qualified
+    dividends amount, the outlier of tax year 2022, is 0.41 of its value
+    then.
+  - **The district rows** are of another record set, so the tool shows them
+    as gone and new. `experiments/us-feed-e24e290e-ty2023/match_district_rows.py`
+    matches them by seat of the 119th plan and measure
+    (`district_rows.json`): 20,871 rows are on both sides, with a median
+    ratio of 0.998 (0.705 to 1.265 for 90% of them; rental and royalty
+    income has the extremes, as at the state level). 435 rows are only
+    before: the EITC amount (427) and the capital-gains amount of Arkansas
+    and Iowa (8), whose states are outside the band in tax year 2023. 116
+    rows are only after: Montana's two districts (98, at large on the 117th
+    plan) and 18 rows of Hawaii, Utah and Washington, whose states were
+    outside the band in tax year 2022.
+
+  `national_state` goes from 6,347 to 6,449 (the 102 band rows), and so do
+  the local surfaces with state rows.
+
 ## The 2026-12-07 re-pin: Chronicle e24e290e (microcosm#1760)
 
 PolicyEngine/chronicle#461 merged as `e24e290e` (4 December 2026). The

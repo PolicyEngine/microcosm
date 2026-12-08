@@ -15,10 +15,10 @@ from microcosm.build.us_runtime.congressional_district_vintage import (
 )
 from microcosm.frame import Frame
 
-#: The district file of the pinned feed. Chronicle 13294b93 stamps it with its
-#: own tax year, 2022 (PolicyEngine/chronicle#117); it was ``ty2023`` before.
+#: The district file of the pinned feed: the IRS SOI file for tax year 2023,
+#: on the 118th Congress's plan (microcosm#1760).
 SOI_CONGRESSIONAL_DISTRICT_RECORD_SET_ID = (
-    "irs_soi.ty2022.congressional_district_2022.all_returns"
+    "irs_soi.ty2023.congressional_district_2023.all_returns"
 )
 CONGRESSIONAL_DISTRICT_GEOID_COLUMN = "congressional_district_geoid"
 

@@ -821,6 +821,10 @@ _COUNTY_FACTS_ENV = "MICROCOSM_US_CHRONICLE_COUNTY_FACTS"
 #: allocators went, and again for decision 2: the state rows of the return
 #: count and of adjusted gross income take the level of the newer national
 #: control, so the county SOI rows under them move by the same factor.
+#: Measured again for the move of the SOI state and county rows to tax year
+#: 2023 (microcosm#1760): the county SOI rows are shares of the county file of
+#: tax year 2023 times the state rows of that year, so their values and their
+#: receipt move. The populations and the households keep their bytes.
 #: ``test_the_pinned_county_rows_are_the_old_rows`` holds the same rows to the
 #: code before microcosm#1760: the same values to the last bits.
 PINNED_COUNTY_ROWS: dict[str, object] = {
@@ -834,8 +838,8 @@ PINNED_COUNTY_ROWS: dict[str, object] = {
     },
     "soi": {
         "rows": 6286,
-        "rows_sha256": "a62d237d9aef2659348582347310d9c019cf9ff3777bba90dbf635596e521b98",
-        "receipt_sha256": "115b1821ba3eee3023193464218b042033ae85d90b1e0a719604672555661240",
+        "rows_sha256": "7f08ab64ba23f74943e041d9daa2db0ce16cea1e9fc0ccd2b6dcbffda6a2a6aa",
+        "receipt_sha256": "215e9d1148e4731d6f3517ec4732bcc2a2c1d7426852f7af5a5cbbfc7a4c808a",
     },
     "households": {
         "rows": 3195,

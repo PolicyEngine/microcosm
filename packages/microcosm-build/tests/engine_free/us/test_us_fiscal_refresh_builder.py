@@ -2076,8 +2076,8 @@ def test_runtime_versions_use_local_workspace_package_version(
 
 def test_reviewed_exclusions_do_not_report_active_cd_sources() -> None:
     builder = _load_builder_module()
-    acs_cd_alias = "census-acs-s0101-congressional-district-age-2024"
-    soi_cd_alias = "soi-congressional-district-2022"
+    acs_cd_alias, soi_cd_alias = builder.CONGRESSIONAL_DISTRICT_SOURCE_ALIASES
+    assert acs_cd_alias == "census-acs-s0101-congressional-district-age-2024"
 
     reviewed = builder._reviewed_exclusions(
         builder.DIRECT_ACTIVE_ALIASES + (acs_cd_alias, soi_cd_alias)
@@ -3619,7 +3619,9 @@ def test_cd_targets_default_to_the_packaged_vintage_crosswalk(monkeypatch) -> No
     args = builder._parse_args()
     default_path = args.congressional_district_vintage_crosswalk
     assert default_path is not None
-    assert default_path.name == "congressional_district_vintage_crosswalk.csv"
+    assert (
+        default_path == builder.default_congressional_district_vintage_crosswalk_path()
+    )
     assert default_path.exists()
 
     # An explicit path still overrides the default.
@@ -5950,10 +5952,11 @@ def test_release_gate_failures_reject_missing_critical_targets() -> None:
         {"dropped_target_names": []},
     )
 
+    # The requirement names the Historic Table 2 US row of tax year 2022 and
+    # of tax year 2023 (a release carries one, microcosm#1760), so the gate
+    # names the requirement.
     assert failures == [
-        "Critical fiscal target "
-        "'irs_soi.ty2022.historic_table_2.us.all."
-        f"income_tax_liability_amount@{builder.PERIOD}' "
+        "Critical fiscal target requirement 'federal_income_tax_amount' "
         "(federal income tax liability amount) is missing from calibration "
         "diagnostics."
     ]
@@ -21433,8 +21436,9 @@ def test_main_derives_source_coverage_aliases_from_the_target_surface() -> None:
     assert "_source_coverage_aliases(\n        target_surface_selection\n    )" in (
         certify_source
     )
-    assert '"soi-congressional-district-2022",' not in main_source
-    assert '"soi-congressional-district-2022",' not in certify_source
+    for alias in builder.CONGRESSIONAL_DISTRICT_SOURCE_ALIASES:
+        assert f'"{alias}",' not in main_source
+        assert f'"{alias}",' not in certify_source
 
 
 @pytest.mark.parametrize(

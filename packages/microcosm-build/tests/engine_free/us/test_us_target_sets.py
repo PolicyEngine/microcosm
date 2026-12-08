@@ -71,9 +71,16 @@ US_LEVELS = {"country", "state", "congressional_district", "county"}
 #: the compile kept the filer count's Historic Table 2 state rows and its US
 #: row (ruled 7 December 2026): ``full`` gains those 52 rows and the 427
 #: district rows that nest in them; ``national_state`` gains the 52.
+#: Measured again for the move of the SOI state, US and district rows to tax
+#: year 2023 (microcosm#1760; 27,653 ``a2c0261bfc3a`` and 6,347
+#: ``90acdb8028d1`` before): the state AGI-band package splits the top band of
+#: taxable interest at $1 million (102 state rows more), and the district file
+#: of tax year 2023 has no EITC amount (427 rows fewer), Montana's two
+#: districts nest (98 more) and 34 district rows are outside the band, not 44
+#: (10 more).
 PINNED_NATIONAL = {
-    "full": (27_653, "a2c0261bfc3a"),
-    "national_state": (6_347, "90acdb8028d1"),
+    "full": (27_436, "bdd8f541c79e"),
+    "national_state": (6_449, "4c88dc9efc48"),
 }
 #: The versions of ``full`` and ``state_cd`` were measured again for the one
 #: call (``4b25bbad85bf`` before): the counts and the values hold (8,444
@@ -84,20 +91,25 @@ PINNED_NATIONAL = {
 #: retired rules leave. Measured again for the filer count's rows (7 December
 #: 2026, 4,584 ``e610833b933c`` and 25,463 ``8eb0420a9e92`` before): every
 #: mode with state rows gains its 51 state rows, and ``full`` and
-#: ``state_cd`` its 427 district rows.
+#: ``state_cd`` its 427 district rows. Measured again for the move to tax
+#: year 2023 (4,635 ``6dbcf385f957``, 255 ``90e0995f7349`` and 25,941
+#: ``f90c724d6b31`` before): every mode with state rows gains the 102 state
+#: rows of the split taxable-interest band, ``full`` and ``state_cd`` lose 319
+#: district rows, and the values move, ``totals``' too.
 PINNED_LOCAL = {
-    "state": (4_635, "6dbcf385f957"),
-    "totals": (255, "90e0995f7349"),
-    "full": (25_941, "f90c724d6b31"),
-    "state_cd": (25_941, "f90c724d6b31"),
-    "state_county": (4_635, "6dbcf385f957"),
+    "state": (4_737, "bb83bc2d3fb4"),
+    "totals": (255, "f22a85a75c13"),
+    "full": (25_724, "97a516117559"),
+    "state_cd": (25_724, "97a516117559"),
+    "state_county": (4_737, "bb83bc2d3fb4"),
 }
 #: The compiled targets of the local families that each local mode leaves out
 #: because of their level, on the pinned feed: (family, level) -> targets.
 #: No local mode keeps a country row. The ``state`` and ``state_county``
 #: modes also leave out every district row of IRS SOI: the district file's
 #: rows that the compile nests (21,800 before the one call of microcosm#1760:
-#: 50 bound measures x 436 districts; 20,879 before the filer count's rows).
+#: 50 bound measures x 436 districts; 20,879 before the filer count's rows;
+#: 21,306 before the move to tax year 2023).
 _COUNTRY_ROWS_LEFT_OUT = {
     ("cms_medicaid", "country"): 3,
     # 387 before the rule of one target for each cell (two equal national
@@ -109,7 +121,7 @@ _COUNTRY_ROWS_LEFT_OUT = {
 }
 _STATE_ROWS_LEFT_OUT = {
     **_COUNTRY_ROWS_LEFT_OUT,
-    ("irs_soi", "congressional_district"): 21_306,
+    ("irs_soi", "congressional_district"): 20_987,
 }
 PINNED_LOCAL_LEVELS_LEFT_OUT = {
     "state": _STATE_ROWS_LEFT_OUT,
@@ -134,7 +146,7 @@ PINNED_NATIONAL_STATE_CENSUS = {
     ("hhs_acf_tanf", "country"): 1,
     ("hhs_acf_tanf", "state"): 29,
     ("irs_soi", "country"): 382,
-    ("irs_soi", "state"): 4_482,
+    ("irs_soi", "state"): 4_584,
     ("jct", "country"): 11,
     ("ssa", "country"): 9,
     ("ssa", "state"): 102,
@@ -144,12 +156,14 @@ PINNED_NATIONAL_STATE_CENSUS = {
 }
 #: The local default with the PUMA ladder's state and district totals
 #: (--geographies state,cd): microcosm#1728's 4,867, 5,071 since the feed
-#: re-pin to Chronicle 13294b93 (204 Historic Table 2 state rows more), and
-#: 5,122 since the filer count's 51 state rows (7 December 2026).
+#: re-pin to Chronicle 13294b93 (204 Historic Table 2 state rows more),
+#: 5,122 since the filer count's 51 state rows (7 December 2026), and 5,224
+#: since the move to tax year 2023 (102 state rows of the split
+#: taxable-interest band).
 PINNED_LADDER_SHA256 = (
     "39a2ab2abeab07a88362af7ab2940e0e1d50a297c919e4bbc6fb65bab51147d8"
 )
-PINNED_LOCAL_DEFAULT_WITH_POPULATION = (5_122, "a92cbfcb891d")
+PINNED_LOCAL_DEFAULT_WITH_POPULATION = (5_224, "cb4444c1688e")
 
 
 def _load_tool(name: str):

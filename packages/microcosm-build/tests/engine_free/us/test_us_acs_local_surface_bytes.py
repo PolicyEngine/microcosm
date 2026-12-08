@@ -49,6 +49,13 @@ filer count's Historic Table 2 state rows (ruled 7 December 2026): each mode
 gains those 51 rows, and ``full`` and ``state_cd`` the 427 district rows
 that nest in them (5,071 and 25,950 targets before). ``totals`` keeps its
 bytes, and no other target's value moves.
+The registry and role digests of every mode, and the counts and receipt
+digests of ``full``, ``state`` and ``state_cd``, were measured again for the
+move of the SOI state, US and district rows to tax year 2023 (5,122 and
+26,428 targets before): the modes with state rows gain the 102 state rows of
+the split taxable-interest band, ``full`` and ``state_cd`` lose 319 district
+rows, and the SOI values move, ``totals``' too. The population matrix keeps
+its bytes.
 
 The pins run only
 when ``MICROCOSM_US_CHRONICLE_FACTS`` names the pinned feed and
@@ -90,45 +97,45 @@ GEOGRAPHIES = ("state", "cd")
 #: population rows' matrix on the supporting household table.
 PINNED_BYTES: dict[str, dict[str, object]] = {
     "full": {
-        "targets": 26_428,
+        "targets": 26_211,
         "target_registry_sha256": (
-            "2d0b16a4985107a63fb7883ef19b64e562062a3f1e63abc43dd180d3550fe17f"
+            "48d2c2ec6b079bd3924d19f99052b7ca429f6fba5acc5abac7356d00e6382521"
         ),
         "target_roles_sha256": (
-            "76d00a1bfd6fc0446dd48e97483d29492ed4e25c56955990c43f8274646ae53e"
+            "8651298aaf9f22c06821a4e82dcbe260533a833c6f91f9b7de16c031118e6e67"
         ),
         "receipts_sha256": (
-            "f31ee13025341efc067f83c14317dfd01f15b800b1005b9df64944cfb263b11a"
+            "3b7621a3c723179cde27b7ade06605bc4f1ef48d87c1d9a1a8f2f01a3a1c212f"
         ),
         "population_matrix_sha256": (
             "ae7785b655538f802e9ef7203c3ae6160ad250ed9e22c06c39475ae4614994f4"
         ),
     },
     "state": {
-        "targets": 5_122,
+        "targets": 5_224,
         "target_registry_sha256": (
-            "1b1fe159e56b9f70552ae09858ee7404cd2068b72719476a57808b2d06b26191"
+            "da99b7a10d6b726533b3f090ac87189138d14b9a48833206209d2a737b9750aa"
         ),
         "target_roles_sha256": (
-            "05ea77d32186ee38f2aede552be1db99c8046e00c92dce43504fc2354af05383"
+            "14a50711f4730c009cb2c152808008c276d34e0948c2663bd523abebc40d4b7a"
         ),
         "receipts_sha256": (
-            "9f62c6d28b2c2c5302f43d5a6430acbdc8fadaab41f0e14d5dfcf92c78f0d43e"
+            "a1c8c71060bf351db0079a354b0da8126c942b671b3da6e8d543cea6dc662606"
         ),
         "population_matrix_sha256": (
             "ae7785b655538f802e9ef7203c3ae6160ad250ed9e22c06c39475ae4614994f4"
         ),
     },
     "state_cd": {
-        "targets": 26_428,
+        "targets": 26_211,
         "target_registry_sha256": (
-            "2d0b16a4985107a63fb7883ef19b64e562062a3f1e63abc43dd180d3550fe17f"
+            "48d2c2ec6b079bd3924d19f99052b7ca429f6fba5acc5abac7356d00e6382521"
         ),
         "target_roles_sha256": (
-            "5bdc0963161322045447eebf81bbf4fe097ad05db9ad559d507a630ab481dac8"
+            "b052fc95ee72d0459a9d8c30440ddd4e1dd9f6592169a9b8a1ea7d2041b6c20c"
         ),
         "receipts_sha256": (
-            "79267cc3a42124b408f51644c0f833953cfd935caae17fa2bd99fac2ded3b442"
+            "b0f2fbaaeb022e3b9cee84243602115fba87118e425ef06eb505f82da74532f5"
         ),
         "population_matrix_sha256": (
             "ae7785b655538f802e9ef7203c3ae6160ad250ed9e22c06c39475ae4614994f4"
@@ -137,10 +144,10 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "totals": {
         "targets": 742,
         "target_registry_sha256": (
-            "2c62810df968912e4c130d4993e44b5abd3f6ad648992ea3bd5299b622c54a0c"
+            "e1091dab4a47436a5aa9786b08d3049780aa196db150f793e7514541f1e88744"
         ),
         "target_roles_sha256": (
-            "c05544045e6d7c7203cacb247c6b5927ecf43dc26ee953602c4fef2e98d9faba"
+            "174df31cd23334298bd3843d7a80db2c004f88c66a0e181042be67c5c5d1a549"
         ),
         "receipts_sha256": (
             "7195a0a24ce81a4f63d680781d9fbdc2b3f4a50c9d2b3fe1e16e9f4eff66e3e9"

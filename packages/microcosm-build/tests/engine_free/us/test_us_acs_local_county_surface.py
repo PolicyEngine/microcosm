@@ -11,6 +11,7 @@ import json
 import math
 import shlex
 from functools import lru_cache
+from importlib.resources import files
 from types import SimpleNamespace
 
 import numpy as np
@@ -76,7 +77,8 @@ def _state_spec(measure="return_count", value=100.0, *, state="01", **metadata):
             "ledger_layout_record_set_spec_id": "irs_soi.historic_table_2.state_broad_totals.v1",
             "state_fips": state,
             "source_measure_id": measure,
-            "source_period": "2022",
+            # The tax year of the county rows that nest in it.
+            "source_period": _county_soi_pair()["period_value"],
             "ledger_measure_unit": "count" if measure == "return_count" else "usd",
             "variable": variable,
             "source_variable": variable,
@@ -90,15 +92,33 @@ def _state_spec(measure="return_count", value=100.0, *, state="01", **metadata):
     )
 
 
+@lru_cache(maxsize=1)
+def _county_soi_pair() -> dict:
+    """The SOI county pair of the pinned county scope: the loader refuses a
+    row of any other record set or period."""
+    scope = json.loads(
+        files("microcosm.build.us")
+        .joinpath("chronicle_county_facts_scope.json")
+        .read_text()
+    )
+    (pair,) = [
+        pair
+        for pair in scope["pairs"]
+        if pair["record_set_id"].endswith(".county_totals")
+    ]
+    return pair
+
+
 def _fact(county, measure, value):
+    pair = _county_soi_pair()
     return {
         "geography": {
             "id": f"0500000US{county}",
             "level": "county",
             "name": f"County {county}",
-            "vintage": "2022",
+            "vintage": pair["period_value"],
         },
-        "period": {"type": "tax_year", "value": 2022},
+        "period": {"type": "tax_year", "value": int(pair["period_value"])},
         "observed_measure": {
             "source_measure_id": measure,
             "source_concept": (
@@ -110,7 +130,7 @@ def _fact(county, measure, value):
             "unit": "count" if measure == "return_count" else "usd",
         },
         "layout": {
-            "record_set_id": "irs_soi.ty2022.county_totals",
+            "record_set_id": pair["record_set_id"],
             "record_set_spec_id": "irs_soi.county_totals.v1",
             "measure_id": measure,
         },
