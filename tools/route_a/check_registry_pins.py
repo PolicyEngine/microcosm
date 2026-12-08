@@ -7,8 +7,9 @@ reads the registry only in the shapes the pin modules use, each entry an
 ``FIELD``:
 
 - a dict display keyed by literal years, ``{2025: ENTRY(...), ...}``;
-- a comprehension keyed by each entry's own year,
-  ``{e.income_year: e for e in (ENTRY(...), ...)}``, with no ``if`` clause;
+- a comprehension keyed by each entry's own year over a tuple or list of
+  entries, ``{e.income_year: e for e in (ENTRY(...), ...)}``, with no ``if``
+  clause;
 - either one wrapped in ``MappingProxyType(...)`` or
   ``types.MappingProxyType(...)``.
 
@@ -35,10 +36,11 @@ arguments or a non-literal year or digest, a key differs from its entry's
   ``REGISTRY[2025]()`` or ``next(iter(REGISTRY.values())).__dict__.update()``,
   except ``get``, ``keys``, ``values``, ``items`` and ``copy`` called on the
   registry's bare name or on the new dict ``REGISTRY.copy()`` returns. Python
-  calls a decorator with what it decorates, a class's ``metaclass=`` (written
-  out or passed in a ``**`` unpacking) to build the class, and a raised
-  exception or cause that is a class, so each of those that names the
-  registry counts as a callee too (``@REGISTRY.update``,
+  calls a decorator with what it decorates, a class's metaclass to build the
+  class, and a raised exception or cause that is a class, so each of those
+  that names the registry counts as a callee too. A metaclass is the value
+  of ``metaclass=``, the ``"metaclass"`` value of a ``**`` dict display with
+  string keys, or all of any other ``**`` unpacking (``@REGISTRY.update``,
   ``raise REGISTRY[2025]``). A raise of a call whose callee does not name the
   registry, such as ``raise ValueError(f"... {sorted(REGISTRY)}")``, counts
   only as that call.
@@ -46,8 +48,11 @@ arguments or a non-literal year or digest, a key differs from its entry's
 An attribute with the registry's name names it, as in
 ``sys.modules[__name__].REGISTRY.clear()``. ``len(REGISTRY)`` does not, since
 the builtin returns an integer (``@lru_cache(maxsize=len(REGISTRY))``
-passes), unless the module binds ``len`` anywhere or stores an attribute
-named ``len``. The checker does not work out
+passes), unless a scope the call looks ``len`` up in binds it (its own, an
+enclosing function's or the module's), or the module stores an attribute
+named ``len`` anywhere (``builtins.len = ...``). A ``len`` bound in another
+function or in a class body elsewhere leaves the call to the builtin. The
+checker does not work out
 which expressions yield the registry or an entry. A view, an iterator, a
 conditional, an operator, a container, a lambda or a call built from the
 registry counts the same as the registry itself once it is written into or
@@ -112,7 +117,7 @@ from __future__ import annotations
 import ast
 import sys
 import warnings
-from collections.abc import Iterator, Sequence
+from collections.abc import Collection, Iterator, Sequence
 
 USAGE = "usage: check_registry_pins.py REGISTRY ENTRY FIELD YEAR=SHA256..."
 #: Exit status for a registry that does not pin each pooled year.
@@ -167,7 +172,9 @@ def _is_len_of(node: ast.AST, registry: str) -> bool:
     )
 
 
-def _mentions(node: ast.AST, registry: str, builtin_len: bool = False) -> bool:
+def _mentions(
+    node: ast.AST, registry: str, builtin_lens: Collection[int] = frozenset()
+) -> bool:
     """Whether ``registry``'s name appears anywhere in ``node``.
 
     Any expression can carry the registry or an entry to where it is written
@@ -175,15 +182,16 @@ def _mentions(node: ast.AST, registry: str, builtin_len: bool = False) -> bool:
     ``next(iter(registry.values()))`` does, so the checker does not model
     which ones do: it refuses the name anywhere in a write's target or a call's
     callee. An attribute with the name counts, since a module object, such as
-    ``sys.modules[__name__]``, holds the registry as one. When
-    ``builtin_len`` is true, ``len(registry)`` does not count: the builtin
-    returns an integer, which reaches neither the registry nor an entry.
+    ``sys.modules[__name__]``, holds the registry as one. A
+    ``len(registry)`` call whose id is in ``builtin_lens`` does not count: the
+    builtin returns an integer, which reaches neither the registry nor an
+    entry.
     """
 
     stack: list[ast.AST] = [node]
     while stack:
         child = stack.pop()
-        if builtin_len and _is_len_of(child, registry):
+        if id(child) in builtin_lens:
             continue
         if (isinstance(child, ast.Name) and child.id == registry) or (
             isinstance(child, ast.Attribute) and child.attr == registry
@@ -193,53 +201,214 @@ def _mentions(node: ast.AST, registry: str, builtin_len: bool = False) -> bool:
     return False
 
 
-def _binds_len(tree: ast.Module) -> bool:
-    """Whether the module binds ``len`` anywhere or stores an attribute ``len``.
+class _Scope:
+    """A namespace Python looks ``len`` up in, and whether it binds ``len``."""
 
-    Either could make ``len(registry)`` call something other than the
-    builtin: a name bound in any scope, an import, a star import, or a store
-    such as ``builtins.len = ...``.
+    __slots__ = ("kind", "parent", "binds_len")
+
+    def __init__(self, kind: str, parent: _Scope | None) -> None:
+        # "module", "class", "function" or "comprehension".
+        self.kind = kind
+        self.parent = parent
+        self.binds_len = False
+
+    def binding_scope(self) -> _Scope:
+        """Where a ``:=`` here binds: the nearest scope not a comprehension."""
+
+        scope = self
+        while scope.kind == "comprehension" and scope.parent is not None:
+            scope = scope.parent
+        return scope
+
+    def finds_len(self) -> bool:
+        """Whether ``len`` read here finds a binding before the builtins.
+
+        Python looks in this scope, then in each enclosing scope that is not
+        a class body (a class body's names reach only that body), the
+        module's last.
+        """
+
+        if self.binds_len:
+            return True
+        scope = self.parent
+        while scope is not None:
+            if scope.kind != "class" and scope.binds_len:
+                return True
+            scope = scope.parent
+        return False
+
+
+def _binds_len_in(node: ast.AST, scope: _Scope, module: _Scope, bare: set[int]) -> None:
+    """Mark the scope ``node`` binds ``len`` in, if it binds it.
+
+    ``bare`` holds the ids of annotation targets with no value: one binds
+    nothing at module or class level but makes the name local in a function.
     """
 
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.Name, ast.Attribute)):
-            name = node.id if isinstance(node, ast.Name) else node.attr
-            if name == "len" and not isinstance(node.ctx, ast.Load):
-                return True
-        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            if node.name == "len":
-                return True
-        elif isinstance(node, ast.arg):
-            if node.arg == "len":
-                return True
-        elif isinstance(node, (ast.Global, ast.Nonlocal)):
-            if "len" in node.names:
-                return True
-        elif isinstance(node, ast.ExceptHandler):
-            if node.name == "len":
-                return True
-        elif isinstance(node, (ast.Import, ast.ImportFrom)):
-            if any(
-                alias.name == "*" or (alias.asname or alias.name.split(".")[0]) == "len"
-                for alias in node.names
+    if isinstance(node, ast.Name):
+        if (
+            node.id == "len"
+            and not isinstance(node.ctx, ast.Load)
+            and (id(node) not in bare or scope.kind == "function")
+        ):
+            scope.binds_len = True
+    elif isinstance(node, ast.NamedExpr):
+        if isinstance(node.target, ast.Name) and node.target.id == "len":
+            scope.binding_scope().binds_len = True
+    elif isinstance(node, ast.ExceptHandler):
+        if node.name == "len":
+            scope.binds_len = True
+    elif isinstance(node, (ast.Import, ast.ImportFrom)):
+        if any(
+            alias.name == "*" or (alias.asname or alias.name.split(".")[0]) == "len"
+            for alias in node.names
+        ):
+            scope.binds_len = True
+    elif isinstance(node, ast.Global):
+        if "len" in node.names:
+            module.binds_len = True
+    # Match patterns arrived in 3.10; read them by name so 3.9 still runs.
+    elif type(node).__name__ in ("MatchAs", "MatchStar"):
+        if getattr(node, "name", None) == "len":
+            scope.binds_len = True
+    elif type(node).__name__ == "MatchMapping":
+        if getattr(node, "rest", None) == "len":
+            scope.binds_len = True
+
+
+def _builtin_lens(tree: ast.Module, registry: str) -> set[int]:
+    """The ids of the ``len(registry)`` calls that call the builtin ``len``.
+
+    A call does when no scope it looks ``len`` up in binds the name (see
+    :meth:`_Scope.finds_len`) and the module stores no attribute named
+    ``len`` anywhere, which could be ``builtins.len``, or names a type
+    parameter ``len``. A decorator, default,
+    annotation, base or class keyword runs in the scope around its function
+    or class, as does a comprehension's first iterable; the rest of a
+    function, class body or comprehension runs in its own scope.
+    """
+
+    bare = {
+        id(node.target)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.AnnAssign) and node.value is None
+    }
+    module = _Scope("module", None)
+    calls: list[tuple[ast.Call, _Scope]] = []
+    work: list[tuple[ast.AST, _Scope]] = [(tree, module)]
+    while work:
+        node, scope = work.pop()
+        if (
+            isinstance(node, ast.Attribute)
+            and node.attr == "len"
+            and not isinstance(node.ctx, ast.Load)
+        ) or (
+            # A type parameter binds in a scope of its own, which this walk
+            # does not model, so one named ``len`` counts everywhere.
+            type(node).__name__ in ("TypeVar", "ParamSpec", "TypeVarTuple")
+            and getattr(node, "name", None) == "len"
+        ):
+            return set()
+        _binds_len_in(node, scope, module, bare)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            inner = _Scope("function", scope)
+            arguments = node.args
+            outside: list[ast.AST] = [
+                *getattr(node, "decorator_list", []),
+                *arguments.defaults,
+                *(default for default in arguments.kw_defaults if default is not None),
+                *getattr(node, "type_params", []),
+            ]
+            for argument in (
+                *arguments.posonlyargs,
+                *arguments.args,
+                *arguments.kwonlyargs,
+                arguments.vararg,
+                arguments.kwarg,
             ):
-                return True
-        # Match patterns arrived in 3.10; read them by name so 3.9 still runs.
-        elif type(node).__name__ in ("MatchAs", "MatchStar"):
-            if getattr(node, "name", None) == "len":
-                return True
-        elif type(node).__name__ == "MatchMapping":
-            if getattr(node, "rest", None) == "len":
-                return True
-    return False
+                if argument is None:
+                    continue
+                if argument.arg == "len":
+                    inner.binds_len = True
+                if argument.annotation is not None:
+                    outside.append(argument.annotation)
+            if isinstance(node, ast.Lambda):
+                body: list[ast.AST] = [node.body]
+            else:
+                body = list(node.body)
+                if node.returns is not None:
+                    outside.append(node.returns)
+                if node.name == "len":
+                    scope.binds_len = True
+            work.extend((part, scope) for part in outside)
+            work.extend((part, inner) for part in body)
+            continue
+        if isinstance(node, ast.ClassDef):
+            inner = _Scope("class", scope)
+            if node.name == "len":
+                scope.binds_len = True
+            work.extend(
+                (part, scope)
+                for part in (
+                    *node.decorator_list,
+                    *node.bases,
+                    *node.keywords,
+                    *getattr(node, "type_params", []),
+                )
+            )
+            work.extend((part, inner) for part in node.body)
+            continue
+        if isinstance(
+            node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+        ):
+            inner = _Scope("comprehension", scope)
+            first, *rest = node.generators
+            work.append((first.iter, scope))
+            work.append((first.target, inner))
+            work.extend((condition, inner) for condition in first.ifs)
+            work.extend((generator, inner) for generator in rest)
+            if isinstance(node, ast.DictComp):
+                work.extend(((node.key, inner), (node.value, inner)))
+            else:
+                work.append((node.elt, inner))
+            continue
+        if isinstance(node, ast.Call) and _is_len_of(node, registry):
+            calls.append((node, scope))
+        work.extend((child, scope) for child in ast.iter_child_nodes(node))
+    return {id(call) for call, scope in calls if not scope.finds_len()}
+
+
+def _metaclass_values(keyword: ast.keyword) -> list[ast.expr]:
+    """What a class keyword may pass as the class's metaclass.
+
+    ``metaclass=`` passes its value. A ``**`` unpacking of a dict display
+    whose keys are all string literals passes only its ``"metaclass"``
+    value: the other keys go to the bases' ``__init_subclass__`` as
+    arguments, which the checker trusts. Any other unpacking may pass one, so
+    all of it counts.
+    """
+
+    if keyword.arg is not None:
+        return [keyword.value] if keyword.arg == "metaclass" else []
+    value = keyword.value
+    if isinstance(value, ast.Dict):
+        literal: list[tuple[str, ast.expr]] = []
+        # No zip(strict=): the checker keeps to Python 3.9.
+        for index, key in enumerate(value.keys):
+            item = value.values[index]
+            if not (isinstance(key, ast.Constant) and isinstance(key.value, str)):
+                return [value]
+            literal.append((key.value, item))
+        return [item for name, item in literal if name == "metaclass"]
+    return [value]
 
 
 def _implicit_callees(node: ast.AST, registry: str) -> list[ast.expr]:
     """What Python may call at a statement with no call in the source.
 
-    It calls each decorator with what it decorates, and a class's
-    ``metaclass=`` to build the class, which a ``**`` unpacking among the
-    class's keywords can also pass. A ``raise`` calls its exception or cause
+    It calls each decorator with what it decorates, and a class's metaclass
+    to build the class (see :func:`_metaclass_values`). A ``raise`` calls its
+    exception or cause
     when that is a class, so each counts unless it is a call whose callee
     does not name the registry: ``ValueError(...)`` returns the exception
     raised, and the call's own callee is checked as any call's is.
@@ -249,9 +418,7 @@ def _implicit_callees(node: ast.AST, registry: str) -> list[ast.expr]:
         return list(node.decorator_list)
     if isinstance(node, ast.ClassDef):
         return list(node.decorator_list) + [
-            keyword.value
-            for keyword in node.keywords
-            if keyword.arg in ("metaclass", None)
+            value for keyword in node.keywords for value in _metaclass_values(keyword)
         ]
     if isinstance(node, ast.Raise):
         return [
@@ -335,13 +502,16 @@ def _is_bare_copy(node: ast.AST, registry: str) -> bool:
 
 
 def _changes_anywhere(
-    node: ast.AST, registry: str, unstored: set[int], builtin_len: bool = False
+    node: ast.AST,
+    registry: str,
+    unstored: set[int],
+    builtin_lens: Collection[int] = frozenset(),
 ) -> bool:
     """Whether ``node``, at any level, may rebind or change ``registry``.
 
     ``unstored`` holds the ids of the targets of annotations with no value,
-    which Python reads but does not store into. ``builtin_len`` is true when
-    the module leaves ``len`` the builtin (see :func:`_mentions`).
+    which Python reads but does not store into. ``builtin_lens`` holds the
+    ``len(registry)`` calls that call the builtin (see :func:`_mentions`).
     """
 
     if isinstance(node, ast.Global):
@@ -363,7 +533,7 @@ def _changes_anywhere(
             not isinstance(node.ctx, ast.Load)
             and id(node) not in unstored
             and (
-                _mentions(node.value, registry, builtin_len)
+                _mentions(node.value, registry, builtin_lens)
                 or (isinstance(node, ast.Attribute) and node.attr == registry)
             )
         )
@@ -384,7 +554,7 @@ def _changes_anywhere(
             return False
         # The arguments are outside the callee, so a call that receives the
         # registry or an entry is not refused (see the module docstring).
-        return _mentions(callee, registry, builtin_len)
+        return _mentions(callee, registry, builtin_lens)
     return False
 
 
@@ -432,16 +602,16 @@ def _other_writes(tree: ast.Module, registry: str, assignment: ast.stmt) -> list
         for node in _module_level(tree)
         if _binds_registry(node, registry, exempt)
     }
-    builtin_len = not _binds_len(tree)
+    builtin_lens = _builtin_lens(tree, registry)
     for node in ast.walk(tree):
-        if _changes_anywhere(node, registry, unstored, builtin_len):
+        if _changes_anywhere(node, registry, unstored, builtin_lens):
             lines.add(node.lineno)
         # A decorator, metaclass or raised class naming the registry is a
         # callee that does, reported at its own line.
         lines.update(
             callee.lineno
             for callee in _implicit_callees(node, registry)
-            if _mentions(callee, registry, builtin_len)
+            if _mentions(callee, registry, builtin_lens)
         )
     return [
         f"{registry} may be rebound or changed at line {line}, so one "

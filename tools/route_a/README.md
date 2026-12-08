@@ -309,12 +309,15 @@ statement that rebinds it, a statement that reaches the module's name
 (`global`, `:=`, a star import), and anywhere a store or `del` into an
 expression that names the registry, or a call whose callee names it, other
 than the five read methods on the registry's bare name or on the new dict
-`REGISTRY.copy()` returns. A decorator, a class's `metaclass=` (written out or
-in a `**` unpacking) and a raised exception or cause are callees too, since
-Python calls them; a raise of a call whose callee does not name the registry
+`REGISTRY.copy()` returns. A decorator, a class's metaclass and a raised
+exception or cause are callees too, since Python calls them. A metaclass is
+the value of `metaclass=`, the `'metaclass'` value of a `**` dict display
+with string keys, or all of any other `**` unpacking; a raise of a call whose callee does not name the registry
 (`raise ValueError(f"... {sorted(REGISTRY)}")`) counts only as that call. An
 attribute with the registry's name (`sys.modules[__name__].REGISTRY`) names
-it, and `len(REGISTRY)` does not, unless the module rebinds `len`. The index
+it, and `len(REGISTRY)` does not, unless a scope the call looks `len` up in
+binds it (its own, an enclosing function's or the module's) or the module
+stores an attribute named `len` (`builtins.len = ...`). The index
 of the item stored into goes to the target's `__setitem__` as an argument, so
 the checker trusts it as any call's argument (`seen[REGISTRY[2025]] = 1`
 passes). It does not work out which expressions yield the registry, so a
@@ -337,8 +340,11 @@ blob's bytes as Python compiles them, so a byte-order mark and a coding line
 count. A registry problem exits 3. A syntax or encoding error under the
 running Python exits 4: a broken file, newer syntax, a NUL byte or an unknown
 encoding. A resource failure while compiling, such as a parser stack overflow,
-is a checker failure (exit 1). Those and any other failure block as "the check ... failed (exit N)" rather than as
-the commit's problem.
+is a checker failure (exit 1). Those and any other failure block as "the
+check ... failed (exit N)" rather than as the commit's problem. When `git show`
+failed too, that message leaves git's error out, since a checker that stops
+before reading can make git fail on the closed pipe; a failed read with a
+checker exit of 0, 3 or 4 blocks as "could not read" with git's error.
 It runs under `PYTHON`, so it keeps to Python 3.9; a `PYTHON` at least as new
 as the pin modules' syntax tells a broken file from newer syntax.
 `test_route_a_asec_pool.py` fails when the pooled years leave the

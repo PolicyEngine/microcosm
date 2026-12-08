@@ -1018,6 +1018,31 @@ _TOY_CASES = [
         [],
     ),
     (f"import types\nPINS = types.MappingProxyType({{2024: {_A}, 2023: {_B}}})", []),
+    # A len bound where the call does not look, a bare annotation at module
+    # level, and a ** dict display with no metaclass key leave the registry
+    # alone (round-4 Sol review of #1953).
+    *(
+        (
+            f"import functools\n{_TOY_REGISTRY}\n{other}\n"
+            "@functools.lru_cache(maxsize=len(PINS))\n"
+            "def pinned(year):\n    return PINS[year].sha256",
+            [],
+        )
+        for other in (
+            "class Limits:\n    len = 3",
+            "len: int",
+            "def measure(len):\n    return len",
+            "def count(values):\n    len = 0\n    for _ in values:\n"
+            "        len += 1\n    return len",
+            "_ = [len for len in (1, 2)]",
+        )
+    ),
+    (
+        f"{_TOY_REGISTRY}\nclass Base:\n"
+        "    def __init_subclass__(cls, **options):\n        cls.options = options\n"
+        "class Archive(Base, **{'digest': PINS[2023].sha256}):\n    pass",
+        [],
+    ),
     # Stores and method calls through the name count in every scope, and a
     # method call through an entry counts even when it only reads.
     *(
@@ -1322,14 +1347,19 @@ def test_each_statement_the_checker_refuses_moves_a_pin_when_run(move: str) -> N
         # A ** unpacking among a class's keywords can pass its metaclass
         # (round-3 Sol review of #1953).
         "class Hook(**{'metaclass': PINS[2023]}):\n    pass",
+        # Any other unpacking may hold one (round-4 Sol review of #1953).
+        "class Hook(**dict(metaclass=PINS[2023])):\n    pass",
+        "class Hook(**{'digest': 'x', 'metaclass': PINS[2023]}):\n    pass",
     ],
 )
 def test_a_call_of_an_entry_is_refused_and_can_move_its_pin(call: str) -> None:
     """An entry whose class defines ``__call__`` can change itself when called,
-    with no method name in the call (round-2 Sol review of #1953)."""
+    with no method name in the call (round-2 Sol review of #1953). A class's
+    other keywords reach its metaclass too, so ``__call__`` takes them."""
 
     entry = _TOY_ENTRY + (
-        "\n    def __call__(self, *args):\n        self.__dict__['sha256'] = 'z'\n"
+        "\n    def __call__(self, *args, **kwargs):\n"
+        "        self.__dict__['sha256'] = 'z'\n"
     )
     source = entry + f"{_TOY_REGISTRY}\n{call}\n"
     line = entry.count("\n") + 2
@@ -1428,27 +1458,61 @@ def test_raising_an_exception_built_by_a_call_counts_only_as_that_call() -> None
     assert _run_toy(source) == {2024: (2024, "a"), 2023: (2023, "b")}
 
 
+_LEN = "lambda mapping: mapping[2023]"
+
+
 @pytest.mark.parametrize(
     ("rebinding", "run"),
     [
-        ("len = lambda mapping: mapping[2023]", True),
+        (f"len = {_LEN}\n@len(PINS)\ndef hook():\n    pass", True),
         # Not run: it would change the test process's builtin.
-        ("import builtins; builtins.len = lambda mapping: mapping[2023]", False),
+        (
+            f"import builtins; builtins.len = {_LEN}\n@len(PINS)\n"
+            "def hook():\n    pass",
+            False,
+        ),
+        # Python looks len up in the call's own scope, then in each enclosing
+        # function's, then in the module's (round-4 Sol review of #1953).
+        (
+            f"def install():\n    len = {_LEN}\n\n    @len(PINS)\n"
+            "    def hook():\n        pass\n\ninstall()",
+            True,
+        ),
+        (
+            f"class Hooks:\n    len = {_LEN}\n\n    @len(PINS)\n"
+            "    def hook(self):\n        pass",
+            True,
+        ),
+        (
+            f"def install():\n    len = {_LEN}\n\n    def apply():\n"
+            "        @len(PINS)\n        def hook():\n            pass\n\n"
+            "    apply()\n\ninstall()",
+            True,
+        ),
+        (
+            f"def install():\n    global len\n    len = {_LEN}\n\ninstall()\n"
+            "@len(PINS)\ndef hook():\n    pass",
+            True,
+        ),
+        (
+            f"_ = [(len := {_LEN}) for _ in (0,)]\n@len(PINS)\ndef hook():\n    pass",
+            True,
+        ),
     ],
 )
-def test_len_of_the_registry_counts_once_the_module_rebinds_len(
+def test_len_of_the_registry_counts_where_its_scope_rebinds_len(
     rebinding: str, run: bool
 ) -> None:
-    """``len(REGISTRY)`` is an integer only while ``len`` is the builtin; a
-    module that rebinds it can make a decorator an entry."""
+    """``len(REGISTRY)`` is an integer only while the ``len`` it finds is the
+    builtin; a scope that rebinds it can make a decorator an entry."""
 
     entry = _TOY_ENTRY + (
         "\n    def __call__(self, *args):\n        self.__dict__['sha256'] = 'z'\n"
     )
-    source = (
-        entry + f"{_TOY_REGISTRY}\n{rebinding}\n@len(PINS)\ndef hook():\n    pass\n"
+    source = entry + f"{_TOY_REGISTRY}\n{rebinding}\n"
+    line = 1 + next(
+        index for index, text in enumerate(source.splitlines()) if "@len(PINS)" in text
     )
-    line = entry.count("\n") + 3
     result = _check_registry(source, "PINS", "Pin", "sha256", "2024=a", "2023=b")
     assert (result.returncode, result.stdout) == (
         3,
