@@ -59,6 +59,10 @@ from microcosm.build.uk_runtime.firm_bpe_turnover import (
     uk_firm_open_band_tail_parameters,
     uk_firm_open_band_uniforms,
 )
+from microcosm.build.uk_runtime.firm_registration_by_sector import (
+    uk_firm_vat_registration_by_sector_propensity,
+    uk_firm_vat_scope_and_registration_by_sector,
+)
 from microcosm.build.uk_runtime.firm_rules import (
     LegacyVATEvaluatorRules,
     UKFirmRules,
@@ -643,6 +647,14 @@ class UKFirmGenerationConfig:
     block turnover is the solve's only value anchor and the weights do not
     depend on the VAT rule.
 
+    ``vat_registration_by_sector`` (tier 2 step T9a,
+    ``firm_registration_by_sector.py``; opt-in) sets the registration
+    propensity by HMRC turnover band and SIC division before the solve, raked
+    on base weights to HMRC's traders by sector, and draws ``vat_registered``
+    after the solve by band x division cell. It adds no target row. Only the
+    T2 reference recipe plus this flag has been built at fit size; every other
+    combination is untested.
+
     ``vat_threshold`` defaults to the ``data_vintage``'s threshold, resolved
     once at construction. ``dataclasses.replace(config, data_vintage=...)``
     therefore keeps the old vintage's threshold (it is passed back in as an
@@ -684,6 +696,7 @@ class UKFirmGenerationConfig:
     bpe_block_turnover_targets: bool = False
     bpe_block_turnover_importance: float = 2.0
     turnover_first: bool = False
+    vat_registration_by_sector: bool = False
 
     @classmethod
     def fast(cls, **overrides: Any) -> UKFirmGenerationConfig:
@@ -940,6 +953,7 @@ class UKFirmGenerationResult:
     bpe_section_tail: Mapping[str, Any] | None = None
     vat_target_spec: Mapping[str, Any] | None = None
     turnover_first: Mapping[str, Any] | None = None
+    vat_registration_by_sector: Mapping[str, Any] | None = None
 
 
 def read_uk_firm_source_data(
@@ -1272,12 +1286,25 @@ def generate_uk_firm_population(
         cfg.data_vintage,
         vat_mix=cfg.vat_mix,
     )
-    propensity = registration_propensity(
-        band_idx,
-        frame_mask,
-        base_weights,
-        hmrc_counts,
-    )
+    registration_by_sector: dict[str, Any] | None = None
+    if cfg.vat_registration_by_sector:
+        propensity, registration_by_sector = (
+            uk_firm_vat_registration_by_sector_propensity(
+                band_idx,
+                _as_numpy(frame_mask, bool),
+                _as_numpy(base_weights, np.float64),
+                hmrc_counts,
+                sic_np,
+                hmrc_sector_targets(data, cfg.data_vintage),
+            )
+        )
+    else:
+        propensity = registration_propensity(
+            band_idx,
+            frame_mask,
+            base_weights,
+            hmrc_counts,
+        )
 
     block_turnover = None
     if cfg.bpe_block_turnover_targets:
@@ -1332,13 +1359,28 @@ def generate_uk_firm_population(
         initial_weights=base_weights,
     )
     weights_np = calibration.weights.detach().cpu().numpy().astype(np.float64)
-    vat_scope, vat_registered = assign_vat_scope_and_registration(
-        band_idx,
-        frame_mask,
-        weights_np,
-        hmrc_counts,
-        seed=cfg.seed,
-    )
+    if registration_by_sector is not None:
+        vat_scope, vat_registered, draw_record = (
+            uk_firm_vat_scope_and_registration_by_sector(
+                band_idx,
+                _as_numpy(frame_mask, bool),
+                weights_np,
+                hmrc_counts,
+                sic_np,
+                propensity,
+                hmrc_sector_targets(data, cfg.data_vintage),
+                seed=cfg.seed,
+            )
+        )
+        registration_by_sector["draw"] = draw_record
+    else:
+        vat_scope, vat_registered = assign_vat_scope_and_registration(
+            band_idx,
+            frame_mask,
+            weights_np,
+            hmrc_counts,
+            seed=cfg.seed,
+        )
     firms = _assemble_firm_rows(
         firm_ids,
         sic_np,
@@ -1381,6 +1423,7 @@ def generate_uk_firm_population(
         bpe_section_tail=bpe_section_tail,
         vat_target_spec=vat_target_spec,
         turnover_first=turnover_first,
+        vat_registration_by_sector=registration_by_sector,
     )
 
 

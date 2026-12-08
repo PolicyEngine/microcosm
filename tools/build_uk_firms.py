@@ -201,6 +201,15 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--vat-registration-by-sector",
+        action="store_true",
+        help=(
+            "VAT registration propensity by turnover band and SIC division, "
+            "raked to HMRC's traders by sector before the solve, and the "
+            "registered flag drawn by band x division (tier 2 step T9a; opt-in)"
+        ),
+    )
+    parser.add_argument(
         "--headcount-coverage",
         action="store_true",
         help=(
@@ -374,6 +383,7 @@ def main(argv: list[str] | None = None) -> int:
         vat_bands_exclude_o=args.vat_bands_exclude_o,
         bpe_block_turnover_targets=args.bpe_block_turnover_targets,
         turnover_first=args.turnover_first,
+        vat_registration_by_sector=args.vat_registration_by_sector,
         abs_check_dir=args.abs_check_dir,
         headcount_coverage=args.headcount_coverage,
         paye_rti_check=args.paye_rti_check,

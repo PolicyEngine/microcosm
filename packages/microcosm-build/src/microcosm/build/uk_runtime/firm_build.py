@@ -339,6 +339,7 @@ def build_uk_firm_dataset(
     vat_bands_exclude_o: str | Mapping[str, float] | None = None,
     bpe_block_turnover_targets: bool = False,
     turnover_first: bool = False,
+    vat_registration_by_sector: bool = False,
     abs_check_dir: str | Path | None = None,
     headcount_coverage: bool = False,
     paye_rti_check: bool = False,
@@ -424,6 +425,13 @@ def build_uk_firm_dataset(
     the net-VAT band rows as checks at loss weight 0; the receipt's
     ``uk_firm_turnover_first`` records the loss weights, the VAT check rows
     on both O bases, block turnover and the unpinned sections' turnover.
+    ``vat_registration_by_sector`` (tier 2 step T9a,
+    ``firm_registration_by_sector.py``; opt-in) sets the registration
+    propensity by turnover band and SIC division from HMRC's traders by
+    sector, before the solve, and draws ``vat_registered`` by band x division
+    cell; it adds no target. The receipt's
+    ``uk_firm_vat_registration_by_sector`` records the factors, the capped
+    divisions and the draw.
     ``abs_check_dir`` (tier 2 step 4, ``firm_abs_check.py``) reads the
     pinned ABS 2024 table before the build (so a bad file fails fast), uses
     it only after the solve, and records the frame against it
@@ -580,6 +588,8 @@ def build_uk_firm_dataset(
         run_config = dataclasses.replace(
             run_config, bpe_block_turnover_targets=True, turnover_first=True
         )
+    if vat_registration_by_sector:
+        run_config = dataclasses.replace(run_config, vat_registration_by_sector=True)
     vat_mix_source = None
     if vat_mix:
         vat_mix_source = read_uk_firm_vat_mix_source(
@@ -1107,6 +1117,10 @@ def build_uk_firm_dataset(
         }
     if result.turnover_first is not None:
         receipt["uk_firm_turnover_first"] = dict(result.turnover_first)
+    if result.vat_registration_by_sector is not None:
+        receipt["uk_firm_vat_registration_by_sector"] = dict(
+            result.vat_registration_by_sector
+        )
     if vat_mix_source is not None:
         receipt["inputs"]["vat_mix"] = dict(vat_mix_source.sha256)
         solved = result.firms
@@ -1281,6 +1295,7 @@ def _config_record(config: UKFirmGenerationConfig) -> dict[str, Any]:
             "vat_bands_exclude_o",
             "bpe_block_turnover_targets",
             "turnover_first",
+            "vat_registration_by_sector",
         ) and (value is None or value is False):
             # Opt-in (step 3b): absent from the default receipt.
             continue
