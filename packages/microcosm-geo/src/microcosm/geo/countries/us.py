@@ -1119,7 +1119,7 @@ def _materialize_us_row(
     puma_int = spine.get_value_at(idx, "puma")
     sd_int = spine.get_value_at(idx, "school_district")
     zcta_str = _format_int_str(zcta_int, 5)
-    return {
+    attrs: dict[str, Any] = {
         "block_geoid": block_str,
         "state_fips": sf,
         "state_code": STATE_FIPS_TO_CODE[sf],
@@ -1136,10 +1136,17 @@ def _materialize_us_row(
         "puma": _format_int_str(puma_int % 100_000, 5) if puma_int > 0 else "",
         "puma_geoid": _format_int_str(puma_int, 7),
         "school_district": _format_int_str(sd_int, 7),
-        "in_nyc": sf == 36 and place_int == 51000,
-        "in_yonkers": sf == 36 and place_int == 84000,
-        "in_wilmington": sf == 10 and place_int == 77580,
     }
+    # Populate all declared derived geography flags using the exact same
+    # condition tables and precedence (place > county > state) used for resolution.
+    cf_int = int(cf)
+    for flag_name, req_sf in STATE_FLAG_CONDITIONS.items():
+        attrs[flag_name] = sf == req_sf
+    for flag_name, req_cf in COUNTY_FLAG_CONDITIONS.items():
+        attrs[flag_name] = cf_int == req_cf
+    for flag_name, (req_sf, req_place) in PLACE_FLAG_CONDITIONS.items():
+        attrs[flag_name] = sf == req_sf and place_int == req_place
+    return attrs
 
 
 # Highest assigned USPS 5-digit ZIP code (99950, Ketchikan, AK).

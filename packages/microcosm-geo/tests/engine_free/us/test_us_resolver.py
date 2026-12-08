@@ -369,3 +369,20 @@ def test_military_and_usvi_zip3_only_passthrough():
     assert res_zip_rt.is_passthrough is True
     assert res_zip_rt.attributes["state_code"] == "AE"
     assert res_zip_rt.attributes["state_fips"] == 0
+
+
+def test_us_materializes_all_declared_derived_flags():
+    denver = resolve("us", {"in_denver": True})
+    assert denver.attributes["county_fips"] == "08031"
+    assert denver.attributes["in_denver"] is True
+    assert denver.attributes["in_co"] is True
+    assert denver.attributes["in_nyc"] is False
+
+    # County flag in_la (06037) takes precedence over Louisiana state code (22).
+    la_county = resolve("us", {"in_la": True})
+    assert la_county.attributes["county_fips"] == "06037"
+    assert la_county.attributes["in_la"] is True
+    assert la_county.attributes["in_ca"] is True
+
+    orleans = resolve("us", {"county_fips": "22071"})
+    assert orleans.attributes["in_la"] is False

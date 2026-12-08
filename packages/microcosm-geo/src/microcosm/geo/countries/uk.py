@@ -44,6 +44,8 @@ REGION_ALIASES: dict[str, str] = {
     "NORTH_WEST": "NORTH_WEST",
     "YORKSHIRE": "YORKSHIRE",
     "YORKSHIRE_AND_THE_HUMBER": "YORKSHIRE",
+    "YORKSHIRE_THE_HUMBER": "YORKSHIRE",
+    "YORKSHIRE_HUMBER": "YORKSHIRE",
     "EAST_MIDLANDS": "EAST_MIDLANDS",
     "WEST_MIDLANDS": "WEST_MIDLANDS",
     "EAST_OF_ENGLAND": "EAST_OF_ENGLAND",
@@ -56,6 +58,13 @@ REGION_ALIASES: dict[str, str] = {
     "SCOTLAND": "SCOTLAND",
     "NORTHERN_IRELAND": "NORTHERN_IRELAND",
 }
+
+
+def canonicalize_uk_region_name(raw: str) -> str | None:
+    """Normalize a UK region string (punctuation/whitespace-insensitive) to canonical Region name."""
+    norm = _NON_ALNUM.sub("_", raw.strip().upper()).strip("_")
+    return REGION_ALIASES.get(norm)
+
 
 COUNTRY_ALIASES: dict[str, str] = {
     "ENGLAND": "ENGLAND",
@@ -296,7 +305,7 @@ def _normalize_uk_constraints(
             text = _as_text(raw)
             if not text or text.upper() == "UNKNOWN":
                 continue
-            norm = REGION_ALIASES.get(_canonical_enum_key(text))
+            norm = canonicalize_uk_region_name(text)
             if norm is None:
                 raise GeographyConflictError(f"Unknown region={raw!r}.")
             items.append(("region", norm))

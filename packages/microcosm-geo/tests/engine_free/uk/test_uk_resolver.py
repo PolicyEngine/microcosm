@@ -236,3 +236,15 @@ def test_uk_glengormley_newtownabbey_maps_to_lough_neagh_upper():
     assert res_plum.anchor == "N20001993"
     assert res_plum.attributes["brma"] == "SOUTH_WEST_NI"
     assert lookup("uk", ["N20001993"]).brma[0] == "SOUTH_WEST_NI"
+
+
+def test_uk_region_alias_parity():
+    for alias, expected in (
+        ("Greater London", "LONDON"),
+        ("GREATER_LONDON", "LONDON"),
+        ("YORKSHIRE_HUMBER", "YORKSHIRE"),
+        ("Yorkshire & the Humber", "YORKSHIRE"),
+        ("East", "EAST_OF_ENGLAND"),
+    ):
+        res = resolve("uk", {"region": alias})
+        assert res.attributes["region"] == expected
