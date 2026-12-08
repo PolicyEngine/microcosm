@@ -916,6 +916,7 @@ def _parser() -> argparse.ArgumentParser:
             "overrides."
         ),
     )
+    parser.add_argument("--skip-simulation")
     parser.add_argument(
         "--allow-missing-staging",
         action="store_true",
@@ -1065,6 +1066,59 @@ def _run(args: argparse.Namespace) -> int:
     print(json.dumps(outcome.as_json(), indent=2))
     print(outcome.explanation(), file=sys.stderr)
     return 0 if outcome.succeeded else 1
+
+
+# Outline of tracker 7b · 7's simulation and checks: it names their interface
+# so that their tests fail on their assertions; the next commit implements it.
+
+
+@dataclass(frozen=True)
+class PublishedBuild:
+    repository: str
+    release: str
+    build: str
+    folder: Path
+    release_manifest: Mapping[str, Any]
+    build_manifest: Mapping[str, Any]
+
+
+@dataclass(frozen=True)
+class CheckAfterHandOver:
+    check: str
+    passed: bool
+    detail: str
+
+
+def _simulate_upload(prepared: BuildFolderRelease, *, skip_reason: str | None) -> Any:
+    return None
+
+
+def _download_build_file(repository: str, release: str, build: str, name: str) -> Path:
+    raise FileNotFoundError(name)
+
+
+def _published_build(repository: str, release: str, build: str) -> PublishedBuild:
+    raise FileNotFoundError(build)
+
+
+def _simulate_published(published: PublishedBuild, *, skip_reason: str | None) -> Any:
+    return None
+
+
+def _releases_record(repository: str) -> Any:
+    return None
+
+
+def _check_hub_copies(prepared: BuildFolderRelease, receipt: Any) -> Any:
+    return None
+
+
+def _check_promotion(*_args: Any, **_kwargs: Any) -> Any:
+    return None
+
+
+def promote_main(argv: list[str] | None = None) -> int:
+    return 1
 
 
 if __name__ == "__main__":  # pragma: no cover

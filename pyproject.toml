@@ -111,4 +111,5 @@ markers = [
     "requires_us: needs policyengine-us (the us extra); auto-skipped when absent",
     "requires_uk: needs policyengine-uk (the uk extra); auto-skipped when absent",
     "integration: requires explicit --run-integration collection",
+    "publication_checks: runs the publication command's simulation and its checks after the hand-over with the test's own fakes, instead of the passing ones the build shard's conftest installs",
 ]

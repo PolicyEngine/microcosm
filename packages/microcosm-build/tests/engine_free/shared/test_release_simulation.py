@@ -1,0 +1,634 @@
+"""The baseline a build runs before it is uploaded or promoted (tracker 7b · 7).
+
+``microcosm.build.release_simulation`` plans which files of a build to
+simulate and under which model, policyengine-core and Python versions, runs
+each in a throwaway ``uv`` environment, and refuses a result with an error, a
+missing value, or a zero or negative total. The sampling half of the script
+that runs inside that environment needs only pandas, PyTables and h5py, so it
+runs here; the simulation half needs the country model and never runs here.
+These tests start no ``uv`` environment and never reach the Hub.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import h5py
+import numpy as np
+import pandas as pd
+import pytest
+
+from microcosm.build import release_simulation, release_simulation_script
+from microcosm.data.compatibility_recertification import RECERTIFICATION_RELEASE_TYPE
+
+US_NATIONAL = "microcosm-us-2024-national"
+US_ANNUAL = "microcosm-us-2024-annual"
+UK_NATIONAL = "microcosm-uk-2024-25-national"
+BE_NATIONAL = "microcosm-be-2025-national"
+BUILD = "populace-us-2024-20261208T000000Z"
+REPOSITORY = "policyengine/populace-us"
+US_DATASET = "microcosm_us_2024.h5"
+
+
+def _artifact(path: str, *, kind: str = "microdata", role: str = "dataset") -> dict:
+    return {
+        "path": path,
+        "kind": kind,
+        "role": role,
+        "sha256": "0" * 64,
+        "repo_id": REPOSITORY,
+    }
+
+
+def _manifests(
+    release: str = US_NATIONAL,
+    *,
+    artifacts: dict | None = None,
+    model: tuple[str, str] = ("policyengine-us", "2.145.3"),
+    core: str = "3.36.1",
+    python: str = "3.14.2",
+    **fields,
+) -> tuple[dict, dict]:
+    """A release manifest and a build manifest, as a build records them."""
+    release_manifest = {
+        "release": release,
+        "build": BUILD,
+        "built_with_model_package": {"name": model[0], "version": model[1]},
+        "built_with_core_package": {"name": "policyengine-core", "version": core},
+        "artifacts": artifacts
+        if artifacts is not None
+        else {
+            "dataset": _artifact(US_DATASET),
+            "calibration_diagnostics": _artifact(
+                "calibration_diagnostics.json",
+                kind="diagnostics",
+                role="calibration_diagnostics",
+            ),
+        },
+        **fields,
+    }
+    build_manifest = {
+        "runtime": {"python": python, "policyengine-core": core, model[0]: model[1]}
+    }
+    return release_manifest, build_manifest
+
+
+# --- Which files, under which versions -----------------------------------
+
+
+def test_a_us_build_is_simulated_under_its_own_model_core_and_python() -> None:
+    plan = release_simulation.plan_simulation(*_manifests())
+
+    assert plan.skipped is None
+    assert plan.country == "us"
+    assert plan.environment == release_simulation.SimulationEnvironment(
+        python="3.14",
+        model="policyengine-us",
+        model_version="2.145.3",
+        core_version="3.36.1",
+    )
+    assert plan.datasets == (US_DATASET,)
+
+
+def test_a_us_build_reports_net_income_income_tax_and_the_us_programmes() -> None:
+    plan = release_simulation.plan_simulation(*_manifests())
+
+    assert plan.outputs == (
+        "household_net_income",
+        "income_tax",
+        "snap",
+        "ssi",
+        "eitc",
+        "refundable_ctc",
+        "social_security",
+    )
+
+
+def test_a_uk_build_reports_net_income_income_tax_and_the_uk_benefits() -> None:
+    plan = release_simulation.plan_simulation(
+        *_manifests(
+            UK_NATIONAL,
+            artifacts={"dataset": _artifact("microcosm_uk_2025.h5")},
+            model=("policyengine-uk", "2.179.2"),
+            core="3.34.10",
+            python="3.14.6",
+        )
+    )
+
+    assert plan.country == "uk"
+    assert plan.environment.model == "policyengine-uk"
+    assert plan.environment.python == "3.14"
+    assert plan.outputs == (
+        "household_net_income",
+        "income_tax",
+        "universal_credit",
+        "child_benefit",
+        "state_pension",
+        "pension_credit",
+        "housing_benefit",
+    )
+
+
+def test_a_be_build_skips_the_simulation_and_says_why() -> None:
+    """BE runs on the Axiom rules engine and EUROMOD, not on a PolicyEngine
+    model package, so there is nothing to simulate it with."""
+    release_manifest, build_manifest = _manifests(BE_NATIONAL)
+
+    plan = release_simulation.plan_simulation(release_manifest, build_manifest)
+
+    assert plan.datasets == ()
+    assert "Axiom" in plan.skipped
+    assert "EUROMOD" in plan.skipped
+
+
+def test_a_recertification_is_simulated_under_the_versions_it_claims() -> None:
+    receipt = {
+        "packages": {
+            "policyengine-us": {"version": "2.150.0"},
+            "policyengine-core": {"version": "3.37.0"},
+        }
+    }
+
+    plan = release_simulation.plan_simulation(
+        *_manifests(release_type=RECERTIFICATION_RELEASE_TYPE),
+        recertification_receipt=receipt,
+    )
+
+    assert plan.environment.model_version == "2.150.0"
+    assert plan.environment.core_version == "3.37.0"
+
+
+def test_a_recertification_without_its_loader_receipt_is_refused() -> None:
+    with pytest.raises(ValueError, match="compatibility_recertification_loader"):
+        release_simulation.plan_simulation(
+            *_manifests(release_type=RECERTIFICATION_RELEASE_TYPE)
+        )
+
+
+def test_an_annual_build_simulates_each_projected_year_and_not_its_base() -> None:
+    family = "microcosm_us_2024"
+    release_manifest, build_manifest = _manifests(
+        US_ANNUAL,
+        artifacts={
+            family: _artifact(f"{family}.h5"),
+            "microcosm_us_2025": _artifact("microcosm_us_2025.h5"),
+            "microcosm_us_2026": _artifact("microcosm_us_2026.h5"),
+        },
+        metadata={
+            "dataset_years": {
+                family: {
+                    "2024": family,
+                    "2025": "microcosm_us_2025",
+                    "2026": "microcosm_us_2026",
+                }
+            }
+        },
+    )
+
+    plan = release_simulation.plan_simulation(release_manifest, build_manifest)
+
+    assert plan.datasets == ("microcosm_us_2025.h5", "microcosm_us_2026.h5")
+
+
+def test_a_build_without_a_dataset_file_is_refused() -> None:
+    release_manifest, build_manifest = _manifests(
+        artifacts={
+            "calibration_diagnostics": _artifact(
+                "calibration_diagnostics.json", kind="diagnostics"
+            )
+        }
+    )
+
+    with pytest.raises(ValueError, match="no microdata"):
+        release_simulation.plan_simulation(release_manifest, build_manifest)
+
+
+def test_a_build_manifest_without_its_python_version_is_refused() -> None:
+    release_manifest, build_manifest = _manifests()
+    del build_manifest["runtime"]["python"]
+
+    with pytest.raises(ValueError, match="runtime.python"):
+        release_simulation.plan_simulation(release_manifest, build_manifest)
+
+
+# --- The throwaway environment ---------------------------------------------
+
+
+def test_the_environment_pins_the_python_the_model_and_policyengine_core() -> None:
+    environment = release_simulation.SimulationEnvironment(
+        python="3.14",
+        model="policyengine-us",
+        model_version="2.145.3",
+        core_version="3.36.1",
+    )
+
+    command = release_simulation.environment_command(
+        environment, ["simulate", "--country", "us"], uv="uv"
+    )
+
+    assert command[:5] == ["uv", "run", "--isolated", "--no-project", "--python"]
+    assert command[5] == "3.14"
+    assert ["--with", "policyengine-us==2.145.3"] == command[6:8]
+    assert ["--with", "policyengine-core==3.36.1"] == command[8:10]
+    assert command[10:13] == ["python", "-I", str(release_simulation.SCRIPT)]
+    assert command[13:] == ["simulate", "--country", "us"]
+
+
+def test_the_load_check_installs_microcosm_data_from_this_checkout() -> None:
+    environment = release_simulation.SimulationEnvironment(
+        python="3.14",
+        model="policyengine-us",
+        model_version="2.145.3",
+        core_version="3.36.1",
+    )
+    data_project, diagnostics_project = release_simulation.microcosm_data_projects()
+
+    command = release_simulation.environment_command(
+        environment,
+        ["load"],
+        uv="uv",
+        projects=(data_project, diagnostics_project),
+    )
+
+    assert (data_project / "pyproject.toml").is_file()
+    assert (diagnostics_project / "pyproject.toml").is_file()
+    assert ["--with", str(data_project)] == command[10:12]
+    assert ["--with", str(diagnostics_project)] == command[12:14]
+
+
+# --- Running it, and its verdict --------------------------------------------
+
+
+def _us_plan() -> release_simulation.SimulationPlan:
+    return release_simulation.plan_simulation(*_manifests())
+
+
+def _passing_outputs(plan, **overrides) -> dict:
+    outputs = {
+        variable: {"total": 1.0e9, "missing": 0, "error": None}
+        for variable in plan.outputs
+    }
+    outputs.update(overrides)
+    return outputs
+
+
+def _runner(monkeypatch, *, outputs=None, error=None, exit_code=0, calls=None):
+    """Replace the subprocess with one that writes the script's JSON result."""
+
+    def run(argv, *, timeout):
+        if calls is not None:
+            calls.append(list(argv))
+        output = Path(argv[argv.index("--output") + 1])
+        dataset = argv[argv.index("--dataset") + 1]
+        if exit_code == 0:
+            output.write_text(
+                json.dumps(
+                    {
+                        "dataset": dataset,
+                        "year": 2024,
+                        "households": {"in_file": 345_942, "sampled": 2_000},
+                        "weight_scale": 172.97,
+                        "versions": {
+                            "policyengine-us": "2.145.3",
+                            "policyengine-core": "3.36.1",
+                        },
+                        "outputs": outputs,
+                        "error": error,
+                    }
+                )
+            )
+        return release_simulation.CommandResult(
+            exit_code=exit_code, stderr="Traceback: the model failed to install"
+        )
+
+    monkeypatch.setattr(release_simulation, "_run_in_environment", run)
+
+
+def test_the_simulation_runs_the_sample_of_each_dataset_file(
+    tmp_path, monkeypatch
+) -> None:
+    plan = _us_plan()
+    dataset = tmp_path / US_DATASET
+    dataset.write_bytes(b"h5")
+    calls: list[list[str]] = []
+    _runner(monkeypatch, outputs=_passing_outputs(plan), calls=calls)
+
+    report = release_simulation.simulate(plan, {US_DATASET: dataset}, uv="uv")
+
+    assert report.status == "passed"
+    [argv] = calls
+    assert argv[argv.index("--dataset") + 1] == str(dataset)
+    assert argv[argv.index("--households") + 1] == "2000"
+    assert argv[argv.index("--seed") + 1] == str(release_simulation.SAMPLE_SEED)
+    assert argv[argv.index("--outputs") + 1] == ",".join(plan.outputs)
+    assert report.as_json()["datasets"][0]["name"] == US_DATASET
+
+
+@pytest.mark.parametrize(
+    ("output", "problem"),
+    [
+        ({"total": None, "missing": 0, "error": "KeyError: snap"}, "KeyError"),
+        ({"total": 1.0e9, "missing": 3, "error": None}, "3 missing"),
+        ({"total": 0.0, "missing": 0, "error": None}, "zero or negative"),
+        ({"total": -5.0, "missing": 0, "error": None}, "zero or negative"),
+        ({"total": None, "missing": 0, "error": None}, "no total"),
+    ],
+)
+def test_the_simulation_refuses_an_error_a_missing_value_or_a_nonpositive_total(
+    tmp_path, monkeypatch, output, problem
+) -> None:
+    plan = _us_plan()
+    dataset = tmp_path / US_DATASET
+    dataset.write_bytes(b"h5")
+    _runner(monkeypatch, outputs=_passing_outputs(plan, snap=output))
+
+    report = release_simulation.simulate(plan, {US_DATASET: dataset}, uv="uv")
+
+    assert report.status == "refused"
+    assert "snap" in report.reason
+    assert problem in report.reason
+    with pytest.raises(release_simulation.SimulationRefused, match="snap"):
+        release_simulation.require_passed(report)
+
+
+def test_the_simulation_refuses_an_output_the_script_did_not_report(
+    tmp_path, monkeypatch
+) -> None:
+    plan = _us_plan()
+    dataset = tmp_path / US_DATASET
+    dataset.write_bytes(b"h5")
+    outputs = _passing_outputs(plan)
+    del outputs["eitc"]
+    _runner(monkeypatch, outputs=outputs)
+
+    report = release_simulation.simulate(plan, {US_DATASET: dataset}, uv="uv")
+
+    assert report.status == "refused"
+    assert "eitc" in report.reason
+
+
+def test_the_simulation_refuses_an_error_the_script_reports(
+    tmp_path, monkeypatch
+) -> None:
+    plan = _us_plan()
+    dataset = tmp_path / US_DATASET
+    dataset.write_bytes(b"h5")
+    _runner(monkeypatch, outputs={}, error="ValueError: no household_weight")
+
+    report = release_simulation.simulate(plan, {US_DATASET: dataset}, uv="uv")
+
+    assert report.status == "refused"
+    assert "no household_weight" in report.reason
+
+
+def test_the_simulation_refuses_when_the_environment_fails(
+    tmp_path, monkeypatch
+) -> None:
+    plan = _us_plan()
+    dataset = tmp_path / US_DATASET
+    dataset.write_bytes(b"h5")
+    _runner(monkeypatch, exit_code=2)
+
+    report = release_simulation.simulate(plan, {US_DATASET: dataset}, uv="uv")
+
+    assert report.status == "refused"
+    assert "exited with 2" in report.reason
+    assert "failed to install" in report.reason
+
+
+def test_a_passing_simulation_says_its_totals_on_one_line(
+    tmp_path, monkeypatch
+) -> None:
+    plan = _us_plan()
+    dataset = tmp_path / US_DATASET
+    dataset.write_bytes(b"h5")
+    _runner(monkeypatch, outputs=_passing_outputs(plan))
+
+    summary = release_simulation.simulate(
+        plan, {US_DATASET: dataset}, uv="uv"
+    ).summary()
+
+    assert "\n" not in summary
+    assert "2,000 of 345,942 households" in summary
+    assert "policyengine-us 2.145.3" in summary
+    assert "household_net_income" in summary
+
+
+def test_a_skipped_simulation_records_its_reason() -> None:
+    report = release_simulation.skipped("the model release is not on PyPI yet")
+
+    assert report.status == "skipped"
+    assert report.as_json()["reason"] == "the model release is not on PyPI yet"
+    assert "the model release is not on PyPI yet" in report.summary()
+
+
+def test_a_simulation_is_never_skipped_without_a_reason() -> None:
+    with pytest.raises(ValueError, match="reason"):
+        release_simulation.skipped("  ")
+
+
+def test_the_check_after_promotion_reads_which_build_load_returned(
+    monkeypatch,
+) -> None:
+    calls: list[list[str]] = []
+
+    def run(argv, *, timeout):
+        calls.append(list(argv))
+        output = Path(argv[argv.index("--output") + 1])
+        output.write_text(
+            json.dumps({"release": US_NATIONAL, "build": BUILD, "error": None})
+        )
+        return release_simulation.CommandResult(exit_code=0, stderr="")
+
+    monkeypatch.setattr(release_simulation, "_run_in_environment", run)
+
+    loaded = release_simulation.loaded_build(
+        _us_plan().environment, country="us", year=2024, variant="compact", uv="uv"
+    )
+
+    assert loaded == BUILD
+    [argv] = calls
+    script_arguments = argv[argv.index(str(release_simulation.SCRIPT)) + 1 :]
+    assert script_arguments[0] == "load"
+    assert script_arguments[script_arguments.index("--year") + 1] == "2024"
+    assert script_arguments[script_arguments.index("--variant") + 1] == "compact"
+
+
+# --- The sample, inside the environment -------------------------------------
+
+
+def _uk_like_file(path: Path, households: int = 10) -> None:
+    """A UK-shaped H5: table-format entities, a stored year and root metadata."""
+    household_ids = np.arange(100, 100 + households)
+    household = pd.DataFrame(
+        {
+            "household_id": household_ids,
+            "household_weight": np.linspace(100.0, 1_000.0, households),
+        }
+    )
+    person = pd.DataFrame(
+        {
+            "person_id": np.arange(2 * households),
+            "person_household_id": np.repeat(household_ids, 2),
+            "person_benunit_id": np.repeat(household_ids * 10, 2),
+            "employment_income": np.arange(2 * households, dtype=float),
+        }
+    )
+    benunit = pd.DataFrame({"benunit_id": household_ids * 10})
+    with pd.HDFStore(path, mode="w") as store:
+        store.put("person", person, format="table", data_columns=True)
+        store.put("benunit", benunit, format="table", data_columns=True)
+        store.put("household", household, format="table", data_columns=True)
+        store.put("time_period", pd.Series(["2025"]))
+    with h5py.File(path, mode="r+") as file:
+        file.attrs["energy_price_basis"] = json.dumps({"basis": "ofgem"})
+        file.create_dataset("isa_metadata", data=np.arange(3))
+
+
+def _us_like_file(path: Path, households: int = 10) -> None:
+    """A US-shaped H5 in the fixed format the local-area builds write."""
+    household_ids = np.arange(1, households + 1)
+    household = pd.DataFrame(
+        {
+            "household_id": household_ids,
+            "household_weight": np.full(households, 50.0),
+        }
+    )
+    person = pd.DataFrame(
+        {
+            "person_id": np.arange(households),
+            "person_household_id": household_ids,
+            "person_tax_unit_id": household_ids + 1_000,
+            "person_weight": np.full(households, 50.0),
+        }
+    )
+    tax_unit = pd.DataFrame({"tax_unit_id": household_ids + 1_000})
+    with pd.HDFStore(path, mode="w") as store:
+        store.put("person", person, format="fixed")
+        store.put("household", household, format="fixed")
+        store.put("tax_unit", tax_unit, format="fixed")
+        store.put("_time_period", pd.Series([2024]), format="table")
+
+
+def test_the_sample_keeps_whole_households_and_their_benefit_units(
+    tmp_path,
+) -> None:
+    source, sample = tmp_path / "uk.h5", tmp_path / "sample.h5"
+    _uk_like_file(source)
+
+    description = release_simulation_script.write_sample(
+        source, sample, households=3, seed=release_simulation.SAMPLE_SEED
+    )
+
+    with pd.HDFStore(sample, mode="r") as store:
+        household, person, benunit = (
+            store["household"],
+            store["person"],
+            store["benunit"],
+        )
+    assert len(household) == 3
+    assert set(person["person_household_id"]) == set(household["household_id"])
+    assert len(person) == 6
+    assert set(benunit["benunit_id"]) == set(person["person_benunit_id"])
+    assert description["households"] == {"in_file": 10, "sampled": 3}
+
+
+def test_the_sample_weights_add_up_to_the_files_total_weight(tmp_path) -> None:
+    source, sample = tmp_path / "uk.h5", tmp_path / "sample.h5"
+    _uk_like_file(source)
+
+    release_simulation_script.write_sample(
+        source, sample, households=3, seed=release_simulation.SAMPLE_SEED
+    )
+
+    with pd.HDFStore(source, mode="r") as store:
+        file_total = store["household"]["household_weight"].sum()
+    with pd.HDFStore(sample, mode="r") as store:
+        sample_total = store["household"]["household_weight"].sum()
+    assert sample_total == pytest.approx(file_total)
+
+
+def test_the_sample_scales_every_weight_column_by_the_same_factor(tmp_path) -> None:
+    source, sample = tmp_path / "us.h5", tmp_path / "sample.h5"
+    _us_like_file(source)
+
+    description = release_simulation_script.write_sample(
+        source, sample, households=4, seed=release_simulation.SAMPLE_SEED
+    )
+
+    with pd.HDFStore(sample, mode="r") as store:
+        person_weights = store["person"]["person_weight"]
+    assert description["weight_scale"] == pytest.approx(10 / 4)
+    assert person_weights.tolist() == pytest.approx([50.0 * 10 / 4] * 4)
+
+
+def test_the_sample_keeps_the_stored_year_metadata_and_each_tables_format(
+    tmp_path,
+) -> None:
+    source, sample = tmp_path / "uk.h5", tmp_path / "sample.h5"
+    _uk_like_file(source)
+
+    release_simulation_script.write_sample(
+        source, sample, households=3, seed=release_simulation.SAMPLE_SEED
+    )
+
+    with pd.HDFStore(sample, mode="r") as store:
+        assert store["time_period"].tolist() == ["2025"]
+        assert store.get_storer("person").is_table
+    with h5py.File(sample, mode="r") as file:
+        assert json.loads(file.attrs["energy_price_basis"]) == {"basis": "ofgem"}
+        assert file["isa_metadata"][()].tolist() == [0, 1, 2]
+
+
+def test_the_sample_keeps_the_fixed_format_of_a_local_area_file(tmp_path) -> None:
+    source, sample = tmp_path / "us.h5", tmp_path / "sample.h5"
+    _us_like_file(source)
+
+    release_simulation_script.write_sample(
+        source, sample, households=4, seed=release_simulation.SAMPLE_SEED
+    )
+
+    with pd.HDFStore(sample, mode="r") as store:
+        assert not store.get_storer("person").is_table
+        assert len(store["tax_unit"]) == 4
+
+
+def test_the_same_file_gives_the_same_sample(tmp_path) -> None:
+    source = tmp_path / "uk.h5"
+    _uk_like_file(source, households=50)
+    first, second = tmp_path / "first.h5", tmp_path / "second.h5"
+
+    for sample in (first, second):
+        release_simulation_script.write_sample(
+            source, sample, households=5, seed=release_simulation.SAMPLE_SEED
+        )
+
+    with pd.HDFStore(first, mode="r") as one, pd.HDFStore(second, mode="r") as two:
+        assert one["household"]["household_id"].tolist() == (
+            two["household"]["household_id"].tolist()
+        )
+
+
+def test_a_file_with_fewer_households_than_the_sample_is_used_whole(
+    tmp_path,
+) -> None:
+    source, sample = tmp_path / "uk.h5", tmp_path / "sample.h5"
+    _uk_like_file(source, households=4)
+
+    description = release_simulation_script.write_sample(
+        source, sample, households=2_000, seed=release_simulation.SAMPLE_SEED
+    )
+
+    assert description["households"] == {"in_file": 4, "sampled": 4}
+    assert description["weight_scale"] == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize(
+    ("make_file", "year"), [(_uk_like_file, 2025), (_us_like_file, 2024)]
+)
+def test_the_year_is_the_one_the_file_stores(tmp_path, make_file, year) -> None:
+    source = tmp_path / "data.h5"
+    make_file(source)
+
+    assert release_simulation_script.stored_year(source) == year

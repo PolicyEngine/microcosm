@@ -1191,6 +1191,9 @@ def test_preflight_checks_the_build_without_an_emitter(
     )
 
     assert code == 0
+    # The preflight runs the build's simulation too (tracker 7b · 7), which
+    # the shard's conftest lets pass without uv.
+    assert output.pop("simulation")["status"] == "passed"
     assert output == {
         "valid": True,
         "published": False,
