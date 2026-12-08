@@ -1,0 +1,656 @@
+"""The per-stage cost model the build plans from (tracker task 2.6 · 1).
+
+The model is package data, ``stage_cost_model.json`` beside
+:mod:`microcosm.build.stage_cost_model`. Each entry keeps the three newest
+runs' readings of one stage; each figure is the largest over them, with the
+run it came from. An entry no run has measured says why.
+"""
+
+from __future__ import annotations
+
+import ast
+import copy
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+from microcosm.build import stage_cost_model
+from microcosm.build.stage_cost_model import (
+    LARGE_BATCHES,
+    RUNS_KEPT,
+    SMALL_BATCH_HOUSEHOLDS,
+    SMALL_BATCHES,
+    KeyedReading,
+    StageCostModelError,
+    StageKey,
+    batch_band,
+    load_stage_cost_model,
+    merge_readings,
+    model_document,
+    read_stage_cost_model_document,
+    write_stage_cost_model,
+)
+from microcosm.build.us_runtime import post_export_pool
+
+GIB = 2**30
+MACHINE = {
+    "kind": "local",
+    "os": "Darwin",
+    "architecture": "arm64",
+    "cpu_model": "Apple M5 Max",
+    "logical_cpus": 18,
+    "memory_total_bytes": 128 * GIB,
+}
+PACKAGED = Path(stage_cost_model.__file__).resolve().parent / "stage_cost_model.json"
+
+
+def _reading(
+    run_id: str,
+    ended_at: str,
+    *,
+    tree_bytes: int | None = 10 * GIB,
+    main_bytes: int | None = None,
+    worker_bytes: int | None = None,
+    measure: str = "footprint",
+    cpu_seconds: float | None = 100.0,
+    wall_seconds: float | None = 60.0,
+    batch_size: int | None = None,
+) -> dict[str, object]:
+    def peak(value: int | None) -> dict[str, object] | None:
+        if value is None:
+            return None
+        return {"bytes": value, "measure": measure, "source": "stage_end_figures"}
+
+    return {
+        "run_id": run_id,
+        "run_started_at": ended_at,
+        "stage_ended_at": ended_at,
+        "commit": "c" * 40,
+        "machine": dict(MACHINE),
+        "threads": None,
+        "batch_size": batch_size,
+        "tree_peak": peak(tree_bytes),
+        "main_process_peak": peak(main_bytes),
+        "worker_peak": peak(worker_bytes),
+        "cpu_seconds": (
+            None
+            if cpu_seconds is None
+            else {"seconds": cpu_seconds, "source": "stage_end_figures"}
+        ),
+        "wall_seconds": wall_seconds,
+    }
+
+
+def _entry(
+    stage: str,
+    readings: list[dict[str, object]],
+    *,
+    pipeline: str = "us_fiscal_refresh",
+    run_kind: str = "release",
+    sample_fraction: float = 1.0,
+    band: str | None = None,
+    unmeasured: str | None = None,
+) -> dict[str, object]:
+    return {
+        "pipeline": pipeline,
+        "run_kind": run_kind,
+        "stage": stage,
+        "sample_fraction": sample_fraction,
+        "batch_band": band,
+        "pooled": band is not None,
+        "unmeasured": unmeasured,
+        "readings": readings,
+    }
+
+
+def _found(model, pipeline: str, stage: str, **key):
+    """The model's entry for the stage, which must be there."""
+    entry = model.find(pipeline, stage, **key)
+    assert entry is not None, f"the model has no entry for {pipeline} {stage} {key}"
+    return entry
+
+
+def _figure(entry, name: str):
+    """The entry's figure ``name``, which must be measured."""
+    figure = entry.figure(name)
+    assert figure is not None, f"{entry.key} has no {name}"
+    return figure
+
+
+def _document(*entries: dict[str, object]) -> dict[str, object]:
+    return {
+        "kind": "microcosm_stage_cost_model",
+        "schema_version": 1,
+        "runs_kept": RUNS_KEPT,
+        "entries": list(entries),
+    }
+
+
+# ---------------------------------------------------------------------------
+# The packaged model
+# ---------------------------------------------------------------------------
+
+
+def test_the_package_ships_the_model_and_it_loads() -> None:
+    assert PACKAGED.is_file()
+    model = load_stage_cost_model()
+    assert model.runs_kept == RUNS_KEPT == 3
+    assert model.entries
+    # Every entry keeps at most three readings, one per run.
+    for entry in model.entries:
+        assert len(entry.readings) <= RUNS_KEPT
+        assert len({reading.run_id for reading in entry.readings}) == len(
+            entry.readings
+        )
+
+
+def test_the_packaged_model_is_seeded_from_the_measured_release_build() -> None:
+    """Seeded from the 27 November 2026 release build on the build Mac: its
+    target compilation's process-tree footprint peaked at 82.0 GB."""
+    model = load_stage_cost_model()
+    compilation = model.find(
+        "us_fiscal_refresh", "target_compilation", run_kind="release"
+    )
+    assert compilation is not None and compilation.measured
+    tree_peak = compilation.figure("tree_peak")
+    assert tree_peak is not None
+    assert tree_peak.value == 82_026_701_712
+    assert tree_peak.measure == "footprint"
+    assert tree_peak.run_id == "populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z"
+    # A base step and a local-area staging stage are there too.
+    assert _found(
+        model, "us_puf_support_base", "primary_qrf_chain", run_kind="build"
+    ).measured
+    assert _found(
+        model, "us_acs_multispine_staging", "build_multispine", run_kind="build"
+    ).measured
+
+
+def test_the_packaged_pooled_scoring_entry_is_unmeasured_and_says_why() -> None:
+    """No full-size pooled post-export scoring run has reported, so the pool's
+    entries hold no figures (Anthony, 5 December 2026: only figures recent
+    runs measured), one for each batch band."""
+    model = load_stage_cost_model()
+    for size in (2_000, 5_000):
+        pool = model.find(
+            "us_fiscal_refresh",
+            "post_export_scoring",
+            run_kind="certification",
+            maximum_batch_size=size,
+        )
+        assert pool is not None
+        assert pool.pooled
+        assert pool.key.batch_band == batch_band(size)
+        assert not pool.measured
+        assert pool.readings == ()
+        assert pool.figure("worker_peak") is None
+        assert pool.figure("main_process_peak") is None
+        assert "pooled" in pool.unmeasured
+
+
+def test_a_stage_the_model_lacks_is_none_and_a_sample_run_is_kept_apart() -> None:
+    model = load_stage_cost_model()
+    _found(model, "us_fiscal_refresh", "target_compilation", run_kind="release")
+    assert model.find("us_fiscal_refresh", "no_such_stage", run_kind="release") is None
+    # No 5% run has reported: the full-size figures are not a 5% run's.
+    assert (
+        model.find(
+            "us_fiscal_refresh",
+            "target_compilation",
+            run_kind="release",
+            sample_fraction=0.05,
+        )
+        is None
+    )
+
+
+def test_the_model_module_loaded_from_its_file_reads_the_packaged_model() -> None:
+    """The planner and Route A's supervisor load it from its file, before or
+    without the microcosm packages (as tools/load_host_resources.py does), so
+    it imports only the standard library."""
+    path = Path(stage_cost_model.__file__)
+    imported: set[str] = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            imported.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0:
+            imported.add(str(node.module).split(".")[0])
+    assert imported - {"__future__"} <= set(sys.stdlib_module_names)
+    specification = importlib.util.spec_from_file_location(
+        "_stage_cost_model_by_path", path
+    )
+    module = importlib.util.module_from_spec(specification)
+    sys.modules[specification.name] = module
+    try:
+        specification.loader.exec_module(module)
+        loaded = module.load_stage_cost_model()
+    finally:
+        sys.modules.pop(specification.name, None)
+    assert loaded.entries
+    assert len(loaded.entries) == len(load_stage_cost_model().entries)
+
+
+# ---------------------------------------------------------------------------
+# Figures and batch bands
+# ---------------------------------------------------------------------------
+
+
+def test_each_figure_is_the_largest_over_the_kept_readings_with_its_run() -> None:
+    model = read_stage_cost_model_document(
+        _document(
+            _entry(
+                "calibrating",
+                [
+                    _reading(
+                        "run-c",
+                        "2026-12-03T00:00:00Z",
+                        tree_bytes=30 * GIB,
+                        cpu_seconds=500.0,
+                        wall_seconds=900.0,
+                    ),
+                    _reading(
+                        "run-b",
+                        "2026-12-02T00:00:00Z",
+                        tree_bytes=34 * GIB,
+                        measure="rss",
+                        cpu_seconds=700.0,
+                        wall_seconds=600.0,
+                    ),
+                    _reading(
+                        "run-a",
+                        "2026-12-01T00:00:00Z",
+                        tree_bytes=None,
+                        cpu_seconds=None,
+                        wall_seconds=1_200.0,
+                    ),
+                ],
+            )
+        )
+    )
+    entry = _found(model, "us_fiscal_refresh", "calibrating", run_kind="release")
+    tree = _figure(entry, "tree_peak")
+    assert (tree.value, tree.measure, tree.source, tree.run_id) == (
+        34 * GIB,
+        "rss",
+        "stage_end_figures",
+        "run-b",
+    )
+    assert _figure(entry, "cpu_seconds").value == 700.0
+    assert _figure(entry, "cpu_seconds").run_id == "run-b"
+    wall = _figure(entry, "wall_seconds")
+    assert (wall.value, wall.run_id) == (1_200.0, "run-a")
+    # No reading measured the main process on its own.
+    assert entry.figure("main_process_peak") is None
+    with pytest.raises(KeyError):
+        entry.figure("peak")
+
+
+@pytest.mark.parametrize(
+    ("size", "band"),
+    [
+        (1, SMALL_BATCHES),
+        (SMALL_BATCH_HOUSEHOLDS, SMALL_BATCHES),
+        (SMALL_BATCH_HOUSEHOLDS + 1, LARGE_BATCHES),
+        (5_000, LARGE_BATCHES),
+        # A whole-file batch and a size not known plan as large batches, as
+        # post-export scoring's worker peak does today.
+        (0, LARGE_BATCHES),
+        (None, LARGE_BATCHES),
+    ],
+)
+def test_a_batch_size_falls_in_one_of_two_bands(size, band) -> None:
+    assert batch_band(size) == band
+    assert SMALL_BATCHES == f"up_to_{SMALL_BATCH_HOUSEHOLDS}"
+    assert LARGE_BATCHES == f"over_{SMALL_BATCH_HOUSEHOLDS}"
+
+
+def test_post_export_scoring_reads_the_band_boundary_from_the_model() -> None:
+    assert SMALL_BATCH_HOUSEHOLDS == 2_000
+    assert post_export_pool.SMALL_BATCH_HOUSEHOLDS is SMALL_BATCH_HOUSEHOLDS
+
+
+def test_a_pooled_stage_is_found_by_its_batch_band() -> None:
+    model = read_stage_cost_model_document(
+        _document(
+            _entry(
+                "post_export_scoring",
+                [
+                    _reading(
+                        "small",
+                        "2026-12-04T00:00:00Z",
+                        main_bytes=4 * GIB,
+                        worker_bytes=4 * GIB,
+                        batch_size=2_000,
+                    )
+                ],
+                run_kind="certification",
+                band=SMALL_BATCHES,
+            ),
+            _entry(
+                "post_export_scoring",
+                [
+                    _reading(
+                        "large",
+                        "2026-12-04T00:00:00Z",
+                        main_bytes=4 * GIB,
+                        worker_bytes=6 * GIB,
+                        batch_size=5_000,
+                    )
+                ],
+                run_kind="certification",
+                band=LARGE_BATCHES,
+            ),
+        )
+    )
+
+    def worker(size: int | None) -> int:
+        entry = _found(
+            model,
+            "us_fiscal_refresh",
+            "post_export_scoring",
+            run_kind="certification",
+            maximum_batch_size=size,
+        )
+        return _figure(entry, "worker_peak").value
+
+    assert worker(2_000) == 4 * GIB
+    assert worker(5_000) == 6 * GIB
+    assert worker(None) == 6 * GIB
+
+
+# ---------------------------------------------------------------------------
+# What the loader refuses
+# ---------------------------------------------------------------------------
+
+
+def _valid_document() -> dict[str, object]:
+    return _document(
+        _entry("calibrating", [_reading("run-a", "2026-12-01T00:00:00Z")]),
+        _entry(
+            "post_export_scoring",
+            [],
+            run_kind="certification",
+            band=LARGE_BATCHES,
+            unmeasured="No pooled run has reported.",
+        ),
+    )
+
+
+def _broken(change) -> dict[str, object]:
+    document = copy.deepcopy(_valid_document())
+    change(document)
+    return document
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param(lambda doc: doc.update(kind="other"), id="another kind"),
+        pytest.param(lambda doc: doc.update(schema_version=2), id="another schema"),
+        pytest.param(lambda doc: doc.update(extra=1), id="an unknown key"),
+        pytest.param(lambda doc: doc.update(runs_kept=4), id="another run count"),
+        pytest.param(
+            lambda doc: doc["entries"].append(copy.deepcopy(doc["entries"][0])),
+            id="the same stage twice",
+        ),
+        pytest.param(
+            lambda doc: doc["entries"][0]["readings"].extend(
+                _reading(f"run-{index}", "2026-11-30T00:00:00Z") for index in range(3)
+            ),
+            id="more readings than runs kept",
+        ),
+        pytest.param(
+            lambda doc: doc["entries"][0]["readings"].append(
+                _reading("run-a", "2026-11-30T00:00:00Z")
+            ),
+            id="one run twice",
+        ),
+        pytest.param(
+            lambda doc: doc["entries"][0]["readings"].append(
+                _reading("run-z", "2026-12-02T00:00:00Z")
+            ),
+            id="readings not newest first",
+        ),
+        pytest.param(
+            lambda doc: doc["entries"][0].update(unmeasured="why"),
+            id="a measured entry with a reason it is unmeasured",
+        ),
+        pytest.param(
+            lambda doc: doc["entries"][1].update(unmeasured=None),
+            id="an unmeasured entry without a reason",
+        ),
+        pytest.param(
+            lambda doc: doc["entries"][1].update(pooled=False),
+            id="a batch band on a stage that is not pooled",
+        ),
+        pytest.param(
+            lambda doc: doc["entries"][1].update(batch_band="up_to_3000"),
+            id="an unknown batch band",
+        ),
+        pytest.param(
+            lambda doc: doc["entries"][0].update(sample_fraction=0.0),
+            id="a sample fraction of zero",
+        ),
+        pytest.param(
+            lambda doc: doc["entries"][0]["readings"][0].update(
+                worker_peak={
+                    "bytes": 1,
+                    "measure": "footprint",
+                    "source": "stage_end_figures",
+                }
+            ),
+            id="a worker peak on a stage that is not pooled",
+        ),
+        pytest.param(
+            lambda doc: doc["entries"][0]["readings"][0]["tree_peak"].update(bytes=-1),
+            id="negative bytes",
+        ),
+        pytest.param(
+            lambda doc: doc["entries"][0]["readings"][0]["tree_peak"].update(
+                bytes=True
+            ),
+            id="a boolean for bytes",
+        ),
+        pytest.param(
+            lambda doc: doc["entries"][0]["readings"][0]["tree_peak"].update(
+                measure="resident"
+            ),
+            id="an unknown measure",
+        ),
+        pytest.param(
+            lambda doc: doc["entries"][0]["readings"][0]["tree_peak"].update(
+                source="a document"
+            ),
+            id="an unknown source",
+        ),
+        pytest.param(
+            lambda doc: doc["entries"][0]["readings"][0].update(
+                stage_ended_at="yesterday"
+            ),
+            id="a time that is not one",
+        ),
+        pytest.param(
+            lambda doc: doc["entries"][0]["readings"][0].update(wall_seconds=-1.0),
+            id="negative seconds",
+        ),
+        pytest.param(
+            lambda doc: doc["entries"][0]["readings"][0]["machine"].update(gpu=1),
+            id="an unknown machine field",
+        ),
+    ],
+)
+def test_the_loader_refuses_a_model_that_is_not_one(change) -> None:
+    read_stage_cost_model_document(_valid_document())
+    with pytest.raises(StageCostModelError):
+        read_stage_cost_model_document(_broken(change))
+
+
+def test_a_model_file_written_is_read_back_the_same(tmp_path) -> None:
+    model = read_stage_cost_model_document(_valid_document())
+    path = tmp_path / "model.json"
+    write_stage_cost_model(model, path)
+    text = path.read_text(encoding="utf-8")
+    assert text.endswith("\n")
+    assert json.loads(text) == model_document(model)
+    assert load_stage_cost_model(path) == model
+    # The packaged file is written the same way, so a refresh's diff shows
+    # only what moved.
+    packaged = PACKAGED.read_text(encoding="utf-8")
+    rewritten = tmp_path / "packaged.json"
+    write_stage_cost_model(load_stage_cost_model(), rewritten)
+    assert rewritten.read_text(encoding="utf-8") == packaged
+
+
+# ---------------------------------------------------------------------------
+# Merging new readings (the refresh tool)
+# ---------------------------------------------------------------------------
+
+
+def _keyed(stage: str, reading: dict[str, object], **key) -> KeyedReading:
+    model = read_stage_cost_model_document(_document(_entry(stage, [reading], **key)))
+    assert len(model.entries) == 1
+    entry = model.entries[0]
+    return KeyedReading(key=entry.key, pooled=entry.pooled, reading=entry.readings[0])
+
+
+def test_merging_keeps_the_three_newest_runs_and_reports_what_moved() -> None:
+    model = read_stage_cost_model_document(
+        _document(
+            _entry(
+                "calibrating",
+                [
+                    _reading("run-c", "2026-12-03T00:00:00Z", tree_bytes=20 * GIB),
+                    _reading("run-b", "2026-12-02T00:00:00Z", tree_bytes=40 * GIB),
+                    _reading("run-a", "2026-12-01T00:00:00Z", tree_bytes=30 * GIB),
+                ],
+            )
+        )
+    )
+    new = _keyed(
+        "calibrating", _reading("run-d", "2026-12-04T00:00:00Z", tree_bytes=25 * GIB)
+    )
+    merged, changes = merge_readings(model, [new])
+    entry = _found(merged, "us_fiscal_refresh", "calibrating", run_kind="release")
+    assert [reading.run_id for reading in entry.readings] == ["run-d", "run-c", "run-b"]
+    # run-b's 40 GiB is still among the three newest.
+    assert _figure(entry, "tree_peak").value == 40 * GIB
+    assert not [change for change in changes if change.figure == "tree_peak"]
+
+    newer = _keyed(
+        "calibrating", _reading("run-e", "2026-12-05T00:00:00Z", tree_bytes=22 * GIB)
+    )
+    again, changes = merge_readings(merged, [newer])
+    entry = _found(again, "us_fiscal_refresh", "calibrating", run_kind="release")
+    assert [reading.run_id for reading in entry.readings] == ["run-e", "run-d", "run-c"]
+    # The 40 GiB run dropped out: the largest of the last three is 25 GiB.
+    assert _figure(entry, "tree_peak").value == 25 * GIB
+    moved = [change for change in changes if change.figure == "tree_peak"]
+    assert len(moved) == 1
+    moved = moved[0]
+    assert (moved.before.value, moved.after.value) == (40 * GIB, 25 * GIB)
+    assert moved.key == entry.key
+
+
+def test_merging_a_run_again_replaces_its_reading() -> None:
+    model = read_stage_cost_model_document(
+        _document(
+            _entry(
+                "calibrating",
+                [_reading("run-a", "2026-12-01T00:00:00Z", tree_bytes=30 * GIB)],
+            )
+        )
+    )
+    again = _keyed(
+        "calibrating", _reading("run-a", "2026-12-01T00:00:00Z", tree_bytes=31 * GIB)
+    )
+    merged, _ = merge_readings(model, [again])
+    entry = _found(merged, "us_fiscal_refresh", "calibrating", run_kind="release")
+    assert [reading.run_id for reading in entry.readings] == ["run-a"]
+    assert _figure(entry, "tree_peak").value == 31 * GIB
+
+
+def test_merging_measures_an_unmeasured_entry_and_adds_new_stages() -> None:
+    model = read_stage_cost_model_document(_valid_document())
+    pooled = _keyed(
+        "post_export_scoring",
+        _reading(
+            "pooled-run",
+            "2026-12-06T00:00:00Z",
+            main_bytes=5 * GIB,
+            worker_bytes=6 * GIB,
+            batch_size=5_000,
+        ),
+        run_kind="certification",
+        band=LARGE_BATCHES,
+    )
+    new_stage = _keyed(
+        "materialize",
+        _reading("local-run", "2026-12-06T00:00:00Z"),
+        pipeline="us_acs_local_release",
+        run_kind="build",
+    )
+    merged, changes = merge_readings(model, [pooled, new_stage])
+    pool = _found(
+        merged,
+        "us_fiscal_refresh",
+        "post_export_scoring",
+        run_kind="certification",
+        maximum_batch_size=5_000,
+    )
+    assert pool.measured and pool.unmeasured is None
+    assert _figure(pool, "worker_peak").value == 6 * GIB
+    assert _found(
+        merged, "us_acs_local_release", "materialize", run_kind="build"
+    ).measured
+    # Nothing is ever removed, and the entries stay in one order.
+    assert len(merged.entries) == len(model.entries) + 1
+    keys = [entry.key.sort_key() for entry in merged.entries]
+    assert keys == sorted(keys)
+    assert {change.figure for change in changes if change.key == pool.key} >= {
+        "worker_peak",
+        "main_process_peak",
+    }
+
+
+def test_merging_keeps_sample_fractions_and_batch_bands_apart() -> None:
+    model = read_stage_cost_model_document(
+        _document(
+            _entry(
+                "calibrating",
+                [_reading("full", "2026-12-01T00:00:00Z", tree_bytes=30 * GIB)],
+            )
+        )
+    )
+    sample = _keyed(
+        "calibrating",
+        _reading("sample", "2026-12-02T00:00:00Z", tree_bytes=2 * GIB),
+        sample_fraction=0.05,
+    )
+    merged, _ = merge_readings(model, [sample])
+    full = _found(merged, "us_fiscal_refresh", "calibrating", run_kind="release")
+    five = _found(
+        merged,
+        "us_fiscal_refresh",
+        "calibrating",
+        run_kind="release",
+        sample_fraction=0.05,
+    )
+    assert [reading.run_id for reading in full.readings] == ["full"]
+    assert [reading.run_id for reading in five.readings] == ["sample"]
+
+
+def test_merging_refuses_a_reading_that_calls_a_pooled_stage_unpooled() -> None:
+    model = read_stage_cost_model_document(_valid_document())
+    reading = _keyed("calibrating", _reading("run-b", "2026-12-02T00:00:00Z")).reading
+    key = StageKey(
+        pipeline="us_fiscal_refresh",
+        run_kind="certification",
+        stage="post_export_scoring",
+        sample_fraction=1.0,
+        batch_band=LARGE_BATCHES,
+    )
+    with pytest.raises(StageCostModelError):
+        merge_readings(model, [KeyedReading(key=key, pooled=False, reading=reading)])

@@ -46,6 +46,7 @@ __all__ = [
     "build_folder_release_manifest",
     "publication_commands",
     "referenced_build",
+    "refresh_checksum_ledger",
     "require_offered_build",
     "rewrite_release_dir",
 ]
@@ -191,12 +192,22 @@ def rewrite_release_dir(release_dir: Path | str, *, build: str) -> Path:
                 _serialized(rewrite(manifest, release=release, build=build))
             )
             rewritten.add(name)
+    refresh_checksum_ledger(release_dir, rewritten)
+    return release_dir
+
+
+def refresh_checksum_ledger(release_dir: Path | str, names: set[str]) -> None:
+    """Give the checksum ledger's lines for ``names`` their files' digests.
+
+    A directory without a ledger is left as it is, and so are the ledger's
+    lines for other files.
+    """
+    release_dir = Path(release_dir)
     ledger_path = release_dir / CHECKSUMS_FILE
     if ledger_path.is_file():
         ledger_path.write_text(
-            _refreshed_ledger(release_dir, ledger_path.read_text(), rewritten)
+            _refreshed_ledger(release_dir, ledger_path.read_text(), set(names))
         )
-    return release_dir
 
 
 def publication_commands(
