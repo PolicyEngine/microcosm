@@ -40,7 +40,7 @@ def test_uk_dense_posture_mirrors_the_ruled_constants() -> None:
     posture = UK_ROWWISE_DENSE_POSTURE
     assert posture.role == "dense"
     assert posture.doctrine is UK_LOCAL_SOLVE_DOCTRINE
-    assert posture.clone_count == UK_LOCAL_CLONE_COUNT == 4
+    assert posture.clone_count == UK_LOCAL_CLONE_COUNT == 5
     # microcosm#1765: the local line pools three FRS years.
     assert (
         posture.frs_vintages
@@ -91,7 +91,7 @@ def test_uk_dense_posture_mirrors_the_ruled_constants() -> None:
         "scale_rule": "default_target_loss_scales_with_family_floors",
         "target_weight_rule": "nation_grain_family_equal_sqrt_count",
         "solve_epochs": 2000,
-        "clone_count": 4,
+        "clone_count": 5,
         "frs_vintages": ["2022_23", "2023_24", "2024_25"],
     }
 

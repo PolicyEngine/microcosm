@@ -591,7 +591,7 @@ def _as_release_spine(sidecar_path, block) -> None:
 def test_a_release_candidate_prepares_on_a_release_spine_at_the_doctrines_k(
     tmp_path, toy_ladder, stand_in_engine, monkeypatch
 ):
-    """A release candidate builds on a bound spine of the doctrine's 4
+    """A release candidate builds on a bound spine of the doctrine's 5
     geographic clones over its three FRS years (microcosm#1765) that the
     spine build made as a release candidate, whose geography binding is a
     release's, on the supports the register lists, under the definition they
@@ -611,15 +611,15 @@ def test_a_release_candidate_prepares_on_a_release_spine_at_the_doctrines_k(
     _as_release_spine(args.input_sidecar, block)
     prepared = cli.prepare_full_build(args)
     assert prepared.bindings["release_candidate"] is True
-    assert prepared.bindings["spine"]["geographic_clone_count"] == 4
+    assert prepared.bindings["spine"]["geographic_clone_count"] == 5
     assert prepared.bindings["spine"]["frs_vintages"] == [
         "2022_23",
         "2023_24",
         "2024_25",
     ]
     assert prepared.bindings["spine"]["release_posture"] == "release_candidate"
-    assert prepared.bindings["geography"] == {**block, "geographic_clone_count": 4}
-    assert args.n_clones == 4
+    assert prepared.bindings["geography"] == {**block, "geographic_clone_count": 5}
+    assert args.n_clones == 5
 
 
 def _edit_sidecar(sidecar_path, change) -> None:
@@ -697,14 +697,14 @@ _OLD_KNOTS = (
             7,
             "release_candidate",
             None,
-            ["its geographic clone count is K = 7, not the doctrine's K = 4"],
+            ["its geographic clone count is K = 7, not the doctrine's K = 5"],
         ),
-        (4, "development", None, ["it was not built as a release candidate"]),
-        (4, "release_candidate", _legacy_assignment, _BINDING_FAILURES[:1]),
-        (4, "release_candidate", _zero_digest, [_ZERO_DIGEST]),
-        (4, "release_candidate", _old_knots, [_OLD_KNOTS]),
+        (5, "development", None, ["it was not built as a release candidate"]),
+        (5, "release_candidate", _legacy_assignment, _BINDING_FAILURES[:1]),
+        (5, "release_candidate", _zero_digest, [_ZERO_DIGEST]),
+        (5, "release_candidate", _old_knots, [_OLD_KNOTS]),
         (
-            4,
+            5,
             "release_candidate",
             _old_adult_table,
             [
@@ -713,7 +713,7 @@ _OLD_KNOTS = (
             ],
         ),
         (
-            4,
+            5,
             "release_candidate",
             _anchor_year_alone,
             [
@@ -726,7 +726,7 @@ _OLD_KNOTS = (
             "development",
             _all_edits,
             [
-                "its geographic clone count is K = 1, not the doctrine's K = 4",
+                "its geographic clone count is K = 1, not the doctrine's K = 5",
                 "it was not built as a release candidate",
                 _ZERO_DIGEST,
                 _OLD_KNOTS,
@@ -814,7 +814,7 @@ def test_a_release_candidates_supports_are_held_before_any_input_is_read(
         toy_ladder[1],
         "--release-candidate",
         *supports[:2],
-        clones=4,
+        clones=5,
         posture="release_candidate",
         frs_vintages=UK_LOCAL_FRS_YEARS,
     )
@@ -835,7 +835,7 @@ def test_a_release_candidates_supports_are_held_before_any_input_is_read(
         "--spine-support-ew",
         str(other),
         *supports[2:],
-        clones=4,
+        clones=5,
         posture="release_candidate",
         frs_vintages=UK_LOCAL_FRS_YEARS,
     )
@@ -847,7 +847,7 @@ def test_a_release_candidates_supports_are_held_before_any_input_is_read(
         "register's (microcosm#931)."
     )
     unread = _checkpoint_request(
-        tmp_path / "unread", toy_ladder[1], *supports, clones=4
+        tmp_path / "unread", toy_ladder[1], *supports, clones=5
     )
     with pytest.raises(ValueError) as refused:
         cli.prepare_full_build(unread)
@@ -859,7 +859,7 @@ def test_a_release_candidates_supports_are_held_before_any_input_is_read(
     )
 
 
-@pytest.mark.parametrize("clones", [4, 7])
+@pytest.mark.parametrize("clones", [5, 7])
 def test_a_release_candidate_on_a_spine_request_is_refused(
     spine_request, monkeypatch, clones
 ):
@@ -881,9 +881,9 @@ def test_a_release_candidate_on_a_spine_request_is_refused(
     failures = [
         *(
             []
-            if clones == 4
+            if clones == 5
             else [
-                f"its geographic clone count is K = {clones}, not the doctrine's K = 4"
+                f"its geographic clone count is K = {clones}, not the doctrine's K = 5"
             ]
         ),
         # The synthetic fixture holds one FRS year (microcosm#1765).

@@ -2092,7 +2092,7 @@ def test_the_spine_command_names_pooled_years_and_each_years_directory():
 
     dense = cut.dense_spine_argv(paths, python="py")
 
-    assert dense[dense.index("--n-clones") + 1] == "4"
+    assert dense[dense.index("--n-clones") + 1] == "5"
 
     start = dense.index("--frs-years")
     assert dense[start + 1 : start + 4] == ["2022_23", "2023_24", "2024_25"]

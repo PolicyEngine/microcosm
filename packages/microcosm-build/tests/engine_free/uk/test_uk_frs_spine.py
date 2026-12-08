@@ -3832,7 +3832,7 @@ def test_a_release_candidate_spine_takes_one_clone_or_the_dense_releases_k(
 ) -> None:
     """A release candidate builds the spine at one geographic clone on the
     anchor FRS year, as the national line does, or, on a geography-first
-    roster, at the dense release's 4 on the local line's three years
+    roster, at the dense release's 5 on the local line's three years
     (microcosm#931, microcosm#1765); any other count is refused on either
     line's years, by the parser and by the preparation the full build hands a
     spine request it has marked a release candidate after parsing it."""
@@ -3846,7 +3846,7 @@ def test_a_release_candidate_spine_takes_one_clone_or_the_dense_releases_k(
         refusal = (
             "--release-candidate builds a release line's recipe: the national "
             "FRS years ['2024_25'] at --n-clones 1, or the local FRS years "
-            "['2022_23', '2023_24', '2024_25'] at --n-clones 4 on a "
+            "['2022_23', '2023_24', '2024_25'] at --n-clones 5 on a "
             f"geography-first roster; this spine asks for {asked} at {clones} "
             "(microcosm#1765)."
         )
@@ -3965,7 +3965,7 @@ def test_a_release_candidate_pools_only_a_release_lines_years(
 ) -> None:
     """A release candidate is a release line's recipe: years and K together.
     The national line reads the anchor alone at one clone, and the local line
-    its three years at the dense release's 4; every other pair is refused,
+    its three years at the dense release's 5; every other pair is refused,
     the anchor alone at the dense K and the three years at one clone among
     them, naming years and clone counts only (microcosm#1765)."""
 
@@ -3975,11 +3975,11 @@ def test_a_release_candidate_pools_only_a_release_lines_years(
     )
     pooled = ("--frs-years", "2022", "2023", "2024")
     refused = (
-        ((), "4", "['2024_25'] at 4"),
+        ((), "5", "['2024_25'] at 5"),
         ((), "15", "['2024_25'] at 15"),
         (pooled, "1", "['2022_23', '2023_24', '2024_25'] at 1"),
         (pooled, "15", "['2022_23', '2023_24', '2024_25'] at 15"),
-        (("--frs-years", "2023", "2024"), "4", "['2023_24', '2024_25'] at 4"),
+        (("--frs-years", "2023", "2024"), "5", "['2023_24', '2024_25'] at 5"),
     )
     for years, clones, asked in refused:
         with pytest.raises(SystemExit):
@@ -3992,12 +3992,12 @@ def test_a_release_candidate_pools_only_a_release_lines_years(
     # Each line's own recipe: the packaged spec's roster is geography-first.
     assert tool._release_candidate_recipe_refusal(("2024_25",), 1) is None
     assert (
-        tool._release_candidate_recipe_refusal(("2022_23", "2023_24", "2024_25"), 4)
+        tool._release_candidate_recipe_refusal(("2022_23", "2023_24", "2024_25"), 5)
         is None
     )
-    local = tool._parse_args([*base, *pooled, "--release-candidate", "--n-clones", "4"])
+    local = tool._parse_args([*base, *pooled, "--release-candidate", "--n-clones", "5"])
     assert (local.n_clones, local.frs_pool.vintages) == (
-        4,
+        5,
         ("2022_23", "2023_24", "2024_25"),
     )
 
@@ -4043,10 +4043,10 @@ def test_a_release_candidate_spine_takes_the_dense_k_only_on_a_geography_first_r
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """At the dense release's 4 clones, on the local line's three FRS years
+    """At the dense release's 5 clones, on the local line's three FRS years
     (microcosm#1765), a release-candidate spine needs a geography-first
     roster, one whose stages give every clone its area (microcosm#931, C-38):
-    the parser and the preparation refuse 4 on a roster that lacks them,
+    the parser and the preparation refuse 5 on a roster that lacks them,
     naming what it lacks and nothing else, and accept it on a geography-first
     one. The check reads the packaged spec's roster, so it switches on by
     itself once the spec declares its area stages."""
@@ -4059,7 +4059,7 @@ def test_a_release_candidate_spine_takes_the_dense_k_only_on_a_geography_first_r
         tmp_path, tmp_path / "spine.h5", tmp_path / "put2223uk.tab", tmp_path / "x"
     )
     pooled = ("--frs-years", "2022", "2023", "2024")
-    release = [*base, *pooled, "--release-candidate", "--n-clones", "4"]
+    release = [*base, *pooled, "--release-candidate", "--n-clones", "5"]
     # A roster before the area stages: the clone-first stages and the WAS
     # chain without its localiser.
     pre_geography = (
@@ -4068,7 +4068,7 @@ def test_a_release_candidate_spine_takes_the_dense_k_only_on_a_geography_first_r
     )
     monkeypatch.setattr(tool, "spec_roster", lambda spec: pre_geography)
     expected = (
-        "--release-candidate builds the spine at the dense release's 4 "
+        "--release-candidate builds the spine at the dense release's 5 "
         "geographic clones only on a geography-first roster, one that assigns "
         "every geographic clone its area (microcosm#931); the packaged UK "
         "spec's roster lacks: stage atomic_area_assign; stage local_authority; "
@@ -4080,24 +4080,24 @@ def test_a_release_candidate_spine_takes_the_dense_k_only_on_a_geography_first_r
     with pytest.raises(SystemExit):
         tool._parse_args(release)
     assert expected in capsys.readouterr().err
-    requested = tool._parse_args([*base, *pooled, "--n-clones", "4"])
+    requested = tool._parse_args([*base, *pooled, "--n-clones", "5"])
     requested.release_candidate = True
     with pytest.raises(ValueError) as refused:
         tool.prepare_uk_spine_execution(requested)
     assert str(refused.value) == expected
     monkeypatch.setattr(tool, "spec_roster", lambda spec: _geography_first_roster())
-    assert tool._parse_args(release).n_clones == 4
-    assert tool._release_candidate_clones_refusal(4) is None
+    assert tool._parse_args(release).n_clones == 5
+    assert tool._release_candidate_clones_refusal(5) is None
     assert tool._release_candidate_clones_refusal(7) is not None
     # The packaged spec's roster is geography-first, the WAS chain's
-    # main-residence localiser included, so it takes 4 (microcosm#931).
+    # main-residence localiser included, so it takes 5 (microcosm#931).
     monkeypatch.setattr(tool, "spec_roster", spec_roster)
     packaged = roster_failures(
         *spec_roster(load_country_spec("uk")), from_sidecar=False
     )
     assert packaged == ()
-    assert tool._release_candidate_clones_refusal(4) is None
-    assert tool._parse_args(release).n_clones == 4
+    assert tool._release_candidate_clones_refusal(5) is None
+    assert tool._parse_args(release).n_clones == 5
 
 
 def test_driver_refuses_a_clone_count_its_synthetic_fixture_does_not_make(

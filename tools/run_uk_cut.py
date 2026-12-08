@@ -12,7 +12,7 @@ can cut at the policyengine-uk version their checkout locks::
     uv run --no-sync python tools/run_uk_cut.py preflight --label sat24
     uv run --no-sync python tools/run_uk_cut.py all --label sat24
     uv run --no-sync python tools/run_uk_cut.py all --label sat24 --publish
-    uv run --no-sync python tools/run_uk_cut.py dense-spine --label k4-pooled
+    uv run --no-sync python tools/run_uk_cut.py dense-spine --label k5-pooled
 
 ``dense-spine`` builds only the dense line's spine (microcosm#931): a
 release candidate at the local doctrine's geographic clones and FRS years

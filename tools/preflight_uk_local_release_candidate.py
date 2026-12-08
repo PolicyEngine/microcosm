@@ -14,7 +14,7 @@ Two postures, both fail-closed and both printing every failure by name:
            the doctrine's draw, floor and refit penalty, selected by a size
            search in the doctrine's L0 bracket), the spine's geography
            binding a release's (the atomic law on the conditioned supports
-           ``sources.yaml`` registers, at the doctrine's 4 clones, the
+           ``sources.yaml`` registers, at the doctrine's 5 clones, the
            run's ``n_clones``; microcosm#931), the doctrine's three pooled
            FRS years (microcosm#1765), the A15 census household
            uprating and A17 tenure application and the
@@ -95,7 +95,7 @@ def check_env(
         ruled = (
             10.0,
             "nation_grain_family_equal_sqrt_count",
-            4,
+            5,
             2000,
             SIZE_DOCTRINE["dataset_households"],
             SIZE_SEARCH_BRACKET["lower"],
@@ -250,7 +250,7 @@ def check_candidate_dir(candidate_dir: Path, *, today: date | None = None) -> li
         "max_weight_ratio": 10.0,
         "target_weight_rule": "nation_grain_family_equal_sqrt_count",
         "solve_epochs": 2000,
-        "clone_count": 4,
+        "clone_count": 5,
         "frs_vintages": ["2022_23", "2023_24", "2024_25"],
     }
     for key, value in expected.items():
@@ -258,9 +258,9 @@ def check_candidate_dir(candidate_dir: Path, *, today: date | None = None) -> li
             failures.append(
                 f"doctrine.{key} = {doctrine.get(key)!r}, expected {value!r}."
             )
-    if parameters.get("epochs") != 2000 or parameters.get("n_clones") != 4:
+    if parameters.get("epochs") != 2000 or parameters.get("n_clones") != 5:
         failures.append(
-            f"run parameters epochs={parameters.get('epochs')} n_clones={parameters.get('n_clones')} are not the doctrine's 2000 / 4."
+            f"run parameters epochs={parameters.get('epochs')} n_clones={parameters.get('n_clones')} are not the doctrine's 2000 / 5."
         )
     if parameters.get("selection_l2") is not None:
         failures.append("a selection L2 penalty was applied (candidate-only).")

@@ -50,10 +50,10 @@ the gates stood on. See [Optional diagnostics](#optional-diagnostics-microcosm13
   diagnostics to the collector. These come from your shell.
 - The Ledger consumer artifact, the OA ladder, and the spine H5 with its
   sidecars: a geography-first spine of the doctrine's local recipe, the three
-  pooled FRS years 2022-23, 2023-24 and 2024-25 at 4 geographic clones,
+  pooled FRS years 2022-23, 2023-24 and 2024-25 at 5 geographic clones,
   unsampled, built as a release candidate on the three conditioned atomic-area
   supports `sources.yaml` registers (`tools/build_uk_frs_spine.py
-  --release-candidate --n-clones 4 --frs-years 2022_23 2023_24 2024_25
+  --release-candidate --n-clones 5 --frs-years 2022_23 2023_24 2024_25
   --frs-raw-dir 2022_23=<dir> --frs-raw-dir 2023_24=<dir>
   --atomic-support-ew <file> --atomic-support-scotland <file>
   --atomic-support-ni <file>`, with the licensed inputs; `tools/run_uk_cut.py
@@ -154,7 +154,7 @@ manifest, and refuses the national role's flags. The clone count K is the
 bound spine's; `--n-clones` only asserts it. `--release-candidate` pins
 the doctrine (bound 10, `nation_grain_family_equal_sqrt_count`, 2000
 epochs) and builds only on an unsampled spine of the local recipe (three FRS
-years at 4 clones), built as a release candidate, whose geography binding is
+years at 5 clones), built as a release candidate, whose geography binding is
 a release's (microcosm#931, microcosm#1765).
 The rotated holdout runs only with `--rotated-holdout` (an opt-in,
 report-only diagnostic; `--skip-holdout` no longer exists, and the national
@@ -187,8 +187,8 @@ about 3 hours (2,000 epochs over 1.6 million households, M1 Max), each of three
 size-search probes about as long, and the build peaked at 24.7 GiB (the
 2026-10-11 100,000-household candidate). At K=15 the pool is 60 % of that size,
 and the rowwise tool measured about 3.5 hours and 10 GB for an unsized build.
-The pooled spine at K=4 holds about as many rows as K=15 on one FRS year
-(microcosm#1765); its first build measures its own figures.
+The pooled spine at K=5 holds about a fifth more FRS household rows than
+K=15 on one FRS year (microcosm#1765); its first build measures its own figures.
 A run with `--rotated-holdout` also runs the holdout, which repeats the dense
 solve in each of its five folds, and in a sized build the size search and
 refit too. Since microcosm#901 the
@@ -508,7 +508,7 @@ one block per clone that the build recorded exact), the doctrine values (for a
 sized run, the size doctrine, a realized count equal to the request and the
 size search's L0 bracket), the spine's geography binding (`geography.assignment`:
 the atomic law on exactly the conditioned supports `sources.yaml` registers,
-on the spine's area stream, at the doctrine's 4 clones, the run's `n_clones`),
+on the spine's area stream, at the doctrine's 5 clones, the run's `n_clones`),
 the doctrine's three FRS years (`doctrine.frs_vintages`; microcosm#1765),
 the A15 census household uprating and A17 tenure
 application, the measure exclusions and their windows, the holdout (recorded

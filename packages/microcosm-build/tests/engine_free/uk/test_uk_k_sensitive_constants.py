@@ -782,8 +782,8 @@ K_SENSITIVE_CONSTANTS: tuple[KSensitiveConstant, ...] = (
             "bound spine with its K clones (#931), so an area holds K times "
             "its rows at one clone; "
             "releases run at the doctrine's K only, and the floor was set "
-            "at K = 15 on one FRS year, whose candidate rows K = 4 on three "
-            "pooled years nearly matches (microcosm#1765)"
+            "at K = 15 on one FRS year, whose candidate rows K = 5 on three "
+            "pooled years exceeds by a fifth (microcosm#1765)"
         ),
         gate_parameters=frozenset({("uk_local_area_support", "minimum_rows")}),
     ),
@@ -803,8 +803,8 @@ K_SENSITIVE_CONSTANTS: tuple[KSensitiveConstant, ...] = (
             "dense pool, where a source's K clones are K rows at 1 / K of its "
             "weight, so it grows with K as the row floor does; "
             "releases run at the doctrine's K only, and the floor was set "
-            "at K = 15 on one FRS year, whose candidate rows K = 4 on three "
-            "pooled years nearly matches (microcosm#1765)"
+            "at K = 15 on one FRS year, whose candidate rows K = 5 on three "
+            "pooled years exceeds by a fifth (microcosm#1765)"
         ),
     ),
     KSensitiveConstant(
@@ -824,8 +824,8 @@ K_SENSITIVE_CONSTANTS: tuple[KSensitiveConstant, ...] = (
             "K clones are placed apart, so an area meets more sources as K "
             "grows; "
             "releases run at the doctrine's K only, and the floor was set "
-            "at K = 15 on one FRS year, whose candidate rows K = 4 on three "
-            "pooled years nearly matches (microcosm#1765)"
+            "at K = 15 on one FRS year, whose candidate rows K = 5 on three "
+            "pooled years exceeds by a fifth (microcosm#1765)"
         ),
         gate_parameters=frozenset(
             {("uk_local_area_support", "minimum_distinct_sources")}

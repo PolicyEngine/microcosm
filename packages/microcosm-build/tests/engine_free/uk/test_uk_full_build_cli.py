@@ -257,7 +257,7 @@ def test_release_role_is_required_and_supplies_the_dense_posture(tmp_path):
         posture.epochs,
         posture.learning_rate,
     )
-    assert (posture.clone_count, args.epochs, args.learning_rate) == (4, 2000, 0.15)
+    assert (posture.clone_count, args.epochs, args.learning_rate) == (5, 2000, 0.15)
     # The dense line's K is its spine's, set at preparation (microcosm#931);
     # the doctrine's clone count stays in the recorded doctrine bounds.
     assert args.n_clones is None
@@ -1672,7 +1672,7 @@ def test_dense_run_projects_the_rowwise_candidate_manifest(tmp_path):
         == cli.UK_ROWWISE_DENSE_POSTURE.doctrine_bounds()
     )
     assert (manifest["parameters"]["n_clones"], manifest["parameters"]["epochs"]) == (
-        4,
+        5,
         2000,
     )
     # The doctrine block names the local line's pooled FRS years
@@ -1688,7 +1688,7 @@ def test_dense_run_projects_the_rowwise_candidate_manifest(tmp_path):
     spine = build.bindings["spine"]
     assert manifest["sampling"] == spine["sampling"]
     assert manifest["identity"]["sampling"] == spine["sampling"]
-    assert manifest["geography"]["assignment"] == synthetic_geography_binding(4)
+    assert manifest["geography"]["assignment"] == synthetic_geography_binding(5)
     assert manifest["geography"]["ladder_gate"]["phase"] == "post_calibration"
     assert manifest["geography"]["ladder_gate"]["passed"] is True
     assert manifest["gate"] == manifest["geography"]["ladder_gate"]
@@ -4451,10 +4451,10 @@ def test_sized_dense_builds_take_the_doctrine_size_defaults(tmp_path):
     assert cli.cli_size_l2(explicit, "refit") is None
 
 
-def test_the_doctrine_is_k4_on_three_frs_years_2000_epochs_nation_grain():
+def test_the_doctrine_is_k5_on_three_frs_years_2000_epochs_nation_grain():
     from microcosm.build.uk_runtime import local_doctrine as doctrine
 
-    assert doctrine.UK_LOCAL_CLONE_COUNT == 4
+    assert doctrine.UK_LOCAL_CLONE_COUNT == 5
     assert doctrine.UK_LOCAL_FRS_YEARS == ("2022_23", "2023_24", "2024_25")
     assert doctrine.UK_LOCAL_SOLVE_EPOCHS == 2000
     assert doctrine.UK_LOCAL_SOLVE_DOCTRINE.target_weight_rule == (
