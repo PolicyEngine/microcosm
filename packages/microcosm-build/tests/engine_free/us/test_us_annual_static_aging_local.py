@@ -805,7 +805,8 @@ def test_an_adam_build_passes_static_aging_the_previous_arguments(
     tmp_path, monkeypatch
 ):
     """The default build's static_aging call and settings are those of the
-    builder before raking existed, plus the recorded method."""
+    builder before raking existed, plus the method, named so that a change of
+    the library's default cannot change the build."""
     install_engine_stand_ins(monkeypatch)
     kwargs = local_build_kwargs(tmp_path)
     calls: list = []
@@ -825,6 +826,7 @@ def test_an_adam_build_passes_static_aging_the_previous_arguments(
         "demographics",
         "series",
         "column_series",
+        "method",
         "epochs",
         "seed",
         "max_weight_ratio",
@@ -832,6 +834,7 @@ def test_an_adam_build_passes_static_aging_the_previous_arguments(
         "learning_rate",
         "l2_lambda",
     }
+    assert options["method"] == "adam"
     assert (options["epochs"], options["seed"], options["max_weight_ratio"]) == (
         2,
         0,

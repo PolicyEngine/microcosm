@@ -812,9 +812,19 @@ def _rake(
             f"on supported records: {', '.join(zero[:10])}."
         )
     base = np.asarray(frame.weights_for(weight_entity).values, dtype=np.float64)
-    matrix = sparse.csr_matrix(np.column_stack(columns)) if columns else None
-    if matrix is None:
+    if not columns:
         raise ValueError("Static aging found no supported cell to target.")
+    # Built sparse column by column: a dense records-by-cells copy would
+    # double the memory the cells' count vectors already take.
+    nonzero = [np.flatnonzero(counts) for counts in columns]
+    matrix = sparse.csc_matrix(
+        (
+            np.concatenate([c[i] for c, i in zip(columns, nonzero, strict=True)]),
+            np.concatenate(nonzero),
+            np.concatenate([[0], np.cumsum([i.size for i in nonzero])]),
+        ),
+        shape=(base.size, len(columns)),
+    ).tocsr()
     raked = bounded_raking(
         matrix,
         values,

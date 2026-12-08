@@ -339,3 +339,64 @@ def test_model_provenance_requires_imported_clean_pinned_source(tmp_path, monkey
     source_file.write_text("# edited\n")
     with pytest.raises(ValueError, match="clean, committed"):
         annual._model_provenance(**kwargs)
+
+
+def test_a_national_raking_build_with_the_marital_margin(inputs):
+    """The national line ages the full frame. Raking meets the age and sex
+    cells and the marital split within them exactly; the marital columns reach
+    static aging but never the written files."""
+    base = inputs["base_h5"]
+    with pd.HDFStore(base, "r") as store:
+        tables = {
+            entity: read_frame_table(store, entity) for entity in US_SCHEMA.entities
+        }
+    tables["person"]["A_MARITL"] = [1, 1, 7]  # married, married, never married
+    with pd.HDFStore(base, "w") as store:
+        for entity, table in tables.items():
+            put_frame_table(
+                store, entity, table, preferred_format="table", data_columns=True
+            )
+        store.put("_time_period", pd.Series([2024]), format="table")
+    ssa = pd.read_csv(inputs["ssa_csv"])
+    # Married men grow from 2 to 4 while never-married men stay at 2; every
+    # woman is married.
+    ssa["M Mar"] = [2, 3, 4]
+    ssa["M Sin"] = [2, 2, 2]
+    ssa["F Mar"] = ssa["F Tot"]
+    ssa["F Sin"] = 0
+    for column in ("M Wid", "M Div", "F Wid", "F Div"):
+        ssa[column] = 0
+    ssa.to_csv(inputs["ssa_csv"], index=False)
+    options = {key: value for key, value in inputs.items() if key != "epochs"}
+    options["base_sha256"] = annual._sha256(base)
+    options["ssa_sha256"] = annual._sha256(inputs["ssa_csv"])
+
+    manifest = annual.build_annual_static_aging(
+        **options, aging_method="raking", marital_margin=True
+    )
+
+    assert manifest["settings"]["aging_method"] == "raking"
+    assert "marital_margin" in manifest["settings"]
+    output = inputs["output_dir"]
+    # Each sex's target is its base count times SSA's growth; within men, the
+    # base split (1 married, 3 never married) times each status's growth is
+    # rescaled to the men's target. Each person is a household of their own.
+    expected = {
+        2025: [5 * 1.5 / 4.5, 3.0, 5 * 3 / 4.5],
+        2026: [6 * 2 / 5, 4.0, 6 * 3 / 5],
+    }
+    for year, weights in expected.items():
+        with pd.HDFStore(output / f"microcosm_us_{year}.h5", "r") as store:
+            household = read_frame_table(store, "household")
+            person = read_frame_table(store, "person")
+        np.testing.assert_allclose(household["household_weight"], weights, rtol=1e-9)
+        assert person["A_MARITL"].tolist() == [1, 1, 7]
+        assert not any(column.startswith("_ssa_") for column in person.columns)
+        receipt = json.loads((output / f"projection_{year}.json").read_text())
+        assert receipt["raking"]["max_relative_error"] <= 1e-9
+        assert receipt["weight_shift"]["max_margin_error"] <= 1e-9
+        fit = pd.DataFrame(receipt["marital_fit"])
+        positive = fit["target"] > 0
+        np.testing.assert_allclose(
+            fit.loc[positive, "achieved"], fit.loc[positive, "target"], rtol=1e-9
+        )

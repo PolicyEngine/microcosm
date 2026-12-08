@@ -1060,6 +1060,7 @@ def build_annual_static_aging(
         if passed:
             raise ValueError(f"{', '.join(passed)} apply only to aging_method='raking'")
         aging_options = {
+            "method": ADAM,
             "epochs": epochs,
             "seed": seed,
             "max_weight_ratio": max_weight_ratio,
