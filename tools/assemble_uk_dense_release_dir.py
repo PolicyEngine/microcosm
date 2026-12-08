@@ -7,13 +7,17 @@ manifest, its ``local_gate_report`` and ``full_gate_report`` outputs
 and its diagnostics, plus the spine, ladder and Ledger artifact it stood
 on), run the release-candidate
 pre-flight, stage the bundle under the non-default local-area role with UK
-evidence, validate it with the release contract, and only then rename it
-into place. The candidate H5 is cloned beside itself under the published
-filename; nothing is uploaded. The release publishes each build into its own
-folder through the emitter: the build is the run's attempt ID, both manifests
-name the release and the build, and nothing is tagged. The summary prints the
-exact ``microcosm-publish-release-build`` commands for the human step
-(private repository): ``publish_command`` lists the build, and
+evidence, run the build checks on it, and only then rename it into place.
+The build checks refuse a run whose progress uploads never reached the
+staging repository unless ``--allow-missing-staging`` says to go on, run the
+release contract, and record in the build manifest that they did (upload
+still runs the dense release's whole contract). The candidate H5 is cloned
+beside itself under the published filename; nothing is uploaded. The release
+publishes each build into its own folder through the emitter: the build is
+the run's attempt ID, both manifests name the release and the build, and
+nothing is tagged. The summary prints the exact
+``microcosm-publish-release-build`` commands for the human step (private
+repository): ``publish_command`` lists the build, and
 ``promote_command`` makes it the release's current build. Each new dense
 build becomes current, by that promotion or by adding ``--make-current`` to
 ``publish_command``, which does both in one commit.
@@ -58,11 +62,11 @@ from microcosm.build.uk_runtime.spi_dependency import (
     uk_check_spi_public_use_tape_marker,
     uk_spi_public_use_tape_marker_for_stage_names,
 )
+from microcosm.data.build_checks import ALLOW_MISSING_STAGING, complete_build_checks
 from microcosm.data.contract import (
     _UK_DENSE_SIGNED_EXCLUSION_GATES,
     _check_uk_incumbent_surface_evaluation,
     release_artifact_role,
-    validate_release_dir,
 )
 from microcosm.diagnostics import (
     HIERARCHY_CALIBRATION_DIAGNOSTICS_SCHEMA_VERSIONS,
@@ -616,8 +620,9 @@ def _assemble(args: argparse.Namespace) -> dict[str, object]:
     outputs = _mapping(manifest.get("outputs"), "manifest.outputs")
     identity = _mapping(manifest.get("identity"), "manifest.identity")
     # The national assembler's rule: a release carries the staging telemetry
-    # receipt of the run it came from, and publication refuses a release
-    # whose run intended to stage and delivered nothing.
+    # receipt of the run it came from, and the build checks refuse a release
+    # whose run intended to stage and delivered nothing, unless
+    # --allow-missing-staging says to go on.
     raw_staging_delivery = manifest.get("staging_delivery")
     if not isinstance(raw_staging_delivery, Mapping):
         if not args.allow_missing_staging:
@@ -625,9 +630,9 @@ def _assemble(args: argparse.Namespace) -> dict[str, object]:
                 "error: build record is missing valid staging-delivery evidence "
                 "(a run built before the staging lane needs --allow-missing-staging)"
             )
-        # An explicit, recorded opt-out mirrors publication's override: the
-        # build manifest then says why no telemetry exists, instead of
-        # nothing at all. Invalid evidence is still refused.
+        # An explicit, recorded opt-out: the build manifest then says why no
+        # telemetry exists, instead of nothing at all. Invalid evidence is
+        # still refused.
         manifest = {
             **manifest,
             "staging_delivery": disabled_staging_delivery(
@@ -781,6 +786,7 @@ def _assemble(args: argparse.Namespace) -> dict[str, object]:
                     }
                 ),
             },
+            allow_missing_staging=args.allow_missing_staging,
         )
     finally:
         shutil.rmtree(staging_parent, ignore_errors=True)
@@ -803,6 +809,7 @@ def _stage_and_finalize(
     report_path: Path,
     logbook_row: Mapping[str, object],
     source_paths: Mapping[str, Path],
+    allow_missing_staging: bool = False,
 ) -> dict[str, object]:
     created_at = datetime.now(UTC).isoformat()
     release_dir = staging_parent / UK_DENSE_RELEASE_ID
@@ -1098,7 +1105,11 @@ def _stage_and_finalize(
         "".join(f"{digest}  {name}\n" for name, digest in sorted(sums.items()))
     )
     # A contract warning never refuses; each is weighed before publication.
-    contract_warnings = validate_release_dir(release_dir)
+    contract_warnings = complete_build_checks(
+        release_dir,
+        command="tools/assemble_uk_dense_release_dir.py",
+        allow_missing_staging=allow_missing_staging,
+    )
     for contract_warning in contract_warnings:
         print(f"warning: {contract_warning}", file=sys.stderr)
     release_dir.rename(destination)
@@ -1173,11 +1184,14 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         help="where the published H5 is cloned (default: beside the candidate)",
     )
     parser.add_argument(
-        "--allow-missing-staging",
+        ALLOW_MISSING_STAGING,
         action="store_true",
         help=(
-            "assemble a run built before staging telemetry existed, recording a "
-            "disabled-staging opt-out with this reason in build_manifest.json"
+            "assemble a run whose progress uploads never reached the staging "
+            "repository (build_manifest.json keeps its staging receipt), or a "
+            "run built before staging telemetry existed (build_manifest.json "
+            "records a disabled-staging opt-out with this reason); either way "
+            "build_manifest.json records the override"
         ),
     )
     return parser.parse_args(argv)

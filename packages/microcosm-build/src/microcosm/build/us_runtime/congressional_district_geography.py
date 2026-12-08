@@ -8,10 +8,16 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from microcosm.build.us_runtime.congressional_district_vintage import (
+    AT_LARGE_DISTRICT,
+    CENSUS_DELEGATE_DISTRICT,
+)
 from microcosm.frame import Frame
 
+#: The district file of the pinned feed. Chronicle 13294b93 stamps it with its
+#: own tax year, 2022 (PolicyEngine/chronicle#117); it was ``ty2023`` before.
 SOI_CONGRESSIONAL_DISTRICT_RECORD_SET_ID = (
-    "irs_soi.ty2023.congressional_district_2022.all_returns"
+    "irs_soi.ty2022.congressional_district_2022.all_returns"
 )
 CONGRESSIONAL_DISTRICT_GEOID_COLUMN = "congressional_district_geoid"
 
@@ -21,10 +27,12 @@ def congressional_district_distribution_from_ledger_facts(
 ) -> pd.DataFrame:
     """Build state-constrained CD sampling weights from SOI CD Ledger facts.
 
-    The SOI congressional-district table has true district rows for multi-
-    district states and state-total rows for all states. For at-large states,
-    the state-total row is the only usable district proxy; it is encoded using
-    the existing Microcosm convention ``state_fips * 100 + 00``.
+    A district row of the SOI congressional-district table is used as it is.
+    Since PolicyEngine/chronicle#451 the table has a district row for each
+    at-large area too, and the Census seat ``98`` of the District of Columbia
+    reads as seat ``00``, the Microcosm convention ``state_fips * 100 + 00``.
+    A file with only a state-total row for a state (older feeds) uses that row
+    as the state's district proxy, under the same convention.
     """
 
     district_rows: list[dict[str, Any]] = []
@@ -348,6 +356,8 @@ def _parse_congressional_district_geoid(geography_id: str) -> str | None:
         return None
     if len(geoid) != 4 or not geoid.isdigit():
         return None
+    if geoid[2:] == CENSUS_DELEGATE_DISTRICT:
+        return f"{geoid[:2]}{AT_LARGE_DISTRICT}"
     return geoid
 
 

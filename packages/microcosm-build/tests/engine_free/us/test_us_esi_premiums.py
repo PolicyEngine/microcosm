@@ -1216,6 +1216,154 @@ def _follow_later_repin_report(
     return later["feeds"]["new"]["sha256"], rows["new_rows"]
 
 
+#: Committed reports of the re-pins, after those above, that drop or change
+#: rows of the feed before them, oldest first. Such a re-pin cannot be followed
+#: row by row, so its report lists the B4923C rows of the feed before it and of
+#: the feed after it (``experiments/us-feed-13294b93/list_anchor_rows.py``),
+#: and ``_follow_row_changing_repin_report`` holds both lists to the banked
+#: rows. A row-keeping re-pin after one of these needs the two lists merged
+#: into one ordered list.
+_LATER_ROW_CHANGING_REPIN_REPORTS: tuple[str, ...] = (
+    # microcosm#1760: the re-pin to Chronicle 13294b93 (chronicle#451 and the
+    # vintage review of chronicle#449) drops, restates and adds rows.
+    "experiments/us-feed-13294b93/anchor_rows.json",
+)
+#: The fields of a B4923C row that such a re-pin must keep.
+_ANCHOR_ROW_FIELDS = ("period", "value", "source_sha256")
+
+
+def _follow_row_changing_repin_report(
+    report: dict,
+    *,
+    feed_sha256: str,
+    feed_rows: int,
+    banked_rows: dict[str, dict],
+    label: str = "report",
+) -> tuple[str, int]:
+    """Check the B4923C rows of a re-pin that drops or changes other rows.
+
+    The report must start at ``feed_sha256``. The feed before the re-pin and
+    the feed after it must each hold one row for each B4923C record set and
+    no other row there, with the period, value and source file of
+    ``banked_rows``. Returns the new feed's digest and row count.
+    """
+
+    feeds = report["feeds"]
+    assert feeds["old"]["sha256"] == feed_sha256, (label, "starts from another feed")
+    assert feeds["old"]["rows"] == feed_rows, (label, "an old feed of another size")
+    assert set(report["anchor_record_sets"]) == set(banked_rows), (
+        label,
+        "lists other record sets",
+    )
+    for side in ("old", "new"):
+        rows = report["rows"][side]
+        by_record_set = {row["record_set_id"]: row for row in rows}
+        assert len(by_record_set) == len(rows), (label, side, "a record set twice")
+        assert set(by_record_set) == set(banked_rows), (
+            label,
+            side,
+            "not one row for each B4923C record set",
+        )
+        for record_set, banked in banked_rows.items():
+            for field in _ANCHOR_ROW_FIELDS:
+                assert by_record_set[record_set][field] == banked[field], (
+                    label,
+                    side,
+                    "a B4923C row differs from the banked row",
+                    record_set,
+                    field,
+                )
+    return feeds["new"]["sha256"], feeds["new"]["rows"]
+
+
+def _row_changing_refusals() -> list[tuple[str, object, str]]:
+    """Reports that ``_follow_row_changing_repin_report`` must refuse.
+
+    Each case names the check that must refuse it. The cases of one row run
+    for each side of the report and for each of the three rows, so a check
+    that reads one side, or only the first or the last row, lets one through.
+    """
+
+    cases: list[tuple[str, object, str]] = [
+        (
+            "wrong-base",
+            lambda r: r["feeds"]["old"].update(sha256="other"),
+            "starts from another feed",
+        ),
+        (
+            "wrong-base-sorts-first",
+            lambda r: r["feeds"]["old"].update(sha256="aaa"),
+            "starts from another feed",
+        ),
+        (
+            "old-row-count",
+            lambda r: r["feeds"]["old"].update(rows=11),
+            "an old feed of another size",
+        ),
+        (
+            "old-row-count-short",
+            lambda r: r["feeds"]["old"].update(rows=9),
+            "an old feed of another size",
+        ),
+        (
+            "record-set-list-short",
+            lambda r: r["anchor_record_sets"].pop(1),
+            "lists other record sets",
+        ),
+        (
+            "record-set-list-extra",
+            lambda r: r["anchor_record_sets"].append(
+                "bea_nipa.cy2024.total_wages_salaries"
+            ),
+            "lists other record sets",
+        ),
+    ]
+    for side in ("old", "new"):
+        cases.append(
+            (
+                f"{side}-row-of-another-record-set",
+                lambda r, side=side: r["rows"][side].insert(
+                    1,
+                    {
+                        **r["rows"][side][0],
+                        "record_set_id": "bea_nipa.cy2024.total_wages_salaries",
+                    },
+                ),
+                "not one row for each B4923C record set",
+            )
+        )
+        for index in range(3):
+            cases += [
+                (
+                    f"{side}-row-{index}-missing",
+                    lambda r, side=side, index=index: r["rows"][side].pop(index),
+                    "not one row for each B4923C record set",
+                ),
+                (
+                    f"{side}-row-{index}-twice",
+                    lambda r, side=side, index=index: r["rows"][side].append(
+                        dict(r["rows"][side][index])
+                    ),
+                    "a record set twice",
+                ),
+            ]
+            for field, value in (
+                ("value", -1),
+                ("period", {"type": "calendar_year", "value": 1999}),
+                ("source_sha256", "another-file"),
+            ):
+                cases.append(
+                    (
+                        f"{side}-row-{index}-{field}",
+                        lambda r, side=side, index=index, field=field, value=value: r[
+                            "rows"
+                        ][side][index].update({field: value}),
+                        "a B4923C row differs from the banked row",
+                    )
+                )
+    return cases
+
+
 class TestAnchorFeedCheck:
     @staticmethod
     def _facts(values: dict[int, object]) -> list[dict]:
@@ -1250,8 +1398,10 @@ class TestAnchorFeedCheck:
         (``_LATER_ROW_KEEPING_REPIN_REPORTS``). Each later report must start
         from the feed before it, keep every key, change no value, leave the
         three B4923C record sets alone and add rows only from its declared
-        source (``_follow_later_repin_report``), and the last must end at the
-        pin.
+        source (``_follow_later_repin_report``). A re-pin after those that
+        drops or changes rows has a committed report of the three B4923C rows
+        before and after it (``_LATER_ROW_CHANGING_REPIN_REPORTS``): both
+        sides must be the banked rows. The last report must end at the pin.
         Changing the anchor without re-pinning the feed, or the reverse, fails
         here and not only at a release preflight.
         """
@@ -1293,6 +1443,18 @@ class TestAnchorFeedCheck:
                 added=later_added,
                 declared_source=declared_source,
                 declared_namespace=declared_namespace,
+                label=report_path,
+            )
+        banked_rows = {
+            row["record_set_id"]: {field: row[field] for field in _ANCHOR_ROW_FIELDS}
+            for row in added
+        }
+        for report_path in _LATER_ROW_CHANGING_REPIN_REPORTS:
+            feed_sha256, feed_rows = _follow_row_changing_repin_report(
+                json.loads((_REPOSITORY_ROOT / report_path).read_text()),
+                feed_sha256=feed_sha256,
+                feed_rows=feed_rows,
+                banked_rows=banked_rows,
                 label=report_path,
             )
         assert feed_sha256 == pin["facts_sha256"]
@@ -1726,6 +1888,61 @@ class TestAnchorFeedCheck:
                 added=self._added([("k1", "ed_fsa", "ed_fsa.a")]),
                 declared_source="ed_fsa",
                 declared_namespace="ed_fsa.",
+            )
+
+    @classmethod
+    def _banked_rows(cls) -> dict[str, dict]:
+        return {
+            record_set: {
+                "period": {"type": "calendar_year", "value": 2023 + index},
+                "value": 100 + index,
+                "source_sha256": "bea-file",
+            }
+            for index, record_set in enumerate(sorted(cls._ANCHORS))
+        }
+
+    @classmethod
+    def _row_changing_report(cls) -> dict:
+        def rows() -> list[dict]:
+            return [
+                {"record_set_id": record_set, **row}
+                for record_set, row in cls._banked_rows().items()
+            ]
+
+        return {
+            "anchor_record_sets": sorted(cls._ANCHORS),
+            "feeds": {
+                "old": {"sha256": "old", "rows": 10},
+                "new": {"sha256": "new", "rows": 25},
+            },
+            "rows": {"old": rows(), "new": rows()},
+        }
+
+    def test_a_row_changing_report_carries_the_banked_rows(self) -> None:
+        # Such a re-pin drops and adds other rows: the new count is its own.
+        assert _follow_row_changing_repin_report(
+            self._row_changing_report(),
+            feed_sha256="old",
+            feed_rows=10,
+            banked_rows=self._banked_rows(),
+        ) == ("new", 25)
+
+    @pytest.mark.parametrize(
+        ("mutate", "refusal"),
+        [case[1:] for case in _row_changing_refusals()],
+        ids=[case[0] for case in _row_changing_refusals()],
+    )
+    def test_a_row_changing_report_refuses_what_it_cannot_follow(
+        self, mutate, refusal
+    ) -> None:
+        report = self._row_changing_report()
+        mutate(report)
+        with pytest.raises(AssertionError, match=refusal):
+            _follow_row_changing_repin_report(
+                report,
+                feed_sha256="old",
+                feed_rows=10,
+                banked_rows=self._banked_rows(),
             )
 
     def test_a_missing_repeated_or_different_fact_is_named(self) -> None:

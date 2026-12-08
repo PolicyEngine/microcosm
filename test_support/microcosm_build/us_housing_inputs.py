@@ -31,6 +31,7 @@ from microcosm.build.us_runtime.housing_inputs import (
     load_acs_2022_rent_donor,
     us_housing_inputs_signal_gate,
     us_housing_inputs_stage_spec,
+    us_housing_inputs_summary,
     with_us_housing_inputs,
 )
 from microcosm.build.us_runtime.l0_refit_export import (
