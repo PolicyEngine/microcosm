@@ -453,6 +453,10 @@ def test_stages_school_enrollment_with_version_2(
         "count_by_enrollment": {
             value: expected.count(value) for value in ENROLLMENT_DOMAIN
         },
+        "under_16_persons": sum(age < 16 for age in ages),
+        "under_16_codes_replaced": sum(
+            age < 16 and code != 0 for age, code in zip(ages, school_codes, strict=True)
+        ),
     }
 
 
