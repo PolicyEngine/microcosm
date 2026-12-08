@@ -260,11 +260,12 @@ with `--paye-rti-check`, `uk_runtime/firm_rti_section_check.py`, status
 headcount and paybill by SIC section against RTI payrolled employees and pay
 for 2024-25, read from the November 2026 reference table (`pay_basis`
 "published"). It runs: every weight, score and 6a figure equals cell A, and
-the firm table is identical with and without it. Public administration,
-education and health (O, P, Q) hold 0.21-0.22 of RTI employees and pay, and
-account for £252-256bn of the £166.6-173.8bn national pay gap. Finance (K) holds
-0.24-0.29 of RTI pay, a further £73-78bn. The other sections together hold
-1.21-1.22 of RTI pay, £158-166bn more than RTI. The ratios are not coverage
+the firm table is identical with and without it. In public administration,
+education and health (O, P, Q) frame headcount and paybill are 0.21-0.22 of
+the RTI figures; RTI pay there exceeds frame paybill by £252-256bn, against a
+national pay gap of £166.6-173.8bn. In finance (K) frame paybill is 0.24-0.29
+of RTI pay, a further £73-78bn. In the other sections together frame paybill
+is 1.21-1.22 of RTI pay, £158-166bn more than RTI. The ratios are not coverage
 rates: the frame counts jobs and working proprietors by enterprise section,
 RTI counts payrolled persons by the section of the PAYE scheme, and public
 bodies can sit in different sections on each side. This is not a held-out
