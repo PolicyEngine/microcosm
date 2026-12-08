@@ -1,7 +1,6 @@
 """The canonical CLI restores declared files and preserves failure/scope semantics."""
 
 # ruff: noqa: F403, F405
-import base64
 import gc
 import os
 import shutil
@@ -163,7 +162,6 @@ def test_a_release_candidate_takes_its_clone_count_and_areas_from_the_spine(
     count at validation, on either route: the spine's geography binding and K
     are its, read at preparation (microcosm#931); its other release refusals
     are unchanged."""
-    monkeypatch.setenv(SIGNING_KEY_ENV, TEST_SIGNING_KEY)
     release = _route_arguments(route, tmp_path, "--release-candidate")
     assert release.n_clones is None
     cli.validate_cli_args(release)
@@ -441,7 +439,6 @@ def test_national_role_is_validated_then_built_through_the_graph(tmp_path, monke
     attempt id, the Hub pre-flight, the Logbook and the staging telemetry
     live in the driver's national envelope.
     """
-    monkeypatch.setenv(SIGNING_KEY_ENV, TEST_SIGNING_KEY)
     argv = _national_argv(tmp_path)
     national = cli.parse_args(argv)
     assert national._posture is cli.uk_rowwise_posture("national")
@@ -1501,15 +1498,12 @@ def test_the_kept_pool_is_the_version_the_declared_size_search_reads(tmp_path):
     assert set(kept) <= set(numerical.versions.values())
 
 
-def test_the_dense_gate_replay_signs_a_bound_attempt_the_contract_accepts(
-    tmp_path, monkeypatch
-):
-    """The six local outcomes of the graph's terminal document become a signed
-    battery report bound to the attempt, which the dense contract verifies."""
+def test_the_dense_gate_replay_binds_an_attempt_the_contract_accepts(tmp_path):
+    """The six local outcomes of the graph's terminal document become a
+    battery report bound to the attempt, which the dense contract accepts."""
     from microcosm.build.uk_runtime.graph_national import replay_uk_dense_gate_battery
     from microcosm.data.contract import _check_uk_dense_gate_report
 
-    monkeypatch.setenv(SIGNING_KEY_ENV, TEST_SIGNING_KEY)
     document = json.loads(gate_payload("terminal", release_candidate=True))
     path = tmp_path / f"{STEM}.local_gates.json"
     report = replay_uk_dense_gate_battery(
@@ -1521,7 +1515,7 @@ def test_the_dense_gate_replay_signs_a_bound_attempt_the_contract_accepts(
     assert json.loads(path.read_text()) == report
     assert set(report["gates"]) == set(UK_LOCAL_GATE_SCOPE)
     assert report["posture"] == "local_candidate"
-    assert report["shippable"] is True and "signing_error" not in report["attestation"]
+    assert report["shippable"] is True
     failures: list[str] = []
     _check_uk_dense_gate_report(
         report, failures=failures, attempt_id="uk-local-candidate-f100-s0-test"
@@ -1537,17 +1531,19 @@ def test_the_dense_gate_replay_signs_a_bound_attempt_the_contract_accepts(
         )
 
 
-def test_the_dense_gate_replay_stays_unsigned_without_a_key_or_an_attempt(
+def test_the_dense_gate_replay_needs_no_key_and_an_unbound_one_never_ships(
     tmp_path, monkeypatch
 ):
+    """The local report carries no signature; only the attempt binding decides
+    whether a release candidate's report may ship."""
     from microcosm.build.uk_runtime.graph_national import (
         UK_DENSE_UNBOUND_RELEASE_ID,
         replay_uk_dense_gate_battery,
     )
     from microcosm.data.contract import _check_uk_dense_gate_report
 
+    monkeypatch.delenv(SIGNING_KEY_ENV, raising=False)
     document = json.loads(gate_payload("terminal", release_candidate=True))
-    monkeypatch.setenv(SIGNING_KEY_ENV, TEST_SIGNING_KEY)
     unbound = replay_uk_dense_gate_battery(
         document,
         report_path=tmp_path / "unbound.local_gates.json",
@@ -1555,23 +1551,38 @@ def test_the_dense_gate_replay_stays_unsigned_without_a_key_or_an_attempt(
         release_candidate=True,
     )
     assert unbound["release_id"] == UK_DENSE_UNBOUND_RELEASE_ID
-    assert unbound["attestation"]["signature"] is None
-    assert "No Logbook attempt" in unbound["attestation"]["signing_error"]
     assert unbound["shippable"] is False
-    monkeypatch.delenv(SIGNING_KEY_ENV)
-    keyless = replay_uk_dense_gate_battery(
+    bound = replay_uk_dense_gate_battery(
         document,
-        report_path=tmp_path / "keyless.local_gates.json",
+        report_path=tmp_path / "bound.local_gates.json",
         release_id="uk-local-candidate-f100-s0-test",
         release_candidate=True,
     )
-    assert keyless["attestation"]["signature"] is None
-    assert SIGNING_KEY_ENV in keyless["attestation"]["signing_error"]
-    assert keyless["shippable"] is False and keyless["posture"] == "local_candidate"
-    monkeypatch.setenv(SIGNING_KEY_ENV, TEST_SIGNING_KEY)
+    signature_fields = {"signature", "signing_key_sha256", "signing_error"}
+    assert not signature_fields & set(bound["attestation"])
+    assert bound["shippable"] is True and bound["posture"] == "local_candidate"
     failures: list[str] = []
-    _check_uk_dense_gate_report(keyless, failures=failures)
-    assert any("signing error" in line for line in failures)
+    _check_uk_dense_gate_report(bound, failures=failures)
+    assert failures == []
+
+
+def test_the_build_records_whether_it_wrote_the_local_report():
+    assert cli._local_gate_report_state(None) == "not_written"
+    assert cli._local_gate_report_state({"attestation": {}}) == "written"
+
+
+def test_a_release_candidate_needs_no_signing_key(tmp_path, monkeypatch):
+    monkeypatch.delenv(SIGNING_KEY_ENV, raising=False)
+    try:
+        cli.validate_cli_args(arguments(tmp_path, "--release-candidate"))
+    except ValueError as error:
+        pytest.fail(f"a release candidate asked for a signing key: {error}")
+
+
+def test_the_national_role_checks_no_signing_key():
+    from microcosm.build.uk_runtime import national_role
+
+    assert not hasattr(national_role, "require_signing_key")
 
 
 def test_a_filtered_build_writes_no_local_gate_report(tmp_path, monkeypatch):
@@ -1598,18 +1609,8 @@ def test_a_filtered_build_writes_no_local_gate_report(tmp_path, monkeypatch):
     assert not path.exists()
 
 
-def test_a_release_candidate_needs_the_signing_key_and_local_targets(
-    tmp_path, monkeypatch
-):
-    monkeypatch.delenv(SIGNING_KEY_ENV, raising=False)
-    release = arguments(tmp_path, "--release-candidate")
-    with pytest.raises(ValueError, match="needs the UK gate signing key"):
-        cli.validate_cli_args(release)
-    monkeypatch.setenv(SIGNING_KEY_ENV, base64.b64encode(b"\x05" * 16).decode())
-    with pytest.raises(ValueError, match="exactly 32 bytes"):
-        cli.validate_cli_args(release)
-    monkeypatch.setenv(SIGNING_KEY_ENV, TEST_SIGNING_KEY)
-    cli.validate_cli_args(release)
+def test_a_release_candidate_needs_local_targets(tmp_path):
+    cli.validate_cli_args(arguments(tmp_path, "--release-candidate"))
     with pytest.raises(ValueError, match="--target-geographies without"):
         cli.validate_cli_args(
             arguments(
@@ -1821,7 +1822,6 @@ def test_release_candidate_holdout_is_opt_in(tmp_path, monkeypatch):
     records that it was not requested; --rotated-holdout runs it."""
     from microcosm.build.uk_runtime.rowwise_cli import rowwise_parameters
 
-    monkeypatch.setenv(SIGNING_KEY_ENV, TEST_SIGNING_KEY)
     release = arguments(tmp_path, "--release-candidate")
     cli.validate_cli_args(release)
     assert release.skip_holdout is True
@@ -2073,7 +2073,7 @@ def test_main_runs_the_logbook_envelope_around_a_dense_build(tmp_path, monkeypat
     assert row.disposition == "iterating"
     assert row.artifact_location.endswith(f"{STEM}.h5")
     assert "published" in row.phases_reached
-    # The six local gates resolve in the signed local report; every other
+    # The six local gates resolve in the local report; every other
     # gate in the graph's full document, by its outcome position.
     assert row.gate_verdicts and all(
         item["verdict"] == "passed" for item in row.gate_verdicts.values()
@@ -3899,7 +3899,6 @@ def test_national_interrupt_records_a_discarded_row_and_re_raises(
     one: the seam's terminal-disposition contract, kept by the driver (the
     failure sidecar names the interrupt, the row says ``discarded``, the
     interrupt propagates)."""
-    monkeypatch.setenv(SIGNING_KEY_ENV, TEST_SIGNING_KEY)
     argv = _national_argv(tmp_path)
     monkeypatch.setattr(cli, "preflight_staged_dataset", lambda args: None)
     monkeypatch.setattr(
@@ -3967,7 +3966,6 @@ def test_dense_validation_result_matches_emitted_run_status(
 def test_build_lifecycle_handles_returned_errors_and_exceptions(
     tmp_path, monkeypatch, fake_telemetry_emitters, role, outcome
 ):
-    monkeypatch.setenv(SIGNING_KEY_ENV, TEST_SIGNING_KEY)
     args = (
         arguments(tmp_path)
         if role == "dense"
@@ -4294,7 +4292,6 @@ def test_a_sigterm_during_the_national_build_records_a_discarded_row(
     tmp_path, monkeypatch
 ):
     """The national line routes a SIGTERM through its interrupt arm too."""
-    monkeypatch.setenv(SIGNING_KEY_ENV, TEST_SIGNING_KEY)
     argv = _national_argv(tmp_path)
     monkeypatch.setattr(cli, "preflight_staged_dataset", lambda args: None)
     monkeypatch.setattr(

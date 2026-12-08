@@ -808,6 +808,9 @@
       "rate_derivation": {
        "type": "string"
       },
+      "require_draw": {
+       "type": "boolean"
+      },
       "rate_key": {
        "type": "string"
       },
@@ -951,6 +954,9 @@
       "preserve_true_anchors": {
        "type": "boolean"
       },
+      "require_draw": {
+       "type": "boolean"
+      },
       "targets": {
        "type": "array",
        "items": {
@@ -970,6 +976,63 @@
       "kind",
       "targets",
       "variable",
+      "weight"
+     ]
+    },
+    {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "anchor_column": {
+       "type": "string"
+      },
+      "base_draw": {
+       "type": "string"
+      },
+      "eligibility": {
+       "type": "string"
+      },
+      "fpl_band_output": {
+       "type": "string"
+      },
+      "fpl_bands_asset": {
+       "type": "string"
+      },
+      "fpl_column": {
+       "type": "string"
+      },
+      "kind": {
+       "const": "prepare_aca_fpl_fill_draws"
+      },
+      "output": {
+       "type": "string"
+      },
+      "propensity_output": {
+       "type": "string"
+      },
+      "state_column": {
+       "type": "string"
+      },
+      "targets": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "weight": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "base_draw",
+      "eligibility",
+      "fpl_band_output",
+      "fpl_bands_asset",
+      "fpl_column",
+      "kind",
+      "output",
+      "propensity_output",
+      "state_column",
       "weight"
      ]
     },
@@ -2941,6 +3004,9 @@
      "type": "object",
      "additionalProperties": false,
      "properties": {
+      "allocation_flag": {
+       "type": "string"
+      },
       "head_carry_output": {
        "type": "string"
       },
@@ -2953,45 +3019,20 @@
       "n_estimators": {
        "type": "number"
       },
-      "per_target_initial_cap": {
-       "type": "number"
-      },
       "predictors": {
        "type": "array",
        "items": {
         "type": "string"
        }
       },
-      "sample_fill_salt": {
-       "type": "string"
-      },
       "seed_from_build_config": {
        "type": "boolean"
-      },
-      "shared_sample_targets": {
-       "type": "array",
-       "items": {
-        "type": "string"
-       }
       },
       "target": {
        "type": "string"
       },
-      "target_allocation_flags": {
-       "type": "object",
-       "additionalProperties": false,
-       "properties": {
-        "real_estate_taxes": {
-         "type": "string"
-        },
-        "rent": {
-         "type": "string"
-        }
-       },
-       "required": [
-        "real_estate_taxes",
-        "rent"
-       ]
+      "tenure_filter": {
+       "type": "string"
       },
       "training_seed_name": {
        "type": "string"
@@ -3001,17 +3042,15 @@
       }
      },
      "required": [
+      "allocation_flag",
       "head_carry_output",
       "kind",
       "max_train_samples",
       "n_estimators",
-      "per_target_initial_cap",
       "predictors",
-      "sample_fill_salt",
       "seed_from_build_config",
-      "shared_sample_targets",
       "target",
-      "target_allocation_flags",
+      "tenure_filter",
       "training_seed_name",
       "weight"
      ]
@@ -4021,6 +4060,9 @@
       "target": {
        "type": "string"
       },
+      "tenure_filter": {
+       "const": "RENTER"
+      },
       "weight": {
        "type": "string"
       }
@@ -4035,6 +4077,7 @@
       "take_up_assignment",
       "take_up_output",
       "target",
+      "tenure_filter",
       "weight"
      ]
     },

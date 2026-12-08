@@ -128,6 +128,7 @@ _KERNEL_ID_BY_IMPLEMENTATION = {
 # and every operation parameter on the emitted row.
 _SOURCE_TAKE_UP_STEP_BINDINGS = {
     "aggregate_person_to_tax_unit": ("measured_map", "marketplace_measured_map"),
+    "prepare_aca_fpl_fill_draws": ("assignment", "marketplace_assignment"),
     "assign_binary_from_rate": ("assignment", "binary_assignment"),
     "calibrate_binary_assignment": ("count_calibration", "count_calibration"),
     "calibrate_binary_assignment_joint_targets": (
