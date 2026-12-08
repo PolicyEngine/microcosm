@@ -618,9 +618,10 @@ process, as before.
   included; the pool adds the build process's policyengine-us lock-check
   record, as post-export scoring's does. A worker is replaced only when its
   memory footprint goes over its cap.
-- `MICROCOSM_TARGET_COMPILATION_WORKERS` sets the workers
+- `MICROCOSM_BUILD_ENGINE_WORKERS` sets the workers
   (`plan_target_compilation_workers`, Anthony's decisions of 5 December
-  2026, until task 2.6 · 2's planner replaces them):
+  2026, until task 2.6 · 2's planner replaces them). The same variable sizes
+  the input runs' pools (next section), each from its own formula:
   - Unset, blank or `auto`: when compilation starts, room is the memory
     budget less the build process's memory footprint, the base target
     columns it fills (targets × households × 8 bytes) and 1 GiB for results
@@ -657,6 +658,76 @@ process, as before.
   (`gates.target_compilation`) hold copies of the same record;
   `tools/compare_us_sample_builds.py` ignores the block in all three as run
   metadata.
+
+## Input runs in the worker pool
+
+Before calibration the release build runs policyengine-us over every
+household five times, one run after another, each over the frame the run
+before it left: December SSI candidate amounts (`uncapped_ssi`), the ACA
+source inputs, Medicaid eligibility, SNAP eligibility and the
+other-health-insurance premiums. After calibration it measures December SSI
+and Medicaid eligibility again, reusing the first runs' values for
+households whose inputs did not change; when that reuse is refused or its
+check fails, the run goes again over the whole export frame. The build runs
+each of these runs, and each whole-frame rerun, in the shared worker pool
+(tracker task 2.3 · 2) when the machine has room. Reruns over the
+households whose inputs changed, which the reuse hands over at most one
+batch at a time, a dry run (`--dry-run-gates-report`, which creates
+nothing under `--out`), and every other caller (the local-area build among
+them) run the batches in their own process, as before.
+
+- Each run's per-batch work is one function of the batch frame (in the
+  release tool, and `modeled_premium_batch` in
+  `microcosm.build.us_runtime.other_health_insurance`). It builds a fresh
+  engine on the batch, checks it for population-aggregate variables,
+  releases it and returns the batch's values with the IDs of its people,
+  tax units or SPM units. The run places each batch's values at those IDs
+  in its full table, in batch order, so the outputs are byte-identical
+  whether the batches ran in the build process or in the pool.
+- With the pool, the build process writes the run's household batches once
+  to files, with the SHA-256 of their bytes, in a directory of the run's
+  own inside `input_run_batches/` in the build's `--out`, and starts one
+  pool for the run; each unit is one batch. The directory goes when the run
+  ends or raises, or when the interpreter exits; the next run in the same
+  `--out` removes a directory that an attempt that was killed left there,
+  and nothing else. The other-health-insurance run builds one
+  PolicyEngine-US adapter, and each worker keeps its own copy for every
+  batch it runs.
+- An exception in a batch is returned to the build process, which raises
+  the first one in batch order with the class and message the run in the
+  build process would have raised, chained to the worker's traceback. A
+  worker that runs out of memory raises `MemoryError`, and its batch runs
+  again in a fresh worker; a batch that fails on every attempt raises
+  `WorkerPoolUnitError`. Workers inherit the build process's environment
+  and get its policyengine-us lock-check record, as compilation's do, and
+  are replaced only when over their cap.
+- `MICROCOSM_BUILD_ENGINE_WORKERS` sets each run's workers
+  (`plan_input_run_workers` in `microcosm.build.us_runtime.input_run_pool`,
+  Anthony's decisions of 5 and 7 December 2026, until task 2.6 · 2's
+  planner replaces them):
+  - Unset, blank or `auto`: when the run starts, room is the memory budget
+    less the build process's memory footprint and 1 GiB for the run's
+    results. Workers are min(cores − 1, ⌊room ÷ W⌋, the run's batches), at
+    least one, with W post-export scoring's figure: 6 GiB for batches of up
+    to 2,000 households and 8 GiB for larger ones, until a build measures
+    the runs' own. With one batch, no room for one worker, or a footprint
+    that cannot be read, the run stays in the build process and the build
+    prints why.
+  - A positive whole number: up to that many workers, at most one per
+    batch. `serial`: every run in the build process, as before. Anything
+    else stops the build as it starts.
+  - Each worker is capped at max(W, room ÷ workers) of memory footprint,
+    with the same cores and budget as compilation.
+- The build prints each run's plan and sends it to telemetry in the run's
+  stage (`ssi_take_up`, `source_inputs`, `medicaid_take_up`,
+  `snap_state_take_up`, `other_health_insurance_inputs`, and
+  `take_up_final_diagnostics` and `medicaid_final_diagnostics` for the
+  reruns) before any batch runs, and a pooled run's plan and what its pool
+  did once the pool has closed. `calibration_diagnostics.json` records
+  every run's `{"plan": ..., "pool": ...}` (`"pool"` is `null` for a run in
+  the build process) under `build.input_run_workers`, keyed by the run's
+  name (a rerun's with `_after_calibration` added).
+  `tools/compare_us_sample_builds.py` ignores that block as run metadata.
 
 ## Post-export scoring
 

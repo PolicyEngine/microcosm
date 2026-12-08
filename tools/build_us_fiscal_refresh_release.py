@@ -295,6 +295,9 @@ from microcosm.build.us_runtime import (
     write_us_ssi_take_up_diagnostics,
     write_us_take_up_participation_diagnostics,
 )
+from microcosm.build.us_runtime import (
+    other_health_insurance as us_other_health_insurance,
+)
 from microcosm.build.us_runtime.acs_release_predictors import (
     join_acs_release_predictors,
 )
@@ -309,6 +312,10 @@ from microcosm.build.us_runtime.block_location import (
     POPULACE_LOCATION_CLONES_ATTR,
     POPULACE_LOCATION_RULE_ATTR,
     POPULACE_LOCATION_SEED_ATTR,
+)
+from microcosm.build.us_runtime.build_engine_workers import (
+    BuildEngineWorkersError,
+    requested_build_engine_workers,
 )
 from microcosm.build.us_runtime.certification_comparison import (
     US_CERTIFICATION_COMPARISON_DIRECTORY,
@@ -396,6 +403,7 @@ from microcosm.build.us_runtime.household_batch_files import (
 )
 from microcosm.build.us_runtime.household_batches import (
     INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
+    HouseholdBatchPlan,
     assert_group_entities_nest_in_households,
     assert_medicaid_claiming_tax_units_local,
     automatic_gc_suspended,
@@ -408,6 +416,7 @@ from microcosm.build.us_runtime.household_batches import (
     one_pass_garbage_collection,
     record_engine_branches,
     refuse_batch_population_aggregates,
+    run_input_batches_here,
     select_households_by_position,
 )
 from microcosm.build.us_runtime.household_pass_inputs import (
@@ -418,6 +427,18 @@ from microcosm.build.us_runtime.input_mass import (
     us_input_mass_totals,
     us_line_32_carriers,
     us_line_32_on_reference_terms,
+)
+from microcosm.build.us_runtime.input_run_pool import (
+    ACA_SOURCE_INPUT_RUN,
+    DECEMBER_SSI_RUN,
+    INPUT_RUN_LABELS,
+    MEDICAID_ELIGIBILITY_RUN,
+    OTHER_HEALTH_INSURANCE_PREMIUM_RUN,
+    SNAP_ELIGIBILITY_RUN,
+    InputRunUnit,
+    InputRunUnitResult,
+    InputRunWorkerPlan,
+    plan_input_run_workers,
 )
 from microcosm.build.us_runtime.l0_refit_export import (
     attach_l0_refit_entity_weights,
@@ -557,12 +578,10 @@ from microcosm.build.us_runtime.target_compilation_pool import (
     TargetCompilationUnit,
     TargetCompilationUnitResult,
     TargetCompilationWorkerPlan,
-    TargetCompilationWorkersError,
     WorkerFailure,
     WorkerTracebackError,
     plan_target_compilation_workers,
     pool_report_record,
-    requested_target_compilation_workers,
     run_release_tool_unit,
     start_release_tool_worker,
     target_compilation_units,
@@ -5341,6 +5360,430 @@ def _aca_source_tax_unit_table_from_simulation(
     return _with_state_take_up_rates(tax_unit, target_tables)
 
 
+#: The directory in a build's ``--out`` in which each population-wide input
+#: run in the shared worker pool (tracker task 2.3 · 2) makes its own
+#: directory for its household batch files while it runs. A run removes its
+#: directory, and this one once empty if it made it, when it ends or raises,
+#: or when the interpreter exits; the next pooled request in the same
+#: ``--out`` removes a directory an attempt that was killed left there.
+US_INPUT_RUN_BATCH_DIRECTORY = "input_run_batches"
+
+#: The start of the name of each run's own batch directory.
+_INPUT_RUN_BATCH_DIRECTORY_PREFIX = "input-run-batches-"
+
+#: Who writes the batch files, in a refused batch file's message
+#: (``HouseholdBatchFiles``).
+_INPUT_RUN_BATCH_FILE_WRITER = "build process"
+
+#: How the record of a whole-frame rerun after calibration is named: the
+#: run's name with this added.
+_AFTER_CALIBRATION = "_after_calibration"
+
+#: The telemetry stage each run's worker plan is reported under: the stage
+#: the run belongs to.
+_INPUT_RUN_TELEMETRY_STAGES: Mapping[str, str] = {
+    DECEMBER_SSI_RUN: "ssi_take_up",
+    ACA_SOURCE_INPUT_RUN: "source_inputs",
+    MEDICAID_ELIGIBILITY_RUN: "medicaid_take_up",
+    SNAP_ELIGIBILITY_RUN: "snap_state_take_up",
+    OTHER_HEALTH_INSURANCE_PREMIUM_RUN: "other_health_insurance_inputs",
+    DECEMBER_SSI_RUN + _AFTER_CALIBRATION: "take_up_final_diagnostics",
+    MEDICAID_ELIGIBILITY_RUN + _AFTER_CALIBRATION: "medicaid_final_diagnostics",
+}
+
+#: Each run's per-batch function in this tool, by name; the
+#: other-health-insurance premiums' is
+#: ``other_health_insurance.modeled_premium_batch``.
+_INPUT_RUN_BATCH_FUNCTIONS: Mapping[str, str] = {
+    DECEMBER_SSI_RUN: "_december_ssi_batch",
+    ACA_SOURCE_INPUT_RUN: "_aca_source_input_batch",
+    MEDICAID_ELIGIBILITY_RUN: "_medicaid_eligibility_batch",
+    SNAP_ELIGIBILITY_RUN: "_snap_eligibility_batch",
+}
+
+
+def _input_run_batch_function(run: str) -> Callable[..., Any]:
+    """The run's per-batch function, looked up when this is called, so a
+    stand-in a test installs in this process, or in a worker through
+    ``worker_setup``, is the one that runs."""
+    if run == OTHER_HEALTH_INSURANCE_PREMIUM_RUN:
+        return us_other_health_insurance.modeled_premium_batch
+    return globals()[_INPUT_RUN_BATCH_FUNCTIONS[run]]
+
+
+def _input_run_batch_file_label(run: str) -> str:
+    """How a run names itself in a refused batch file's message."""
+    return f"The {INPUT_RUN_LABELS[run]} run"
+
+
+class _InputRunPooling:
+    """A request to run the population-wide input runs in the shared pool.
+
+    The release build passes one to each run (:func:`_input_run_pooling`);
+    every other caller passes none and runs the batches in its own process.
+    With a request, each run plans its workers from ``environment``
+    (``MICROCOSM_BUILD_ENGINE_WORKERS``, ``MICROCOSM_MEMORY_BUDGET``,
+    ``MICROCOSM_MAX_CORES``) and this process's footprint when it starts,
+    prints the plan, hands it to ``report`` (or nowhere, when ``None``) with
+    the record's name, and keeps the plan and its pool's report in
+    ``records`` under that name: the run's name, with ``_after_calibration``
+    added for :meth:`after_calibration`'s reruns. Its batch files go in a
+    directory of its own inside ``batch_parent``.
+
+    ``worker_setup``, an importable function or ``None``, is called in each
+    worker with the release tool it loaded, before the worker is built;
+    tests install their stand-ins with it. ``total_memory_bytes`` and
+    ``usable_cores`` replace the machine's readings, for tests. A
+    ``MICROCOSM_BUILD_ENGINE_WORKERS`` that is not a setting stops the command
+    here, so a build stops before its first stage rather than at a run. (A
+    plain class, for the reason :class:`_ReleaseDryRun` gives.)
+    """
+
+    def __init__(
+        self,
+        batch_parent: Path,
+        *,
+        environment: Mapping[str, str] = os.environ,
+        worker_setup: Callable[[Any], None] | None = None,
+        report: Callable[[str, dict[str, object]], None] | None = None,
+        total_memory_bytes: int | None = None,
+        usable_cores: int | None = None,
+        records: dict[str, dict[str, object]] | None = None,
+        record_suffix: str = "",
+    ) -> None:
+        try:
+            requested_build_engine_workers(environment)
+        except BuildEngineWorkersError as error:
+            raise SystemExit(str(error)) from None
+        self.batch_parent = Path(batch_parent)
+        self.environment = environment
+        self.worker_setup = worker_setup
+        self.report = report
+        self.total_memory_bytes = total_memory_bytes
+        self.usable_cores = usable_cores
+        self.records: dict[str, dict[str, object]] = {} if records is None else records
+        self.record_suffix = record_suffix
+
+    def after_calibration(self) -> _InputRunPooling:
+        """This request for a whole-frame rerun after calibration: the same
+        settings and ``records``, with each record named
+        ``<run>_after_calibration``."""
+        return _InputRunPooling(
+            self.batch_parent,
+            environment=self.environment,
+            worker_setup=self.worker_setup,
+            report=self.report,
+            total_memory_bytes=self.total_memory_bytes,
+            usable_cores=self.usable_cores,
+            records=self.records,
+            record_suffix=_AFTER_CALIBRATION,
+        )
+
+
+def _input_run_pooling(release_root: Path, *, telemetry) -> _InputRunPooling:
+    """The release build's request to run its input runs in the pool, with
+    the batch files under the build's ``--out`` (``release_root``). Each
+    run's plan reaches ``telemetry`` at the run's stage
+    (:data:`_INPUT_RUN_TELEMETRY_STAGES`) as its details, and a pooled run's
+    plan and pool report again once its pool has closed (the run's stage is
+    still the current one, so that is progress within it); a telemetry
+    failure is printed as a warning and the run goes on."""
+
+    report = None
+    if telemetry is not None:
+
+        def report(record_name: str, record: dict[str, object]) -> None:
+            message = (
+                f"Planned where the {record_name} run's batches run."
+                if record.get("pool") is None
+                else f"The {record_name} run's pool finished."
+            )
+            try:
+                telemetry.stage(
+                    _INPUT_RUN_TELEMETRY_STAGES[record_name],
+                    message=message,
+                    input_run_workers={record_name: record},
+                )
+            except Exception as error:
+                print(
+                    f"Warning: the {record_name} run's record did not "
+                    f"reach telemetry: {error}",
+                    flush=True,
+                )
+
+    return _InputRunPooling(
+        Path(release_root) / US_INPUT_RUN_BATCH_DIRECTORY,
+        environment=os.environ,
+        report=report,
+    )
+
+
+def _plan_input_run(
+    input_run_workers: _InputRunPooling,
+    *,
+    run: str,
+    plan: HouseholdBatchPlan,
+) -> InputRunWorkerPlan:
+    """The run's worker plan, from this process's memory footprint now;
+    printed and reported (as ``{"plan": ...}``) before any batch runs."""
+    try:
+        worker_plan = plan_input_run_workers(
+            input_run_workers.environment,
+            footprint_bytes=process_memory_bytes(os.getpid()),
+            batches=len(plan.batches),
+            maximum_batch_size=max(len(positions) for positions in plan.batches),
+            total_memory_bytes=input_run_workers.total_memory_bytes,
+            usable_cores=input_run_workers.usable_cores,
+        )
+    except BuildEngineWorkersError as error:
+        raise SystemExit(str(error)) from None
+    print(worker_plan.describe(run), flush=True)
+    if input_run_workers.report is not None:
+        input_run_workers.report(
+            run + input_run_workers.record_suffix, {"plan": worker_plan.record()}
+        )
+    return worker_plan
+
+
+class _InputRunWorker:
+    """A pool worker's side of one pooled input run.
+
+    The pool's initializer (``start_release_tool_worker``) builds one in each
+    worker from the batch files the build process wrote, the run's name and
+    the keyword arguments the run hands its per-batch function. Each unit is
+    then one :meth:`run`: the run's per-batch function
+    (:func:`_input_run_batch_function`) on one batch, as the build process
+    runs it. Arguments are unpickled once per worker, so an adapter among
+    them (the other-health-insurance premiums') is this worker's own and
+    serves every batch it runs. (A plain class, for the reason
+    :class:`_ReleaseDryRun` gives.)
+    """
+
+    def __init__(
+        self,
+        batch_files: Sequence[tuple[str, str]],
+        run: str,
+        arguments: Mapping[str, Any],
+    ) -> None:
+        self._batches = HouseholdBatchFiles.written(
+            batch_files,
+            label=_input_run_batch_file_label(run),
+            writer=_INPUT_RUN_BATCH_FILE_WRITER,
+        )
+        self._run = run
+        self._arguments = dict(arguments)
+
+    def run(self, unit: InputRunUnit) -> InputRunUnitResult:
+        """The batch's values, or the failure that stopped it.
+
+        A :exc:`MemoryError` is raised, so the pool runs the unit again in a
+        new worker; any other exception is returned as data, which the build
+        process raises when it reaches the unit, in batch order.
+        """
+        if unit.run != self._run or unit.n_batches != len(self._batches):
+            raise ValueError(
+                f"{unit.describe()} is not a unit of this worker's run: "
+                f"{_input_run_batch_file_label(self._run)} over "
+                f"{len(self._batches)} batches."
+            )
+        try:
+            with automatic_gc_suspended():
+                batch_frame = self._batches[unit.batch]
+                values = _input_run_batch_function(unit.run)(
+                    batch_frame,
+                    batch=unit.batch + 1,
+                    batches=unit.n_batches,
+                    refuse_population_aggregates=unit.refuse_population_aggregates,
+                    **self._arguments,
+                )
+                del batch_frame
+            collect_batch_garbage()
+        except MemoryError:
+            raise
+        except Exception as error:
+            return InputRunUnitResult(
+                values=None,
+                failure=WorkerFailure.from_exception(
+                    error, release_tool_module=__name__
+                ),
+                worker_pid=os.getpid(),
+            )
+        return InputRunUnitResult(values=values, failure=None, worker_pid=os.getpid())
+
+
+def _describe_input_run_unit(index: int, unit: InputRunUnit) -> str:
+    return unit.describe()
+
+
+def _input_run_batch_frames(frame: Frame, plan: HouseholdBatchPlan) -> Iterator[Frame]:
+    """Each household batch of ``frame``, selected as it is asked for: the
+    whole frame for one batch of every household, as the run in this process
+    uses it."""
+    n_households = frame.n("household")
+    for household_positions in plan.batches:
+        batch_frame = (
+            frame
+            if len(household_positions) == n_households
+            else select_households_by_position(frame, household_positions)
+        )
+        yield batch_frame
+        del batch_frame
+
+
+def _run_input_batches_in_pool(
+    frame: Frame,
+    plan: HouseholdBatchPlan,
+    place: Callable[[Any], None],
+    *,
+    run: str,
+    input_run_workers: _InputRunPooling,
+    worker_plan: InputRunWorkerPlan,
+    arguments: Mapping[str, Any],
+) -> WorkerPoolReport:
+    """Run the run's batches in one pool of its own and place their results.
+
+    Each household batch is written once to its own file; each unit is one
+    batch. Results are handed to ``place`` in batch order, with automatic
+    garbage collection suspended, as the run in this process places them;
+    the first failure in batch order is raised as that run would raise it
+    (:func:`_raise_pool_unit_failure`). The batch files are removed when this
+    returns or raises. Returns the pool's report.
+    """
+    n_batches = len(plan.batches)
+    units = tuple(
+        InputRunUnit(
+            run=run,
+            batch=batch,
+            n_batches=n_batches,
+            refuse_population_aggregates=plan.refuse_population_aggregates,
+        )
+        for batch in range(n_batches)
+    )
+    directory, made_parent = new_household_batch_directory(
+        input_run_workers.batch_parent,
+        prefix=f"{_INPUT_RUN_BATCH_DIRECTORY_PREFIX}{run}-",
+    )
+    remove_batch_files = weakref.finalize(
+        input_run_workers, remove_household_batch_directory, directory, made_parent
+    )
+    try:
+        files = HouseholdBatchFiles(
+            directory,
+            _input_run_batch_frames(frame, plan),
+            label=_input_run_batch_file_label(run),
+            writer=_INPUT_RUN_BATCH_FILE_WRITER,
+        )
+        settings = _release_pool_settings(worker_plan.pool_settings(), units=n_batches)
+        print(
+            f"Running the {INPUT_RUN_LABELS[run]} run's {n_batches} household "
+            f"batches on up to {settings.workers} pool worker(s).",
+            flush=True,
+        )
+        with WorkerPool(
+            settings,
+            unit_function=run_release_tool_unit,
+            initializer=start_release_tool_worker,
+            initargs=(
+                __name__,
+                str(Path(__file__).resolve()),
+                _RELEASE_TOOL_SHA256,
+                input_run_workers.worker_setup,
+                "_InputRunWorker",
+                files.files,
+                run,
+                dict(arguments),
+            ),
+            describe_unit=_describe_input_run_unit,
+        ) as pool:
+            # Each result is taken with next() and every reference to it is
+            # dropped before the pool is asked again, as target compilation
+            # does (_compile_targets_in_pool).
+            results = pool.map(units)
+            for _unit in units:
+                result = next(results)
+                if result.failure is not None:
+                    _raise_pool_unit_failure(result.failure)
+                values = result.values
+                del result
+                with automatic_gc_suspended():
+                    place(values)
+                    del values
+                collect_batch_garbage()
+            del results
+        report = pool.report()
+    finally:
+        remove_batch_files()
+    collect_pass_garbage()
+    return report
+
+
+def _run_input_batches(
+    frame: Frame,
+    plan: HouseholdBatchPlan,
+    batch_function: Callable[..., Any],
+    place: Callable[[Any], None],
+    *,
+    run: str,
+    input_run_workers: _InputRunPooling | None,
+    **arguments: Any,
+) -> None:
+    """Run one input run's household batches and hand each result to
+    ``place``, in batch order.
+
+    Without ``input_run_workers`` the batches run in this process, one after
+    another (:func:`run_input_batches_here`), as the release always ran
+    them. With it, batch files a killed attempt left in the build's ``--out``
+    are removed, the run's worker plan is made (:func:`_plan_input_run`), and
+    the batches run in a pool of their own
+    (:func:`_run_input_batches_in_pool`) unless the plan keeps them here. The
+    request's ``records`` keep ``{"plan": ..., "pool": ...}`` for the run,
+    ``"pool"`` being ``None`` when the batches ran here; a pooled run's record
+    is reported once more when its pool has closed.
+    ``arguments`` go to every call of ``batch_function``, which must be the
+    run's own (:func:`_input_run_batch_function`), since a worker looks it
+    up by the run's name.
+    """
+    if input_run_workers is None:
+        run_input_batches_here(frame, plan, batch_function, place, **arguments)
+        return
+    expected = _input_run_batch_function(run)
+    if batch_function is not expected:
+        raise ValueError(
+            f"{_input_run_batch_file_label(run)} was handed "
+            f"{getattr(batch_function, '__qualname__', batch_function)!r} for "
+            f"its batches; its pool workers run {expected.__qualname__!r}."
+        )
+    for leftover in remove_leftover_batch_directories(
+        input_run_workers.batch_parent, prefix=_INPUT_RUN_BATCH_DIRECTORY_PREFIX
+    ):
+        print(
+            f"Removed the input-run batch files an earlier attempt left in {leftover}.",
+            flush=True,
+        )
+    worker_plan = _plan_input_run(input_run_workers, run=run, plan=plan)
+    record_name = run + input_run_workers.record_suffix
+    if worker_plan.serial:
+        run_input_batches_here(frame, plan, batch_function, place, **arguments)
+        input_run_workers.records[record_name] = {
+            "plan": worker_plan.record(),
+            "pool": None,
+        }
+        return
+    report = _run_input_batches_in_pool(
+        frame,
+        plan,
+        place,
+        run=run,
+        input_run_workers=input_run_workers,
+        worker_plan=worker_plan,
+        arguments=arguments,
+    )
+    record = {"plan": worker_plan.record(), "pool": pool_report_record(report)}
+    input_run_workers.records[record_name] = record
+    if input_run_workers.report is not None:
+        input_run_workers.report(record_name, record)
+
+
 # The input-stage passes below run policyengine-us over household batches
 # (``household_batch_plan``). Each batch engine runs in
 # ``checked_batch_engine``: with more than one batch, or when a caller that
@@ -5353,15 +5796,101 @@ _MEDICAID_ELIGIBILITY_PASS = "The Medicaid eligibility pass"
 _DECEMBER_SSI_PASS = "The December SSI pass"
 _SNAP_ELIGIBILITY_PASS = "The SNAP eligibility pass"
 
+# Each run's per-batch body is a function of the batch frame that returns the
+# batch's values with the IDs of its people or units; the run places them by
+# ID in its full table. The build process and a pool worker
+# (:class:`_InputRunWorker`) call the same function.
+
+#: The tax-unit columns the ACA source-input run fills from its batch engines.
+_ACA_SOURCE_FILL_COLUMNS = (
+    "tax_unit_weight",
+    "household_weight",
+    "is_aca_ptc_eligible",
+    "health_insurance_premiums_without_medicare_part_b",
+    "assigned_aca_ptc",
+    "weighted_assigned_aca_ptc",
+    "slcsp",
+    "aca_magi_fraction",
+)
+
+
+def _input_batch_engine(batch_frame: Frame, microsimulation_cls=None):
+    """A fresh policyengine-us engine on one household batch, for the
+    batch's period alone; ``microsimulation_cls`` defaults to
+    ``policyengine_us.Microsimulation``, looked up when it is called."""
+    if microsimulation_cls is None:
+        from policyengine_us import Microsimulation
+
+        microsimulation_cls = Microsimulation
+    return microsimulation_cls(
+        dataset=_dataset_from_frame(
+            batch_frame,
+            assert_no_formula_owned_columns=False,
+            period_only=True,
+        )
+    )
+
+
+def _place_batch_values_by_id(
+    values: np.ndarray,
+    positions_by_id: pd.Series,
+    batch_ids: np.ndarray,
+    batch_values: np.ndarray,
+    *,
+    unknown_ids_message: str,
+) -> None:
+    """Write ``batch_values`` into ``values`` at the rows of ``batch_ids``."""
+    positions = positions_by_id.reindex(batch_ids).to_numpy()
+    if np.isnan(positions).any():
+        raise RuntimeError(unknown_ids_message)
+    values[positions.astype(np.int64)] = batch_values
+
+
+def _aca_source_input_batch(
+    batch_frame: Frame,
+    *,
+    target_tables: Mapping[str, pd.DataFrame],
+    batch: int,
+    batches: int,
+    refuse_population_aggregates: bool,
+    microsimulation_cls=None,
+) -> pd.DataFrame:
+    """One household batch of the ACA source-input run: ``tax_unit_id`` and
+    the filled columns (:data:`_ACA_SOURCE_FILL_COLUMNS`) of the batch's tax
+    units, from a fresh batch engine that ``checked_batch_engine`` checks and
+    releases."""
+    batch_simulation = _input_batch_engine(batch_frame, microsimulation_cls)
+    with checked_batch_engine(
+        batch_simulation,
+        refuse_population_aggregates=refuse_population_aggregates,
+        batch=batch,
+        batches=batches,
+        work=_ACA_SOURCE_INPUT_PASS,
+        remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
+    ):
+        batch_tax_unit = _aca_source_tax_unit_table_from_simulation(
+            batch_frame,
+            target_tables,
+            simulation=batch_simulation,
+        )
+    return batch_tax_unit[["tax_unit_id", *_ACA_SOURCE_FILL_COLUMNS]]
+
 
 def _aca_source_tax_unit_table_batched(
     frame: Frame,
     target_tables: Mapping[str, pd.DataFrame],
     *,
-    microsimulation_cls,
+    microsimulation_cls=None,
     maximum_microsim_batch_size: int | None,
     refuse_population_aggregates: bool | None = None,
+    input_run_workers: _InputRunPooling | None = None,
 ) -> pd.DataFrame:
+    """The ACA source-input tax-unit table, from household batch engines.
+
+    ``microsimulation_cls`` defaults to ``policyengine_us.Microsimulation``.
+    ``input_run_workers`` runs the batches in the shared worker pool when the
+    operator's setting and the machine allow (:func:`_run_input_batches`).
+    """
     _assert_no_formula_owned_columns(frame)
     tax_unit = frame.table("tax_unit").copy()
     household = frame.table("household")
@@ -5370,16 +5899,6 @@ def _aca_source_tax_unit_table_batched(
         np.asarray(household["state_fips"].to_numpy())[positions]
     )
 
-    fill_columns = (
-        "tax_unit_weight",
-        "household_weight",
-        "is_aca_ptc_eligible",
-        "health_insurance_premiums_without_medicare_part_b",
-        "assigned_aca_ptc",
-        "weighted_assigned_aca_ptc",
-        "slcsp",
-        "aca_magi_fraction",
-    )
     tax_unit["tax_unit_weight"] = 0.0
     tax_unit["household_weight"] = frame.weights_for("household").values[positions]
     tax_unit["is_aca_ptc_eligible"] = False
@@ -5393,67 +5912,48 @@ def _aca_source_tax_unit_table_batched(
         np.arange(len(tax_unit), dtype=np.int64),
         index=tax_unit["tax_unit_id"].to_numpy(),
     )
-    n_households = frame.n("household")
     plan = household_batch_plan(
         frame,
         maximum_microsim_batch_size,
         refuse_population_aggregates=refuse_population_aggregates,
         work=_ACA_SOURCE_INPUT_PASS,
     )
-    batches = plan.batches
-    if len(batches) > 1:
+    if len(plan.batches) > 1:
         print(
             "Materializing ACA source inputs in "
-            f"{len(batches)} batches of up to "
+            f"{len(plan.batches)} batches of up to "
             f"{maximum_microsim_batch_size:,} households.",
             flush=True,
         )
 
-    for batch, household_positions in enumerate(batches, start=1):
-        with automatic_gc_suspended():
-            full_batch = len(household_positions) == n_households
-            batch_frame = (
-                frame
-                if full_batch
-                else select_households_by_position(frame, household_positions)
+    def place(batch_tax_unit: pd.DataFrame) -> None:
+        full_positions = tax_unit_positions.reindex(
+            batch_tax_unit["tax_unit_id"].to_numpy()
+        ).to_numpy()
+        if np.isnan(full_positions).any():
+            raise RuntimeError(
+                "ACA source batch produced tax_unit_id values not present in "
+                "the full tax_unit table."
             )
-            batch_simulation = microsimulation_cls(
-                dataset=_dataset_from_frame(
-                    batch_frame,
-                    assert_no_formula_owned_columns=False,
-                    period_only=True,
-                )
-            )
-            with checked_batch_engine(
-                batch_simulation,
-                refuse_population_aggregates=plan.refuse_population_aggregates,
-                batch=batch,
-                batches=len(batches),
-                work=_ACA_SOURCE_INPUT_PASS,
-                remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
-            ):
-                batch_tax_unit = _aca_source_tax_unit_table_from_simulation(
-                    batch_frame,
-                    target_tables,
-                    simulation=batch_simulation,
-                )
-            full_positions = tax_unit_positions.reindex(
-                batch_tax_unit["tax_unit_id"].to_numpy()
-            ).to_numpy()
-            if np.isnan(full_positions).any():
-                raise RuntimeError(
-                    "ACA source batch produced tax_unit_id values not present in "
-                    "the full tax_unit table."
-                )
-            full_positions = full_positions.astype(np.int64)
-            for column in fill_columns:
-                tax_unit.iloc[
-                    full_positions,
-                    tax_unit.columns.get_loc(column),
-                ] = batch_tax_unit[column].to_numpy()
-            del batch_tax_unit, batch_simulation, batch_frame
-        collect_batch_garbage()
-    collect_pass_garbage()
+        full_positions = full_positions.astype(np.int64)
+        for column in _ACA_SOURCE_FILL_COLUMNS:
+            tax_unit.iloc[
+                full_positions,
+                tax_unit.columns.get_loc(column),
+            ] = batch_tax_unit[column].to_numpy()
+
+    arguments: dict[str, object] = {"target_tables": target_tables}
+    if microsimulation_cls is not None:
+        arguments["microsimulation_cls"] = microsimulation_cls
+    _run_input_batches(
+        frame,
+        plan,
+        _aca_source_input_batch,
+        place,
+        run=ACA_SOURCE_INPUT_RUN,
+        input_run_workers=input_run_workers,
+        **arguments,
+    )
     return _with_state_take_up_rates(tax_unit, target_tables)
 
 
@@ -5463,6 +5963,7 @@ def _aca_source_tax_unit_table(
     *,
     simulation=None,
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
+    input_run_workers: _InputRunPooling | None = None,
 ) -> pd.DataFrame:
     if simulation is not None:
         return _aca_source_tax_unit_table_from_simulation(
@@ -5470,13 +5971,11 @@ def _aca_source_tax_unit_table(
             target_tables,
             simulation=simulation,
         )
-    from policyengine_us import Microsimulation
-
     return _aca_source_tax_unit_table_batched(
         frame,
         target_tables,
-        microsimulation_cls=Microsimulation,
         maximum_microsim_batch_size=maximum_microsim_batch_size,
+        input_run_workers=input_run_workers,
     )
 
 
@@ -5487,6 +5986,7 @@ def _with_aca_marketplace_source_outputs(
     seed: int,
     simulation=None,
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
+    input_run_workers: _InputRunPooling | None = None,
     diagnostics_out: dict[str, object] | None = None,
 ) -> Frame:
     target_tables = _aca_source_target_tables(target_specs)
@@ -5507,6 +6007,7 @@ def _with_aca_marketplace_source_outputs(
         target_tables,
         simulation=simulation,
         maximum_microsim_batch_size=maximum_microsim_batch_size,
+        input_run_workers=input_run_workers,
     )
     tables = {
         "cps_person": _aca_source_person_table(frame),
@@ -5635,80 +6136,130 @@ def _person_state_fips(frame: Frame) -> np.ndarray:
     return np.asarray(_state_fips_text(frame.broadcast("state_fips").to_numpy()))
 
 
+def _medicaid_eligibility_batch(
+    batch_frame: Frame,
+    *,
+    batch: int,
+    batches: int,
+    refuse_population_aggregates: bool,
+) -> tuple[np.ndarray, np.ndarray]:
+    """One household batch of the Medicaid eligibility run: the batch's
+    person IDs and their ``is_medicaid_eligible``, from a fresh batch engine
+    that ``checked_batch_engine`` checks and releases."""
+    batch_simulation = _input_batch_engine(batch_frame)
+    with checked_batch_engine(
+        batch_simulation,
+        refuse_population_aggregates=refuse_population_aggregates,
+        batch=batch,
+        batches=batches,
+        work=_MEDICAID_ELIGIBILITY_PASS,
+        remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
+    ):
+        eligible = (
+            _calculate_array(batch_simulation, "is_medicaid_eligible", map_to="person")
+            > 0
+        )
+    return batch_frame.table("person")["person_id"].to_numpy(), eligible
+
+
 def _medicaid_person_eligibility(
     frame: Frame,
     *,
     simulation=None,
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
     refuse_population_aggregates: bool | None = None,
+    input_run_workers: _InputRunPooling | None = None,
 ) -> np.ndarray:
-    """Engine-computed person-level ``is_medicaid_eligible``, batched like ACA."""
+    """Engine-computed person-level ``is_medicaid_eligible``, batched like ACA.
+
+    ``input_run_workers`` runs the batches in the shared worker pool when the
+    operator's setting and the machine allow (:func:`_run_input_batches`).
+    """
     if simulation is not None:
         return _calculate_array(simulation, "is_medicaid_eligible", map_to="person") > 0
-    from policyengine_us import Microsimulation
 
     person_ids = frame.table("person")["person_id"].to_numpy()
     eligibility = np.zeros(len(person_ids), dtype=bool)
     person_positions = pd.Series(
         np.arange(len(person_ids), dtype=np.int64), index=person_ids
     )
-    n_households = frame.n("household")
     plan = household_batch_plan(
         frame,
         maximum_microsim_batch_size,
         refuse_population_aggregates=refuse_population_aggregates,
         work=_MEDICAID_ELIGIBILITY_PASS,
     )
-    batches = plan.batches
-    if len(batches) > 1:
+    if len(plan.batches) > 1:
         print(
             "Materializing Medicaid eligibility in "
-            f"{len(batches)} batches of up to "
+            f"{len(plan.batches)} batches of up to "
             f"{maximum_microsim_batch_size:,} households.",
             flush=True,
         )
-    for batch, household_positions in enumerate(batches, start=1):
-        with automatic_gc_suspended():
-            full_batch = len(household_positions) == n_households
-            batch_frame = (
-                frame
-                if full_batch
-                else select_households_by_position(frame, household_positions)
-            )
-            batch_simulation = Microsimulation(
-                dataset=_dataset_from_frame(
-                    batch_frame,
-                    assert_no_formula_owned_columns=False,
-                    period_only=True,
-                )
-            )
-            with checked_batch_engine(
-                batch_simulation,
-                refuse_population_aggregates=plan.refuse_population_aggregates,
-                batch=batch,
-                batches=len(batches),
-                work=_MEDICAID_ELIGIBILITY_PASS,
-                remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
-            ):
-                batch_eligible = (
-                    _calculate_array(
-                        batch_simulation, "is_medicaid_eligible", map_to="person"
-                    )
-                    > 0
-                )
-            positions = person_positions.reindex(
-                batch_frame.table("person")["person_id"].to_numpy()
-            ).to_numpy()
-            if np.isnan(positions).any():
-                raise RuntimeError(
-                    "Medicaid eligibility batch produced person_id values not "
-                    "present in the full person table."
-                )
-            eligibility[positions.astype(np.int64)] = batch_eligible
-            del batch_frame, batch_simulation
-        collect_batch_garbage()
-    collect_pass_garbage()
+
+    def place(result: tuple[np.ndarray, np.ndarray]) -> None:
+        batch_person_ids, batch_eligible = result
+        _place_batch_values_by_id(
+            eligibility,
+            person_positions,
+            batch_person_ids,
+            batch_eligible,
+            unknown_ids_message=(
+                "Medicaid eligibility batch produced person_id values not "
+                "present in the full person table."
+            ),
+        )
+
+    _run_input_batches(
+        frame,
+        plan,
+        _medicaid_eligibility_batch,
+        place,
+        run=MEDICAID_ELIGIBILITY_RUN,
+        input_run_workers=input_run_workers,
+    )
     return eligibility
+
+
+def _december_uncapped_ssi(simulation) -> np.ndarray:
+    """Each person's December ``uncapped_ssi`` on ``simulation``; refuses a
+    value that is not finite."""
+    values = np.asarray(
+        simulation.calculate(
+            "uncapped_ssi",
+            period=f"{PERIOD}-12",
+            map_to="person",
+        ),
+        dtype=np.float64,
+    )
+    if not np.isfinite(values).all():
+        raise RuntimeError(
+            "SSI take-up materialization produced nonfinite uncapped_ssi values."
+        )
+    return values
+
+
+def _december_ssi_batch(
+    batch_frame: Frame,
+    *,
+    batch: int,
+    batches: int,
+    refuse_population_aggregates: bool,
+) -> tuple[np.ndarray, np.ndarray]:
+    """One household batch of the December SSI run: the batch's person IDs
+    and their December ``uncapped_ssi``, from a fresh batch engine that
+    ``checked_batch_engine`` checks and releases."""
+    batch_simulation = _input_batch_engine(batch_frame)
+    with checked_batch_engine(
+        batch_simulation,
+        refuse_population_aggregates=refuse_population_aggregates,
+        batch=batch,
+        batches=batches,
+        work=_DECEMBER_SSI_PASS,
+        remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
+    ):
+        uncapped = _december_uncapped_ssi(batch_simulation)
+    return batch_frame.table("person")["person_id"].to_numpy(), uncapped
 
 
 def _ssi_person_uncapped_amount(
@@ -5717,92 +6268,60 @@ def _ssi_person_uncapped_amount(
     simulation=None,
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
     refuse_population_aggregates: bool | None = None,
+    input_run_workers: _InputRunPooling | None = None,
 ) -> np.ndarray:
     """December person-level potential federal SSI, batched like Medicaid.
 
     SSA's age-band recipient counts are December 2024 point-in-time stocks.
     ``uncapped_ssi > 0`` is the PolicyEngine-US 2.2.1 current-benefit
     candidate mask and does not depend on the take-up input being assigned.
+    ``input_run_workers`` runs the batches in the shared worker pool when the
+    operator's setting and the machine allow (:func:`_run_input_batches`).
     """
 
-    period = f"{PERIOD}-12"
-
-    def calculate(active_simulation) -> np.ndarray:
-        values = np.asarray(
-            active_simulation.calculate(
-                "uncapped_ssi",
-                period=period,
-                map_to="person",
-            ),
-            dtype=np.float64,
-        )
-        if not np.isfinite(values).all():
-            raise RuntimeError(
-                "SSI take-up materialization produced nonfinite uncapped_ssi values."
-            )
-        return values
-
     if simulation is not None:
-        return calculate(simulation)
-
-    from policyengine_us import Microsimulation
+        return _december_uncapped_ssi(simulation)
 
     person_ids = frame.table("person")["person_id"].to_numpy()
     uncapped = np.zeros(len(person_ids), dtype=np.float64)
     person_positions = pd.Series(
         np.arange(len(person_ids), dtype=np.int64), index=person_ids
     )
-    n_households = frame.n("household")
     plan = household_batch_plan(
         frame,
         maximum_microsim_batch_size,
         refuse_population_aggregates=refuse_population_aggregates,
         work=_DECEMBER_SSI_PASS,
     )
-    batches = plan.batches
-    if len(batches) > 1:
+    if len(plan.batches) > 1:
         print(
             "Materializing December SSI candidate amounts in "
-            f"{len(batches)} batches of up to "
+            f"{len(plan.batches)} batches of up to "
             f"{maximum_microsim_batch_size:,} households.",
             flush=True,
         )
-    for batch, household_positions in enumerate(batches, start=1):
-        with automatic_gc_suspended():
-            full_batch = len(household_positions) == n_households
-            batch_frame = (
-                frame
-                if full_batch
-                else select_households_by_position(frame, household_positions)
-            )
-            batch_simulation = Microsimulation(
-                dataset=_dataset_from_frame(
-                    batch_frame,
-                    assert_no_formula_owned_columns=False,
-                    period_only=True,
-                )
-            )
-            with checked_batch_engine(
-                batch_simulation,
-                refuse_population_aggregates=plan.refuse_population_aggregates,
-                batch=batch,
-                batches=len(batches),
-                work=_DECEMBER_SSI_PASS,
-                remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
-            ):
-                batch_uncapped = calculate(batch_simulation)
-            positions = person_positions.reindex(
-                batch_frame.table("person")["person_id"].to_numpy()
-            ).to_numpy()
-            if np.isnan(positions).any():
-                raise RuntimeError(
-                    "SSI candidate batch produced person_id values not present "
-                    "in the full person table."
-                )
-            uncapped[positions.astype(np.int64)] = batch_uncapped
-            del batch_frame, batch_simulation
-        collect_batch_garbage()
-    collect_pass_garbage()
+
+    def place(result: tuple[np.ndarray, np.ndarray]) -> None:
+        batch_person_ids, batch_uncapped = result
+        _place_batch_values_by_id(
+            uncapped,
+            person_positions,
+            batch_person_ids,
+            batch_uncapped,
+            unknown_ids_message=(
+                "SSI candidate batch produced person_id values not present "
+                "in the full person table."
+            ),
+        )
+
+    _run_input_batches(
+        frame,
+        plan,
+        _december_ssi_batch,
+        place,
+        run=DECEMBER_SSI_RUN,
+        input_run_workers=input_run_workers,
+    )
     return uncapped
 
 
@@ -5906,6 +6425,7 @@ def _with_medicaid_take_up_outputs(
     simulation=None,
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
     eligibility_recorder: Callable[[Frame, np.ndarray], None] | None = None,
+    input_run_workers: _InputRunPooling | None = None,
 ) -> tuple[Frame, dict[str, object]]:
     """Assign Medicaid take-up (microcosm #331) and return frame + diagnostics.
 
@@ -5916,6 +6436,8 @@ def _with_medicaid_take_up_outputs(
     exactly which states shipped a substituted point-in-time count.
     ``eligibility_recorder``, when given, receives the frame and the
     eligibility array computed on it, before the take-up assignment.
+    ``input_run_workers`` runs the eligibility batches in the shared worker
+    pool when the operator's setting and the machine allow.
     """
     target_table = _medicaid_source_target_table(target_specs)
     if target_table.empty:
@@ -5929,6 +6451,7 @@ def _with_medicaid_take_up_outputs(
         frame,
         simulation=simulation,
         maximum_microsim_batch_size=maximum_microsim_batch_size,
+        input_run_workers=input_run_workers,
     )
     if eligibility_recorder is not None:
         eligibility_recorder(frame, eligibility)
@@ -6219,79 +6742,88 @@ def _spm_unit_state_fips(frame: Frame) -> np.ndarray:
     return np.asarray(aligned.to_numpy())
 
 
+def _snap_eligibility_batch(
+    batch_frame: Frame,
+    *,
+    batch: int,
+    batches: int,
+    refuse_population_aggregates: bool,
+) -> tuple[np.ndarray, np.ndarray]:
+    """One household batch of the SNAP eligibility run: the batch's SPM-unit
+    IDs and their ``is_snap_eligible``, from a fresh batch engine that
+    ``checked_batch_engine`` checks and releases."""
+    batch_simulation = _input_batch_engine(batch_frame)
+    with checked_batch_engine(
+        batch_simulation,
+        refuse_population_aggregates=refuse_population_aggregates,
+        batch=batch,
+        batches=batches,
+        work=_SNAP_ELIGIBILITY_PASS,
+        remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
+    ):
+        eligible = (
+            _calculate_array(batch_simulation, "is_snap_eligible", map_to="spm_unit")
+            > 0
+        )
+    return batch_frame.table("spm_unit")["spm_unit_id"].to_numpy(), eligible
+
+
 def _snap_spm_unit_eligibility(
     frame: Frame,
     *,
     simulation=None,
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
     refuse_population_aggregates: bool | None = None,
+    input_run_workers: _InputRunPooling | None = None,
 ) -> np.ndarray:
-    """Engine-computed SPM-unit ``is_snap_eligible``, batched like Medicaid."""
+    """Engine-computed SPM-unit ``is_snap_eligible``, batched like Medicaid.
+
+    ``input_run_workers`` runs the batches in the shared worker pool when the
+    operator's setting and the machine allow (:func:`_run_input_batches`).
+    """
     if simulation is not None:
         return _calculate_array(simulation, "is_snap_eligible", map_to="spm_unit") > 0
-    from policyengine_us import Microsimulation
 
     spm_unit_ids = frame.table("spm_unit")["spm_unit_id"].to_numpy()
     eligibility = np.zeros(len(spm_unit_ids), dtype=bool)
     unit_positions = pd.Series(
         np.arange(len(spm_unit_ids), dtype=np.int64), index=spm_unit_ids
     )
-    n_households = frame.n("household")
     plan = household_batch_plan(
         frame,
         maximum_microsim_batch_size,
         refuse_population_aggregates=refuse_population_aggregates,
         work=_SNAP_ELIGIBILITY_PASS,
     )
-    batches = plan.batches
-    if len(batches) > 1:
+    if len(plan.batches) > 1:
         print(
             "Materializing SNAP eligibility in "
-            f"{len(batches)} batches of up to "
+            f"{len(plan.batches)} batches of up to "
             f"{maximum_microsim_batch_size:,} households.",
             flush=True,
         )
-    for batch, household_positions in enumerate(batches, start=1):
-        with automatic_gc_suspended():
-            full_batch = len(household_positions) == n_households
-            batch_frame = (
-                frame
-                if full_batch
-                else select_households_by_position(frame, household_positions)
-            )
-            batch_simulation = Microsimulation(
-                dataset=_dataset_from_frame(
-                    batch_frame,
-                    assert_no_formula_owned_columns=False,
-                    period_only=True,
-                )
-            )
-            with checked_batch_engine(
-                batch_simulation,
-                refuse_population_aggregates=plan.refuse_population_aggregates,
-                batch=batch,
-                batches=len(batches),
-                work=_SNAP_ELIGIBILITY_PASS,
-                remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
-            ):
-                batch_eligible = (
-                    _calculate_array(
-                        batch_simulation, "is_snap_eligible", map_to="spm_unit"
-                    )
-                    > 0
-                )
-            positions = unit_positions.reindex(
-                batch_frame.table("spm_unit")["spm_unit_id"].to_numpy()
-            ).to_numpy()
-            if np.isnan(positions).any():
-                raise RuntimeError(
-                    "SNAP eligibility batch produced spm_unit_id values not "
-                    "present in the full spm_unit table."
-                )
-            eligibility[positions.astype(np.int64)] = batch_eligible
-            del batch_frame, batch_simulation
-        collect_batch_garbage()
-    collect_pass_garbage()
+
+    def place(result: tuple[np.ndarray, np.ndarray]) -> None:
+        batch_spm_unit_ids, batch_eligible = result
+        _place_batch_values_by_id(
+            eligibility,
+            unit_positions,
+            batch_spm_unit_ids,
+            batch_eligible,
+            unknown_ids_message=(
+                "SNAP eligibility batch produced spm_unit_id values not "
+                "present in the full spm_unit table."
+            ),
+        )
+
+    _run_input_batches(
+        frame,
+        plan,
+        _snap_eligibility_batch,
+        place,
+        run=SNAP_ELIGIBILITY_RUN,
+        input_run_workers=input_run_workers,
+    )
     return eligibility
 
 
@@ -6302,8 +6834,13 @@ def _with_snap_state_take_up_outputs(
     seed: int,
     simulation=None,
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
+    input_run_workers: _InputRunPooling | None = None,
 ) -> tuple[Frame, dict[str, object]]:
-    """Assign state-calibrated SNAP take-up (microcosm #372): frame + diagnostics."""
+    """Assign state-calibrated SNAP take-up (microcosm #372): frame + diagnostics.
+
+    ``input_run_workers`` runs the eligibility batches in the shared worker
+    pool when the operator's setting and the machine allow.
+    """
     target_table = _snap_state_target_table(target_specs)
     if target_table.empty:
         raise RuntimeError(
@@ -6314,6 +6851,7 @@ def _with_snap_state_take_up_outputs(
         frame,
         simulation=simulation,
         maximum_microsim_batch_size=maximum_microsim_batch_size,
+        input_run_workers=input_run_workers,
     )
     return with_us_snap_state_take_up(
         frame,
@@ -10584,7 +11122,7 @@ class _TargetCompilationPooling:
     :func:`_materialize_target_frame` (:func:`_target_compilation_pooling`);
     every other caller passes none and compiles in its own process. With a
     request, compilation plans its workers from ``environment``
-    (``MICROCOSM_TARGET_COMPILATION_WORKERS``, ``MICROCOSM_MEMORY_BUDGET``,
+    (``MICROCOSM_BUILD_ENGINE_WORKERS``, ``MICROCOSM_MEMORY_BUDGET``,
     ``MICROCOSM_MAX_CORES``) when it starts, prints the plan, hands its
     record to ``report`` (or nowhere, when ``None``), and writes its batch
     files in a directory of its own inside ``batch_parent``.
@@ -10593,7 +11131,7 @@ class _TargetCompilationPooling:
     worker with the release tool it loaded, before the worker's state is
     built; tests install their fake engine with it. ``total_memory_bytes``
     and ``usable_cores`` replace the machine's readings, for tests. A
-    ``MICROCOSM_TARGET_COMPILATION_WORKERS`` that is not a setting stops the
+    ``MICROCOSM_BUILD_ENGINE_WORKERS`` that is not a setting stops the
     command here, so a build stops before its first stage rather than at
     compilation. (A plain class, for the reason :class:`_ReleaseDryRun`
     gives.)
@@ -10610,8 +11148,8 @@ class _TargetCompilationPooling:
         usable_cores: int | None = None,
     ) -> None:
         try:
-            requested_target_compilation_workers(environment)
-        except TargetCompilationWorkersError as error:
+            requested_build_engine_workers(environment)
+        except BuildEngineWorkersError as error:
             raise SystemExit(str(error)) from None
         self.batch_parent = Path(batch_parent)
         self.environment = environment
@@ -10672,7 +11210,7 @@ def _plan_target_compilation(
             total_memory_bytes=pooling.total_memory_bytes,
             usable_cores=pooling.usable_cores,
         )
-    except TargetCompilationWorkersError as error:
+    except BuildEngineWorkersError as error:
         raise SystemExit(str(error)) from None
     print(plan.describe(), flush=True)
     if pooling.report is not None:
@@ -10813,26 +11351,26 @@ def _describe_target_compilation_unit(index: int, unit: TargetCompilationUnit) -
     return unit.describe()
 
 
-def _raise_target_compilation_failure(failure: WorkerFailure):
+def _raise_pool_unit_failure(failure: WorkerFailure):
     """Raise what a worker's unit raised, with its own class and message, as
-    the serial loop would have, chained to the worker's traceback."""
+    the loop in this process would have, chained to the worker's
+    traceback."""
     error = failure.exception(release_tool=SimpleNamespace(**globals()))
     raise error from WorkerTracebackError(failure.traceback)
 
 
-def _target_compilation_pool_settings(
-    plan: TargetCompilationWorkerPlan, *, units: int
+def _release_pool_settings(
+    settings: WorkerPoolSettings, *, units: int
 ) -> WorkerPoolSettings:
-    """The plan's pool settings, with no more workers than ``units``, and this
-    process's policyengine-us lock-check record added to each worker's
-    environment, as post-export scoring adds it
+    """A worker plan's pool ``settings``, with no more workers than
+    ``units``, and this process's policyengine-us lock-check record added to
+    each worker's environment, as post-export scoring adds it
     (``_post_export_worker_settings``). Workers otherwise inherit this
     process's environment, its thread variables included."""
     from microcosm.build.us_runtime.take_up_contract import (
         us_engine_abi_lock_check_environment,
     )
 
-    settings = plan.pool_settings()
     environment = {
         **(settings.worker_environment or {}),
         **us_engine_abi_lock_check_environment(),
@@ -10886,7 +11424,7 @@ def _compile_targets_in_pool(
     reform batch's ``income_tax`` likewise; ``reform_compiled(reform_spec,
     values)`` is called as each reform's last unit is placed. The first
     failure in unit order is raised as the serial loop would raise it
-    (:func:`_raise_target_compilation_failure`). The batch files are removed
+    (:func:`_raise_pool_unit_failure`). The batch files are removed
     when this returns or raises. With ``target_rows``, each base batch's
     columns are also added to it as sparse rows as they are placed.
 
@@ -10933,7 +11471,7 @@ def _compile_targets_in_pool(
             label=_TARGET_COMPILATION_BATCH_FILE_LABEL,
             writer=_TARGET_COMPILATION_BATCH_FILE_WRITER,
         )
-        settings = _target_compilation_pool_settings(plan, units=len(units))
+        settings = _release_pool_settings(plan.pool_settings(), units=len(units))
         print(
             f"Materializing base target columns and {len(reforms)} JCT reform "
             f"target(s) in {len(units)} pool units over {len(batches)} household "
@@ -10968,7 +11506,7 @@ def _compile_targets_in_pool(
             for unit in units:
                 result = next(results)
                 if result.failure is not None:
-                    _raise_target_compilation_failure(result.failure)
+                    _raise_pool_unit_failure(result.failure)
                 if unit.measure is None:
                     (batch_columns,) = result.values
                     del result
@@ -14623,8 +15161,14 @@ def _write_release_calibration_diagnostics(
     exact_k_ladder: Mapping[str, object] | None = None,
     calibration_runtime: Mapping[str, object] | None = None,
     post_export_scoring: Mapping[str, object] | None = None,
+    input_run_workers: Mapping[str, object] | None = None,
 ) -> DiagnosticsWriteOutcome:
-    """Write calibration diagnostics even when hard release gates fail."""
+    """Write calibration diagnostics even when hard release gates fail.
+
+    ``input_run_workers`` is each input run's worker plan and pool report
+    (``None`` for a run in the build process; :class:`_InputRunPooling`), run
+    metadata recorded under ``build.input_run_workers`` when given.
+    """
     failures = list(gate_failures)
     incumbent_rows = incumbent_diagnostics or {}
     incumbent_payload = (
@@ -14648,6 +15192,13 @@ def _write_release_calibration_diagnostics(
         build={
             "base_dataset_sha256": base_dataset_sha256,
             "target_compilation": compilation,
+            # Run metadata: how the input runs ran, which the outputs do not
+            # depend on (tools/compare_us_sample_builds.py ignores it).
+            **(
+                {"input_run_workers": dict(input_run_workers)}
+                if input_run_workers is not None
+                else {}
+            ),
             "target_loss_weighting": US_FISCAL_TARGET_LOSS_WEIGHTING,
             "target_loss_family_multipliers": (
                 dict(target_loss_family_multipliers)
@@ -20569,16 +21120,22 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             epoch_every=_calibration_epoch_every(args),
         )
         _ACTIVE_PROGRESS = telemetry
-    # The build's target compilation, and its export audit's, run in the
-    # shared worker pool when MICROCOSM_TARGET_COMPILATION_WORKERS and the
-    # machine allow (tracker task 2.3 · 1), with batch files under --out. A
-    # value that is not a setting stops the build here.
+    # The build's target compilation, and its export audit's (tracker task
+    # 2.3 · 1), and its five population-wide input runs and their whole-frame
+    # reruns after calibration (2.3 · 2), run in the shared worker pool when
+    # MICROCOSM_BUILD_ENGINE_WORKERS and the machine allow, with batch files
+    # under --out. A value that is not a setting stops the build here. A dry
+    # run creates nothing under --out, and it stops before target compilation
+    # and the reruns, so its input runs get no request and run in this
+    # process, as before.
     target_compilation_pooling = _target_compilation_pooling(
         release_root, telemetry=telemetry, stage="target_compilation"
     )
     export_audit_pooling = _target_compilation_pooling(
         release_root, telemetry=telemetry, stage="post_export_audit"
     )
+    input_run_pooling = _input_run_pooling(release_root, telemetry=telemetry)
+    first_input_run_request = None if dry_run is not None else input_run_pooling
     if telemetry is not None:
         telemetry.stage(
             "target_registry",
@@ -21884,6 +22441,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     ssi_uncapped_amount = _ssi_person_uncapped_amount(
         base_frame,
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+        input_run_workers=first_input_run_request,
     )
     # The post-calibration measurement reuses these values for every
     # household whose December SSI inputs are unchanged on the export frame.
@@ -22180,6 +22738,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         target_specs,
         seed=args.seed,
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+        input_run_workers=first_input_run_request,
         diagnostics_out=aca_take_up_diagnostics,
     )
     health_input_gate = _shadow_frame_gate(
@@ -22219,6 +22778,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         seed=args.seed,
         substitutions=medicaid_enrollment_substitutions,
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+        input_run_workers=first_input_run_request,
         eligibility_recorder=(
             None
             if dry_run is not None
@@ -22269,6 +22829,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         target_specs,
         seed=args.seed,
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+        input_run_workers=first_input_run_request,
     )
     snap_state_take_up_gate = shadow_gate(
         "us_national_snap_state_take_up",
@@ -22305,6 +22866,15 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         seed=args.seed,
         time_period=PERIOD,
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+        run_batches=(
+            None
+            if first_input_run_request is None
+            else partial(
+                _run_input_batches,
+                run=OTHER_HEALTH_INSURANCE_PREMIUM_RUN,
+                input_run_workers=first_input_run_request,
+            )
+        ),
     )
     other_health_insurance_gate = _shadow_frame_gate(
         "us_national_other_health_insurance",
@@ -23018,10 +23588,15 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         export_frame,
         # A rerun of only some households holds part of the population, so
         # the population-aggregate refusal is on whatever its batch count.
+        # Only a rerun of the whole export frame runs in the pool: the reuse
+        # hands every other rerun at most one batch of households.
         recompute=lambda frame: _ssi_person_uncapped_amount(
             frame,
             maximum_microsim_batch_size=args.maximum_microsim_batch_size,
             refuse_population_aggregates=None if frame is export_frame else True,
+            input_run_workers=(
+                input_run_pooling.after_calibration() if frame is export_frame else None
+            ),
         ),
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
         description="December SSI candidate amounts",
@@ -23131,6 +23706,12 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                             ),
                             refuse_population_aggregates=(
                                 None if frame is export_frame else True
+                            ),
+                            # As for SSI, only a whole-frame rerun is pooled.
+                            input_run_workers=(
+                                input_run_pooling.after_calibration()
+                                if frame is export_frame
+                                else None
                             ),
                         ),
                         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
@@ -23555,6 +24136,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         exact_k_ladder=exact_k_ladder_provenance,
         calibration_runtime=calibration_runtime,
         post_export_scoring=post_export_scoring_plan.record(),
+        input_run_workers=input_run_pooling.records,
     )
     # Terminal-gate batching: evaluate EVERY terminal gate
     # group and raise once with the full failure list, instead of aborting at

@@ -7141,6 +7141,24 @@ def _run_dry_run_release(
     assert "l0_args" not in captured
     assert "checkpoint_write" not in captured
     assert not out.exists()
+    # A dry run creates nothing under --out, so no input run is asked to run
+    # in the pool, which would write its batch files there; each runs in this
+    # process (tracker task 2.3 · 2).
+    first_run_requests = {
+        key: captured[key]
+        for key in (
+            "aca_input_run_request",
+            "medicaid_input_run_request",
+            "snap_input_run_request",
+            "other_health_insurance_run_batches",
+        )
+        if key in captured
+    }
+    if mode != "dry_run_refusal":
+        assert len(first_run_requests) == 4
+        assert captured["ssi_input_run_requests"] == [None]
+    assert set(first_run_requests.values()) <= {None}
+    assert set(captured.get("ssi_input_run_requests", [])) <= {None}
     inputs = payload["inputs"]
     assert inputs["git_dirty"] is True
     # The fixture's feed check finds no difference (microcosm#454).
@@ -9544,10 +9562,12 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         simulation=None,
         maximum_microsim_batch_size=None,
         refuse_population_aggregates=None,
+        input_run_workers=None,
     ):
         captured.setdefault("ssi_uncapped_refusals", []).append(
             refuse_population_aggregates
         )
+        captured.setdefault("ssi_input_run_requests", []).append(input_run_workers)
         captured["ssi_uncapped_stage_called"] = True
         captured["ssi_uncapped_batch_size"] = maximum_microsim_batch_size
         values = np.zeros(4, dtype=np.float64)
@@ -9678,8 +9698,12 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         simulation=None,
         maximum_microsim_batch_size=None,
         refuse_population_aggregates=None,
+        input_run_workers=None,
     ):
         values = np.zeros(4, dtype=bool)
+        captured.setdefault("medicaid_rerun_input_run_requests", []).append(
+            input_run_workers
+        )
         captured.setdefault("medicaid_eligibility_calls", []).append(
             (frame, maximum_microsim_batch_size, refuse_population_aggregates)
         )
@@ -9815,9 +9839,11 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         *,
         seed,
         maximum_microsim_batch_size=None,
+        input_run_workers=None,
         diagnostics_out=None,
     ):
         captured["health_stage_events"].append("aca")
+        captured["aca_input_run_request"] = input_run_workers
         return frame
 
     monkeypatch.setattr(
@@ -9854,10 +9880,12 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         seed,
         substitutions=(),
         maximum_microsim_batch_size=None,
+        input_run_workers=None,
         eligibility_recorder=None,
     ):
         captured["health_stage_events"].append("medicaid")
         captured["medicaid_first_pass_frame"] = frame
+        captured["medicaid_input_run_request"] = input_run_workers
         if eligibility_recorder is not None:
             eligibility = np.zeros(4, dtype=bool)
             captured["medicaid_first_pass_eligibility"] = eligibility
@@ -9889,9 +9917,11 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         seed,
         time_period,
         maximum_microsim_batch_size,
+        run_batches=None,
     ):
         captured["health_stage_events"].append("other_health")
         captured["other_health_insurance_stage_called"] = True
+        captured["other_health_insurance_run_batches"] = run_batches
         captured["other_health_insurance_seed"] = seed
         captured["other_health_insurance_period"] = time_period
         captured["other_health_insurance_batch_size"] = maximum_microsim_batch_size
@@ -9958,10 +9988,17 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     monkeypatch.setattr(
         builder, "us_esi_premiums_anchor_gate", fake_esi_premiums_anchor_gate
     )
+
+    def fake_with_snap_state_take_up_outputs(
+        frame, specs, *, seed, maximum_microsim_batch_size=None, input_run_workers=None
+    ):
+        captured["snap_input_run_request"] = input_run_workers
+        return frame, {}
+
     monkeypatch.setattr(
         builder,
         "_with_snap_state_take_up_outputs",
-        lambda frame, specs, *, seed, maximum_microsim_batch_size=None: (frame, {}),
+        fake_with_snap_state_take_up_outputs,
     )
     monkeypatch.setattr(
         builder,
@@ -10995,6 +11032,35 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     # The whole export frame keeps the pass's own refusal rule; a selection
     # of households holds part of the population and refuses aggregates.
     assert captured["ssi_uncapped_refusals"] == [None, None, True]
+    # The first December SSI run gets the release build's request to run in
+    # the pool, with its batch files under --out; the rerun on the whole
+    # export frame gets the same request with its record named for the
+    # rerun, kept in the same records; a selection of households runs in
+    # this process (tracker task 2.3 · 2).
+    (first_request, export_request, selection_request) = captured[
+        "ssi_input_run_requests"
+    ]
+    assert isinstance(first_request, builder._InputRunPooling)
+    assert first_request.batch_parent == out / "input_run_batches"
+    assert first_request.record_suffix == ""
+    assert isinstance(export_request, builder._InputRunPooling)
+    assert export_request.record_suffix == "_after_calibration"
+    assert export_request.records is first_request.records
+    assert export_request.batch_parent == first_request.batch_parent
+    assert selection_request is None
+    # The other first runs get the same request; the other-health-insurance
+    # premiums get it through the batch runner they are handed.
+    assert captured["aca_input_run_request"] is first_request
+    assert captured["medicaid_input_run_request"] is first_request
+    assert captured["snap_input_run_request"] is first_request
+    premium_runner = captured["other_health_insurance_run_batches"]
+    assert premium_runner.func is builder._run_input_batches
+    assert premium_runner.keywords == {
+        "run": builder.OTHER_HEALTH_INSURANCE_PREMIUM_RUN,
+        "input_run_workers": first_request,
+    }
+    # The diagnostics carry every run's record.
+    assert captured["diagnostics"]["input_run_workers"] is first_request.records
     assert (
         captured["ssi_final_uncapped"]
         is captured["household_pass_values"]["uncapped_ssi"]
@@ -11017,6 +11083,14 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         assert export_call[1:] == (batch_size, None)
         assert selection_call[0] is rerun_selection
         assert selection_call[1:] == (batch_size, True)
+        # As for SSI, only the rerun on the whole export frame is pooled.
+        (medicaid_export_request, medicaid_selection_request) = captured[
+            "medicaid_rerun_input_run_requests"
+        ]
+        assert isinstance(medicaid_export_request, builder._InputRunPooling)
+        assert medicaid_export_request.record_suffix == "_after_calibration"
+        assert medicaid_export_request.records is first_request.records
+        assert medicaid_selection_request is None
         assert (
             captured["final_medicaid_eligibility"]
             is captured["household_pass_values"]["is_medicaid_eligible"]
@@ -12665,8 +12739,8 @@ def test_aca_source_runtime_uses_bronze_targets_when_available(
     monkeypatch.setattr(
         builder,
         "_aca_source_tax_unit_table",
-        lambda frame, target_tables, *, simulation=None, maximum_microsim_batch_size=None: (
-            pd.DataFrame({"tax_unit_id": [10, 20], "state_fips": ["06", "06"]})
+        lambda frame, target_tables, **options: pd.DataFrame(
+            {"tax_unit_id": [10, 20], "state_fips": ["06", "06"]}
         ),
     )
     monkeypatch.setattr(builder, "run_source_stage", fake_run_source_stage)

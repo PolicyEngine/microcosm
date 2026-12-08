@@ -439,8 +439,8 @@ EXPECTED_HASHES = {
     # does.
     # The QRF draw filling its grid from a forest trained on a single value, in
     # place of querying it, moves both again: the draws are byte-identical.
-    "seed_map": '4e9a20b4ea5ef1d09f5bc4dcc8e242d2bd871e8dd573c0275d495709580275f5',
-    "seed_protocol": '4018fa834416b302c191178b10997116052585b0992e877ae72d4c6f4b8bc479',
+    "seed_map": '9a4ed1aa8b7f189d82a8cea65978aad554ff6a99a81cfb7615c12cbb6c82a0c2',
+    "seed_protocol": '6c7e16ba134908de5d20797fddbb9fadf47938d852e4bc1b0addf1d7e15fb812',
     "source_manifest": 'e37a05791d20a03a337f55a967da9ffbe85b283ee4da282b1f010f4c7f553b47',
     "take_up": "ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c",
     "tail": 'ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04',
