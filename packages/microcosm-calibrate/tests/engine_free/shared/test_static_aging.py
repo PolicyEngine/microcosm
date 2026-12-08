@@ -2028,15 +2028,26 @@ def test_projection_anchor_raking_refuses_a_cell_only_zero_weight_records_hold(
         )
 
 
-def test_frame_anchor_skips_a_cell_only_zero_weight_records_hold() -> None:
+@pytest.mark.parametrize(
+    "method, anchor",
+    [(RAKING, "frame"), (ADAM, "frame"), (ADAM, "projection")],
+)
+def test_frame_anchor_skips_a_cell_only_zero_weight_records_hold(
+    method, anchor
+) -> None:
+    """Listed under either method: raking leaves the cell out; Adam targets
+    it at 0 under the frame anchor, and at its projected count, which it
+    cannot meet, under the projection anchor (raking refuses that case)."""
     frame, projection = _old_women_at_zero_weight()
+    options = {"epochs": 20} if method == ADAM else {"max_weight_ratio": None}
     year = static_aging(
         frame,
         base_year=BASE_YEAR,
         years=(2025,),
         demographics=projection,
-        method=RAKING,
-        max_weight_ratio=None,
+        method=method,
+        anchor=anchor,
+        **options,
     ).year(2025)
     skipped = year.skipped_cells
     assert skipped["cell"].tolist() == [OLD_WOMEN]
@@ -2046,7 +2057,19 @@ def test_frame_anchor_skips_a_cell_only_zero_weight_records_hold() -> None:
         0
     ].tolist() == [None, None, None, None]
     fit = year.demographic_fit.set_index(["age_group", "is_female"])
-    assert fit.loc[(75, True), "target"] == 0.0
+    cells = projection.for_year(2025).set_index(["age_group", "is_female"])
+    projected = cells.loc[(75, True), "count"]
+    assert skipped["projected"].item() == pytest.approx(projected)
+    expected = projected if anchor == "projection" else 0.0
+    assert fit.loc[(75, True), "target"] == expected
+    solver_target = skipped["solver_target"].item()
+    if method == RAKING:
+        assert solver_target is None
+    else:
+        assert solver_target == expected
+        assert fit.loc[(75, True), "achieved"] == 0.0
+        names = [d.name for d in year.calibration.diagnostics]
+        assert any(OLD_WOMEN in name for name in names)
     json.dumps(skipped.to_dict(orient="records"), allow_nan=False)
 
 
@@ -2140,12 +2163,16 @@ def test_a_nested_cell_without_positive_weight_support_is_listed_and_carried(
     assert nested.loc[(65, True, "widowed"), "target"] == 0.0
     widowed = "age_group=65,is_female=True,marital_status=widowed"
     rows = year.skipped_cells[year.skipped_cells["cell"] == widowed]
-    # Adam keeps a zero target on zero-weight records, and the frame anchor
-    # gives that cell no count to carry, so only then is nothing listed.
-    if method == ADAM and mode == "zero_weight" and anchor == "frame":
-        assert rows.empty
-        return
+    # Listed under every method and anchor, Adam's zero-weight-only cell under
+    # the frame anchor included (round 1 left that one out).
+    assert len(rows) == 1
     row = rows.iloc[0].to_dict()
+    # Adam still targets a zero-weight-only cell, at 0; raking leaves it out,
+    # and neither targets a cell no record holds.
+    if method == ADAM and mode == "zero_weight":
+        assert row["solver_target"] == 0.0
+    else:
+        assert row["solver_target"] is None
     expected = margin.projection.for_year(2025)
     in_group = expected["age_group"].eq(65) & expected["is_female"]
     count = expected.loc[
@@ -2239,6 +2266,80 @@ def test_frame_anchor_refuses_nested_growth_from_a_zero_source_count(method) -> 
             nested=(source,),
             method=method,
         )
+
+
+@pytest.mark.parametrize("method", [ADAM, RAKING])
+def test_frame_anchor_refuses_a_growth_that_overflows(method) -> None:
+    """A subnormal base-year source count overflows the growth to infinity.
+    Before the fix a held cell's target became infinite and the Target
+    refused it without naming the year, and a cell no record holds took 0
+    times infinity, a NaN target. Now the held cell raises, naming the cell
+    and the year, and the unheld cell never takes the growth: its target is
+    0 and it is listed as skipped."""
+    frame, projection = _banded()
+    held = (
+        frame.resolve_weights("person").values
+        * (frame.person["age_group"].eq(75) & frame.person["is_female"])
+    ).sum()
+    source = _source_counts(
+        projection,
+        {"age_group": 75, "is_female": True},
+        {BASE_YEAR: 1e-310, 2025: held},
+    )
+    common = {"base_year": BASE_YEAR, "years": (2025,), "method": method}
+    with pytest.raises(
+        ValueError,
+        match=rf"^2025: anchor='frame' gives demographic cells .*base year 2024 "
+        rf"to 2025.*not finite: {OLD_WOMEN} \(1e-310 to",
+    ):
+        static_aging(frame, demographics=source, **common)
+    options = {"epochs": 20} if method == ADAM else {"max_weight_ratio": None}
+    year = static_aging(
+        _without_old_women(frame), demographics=source, **common, **options
+    ).year(2025)
+    fit = year.demographic_fit
+    assert np.isfinite(fit["target"]).all()
+    assert fit.set_index(["age_group", "is_female"]).loc[(75, True), "target"] == 0.0
+    assert year.skipped_cells["cell"].tolist() == [OLD_WOMEN]
+    assert year.skipped_cells["solver_target"].item() is None
+    json.dumps(year.skipped_cells.to_dict(orient="records"), allow_nan=False)
+
+
+@pytest.mark.parametrize("method", [ADAM, RAKING])
+def test_frame_anchor_refuses_a_nested_growth_that_overflows(method) -> None:
+    widowed = {"age_group": 65, "is_female": True, "marital_status": "widowed"}
+    frame, projection = _banded()
+    frame = _with_marital(frame)
+    margin = _marital_margin(frame)
+    source = NestedMargin(
+        projection=_source_counts(margin.projection, widowed, {BASE_YEAR: 1e-310}),
+        within=margin.within,
+    )
+    common = {"base_year": BASE_YEAR, "years": (2025,), "method": method}
+    with pytest.raises(
+        ValueError,
+        match=r"^2025: anchor='frame' gives nested\[0\] cells .*not finite: "
+        r"age_group=65,is_female=True,marital_status=widowed \(1e-310 to",
+    ):
+        static_aging(frame, demographics=projection, nested=(source,), **common)
+    # A cell no record holds never takes the overflowed growth.
+    frame, projection = _married_old_women("no_record")
+    margin = _split_margin(frame, projection, {"married": 0.6, "widowed": 0.4})
+    unheld = NestedMargin(
+        projection=_source_counts(margin.projection, widowed, {BASE_YEAR: 1e-310}),
+        within=margin.within,
+    )
+    options = {"epochs": 20} if method == ADAM else {"max_weight_ratio": None}
+    year = static_aging(
+        frame, demographics=projection, nested=(unheld,), **common, **options
+    ).year(2025)
+    (nested,) = year.nested_fit
+    assert np.isfinite(nested["target"]).all()
+    nested = nested.set_index(["age_group", "is_female", "marital_status"])
+    assert nested.loc[(65, True, "widowed"), "target"] == 0.0
+    cell = "age_group=65,is_female=True,marital_status=widowed"
+    assert (year.skipped_cells["cell"] == cell).sum() == 1
+    json.dumps(year.skipped_cells.to_dict(orient="records"), allow_nan=False)
 
 
 @pytest.mark.parametrize("method", [ADAM, RAKING])
