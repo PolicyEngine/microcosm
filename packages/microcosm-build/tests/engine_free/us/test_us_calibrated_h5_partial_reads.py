@@ -753,12 +753,31 @@ _SOME_COLUMNS = {
 #: ``frame_contents_sha256`` of each load of the fixture files, and
 #: ``h5_datasets_sha256`` of the whole load written back.
 _LOAD_DIGESTS = {
-    "whole": "549a9dd83fcef7c08494277b052e7570cdb59056f77f7709189dd7884202134b",
+    "whole": "656e9010cb1d1a678f93b5762a1fdc1a186b0d4c04be54505cdf6272fe6cc121",
     "columns": "2c5da7726b9dbd14fc00c3bd232a3c70a134169b693229d1781755c7f7f50bc9",
     "columns of the whole load": "2c5da7726b9dbd14fc00c3bd232a3c70a134169b693229d1781755c7f7f50bc9",
-    "household selection": "95e7756280c4b8a7dc51a71114980235c7d15586e13e3dd60da3bdcf49dd208c",
-    "whole load written back": "992fb977fcd72786c22ce42df7936fc0b5eaa40a7022330024c027863dd99064",
+    "household selection": "0b2fcb2c9544461854ba1b7b8c4bcef19de2617351c46e97f9e3720d3a7ba8e6",
+    "whole load written back": "684e20f6b5106831d6c18ec9fc9e84043decef2a5a2f314121a8e5eb39a1cb96",
 }
+
+
+def _calibrated_frame_with_exact_incomes() -> Frame:
+    """``_calibrated_frame`` with incomes that are multiples of 0.25.
+
+    ``Generator.normal`` returns ``loc + scale * draw``. numpy's build for
+    macOS on arm64 computes that with one rounding, as a fused multiply-add,
+    and its build for Linux on x86-64 with two, so the fixture's first income
+    differs in its last bit between the two, and so would the digests of every
+    load that holds it. These incomes are exact, so the digests are the same on
+    both.
+    """
+
+    frame = _calibrated_frame()
+    person = frame.table("person").copy()
+    person["employment_income"] = (
+        np.arange(1, len(person) + 1, dtype=np.float64) * 2_500.25
+    )
+    return frame.replace_tables(person=person)
 
 
 def test_loads_build_no_frame_by_copying_every_table(tmp_path, monkeypatch) -> None:
@@ -776,7 +795,9 @@ def test_loads_build_no_frame_by_copying_every_table(tmp_path, monkeypatch) -> N
 
 
 def test_load_contents_are_unchanged(tmp_path) -> None:
-    path = _write_calibrated(tmp_path / "calibrated.h5")
+    path = _write_calibrated(
+        tmp_path / "calibrated.h5", _calibrated_frame_with_exact_incomes()
+    )
     table_format = _file_with_a_table_format_family(tmp_path / "table-format.h5")
     whole = load_legacy_calibrated_us_h5(path)
     rewritten = _write_calibrated(tmp_path / "rewritten.h5", whole)
