@@ -381,8 +381,13 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # Merging the policyengine-us 2.145.3 engine refresh (#1676) moves it again.
             # microcosm#1728's three declared US resources (target sets, local
             # target construction and compile registers) move it again.
+            # microcosm#1760 moves it again: the US cross-grain declarations,
+            # the feed re-pin to Chronicle 13294b93 with its registers, the
+            # district record set and seat 98 in congressional_district_geography
+            # (through the seed protocol), and the set order of exclude and
+            # left_out_levels in the target sets.
             # microcosm#1883's two exact-k target-set inputs move it again.
-            "spec_sha256": '37c288368285b302c51eacb63da7dc090d1708f5dd6ca7333030ed2a6a9b506f',
+            "spec_sha256": '3bfd83033abb557eb9de5bf3af25ee28c6329f222c65b2347605a0d6fa38daf0',
         },
     }
 

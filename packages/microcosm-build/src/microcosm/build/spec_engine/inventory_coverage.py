@@ -437,8 +437,11 @@ EXPECTED_HASHES = {
     # Pinning the SCF 2022 reissue and caching SCF members by digest move both
     # again: scf_wealth's and scf_auto_loans' attested bytes change; no draw
     # does.
-    "seed_map": 'b331e94575579911e9e53448f641bd96d16a056d813c53362bad59b0dab20961',
-    "seed_protocol": '0ca35c3d9f6a0017b03599928734a0fec85008b6796c4b8f4436bbd151a35fde',
+    # microcosm#1760's feed re-pin moves both again: congressional_district_geography
+    # reads the district file's ty2022 record set and the District of Columbia's
+    # Census seat 98 as seat 00.
+    "seed_map": '981b392d29e90382b5e5b218bd3ab3d5be75d2ccc2acfe54395fb0bfb83bae48',
+    "seed_protocol": 'a80a74c823075c8f4694ee61c2621296812cc2b2a1173f7e0fe26111fb531b1a',
     "source_manifest": '45418b1d9d3d7eeae08dc9334f6b03d4c113490b3d3dea71fc42e00d6825a7b5',
     "take_up": "ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c",
     "tail": "f7f8282d48dbf1e01016cd551f5a0de289911140048d20812c920ace0d092936",
