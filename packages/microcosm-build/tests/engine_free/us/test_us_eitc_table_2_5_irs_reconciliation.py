@@ -51,6 +51,7 @@ from __future__ import annotations
 import functools
 import hashlib
 import json
+import re
 
 import pytest
 from hypothesis import HealthCheck, given, settings
@@ -61,7 +62,7 @@ from test_support.microcosm_build.us_fiscal_targets import (
     _load_repo_tool,
     compile_us_fiscal_target_registry,
     packaged_reference_facts,
-    positive_scaling_slack,
+    scaling_boundary_distance,
 )
 from test_support.paths import paths_for
 
@@ -405,12 +406,17 @@ def _filing_seasons(draw):
     return values
 
 
-def _rake_slack(values) -> dict[str, float | None]:
-    """Per measure, the linear-program oracle's slack for raking the real
-    Table 2.5 bins (split x AGI group) to the total rows the compile gives and
-    the filing season ``values``; ``None`` when no positive scaling exists."""
+def _rake_distance(values) -> dict[str, object]:
+    """Per measure, the exact distance (``scaling_boundary_distance``) of the
+    real Table 2.5 bins (split x AGI group), the total rows the compile gives
+    and the filing season ``values`` from the edge where a positive scaling
+    exists, ignoring a mismatch of the totals at rounding level; ``None`` when
+    the support alone rules one out. The linear program
+    (``positive_scaling_slack``) is not used here: with a filing season of a
+    few dollars in some groups and billions in another, its tolerances
+    misjudged a feasible season as infeasible (microcosm#1235, round-5 CI)."""
 
-    slack = {}
+    distance = {}
     for kind in _KINDS:
         source = _split_rows(kind)
         groups = _uprating_groups(kind)
@@ -434,8 +440,10 @@ def _rake_slack(values) -> dict[str, float | None]:
             sum(value for bounds, value in season.values() if _inside(bounds, group))
             for group in groups
         ]
-        slack[kind] = positive_scaling_slack(seed, rows, columns)
-    return slack
+        distance[kind] = scaling_boundary_distance(
+            seed, rows, columns, rounding=1e-13 * sum(rows)
+        )
+    return distance
 
 
 @given(_filing_seasons())
@@ -443,9 +451,12 @@ def _rake_slack(values) -> dict[str, float | None]:
 def test_compiled_bins_rake_to_any_filing_season_they_can_meet(values) -> None:
     """For any filing-season EITC by AGI, on the real Table 2.5 layout, the
     compile rakes each split's 28 AGI bins (microcosm#1235) whenever a positive
-    scaling of them can meet both margins, and refuses when none can. An
-    independent linear program decides which: the largest amount every
-    positive source bin can keep.
+    scaling of them can meet both margins, and refuses when none can. The
+    exact distance from the edge where a scaling exists decides which;
+    ``test_rake_succeeds_exactly_when_a_positive_scaling_exists`` checks that
+    distance against an independent linear program. Within 1e-9 of the
+    total of the edge, either outcome is sound, but a rake must still meet
+    every check below.
 
     Where it rakes:
 
@@ -461,23 +472,31 @@ def test_compiled_bins_rake_to_any_filing_season_they_can_meet(values) -> None:
     filing season with returns only where the childless split has no bins,
     for example, leaves no scaling, and the compile refuses it."""
 
-    slack = _rake_slack(values)
-    if any(value is None for value in slack.values()):
-        with pytest.raises(
-            ValueError, match="meets both margins|has no EITC in any AGI"
-        ):
-            _compile(_with_filing_season(values))
-        return
-    scale = {
-        kind: sum(
-            value for (value_kind, _), value in values.items() if value_kind == kind
-        )
+    distance = _rake_distance(values)
+    band = {
+        kind: 1e-9
+        * sum(value for (value_kind, _), value in values.items() if value_kind == kind)
         for kind in _KINDS
     }
-    if any(slack[kind] <= 1e-9 * scale[kind] for kind in _KINDS):
-        # Within rounding of the edge: either outcome is sound.
+    near = {
+        kind
+        for kind in _KINDS
+        if distance[kind] is not None and abs(distance[kind]) <= band[kind]
+    }
+    labels = "meets both margins|has no EITC in any AGI|has no source EITC"
+    if near:
+        labels += "|did not converge"
+    try:
+        by_name = _compile(_with_filing_season(values))
+    except ValueError as error:
+        assert near or any(
+            distance[kind] is None or distance[kind] < -band[kind] for kind in _KINDS
+        ), error
+        assert re.search(labels, str(error)), error
         return
-    by_name = _compile(_with_filing_season(values))
+    assert all(
+        distance[kind] is not None and distance[kind] >= -band[kind] for kind in _KINDS
+    )
     for kind in _KINDS:
         compiled = _compiled_split_rows(by_name, kind)
         source = _split_rows(kind)

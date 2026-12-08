@@ -4063,7 +4063,9 @@ _EITC_RAKE_MAX_NEWTON_STEPS = 500
 #: Levenberg-Marquardt damping of the Newton system's diagonal, tried in turn.
 _EITC_RAKE_DAMPING = (0.0, 1e-10, 1e-6, 1e-3, 1.0, 1e3)
 _EITC_RAKE_POLISH_SWEEPS = 100
-#: Sides longer than this skip the exact feasibility check (2**n subsets).
+#: The exact feasibility check enumerates the 2**n subsets of one side, so
+#: the rake refuses a decomposition with more than this many child splits and
+#: more than this many AGI groups.
 _EITC_RAKE_MAX_CHECKED_SIDE = 16
 
 
@@ -4120,7 +4122,7 @@ def _rake_eitc_child_splits(
 
     A decomposition is raked when every split has one all-AGI total row and
     bins that tile AGI, and the active AGI bins tile AGI. Its groups are the
-    coarsest unions of active bins that keep every bin inside one group, so
+    finest unions of active bins that keep every bin inside one group, so
     a published row that straddles two active bins (a misplaced cell bound
     as one row) joins them. Any other decomposition keeps its per-row
     factors: one uprated on the all-returns total gives every row one
@@ -4275,7 +4277,7 @@ def _eitc_rake_plan(
                 return None
             sums.append((row.index, tuple(leaf.index for leaf in held)))
 
-    # The rake's AGI groups: the coarsest union of the active bins that keeps
+    # The rake's AGI groups: the finest unions of the active bins that keep
     # every bin of every split inside one group. A bin that straddles two
     # active bins (a misplaced cell bound as one row, say) joins them.
     source_period_key = _period_key_from_value(
@@ -4388,17 +4390,23 @@ def _rake_two_margins(
     limit of IPF. IPF can take many thousands of sweeps on an ill-conditioned
     seed, so the scaling is found by damped Newton steps on its convex dual,
     min sum(x[i][j] * exp(u[i] + v[j])) - row_totals . u - column_totals . v.
-    Rows then hold to rounding and columns to :data:`_EITC_RAKE_TOLERANCE`. A
-    zero margin gives its row or column a zero factor.
+    It returns only positive, finite factors for the positive margins, and
+    only when the cells ``seed[i][j] * (r[i] * s[j])``, computed as the
+    caller computes them, meet every row and column to
+    :data:`_EITC_RAKE_TOLERANCE`. A zero margin gives its row or column a zero
+    factor.
 
-    Raises ``ValueError`` on non-finite or negative input or margins that
-    disagree in total, and when no positive scaling exists (Menon 1968;
-    Brualdi 1968): a positive margin whose row or column has no positive cell,
-    or a set of rows whose totals exceed what the columns their cells reach
-    can take, or exactly fill columns that other rows also reach. It also
-    raises, rather than return a zero or infinite factor, when the cells and
-    margins span more than float range (some 300 orders of magnitude), even
-    where some scale of the factors would fit.
+    Raises ``ValueError`` on non-finite or negative input, margins whose
+    total exceeds float range or that disagree in total, and when no positive
+    scaling exists (Menon 1968; Brualdi 1968): a positive margin whose row or
+    column has no positive cell, or a set of rows whose totals exceed what the
+    columns their cells reach can take, or exactly fill columns that other
+    rows also reach. It also raises its "did not converge" error when it
+    cannot meet both margins although a positive scaling exists. That happens
+    when the cells and margins span more than float range (some 300 orders of
+    magnitude), and it can happen within about 1e-9 of the total of the
+    feasibility boundary, where the factors can span 20 orders of magnitude
+    or more (microcosm#1235 review round 5).
     """
 
     if not all(
@@ -4406,6 +4414,8 @@ def _rake_two_margins(
         for value in itertools.chain(*seed, row_totals, column_totals)
     ):
         raise ValueError(f"{label}: cannot rake non-finite EITC.")
+    if not (math.isfinite(sum(row_totals)) and math.isfinite(sum(column_totals))):
+        raise ValueError(f"{label}: cannot rake EITC whose total exceeds float range.")
     if any(value < 0 for row in seed for value in row) or any(
         value < 0 for value in (*row_totals, *column_totals)
     ):
@@ -4511,13 +4521,28 @@ def _rake_two_margins(
         )
 
     def solved() -> bool:
-        """Every factor positive and finite and every column within tolerance;
-        the rows hold by construction."""
+        """Every factor positive and finite, and every row and column within
+        tolerance with the cells computed as the caller computes them:
+        ``seed[i][j] * (r[i] * s[j])``. Rows are fitted exactly, but a
+        subnormal factor or an overflowing product can still miss them."""
 
-        return (
+        if not (
             all(0 < row_factors[i] < math.inf for i in rows)
             and all(0 < column_factors[j] < math.inf for j in columns)
-            and column_miss() <= _EITC_RAKE_TOLERANCE
+        ):
+            return False
+        row_sums = dict.fromkeys(rows, 0.0)
+        column_sums = dict.fromkeys(columns, 0.0)
+        for i in rows:
+            for j in reach[i]:
+                cell = seed[i][j] * (row_factors[i] * column_factors[j])
+                row_sums[i] += cell
+                column_sums[j] += cell
+        return all(
+            abs(row_sums[i] / row_totals[i] - 1) <= _EITC_RAKE_TOLERANCE for i in rows
+        ) and all(
+            abs(column_sums[j] / column_totals[j] - 1) <= _EITC_RAKE_TOLERANCE
+            for j in columns
         )
 
     def margin_miss(u: dict[int, float], v: dict[int, float]) -> float:
@@ -4669,9 +4694,10 @@ def _require_scalable(
     the set ``J`` of columns their positive cells reach, the rows' totals
     are at most the columns' totals, and equal only if no other row reaches
     ``J`` (Menon 1968; Brualdi 1968): equality forces those other rows'
-    cells in ``J`` to zero. The condition is symmetric in rows and columns,
-    so it is checked over every subset of the shorter side, which must have
-    at most :data:`_EITC_RAKE_MAX_CHECKED_SIDE` members.
+    cells in ``J`` to zero. The condition is symmetric in rows and columns.
+    It is checked over every subset of the child splits when there are at
+    most :data:`_EITC_RAKE_MAX_CHECKED_SIDE` of them, else of the AGI groups
+    when there are at most that many, and refused otherwise.
 
     It refuses only what is certain for the margins as given, summed exactly:
     totals beyond the room by more than rounding, or exactly equal to it.
@@ -4735,9 +4761,19 @@ def _require_side_scalable(
             ):
                 raise ValueError(
                     f"{label}: no scaling of the source bins meets both "
-                    f"margins: {side} {list(subset)} total {float(held)!r}, and "
-                    f"{other} total {float(room)!r}."
+                    f"margins: {side} {list(subset)} total {_approximate(held)}, "
+                    f"and {other} total {_approximate(room)}."
                 )
+
+
+def _approximate(value: Fraction) -> str:
+    """An exact sum as the nearest float, for a message; one beyond float
+    range says so instead of raising."""
+
+    try:
+        return repr(float(value))
+    except OverflowError:
+        return "beyond float range"
 
 
 def _largest_column_of_each_block(

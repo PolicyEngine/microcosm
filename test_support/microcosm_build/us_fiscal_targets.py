@@ -2,9 +2,11 @@
 
 import importlib.util
 import inspect
+import itertools
 import json
 import math
 import re
+from fractions import Fraction
 from hashlib import sha256
 from importlib.resources import files
 from pathlib import Path
@@ -1688,3 +1690,69 @@ def positive_scaling_slack(seed, rows, columns) -> float | None:
     if result.status != 0:
         return None
     return -result.fun * total
+
+
+def scaling_boundary_distance(
+    seed, rows, columns, *, rounding: float = 0.0
+) -> Fraction | float | None:
+    """How far the margins sit from the edge of the set where a positive
+    scaling of the seed meets them, summed exactly, in the margins' units:
+    positive inside, negative outside, and infinite when no move that keeps
+    the totals equal can reach the edge. ``None`` when the support alone
+    rules a scaling out: a positive margin with no positive cell to carry it.
+
+    A positive scaling exists exactly when every connected block of the
+    support has equal row and column totals, and every set of rows that
+    shares a column with another row holds less than the columns its cells
+    reach (Menon 1968; Brualdi 1968). The distance is the least of those
+    gaps, and minus each block's mismatch. Unlike the largest smallest cell
+    (``positive_scaling_slack``), it does not shrink with a small but
+    comfortably feasible margin, so it tells a margin within rounding of the
+    edge from a small one. Rows and columns with a zero margin drop out.
+
+    A block mismatch no larger than ``rounding`` is taken for rounding of one
+    total and ignored: float margins rescaled to one total rarely sum to it
+    exactly, and the rake meets such margins to its tolerance. (The linear
+    program's own tolerances can misjudge them when a margin's share of the
+    total is below about 1e-7; the round-5 CI failure of microcosm#1235 was
+    one.)
+    """
+
+    live_rows = [i for i, value in enumerate(rows) if value > 0]
+    live_columns = [j for j, value in enumerate(columns) if value > 0]
+    reach = {i: frozenset(j for j in live_columns if seed[i][j] > 0) for i in live_rows}
+    if any(not reach[i] for i in live_rows) or any(
+        not any(j in reach[i] for i in live_rows) for j in live_columns
+    ):
+        return None
+    if len(live_rows) > 16:
+        raise ValueError("scaling_boundary_distance enumerates at most 16 rows.")
+    row_total = {i: Fraction(rows[i]) for i in live_rows}
+    column_total = {j: Fraction(columns[j]) for j in live_columns}
+    gaps = []
+    unvisited = set(live_rows)
+    while unvisited:
+        block_rows = {unvisited.pop()}
+        block_columns: set[int] = set()
+        frontier = list(block_rows)
+        while frontier:
+            block_columns |= reach[frontier.pop()]
+            for other in sorted(unvisited):
+                if reach[other] & block_columns:
+                    unvisited.discard(other)
+                    block_rows.add(other)
+                    frontier.append(other)
+        mismatch = sum(row_total[i] for i in block_rows) - sum(
+            column_total[j] for j in block_columns
+        )
+        if abs(mismatch) > Fraction(rounding):
+            gaps.append(-abs(mismatch))
+    for size in range(1, len(live_rows) + 1):
+        for subset in itertools.combinations(live_rows, size):
+            reached = frozenset().union(*(reach[i] for i in subset))
+            if any(reach[i] & reached for i in live_rows if i not in subset):
+                gaps.append(
+                    sum(column_total[j] for j in reached)
+                    - sum(row_total[i] for i in subset)
+                )
+    return min(gaps, default=math.inf)

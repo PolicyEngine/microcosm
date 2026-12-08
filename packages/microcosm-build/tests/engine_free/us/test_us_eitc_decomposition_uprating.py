@@ -34,6 +34,7 @@ from __future__ import annotations
 import itertools
 import math
 import re
+from fractions import Fraction
 
 import pytest
 from hypothesis import HealthCheck, given, settings
@@ -48,6 +49,7 @@ from test_support.microcosm_build.us_fiscal_targets import (
     compile_us_fiscal_target_registry,
     packaged_reference_facts,
     positive_scaling_slack,
+    scaling_boundary_distance,
 )
 
 _SPLITS = (
@@ -645,6 +647,20 @@ def test_overlapping_decomposition_rows_are_refused(rows) -> None:
         ([[1.0, 1.0]], [math.nan], [1.0, 1.0], "cannot rake non-finite EITC"),
         ([[1.0, 1.0]], [2.0], [math.inf, 1.0], "cannot rake non-finite EITC"),
         ([[1.0, 1.0]], [3.0], [1.0, 1.0], "the rake needs one total"),
+        # Review round 5: margins whose float sums overflow, which compared
+        # infinity with infinity and then raised OverflowError.
+        (
+            [[1.0, 1.0], [1.0, 0.0], [1.0, 1.0]],
+            [1e308, 1.0, 1e308],
+            [1e308, 1e308],
+            "total exceeds float range",
+        ),
+        (
+            [[1.0, 1.0], [1.0, 1.0]],
+            [1e308, 1e308],
+            [1.7e308, 1.7e308],
+            "total exceeds float range",
+        ),
         ([[1.0, 0.0], [1.0, 0.0]], [1.0, 1.0], [1.0, 1.0], "has no source EITC"),
         ([[0.0, 0.0], [1.0, 1.0]], [1.0, 1.0], [1.0, 1.0], "has no EITC in any AGI"),
         # Block-diagonal: split one only in group one, split two only in group
@@ -679,19 +695,33 @@ def test_rake_refuses_margins_it_cannot_meet(seed, rows, columns, message) -> No
         _rake_two_margins(seed, rows, columns, label="test")
 
 
-def test_rake_refuses_a_factor_below_float_range() -> None:
-    """With the first AGI group's factor pinned near 1, the second split's
-    factor is about 1e-330, below the smallest float. It would round to zero
-    and the split would miss its total, so the rake raises instead of
-    returning it (a limit: other factor scales would fit)."""
+@pytest.mark.parametrize(
+    ("seed", "rows", "columns"),
+    [
+        # With the first AGI group's factor pinned near 1, the second split's
+        # factor is about 1e-330, below the smallest float: it would round to
+        # zero (a limit: other factor scales would fit).
+        ([[1.0, 1.0], [1e300, 1e300]], [1.0, 1e-30], [1.0, 1e-30]),
+        # Review round 5: factors of about 1e-319 and 1e-320 are subnormal,
+        # with too few significant bits to hold the split's total.
+        ([[1e307, 0.0], [1.0, 1.0]], [1e-12, 1.0], [0.5 + 1e-12, 0.5]),
+        ([[1.0, 1.0], [1e300, 1e300]], [1.0, 1e-20], [1.0, 1e-20]),
+        # Review round 5: every factor is finite, but the caller's product of
+        # a row and a column factor, about 1e313, is not.
+        (
+            [[2.75e-308, 1.28e12], [1.79e-200, 8.88e-311], [1.5e308, 1.69e-310]],
+            [1000.0, 1e12 + 1, 1000.0],
+            [1e12, 2001.0],
+        ),
+    ],
+)
+def test_rake_refuses_a_factor_beyond_float_range(seed, rows, columns) -> None:
+    """A bin factor beyond float range would round to zero, lose precision or
+    overflow, and the split would miss its total, so the rake raises instead
+    of returning it."""
 
     with pytest.raises(ValueError, match="did not converge"):
-        _rake_two_margins(
-            [[1.0, 1.0], [1e300, 1e300]],
-            [1.0, 1e-30],
-            [1.0, 1e-30],
-            label="test",
-        )
+        _rake_two_margins(seed, rows, columns, label="test")
 
 
 @pytest.mark.parametrize(
@@ -759,21 +789,118 @@ def test_rake_meets_or_labels_a_margin_whose_share_underflows() -> None:
         _assert_meets_margins(seed, rows, columns, r, s)
 
 
+@pytest.mark.parametrize(
+    ("seed", "rows", "columns"),
+    [
+        # Review round 5: column three takes 7 more than split four, which
+        # holds only there, and split one's large bin must shrink to fit it:
+        # factors spanning 1e20, 3 (6e-11 of the total) inside the edge.
+        (
+            [
+                [0.0, 0.0, 6.5, 2.5e10],
+                [8.8e9, 0.0, 0.0, 0.0],
+                [0.0, 8.1e10, 1.4e10, 0.0],
+                [0.0, 0.0, 0.0, 8.75e8],
+            ],
+            [10.0, 4.3e9, 4.38e10, 4.18e9],
+            [4.3e9, 2_900_000_003.0, 4.09e10, 4_180_000_007.0],
+        ),
+        # Review round 5: 0.04 (2e-11 of the total) inside the edge, once a
+        # rounding-level mismatch of the totals is set aside.
+        (
+            [
+                [0.0, 0.02152306638430544, 0.0, 0.0],
+                [0.006257006412171267, 0.0, 0.0, 0.0],
+                [819741402.9548184, 0.03607339687416593, 0.04662998140213796, 0.0],
+                [0.0, 48976220762.931755, 937256944.3500129, 0.0],
+            ],
+            [
+                1191928703.2531047,
+                389341143.61525077,
+                0.15749924781849528,
+                759229548.4498764,
+            ],
+            [389341143.6970743, 1191928703.2929153, 759229548.4857414, 0.0],
+        ),
+    ],
+)
+def test_rake_meets_or_labels_feasible_margins_near_the_edge(
+    seed, rows, columns
+) -> None:
+    """The rake's documented limit: within about 1e-9 of the total of the
+    feasibility edge, a positive scaling can need factors spanning more than
+    the solver resolves. It then raises its own error rather than return a
+    scaling that misses a margin."""
+
+    distance = scaling_boundary_distance(
+        seed, rows, columns, rounding=1e-13 * sum(rows)
+    )
+    assert 0 < distance <= 1e-9 * sum(rows)
+    try:
+        r, s = _rake_two_margins(seed, rows, columns, label="test")
+    except ValueError as error:
+        assert "did not converge" in str(error)
+    else:
+        _assert_meets_margins(seed, rows, columns, r, s)
+
+
+@pytest.mark.parametrize(
+    ("seed", "rows", "columns", "distance"),
+    [
+        # One block, room to spare: split two's 2 against the 3 both groups take.
+        ([[1.0, 1.0], [1.0, 1.0]], [1.0, 2.0], [1.5, 1.5], 1),
+        # Split two exactly fills group two, which split one also reaches.
+        ([[1.0, 1.0], [0.0, 1.0]], [1.0, 1.0], [1.0, 1.0], 0),
+        # Two blocks whose totals differ by one.
+        ([[1.0, 0.0], [0.0, 1.0]], [1.0, 2.0], [2.0, 1.0], -1),
+        # Two blocks whose totals match: no move keeping the total reaches
+        # the edge.
+        ([[1.0, 0.0], [0.0, 1.0]], [2.0, 1.0], [2.0, 1.0], math.inf),
+        # One block whose float totals differ by rounding: outside the edge
+        # as given.
+        (
+            [[1.0, 1.0]],
+            [0.1 + 0.2],
+            [0.3, 0.0],
+            -(Fraction(0.1 + 0.2) - Fraction(0.3)),
+        ),
+        # A positive group no split reaches.
+        ([[1.0, 0.0], [1.0, 0.0]], [1.0, 1.0], [1.0, 1.0], None),
+        # Review round 5's tight column, 3 inside the edge.
+        (
+            [
+                [0.0, 0.0, 6.5, 2.5e10],
+                [8.8e9, 0.0, 0.0, 0.0],
+                [0.0, 8.1e10, 1.4e10, 0.0],
+                [0.0, 0.0, 0.0, 8.75e8],
+            ],
+            [10.0, 4.3e9, 4.38e10, 4.18e9],
+            [4.3e9, 2_900_000_003.0, 4.09e10, 4_180_000_007.0],
+            3,
+        ),
+    ],
+)
+def test_scaling_boundary_distance_on_known_margins(
+    seed, rows, columns, distance
+) -> None:
+    assert scaling_boundary_distance(seed, rows, columns) == distance
+
+
+def test_scaling_boundary_distance_ignores_a_total_mismatch_at_rounding_level() -> None:
+    seed, rows, columns = [[1.0, 1.0]], [0.1 + 0.2], [0.3, 0.0]
+    assert scaling_boundary_distance(seed, rows, columns, rounding=1e-13) == math.inf
+
+
 def _assert_meets_margins(seed, rows, columns, r, s) -> None:
+    """Both margins, with the cells computed as the compile computes them:
+    relative for a positive margin, exact for a zero one."""
+
     for i, total in enumerate(rows):
-        fitted = sum(r[i] * s[j] * seed[i][j] for j in range(len(columns)))
-        assert fitted == pytest.approx(total, rel=1e-12, abs=1e-12)
+        fitted = sum(seed[i][j] * (r[i] * s[j]) for j in range(len(columns)))
+        assert fitted == (pytest.approx(total, rel=1e-12) if total else 0.0)
     for j, total in enumerate(columns):
-        fitted = sum(r[i] * s[j] * seed[i][j] for i in range(len(rows)))
-        assert fitted == pytest.approx(total, rel=1e-11, abs=1e-12)
-
-
-def _positively_scalable(seed, rows, columns) -> bool:
-    """The independent linear-program oracle (``positive_scaling_slack``): a
-    positive scaling exists exactly when its slack is positive."""
-
-    slack = positive_scaling_slack(seed, rows, columns)
-    return slack is not None and slack > 1e-7
+        fitted = sum(seed[i][j] * (r[i] * s[j]) for i in range(len(rows)))
+        assert fitted == (pytest.approx(total, rel=1e-11) if total else 0.0)
 
 
 @st.composite
@@ -797,21 +924,36 @@ def _sparse_margins(draw):
 @given(_sparse_margins())
 @_SETTINGS
 def test_rake_succeeds_exactly_when_a_positive_scaling_exists(case) -> None:
-    """Against the linear-program oracle: the rake returns a scaling meeting
-    both margins whenever one exists, keeping the seed's cross-product
-    ratios, and refuses otherwise."""
+    """The rake returns a scaling meeting both margins, keeping the seed's
+    cross-product ratios, whenever one exists by more than 1e-9 of the total,
+    and refuses when none exists by more than that. Within that band of the
+    edge either outcome is sound: rescaling the drawn margins to one total
+    can leave an exact fill one rounding error over or under it.
+
+    The exact distance from the edge decides, ignoring a mismatch of the
+    grand totals at rounding level, and the independent linear program must
+    agree with it away from the edge."""
 
     seed, rows, columns = case
-    feasible = _positively_scalable(seed, rows, columns)
+    band = 1e-9 * sum(rows)
+    distance = scaling_boundary_distance(
+        seed, rows, columns, rounding=1e-13 * sum(rows)
+    )
+    slack = positive_scaling_slack(seed, rows, columns)
+    if distance is None or distance < -band:
+        assert slack is None or slack <= 1e-7 * max(sum(rows), 1.0)
+    elif distance > band:
+        assert slack is not None and slack > 0
     try:
         r, s = _rake_two_margins(seed, rows, columns, label="test")
     except ValueError as error:
-        assert not feasible, error
-        assert re.search(
-            "meets both margins|has no source EITC|has no EITC in any AGI", str(error)
-        )
+        assert distance is None or distance <= band, error
+        labels = "meets both margins|has no source EITC|has no EITC in any AGI"
+        if distance is not None and distance >= -band:
+            labels += "|did not converge"
+        assert re.search(labels, str(error))
         return
-    assert feasible
+    assert distance is not None and distance >= -band
     _assert_meets_margins(seed, rows, columns, r, s)
     for (i, k), (j, m) in itertools.product(
         itertools.combinations(range(len(rows)), 2),
