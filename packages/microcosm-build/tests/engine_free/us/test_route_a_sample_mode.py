@@ -2,8 +2,8 @@
 
 The sample mode draws a household sample of a named base H5 with the base
 household sampler, dry-runs the release's checks on it, builds the release on
-it with ``--sample-receipt``, without staging and under a 28 GiB memory limit,
-and stops at the build record.
+it with ``--sample-receipt``, without staging, each stage stopped at the memory
+budget, and stops at the build record.
 """
 
 from __future__ import annotations
@@ -72,10 +72,7 @@ def _printed_settings(
     tmp_path: Path, overrides: dict[str, str], arguments: tuple[str, ...]
 ) -> dict[str, str]:
     """The driver's settings once it has read and checked them."""
-    names = (
-        "ROUTE_A_STAGING RELEASE_RAM_GIB RELEASE_RSS_LIMIT_GIB PREFETCH_RAM_GIB "
-        "SAMPLE_FRACTION SAMPLE_SEED RELEASE_FLAGS"
-    ).split()
+    names = ("ROUTE_A_STAGING SAMPLE_FRACTION SAMPLE_SEED RELEASE_FLAGS").split()
     commands = "\n" + "".join(
         f'printf "%s=%s\\n" {name} "${{{name}-}}"\n' for name in names
     )
@@ -125,10 +122,8 @@ def test_the_sample_mode_is_a_mode_of_its_own(tmp_path: Path) -> None:
         ({"SAMPLE_FRACTION": "5e-2"}, "SAMPLE_FRACTION"),
         ({"SAMPLE_SEED": "-1"}, "SAMPLE_SEED"),
         ({"SAMPLE_SEED": "zero"}, "SAMPLE_SEED"),
-        ({"SAMPLE_RAM_GIB": "29"}, "SAMPLE_RAM_GIB"),
-        ({"SAMPLE_RAM_GIB": "0"}, "SAMPLE_RAM_GIB"),
-        ({"SAMPLE_RAM_GIB": "8.5"}, "SAMPLE_RAM_GIB"),
-        ({"SAMPLE_RAM_GIB": "100000000000000000000"}, "SAMPLE_RAM_GIB"),
+        # The free memory a sample run waited for is no longer a setting.
+        ({"SAMPLE_RAM_GIB": "8"}, "SAMPLE_RAM_GIB"),
         ({"ROUTE_A_CERTIFY": "1"}, "certifies nothing"),
     ],
 )
@@ -146,41 +141,24 @@ def test_the_sample_mode_refuses_settings_it_cannot_use(
     assert not (tmp_path / "run_root").exists()
 
 
-def test_the_sample_mode_turns_staging_off_and_sets_its_memory_settings(
-    tmp_path: Path,
-) -> None:
+def test_the_sample_mode_turns_staging_off(tmp_path: Path) -> None:
     """Whatever the settings file says for a full build, a sample run stages
-    nothing, waits for SAMPLE_RAM_GIB (8 GiB by default) of free memory in
-    place of RELEASE_RAM_GIB, the prefetch for at most that, and runs the
-    release and its dry run under a 28 GiB memory limit."""
-    full_build = {"ROUTE_A_STAGING": "1", "RELEASE_RAM_GIB": "50"}
+    nothing. It sets no memory figure of its own: as in a full build, a stage
+    waits for what the pool planner plans for it, and the supervisor stops
+    a stage at the memory budget."""
+    full_build = {"ROUTE_A_STAGING": "1"}
     sample = _printed_settings(
         tmp_path / "default", {**full_build, **SAMPLE_SETTINGS}, ("--sample",)
     )
     assert sample["ROUTE_A_STAGING"] == "0"
-    assert sample["RELEASE_RAM_GIB"] == "8"
-    assert sample["RELEASE_RSS_LIMIT_GIB"] == "28"
-    assert sample["PREFETCH_RAM_GIB"] == "8"
     assert sample["SAMPLE_FRACTION"] == "0.05"
     assert sample["SAMPLE_SEED"] == "0"
     flags = sample["RELEASE_FLAGS"].split()
     assert "--no-staging" in flags
     assert "--sample-receipt" in flags
 
-    larger = _printed_settings(
-        tmp_path / "larger",
-        {**full_build, **SAMPLE_SETTINGS, "SAMPLE_RAM_GIB": "20"},
-        ("--sample",),
-    )
-    assert larger["RELEASE_RAM_GIB"] == "20"
-    # The prefetch never waits for more than a full build's prefetch does.
-    assert larger["PREFETCH_RAM_GIB"] == "12"
-
     build = _printed_settings(tmp_path / "build", full_build, ())
     assert build["ROUTE_A_STAGING"] == "1"
-    assert build["RELEASE_RAM_GIB"] == "50"
-    assert build["RELEASE_RSS_LIMIT_GIB"] == "110"
-    assert build["PREFETCH_RAM_GIB"] == "12"
     assert "--sample-receipt" not in build["RELEASE_FLAGS"].split()
     assert "--no-staging" not in build["RELEASE_FLAGS"].split()
 
@@ -535,8 +513,6 @@ def _sample_stage(
         "SAMPLE_BASE_SHA": "a" * 64,
         "SAMPLE_FRACTION": "0.05",
         "SAMPLE_SEED": "0",
-        "SAMPLE_RAM_GIB": "8",
-        "SAMPLE_MEMORY_LIMIT_GIB": "28",
         "PRUNE_BASE_CHECKPOINTS": "1",
         "CONFIGURED": str(root / "configured.txt"),
         "RESOURCE_WAIT_HOURS": "12",
@@ -557,14 +533,14 @@ run_stage() {
   mkdir -p "$SAMPLE_DIR"
   printf 'sampled households' > "$BASE_H5"
   printf '{}' > "$SAMPLE_RECEIPT"
-  echo "ran $1 $2 $3 $4" >> "$CONFIGURED"
+  echo "ran $*" >> "$CONFIGURED"
 }
 """
     script = "set -u\n" + _shell_settings(settings) + _driver_helpers() + stubs
     names = ["stage_done", "stage_ran", "sample_command", "result_accepted"]
     if drivers_run_stage:
         names.append("run_stage")
-        script += 'wait_resources() { echo "launched $3" >> "$CONFIGURED"; exit 1; }\n'
+        script += 'wait_resources() { echo "launched $2" >> "$CONFIGURED"; exit 1; }\n'
     for name in names:
         script += _function(name) + "\n"
     script += source[start:end]
@@ -573,16 +549,16 @@ run_stage() {
 
 
 def test_the_sample_stage_takes_the_base_stage_s_place(tmp_path: Path) -> None:
-    """The sampler stage runs under the 28 GiB limit, waiting for
-    SAMPLE_RAM_GIB, the base stage never runs, and the release's base is the
-    sample, hashed as the base is."""
+    """The sampler stage runs in the base stage's place, with no memory
+    figure of its own, the base stage never runs, and the release's base is
+    the sample, hashed as the base is."""
     result = _sample_stage(tmp_path)
     assert result.returncode == 0, result.stdout + result.stderr
     configured = (tmp_path / "configured.txt").read_text().splitlines()
-    assert configured[0].startswith("sample 28 8 10 ")
+    assert configured[0].startswith("sample 10 7200 14400 ")
     assert "-- /usr/bin/env -u HF_TOKEN " in configured[0]
     assert "tools/sample_us_base_households.py --base " in configured[0]
-    assert configured[1] == "ran sample 0 8 10"
+    assert configured[1] == "ran sample 0"
     assert len(configured) == 2
     sample = tmp_path / "run-root" / "sample-abc" / "sample"
     sample_h5 = sample / "base_populace_us_2024_puf_support.h5"
@@ -731,8 +707,6 @@ def _after_the_sample_release(
         "SAMPLE_FRACTION": "0.05",
         "SAMPLE_SEED": "0",
         "SAMPLE_RECEIPT": str(receipt),
-        "SAMPLE_RAM_GIB": "8",
-        "SAMPLE_MEMORY_LIMIT_GIB": "28",
         "PF_BLOCKED": "0",
         "BUILT_FAILED_GATES_RC": "3",
         "ROUTE_A_CERTIFY": "0",
@@ -783,10 +757,12 @@ def test_the_sample_mode_stops_at_the_build_record(
         ),
         "release_gates_failed": failed,
         "release_dry_run": "returncode=2 2026-12-03 19:00:00",
-        "memory_wait_gib": 8,
-        "memory_limit_gib": 28,
     }
     assert "next" in handed_over
+    # The driver sets no memory figure for a sample run; the build record
+    # holds the budget the release read.
+    assert "memory_wait_gib" not in handed_over
+    assert "memory_limit_gib" not in handed_over
     log = (run_root / "route_a.log").read_text()
     assert "ROUTE A SAMPLED" in log
     assert "certif" not in log.split("ROUTE A SAMPLED", 1)[0].lower()
@@ -839,7 +815,6 @@ def _release_start(
         "LOG": str(run.parent / "route_a.log"),
         "RELEASE_PENDING": pending,
         "ROUTE_A_DRY_RUN": dry_run,
-        "RELEASE_RAM_GIB": "8",
         "BUILT_FAILED_GATES_RC": "3",
     }
     script = "set -u\n" + _shell_settings(settings) + _driver_helpers()
@@ -869,9 +844,9 @@ def test_the_release_records_the_dry_run_that_checked_it_as_it_starts(
 
 def test_the_sample_mode_s_stages_and_hand_over() -> None:
     """A sample run removes the hand-over an earlier one left before it
-    starts, runs no release-gate preflight on its base, and runs the dry run
-    and the release under the memory limit its settings chose; it keeps its
-    stages in a run directory of its own."""
+    starts, runs no release-gate preflight on its base, and configures the
+    dry run and the release as a full build does; it keeps its stages in a
+    run directory of its own."""
     source = _driver_source()
     lock = _position(source, 'echo $$ > "$LOCK/pid"')
     removed = _position(source, 'rm -f "$RUN_ROOT/ROUTE_A_SAMPLED.json"')
@@ -885,12 +860,10 @@ def test_the_sample_mode_s_stages_and_hand_over() -> None:
         source, 'elif [ -z "$PREFLIGHT_NEW_LINEAGE_ARGS" ]; then'
     )
     assert no_preflight < preflight_choice
+    assert 'write_config release-dry-run 22 14400 50000 "$W"' in source
     assert (
-        'write_config release-dry-run "$RELEASE_RSS_LIMIT_GIB" "$RELEASE_RAM_GIB" 22'
+        'write_config release 45 "${RELEASE_WALL_SECONDS:-345600}" 2000000 "$W"'
         in source
-    )
-    assert (
-        'write_config release "$RELEASE_RSS_LIMIT_GIB" "$RELEASE_RAM_GIB" 45' in source
     )
     # The sample hand-over comes before the probe and certification.
     handed_over = _position(source, '"$RUN_ROOT/ROUTE_A_SAMPLED.json"', removed + 1)

@@ -1,0 +1,340 @@
+"""What the Route A driver waits for and where it stops a stage (tracker task
+2.6 · 4).
+
+``route_a.sh`` writes no memory figure of its own. A stage waits for free
+memory only when its command runs a pooled stage, for what the pool planner
+plans (``tools/route_a/stage_memory.py``); the supervisor stops any stage whose
+processes pass the memory budget, ``MICROCOSM_MEMORY_BUDGET``. The driver plans
+every pooled stage a run will start before its first stage, and refuses the
+settings that set the fixed figures it no longer reads.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from microcosm.build.host_resources import resource_budget
+from microcosm.build.pool_planner import POST_EXPORT_SCORING, plan_pooled_stage
+from microcosm.build.stage_cost_model import load_stage_cost_model
+from test_support.microcosm_build.route_a_driver import (
+    ROUTE_A_TOOLS,
+    run_driver_settings,
+)
+
+GIB = 2**30
+REPOSITORY = ROUTE_A_TOOLS.parents[1]
+#: The build Mac's 128 GiB of memory and 18 cores, given as the Modal stage
+#: runner's resource request, which the budget reads in place of this
+#: machine's own figures.
+BUILD_MAC = {
+    "MICROCOSM_MODAL_RESOURCES": json.dumps(
+        {"class": "build-mac", "cpu": 18, "cpu_limit": None, "memory_mib": 128 * 1024}
+    )
+}
+#: The opening of the driver's check of the run's pooled stages.
+RUN_CHECK = "# The pool planner plans every pooled stage this run will start"
+
+
+def _driver_source() -> str:
+    return (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
+
+
+def _function(name: str) -> str:
+    match = re.search(rf"(?ms)^{name}\(\)\s*\{{.*?^\}}", _driver_source())
+    assert match is not None, f"driver has no {name} function"
+    return match.group(0)
+
+
+def _driver_helpers() -> str:
+    """The driver's own log, fail, sha_of and file_bytes."""
+    source = _driver_source()
+    return source[source.index("log() {") : source.index("free_bytes() {")]
+
+
+def _shell_settings(settings: dict[str, str]) -> str:
+    return "".join(f"{name}={shlex.quote(value)}\n" for name, value in settings.items())
+
+
+def _run_script(
+    script: str, environment: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bash", "-c", script],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+        env={"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", **(environment or {})},
+    )
+
+
+@pytest.mark.parametrize("setting", ["RELEASE_RAM_GIB", "SAMPLE_RAM_GIB"])
+@pytest.mark.parametrize("arguments", [(), ("--sample",)])
+def test_the_driver_refuses_the_memory_settings_it_no_longer_reads(
+    tmp_path: Path, setting: str, arguments: tuple[str, ...]
+) -> None:
+    """A settings file that still sets the free memory a stage waits for is
+    refused, naming what decides it now, before the run root is made."""
+    sample = {
+        "SAMPLE_BASE_H5": "/fixture/base-out/base.h5",
+        "SAMPLE_BASE_SHA": "a" * 64,
+    }
+    result = run_driver_settings(
+        tmp_path, {setting: "8", **sample}, "\necho PASSED\n", arguments
+    )
+    assert result.returncode == 64, result.stdout.decode() + result.stderr.decode()
+    refusal = result.stderr.decode()
+    assert setting in refusal
+    assert "MICROCOSM_MEMORY_BUDGET" in refusal
+    assert b"PASSED" not in result.stdout
+    assert not (tmp_path / "run_root").exists()
+
+
+def test_the_driver_writes_no_memory_figure_of_its_own() -> None:
+    source = _driver_source()
+    for retired in (
+        "RELEASE_RSS_LIMIT_GIB",
+        "SAMPLE_MEMORY_LIMIT_GIB",
+        "PREFETCH_RAM_GIB",
+        "RELEASE_RAM_GIB:=",
+        "SAMPLE_RAM_GIB:=",
+        "rss_bytes",
+    ):
+        assert retired not in source, retired
+    # Each stage's configuration names its free disk, wall time and CPU time,
+    # then its directory: no memory figure.
+    calls = re.findall(r"write_config ([a-z][a-z-]*) (.*)", source)
+    assert calls
+    for stage, arguments in calls:
+        assert re.match(r'(\S+) (\S+) (\S+) "\$P?W" ', arguments), (stage, arguments)
+    # A stage is run by its name and the return codes it accepts, with an
+    # optional hint on freeing disk: its configuration holds what it waits for.
+    for call in re.findall(r"run_stage ([a-z][a-z-]*) (.*)", source):
+        stage, rest = call
+        words = shlex.split(rest.split(" )")[0].split(" ||")[0])
+        assert len(words) <= 2, (stage, rest)
+        if len(words) == 2:
+            assert not words[1].isdigit(), (stage, rest)
+
+
+def _write_configs(
+    tmp_path: Path,
+    record: dict[str, object] | None,
+    calls: str,
+    environment: dict[str, str] | None = None,
+) -> tuple[subprocess.CompletedProcess[str], Path]:
+    """Run the driver's write_config ``calls``, with the real stage memory
+    command over this checkout on the build Mac, the release arguments
+    planning batches of up to 5,000 households, and a build whose record is
+    ``record`` (none for ``None``)."""
+    rel_out = tmp_path / "release-out"
+    rel_out.mkdir(parents=True)
+    if record is not None:
+        (rel_out / "build_record.json").write_text(json.dumps(record))
+    run = tmp_path / "run"
+    run.mkdir()
+    settings = {
+        "RUN": str(run),
+        "RUN_ROOT": str(tmp_path),
+        "LOG": str(tmp_path / "route_a.log"),
+        "PY": sys.executable,
+        "W": str(REPOSITORY),
+        "C": "c" * 40,
+        "AUTH": "test",
+        "REL_OUT": str(rel_out),
+        "RELEASE_EXTRA_ARGS": "--maximum-microsim-batch-size 5000",
+        "STAGE_MEMORY": str(ROUTE_A_TOOLS / "stage_memory.py"),
+    }
+    script = "set -u\n" + _shell_settings(settings) + _driver_helpers()
+    script += _function("stage_memory_bytes") + "\n" + _function("write_config") + "\n"
+    script += calls
+    return _run_script(script, {**BUILD_MAC, **(environment or {})}), run
+
+
+def test_a_stage_s_config_waits_for_what_the_planner_plans(tmp_path: Path) -> None:
+    """Certification waits for its pool's parent and one worker, planned at
+    the batch size its build recorded; the prefetch waits for no memory. No
+    configuration carries a memory limit: the supervisor reads the budget."""
+    result, run = _write_configs(
+        tmp_path,
+        {"post_export_scoring_plan": {"maximum_batch_size": 2_000}},
+        "write_config certify 45 345600 2000000 \"$W\" '{}' -- /bin/echo certify\n"
+        "write_config prefetch 26 10800 20000 \"$W\" '{}' -- /bin/echo prefetch\n",
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    certify = json.loads((run / "certify-config.json").read_text())
+    planned = plan_pooled_stage(
+        POST_EXPORT_SCORING,
+        budget=resource_budget(BUILD_MAC),
+        model=load_stage_cost_model(),
+        environment=BUILD_MAC,
+        maximum_batch_size=2_000,
+    )
+    assert certify["limits"]["available_ram_admission_bytes"] == (
+        planned.parent_peak.bytes + planned.worker_peak.bytes
+    )
+    assert certify["limits"]["disk_admission_bytes"] == 45 * GIB
+    assert certify["argv"] == ["/bin/echo", "certify"]
+    prefetch = json.loads((run / "prefetch-config.json").read_text())
+    assert prefetch["limits"]["available_ram_admission_bytes"] == 0
+    for config in (certify, prefetch):
+        assert "rss_bytes" not in config["limits"]
+
+
+def test_a_planner_refusal_fails_the_stage_before_its_config(tmp_path: Path) -> None:
+    result, run = _write_configs(
+        tmp_path,
+        None,
+        "write_config probe 10 172800 800000 \"$W\" '{}' -- /bin/echo probe\n"
+        "echo WRITTEN\n",
+        {"MICROCOSM_MEMORY_BUDGET": "8GiB"},
+    )
+    assert result.returncode == 1
+    assert "WRITTEN" not in result.stdout
+    assert "There is no room for post-export scoring" in result.stdout
+    assert not (run / "probe-config.json").exists()
+    assert "There is no room" in (tmp_path / "ROUTE_A_FAILED").read_text()
+
+
+def _wait(tmp_path: Path, admission_bytes: int, readings: list[int]):
+    """Run the driver's wait_resources for a stage whose configuration asks
+    for ``admission_bytes`` free and 10 GiB of disk, where free memory reads
+    ``readings`` in turn and disk is always free."""
+    config = tmp_path / "certify-config.json"
+    config.write_text(
+        json.dumps(
+            {
+                "limits": {
+                    "available_ram_admission_bytes": admission_bytes,
+                    "disk_admission_bytes": 10 * GIB,
+                }
+            }
+        )
+    )
+    readings_file = tmp_path / "readings.txt"
+    readings_file.write_text("".join(f"{reading}\n" for reading in readings))
+    settings = {
+        "RUN_ROOT": str(tmp_path),
+        "LOG": str(tmp_path / "route_a.log"),
+        "PY": sys.executable,
+        "GIB": str(GIB),
+        "RESOURCE_WAIT_HOURS": "12",
+        "READINGS": str(readings_file),
+    }
+    stubs = r"""
+avail_ram_bytes() {
+  local first
+  first=$(head -1 "$READINGS")
+  [ "$(wc -l < "$READINGS")" -gt 1 ] && sed -i.old 1d "$READINGS"
+  echo "$first"
+}
+free_bytes() { echo $(( 500 * GIB )); }
+sleep() { echo slept >> "$RUN_ROOT/slept.txt"; }
+"""
+    script = "set -u\n" + _shell_settings(settings) + _driver_helpers() + stubs
+    script += _function("wait_resources") + "\n"
+    script += f'wait_resources {shlex.quote(str(config))} certify ""\necho WAITED\n'
+    return _run_script(script)
+
+
+def test_a_stage_waits_for_the_free_memory_its_config_names(tmp_path: Path) -> None:
+    result = _wait(tmp_path, 12 * GIB, [GIB, 3 * GIB, 13 * GIB])
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "WAITED" in result.stdout
+    assert (tmp_path / "slept.txt").read_text().count("slept") == 2
+    log = (tmp_path / "route_a.log").read_text()
+    assert "certify waiting" in log
+    assert "12.0 GiB" in log
+
+
+def test_a_stage_that_waits_for_no_memory_starts_at_once(tmp_path: Path) -> None:
+    result = _wait(tmp_path, 0, [0])
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "WAITED" in result.stdout
+    assert not (tmp_path / "slept.txt").exists()
+
+
+def _run_check(tmp_path: Path, settings: dict[str, str], stub_exit: int = 0):
+    """Run the driver's check of the run's pooled stages, with a stage memory
+    command that records its arguments, prints a plan, and exits
+    ``stub_exit``."""
+    source = _driver_source()
+    start = source.index(RUN_CHECK)
+    end = source.index("# --- 2. Wait for the overnight chain")
+    called = tmp_path / "called.json"
+    stub = tmp_path / "stage_memory.py"
+    stub.write_text(
+        "import json, sys\n"
+        f"json.dump(sys.argv[1:], open({str(called)!r}, 'w'))\n"
+        "print('certify: a plan')\n"
+        f"sys.exit({stub_exit})\n"
+    )
+    every = {
+        "RUN_ROOT": str(tmp_path),
+        "LOG": str(tmp_path / "route_a.log"),
+        "PY": sys.executable,
+        "W": "/fixture/worktree",
+        "STAGE_MEMORY": str(stub),
+        "RELEASE_EXTRA_ARGS": "--maximum-microsim-batch-size 2000",
+        "CERTIFY_ONLY": "0",
+        "ROUTE_A_CERTIFY": "0",
+        "ROUTE_A_DRY_RUN": "1",
+        "MODE": "run",
+        **settings,
+    }
+    script = "set -u\n" + _shell_settings(every) + _driver_helpers()
+    script += source[start:end] + "echo CHECKED\n"
+    result = _run_script(script)
+    arguments = json.loads(called.read_text()) if called.exists() else None
+    return result, arguments
+
+
+@pytest.mark.parametrize(
+    ("settings", "stages"),
+    [
+        ({}, ["base", "release-dry-run", "release"]),
+        ({"ROUTE_A_DRY_RUN": "0"}, ["base", "release"]),
+        ({"ROUTE_A_CERTIFY": "1"}, ["base", "release-dry-run", "release", "certify"]),
+        ({"ROUTE_A_CERTIFY": "1", "CERTIFY_ONLY": "1"}, ["certify"]),
+        ({"MODE": "probe", "CERTIFY_ONLY": "1"}, ["probe"]),
+        ({"MODE": "sample"}, ["release-dry-run", "release"]),
+    ],
+)
+def test_the_driver_plans_every_pooled_stage_the_run_will_start(
+    tmp_path: Path, settings: dict[str, str], stages: list[str]
+) -> None:
+    result, arguments = _run_check(tmp_path, settings)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "CHECKED" in result.stdout
+    assert arguments == [
+        "--build-worktree",
+        "/fixture/worktree",
+        "check",
+        *stages,
+        "--release-args",
+        "--maximum-microsim-batch-size 2000",
+    ]
+    assert "certify: a plan" in (tmp_path / "route_a.log").read_text()
+
+
+def test_the_driver_refuses_a_run_the_planner_refuses(tmp_path: Path) -> None:
+    result, _ = _run_check(tmp_path, {"ROUTE_A_CERTIFY": "1"}, stub_exit=1)
+    assert result.returncode == 1
+    assert "CHECKED" not in result.stdout
+    assert "certify: a plan" in (tmp_path / "ROUTE_A_FAILED").read_text()
+
+
+def test_the_run_s_pooled_stages_are_planned_before_its_first_stage() -> None:
+    source = _driver_source()
+    worktree = source.index("PY=$W/.venv/bin/python\n")
+    check = source.index(RUN_CHECK)
+    chain = source.index("# --- 2. Wait for the overnight chain")
+    first_stage = source.index("run_stage prefetch")
+    assert worktree < check < chain < first_stage
