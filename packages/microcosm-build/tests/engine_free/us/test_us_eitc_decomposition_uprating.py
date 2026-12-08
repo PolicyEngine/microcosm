@@ -640,6 +640,10 @@ def test_overlapping_decomposition_rows_are_refused(rows) -> None:
     ("seed", "rows", "columns", "message"),
     [
         ([[1.0, -1.0]], [0.0], [1.0, -1.0], "cannot rake negative EITC"),
+        # A NaN passes every comparison, so it is refused before any.
+        ([[1.0, math.nan]], [2.0], [1.0, 1.0], "cannot rake non-finite EITC"),
+        ([[1.0, 1.0]], [math.nan], [1.0, 1.0], "cannot rake non-finite EITC"),
+        ([[1.0, 1.0]], [2.0], [math.inf, 1.0], "cannot rake non-finite EITC"),
         ([[1.0, 1.0]], [3.0], [1.0, 1.0], "the rake needs one total"),
         ([[1.0, 0.0], [1.0, 0.0]], [1.0, 1.0], [1.0, 1.0], "has no source EITC"),
         ([[0.0, 0.0], [1.0, 1.0]], [1.0, 1.0], [1.0, 1.0], "has no EITC in any AGI"),
@@ -673,6 +677,21 @@ def test_overlapping_decomposition_rows_are_refused(rows) -> None:
 def test_rake_refuses_margins_it_cannot_meet(seed, rows, columns, message) -> None:
     with pytest.raises(ValueError, match=message):
         _rake_two_margins(seed, rows, columns, label="test")
+
+
+def test_rake_refuses_a_factor_below_float_range() -> None:
+    """With the first AGI group's factor pinned near 1, the second split's
+    factor is about 1e-330, below the smallest float. It would round to zero
+    and the split would miss its total, so the rake raises instead of
+    returning it (a limit: other factor scales would fit)."""
+
+    with pytest.raises(ValueError, match="did not converge"):
+        _rake_two_margins(
+            [[1.0, 1.0], [1e300, 1e300]],
+            [1.0, 1e-30],
+            [1.0, 1e-30],
+            label="test",
+        )
 
 
 @pytest.mark.parametrize(
@@ -716,11 +735,28 @@ def test_rake_refuses_margins_it_cannot_meet(seed, rows, columns, message) -> No
         ([[1e-308, 0.0], [0.0, 1e308]], [1.0, 1.0], [1.0, 1.0]),
         # Dividing the first margin by its peak overflows before normalization.
         ([[1e-308, 1e-308], [1.0, 1.0]], [2.0, 2.0], [1.0, 3.0]),
+        # Review round 4: split two's share of the total (1e-330) underflows
+        # to zero, which took the log of zero.
+        ([[1.0, 0.0], [0.0, 1.0]], [1e300, 1e-30], [1e300, 1e-30]),
     ],
 )
 def test_rake_meets_feasible_ill_conditioned_margins(seed, rows, columns) -> None:
     r, s = _rake_two_margins(seed, rows, columns, label="test")
     _assert_meets_margins(seed, rows, columns, r, s)
+
+
+def test_rake_meets_or_labels_a_margin_whose_share_underflows() -> None:
+    """Review round 4: group two's share of the total (1e-330) underflows to
+    zero, which divided by zero. The scaling r = 1e300, s = (1, 1e-30) exists,
+    so the rake either finds it or raises its own error, never another."""
+
+    seed, rows, columns = [[1.0, 1e-300]], [1e300], [1e300, 1e-30]
+    try:
+        r, s = _rake_two_margins(seed, rows, columns, label="test")
+    except ValueError as error:
+        assert "did not converge" in str(error)
+    else:
+        _assert_meets_margins(seed, rows, columns, r, s)
 
 
 def _assert_meets_margins(seed, rows, columns, r, s) -> None:

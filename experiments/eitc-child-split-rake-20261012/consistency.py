@@ -2,8 +2,10 @@
 
 1. The other EITC-by-children family on the national_state surface: SOI
    Historic Table 2 TY2022 state rows (51 states), summed to the nation.
-2. The congressional-district file's US rows (full surface only; SOI TY2022
-   data that Chronicle stamps TY2023, PolicyEngine/chronicle#117).
+2. The congressional-district file (full surface only; SOI TY2022 data):
+   its US rows where the feed has them, else its district rows summed. Since
+   Chronicle 13294b93 (chronicle#451) the file has no US row, and it is
+   stamped at its true year (chronicle#117).
 3. SOI's full-population state data for TY2022 and TY2023 (23in55cmcsv.csv,
    August 2026, not in the pinned feed): is Table 2.5's TY2023 mix (the mix
    the rake keeps) corroborated?
@@ -153,4 +155,6 @@ for measure in ("eitc_total", "eitc_returns"):
                 for opt in opt_shares
             )
         )
+result["cd_basis"] = DIFF.get("cd_basis", "us_rows")
+print(f"\ncongressional-district basis: {result['cd_basis']}")
 OUT.write_text(json.dumps(result, indent=1))

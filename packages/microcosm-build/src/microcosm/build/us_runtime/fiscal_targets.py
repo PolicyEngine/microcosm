@@ -4326,7 +4326,11 @@ def _eitc_rake_plan(
     members: dict[int, list[int]] = {}
     for k in range(len(active)):
         members.setdefault(root(k), []).append(k)
-    blocks = sorted(members.values(), key=lambda block: active[block[0]].lower)
+
+    def block_lower(block: list[int]) -> float:
+        return active[block[0]].lower
+
+    blocks = sorted(members.values(), key=block_lower)
     groups = [
         _merge_eitc_agi_totals(
             [active[k] for k in block],
@@ -4387,13 +4391,21 @@ def _rake_two_margins(
     Rows then hold to rounding and columns to :data:`_EITC_RAKE_TOLERANCE`. A
     zero margin gives its row or column a zero factor.
 
-    Raises ``ValueError`` on negative input or margins that disagree in total,
-    and when no positive scaling exists (Menon 1968; Brualdi 1968): a positive
-    margin whose row or column has no positive cell, or a set of rows whose
-    totals exceed what the columns their cells reach can take, or exactly fill
-    columns that other rows also reach.
+    Raises ``ValueError`` on non-finite or negative input or margins that
+    disagree in total, and when no positive scaling exists (Menon 1968;
+    Brualdi 1968): a positive margin whose row or column has no positive cell,
+    or a set of rows whose totals exceed what the columns their cells reach
+    can take, or exactly fill columns that other rows also reach. It also
+    raises, rather than return a zero or infinite factor, when the cells and
+    margins span more than float range (some 300 orders of magnitude), even
+    where some scale of the factors would fit.
     """
 
+    if not all(
+        math.isfinite(value)
+        for value in itertools.chain(*seed, row_totals, column_totals)
+    ):
+        raise ValueError(f"{label}: cannot rake non-finite EITC.")
     if any(value < 0 for row in seed for value in row) or any(
         value < 0 for value in (*row_totals, *column_totals)
     ):
@@ -4440,8 +4452,12 @@ def _rake_two_margins(
         ("column", j) for j in columns if j not in pinned
     ]
     position = {variable: k for k, variable in enumerate(free)}
+    # From the totals, not the shares: a share can underflow to zero.
+    log_grand_total = math.log(grand_total)
     u = {
-        i: math.log(row_share[i]) - _log_sum_exp(log_cells[(i, j)] for j in reach[i])
+        i: math.log(row_totals[i])
+        - log_grand_total
+        - _log_sum_exp(log_cells[(i, j)] for j in reach[i])
         for i in rows
     }
     v = dict.fromkeys(columns, 0.0)
@@ -4494,6 +4510,16 @@ def _rake_two_margins(
             for j in columns
         )
 
+    def solved() -> bool:
+        """Every factor positive and finite and every column within tolerance;
+        the rows hold by construction."""
+
+        return (
+            all(0 < row_factors[i] < math.inf for i in rows)
+            and all(0 < column_factors[j] < math.inf for j in columns)
+            and column_miss() <= _EITC_RAKE_TOLERANCE
+        )
+
     def margin_miss(u: dict[int, float], v: dict[int, float]) -> float:
         fit = fitted(u, v)
         if fit is None:
@@ -4504,8 +4530,8 @@ def _rake_two_margins(
             row_sums[i] += value
             column_sums[j] += value
         return max(
-            *(abs(row_sums[i] / row_share[i] - 1) for i in rows),
-            *(abs(column_sums[j] / column_share[j] - 1) for j in columns),
+            *(_relative_miss(row_sums[i], row_share[i]) for i in rows),
+            *(_relative_miss(column_sums[j], column_share[j]) for j in columns),
         )
 
     for _ in range(_EITC_RAKE_MAX_NEWTON_STEPS):
@@ -4528,22 +4554,26 @@ def _rake_two_margins(
         for i, factor in fitted_rows.items():
             row_factors[i] = factor
         worst = column_miss()
-        if worst <= _EITC_RAKE_TOLERANCE:
+        if solved():
             return row_factors, column_factors
         if worst <= 1e-8:
             # Close to the solution: a few exact proportional-fitting sweeps
             # on the factors themselves clear the rounding the duals carry.
             for _ in range(_EITC_RAKE_POLISH_SWEEPS):
+                reached = {
+                    j: sum(row_factors[i] * seed[i][j] for i in rows if j in reach[i])
+                    for j in columns
+                }
+                if not all(0 < value < math.inf for value in reached.values()):
+                    break
                 for j in columns:
-                    column_factors[j] = column_totals[j] / sum(
-                        row_factors[i] * seed[i][j] for i in rows if j in reach[i]
-                    )
+                    column_factors[j] = column_totals[j] / reached[j]
                 fitted_rows = {i: fit_row(i) for i in rows}
                 if None in fitted_rows.values():
                     break
                 for i, factor in fitted_rows.items():
                     row_factors[i] = factor
-                if column_miss() <= _EITC_RAKE_TOLERANCE:
+                if solved():
                     return row_factors, column_factors
 
         gradient = [0.0] * len(free)
@@ -4609,6 +4639,13 @@ def _rake_two_margins(
         f"{label}: raking to the child-split totals and the active AGI groups did "
         f"not converge in {_EITC_RAKE_MAX_NEWTON_STEPS} Newton steps."
     )
+
+
+def _relative_miss(value: float, target: float) -> float:
+    """|value / target - 1|, or infinity when a positive margin's share
+    underflowed to zero and the miss cannot be measured."""
+
+    return abs(value / target - 1) if target > 0 else math.inf
 
 
 def _log_sum_exp(values: Iterable[float]) -> float:

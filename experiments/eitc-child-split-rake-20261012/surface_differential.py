@@ -334,15 +334,22 @@ result["ht2_state_eitc_national_sums"] = ht2
 for name in result["options"]:
     del result["options"][name]["changed_rows"]
 
-# Congressional-district US EITC-by-children rows against each option.
-cd = {}
+# Congressional-district EITC-by-children rows against each option. Before
+# Chronicle 13294b93 the district file carried its own US row; since
+# chronicle#451 it has none, so the district rows are summed to the nation.
+cd_country: dict[str, float] = {}
+cd_districts: dict[str, float] = {}
 for s in compiled["c"]["registry"].specs:
     m = s.metadata
-    if (
-        ".congressional_district_2022." in m.get("ledger_layout_record_set_id", "")
-        and m.get("ledger_geography_level") == "country"
-    ):
-        cd[m.get("source_measure_id")] = s.value
+    if ".congressional_district_2022." not in m.get("ledger_layout_record_set_id", ""):
+        continue
+    measure = m.get("source_measure_id")
+    if m.get("ledger_geography_level") == "country":
+        cd_country[measure] = s.value
+    elif m.get("ledger_geography_level") == "congressional_district":
+        cd_districts[measure] = cd_districts.get(measure, 0.0) + s.value
+cd = cd_country or cd_districts
+result["cd_basis"] = "us_rows" if cd_country else "sum_of_district_rows"
 MAP = {
     "eitc_no_children": "no_qualifying_children",
     "eitc_one_child": "one_qualifying_child",
