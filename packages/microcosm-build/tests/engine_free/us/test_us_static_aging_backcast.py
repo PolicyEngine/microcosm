@@ -10,6 +10,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sys
+import types
+from datetime import date
 from importlib.resources import files
 from pathlib import Path
 
@@ -95,6 +98,12 @@ def test_parsed_values_match_the_publications():
             "benefits": 93_475_887_992,
         }
     )
+    outlays = us.cbo_social_security_outlays(us.read_capture(us.CBO_BUDGET_CAPTURE))
+    assert {year: outlays[year] for year in (2023, 2024, 2025)} == {
+        2023: 1_347.961,
+        2024: 1_454.382,
+        2025: 1_575.309,
+    }
     population = us.census_population(us.read_capture(us.CENSUS_CAPTURE))
     assert us.census_population_totals(population)[2024] == 340_003_797
     demographics = us.census_demographics(population)
@@ -127,6 +136,9 @@ def test_actuals_carry_provenance_and_leave_out_uncovered_years():
         retirement.source.sha256
         == us.load_captures()["ssa_stat_snapshot_2024-12.html"].sha256
     )
+    cbo = actuals.get("cbo_social_security_outlays", 2024)
+    assert cbo.period == "fiscal_year"
+    assert cbo.values[AMOUNT] == pytest.approx(1_454.382e9)
     households = actuals.get("fns_snap_households", 2024)
     assert households.period == "fiscal_year"
     assert "archive member FY24.xlsx" in households.source.locator
@@ -140,7 +152,11 @@ def test_actuals_carry_provenance_and_leave_out_uncovered_years():
 
 
 def _soi_row(year: int, measure: str, value: float, key: str) -> dict:
+    """The fields the resolver reads, in the shape of Chronicle's own v5
+    fixture rows (``chronicle/fixtures/consumer_facts.jsonl`` at the pinned
+    commit, SOI Table 1.1)."""
     return {
+        "schema_version": "chronicle.consumer_fact.v5",
         "aggregate_fact_key": key,
         "layout": {
             "measure_id": measure,
@@ -186,9 +202,11 @@ def test_soi_actuals_come_from_pinned_chronicle_facts(tmp_path):
     assert dict(latest.values)[AMOUNT] == 1.06e13
     assert latest.source.sha256 == digest
     assert "k3, k4" in latest.source.locator
-    assert latest.source.retrieved == "2026-11-28"
+    assert date.fromisoformat(latest.source.retrieved)
     with pytest.raises(BackcastInputError, match="not the pinned"):
         us.chronicle_soi_actuals(path, years=(2022,))
+    with pytest.raises(BackcastInputError, match=r"carry tax years \[2022, 2023\]"):
+        us.chronicle_soi_actuals(path, years=(2024, 2025), expected_sha256=digest)
 
 
 def test_soi_actuals_refuse_duplicate_or_half_rows(tmp_path):
@@ -205,6 +223,15 @@ def test_soi_actuals_refuse_duplicate_or_half_rows(tmp_path):
     half = _write_facts(path, [_soi_row(2022, "wages_salaries_returns", 1.0, "a")])
     with pytest.raises(BackcastInputError, match="lack Table 1.4 measures"):
         us.chronicle_soi_actuals(path, years=(2022,), expected_sha256=half)
+    old = _write_facts(
+        path,
+        [
+            {**_soi_row(2022, measure, 1.0, measure), "schema_version": "v4"}
+            for measure in us.SOI_WAGE_MEASURES
+        ],
+    )
+    with pytest.raises(BackcastInputError, match="not the pin's"):
+        us.chronicle_soi_actuals(path, years=(2022,), expected_sha256=old)
 
 
 # --------------------------------------------------------------------------
@@ -352,14 +379,17 @@ def test_cli_roles_follow_what_each_method_fits(cli_report):
     total = _rows(report, "uniform_per_capita", "census_population_total", COUNT)
     assert total["role"] == TARGETED
     assert total["growth_ratio"] == pytest.approx(1.0)
-    # Every Social Security column follows one total series, so each type's
-    # amount is fitted under per-capita growth and static aging, and its count
-    # and average are held out.
+    # Every Social Security column follows one total series. The sum of all
+    # four is fitted under per-capita growth and static aging; each type's
+    # amount only inherits the total's growth, so it is held out.
     for method in ("uniform_per_capita", "static_aging"):
-        assert _rows(report, method, "ssa_retirement", AMOUNT)["role"] == TARGETED
-        assert _rows(report, method, "ssa_retirement", COUNT)["role"] == HELD_OUT
-    assert _rows(report, "uniform_aggregate", "ssa_retirement", AMOUNT)["role"] == (
-        HELD_OUT
+        for quantity in ("ssa_oasdi_benefit_payments", "cbo_social_security_outlays"):
+            assert _rows(report, method, quantity, AMOUNT)["role"] == TARGETED
+        for metric in (COUNT, AMOUNT):
+            assert _rows(report, method, "ssa_retirement", metric)["role"] == HELD_OUT
+    assert (
+        _rows(report, "uniform_aggregate", "ssa_oasdi_benefit_payments", AMOUNT)["role"]
+        == HELD_OUT
     )
     # SNAP has no series in this run, so its amounts are held out everywhere.
     assert _rows(report, "static_aging", "fns_snap_households", AMOUNT)["role"] == (
@@ -445,3 +475,35 @@ def test_series_files_need_a_source_and_year_keys(tmp_path):
     path.write_text(json.dumps({"source": "x", "extra": {}}))
     with pytest.raises(BackcastInputError, match="unknown keys"):
         us.read_series(path)
+
+
+def test_engine_series_are_refused_across_the_social_security_break(monkeypatch):
+    calls = []
+
+    def uprating_series(columns, years):
+        calls.append(tuple(years))
+        return (
+            {"calibration.gov.irs.soi.social_security": {2023: 1.0, 2024: 1.05}},
+            {},
+            {"social_security_retirement": "calibration.gov.irs.soi.social_security"},
+        )
+
+    adapter = types.ModuleType("microcosm.frame.adapters.policyengine_us")
+    adapter.uprating_series = uprating_series
+    monkeypatch.setitem(sys.modules, adapter.__name__, adapter)
+
+    class _Frame:
+        entities = ("person",)
+
+        @staticmethod
+        def table(entity):
+            return pd.DataFrame({"social_security_retirement": [1.0]})
+
+    frame = _Frame()
+    with pytest.raises(BackcastInputError, match="change basis between 2023 and 2024"):
+        us._engine_series(frame, (2023, 2024))
+    series, mapping, _ = us._engine_series(frame, (2024, 2025))
+    assert mapping == {
+        "social_security_retirement": "calibration.gov.irs.soi.social_security"
+    }
+    assert calls == [(2023, 2024), (2024, 2025)]

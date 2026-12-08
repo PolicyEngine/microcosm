@@ -17,17 +17,20 @@ bytes at run time, after the digest check:
   beneficiaries and monthly benefits by type of beneficiary;
 * SSA OACT Table 4.A3: calendar-year OASDI benefit payments;
 * USDA FNS SNAP national summaries for fiscal years 2022 to 2025: average
-  monthly households and persons, and annual benefits.
+  monthly households and persons, and annual benefits;
+* CBO historical budget data (``US-CBO/cbo-data``): fiscal-year mandatory
+  Social Security outlays.
 
 IRS SOI wage aggregates come from the pinned Chronicle feed instead of a new
 capture: pass the feed's ``consumer_facts.jsonl`` and its digest must equal the
 pin in ``us/chronicle_feed.json``.
 
-Social Security is scored on SSA's calendar-year and December figures only.
-CBO reports Social Security outlays by fiscal year, and the
-``calibration/gov/cbo/social_security.yaml`` series in policyengine-us switches
-from calendar-year to fiscal-year values between 2023 and 2024, so a growth
-rate read across that break is off by 1.2% to 2.3% before any method error.
+CBO's outlays are their own fiscal-year quantity, never mixed into SSA's
+calendar-year or December figures. policyengine-us
+``calibration/gov/cbo/social_security.yaml`` holds SSA's calendar-year value
+for 2023 and a different, lower value for 2024, so a growth rate read across
+2023 to 2024 from it is about 1.2% low (see ``docs/static-aging-backcast.md``);
+:func:`main` refuses engine series across that break.
 """
 
 from __future__ import annotations
@@ -92,6 +95,7 @@ __all__ = [
     "census_demographics",
     "census_population",
     "census_population_totals",
+    "cbo_social_security_outlays",
     "chronicle_soi_actuals",
     "command_parser",
     "fns_snap_summary",
@@ -114,6 +118,7 @@ CAPTURE_MANIFEST = "captures.json"
 
 CENSUS_CAPTURE = "nc-est2025-agesex-res.csv"
 SSA_BENEFIT_PAYMENTS_CAPTURE = "ssa_oact_table4a3.html"
+CBO_BUDGET_CAPTURE = "cbo_annual_fy_2026-02.csv"
 
 
 def _snapshot_capture(year: int) -> str:
@@ -462,6 +467,29 @@ def fns_snap_summary(data: bytes, fiscal_year: int) -> dict[str, float]:
     return {"households": households, "persons": persons, "benefits": benefits}
 
 
+def cbo_social_security_outlays(data: bytes) -> dict[int, float]:
+    """CBO mandatory Social Security outlays by fiscal year (billions of dollars)."""
+    table = pd.read_csv(io.BytesIO(data))
+    if list(table.columns) != ["date", "variable", "value"]:
+        raise BackcastInputError(
+            f"The CBO file has columns {list(table.columns)}, not date, "
+            "variable, value."
+        )
+    rows = table[table["variable"] == "mand_social_security"]
+    outlays: dict[int, float] = {}
+    for date_text, value in zip(rows["date"], rows["value"], strict=True):
+        match = re.fullmatch(r"FY(\d{4})", str(date_text))
+        if match is None:
+            raise BackcastInputError(f"CBO date {date_text!r} is not FY<year>.")
+        year = int(match.group(1))
+        if year in outlays:
+            raise BackcastInputError(f"The CBO file repeats fiscal year {year}.")
+        outlays[year] = float(value)
+    if not outlays:
+        raise BackcastInputError("The CBO file has no mand_social_security rows.")
+    return outlays
+
+
 # --------------------------------------------------------------------------
 # Quantities
 # --------------------------------------------------------------------------
@@ -532,6 +560,14 @@ def _social_security_quantities() -> tuple[Quantity, ...]:
             metrics=(AMOUNT,),
             amount_columns=SOCIAL_SECURITY_COLUMNS,
             description="Calendar-year OASDI benefit payments.",
+        ),
+        Quantity(
+            name="cbo_social_security_outlays",
+            family="cbo",
+            entity="person",
+            metrics=(AMOUNT,),
+            amount_columns=SOCIAL_SECURITY_COLUMNS,
+            description="Fiscal-year mandatory Social Security outlays.",
         ),
     )
 
@@ -611,6 +647,10 @@ _PAYMENTS_NOTE = (
     "Calendar-year payments, including benefits paid abroad and retroactive "
     "lump sums. 2025 includes Social Security Fairness Act retroactive "
     "payments."
+)
+_CBO_NOTE = (
+    "Fiscal-year (October to September) mandatory Social Security outlays; "
+    "the frame's years are calendar years, three months apart."
 )
 _SNAP_NOTE = (
     "Fiscal-year average monthly households and persons and annual benefits; "
@@ -724,6 +764,26 @@ def _payment_actuals(
     ]
 
 
+def _cbo_actuals(years: Iterable[int], captures: Mapping[str, Capture]) -> list[Actual]:
+    outlays = cbo_social_security_outlays(read_capture(CBO_BUDGET_CAPTURE, captures))
+    capture = captures[CBO_BUDGET_CAPTURE]
+    return [
+        Actual(
+            quantity="cbo_social_security_outlays",
+            year=year,
+            period="fiscal_year",
+            values={AMOUNT: 1e9 * outlays[year]},
+            source=capture.source(
+                f"variable mand_social_security, date FY{year} (billions of dollars)"
+            ),
+            level_comparable=False,
+            note=_CBO_NOTE,
+        )
+        for year in years
+        if year in outlays
+    ]
+
+
 def _snap_actuals(year: int, captures: Mapping[str, Capture]) -> list[Actual]:
     name = _snap_capture(year)
     summary = fns_snap_summary(read_capture(name, captures), year)
@@ -787,6 +847,7 @@ def chronicle_soi_actuals(
         )
     wanted = {int(year) for year in years}
     found: dict[tuple[int, str], dict[str, Any]] = {}
+    carried: set[int] = set()
     for line in data.decode("utf-8").splitlines():
         if not line.strip():
             continue
@@ -799,11 +860,19 @@ def chronicle_soi_actuals(
             measure not in SOI_WAGE_MEASURES
             or period.get("type") != "tax_year"
             or not isinstance(year, Integral)
-            or year not in wanted
             or layout.get("record_set_id") != f"irs_soi.ty{year}.table_1_4"
             or layout.get("source_row_id") != "all"
         ):
             continue
+        carried.add(int(year))
+        if year not in wanted:
+            continue
+        if row.get("schema_version") not in pin.consumer_fact_schema_versions:
+            raise BackcastInputError(
+                f"Chronicle SOI row {row.get('aggregate_fact_key')!r} has schema "
+                f"{row.get('schema_version')!r}, not the pin's "
+                f"{list(pin.consumer_fact_schema_versions)}."
+            )
         key = (int(year), measure)
         if key in found:
             raise BackcastInputError(
@@ -847,6 +916,11 @@ def chronicle_soi_actuals(
                     "1.4); CPS tax units include non-filers."
                 ),
             )
+        )
+    if not actuals:
+        raise BackcastInputError(
+            f"Chronicle facts {path} carry no SOI Table 1.4 wage rows for "
+            f"{sorted(wanted)}; they carry tax years {sorted(carried)}."
         )
     return actuals
 
@@ -898,6 +972,7 @@ def us_actuals(
         if _snap_capture(year) in captures:
             actuals += _snap_actuals(year, captures)
     actuals += _payment_actuals(years, captures)
+    actuals += _cbo_actuals(years, captures)
     if chronicle_facts is not None:
         actuals += chronicle_soi_actuals(
             chronicle_facts, years=years, expected_sha256=chronicle_sha256
@@ -997,14 +1072,41 @@ def read_series(
     )
 
 
+#: policyengine-us holds SSA calendar-year Social Security payments through
+#: 2023 and another basis from 2024, in the CBO series and in the SOI series
+#: it extends.
+ENGINE_SOCIAL_SECURITY_BREAK = 2024
+
+
 def _engine_series(
     frame: Frame, years: Sequence[int]
 ) -> tuple[SeriesProjection, dict[str, str], str]:
-    """The series policyengine-us uprates the frame's columns by (needs the engine)."""
+    """The series policyengine-us uprates the frame's columns by (needs the engine).
+
+    Refuses a year pair that crosses the Social Security basis break
+    (:data:`ENGINE_SOCIAL_SECURITY_BREAK`) for any column whose series is a
+    Social Security total; pass ``--series`` with calendar-year totals
+    instead.
+    """
     from microcosm.frame.adapters.policyengine_us import uprating_series
 
+    base_year, target_year = years
     columns = [c for entity in frame.entities for c in frame.table(entity).columns]
     totals, indices, mapping = uprating_series(columns, years)
+    crossing = base_year < ENGINE_SOCIAL_SECURITY_BREAK <= target_year
+    spliced = sorted(
+        column
+        for column, name in mapping.items()
+        if crossing and name in totals and "social_security" in name
+    )
+    if spliced:
+        raise BackcastInputError(
+            f"policyengine-us series for {spliced} change basis between "
+            f"{ENGINE_SOCIAL_SECURITY_BREAK - 1} and {ENGINE_SOCIAL_SECURITY_BREAK} "
+            "(calendar-year SSA payments, then another basis), so their growth "
+            f"from {base_year} to {target_year} is not a clean rate. Pass --series "
+            "with calendar-year totals (SSA OACT Table 4.A3)."
+        )
     return (
         SeriesProjection(totals=totals, indices=indices),
         mapping,
@@ -1142,8 +1244,9 @@ def command_parser() -> argparse.ArgumentParser:
         choices=(REALIZED, FORECAST),
         required=True,
         help=(
-            "realized: the target year's inputs are outturns; forecast: they "
-            "are projections made from the base year."
+            "realized: every target-year input is an outturn; forecast: some "
+            "are projections. policyengine-us series mix the two, so call them "
+            "realized only after checking each target-year value."
         ),
     )
     parser.add_argument(

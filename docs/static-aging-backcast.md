@@ -37,11 +37,15 @@ such as bounded raking or added margins, plug in the same way.
 - **Fitted rows are not evidence.** A row is `targeted` when the method fits
   it by construction:
   - a count whose demographic margin the method reweights to;
-  - an unfiltered amount whose columns follow national totals, under a method
-    that preserves them;
+  - an unfiltered amount over every frame column that follows a national
+    total, under a method that preserves that total;
   - the total person count under uniform growth.
 
-  The summary counts only `held_out` rows.
+  The summary counts only `held_out` rows. When several columns follow one
+  total, as the four Social Security columns do, only their sum is targeted.
+  Each column's amount then grows at the total's rate by construction rather
+  than by a fit to its own actual, so each type is held out and shows how far
+  the shared factor misses it.
 - **Vintage.** `realized` inputs (the target year's actual demographics and
   series) score the method alone. `forecast` inputs (projections made from the
   base year) score the method and the forecast together.
@@ -64,8 +68,9 @@ from the publications.
 | `ssa_retirement`, `ssa_disability`, `ssa_survivors`, `ssa_dependents`: count, amount, average | SSA Monthly Statistical Snapshot, Table 2 | December | 2022 to 2025 |
 | `ssa_beneficiaries`: count | Same table, total row | December | 2022 to 2025 |
 | `ssa_oasdi_benefit_payments`: amount | SSA OACT Table 4.A3 | Calendar year | 1957 to 2025 |
+| `cbo_social_security_outlays`: amount | CBO historical budget data (`US-CBO/cbo-data`), mandatory Social Security outlays | Fiscal year | 1962 to 2025 |
 | `fns_snap_households`: count, amount, average; `fns_snap_persons`: count | FNS SNAP national summary, fiscal-year files | Fiscal year | 2022 to 2025 |
-| `soi_wages`: count, amount, average | IRS SOI Table 1.4, from the pinned Chronicle feed | Tax year | 2022, 2023 |
+| `soi_wages`: count, amount, average | IRS SOI Table 1.4, from the pinned Chronicle feed | Tax year | 2020 to 2023 |
 
 Notes:
 
@@ -79,23 +84,32 @@ Notes:
   through a projection measures only the weight change. Eligibility response
   needs policyengine-us on the projected frame.
 - SOI wages need `--chronicle-facts` with the feed's `consumer_facts.jsonl`.
-  Its sha256 must equal `facts_sha256` in `us/chronicle_feed.json`. The pinned
-  feed carries Table 1.4 for tax years 2020 to 2023.
-- Social Security is scored on SSA's calendar-year and December figures only.
-  policyengine-us `calibration/gov/cbo/social_security.yaml` holds SSA's
+  Its sha256 must equal `facts_sha256` in `us/chronicle_feed.json`, and a file
+  with no Table 1.4 wage rows for the two years is refused. The pinned feed
+  carries Table 1.4 for tax years 2020 to 2023, so no SOI row scores a
+  2024-to-2025 backcast.
+- CBO outlays are a fiscal-year quantity of their own. The frame's years are
+  calendar years, so their growth is compared three months apart. They are
+  never mixed into SSA's calendar-year or December figures.
+- policyengine-us `calibration/gov/cbo/social_security.yaml` holds SSA's
   calendar-year 2023 payments (1,379,268M) but not SSA's 2024 figure: it has
   1,454,424M for 2024, against 1,471,373M in Table 4.A3. Its 2023 to 2024
   growth is 1.0545 (1,454,424 / 1,379,268), against 1.0668 on the calendar
   year (1,471,373 / 1,379,268), a gap of about 1.2% (inferred from those two
-  ratios). Do not read a growth rate across that break, and do not mix CBO's
-  fiscal-year outlays into a calendar-year score.
+  ratios). The SOI Social Security series that uprates the four columns is
+  extended by it. `--series-from-engine` therefore refuses a base before 2024
+  with a target from 2024 on; pass `--series` with calendar-year totals.
 - 2025 Social Security payments include Social Security Fairness Act
   retroactive payments, so 2025 amount growth is above its trend.
+- What is not covered: SSA Annual Statistical Supplement Table 5.A1 carries
+  the same December counts and benefits by type as the snapshot, so the
+  snapshot stands in for it. SOI covers wages only; another Table 1.4 measure
+  needs a quantity and a frame column for it.
 
 ## Running it
 
 ```bash
-uv run python tools/report_us_static_aging_backcast.py --base-h5 BASE.h5 --base-year 2024 --target-year 2025 --vintage realized --series-from-engine --output-dir backcast-2024-2025
+uv run python tools/report_us_static_aging_backcast.py --base-h5 BASE.h5 --base-year 2024 --target-year 2025 --vintage forecast --series-from-engine --output-dir backcast-2024-2025
 ```
 
 - `--demographics census` (the default) uses the committed Census estimates;
@@ -103,6 +117,9 @@ uv run python tools/report_us_static_aging_backcast.py --base-h5 BASE.h5 --base-
 - `--series FILE` reads `totals`, `indices`, `column_series`, `source` and an
   optional `population` by year from JSON. `--series-from-engine` reads them
   from policyengine-us, and `--no-series` moves weights only.
+- `--vintage` is a declaration the tool cannot check. policyengine-us series
+  mix outturns and projections, so call a run `realized` only after checking
+  that every target-year value is an outturn.
 - With no `--quantities`, every scorable quantity is scored, and the rest are
   listed in the report with the reason. Named quantities must all score.
 - The tool writes `backcast.json` (rows, summary, actuals with provenance, base
@@ -124,7 +141,15 @@ different frame. Two ways to run a backcast:
   The 2025 actuals above are already captured. Use a base whose CPS ASEC pool
   leaves out income year 2025: new builds pool income years 2023 to 2025, and
   the 2025 file was pinned on 2026-09-27 (`docs/us-asec-source-pins.md`).
-  One year of growth separates the methods only weakly (inferred).
+  On a release H5 the held-out evidence is thin:
+  - SNAP rows skip, because the file has no `snap` column and the tool runs
+    no engine step.
+  - SOI rows cannot score, because the feed ends at tax year 2023.
+  - Census cells are targeted under static aging.
+
+  What is left is SSA counts and averages by type, Census cells under uniform
+  growth, and CBO and SSA totals under aggregate growth, over one year. One
+  year of growth separates the methods only weakly (inferred).
 - **2022 or 2023 to 2024 on a new base.** This needs these changes:
   - make `PERIOD` a release-tool parameter;
   - compile the target registry at that period;

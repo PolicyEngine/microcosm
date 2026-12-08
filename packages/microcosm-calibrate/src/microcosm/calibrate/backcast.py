@@ -541,9 +541,11 @@ class ProjectionMethod:
         reweights_to: Person cell columns the method fits weights to; it
             targets the count of any quantity whose ``count_margin`` they
             cover. ``None`` means the inputs' demographic cells.
-        preserves_series_totals: True when every column mapped to a total
-            series has its weighted national total grow by exactly the
-            series' growth, so unfiltered amounts are targeted.
+        preserves_series_totals: True when the columns mapped to a total
+            series together grow by exactly the series' growth. An unfiltered
+            amount over every frame column mapped to that series is then
+            targeted. One over only some of them is not: its growth is the
+            series' by construction, not fitted to the quantity's own actual.
         targets_population: True when the weighted person count grows by
             exactly the inputs' population growth, so the unfiltered person
             count is targeted.
@@ -859,6 +861,7 @@ def _role(
     quantity: Quantity,
     metric: str,
     person_entity: str,
+    series_members: Mapping[str, frozenset[str]],
 ) -> str:
     count_targeted = bool(quantity.count_margin) and set(quantity.count_margin) <= set(
         method.cells(inputs)
@@ -870,14 +873,13 @@ def _role(
         and not quantity.amount_columns
     ):
         count_targeted = True
+    series = {inputs.column_series.get(column) for column in quantity.amount_columns}
     amount_targeted = (
         method.preserves_series_totals
         and not quantity.filters
         and bool(quantity.amount_columns)
-        and all(
-            inputs.column_series.get(column) in inputs.series.totals
-            for column in quantity.amount_columns
-        )
+        and all(name in inputs.series.totals for name in series)
+        and all(series_members[name] <= set(quantity.amount_columns) for name in series)
     )
     if metric == COUNT:
         return TARGETED if count_targeted else HELD_OUT
@@ -989,6 +991,13 @@ def backcast(
     _check_quantities(frame, quantities, actual_set, (base_year, target_year))
 
     base_values = {q.name: measure_quantity(frame, q) for q in quantities}
+    present = {
+        column for entity in frame.entities for column in frame.table(entity).columns
+    }
+    series_members: dict[str, frozenset[str]] = {}
+    for column, name in inputs.column_series.items():
+        if column in present:
+            series_members[name] = series_members.get(name, frozenset()) | {column}
     keys = {
         (q.name, metric): f"{q.name}{_KEY_SEPARATOR}{metric}"
         for q in quantities
@@ -1047,7 +1056,12 @@ def backcast(
                         "entity": quantity.entity,
                         "metric": metric,
                         "role": _role(
-                            method, inputs, quantity, metric, frame.schema.person_entity
+                            method,
+                            inputs,
+                            quantity,
+                            metric,
+                            frame.schema.person_entity,
+                            series_members,
                         ),
                         "base_year": base_year,
                         "target_year": target_year,

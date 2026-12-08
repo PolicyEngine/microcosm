@@ -45,6 +45,13 @@
       "retrieved": "2026-12-07",
       "sha256": "f27a26c922b568a1c169d205aa63057e87d69b777a089dc7005146891ca9824d"
     },
+    "cbo_annual_fy_2026-02.csv": {
+      "publisher": "Congressional Budget Office",
+      "title": "Historical budget data by fiscal year, February 2026 (US-CBO/cbo-data, data/budget/historical_budget/annual_fy_2026-02.csv at commit 284a956)",
+      "url": "https://raw.githubusercontent.com/US-CBO/cbo-data/284a95665f9f2f74ed1f482feb629b43fce323da/data/budget/historical_budget/annual_fy_2026-02.csv",
+      "retrieved": "2026-12-07",
+      "sha256": "8fee9c6ec249b8b1685a189edbb28cfa8233022f72fe4f65723eb886c7ac7309"
+    },
     "fns_snap_FY22.xlsx": {
       "publisher": "USDA Food and Nutrition Service",
       "title": "SNAP monthly state participation and benefit summary, fiscal year 2022 (member FY22.xlsx of the FY69-to-current archive)",

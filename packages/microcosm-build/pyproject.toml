@@ -52,6 +52,8 @@ us = [
     "h5py>=3",
     "microunit>=0.1.0",
     "tables>=3",
+    # The static-aging backcast reads the committed FNS SNAP workbooks.
+    "openpyxl>=3.1",
 ]
 # The UK extra adds the rules engine for local metric generation from a
 # Microcosm UK H5. Target tables remain explicit inputs, and the base package

@@ -312,6 +312,51 @@ def test_uniform_growth_targets_the_unfiltered_person_count():
     assert _row(result, "uniform_per_capita", OLD.name, COUNT)["role"] == HELD_OUT
 
 
+def test_a_shared_series_targets_only_the_sum_of_its_columns():
+    """Two benefit types follow one total. Each type's growth is the total's
+    by construction, not fitted to the type's own actual, so only the sum is
+    targeted."""
+    frame = _frame()
+    person = frame.person.copy()
+    person["benefit_b"] = 0.5 * person["benefit"]
+    frame = Frame(
+        {"person": person, "household": frame.table("household")},
+        SCHEMA,
+        {"household": frame.weights_for("household")},
+    )
+    demographics = _demographics(frame, {lambda r: r["age"] == 70: 1.1})
+    total = float(
+        (
+            frame.resolve_weights("person").values
+            * (person["benefit"] + person["benefit_b"])
+        ).sum()
+    )
+    inputs = ProjectionInputs(
+        demographics=demographics,
+        population={BASE: 1_000.0, TARGET: 1_040.0},
+        series=SeriesProjection(totals={"all": {BASE: total, TARGET: total * 1.1}}),
+        column_series={"benefit": "all", "benefit_b": "all"},
+        vintage=REALIZED,
+    )
+    type_a = Quantity("type_a", "synthetic", "person", (AMOUNT,), ("benefit",))
+    both = Quantity("both", "synthetic", "person", (AMOUNT,), ("benefit", "benefit_b"))
+    actuals = _actuals(
+        frame, (type_a, both), {("type_a", AMOUNT): 1.02, ("both", AMOUNT): 1.1}
+    )
+    result = _run(
+        frame,
+        inputs,
+        actuals,
+        methods=(uniform_growth(), static_aging_method()),
+        quantities=(type_a, both),
+    )
+    for method in ("uniform_per_capita", "static_aging"):
+        assert _row(result, method, "both", AMOUNT)["role"] == TARGETED
+        alone = _row(result, method, "type_a", AMOUNT)
+        assert alone["role"] == HELD_OUT
+        assert alone["growth_ratio"] == pytest.approx(1.1 / 1.02, rel=1e-3)
+
+
 def test_factor_absorbs_recipient_growth_within_cells():
     """No demographic change; recipients grow 20% by take-up and the average
     benefit grows 5%. A demographics-only reweight hits the total, but its
