@@ -985,6 +985,10 @@ def static_aging(
         np.bincount(positions, weights=mask.astype(float), minlength=n_groups)
         for mask in masks
     ]
+    # Every pooling step and every year targets these arrays themselves (see
+    # _pooled_cells), so a write to one would change them all: refuse it.
+    for array in (*masks, *cell_counts):
+        array.setflags(write=False)
     base_counts = np.array([float((mask * base_weights).sum()) for mask in masks])
     # A cell is supported when a person with a positive base weight holds it:
     # weights move multiplicatively, so zero-weight records cannot carry a
@@ -1023,18 +1027,7 @@ def static_aging(
                 f"pooling names {pooling.column} values the projection lacks: "
                 f"{absent[:10]}."
             )
-    levels = [
-        _pooled_cells(
-            base_cell_frame,
-            demographics.cells,
-            pooling,
-            level,
-            masks,
-            cell_counts,
-            labels,
-        )
-        for level in range(1 + (len(pooling.groups) if pooling is not None else 0))
-    ]
+    steps = len(pooling.groups) if pooling is not None else 0
     person_counts = np.bincount(positions, minlength=n_groups).astype(np.float64)
     distance_scale = (
         np.maximum(person_counts, 1.0)
@@ -1101,8 +1094,18 @@ def static_aging(
             target_counts: np.ndarray = target_counts,
             nested_targets: list = nested_targets,
         ) -> _YearProblem:
+            # Built on demand: the ladder builds a pooling step only once every
+            # rung of the step before it has failed, and drops that step first.
             return _year_problem(
-                levels[level],
+                _pooled_cells(
+                    base_cell_frame,
+                    demographics.cells,
+                    pooling,
+                    level,
+                    masks,
+                    cell_counts,
+                    labels,
+                ),
                 target_counts,
                 base_counts,
                 nested_targets,
@@ -1141,7 +1144,7 @@ def static_aging(
             result, bounds, kept = _ladder(
                 frame,
                 problem,
-                len(levels) - 1,
+                steps,
                 household_base,
                 year=year,
                 weight_entity=weight_entity,
@@ -1246,6 +1249,11 @@ def _pooled_cells(
     targets exactly the cells static aging always has; a pooled cell takes
     the place of its first member, and its label gives the pooled column's
     range.
+
+    An unpooled cell keeps the caller's own count and mask arrays, which
+    static aging marks read-only, so step 0 copies nothing; only a pooled
+    cell gets new arrays, its members' sum and union, made read-only too.
+    A step's arrays then cost two arrays per pooled cell, not two per cell.
     """
     merged: dict[object, int] = {}
     if pooling is not None:
@@ -1278,15 +1286,24 @@ def _pooled_cells(
         labels.append(",".join(parts))
         pooled.append(labels[-1])
     members = tuple(tuple(positions) for positions in keys.values())
+    counts: list[np.ndarray] = []
+    unions: list[np.ndarray] = []
+    for group in members:
+        if len(group) == 1:
+            counts.append(cell_counts[group[0]])
+            unions.append(masks[group[0]])
+            continue
+        summed = np.sum([cell_counts[i] for i in group], axis=0)
+        union = np.logical_or.reduce([masks[i] for i in group])
+        summed.setflags(write=False)
+        union.setflags(write=False)
+        counts.append(summed)
+        unions.append(union)
     return _PooledCells(
         labels=tuple(labels),
         members=members,
-        counts=tuple(
-            np.sum([cell_counts[i] for i in group], axis=0) for group in members
-        ),
-        masks=tuple(
-            np.logical_or.reduce([masks[i] for i in group]) for group in members
-        ),
+        counts=tuple(counts),
+        masks=tuple(unions),
         pooled=tuple(pooled),
     )
 
@@ -1520,7 +1537,13 @@ def _ladder(
     distance_form: str,
     growth_range: tuple[float, float],
 ) -> tuple[CalibrationResult, BoundsRung, _YearProblem]:
-    """Run the bounds ladder for one year (see :class:`BoundsRung`)."""
+    """Run the bounds ladder for one year (see :class:`BoundsRung`).
+
+    ``problem(level)`` builds a pooling step's targets. A step is built only
+    once every rung of the step before it has failed, and that step, with
+    any solve it rejected, is released first, so one step's pooled arrays
+    are alive at a time.
+    """
     low, high = growth_range
     box = (
         min(LADDER_BOX_MULTIPLIERS[0] * low, 1.0),
@@ -1571,6 +1594,8 @@ def _ladder(
                         f"box [{box[0]:.6g}, {box[1]:.6g}]"
                     )
                     attempts.append(attempt)
+                    # Its targets hold this step's arrays: release them now.
+                    del result
                     continue
             attempt["outcome"] = "kept"
             attempts.append(attempt)
@@ -1589,6 +1614,8 @@ def _ladder(
                 ),
                 current,
             )
+        # Every rung failed at this step: release it before building the next.
+        del current
     shown = "; ".join(
         f"step {a['pooling_step']} {a['bounds']}: {a['outcome']}" for a in attempts
     )
@@ -1954,6 +1981,9 @@ class _NestedPart:
             np.bincount(positions, weights=mask.astype(float), minlength=n_groups)
             for mask in masks
         )
+        # Every year's and every pooling step's targets share these arrays.
+        for array in (*masks, *cell_counts):
+            array.setflags(write=False)
         return cls(
             margin=margin,
             name=name,

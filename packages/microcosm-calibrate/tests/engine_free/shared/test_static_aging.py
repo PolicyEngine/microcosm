@@ -10,8 +10,10 @@ predictions the projected frame makes and are never fed back.
 from __future__ import annotations
 
 import dataclasses
+import gc
 import importlib
 import json
+import weakref
 
 import numpy as np
 import pandas as pd
@@ -1455,6 +1457,117 @@ def test_the_ladder_fails_the_year_after_the_last_rung(monkeypatch) -> None:
     _infeasible_bounds(monkeypatch)
     with pytest.raises(RakingInfeasibleError, match=r"(?s)rung 6.*step 0 box"):
         _ladder(frame, projection)
+
+
+_LADDER_POOLING = CellPooling("age_group", ((0, 18), (35, 50, 65, 75)))
+
+
+def _record_pooling_steps(monkeypatch) -> list[tuple[int, int]]:
+    """Record each pooling step static aging builds, as ``(step, released)``.
+
+    ``released`` counts the pooled arrays of the same year's earlier steps,
+    every one of which must be unreachable by the time the step is built.
+    Step 0 starts a year: the previous year's kept step stays reachable
+    through its result. Every array a step targets must be read-only, since
+    steps and years share the unpooled cells' arrays.
+    """
+    module = _static_aging_module()
+    original = module._pooled_cells
+    built: list[tuple[int, int]] = []
+    earlier: list[weakref.ref] = []
+
+    def recording(cells, columns, pooling, level, *args):
+        if level == 0:
+            earlier.clear()
+        gc.collect()
+        live = [ref for ref in earlier if ref() is not None]
+        assert not live, (
+            f"pooling step {level} was built while {len(live)} pooled arrays "
+            "of an earlier, failed step were still reachable"
+        )
+        built.append((level, len(earlier)))
+        result = original(cells, columns, pooling, level, *args)
+        assert not any(a.flags.writeable for a in (*result.counts, *result.masks))
+        for members, counts, mask in zip(
+            result.members, result.counts, result.masks, strict=True
+        ):
+            if len(members) > 1:
+                earlier.extend((weakref.ref(counts), weakref.ref(mask)))
+        return result
+
+    monkeypatch.setattr(module, "_pooled_cells", recording)
+    return built
+
+
+def test_a_year_kept_at_rung_2_builds_no_pooled_step(monkeypatch) -> None:
+    """The ladder builds a pooling step only after every rung of the step
+    before it fails, so a year kept at rung 2 builds step 0 alone."""
+    frame, _ = _banded()
+    built = _record_pooling_steps(monkeypatch)
+    result = static_aging(
+        frame,
+        base_year=BASE_YEAR,
+        years=(2025, 2026),
+        demographics=_banded_projection(frame, 1.05),
+        method=RAKING,
+        max_weight_ratio=None,
+        ratio_bounds=BOUNDS_LADDER,
+        distance_form=MEAN_FORM,
+        pooling=_LADDER_POOLING,
+    )
+    assert [result.year(year).bounds.rung for year in (2025, 2026)] == [2, 2]
+    assert built == [(0, 0), (0, 0)]
+
+
+def test_the_ladder_builds_each_pooling_step_after_releasing_the_last(
+    monkeypatch,
+) -> None:
+    """Step 1 pools ages 0 and 18 for each sex (two cells, four arrays);
+    both rungs fail there, and its arrays are gone before step 2 is built."""
+    frame, projection = _banded()
+    _infeasible_bounds(monkeypatch)
+    built = _record_pooling_steps(monkeypatch)
+    year = _ladder(frame, projection, pooling=_LADDER_POOLING)
+    assert year.bounds.rung == 5
+    assert year.bounds.attempts[-1]["pooling_step"] == 2
+    assert built == [(0, 0), (1, 0), (2, 4)]
+
+
+def test_pooling_steps_share_the_unpooled_cells_arrays() -> None:
+    """An unpooled cell keeps the caller's own arrays at every step; only a
+    pooled cell gets new ones, read-only, holding its members' sum and union."""
+    module = _static_aging_module()
+    columns = ("age_group", "is_female")
+    cells = pd.DataFrame(
+        {"age_group": [0, 0, 18, 18, 35, 35], "is_female": [False, True] * 3}
+    )
+    rng = np.random.default_rng(3)
+    masks = [rng.random(20) < 0.4 for _ in range(6)]
+    counts = [rng.integers(0, 3, size=8).astype(float) for _ in range(6)]
+    labels = [f"cell{index}" for index in range(6)]
+    pooling = CellPooling("age_group", ((0, 18),))
+    step0 = module._pooled_cells(cells, columns, pooling, 0, masks, counts, labels)
+    assert step0.labels == tuple(labels)
+    assert step0.pooled == ()
+    assert all(a is b for a, b in zip(step0.counts, counts, strict=True))
+    assert all(a is b for a, b in zip(step0.masks, masks, strict=True))
+    step1 = module._pooled_cells(cells, columns, pooling, 1, masks, counts, labels)
+    assert step1.members == ((0, 2), (1, 3), (4,), (5,))
+    assert step1.labels == (
+        "age_group=0..18,is_female=False",
+        "age_group=0..18,is_female=True",
+        "cell4",
+        "cell5",
+    )
+    assert step1.counts[2] is counts[4] and step1.masks[2] is masks[4]
+    assert step1.counts[3] is counts[5] and step1.masks[3] is masks[5]
+    for index, (first, second) in enumerate(((0, 2), (1, 3))):
+        np.testing.assert_array_equal(
+            step1.counts[index], counts[first] + counts[second]
+        )
+        np.testing.assert_array_equal(step1.masks[index], masks[first] | masks[second])
+        assert not step1.counts[index].flags.writeable
+        assert not step1.masks[index].flags.writeable
 
 
 def test_person_distance_sits_on_or_above_the_person_level_bounds(raked) -> None:
