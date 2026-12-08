@@ -38,7 +38,6 @@ import re
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
-from scipy.optimize import linprog
 
 from microcosm.build.us_runtime.fiscal_targets import _rake_two_margins
 from test_support.microcosm_build.us_fiscal_targets import (
@@ -48,6 +47,7 @@ from test_support.microcosm_build.us_fiscal_targets import (
     _soi_eitc_filing_season_total_fact,
     compile_us_fiscal_target_registry,
     packaged_reference_facts,
+    positive_scaling_slack,
 )
 
 _SPLITS = (
@@ -368,6 +368,27 @@ def test_strict_slack_below_rounding_is_raked() -> None:
         ) == pytest.approx(value, rel=1e-11)
 
 
+@pytest.mark.parametrize("two_child_total", [0, 300])
+def test_a_zero_total_over_positive_bins_is_refused(two_child_total: int) -> None:
+    measure, _, _ = _KINDS["amount"]
+    facts = _decomposition_facts(
+        kind="amount", source=_TWO_BY_TWO, active=_TWO_BY_TWO_ACTIVE, total_rows=False
+    )
+    facts.extend(
+        _soi_eitc_child_total_facts(
+            2023,
+            measure_id=measure,
+            values={
+                "one_qualifying_child": 0,
+                "two_qualifying_children": two_child_total,
+            },
+        )
+    )
+
+    with pytest.raises(ValueError, match=r"zero all-AGI total over positive AGI bins"):
+        _compile(facts)
+
+
 def test_a_zero_subtotal_over_positive_bins_is_refused() -> None:
     """microcosm#1235 review round 2: a published $25,000-and-over subtotal of
     zero over bins of $1 and $1 contradicts itself; the per-row uprating
@@ -384,7 +405,7 @@ def test_a_zero_subtotal_over_positive_bins_is_refused() -> None:
     for split in source:
         facts.append(_child_fact(measure, split, _HIGH, 0))
 
-    with pytest.raises(ValueError, match="sum to zero"):
+    with pytest.raises(ValueError, match="is zero, but bins inside it are not"):
         _compile(facts)
 
 
@@ -436,6 +457,56 @@ def test_a_zero_subtotal_inside_a_group_is_refused() -> None:
 
     with pytest.raises(ValueError, match="is zero, but bins inside it are not"):
         _compile(facts)
+
+
+def test_a_bin_that_straddles_two_active_bins_joins_them() -> None:
+    """microcosm#1577 binds a misplaced Table 2.5 cell pair as one $25,000 to
+    $35,000 row, which crosses the filing season's $30,000 edge. The rake joins
+    the two filing-season bins it touches into one group, $25,000 and over,
+    instead of skipping the decomposition: each split's bins still sum to its
+    total row, and the low group and the joined group each to their active
+    EITC."""
+
+    measure, _, index = _KINDS["amount"]
+    low, middle, high = _LOW, (25_000.0, 30_000.0), (30_000.0, None)
+    straddle, upper = (25_000.0, 35_000.0), (35_000.0, None)
+    source = {
+        "one_qualifying_child": {low: 100, middle: 120, high: 180},
+        "two_qualifying_children": {low: 60, straddle: 200, upper: 40},
+    }
+    active = {low: 300, middle: 250, high: 350}
+    by_name = _compile(
+        _decomposition_facts(kind="amount", source=source, active=active)
+    )
+
+    for split, rows in source.items():
+        total = by_name[_total_name(split, measure)]
+        bins = [by_name[_bin_name(split, measure, bounds)] for bounds in rows]
+        assert sum(spec.value for spec in bins) == pytest.approx(total.value, rel=1e-12)
+        for spec in bins:
+            metadata = spec.metadata
+            assert metadata["uprating_reconciliation"] == "two_margin_rake"
+            assert metadata["uprating_index"] == index
+            assert float(metadata["uprating_agi_group_factor"]) * float(
+                metadata["uprating_child_split_adjustment"]
+            ) == pytest.approx(float(metadata["uprating_factor"]), rel=1e-12)
+    joined = [
+        by_name[_bin_name(split, measure, bounds)]
+        for split, rows in source.items()
+        for bounds in rows
+        if bounds != low
+    ]
+    assert {
+        (
+            spec.metadata["uprating_agi_lower_bound"],
+            spec.metadata["uprating_agi_upper_bound"],
+        )
+        for spec in joined
+    } == {("25000", "inf")}
+    assert sum(spec.value for spec in joined) == pytest.approx(600, rel=1e-11)
+    assert sum(
+        by_name[_bin_name(split, measure, low)].value for split in source
+    ) == pytest.approx(300, rel=1e-11)
 
 
 def test_the_adjustment_is_relative_to_the_recorded_group_factor() -> None:
@@ -643,6 +714,8 @@ def test_rake_refuses_margins_it_cannot_meet(seed, rows, columns, message) -> No
         ),
         # Review round 3: dividing 1e-308 by the largest cell underflowed.
         ([[1e-308, 0.0], [0.0, 1e308]], [1.0, 1.0], [1.0, 1.0]),
+        # Dividing the first margin by its peak overflows before normalization.
+        ([[1e-308, 1e-308], [1.0, 1.0]], [2.0, 2.0], [1.0, 3.0]),
     ],
 )
 def test_rake_meets_feasible_ill_conditioned_margins(seed, rows, columns) -> None:
@@ -660,46 +733,11 @@ def _assert_meets_margins(seed, rows, columns, r, s) -> None:
 
 
 def _positively_scalable(seed, rows, columns) -> bool:
-    """An independent oracle: a linear program for the largest t such that
-    some matrix with the seed's positive cells, each at least t, meets both
-    margins. A positive scaling exists exactly when that t is positive
-    (zero-margin rows and columns drop out, as the rake gives them zero)."""
+    """The independent linear-program oracle (``positive_scaling_slack``): a
+    positive scaling exists exactly when its slack is positive."""
 
-    cells = [
-        (i, j)
-        for i, total in enumerate(rows)
-        for j, column_total in enumerate(columns)
-        if total > 0 and column_total > 0 and seed[i][j] > 0
-    ]
-    live_rows = [i for i, total in enumerate(rows) if total > 0]
-    live_columns = [j for j, total in enumerate(columns) if total > 0]
-    if not live_rows:
-        return True
-    if any(not any(c[0] == i for c in cells) for i in live_rows) or any(
-        not any(c[1] == j for c in cells) for j in live_columns
-    ):
-        return False
-    n = len(cells)
-    equalities = []
-    targets = []
-    for i in live_rows:
-        equalities.append([1.0 if c[0] == i else 0.0 for c in cells] + [0.0])
-        targets.append(rows[i])
-    for j in live_columns:
-        equalities.append([1.0 if c[1] == j else 0.0 for c in cells] + [0.0])
-        targets.append(columns[j])
-    # t - y_c <= 0 for every cell.
-    upper = [[-1.0 if k == c else 0.0 for k in range(n)] + [1.0] for c in range(n)]
-    result = linprog(
-        c=[0.0] * n + [-1.0],
-        A_ub=upper,
-        b_ub=[0.0] * n,
-        A_eq=equalities,
-        b_eq=targets,
-        bounds=[(0, None)] * n + [(0, 1)],
-        method="highs",
-    )
-    return bool(result.status == 0 and -result.fun > 1e-7)
+    slack = positive_scaling_slack(seed, rows, columns)
+    return slack is not None and slack > 1e-7
 
 
 @st.composite

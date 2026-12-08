@@ -4018,6 +4018,13 @@ def _outermost_rows_total(
                 f"[{_format_bound(current[0])}, {_format_bound(current[1])}); "
                 "its rows must nest or be disjoint."
             )
+    if outermost == [(-math.inf, math.inf, 0.0)] and any(
+        value > 0 for _, _, value in rows
+    ):
+        raise ValueError(
+            f"EITC decomposition {record_set_id!r} has a zero all-AGI total "
+            "over positive AGI bins."
+        )
     return sum(value for _, _, value in outermost)
 
 
@@ -4112,13 +4119,16 @@ def _rake_eitc_child_splits(
     without a structural change to the credit.
 
     A decomposition is raked when every split has one all-AGI total row and
-    bins that tile AGI, and the active AGI bins give the total rows and every
-    bin an AGI group, as :func:`_eitc_agi_uprating_group` finds them. Any other
-    decomposition keeps its per-row factors: one uprated on the all-returns
-    total gives every row one factor, so its levels already agree, and a
-    partial one has no total row to reconcile to. A group with no EITC in
-    either year takes a zero factor; a group with active EITC but no source
-    EITC in any split cannot be raked, and is refused.
+    bins that tile AGI, and the active AGI bins tile AGI. Its groups are the
+    coarsest unions of active bins that keep every bin inside one group, so
+    a published row that straddles two active bins (a misplaced cell bound
+    as one row) joins them. Any other decomposition keeps its per-row
+    factors: one uprated on the all-returns total gives every row one
+    factor, so its levels already agree, and a partial one has no total row
+    to reconcile to. A group with no EITC in either year takes a zero
+    factor. A group with active EITC but no source EITC in any split cannot
+    be raked, and neither can a published zero row over positive bins; both
+    are refused.
     """
 
     decompositions: dict[tuple[str, str, str], list[int]] = {}
@@ -4154,24 +4164,22 @@ def _rake_eitc_child_splits(
             spec = specs[index]
             source = sources[(spec.name, str(spec.period))]
             factor = row_factors[split] * column_factors[group]
-            if spec.metadata.get("uprating_index") != agi_index and source.value:
-                # The per-row uprating found no source EITC in this bin's
-                # group: a published row over the group is zero although a
-                # bin inside it is not.
-                bounds = plan.groups[group]
-                raise ValueError(
-                    f"{label}: the published rows over AGI "
-                    f"[{_format_bound(bounds.lower)}, {_format_bound(bounds.upper)}) "
-                    f"sum to zero, but {spec.name} has EITC {source.value!r}."
+            # The group's own factor, active over source EITC. Where the
+            # per-row uprating used this same group, take the factor it
+            # recorded (its source sum counts the outermost published rows,
+            # which can differ from the bins by rounding); a group with no
+            # EITC in either year takes zero.
+            agi_group = plan.groups[group]
+            group_source = sum(row[group] for row in seed)
+            if spec.metadata.get("uprating_index") == agi_index and (
+                spec.metadata.get("uprating_agi_lower_bound"),
+                spec.metadata.get("uprating_agi_upper_bound"),
+            ) == (_format_bound(agi_group.lower), _format_bound(agi_group.upper)):
+                group_factor_text = spec.metadata["uprating_factor"]
+            else:
+                group_factor_text = _format_float(
+                    agi_group.value / group_source if group_source else 0.0
                 )
-            # The per-row uprating's factor, the group's active over source
-            # EITC; a group with no EITC in either year fell back to the
-            # all-returns total there, and takes zero here.
-            group_factor_text = (
-                spec.metadata["uprating_factor"]
-                if spec.metadata.get("uprating_index") == agi_index
-                else "0"
-            )
             group_factor = float(group_factor_text)
             metadata = _eitc_agi_uprating_metadata(
                 source, kind=kind, group=plan.groups[group], factor=factor
@@ -4230,8 +4238,7 @@ def _eitc_rake_plan(
         ).append(_EitcRow(index, lower, upper))
 
     splits = tuple(sorted(rows_by_split))
-    groups: list[_EitcAgiTotal] = []
-    leaves: list[tuple[int, int, int]] = []
+    split_leaves: dict[int, list[_EitcRow]] = {}
     sums: list[tuple[int, tuple[int, ...]]] = []
     totals: list[int] = []
     for split, record_set_id in enumerate(splits):
@@ -4244,7 +4251,7 @@ def _eitc_rake_plan(
         if _eitc_agi_uprating_group(specs[total.index], active_agi_totals) is None:
             return None
         totals.append(total.index)
-        split_leaves = sorted(
+        own = sorted(
             (
                 row
                 for row in rows
@@ -4252,44 +4259,88 @@ def _eitc_rake_plan(
             ),
             key=lambda row: (row.lower, row.upper),
         )
-        if not _tiles(split_leaves, -math.inf, math.inf):
+        if not _tiles(own, -math.inf, math.inf):
             return None
-        for leaf in split_leaves:
-            agi_group = _eitc_agi_uprating_group(specs[leaf.index], active_agi_totals)
-            if agi_group is None:
-                return None
-            bounds = (agi_group.lower, agi_group.upper)
-            group = next(
-                (
-                    k
-                    for k, known in enumerate(groups)
-                    if (known.lower, known.upper) == bounds
-                ),
-                None,
-            )
-            if group is None:
-                groups.append(agi_group)
-                group = len(groups) - 1
-            leaves.append((leaf.index, split, group))
-        leaf_indices = {leaf.index for leaf in split_leaves}
+        split_leaves[split] = own
+        leaf_indices = {leaf.index for leaf in own}
         for row in rows:
             if row.index in leaf_indices or row.index == total.index:
                 continue
             held = [
                 leaf
-                for leaf in split_leaves
+                for leaf in own
                 if _contains_bounds(row.lower, row.upper, leaf.lower, leaf.upper)
             ]
             if not _tiles(held, row.lower, row.upper):
                 return None
             sums.append((row.index, tuple(leaf.index for leaf in held)))
 
-    ordered = sorted(groups, key=lambda group: (group.lower, group.upper))
+    # The rake's AGI groups: the coarsest union of the active bins that keeps
+    # every bin of every split inside one group. A bin that straddles two
+    # active bins (a misplaced cell bound as one row, say) joins them.
+    source_period_key = _period_key_from_value(
+        specs[indices[0]].metadata.get("source_period", "")
+    )
+    active = sorted(
+        (
+            total
+            for total in active_agi_totals
+            if _period_not_before(total.period_key, source_period_key)
+        ),
+        key=lambda total: (total.lower, total.upper),
+    )
     if any(
         previous.upper > current.lower
-        for previous, current in zip(ordered, ordered[1:], strict=False)
+        for previous, current in zip(active, active[1:], strict=False)
     ):
         return None
+    parent = list(range(len(active)))
+
+    def root(k: int) -> int:
+        while parent[k] != k:
+            parent[k] = parent[parent[k]]
+            k = parent[k]
+        return k
+
+    leaf_bins: dict[int, list[int]] = {}
+    for own in split_leaves.values():
+        for leaf in own:
+            touched = [
+                k
+                for k, bin_ in enumerate(active)
+                if bin_.lower < leaf.upper and leaf.lower < bin_.upper
+            ]
+            if (
+                not touched
+                or active[touched[0]].lower > leaf.lower
+                or active[touched[-1]].upper < leaf.upper
+                or any(
+                    active[a].upper != active[b].lower
+                    for a, b in zip(touched, touched[1:], strict=False)
+                )
+            ):
+                return None
+            for k in touched[1:]:
+                parent[root(k)] = root(touched[0])
+            leaf_bins[leaf.index] = touched
+    members: dict[int, list[int]] = {}
+    for k in range(len(active)):
+        members.setdefault(root(k), []).append(k)
+    blocks = sorted(members.values(), key=lambda block: active[block[0]].lower)
+    groups = [
+        _merge_eitc_agi_totals(
+            [active[k] for k in block],
+            lower=active[block[0]].lower,
+            upper=active[block[-1]].upper,
+        )
+        for block in blocks
+    ]
+    group_of_bin = {k: g for g, block in enumerate(blocks) for k in block}
+    leaves = [
+        (leaf.index, split, group_of_bin[leaf_bins[leaf.index][0]])
+        for split, own in split_leaves.items()
+        for leaf in own
+    ]
     return _EitcRakePlan(
         splits=splits,
         groups=tuple(groups),
@@ -4425,7 +4476,12 @@ def _rake_two_margins(
         base = sum(seed[i][j] / row_peaks[i] * column_factors[j] for j in reach[i])
         if not 0 < base < math.inf:
             return None
-        return row_totals[i] / row_peaks[i] / base
+        scale = row_totals[i] / row_peaks[i]
+        if 0 < scale < math.inf:
+            return scale / base
+        # Divide by the normalized sum first when the intermediate ratio
+        # overflows or underflows, even though the final factor may fit.
+        return row_totals[i] / base / row_peaks[i]
 
     def column_miss() -> float:
         return max(

@@ -1640,3 +1640,51 @@ def _soi_national_actual_fact(source_period: int, *, value: float) -> dict[str, 
 
 
 __all__ = [name for name in globals() if not name.startswith("__")]
+
+
+def positive_scaling_slack(seed, rows, columns) -> float | None:
+    """An oracle for the EITC child-split rake, independent of it: scipy's
+    HiGHS linear program for the largest ``t`` such that some matrix on the
+    seed's positive cells, each at least ``t``, meets both margins.
+
+    Returns ``t`` in the margins' units, or ``None`` when no matrix on that
+    support meets them. A positive scaling of the seed, which is what the rake
+    finds, exists exactly when ``t`` is positive. Rows and columns with a zero
+    margin drop out, as the rake gives them zero factors. The program runs on
+    margins scaled to sum to one, so its tolerances do not depend on their
+    size.
+    """
+
+    from scipy.optimize import linprog
+
+    total = sum(rows)
+    live_rows = [i for i, value in enumerate(rows) if value > 0]
+    live_columns = [j for j, value in enumerate(columns) if value > 0]
+    if not live_rows:
+        return math.inf
+    cells = [(i, j) for i in live_rows for j in live_columns if seed[i][j] > 0]
+    if any(not any(c[0] == i for c in cells) for i in live_rows) or any(
+        not any(c[1] == j for c in cells) for j in live_columns
+    ):
+        return None
+    n = len(cells)
+    equalities = [
+        [1.0 if c[0] == i else 0.0 for c in cells] + [0.0] for i in live_rows
+    ] + [[1.0 if c[1] == j else 0.0 for c in cells] + [0.0] for j in live_columns]
+    targets = [rows[i] / total for i in live_rows] + [
+        columns[j] / total for j in live_columns
+    ]
+    # t - y_c <= 0 for every cell; maximize t.
+    upper = [[-1.0 if k == c else 0.0 for k in range(n)] + [1.0] for c in range(n)]
+    result = linprog(
+        c=[0.0] * n + [-1.0],
+        A_ub=upper,
+        b_ub=[0.0] * n,
+        A_eq=equalities,
+        b_eq=targets,
+        bounds=[(0, None)] * n + [(0, 1)],
+        method="highs",
+    )
+    if result.status != 0:
+        return None
+    return -result.fun * total
