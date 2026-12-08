@@ -54,6 +54,31 @@ EVIDENCE_FAILURE_OWNERS = {
     },
     "per_run_file_sha256": None,
 }
+#: A US record's comparison: the build of the national release it was
+#: compared with, and the scorecard in the release folder.
+US_COMPARISON = {
+    "reference": {
+        "release": "microcosm-us-2024-national",
+        "build": "populace-us-2024-spm-20260915",
+        "selection": "current",
+    },
+    "report": {"filename": "us_certification_comparison.json", "sha256": "f" * 64},
+}
+#: The comparison's summary as US certification writes it: each build's
+#: weighted loss and how many targets each fits more closely.
+US_COMPARISON_SUMMARY = {
+    "decision": "owner_decides_flip",
+    "no_threshold_applied": True,
+    "fiscal_weighted_loss": {
+        "incumbent": 0.25,
+        "candidate": 0.2,
+        "candidate_minus_incumbent": -0.05,
+    },
+    "target_count": 4,
+    "candidate_lower_count": 2,
+    "equal_count": 1,
+    "incumbent_lower_count": 1,
+}
 
 
 def _us_inputs(**overrides: object) -> dict:
@@ -174,6 +199,67 @@ def test_an_evidence_tier_us_record_names_the_failure_owners() -> None:
 
     assert record["tier"] == "evidence"
     assert record["us"]["evidence_failure_owners"] == EVIDENCE_FAILURE_OWNERS
+
+
+def test_a_us_record_that_names_a_comparison_carries_its_summary() -> None:
+    """The US part keeps the comparison's summary, which both US manifests'
+    certification block recorded before the shared record (microcosm#1889)."""
+    record = compose_release_certification(**_us_inputs())
+    compared = {
+        **record,
+        "comparison": US_COMPARISON,
+        "us": {
+            "evidence_failure_owners": None,
+            "comparison_summary": US_COMPARISON_SUMMARY,
+        },
+    }
+
+    assert release_certification.RELEASE_CERTIFICATION_COUNTRY_PART_FIELDS["us"] == (
+        "evidence_failure_owners",
+        "comparison_summary",
+    )
+    assert release_certification_shape_failures(compared) == []
+
+
+@pytest.mark.parametrize(
+    ("comparison", "summary", "message"),
+    [
+        pytest.param(
+            None,
+            US_COMPARISON_SUMMARY,
+            "us.comparison_summary must be null when the record names no comparison",
+            id="summary-without-comparison",
+        ),
+        pytest.param(
+            US_COMPARISON,
+            None,
+            "us.comparison_summary must be the comparison's summary, an object, "
+            "when the record names a comparison",
+            id="comparison-without-summary",
+        ),
+        pytest.param(
+            US_COMPARISON,
+            ["owner_decides_flip"],
+            "us.comparison_summary must be the comparison's summary, an object, "
+            "when the record names a comparison",
+            id="summary-not-an-object",
+        ),
+    ],
+)
+def test_a_us_record_carries_a_comparison_summary_exactly_with_a_comparison(
+    comparison: dict | None, summary: object, message: str
+) -> None:
+    record = compose_release_certification(**_us_inputs())
+
+    failures = release_certification_shape_failures(
+        {
+            **record,
+            "comparison": comparison,
+            "us": {"evidence_failure_owners": None, "comparison_summary": summary},
+        }
+    )
+
+    assert any(message in failure for failure in failures), failures
 
 
 def test_the_record_is_written_as_plain_json() -> None:

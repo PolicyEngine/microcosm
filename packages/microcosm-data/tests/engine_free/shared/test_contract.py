@@ -2854,6 +2854,56 @@ def test_a_us_record_must_name_the_reform_validation_the_release_lists(
     ]
 
 
+def _list_a_comparison_scorecard(directory: Path) -> None:
+    """Ship the comparison's scorecard, as a US build that certification
+    scored against a build of the national release does (microcosm#1889):
+    the file, and the release manifest's entry for it under its artifact
+    key."""
+    path = directory / "us_certification_comparison.json"
+    path.write_text("{}")
+
+    def list_it(manifest: dict) -> None:
+        entry = dict(manifest["artifacts"]["us_source_coverage"])
+        entry.update(path=path.name, sha256=_sha256(path))
+        if "role" in entry:
+            entry["role"] = "us_certification_comparison"
+        manifest["artifacts"]["us_certification_comparison"] = entry
+
+    _rewrite_release_manifest(directory, list_it)
+
+
+def test_a_us_record_names_the_comparison_scorecard_the_release_lists(
+    release_dir: Path,
+) -> None:
+    """The record names the scorecard in its comparison, never in checks."""
+    national = _as_us_build_folder_release(release_dir)
+    _list_a_comparison_scorecard(national)
+    record = write_us_release_certification(national)
+
+    assert "us_certification_comparison" not in record["checks"]
+    assert _contract_failures(national) == []
+
+
+def test_a_us_record_must_name_the_comparison_scorecard_the_release_lists(
+    release_dir: Path,
+) -> None:
+    national = _as_us_build_folder_release(release_dir)
+    _list_a_comparison_scorecard(national)
+
+    def drop_the_comparison(record: dict) -> None:
+        record["checks"].pop("us_certification_comparison", None)
+        record.update(comparison=None)
+        record["us"].update(comparison_summary=None)
+
+    write_us_release_certification(national, drop_the_comparison)
+
+    assert _contract_failures(national) == [
+        "release_certification.json comparison.report must name "
+        "'us_certification_comparison.json', which release_manifest.json "
+        "lists; got None."
+    ]
+
+
 def test_a_us_record_must_name_the_dataset_file_the_release_ships(
     release_dir: Path,
 ) -> None:

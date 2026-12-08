@@ -7068,6 +7068,10 @@ def _assert_release_certification(
         "reference": STUB_CERTIFICATION_COMPARISON["comparison_build"],
         "report": {"filename": scorecard["path"], "sha256": scorecard["sha256"]},
     }
+    # Its US part keeps the comparison's summary, which both manifests'
+    # certification block recorded before the shared record.
+    summary = certification["us"].get("comparison_summary")
+    assert summary == STUB_CERTIFICATION_COMPARISON["summary"]
     assert certification["overrides"] == overrides
     assert build_manifest["build_checks"]["overrides"] == overrides
     assert "us_source_coverage" in certification["checks"]
@@ -7904,7 +7908,7 @@ def _run_green_register_release(
         overrides=["--allow-incomplete-reform-validation"],
     )
     assert certification["tier"] == "certified"
-    assert certification["us"] == {"evidence_failure_owners": None}
+    assert certification["us"]["evidence_failure_owners"] is None
     # The scorecard scoring wrote, copied into the release folder and listed
     # with its digest (microcosm#1889).
     assert (release_dir / "us_certification_comparison.json").read_bytes() == (

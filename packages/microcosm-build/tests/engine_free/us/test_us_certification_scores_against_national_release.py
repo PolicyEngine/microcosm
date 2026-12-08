@@ -475,6 +475,8 @@ def test_the_scorecard_is_kept_reused_and_named_in_the_certification_record(
             "sha256": hashlib.sha256(copied.read_bytes()).hexdigest(),
         },
     }
+    # Its US part keeps the losses and counts of the scorecard.
+    assert recorded["us"].get("comparison_summary") == SCORECARD_SUMMARY
     # The release directory's copy is cleared on a rerun; the kept one is not.
     assert "us_certification_comparison.json" in builder.US_CERTIFICATION_OUTPUT_FILES
 
