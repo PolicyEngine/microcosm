@@ -110,12 +110,15 @@ The checks certification runs:
 
 ### The build's checks: `complete_build_checks`
 
-Every command that finishes a build calls `complete_build_checks`
+Every command that finishes a calibrated build (not a source enrichment or a
+compatibility recertification, which run their own contracts in full at
+upload) calls `complete_build_checks`
 (`microcosm/data/build_checks.py`) once both manifests are written: US
 certification, the UK national and dense assemblers, the US annual
 assembler (`tools/assemble_us_annual_release_dir.py`), the `package` stage of
 the US local-area builder (`tools/build_us_acs_local_release.py`) and the
-spec-driven assembler (`microcosm.build.spec_release_assembly`, BE's). It:
+spec-driven assembler (`microcosm.build.spec_release_assembly`, which BE's
+builds are to use; none runs through it yet). It:
 
 1. refuses a reform validation that skipped its out-of-sample reforms
    (`reform_validation_failure`), and, in US certification, a missing one,
@@ -167,7 +170,7 @@ certification record of their own:
 | US source enrichments (into the national release and `microcosm-us-2024-receipt-donor`) | `tools/build_us_spm_role_enrichment.py`, `tools/build_us_receipt_enrichment_release.py`; their contract is `validate_source_enrichment_candidate` |
 | US compatibility recertifications | `tools/build_us_compatibility_recertification.py`; their contract is `validate_recertification_candidate` |
 | UK dense (`microcosm-uk-2024-25-dense`) | `tools/assemble_uk_dense_release_dir.py`; its check report, `uk_local_gates.json`, is its verdict |
-| BE (`BE_RELEASES`) | `tools/assemble_spec_release_dir.py` |
+| BE (`BE_RELEASES`) | `tools/assemble_spec_release_dir.py`, which no BE build runs through yet |
 
 ## Step 2: upload and promotion
 
@@ -178,8 +181,8 @@ certification record of their own:
 a build. It refuses, in this order, before it hands anything to an emitter:
 
 1. a release folder whose name `publishes_to_build_folder` rejects (`main`);
-2. what `publication_refusal` (`microcosm/data/release.py`) refuses: output
-   a build marked as a smoke run and, for a build without a `build_checks`
+2. what `publication_refusal` (`microcosm/data/release.py`) refuses: the
+   output of a build marked as a smoke run and, for a build without a `build_checks`
    record only, an incomplete reform validation and undelivered staging,
    each unless given its override flag; either flag for a build whose checks
    already ran;
@@ -208,6 +211,9 @@ a build. It refuses, in this order, before it hands anything to an emitter:
 10. a build whose basic simulation refuses it (below);
 11. an emitter whose credential cannot write the repository
     (`write_access_problem`).
+
+`--preflight-only` runs the rest and reads nothing from the Hub: it skips
+items 3, 6, 7, 9 and 11.
 
 **What upload checks.** For a build with a `build_checks` record,
 `prepare_build_folder_release` passes `data_checks=False` to the contract.
@@ -353,8 +359,10 @@ basis (C2). The step belongs to policyengine.py, not Microcosm, and checks
 compatibility only. For the UK, Microcosm's
 `tools/certify_uk_cut_in_policyengine_py.py` prepares that pull request in a
 policyengine.py worktree: it reads the national (and local-area) build from
-its folder, runs `certify-data` at the build's own policyengine-uk and
-Core, regenerates the bundle, and opens a draft pull request only when
+its folder, runs `certify-data` at the national build's own policyengine-uk
+(the certificate follows the bundle's shared Core pin, `core_binding:
+bundle_pin`, unless `--core-version` binds it to one Core), regenerates the
+bundle, and opens a draft pull request only when
 asked. There is no US helper.
 
 Read at policyengine.py `f49e8e9` (2026-12-04), bundle 6.22.2 pins both
@@ -565,6 +573,18 @@ records) and `_check_uk_certification_manifest_binding` (the release
 manifest lists the record and those files, and `candidate.sha256` equals
 the national dataset's). `_check_old_format_us_certification` requires the
 `certification` block in both manifests.
+
+A BE build that the one-time move tool moved from an untagged folder on
+`main` carries in `migrated_from` the old folder, the commit that last
+changed it and that manifest's SHA-256. Its `artifacts` lists the files its
+folder holds, each with its `path`, `repo_id`, `role` and `sha256` but no
+`kind`, and `unpublished_artifacts` keeps, unchanged, the map the old
+manifest had, which declares files of the builder's output folder that were
+never published. Such a folder holds no dataset, so the validator's
+build-folder checks (a `kind` on every artifact, a default dataset artifact)
+do not hold for it: it meets the emitter interface's checks and the
+collector's daily check that every listed file is in the folder and every
+file is listed, and nothing loads it as a dataset.
 
 #### The id-string keying, and how C1 version 1 keys by declared country instead
 

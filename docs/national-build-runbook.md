@@ -676,21 +676,26 @@ commands: Route A in `ROUTE_A_DONE.json`, and `tools/run_uk_cut.py` at the end
 of a run (with `--publish` it uploads the build itself, never making it
 current; a rerun uploads nothing once `releases.json` lists the build).
 
-**What upload checks**, in this order, before the emitter takes the build:
+**What upload checks**, before the emitter takes the build (the release
+contract lists every refusal in order, in
+[Step 2](release-contract.md#step-2-upload-and-promotion)):
 
-1. No `latest*.json` pointer file is left in the repository.
-2. For a US build whose certification refused at its final checks, the
+1. The build is not a smoke run's output; for a build without a
+   `build_checks` record, its reform validation is complete and its
+   progress uploads arrived, unless overridden; and neither
+   `HF_HUB_OFFLINE` nor `TRANSFORMERS_OFFLINE` is set.
+2. No `latest*.json` pointer file is left in the repository.
+3. For a US build whose certification refused at its final checks, the
    build's checks, recorded with the overrides given (below).
-3. The release contract
+4. The release contract
    ([C1](release-contract.md#c1-the-release-manifest-and-certification)):
    for a build certified by `tools/certify_build.py`, only the checks that
    are not data checks: the required files are present, the release manifest
    and the build manifest agree, the certification record matches the
    release, the build and the dataset, every listed file's bytes match its
    SHA-256, and the repository is the one the release manifest names.
-4. For a compatibility recertification, that its parent build is published;
+5. For a compatibility recertification, that its parent build is published;
    for an annual build, that its base build is published.
-5. The emitter's write access to the repository.
 6. A basic simulation (`microcosm.build.release_simulation`) of each of the
    build's dataset files (each projected year's file for an annual build):
    a baseline for the year the file stores, on 2,000 households drawn at
@@ -710,6 +715,7 @@ current; a rerun uploads nothing once `releases.json` lists the build).
    and `--skip-simulation "<reason>"` skips the simulation for any build;
    either way the reason is printed. `--preflight-only` runs the simulation
    too.
+7. The emitter's write access to the repository.
 
 Once the emitter reports that the upload landed, the command compares the
 SHA-256 values Hugging Face reports for the build's files with the files it
