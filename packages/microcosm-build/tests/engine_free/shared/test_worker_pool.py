@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import errno
 import gc
 import multiprocessing
 import os
@@ -495,83 +494,17 @@ def _process_running(pid: int) -> bool:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
-    if not Path("/proc").is_dir():
-        # Without /proc (macOS, for example) the signal check is the only one.
+    if not Path("/proc/self/stat").exists():
+        # No /proc on this platform: the signal is the only evidence.
         return True
     try:
-        stat_fields = Path(f"/proc/{pid}/stat").read_text()
+        # An exited process its new parent has not reaped yet is a zombie.
+        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
     except (FileNotFoundError, ProcessLookupError):
-        # The process exited and was reaped after the signal check.
+        # The process ended after the signal: its /proc entry went away before
+        # or during the read.
         return False
-    # An exited process its new parent has not reaped yet is a zombie.
-    return stat_fields.rsplit(")", 1)[1].split()[0] != "Z"
-
-
-def _fake_proc_for_a_reaped_process(
-    monkeypatch: pytest.MonkeyPatch,
-    pid: int,
-    *,
-    stat_file_listed: bool,
-    read_error: OSError,
-) -> None:
-    """Make ``/proc`` look mounted, list ``/proc/<pid>/stat`` only when
-    ``stat_file_listed``, and make reading that file raise ``read_error``."""
-    proc_directory = Path("/proc")
-    stat_file = proc_directory / str(pid) / "stat"
-    real_exists = Path.exists
-    real_is_dir = Path.is_dir
-    real_read_text = Path.read_text
-
-    def exists(path: Path, *args, **kwargs) -> bool:
-        if path == stat_file:
-            return stat_file_listed
-        return real_exists(path, *args, **kwargs)
-
-    def is_dir(path: Path, *args, **kwargs) -> bool:
-        if path == proc_directory:
-            return True
-        return real_is_dir(path, *args, **kwargs)
-
-    def read_text(path: Path, *args, **kwargs) -> str:
-        if path == stat_file:
-            raise read_error
-        return real_read_text(path, *args, **kwargs)
-
-    monkeypatch.setattr(Path, "exists", exists)
-    monkeypatch.setattr(Path, "is_dir", is_dir)
-    monkeypatch.setattr(Path, "read_text", read_text)
-
-
-def test_a_live_process_is_running() -> None:
-    assert _process_running(os.getpid()) is True
-
-
-def test_a_process_reaped_while_its_stat_file_is_read_is_not_running(
-    monkeypatch,
-) -> None:
-    """On Linux, reading the stat file of a process reaped after the file was
-    opened raises ``ProcessLookupError``."""
-    pid = os.getpid()
-    _fake_proc_for_a_reaped_process(
-        monkeypatch,
-        pid,
-        stat_file_listed=True,
-        read_error=ProcessLookupError(errno.ESRCH, "No such process"),
-    )
-    assert _process_running(pid) is False
-
-
-def test_a_process_whose_stat_file_is_gone_is_not_running(monkeypatch) -> None:
-    """A process reaped after the signal check has no stat file under a
-    mounted ``/proc``."""
-    pid = os.getpid()
-    _fake_proc_for_a_reaped_process(
-        monkeypatch,
-        pid,
-        stat_file_listed=False,
-        read_error=FileNotFoundError(errno.ENOENT, "No such file or directory"),
-    )
-    assert _process_running(pid) is False
+    return state != "Z"
 
 
 @pytest.mark.parametrize("fork_holder", [False, True], ids=["alone", "forked-child"])

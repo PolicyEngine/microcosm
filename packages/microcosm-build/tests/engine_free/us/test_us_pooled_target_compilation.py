@@ -1,14 +1,15 @@
 """Target compilation in the shared worker pool (tracker task 2.3 · 1).
 
 ``_materialize_target_frame_and_rows`` with a ``target_compilation_workers``
-request writes each household batch of the base frame once to its own
-file, then runs the base pass and every JCT reform pass the reform cache
-does not hold in spawned workers: one unit per base batch, one per eight consecutive
+request writes each household batch of the base frame once to its own file,
+then runs the base pass and every JCT reform pass the reform cache does not
+hold in spawned workers: one unit per base batch, one per eight consecutive
 batches of a reform (two in these tests, so that each reform has several),
 and the build process places each unit's values at its households'
 positions, in unit order. These tests run it on the compilation tests' fake
 engine, which each worker installs on the tool it loads
-(``test_support.microcosm_build.us_pooled_target_compilation``), and require:
+(``test_support.microcosm_build.us_pooled_target_compilation``), and
+require:
 
 - the target frame, the target rows, the registry and the compilation
   record to be byte-identical to the serial loop's, at one and at two
@@ -97,6 +98,8 @@ def _compile(
     reform_unit_batches=2,
     batch_size=BATCH_SIZE,
 ):
+    """``_materialize_target_frame_and_rows``'s result: the target frame, the
+    target rows, the registry and the compilation record."""
     monkeypatch.setenv(FAKE_OPTIONS, json.dumps(options or {}))
     _install_fake_engine(
         builder, monkeypatch, reform_specs=POOLED_REFORMS, **fake_options()
@@ -236,6 +239,30 @@ def test_pooled_compilation_matches_the_serial_loop_at_one_and_two_workers(
         assert reports[workers] == [plan]
 
 
+def test_pooled_compilation_builds_the_serial_loop_s_sparse_rows(
+    builder, monkeypatch, tmp_path
+) -> None:
+    """Every household column written, base batch by base batch and then one
+    per JCT reform, is a sparse row, and the rows are the serial loop's byte
+    for byte also when the units run in the pool."""
+    _, serial_rows, _, _ = _compile(builder, monkeypatch)
+    _, pooled_rows, _, compilation = _compile(
+        builder,
+        monkeypatch,
+        pooling=_pooling(builder, tmp_path / "out", "2"),
+    )
+    assert compilation["target_compilation_workers"]["plan"]["mode"] == "pooled"
+    assert serial_rows.matrix.nnz > 0
+    assert {reform.measure for reform in POOLED_REFORMS} <= set(serial_rows.names)
+    assert pooled_rows.names == serial_rows.names
+    np.testing.assert_array_equal(pooled_rows.household_ids, serial_rows.household_ids)
+    for part in ("data", "indices", "indptr"):
+        serial_part = getattr(serial_rows.matrix, part)
+        pooled_part = getattr(pooled_rows.matrix, part)
+        assert pooled_part.dtype == serial_part.dtype
+        assert pooled_part.tobytes() == serial_part.tobytes()
+
+
 @pytest.mark.parametrize(
     ("options", "targets", "match"),
     [
@@ -314,27 +341,6 @@ def test_a_worker_that_ran_out_of_memory_has_its_unit_run_again(
     assert len(pool["failed_attempts"]) == 1
     assert "MemoryError" in pool["failed_attempts"][0]["cause"]
     assert pool["worker_starts"] == 2
-
-
-def test_pooled_compilation_stores_the_serial_loop_s_target_rows(
-    builder, monkeypatch, tmp_path
-) -> None:
-    """The release build compiles in the pool and stores its target columns
-    as sparse rows (tracker task 2.4 · 1). The pool adds each base batch's
-    columns as it places the batch, and each reform's row after its units,
-    so the rows are the serial loop's, byte for byte."""
-
-    def stored_rows(pooling) -> dict[str, object]:
-        _, target_rows, _, _ = _compile(builder, monkeypatch, pooling=pooling)
-        return _row_contents(target_rows)
-
-    serial = stored_rows(None)
-    pooled = stored_rows(_pooling(builder, tmp_path / "out", "2"))
-    reform_measures = tuple(spec.measure for spec in POOLED_REFORMS)
-    # The base pass's columns come first, then one row per reform.
-    assert len(serial["names"]) > len(reform_measures)
-    assert serial["names"][-len(reform_measures) :] == reform_measures
-    assert canonical_result_bytes(pooled) == canonical_result_bytes(serial)
 
 
 def test_pooled_compilation_adds_no_target_column_to_the_target_frame(

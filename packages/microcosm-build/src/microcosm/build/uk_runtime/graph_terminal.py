@@ -983,10 +983,10 @@ class UKFullGateKernel(KernelBase):
         require_current_phase_code(context.params, phase, battery="full")
         selection = json.loads(context.artifacts["selection"].payload)["receipt"]
         gates = uk_full_gate_manifest(selection)
-        from ..gate_battery import _gates_manifest_payload, _json_safe
+        from ..gate_battery import _gates_binding_payload, _json_safe
 
         if (
-            canonical_json(_gates_manifest_payload(uk_full_gate_manifest())).decode()
+            canonical_json(_gates_binding_payload(uk_full_gate_manifest())).decode()
             != context.params["gate_manifest"]
         ):
             raise ValueError("UK full gate manifest differs from its declared binding.")
@@ -1254,7 +1254,7 @@ def append_uk_full_gate_nodes(
 
     from microcosm.calibrate.artifacts import PROBLEM_TYPE, RESULT_TYPE, SOLUTION_TYPE
 
-    from ..gate_battery import _gates_manifest_payload
+    from ..gate_battery import _gates_binding_payload
     from ..stage_evidence import STAGE_EVIDENCE_TYPE
     from .full_gates import uk_full_gate_manifest
     from .gate_phase_codes import UK_FULL_GATE_PHASE_CODE
@@ -1272,7 +1272,7 @@ def append_uk_full_gate_nodes(
         "sample_fraction": sample_fraction,
         "release_candidate": release_candidate,
         "gate_manifest": canonical_json(
-            _gates_manifest_payload(uk_full_gate_manifest())
+            _gates_binding_payload(uk_full_gate_manifest())
         ).decode(),
     }
     # The calibrated gates' own clock; absent or equal to the solve clock, the
