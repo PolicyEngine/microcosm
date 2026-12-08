@@ -2752,3 +2752,152 @@ def test_the_runtime_record_hashes_the_pin_and_its_reader(monkeypatch):
         hashlib.sha256(pin).hexdigest()
     )
     assert sources["pinned_inputs.py"] == sha256(Path(pinned_inputs.__file__))
+
+
+# The pooled Social Security factor.
+
+#: One amount per default-household person (ages 40, 37, 9, 82, 91, 85, 26).
+_SOCIAL_SECURITY = {
+    "social_security_retirement": [0.0, 0.0, 0.0, 18_000.0, 24_000.0, 21_000.0, 0.0],
+    "social_security_disability": [9_000.0, 0.0, 0.0, 0.0, 0.0, 0.0, 12_000.0],
+    "social_security_survivors": [0.0, 0.0, 0.0, 0.0, 0.0, 7_000.0, 0.0],
+    "social_security_dependents": [0.0, 0.0, 2_000.0, 0.0, 0.0, 0.0, 0.0],
+}
+
+
+def _with_social_security(columns, years, *, system):
+    """The stand-in map, with the benefit columns following one total."""
+    totals, indices, mapping = uprating_map(columns, years, system=system)
+    totals = {
+        **totals,
+        "ss": {year: 50.0 * 1.06 ** (year - years[0]) for year in years},
+    }
+    benefits = {column: "ss" for column in _SOCIAL_SECURITY if column in columns}
+    return totals, indices, {**mapping, **benefits}
+
+
+def _social_security_build(tmp_path, monkeypatch, **options) -> tuple[dict, dict]:
+    install_engine_stand_ins(monkeypatch)
+    monkeypatch.setattr(annual, "uprating_series", _with_social_security)
+    kwargs = local_build_kwargs(tmp_path, person_columns=_SOCIAL_SECURITY)
+    manifest = annual.build_annual_static_aging(**kwargs, years=[2026], **options)
+    return kwargs, manifest
+
+
+def test_the_social_security_columns_share_one_pooled_factor_by_default(
+    tmp_path, monkeypatch
+):
+    kwargs, manifest = _social_security_build(tmp_path, monkeypatch)
+    members = list(annual.SOCIAL_SECURITY_COLUMNS)
+    assert manifest["settings"]["social_security_factor"] == "pooled"
+    assert manifest["settings"]["column_groups"] == {"social_security": members}
+    receipt = json.loads((kwargs["output_dir"] / "projection_2026.json").read_text())
+    (group,) = receipt["column_groups"]
+    assert (group["name"], group["columns"], group["series"]) == (
+        "social_security",
+        members,
+        "ss",
+    )
+    assert group["growth"] == pytest.approx(1.06**2)
+    assert group["factor"] == pytest.approx(
+        group["growth"] * group["base_positive"] / group["aged_positive"], rel=1e-15
+    )
+    assert {receipt["factors"][column] for column in members} == {group["factor"]}
+    # The other mapped columns keep their own factors.
+    assert "employment_income_before_lsr" in receipt["factors"]
+    written = read_tables(kwargs["output_dir"] / "microcosm_us_2026_acs_local.h5")
+    for column, values in _SOCIAL_SECURITY.items():
+        np.testing.assert_allclose(
+            written["person"][column], np.array(values) * group["factor"], rtol=1e-12
+        )
+
+
+def test_per_column_social_security_factors_reproduce_the_previous_build(
+    tmp_path, monkeypatch
+):
+    calls: list = []
+    real_static_aging = annual.static_aging
+
+    def recording(frame, **options):
+        calls.append(options)
+        return real_static_aging(frame, **options)
+
+    (tmp_path / "per_column").mkdir()
+    (tmp_path / "pooled").mkdir()
+    per_kwargs, per_manifest = _social_security_build(
+        tmp_path / "per_column", monkeypatch, social_security_factor="per_column"
+    )
+    monkeypatch.setattr(annual, "static_aging", recording)
+    pooled_kwargs, _ = _social_security_build(tmp_path / "pooled", monkeypatch)
+    assert per_manifest["settings"]["social_security_factor"] == "per_column"
+    assert "column_groups" not in per_manifest["settings"]
+    per = json.loads((per_kwargs["output_dir"] / "projection_2026.json").read_text())
+    pooled = json.loads(
+        (pooled_kwargs["output_dir"] / "projection_2026.json").read_text()
+    )
+    assert "column_groups" not in per
+    assert calls[0]["column_groups"] == {
+        "social_security": annual.SOCIAL_SECURITY_COLUMNS
+    }
+    own = [per["factors"][column] for column in annual.SOCIAL_SECURITY_COLUMNS]
+    assert len(set(own)) > 1
+    # The pooled factor is a weighted mediant of the columns' own factors.
+    assert min(own) <= pooled["column_groups"][0]["factor"] <= max(own)
+    # The factor choice never reaches the weights.
+    written = {
+        name: read_tables(kwargs["output_dir"] / "microcosm_us_2026_acs_local.h5")
+        for name, kwargs in (("per", per_kwargs), ("pooled", pooled_kwargs))
+    }
+    np.testing.assert_array_equal(
+        written["per"]["household"]["household_weight"],
+        written["pooled"]["household"]["household_weight"],
+    )
+
+
+def test_a_build_without_social_security_columns_passes_no_column_groups(
+    tmp_path, monkeypatch
+):
+    install_engine_stand_ins(monkeypatch)
+    calls: list = []
+    real_static_aging = annual.static_aging
+
+    def recording(frame, **options):
+        calls.append(options)
+        return real_static_aging(frame, **options)
+
+    monkeypatch.setattr(annual, "static_aging", recording)
+    kwargs = local_build_kwargs(tmp_path)
+    manifest = annual.build_annual_static_aging(**kwargs, years=[2026])
+    assert "column_groups" not in calls[0]
+    assert manifest["settings"]["social_security_factor"] == "pooled"
+    assert "column_groups" not in manifest["settings"]
+
+
+def test_an_unknown_social_security_factor_is_refused_before_work(
+    tmp_path, monkeypatch
+):
+    install_engine_stand_ins(monkeypatch)
+    kwargs = local_build_kwargs(tmp_path)
+    with pytest.raises(ValueError, match="social_security_factor must be one of"):
+        annual.build_annual_static_aging(
+            **kwargs, years=[2026], social_security_factor="joint"
+        )
+    assert not kwargs["output_dir"].exists()
+
+
+def test_the_social_security_factor_flag():
+    required = [
+        "--base-build-dir=base",
+        "--ssa-csv=ssa.csv",
+        f"--ssa-sha256={'b' * 64}",
+        "--model-source=model",
+        f"--model-commit={'c' * 40}",
+        "--model-version=2.2.1",
+        "--output-dir=candidate",
+    ]
+    parser = annual.command_parser()
+    assert parser.parse_args(required).social_security_factor == "pooled"
+    args = parser.parse_args([*required, "--social-security-factor=per_column"])
+    assert args.social_security_factor == "per_column"
+    with pytest.raises(SystemExit):
+        parser.parse_args([*required, "--social-security-factor=joint"])

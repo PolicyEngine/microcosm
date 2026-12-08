@@ -350,6 +350,20 @@ _MARITAL_COUNT_AGES = (60, 65)
 #: household is at least this many years younger. US bases store no
 #: relationship to the reference person, so generations are read from ages.
 _GENERATION_GAP = 20
+#: The Social Security benefit columns, one per type of benefit. PolicyEngine-US
+#: grows all four by the one national Social Security total.
+SOCIAL_SECURITY_COLUMNS = (
+    "social_security_retirement",
+    "social_security_disability",
+    "social_security_survivors",
+    "social_security_dependents",
+)
+#: How the Social Security columns are factored: ``"pooled"`` gives every
+#: mapped column one factor, solved over their sum; ``"per_column"`` solves
+#: each column's own factor, as the builder did before.
+POOLED_SOCIAL_SECURITY, PER_COLUMN_SOCIAL_SECURITY = "pooled", "per_column"
+SOCIAL_SECURITY_FACTORS = (POOLED_SOCIAL_SECURITY, PER_COLUMN_SOCIAL_SECURITY)
+_SOCIAL_SECURITY_GROUP = "social_security"
 #: PyTables' own root attributes, which are not the artifact's.
 _PYTABLES_ROOT_ATTRIBUTES = frozenset(
     {"CLASS", "PYTABLES_FORMAT_VERSION", "TITLE", "VERSION"}
@@ -1873,6 +1887,7 @@ def build_annual_static_aging(
     margin_tolerance: float | None = None,
     max_iterations: int | None = None,
     marital_margin: bool = False,
+    social_security_factor: str = POOLED_SOCIAL_SECURITY,
     base_dataset: str | None = None,
     base_build_dir: str | Path | None = None,
     base_artifact_root: str | Path | None = None,
@@ -1913,6 +1928,10 @@ def build_annual_static_aging(
     ``marital_margin`` adds the demographic file's split of each 15-and-over
     age band and sex by marital status (:func:`marital_cells`) within the age
     and sex cells; the base must store ``A_MARITL``.
+    ``social_security_factor="pooled"`` (default) gives the mapped Social
+    Security columns (:data:`SOCIAL_SECURITY_COLUMNS`) one shared factor that
+    makes their summed weighted total grow by the national total's growth;
+    ``"per_column"`` solves each column's own factor.
 
     ``demographic_source`` picks the file behind the weights' cells: SSA's
     Trustees Report table (``ssa_csv``, the default) or CBO's Social Security
@@ -1997,6 +2016,11 @@ def build_annual_static_aging(
             "cbo_csv is the weights' file under demographic_source='cbo'; to "
             "compare the weights' growth with CBO's January 2026 projection, "
             "pass that file as vintage_cbo_csv"
+        )
+    if social_security_factor not in SOCIAL_SECURITY_FACTORS:
+        raise ValueError(
+            f"social_security_factor must be one of {SOCIAL_SECURITY_FACTORS}, "
+            f"got {social_security_factor!r}"
         )
     if aging_method == RAKING:
         moved = sorted(
@@ -2267,6 +2291,13 @@ def build_annual_static_aging(
     provenance = series_provenance(
         totals, tuple(range(base_year, end_year + 1)), system=system
     )
+    column_groups: dict[str, tuple[str, ...]] = {}
+    if social_security_factor == POOLED_SOCIAL_SECURITY:
+        pooled = tuple(
+            column for column in SOCIAL_SECURITY_COLUMNS if column in mapping
+        )
+        if pooled:
+            column_groups[_SOCIAL_SECURITY_GROUP] = pooled
     if local:
         refuse_protected_factors(mapping, what="the uprating map")
         aged_frame = aging_frame(frame, mapping)
@@ -2309,6 +2340,11 @@ def build_annual_static_aging(
     }
     settings["aging_method"] = aging_method
     settings["demographic_source"] = demographic_source
+    settings["social_security_factor"] = social_security_factor
+    if column_groups:
+        settings["column_groups"] = {
+            name: list(members) for name, members in column_groups.items()
+        }
     if aging_method == RAKING:
         for key in ("epochs", "seed", "learning_rate", "l2_lambda"):
             del settings[key]
@@ -2444,6 +2480,7 @@ def build_annual_static_aging(
                     column_series=mapping,
                     **aging_options,
                     **({"nested": nested} if nested else {}),
+                    **({"column_groups": column_groups} if column_groups else {}),
                 )
                 projection = result.year(year)
                 year_weights = projection.weights.values
@@ -2494,6 +2531,10 @@ def build_annual_static_aging(
                     receipt["marital_fit"] = projection.nested_fit[0].to_dict(
                         orient="records"
                     )
+                if projection.column_groups:
+                    receipt["column_groups"] = [
+                        group.to_dict() for group in projection.column_groups
+                    ]
                 if aging_method == RAKING:
                     options = projection.calibration.options
                     receipt["raking"] = {
@@ -2758,6 +2799,15 @@ def command_parser() -> argparse.ArgumentParser:
             "Without either, under --demographic-source cbo, --cbo-csv serves "
             "when it is that file. Without any of them, the receipts record "
             "the comparison as not made."
+        ),
+    )
+    parser.add_argument(
+        "--social-security-factor",
+        choices=SOCIAL_SECURITY_FACTORS,
+        default=POOLED_SOCIAL_SECURITY,
+        help=(
+            "pooled (default): one factor for the Social Security columns, "
+            "solved over their sum; per_column: each column's own factor."
         ),
     )
     parser.add_argument(

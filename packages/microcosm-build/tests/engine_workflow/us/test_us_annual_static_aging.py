@@ -87,6 +87,7 @@ def test_annual_files_preserve_base_shape_values_and_year(inputs, monkeypatch):
                 {"base": [1.0], "target": [1.0], "achieved": [1.0]}
             ),
             nested_fit=(),
+            column_groups=(),
             fraction_within_10pct=1.0,
             bounds=None,
             person_distance=None,
@@ -156,6 +157,7 @@ def test_the_base_year_keeps_the_base_build_s_dataset_key(inputs, monkeypatch):
             {"base": [1.0], "target": [1.0], "achieved": [1.0]}
         ),
         nested_fit=(),
+        column_groups=(),
         fraction_within_10pct=1.0,
         bounds=None,
         person_distance=None,
@@ -492,3 +494,61 @@ def test_a_national_raking_build_with_the_marital_margin(inputs):
         np.testing.assert_allclose(
             fit.loc[positive, "achieved"], fit.loc[positive, "target"], rtol=1e-9
         )
+
+
+def test_a_national_build_pools_the_social_security_columns(inputs):
+    """PolicyEngine-US grows the four benefit columns by one total, so the
+    builder gives them one factor: the total's growth times their summed
+    base weighted amount over the same sum under the year's weights."""
+    base = inputs["base_h5"]
+    with pd.HDFStore(base, "r") as store:
+        tables = {
+            entity: read_frame_table(store, entity) for entity in US_SCHEMA.entities
+        }
+    benefits = {
+        "social_security_retirement": [10_000.0, 0.0, 0.0],
+        "social_security_disability": [0.0, 5_000.0, 0.0],
+        "social_security_survivors": [0.0, 0.0, 3_000.0],
+        "social_security_dependents": [0.0, 0.0, 0.0],
+    }
+    for column, values in benefits.items():
+        tables["person"][column] = values
+    with pd.HDFStore(base, "w") as store:
+        for entity, table in tables.items():
+            put_frame_table(
+                store, entity, table, preferred_format="table", data_columns=True
+            )
+        store.put("_time_period", pd.Series([2024]), format="table")
+    options = {key: value for key, value in inputs.items() if key != "epochs"}
+    options["base_sha256"] = annual._sha256(base)
+
+    manifest = annual.build_annual_static_aging(**options, aging_method="raking")
+
+    members = list(annual.SOCIAL_SECURITY_COLUMNS)
+    assert manifest["settings"]["column_groups"] == {"social_security": members}
+    output = inputs["output_dir"]
+    # Men (persons 1 and 3, base 4) and women (person 2, base 2) are raked to
+    # SSA's counts; each person is a household of their own.
+    weights = {2025: [1 * 5 / 4, 3.0, 3 * 5 / 4], 2026: [1 * 6 / 4, 4.0, 3 * 6 / 4]}
+    base_sum = 1 * 10_000 + 2 * 5_000 + 3 * 3_000
+    for year, year_weights in weights.items():
+        receipt = json.loads((output / f"projection_{year}.json").read_text())
+        (series,) = {receipt["column_series"][column] for column in members}
+        values = receipt["totals"][series]
+        growth = values[str(year)] / values["2024"]
+        aged_sum = (
+            year_weights[0] * 10_000 + year_weights[1] * 5_000 + year_weights[2] * 3_000
+        )
+        (group,) = receipt["column_groups"]
+        assert (group["series"], group["columns"]) == (series, members)
+        assert group["factor"] == pytest.approx(growth * base_sum / aged_sum, rel=1e-9)
+        with pd.HDFStore(output / f"microcosm_us_{year}.h5", "r") as store:
+            household = read_frame_table(store, "household")
+            person = read_frame_table(store, "person")
+        np.testing.assert_allclose(
+            household["household_weight"], year_weights, rtol=1e-9
+        )
+        for column, amounts in benefits.items():
+            np.testing.assert_allclose(
+                person[column], np.array(amounts) * group["factor"], rtol=1e-9
+            )

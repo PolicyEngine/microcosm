@@ -131,6 +131,11 @@ persons and is always zero here, is not written to the receipts. The SSA
 file's `Year` and `Age` labels are read as text and must be whole numbers
 written in digits, as CBO's are ([anchoring](static-aging.md#anchoring)).
 
+`--social-security-factor pooled` (default) gives the Social Security
+columns (retirement, disability, survivors and dependents) one shared factor
+over their sum ([column groups](static-aging.md#column-groups)); `per_column`
+solves each column's own factor, as earlier builds did.
+
 `--demographic-source` names the file behind the age and sex cells and the
 marital split: `ssa` (default, `--ssa-csv`) or `cbo`, CBO's Social Security
 area population projection (`--cbo-csv` with `--cbo-sha256`; its `single`
@@ -280,6 +285,8 @@ It contains:
     each share 0), or that give a value a positive share below float64's
     smallest normal value, stop the build, naming the cause, rather than
     write a share of 0 or one that lost its digits.
+  - `column_groups` (with pooled Social Security factors): each group's
+    series growth, its shared factor and its pooled totals.
   - `vintages`: the population paths the year rests on.
     `demographic` is the file behind the weights' cells (path, SHA-256,
     source, its population in the year and its growth since the base year).
