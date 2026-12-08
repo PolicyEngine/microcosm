@@ -101,8 +101,11 @@ uv run --no-sync python tools/run_uk_cut.py all --label sat24        # build and
 8. `certify`: `tools/certify_build.py` on the build folder
    ([Certifying the build](#certifying-the-build-both-countries)), which
    certifies the build and then assembles the release directory.
-9. The stage-1 comparison against the comparison build (`--previous-h5`
-   names another file).
+9. The stage-1 comparison: a diagnostic, written to
+   `diagnostics/stage1_comparison.json`, that compares the new file's
+   weighted totals with the comparison build's
+   (`tools/measure_uk_weighted_integrity_baselines.py`; `--previous-h5`
+   names another file). It refuses nothing.
 10. The upload preflight (`microcosm-publish-release-build --preflight-only`).
 11. The upload, only with `--publish` (step 2).
 
@@ -133,7 +136,8 @@ command again. Nothing is overwritten:
   `artifacts/` before it certifies anything.
 - The certify step certifies and assembles in one command. If the assembly
   refuses a build that certification passed, the next run repeats the whole
-  certification, which adds another certification row to the Logbook and
+  certification, which adds another certification row to the Logbook (the record of one
+  row for each build attempt that ends) and
   keeps the earlier record as `<name>.superseded-<time>`.
 
 Other subcommands:
@@ -162,7 +166,7 @@ asks `<tool> allowed <name>` before anything is built, and fails if the tool
 is missing. Without them no reservation is checked.
 
 The builder never makes a build current, never uploads a graph to the public
-Orrery (the build's staged bundle submits the graph's inputs to the
+Orrery, the site that shows a build's computation graph (the build's staged bundle submits the graph's inputs to the
 collector, which keeps a licensed build's graph private; see
 [orrery-publication.md](orrery-publication.md)), and never opens a pull
 request in policyengine.py. It builds only from `main`: it refuses a commit
@@ -385,13 +389,17 @@ whose digest is not the commit's pin.
   .venv/bin/python -c "from microcosm.build.us_runtime.scf_wealth import fetch_scf_2022_summary_extract as f; print(f())"
   ```
 
-- `MICROCOSM_TELEMETRY_REQUIRED=1` makes `--resolve` stop on a missing or old
-  emitter before any stage; without it, the upload preflight refuses at the
-  end.
-- `ROUTE_A_STAGING=1` makes the build and its certification upload their
-  progress and diagnostics to `policyengine/populace-us-staging`. The logs do
-  not, and neither do the files of the base, the preflights, the dry run or
-  the probe.
+- Set `MICROCOSM_TELEMETRY_REQUIRED=1`: it makes `--resolve` stop on a missing
+  or old emitter before any stage. Without it nothing finds that problem
+  until the upload itself, days later: the upload preflight starts no
+  emitter.
+- `ROUTE_A_STAGING` defaults to 1: the build and its certification upload
+  their progress and diagnostics to `policyengine/populace-us-staging`, so
+  the token `AGENT_SECRET` prints must be able to write it, or certification
+  refuses the build for undelivered progress uploads (unless given
+  `--allow-missing-staging`). `ROUTE_A_STAGING=0` turns this off. The logs
+  are never uploaded, and neither are the files of the base, the
+  preflights, the dry run or the probe.
 
 Run every command from the checkout at `COMMIT`. The driver runs from the
 checkout it is started in, and step 1 logs a `BLOCKER` for a driver that
@@ -676,6 +684,13 @@ commands: Route A in `ROUTE_A_DONE.json`, and `tools/run_uk_cut.py` at the end
 of a run (with `--publish` it uploads the build itself, never making it
 current; a rerun uploads nothing once `releases.json` lists the build).
 
+Upload a UK build from a checkout at the build's own commit. On every
+upload the UK part of the release contract compares the certification
+record's check-declaration digests and scopes with the uploading checkout's
+pins, and those pins change often on `main`, so an upload from a newer
+checkout can be refused with an error that names only scopes and digests.
+The UK builder's `--publish` uploads from the build's own commit.
+
 **What upload checks**, before the emitter takes the build (the release
 contract lists every refusal in order, in
 [Step 2](release-contract.md#step-2-upload-and-promotion)):
@@ -740,7 +755,9 @@ current. `microcosm-publish-release-build <release directory> --promote`
 does the same, reading only the repository, release and build names from the
 directory.
 
-**The collector.** Every change to `releases.json` tells the collector: an
+**The collector.** Every change to `releases.json` that leaves the release
+with a current build tells the collector (a change that leaves none sends
+nothing, `NO_CURRENT_BUILD`): an
 upload submits the build's calibration diagnostics and its manifests, which
 name the build it made current with `--make-current`; a promotion, including
 one that makes an older build current again (there is no separate rollback
@@ -751,6 +768,7 @@ naming the release's current build after the change. The
 command waits for the collector to accept the submission and prints its
 status; a collector that receives nothing or turns it down is a warning and
 never fails the change. Upload with `--make-current` makes the build current
+without the `load` check a promotion runs after the change, and
 in the same commit; use it only when the release's owner has agreed.
 
 **A build whose certification refused at its final checks.** Its build
