@@ -7,9 +7,10 @@ a worker returns is raised again in the build process. The compilation itself
 is tested in ``test_us_pooled_target_compilation.py``.
 
 Anthony's decisions of 5 December 2026: units of one batch for the base pass
-and of eight consecutive batches for each JCT reform pass; a setting of its
-own, ``MICROCOSM_TARGET_COMPILATION_WORKERS`` (unset or ``auto`` for the
-formula, a positive count, or ``serial``); the formula plans the build
+and of eight consecutive batches for each JCT reform pass; the setting
+``MICROCOSM_BUILD_ENGINE_WORKERS``, which the input runs share since tracker
+task 2.3 · 2 (unset or ``auto`` for the formula, a positive count, or
+``serial``); the formula plans the build
 process as its memory footprint when compilation starts, plus the base target
 columns it fills (targets × households × 8 bytes), plus 1 GiB for unit
 results waiting to be placed, and each worker as post-export scoring's
@@ -27,10 +28,12 @@ from types import SimpleNamespace
 
 import pytest
 
+from microcosm.build.us_runtime.build_engine_workers import BuildEngineWorkersError
+
 GIB = 2**30
 NATIONAL_TARGETS = 6_102
 NATIONAL_HOUSEHOLDS = 352_932
-VARIABLE = "MICROCOSM_TARGET_COMPILATION_WORKERS"
+VARIABLE = "MICROCOSM_BUILD_ENGINE_WORKERS"
 
 
 @pytest.fixture
@@ -225,14 +228,12 @@ def test_one_batch_of_every_household_runs_one_unit_at_a_time(
 
 @pytest.mark.parametrize("value", ["0", "-1", "x", "1.5", "two", " 3"])
 def test_a_value_that_is_not_a_setting_is_refused(pool_module, value) -> None:
-    with pytest.raises(pool_module.TargetCompilationWorkersError, match=VARIABLE):
+    with pytest.raises(BuildEngineWorkersError, match=VARIABLE):
         _plan(pool_module, {VARIABLE: value})
 
 
 def test_a_budget_that_is_not_one_is_refused(pool_module) -> None:
-    with pytest.raises(
-        pool_module.TargetCompilationWorkersError, match="MICROCOSM_MEMORY_BUDGET"
-    ):
+    with pytest.raises(BuildEngineWorkersError, match="MICROCOSM_MEMORY_BUDGET"):
         _plan(pool_module, {"MICROCOSM_MEMORY_BUDGET": "75"})
 
 

@@ -1,0 +1,260 @@
+"""Composition contracts for Belgium's inactive transport skeleton."""
+
+import json
+
+import pytest
+
+from microcosm.build.transport.compose import (
+    TransportGraphConfig,
+    compose_transport_graph,
+    load_transport_spec,
+    transport_endpoints,
+)
+from microcosm.graph import Owned, compile_graph
+from test_support.paths import paths_for
+from tools import build_be_transport_graph as builder
+
+_BE = paths_for("microcosm-build").package / "src/microcosm/build/be"
+
+
+def _read(name):
+    return json.loads((_BE / f"{name}.json").read_text())
+
+
+def test_builder_check():
+    builder.main(["--check"])
+
+
+def test_source_roster():
+    assert _read("transport_graph")["sources"] == [
+        {"name": "populace_us_donor", "codec": "populace-us-h5-v1"},
+        {"name": "be_chronicle_facts", "codec": "ledger-consumer-artifact-v1"},
+        {"name": "rulespec_be", "codec": "rulespec-tree-v1"},
+        {"name": "be_exported_dataset", "codec": "axiom-entity-table-h5-v1"},
+    ]
+
+
+def test_calibration_bindings_match_the_proposed_statbel_cells():
+    references = _read("target_references")["target_references"]
+    bindings = _read("calibration_bindings")
+    assert bindings["schema_version"] == 1
+    assert bindings["country"] == "be"
+    assert bindings["method_card_row"] == "BE-MC6"
+    assert bindings["method_card_status"] == "proposed_pending_d1902"
+    assert bindings["required_inputs"] == {"person": ["age", "sex", "region_nuts1"]}
+    assert bindings["input_domains"] == {
+        "person": {
+            "age": {"kind": "nonnegative_integer"},
+            "sex": {"values": ["male", "female"]},
+            "region_nuts1": {"values": ["BE1", "BE2", "BE3"]},
+        }
+    }
+
+    age_bounds = {"0_17": (0, 18), "18_64": (18, 65), "65_plus": (65, None)}
+    expected = [{"entity": "person", "name": "people", "constant": 1}]
+    for row in references:
+        if (
+            row["metadata"]["contract_target_id"]
+            != "statbel_population_by_region_sex_age"
+        ):
+            continue
+        assert row["metadata"]["method_card_row"] == "BE-MC6"
+        selector = row["ledger_selector"]
+        dimensions = selector["dimension_values"]
+        lower_age, upper_age = age_bounds[dimensions["person.age_band"]]
+        predicates = [
+            {
+                "column": "region_nuts1",
+                "operator": "eq",
+                "value": selector["geography_id"],
+            },
+            {"column": "sex", "operator": "eq", "value": dimensions["person.sex"]},
+            {"column": "age", "operator": "ge", "value": lower_age},
+        ]
+        if upper_age is not None:
+            predicates.append({"column": "age", "operator": "lt", "value": upper_age})
+        expected.append(
+            {"entity": row["entity"], "name": row["filter"], "predicates": predicates}
+        )
+    assert len(expected) == 19
+    assert sorted(bindings["columns"], key=lambda row: row["name"]) == sorted(
+        expected, key=lambda row: row["name"]
+    )
+
+
+def test_solver_settings_stay_unset():
+    settings = _read("calibration_settings")
+    assert set(settings) == {"version", "country", "reference_method_card", "status"}
+    assert settings["version"] == 1
+    assert settings["country"] == "be"
+    reference_method_card = settings["reference_method_card"]
+    assert reference_method_card["row"] == "BE-MC6"
+    assert reference_method_card["status"] == "proposed_pending_d1902"
+    assert "d3517" in reference_method_card["note"]
+
+
+@pytest.mark.parametrize(
+    ("node_id", "entity", "column"),
+    [
+        (row["id"], entity, column)
+        for row in _read("transport_graph")["nodes"]
+        for entity, column in (
+            ("person", "employment_income"),
+            ("person", "employment_income_cents"),
+            ("household", "rent"),
+        )
+        if any(item["entity"] == entity for item in row.get("inputs", ()))
+    ],
+)
+def test_builder_refuses_money_inputs(node_id, entity, column):
+    graph = _read("transport_graph")
+    node = next(row for row in graph["nodes"] if row["id"] == node_id)
+    node_input = next(item for item in node["inputs"] if item["entity"] == entity)
+    node_input["columns"].append(column)
+    with pytest.raises(ValueError) as error:
+        builder.validate_rules(
+            graph, _read("geography_assignment"), _read("money_normalization")
+        )
+    assert str(error.value) == f"{node_id} reads money column {entity}.{column}."
+
+
+@pytest.mark.parametrize(
+    "node_id", [row["id"] for row in _read("transport_graph")["nodes"]]
+)
+def test_builder_refuses_reference_resolution_param(node_id):
+    graph = _read("transport_graph")
+    node = next(row for row in graph["nodes"] if row["id"] == node_id)
+    node.setdefault("params", {})["reference_resolution"] = "{}"
+    with pytest.raises(ValueError) as error:
+        builder.validate_rules(
+            graph, _read("geography_assignment"), _read("money_normalization")
+        )
+    assert str(error.value) == f"{node_id} declares a reference_resolution parameter."
+
+
+@pytest.mark.parametrize(
+    ("location", "field"),
+    [("assignment", "id"), ("support", "id"), ("support params", "system")],
+)
+def test_builder_refuses_mismatched_geography_system(location, field):
+    graph = _read("transport_graph")
+    assignment = _read("geography_assignment")
+    support = next(row for row in graph["nodes"] if row["id"] == "be.geo.support")
+    declarations = {
+        "assignment": assignment["systems"][0],
+        "support": support,
+        "support params": support["params"],
+    }
+    declarations[location][field] = "other"
+    with pytest.raises(ValueError, match="declare one matching system id"):
+        builder.validate_rules(graph, assignment, _read("money_normalization"))
+
+
+@pytest.mark.parametrize("node_id", ["be.geo.assign", "be.geo.derive", "be.geo.gate"])
+@pytest.mark.parametrize("location", ["artifact", "definition"])
+def test_builder_refuses_mismatched_geography_binding(node_id, location):
+    graph = _read("transport_graph")
+    node = next(row for row in graph["nodes"] if row["id"] == node_id)
+    if location == "artifact":
+        node["artifact_inputs"][0]["name"] = "other"
+    else:
+        node["params"]["definition"]["resource"] = "other"
+    with pytest.raises(ValueError) as error:
+        builder.validate_rules(
+            graph, _read("geography_assignment"), _read("money_normalization")
+        )
+    assert str(error.value) == (
+        f"{node_id} must use the matching geography assignment and support artifact."
+    )
+
+
+def test_target_problem_reads_prepared_outputs_on_their_entities(monkeypatch):
+    bindings = _read("calibration_bindings")
+    person_outputs = [row["name"] for row in bindings["columns"]]
+    bindings["columns"].extend(
+        [
+            {"entity": "household", "name": "households", "constant": 1},
+            {"entity": "family_benefit_unit", "name": "family_units", "constant": 1},
+        ]
+    )
+    monkeypatch.setattr(
+        builder,
+        "read",
+        lambda name: bindings if name == "calibration_bindings" else _read(name),
+    )
+    problem = next(
+        row for row in builder.calibration_nodes() if row["id"] == "be.targets.problem"
+    )
+    assert {item["entity"]: item["columns"] for item in problem["inputs"]} == {
+        "person": person_outputs,
+        "household": ["households", "source_household_id"],
+        "family_benefit_unit": ["family_units", "family_benefit_unit_head_person_id"],
+    }
+
+
+def test_composes_through_export_with_test_receipt():
+    spec = load_transport_spec("be")
+    spec["resources"]["receipt_contract"] = {
+        "receipts": {
+            "seed_column": "take_up_seed",
+            "programs": [
+                {
+                    "program": "test.receipt",
+                    "output": "receives_test_receipt",
+                    "judgment_column": "test_receipt_eligible",
+                    "rate": 0.0,
+                }
+            ],
+            "exclusion_groups": [],
+        }
+    }
+    # Preparation normally reads the donor to supply the CREATE inventory.
+    # Composition needs only the synthetic declarations this graph reads.
+    config = TransportGraphConfig(
+        engine_refs={},
+        create_outputs=(
+            Owned("person", "age", "int64"),
+            Owned("person", "sex", "string"),
+            Owned("household", "source_household_id", "int64"),
+            Owned("family_benefit_unit", "family_benefit_unit_head_person_id", "int64"),
+        ),
+    )
+    graph = compose_transport_graph(spec, config)
+    compiled = compile_graph(graph)
+    assert transport_endpoints(spec) == {
+        "geography": "be.geo.gate",
+        "calibration": "be.calibrate",
+        "terminal": ("be.export.prepare", "be.package"),
+        "checkpoints": (),
+    }
+    create = graph.node("be.create")
+    assert create.kernel == "transport.create@2"
+    assert create.params["seed_stream"] == "be:takeup:v0"
+    prepared = graph.node("be.targets.prepare").outputs
+    assert [item.column for item in prepared if item.dtype == "int64"] == ["people"]
+    assert len([item for item in prepared if item.dtype == "bool"]) == 18
+    calibrate = graph.node("be.calibrate")
+    assert calibrate.mass == "free"
+    assert calibrate.weights.mass == "free"
+    assert calibrate.params == {}
+    assert graph.node("be.export.prepare").params == {
+        "entities": ("person", "household", "family_benefit_unit"),
+        "weight_entity": "household",
+        "time_period": 2026,
+    }
+    assert graph.node("be.export.readback").sources == ("be_exported_dataset",)
+    assert [
+        name
+        for name in compiled.order
+        if name
+        in {
+            "be.gates.terminal",
+            "be.export.prepare",
+            "be.export.readback",
+            "be.package",
+        }
+    ] == ["be.gates.terminal", "be.export.prepare", "be.export.readback", "be.package"]
+    for node in ("be.gates.terminal", "be.package"):
+        assert {item.name: item.producer for item in graph.node(node).artifact_inputs}[
+            "diagnostics"
+        ] == "be.calibration.diagnostics"
