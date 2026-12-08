@@ -16,6 +16,7 @@ import json
 import numpy as np
 import pandas as pd
 import pytest
+from scipy import sparse
 
 from microcosm.calibrate import (
     ADAM,
@@ -33,6 +34,7 @@ from microcosm.calibrate import (
     NestedMargin,
     RakingInfeasibleError,
     SeriesProjection,
+    Target,
     age_band,
     bounded_raking,
     cbo_marital_projection,
@@ -1457,8 +1459,9 @@ def test_the_ladder_fails_the_year_after_the_last_rung(monkeypatch) -> None:
 
 def test_person_distance_sits_on_or_above_the_person_level_bounds(raked) -> None:
     """With every person in one cell, person-level weights meet the cells
-    by moving each cell's persons by its growth g, so the bounds are
-    sum(B g log g - B g + B) and sum(B (g - 1) ** 2) over the base total."""
+    by moving each cell's persons by its growth g, so the exact minima are
+    sum(B g log g - B g + B) and sum(B (g - 1) ** 2) over the base total.
+    The bounds sit at or just below them."""
     frame, _, result = raked
     person_base = frame.resolve_weights("person").values
     total = person_base.sum()
@@ -1469,8 +1472,10 @@ def test_person_distance_sits_on_or_above_the_person_level_bounds(raked) -> None
         kl_bound = float((base * (growth * np.log(growth) - growth + 1)).sum()) / total
         chi_bound = float((base * (growth - 1) ** 2).sum()) / total
         distance = year.person_distance
+        assert distance.kl_lower_bound <= kl_bound
+        assert distance.chi_square_lower_bound <= chi_bound
         assert distance.kl_lower_bound == pytest.approx(kl_bound, rel=1e-6)
-        assert distance.chi_square_lower_bound == pytest.approx(chi_bound, rel=1e-9)
+        assert distance.chi_square_lower_bound == pytest.approx(chi_bound, rel=1e-6)
         weights = result.frame_for(frame, year.year).resolve_weights("person").values
         assert distance.kl_distance == pytest.approx(
             kl_distance(weights, person_base), rel=1e-12
@@ -1513,6 +1518,214 @@ def test_an_adam_year_with_a_zero_target_has_no_kl_bound() -> None:
     distance = result.year(2025).person_distance
     assert distance.kl_lower_bound is None
     assert distance.chi_square_lower_bound is not None
+
+
+def _year_problem(masks: list[np.ndarray], targets: np.ndarray, household: np.ndarray):
+    """A ``_YearProblem`` over ``masks``, built without static_aging's code."""
+    module = _static_aging_module()
+    counts = []
+    for mask in masks:
+        column = np.zeros(int(household.max()) + 1)
+        np.add.at(column, household, mask.astype(float))
+        counts.append(column)
+    return module._YearProblem(
+        targets=[
+            Target(
+                name=f"population[{index}]",
+                entity="household",
+                measure=module._constant_measure(column),
+                value=float(value),
+            )
+            for index, (column, value) in enumerate(zip(counts, targets, strict=True))
+        ],
+        columns=counts,
+        person_masks=masks,
+        pooled=(),
+        level=0,
+    )
+
+
+@pytest.mark.parametrize("shift", [0.0, 1e-9, 1e-6, -1e-6])
+def test_one_person_cell_bounds_stay_at_or_below_the_exact_minima(
+    monkeypatch, shift
+) -> None:
+    """One person with base weight 1 in a cell targeted at 2. The exact
+    minima are 2 log 2 - 1 (KL) and 1 (chi-square). The bounds stay at or
+    below them when the KL multiplier stops short of the optimum or passes
+    it. A bound read off the primal distance would exceed the minimum at
+    any positive shift: the weight would land above 2."""
+    module = _static_aging_module()
+    problem = _year_problem([np.ones(1, dtype=bool)], np.array([2.0]), np.zeros(1, int))
+    solve = module.bounded_raking
+
+    def stopped_off_the_optimum(matrix, targets, base, **options):
+        result = solve(matrix, targets, base, **options)
+        multipliers = result.multipliers + shift
+        weights = base * np.exp(matrix @ multipliers)
+        return dataclasses.replace(result, multipliers=multipliers, weights=weights)
+
+    monkeypatch.setattr(module, "bounded_raking", stopped_off_the_optimum)
+    distance = module._person_distance(
+        problem, np.ones(1), np.full(1, 2.0), tolerance=1e-9, year=2025
+    )
+    kl_minimum = 2.0 * np.log(2.0) - 1.0
+    assert distance.kl_lower_bound <= kl_minimum
+    assert distance.chi_square_lower_bound <= 1.0
+    assert distance.kl_lower_bound == pytest.approx(kl_minimum, abs=1e-8)
+    assert distance.chi_square_lower_bound == pytest.approx(1.0, abs=1e-8)
+
+
+def _random_person_problem(seed: int, *, overlapping: bool):
+    """A small seeded person-level problem and its households.
+
+    Persons sit in households of one to three. The cells partition persons by
+    ``group`` (three values), so the exact minima have a closed form, or,
+    when ``overlapping``, are one-way margins by ``group`` and by ``sex``,
+    which overlap and have none. One single-person household for each group
+    and sex keeps every margin set feasible for household weights.
+    """
+    rng = np.random.default_rng(seed)
+    sizes = np.concatenate([np.ones(6, dtype=int), rng.integers(1, 4, size=14)])
+    household = np.repeat(np.arange(sizes.size), sizes)
+    group = rng.integers(0, 3, size=household.size)
+    sex = rng.integers(0, 2, size=household.size)
+    group[:6], sex[:6] = np.repeat(np.arange(3), 2), np.tile(np.arange(2), 3)
+    household_base = rng.uniform(0.5, 2.0, size=sizes.size)
+    base = household_base[household]
+    projected = base * rng.uniform(0.8, 1.4, size=(3, 2))[group, sex]
+    masks = [group == g for g in range(3)]
+    if overlapping:
+        masks += [sex == s for s in range(2)]
+    targets = np.array([projected[mask].sum() for mask in masks])
+    minima = None
+    if not overlapping:
+        cell_base = np.array([base[mask].sum() for mask in masks])
+        growth = targets / cell_base
+        minima = (
+            float((cell_base * (growth * np.log(growth) - growth + 1)).sum())
+            / base.sum(),
+            float((cell_base * (growth - 1) ** 2).sum()) / base.sum(),
+        )
+    person_matrix = np.column_stack(masks).astype(float)
+    household_matrix = np.zeros((sizes.size, len(masks)))
+    np.add.at(household_matrix, household, person_matrix)
+    problem = _year_problem(masks, targets, household)
+    return problem, targets, base, household, person_matrix, household_matrix, minima
+
+
+@pytest.mark.parametrize("tolerance", [1e-9, 1e-3])
+@pytest.mark.parametrize("overlapping", [False, True])
+@pytest.mark.parametrize("seed", [0, 1, 2, 3])
+def test_person_bounds_sit_at_or_below_every_weighting_that_meets_the_cells(
+    seed, overlapping, tolerance
+) -> None:
+    """Raking at the person level and at the household level returns weights
+    that meet each cell only to the tolerance. The bounds sit at or below
+    both distances and at or below the exact minima, and so does the dual at
+    any multipliers (weak duality)."""
+    module = _static_aging_module()
+    problem, targets, base, household, persons, households, minima = (
+        _random_person_problem(seed, overlapping=overlapping)
+    )
+    household_base = np.zeros(households.shape[0])
+    household_base[household] = base
+    solutions = [
+        bounded_raking(persons, targets, base, tolerance=tolerance).weights,
+        bounded_raking(
+            households, targets, household_base, tolerance=tolerance
+        ).weights[household],
+    ]
+    kl_floor = min(kl_distance(weights, base) for weights in solutions)
+    chi_floor = min(chi_square_distance(weights, base) for weights in solutions)
+    if minima is not None:
+        kl_floor, chi_floor = min(kl_floor, minima[0]), min(chi_floor, minima[1])
+
+    distance = module._person_distance(
+        problem, base, solutions[1], tolerance=tolerance, year=2025
+    )
+    assert 0.0 < distance.kl_lower_bound <= kl_floor
+    assert 0.0 < distance.chi_square_lower_bound <= chi_floor
+    if minima is not None and tolerance == 1e-9:
+        assert distance.kl_lower_bound == pytest.approx(minima[0], abs=1e-8)
+        assert distance.chi_square_lower_bound == pytest.approx(minima[1], abs=1e-8)
+
+    matrix = sparse.csr_matrix(persons)
+    rng = np.random.default_rng(100 + seed)
+    for _ in range(5):
+        nu = rng.normal(scale=0.5, size=targets.size)
+        for kind, floor in ((module._KL, kl_floor), (module._CHI_SQUARE, chi_floor)):
+            bound = module._dual_bound(
+                matrix,
+                nu,
+                targets,
+                base,
+                distance=kind,
+                tolerance=tolerance,
+                year=2025,
+            )
+            assert 0.0 <= bound <= floor
+
+
+def test_a_loosely_raked_years_distance_sits_at_or_above_its_bounds() -> None:
+    """With one-person households, raking moves each person alone, so a year
+    raked to a loose margin tolerance sits on the person-level optimum up to
+    that tolerance, on either side. The bounds allow for the tolerance, so
+    the year's distances never fall below them."""
+    rng = np.random.default_rng(3)
+    n = 400
+    person = pd.DataFrame(
+        {
+            "person_id": np.arange(n),
+            "person_household_id": np.arange(n),
+            "age": rng.integers(0, 4, size=n),
+            "is_female": rng.random(n) < 0.5,
+        }
+    )
+    weights = rng.uniform(500, 1_500, size=n)
+    frame = Frame(
+        {"person": person, "household": pd.DataFrame({"household_id": np.arange(n)})},
+        SCHEMA,
+        {"household": Weights(values=weights, kind=WeightKind.CALIBRATED)},
+    )
+    cells = (
+        person.assign(w=weights)
+        .groupby(["age", "is_female"], as_index=False)["w"]
+        .sum()
+        .rename(columns={"w": "count"})
+    )
+    projected = cells.assign(count=cells["count"] * np.linspace(1.3, 1.9, len(cells)))
+    projection = DemographicProjection(
+        counts=pd.concat([cells.assign(year=BASE_YEAR), projected.assign(year=2025)]),
+        cells=("age", "is_female"),
+        source="synthetic",
+    )
+    for tolerance in (1e-2, 1e-3, 1e-4, 1e-9):
+        year = static_aging(
+            frame,
+            base_year=BASE_YEAR,
+            years=(2025,),
+            demographics=projection,
+            method=RAKING,
+            max_weight_ratio=None,
+            margin_tolerance=tolerance,
+        ).year(2025)
+        distance = year.person_distance
+        assert distance.kl_distance >= distance.kl_lower_bound > 0.0
+        assert distance.chi_square_distance >= distance.chi_square_lower_bound > 0.0
+
+
+def test_a_non_finite_person_bound_raises_naming_the_year() -> None:
+    module = _static_aging_module()
+    with pytest.raises(ValueError, match=r"2031: the person-level KL lower bound"):
+        module._dual_bound(
+            sparse.csr_matrix(np.ones((1, 1))),
+            np.array([800.0]),
+            np.array([2.0]),
+            np.ones(1),
+            distance=module._KL,
+            tolerance=1e-9,
+            year=2031,
+        )
 
 
 def _without_old_women(frame: Frame) -> Frame:

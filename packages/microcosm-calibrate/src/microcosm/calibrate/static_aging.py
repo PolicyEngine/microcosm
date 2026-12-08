@@ -571,10 +571,15 @@ class PersonDistance:
 
     Each person carries their weight-entity record's weight, and every
     distance is a sum over persons divided by the base person total, as in
-    :class:`WeightShift`. The bounds are the distances of person-level weights
-    (each person free to move alone) that meet the same cells: no
-    household weights that meet them can sit closer to the base. The KL bound
-    comes from unbounded raking, the chi-square bound from linear calibration.
+    :class:`WeightShift`. Each bound is the value of a Lagrange dual of the
+    person-level problem (each person free to move alone), taken over every
+    weight vector that meets each cell to within the margin tolerance. By
+    weak duality, no such weights sit closer to the base: not the exact
+    person-level optimum, and not the household weights of a year that met
+    its cells, each person carrying their household's weight. The bounds
+    hold however inexactly their multipliers were solved for. The KL
+    multipliers come from unbounded person-level raking, the chi-square
+    multipliers from linear calibration (see :func:`_dual_bound`).
 
     Attributes:
         kl_distance, chi_square_distance: The year's weights.
@@ -923,6 +928,10 @@ def static_aging(
         l2_lambda = _ADAM_L2_LAMBDA if l2_lambda is None else l2_lambda
         l2_basis = L2_BASIS_RECORD if l2_basis is None else l2_basis
         seed = _ADAM_SEED if seed is None else seed
+    # The person-level lower bounds cover every weight vector within this
+    # relative tolerance of each cell. Adam takes no margin tolerance, so its
+    # years' bounds use raking's default.
+    bound_tolerance = tolerance if method == RAKING else DEFAULT_MARGIN_TOLERANCE
     if set(frame.weighted_entities) != {weight_entity}:
         raise ValueError(
             f"Static aging requires {weight_entity!r} to be the sole stored "
@@ -1196,7 +1205,11 @@ def static_aging(
                 nested_fit=nested_fit,
                 bounds=bounds,
                 person_distance=_person_distance(
-                    kept, base_weights, year_person_weights
+                    kept,
+                    base_weights,
+                    year_person_weights,
+                    tolerance=bound_tolerance,
+                    year=year,
                 ),
                 skipped_cells=skipped,
                 zero_source_cells=zero_source_cells,
@@ -1585,9 +1598,18 @@ def _ladder(
 
 
 def _person_distance(
-    problem: _YearProblem, base_weights: np.ndarray, weights: np.ndarray
+    problem: _YearProblem,
+    base_weights: np.ndarray,
+    weights: np.ndarray,
+    *,
+    tolerance: float,
+    year: int,
 ) -> PersonDistance:
-    """The year's distance over persons, beside the person-level bounds."""
+    """The year's distance over persons, beside the person-level bounds.
+
+    ``tolerance`` is the relative cell error the bounds allow (see
+    :func:`_dual_bound`).
+    """
     values = np.array([target.value for target in problem.targets], dtype=np.float64)
     if values.size == 0:
         return PersonDistance(
@@ -1611,25 +1633,127 @@ def _person_distance(
     # Adam may target a cell at zero; raking cannot, so that year has no KL bound.
     if (values > 0.0).all():
         try:
-            bound = bounded_raking(matrix, values, base_weights)
-            kl_bound = kl_distance(bound.weights, base_weights)
+            raked = bounded_raking(matrix, values, base_weights)
         except RakingError:
-            kl_bound = None
+            raked = None
+        # Unbounded and unscaled, raking's weights are d exp(A lambda): its
+        # multipliers are the KL dual's lambda.
+        if raked is not None:
+            kl_bound = _dual_bound(
+                matrix,
+                raked.multipliers,
+                values,
+                base_weights,
+                distance=_KL,
+                tolerance=tolerance,
+                year=year,
+            )
     # Linear calibration: r = 1 + x' mu minimizes sum d (r - 1)^2 subject to
     # X'(d r) = T, so (X' D X) mu = T - X' d; lstsq handles nested redundancy.
+    # The chi-square dual's multipliers are nu = 2 mu (see _dual_bound).
     gram = (matrix.T @ matrix.multiply(base_weights[:, None])).toarray()
     gap = values - matrix.T @ base_weights
     mu, *_ = np.linalg.lstsq(gram, gap, rcond=None)
+    chi_bound: float | None = None
     if np.allclose(gram @ mu, gap, rtol=1e-8, atol=1e-8 * np.abs(values).max()):
-        chi_bound: float | None = float(mu @ gram @ mu) / float(base_weights.sum())
-    else:
-        chi_bound = None
+        chi_bound = _dual_bound(
+            matrix,
+            2.0 * mu,
+            values,
+            base_weights,
+            distance=_CHI_SQUARE,
+            tolerance=tolerance,
+            year=year,
+        )
     return PersonDistance(
         kl_distance=kl_distance(weights, base_weights),
         chi_square_distance=chi_square_distance(weights, base_weights),
         kl_lower_bound=kl_bound,
         chi_square_lower_bound=chi_bound,
     )
+
+
+#: The person-level distances :func:`_dual_bound` bounds.
+_KL = "KL"
+_CHI_SQUARE = "chi-square"
+_EPSILON = float(np.finfo(np.float64).eps)
+
+
+def _dual_bound(
+    matrix: sparse.csr_matrix,
+    multipliers: np.ndarray,
+    targets: np.ndarray,
+    base_weights: np.ndarray,
+    *,
+    distance: str,
+    tolerance: float,
+    year: int,
+) -> float:
+    """A lower bound on a person-level distance, from its Lagrange dual.
+
+    Both distances are ``D(w) = sum_i d_i G(w_i / d_i) / sum(d)`` over
+    persons: KL with ``G(r) = r log r - r + 1`` (:func:`kl_distance`) and
+    chi-square with ``G(r) = (r - 1) ** 2`` (:func:`chi_square_distance`).
+    Their convex conjugates ``G*(s) = sup_r (s r - G(r))`` are
+    ``exp(s) - 1`` (over ``r >= 0``) and ``s + s ** 2 / 4`` (over every real
+    ``r``, a relaxation that admits negative weights and can only lower the
+    bound). The
+    Fenchel-Young inequality ``d G(w / d) >= s w - d G*(s)``, taken for each
+    person ``i`` at ``s_i = a_i' nu`` (``a_i`` the person's row of cell
+    indicators, ``nu`` any multipliers) and summed, gives::
+
+        sum_i d_i G(w_i / d_i) >= nu' A' w - sum_i d_i G*(a_i' nu)
+
+    A person with ``d_i = 0`` adds nothing to the right unless their weight
+    is positive, which makes the distance infinite. Weights that meet each
+    cell to relative tolerance ``tau`` have ``|A' w - t| <= tau t`` entrywise,
+    so ``nu' A' w >= nu' t - tau |nu|' t``. Every such ``w`` (the exact
+    optimum, and the weights a solve met the cells with) therefore has::
+
+        D(w) sum(d) >= g(nu) = nu' t - tau |nu|' t - sum_i d_i G*(a_i' nu)
+
+    This is weak duality: it holds at any ``nu``, so the bound survives a
+    multiplier solve that stopped at its own tolerance. With ``tau = 0``,
+    KL's ``g`` is ``lambda' t - sum_i d_i (exp(a_i' lambda) - 1)``, and
+    chi-square's at ``nu = 2 mu`` is ``2 mu' gap - mu' G mu``, with
+    ``gap = t - A' d`` and ``G = A' D A``.
+
+    Computing ``g`` in float64 rounds. The value returned is ``g`` less twice
+    the standard bound on that rounding error (``gamma_N`` times the sum of
+    the terms' magnitudes, ``N`` the number of terms any sum takes), divided
+    by ``sum(d)`` as both distances are, and floored at zero, below which
+    neither distance goes.
+
+    Raises:
+        ValueError: If the bound is not finite, naming the year and distance.
+    """
+    nu = np.asarray(multipliers, dtype=np.float64)
+    positive = base_weights > 0.0
+    rows = matrix[positive]
+    base = base_weights[positive]
+    with np.errstate(over="ignore", invalid="ignore"):
+        s = rows @ nu
+        if distance == _KL:
+            conjugate, slope = np.expm1(s), np.exp(s)
+        else:
+            conjugate, slope = s + 0.25 * s * s, np.abs(1.0 + 0.5 * s)
+        spread = float(np.abs(nu) @ np.abs(targets))
+        value = float(nu @ targets) - tolerance * spread - float(base @ conjugate)
+        # Each term's magnitude, plus the effect of the rounding in s itself
+        # (at most gamma_m times rows @ |nu|, scaled by the conjugate's slope).
+        magnitude = (1.0 + tolerance) * spread + float(
+            base @ (np.abs(conjugate) + slope * (rows @ np.abs(nu)))
+        )
+    widest = int(np.diff(rows.indptr).max(initial=0))
+    terms = rows.shape[0] + rows.shape[1] + widest + 4
+    allowance = 2.0 * terms * _EPSILON * magnitude
+    bound = (value - allowance) / float(base_weights.sum())
+    if not math.isfinite(bound):
+        raise ValueError(
+            f"static aging: {year}: the person-level {distance} lower bound is "
+            f"not finite ({bound}); its multipliers or weights overflow float64."
+        )
+    return max(0.0, bound)
 
 
 def _rake(
