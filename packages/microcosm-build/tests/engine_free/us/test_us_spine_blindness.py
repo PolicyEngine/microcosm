@@ -217,6 +217,7 @@ _GATE_SOURCE_CHANNEL_ACCESSOR = "support_gate_source_channel_series"
 _GATE_SOURCE_CHANNEL_CALLERS = {
     "alimony.py": frozenset({"us_alimony_signal_gate"}),
     "medicare_take_up.py": frozenset({"_asec_source_mask"}),
+    "relationship_inputs.py": frozenset({"_verified_acs_group_quarters_households"}),
     "retirement_contributions.py": frozenset({"_asec_source_mask"}),
     "retirement_distributions.py": frozenset({"_asec_source_mask"}),
     "ssi_take_up.py": frozenset({"us_ssi_take_up_reporter_source_ids"}),
@@ -226,6 +227,9 @@ _GATE_SOURCE_CHANNEL_CALLERS = {
 _GATE_SOURCE_SCOPE_HELPER_CALLERS = {
     ("medicare_take_up.py", "_asec_source_mask"): frozenset(
         {"us_medicare_take_up_summary"}
+    ),
+    ("relationship_inputs.py", "_verified_acs_group_quarters_households"): frozenset(
+        {"us_relationship_inputs_summary"}
     ),
     ("retirement_contributions.py", "_asec_source_mask"): frozenset(
         {"_source_reconciliation_mask", "us_retirement_contributions_summary"}
@@ -250,6 +254,9 @@ _GATE_SOURCE_SCOPE_HELPER_CALLERS = {
 _OTHER_US_RUNTIME_MODULES = frozenset(
     {
         "__init__.py",
+        # CMS 2024 OEP FPL-band propensity & subsidy-depth diagnostics
+        # (#168/#232); outside the population-treatment registry.
+        "aca_take_up.py",
         # Exact source-universe validator/receipt owner; no population treatment.
         "acs_income_universe.py",
         "acs_inputs.py",
@@ -331,6 +338,9 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # 2020 tract/county -> 2023 county-equivalent metadata and its gate;
         # writes calibration geography only, no population treatment.
         "county_vintage.py",
+        # The US nesting declarations of the shared cross-grain operator
+        # (microcosm#1760): a typed read of a packaged JSON file.
+        "cross_grain_declarations.py",
         # Household location v1 (#696): one block per household within its
         # finest source geography; every geography derives from the block.
         # Reached by the stacked pool under --location-rule block_v1 and
@@ -409,6 +419,8 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # and the reforms they carry; reads no frame and treats no population.
         "post_export_requests.py",
         "pregnancy.py",
+        # Pinned-archive sidecar restore (PEN_VAL1/PEN_VAL2); no population treatment.
+        "pension_source.py",
         # Pinned-archive sidecar restore (PAW_TYP); no population treatment.
         "public_assistance_type_source.py",
         "puf_aggregate_records.py",
@@ -502,6 +514,10 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # Calibration loss weights computed from target specs alone; reads no
         # frame and treats no population.
         "target_loss_weights.py",
+        # Target nesting across geography levels on the shared cross-grain
+        # operator (microcosm#1760): reads target specs and facts only, no
+        # frame and no population.
+        "target_nesting.py",
         # Names and loads the declared US target sets (us/spec/target_sets.yaml);
         # selects target specs only, reads no frame and treats no population.
         "target_sets.py",
@@ -3912,8 +3928,11 @@ def test_pool_build_tool_import_graph_is_source_spine_blind() -> None:
         # battery the pool runs in shadow beside its gates (#1585 item 11).
         # 87 adds sipp_december_person_rows.py, the shared SIPP person-file
         # read that sipp_financial_assets.py now builds its donor from.
-        assert len(runtime_graph) == 87, (
-            f"{tool.name} must reach the pinned 87-module runtime graph; "
+        # 88 adds pension_source.py, the ASEC PEN_SC1/2 + PEN_VAL1/2 pension
+        # sidecar that cps_carried.py splits public and private pensions from
+        # (#1068).
+        assert len(runtime_graph) == 88, (
+            f"{tool.name} must reach the pinned 88-module runtime graph; "
             f"reached {len(runtime_graph)}"
         )
         assert not missing_modules, (

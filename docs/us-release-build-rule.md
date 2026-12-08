@@ -223,9 +223,32 @@ A US national build and its certification are two steps (microcosm#1585 item
   whatever the current directory, and the workspace packages must load from
   it: they all report one version wherever they are installed from, so only
   their location tells checkouts apart. A build counts as certified once both
-  manifests name it, the last write certification makes in the release
-  directory, so a certification that stopped before then certifies nothing
-  and may be rerun. A build refuses an `--out` that holds a build awaiting
+  manifests name it, so a certification that stopped before then certifies
+  nothing and may be rerun. Certification then runs the build checks
+  (`microcosm.data.build_checks`: the release contract with its data checks)
+  and records in the build manifest that they ran. If they refuse the
+  build, or the certification is stopped while they run, both manifests stay
+  without that record, so the scored build is kept and is not certified
+  again: `microcosm-publish-release-build` runs those checks again for it,
+  after a fix to the file or the contract at fault, and takes
+  `--allow-incomplete-reform-validation` and `--allow-missing-staging`.
+  Certification adds that attempt to `certification_failures.json`, so the
+  kept manifests certify nothing for a later build: its files are no
+  reference. If that file cannot be written, certification removes the
+  release manifest instead, so the certification is unfinished and may run
+  again; if the removal fails too, its warning says to remove the release
+  manifest by hand. An unfinished certification's build counts as one
+  awaiting certification: at the evidence tier its failed release checks
+  still make its files no reference, but at the certified tier its files are
+  accepted as references until a certification records an attempt or
+  finishes. Removing both manifests by hand is the only way to certify the
+  build again, and that scores it again; it works only at the same tier,
+  since an evidence certification needs a build whose release checks failed
+  and the certified tier refuses such a build. Upload writes nothing into
+  the build's directory, so the attempt stays after the build is published,
+  and the files in its `--out` stay no reference: a later build takes the
+  published copy of a file it needs as a reference.
+  A build refuses an `--out` that holds a build awaiting
   certification or a certified build, and checks for a certified one again
   just before it writes the H5; a failed build's `--out` may be built into
   again, so a failed build meant for an evidence certification should be
@@ -235,8 +258,14 @@ A US national build and its certification are two steps (microcosm#1585 item
   repository), so the post-export verdicts and the manifests reach the staging
   dashboard, and a failed certification marks that run failed. The build
   manifest's `staging` block is certification's, with the build's inside it
-  under `build`, and the publisher checks both, so a build whose own uploads
-  never arrived is refused however its certification staged. A build that did not stage is
+  under `build`. Certification refuses a build whose own uploads never arrived
+  before it places it, and a build made with `--skip-reform-validation` or
+  `--skip-out-of-sample-reforms` before it scores it, unless
+  `--allow-missing-staging` or `--allow-incomplete-reform-validation` says to
+  go on; the build manifest records each override. The publisher reads both
+  blocks only for a build without the record of its checks, and takes the
+  same flags for it.
+  A build that did not stage is
   certified without staging, and `--no-staging` opts certification out where
   the build staged too, as a build may opt out; the block's reason then says
   the build staged. Certification refuses a `--staging-run-id` that names the
@@ -343,10 +372,12 @@ which route A (`tools/route_a/route_a.sh`) drives:
    refuses a command-line ASEC digest that differs from its year's pin
    (section 4).
 
-The `--exact-k` arm still waits on a reviewed feed re-pin. Chronicle fixed
-chronicle#277 in `b571381f` (merged 28 September 2026 in `0ca1c0d6`), but
-`us/chronicle_feed.json` pins Chronicle `41b2fb2b`, which does not contain the
-fix (a later cherry-pick on an older base). A build from a newer main commit
+The `--exact-k` arm waited on a reviewed feed re-pin. Chronicle fixed
+chronicle#277 in `b571381f` (merged 28 September 2026 in `0ca1c0d6`), and
+`us/chronicle_feed.json` pinned Chronicle `41b2fb2b`, which does not contain
+the fix (a later cherry-pick on an older base). Since 30 November 2026 it pins
+Chronicle `13294b93` (microcosm#1760), which contains the fix. The
+`--exact-k` arm has not been run on that pin yet. A build from a newer main commit
 needs settings beyond the commit; "A build from main" in
 `tools/route_a/README.md` lists them.
 

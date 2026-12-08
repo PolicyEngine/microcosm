@@ -698,15 +698,27 @@ def _period_year(value: object) -> int | None:
     if isinstance(value, int):
         return value if 1900 <= value <= 2100 else None
     label = str(value).strip().lower().replace("-", "_")
-    for prefix in ("month", "tax_year_", "calendar_year_", "fiscal_year_"):
+    for prefix in (
+        "month",
+        "tax_year",
+        "calendar_year",
+        "fiscal_year",
+        "academic_year",
+    ):
         if label.startswith(prefix):
-            label = label[len(prefix) :]
-            break
-    if label[:2] in {"ty", "cy", "fy"}:
-        label = label[2:]
+            suffix = label[len(prefix) :].lstrip("_")
+            if suffix[:1].isdigit():
+                label = suffix
+                break
+    else:
+        if label[:2] in {"ty", "cy", "fy", "ay"}:
+            suffix = label[2:].lstrip("_")
+            if suffix[:1].isdigit():
+                label = suffix
     head = label.split("_", maxsplit=1)[0]
     if head.isdigit() and len(head) == 4:
-        return int(head)
+        year = int(head)
+        return year if 1900 <= year <= 2100 else None
     return None
 
 

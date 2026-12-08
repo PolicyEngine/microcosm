@@ -726,6 +726,47 @@ def test_the_pool_starts_no_more_workers_than_reform_units(
     assert execution["certifying_process_footprint_bytes_at_pool_start"] > 0
 
 
+def test_pooled_reform_units_report_the_pools_workers(
+    builder,
+    pooled_reforms,
+    tmp_path,
+    monkeypatch,
+) -> None:
+    """Tracker task 2.6 · 1: the per-stage cost model reads a worker's peak
+    only from a run whose scoring progress says the pool's workers ran. Each
+    reform unit's progress names them; the baseline passes, which run in the
+    certifying process, name none."""
+    reports: list[tuple[str, dict[str, object]]] = []
+
+    class RecordingEmitter:
+        def progress(self, stage_id, **details) -> None:
+            reports.append((stage_id, details))
+
+    monkeypatch.setattr(builder, "_ACTIVE_EMITTER", RecordingEmitter())
+
+    def asks(total):
+        return [
+            (FIXTURE_REFORM, [("income_tax", 2024)]),
+            (OTHER_REFORM, [("income_tax", 2024)]),
+        ]
+
+    consumer = _fixture_consumer(asks)
+    plan = _fixture_plan(builder, consumer)
+    scorer = _pooled_scorer(builder, plan, tmp_path, 8)
+    try:
+        scoring = scorer.open_consumer("fixture", plan.baseline_plan("fixture"))
+        consumer(scoring.simulate)
+        scorer.finish_consumer(scoring)
+    finally:
+        scorer.close()
+    scoring_reports = [
+        details for stage_id, details in reports if stage_id == "post_export_scoring"
+    ]
+    with_workers = [details for details in scoring_reports if "workers" in details]
+    assert len(with_workers) == 2, scoring_reports
+    assert {details["workers"] for details in with_workers} == {2}
+
+
 def test_a_consumer_without_reforms_starts_no_pool(
     builder,
     pooled_reforms,

@@ -11,13 +11,14 @@ every later step reads that record and re-checks the file's SHA-256 against
 it; none re-resolves, so a promotion while a cut runs cannot split its
 reference. Each check that uses the reference names it in its own output.
 
-The fetch runs without the gate signing key, so it reads a build's
-certification by its fields, not its signature: a national build's
-``release_certification.json`` must be shippable, name this file's SHA-256
-and carry a registered key's fingerprint, and a dense build's
-``gate_summary.json`` must report every gate passed. The publication that
-made the build current verified the signatures. ``releases.json`` itself
-never names a withdrawn build as current.
+The fetch reads a build's certification by its fields: a national build's
+``release_certification.json`` must be shippable, certify this release and
+name this file's SHA-256, and a dense build's ``gate_summary.json`` must
+report every gate passed. Signature fields, which builds published before
+the certification dropped them still carry, are not read. The publication
+that made the build current ran the release contract over the whole
+directory. ``releases.json`` itself never names a withdrawn build as
+current.
 """
 
 from __future__ import annotations
@@ -262,8 +263,6 @@ def _line(release: str) -> tuple[str, str]:
 def _check_national_certification(
     payload: object, *, release: str, build: str, dataset_sha256: str
 ) -> None:
-    from microcosm.data.gate_signing_keys import registered_gate_signing_key
-
     where = f"release_certification.json of {release}@{build}"
     if not isinstance(payload, Mapping):
         raise ValueError(f"The {where} is not a JSON object.")
@@ -281,16 +280,6 @@ def _check_national_certification(
         raise ValueError(
             f"The {where} certifies another file than the build's dataset."
         )
-    attestation = payload.get("attestation")
-    fingerprint = (
-        attestation.get("signing_key_sha256")
-        if isinstance(attestation, Mapping)
-        else None
-    )
-    if not isinstance(fingerprint, str) or (
-        registered_gate_signing_key("uk", fingerprint) is None
-    ):
-        raise ValueError(f"The {where} was not signed by a registered UK gate key.")
 
 
 def _check_dense_gate_summary(payload: object, *, release: str, build: str) -> None:
