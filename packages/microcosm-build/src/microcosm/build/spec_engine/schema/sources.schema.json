@@ -4061,7 +4061,7 @@
        "type": "string"
       },
       "tenure_filter": {
-       "type": "string"
+       "const": "RENTER"
       },
       "weight": {
        "type": "string"

@@ -230,6 +230,24 @@ def us_housing_inputs_stage_spec() -> SourceStageSpec:
             f"{US_HOUSING_INPUTS_STAGE_NAME!r} manifest stage does not declare "
             f"output(s) {missing}; the runtime and manifest have drifted."
         )
+    puf_op = next(
+        (
+            operation
+            for operation in spec.operations
+            if operation.kind == "impute_housing_assistance_to_puf_support"
+        ),
+        None,
+    )
+    if (
+        puf_op is None
+        or puf_op.parameters.get("tenure_filter")
+        != _SPM_HOUSING_ASSISTANCE_TENURE_FILTER
+    ):
+        raise ValueError(
+            f"{US_HOUSING_INPUTS_STAGE_NAME!r} manifest stage must declare "
+            "impute_housing_assistance_to_puf_support tenure_filter="
+            f"{_SPM_HOUSING_ASSISTANCE_TENURE_FILTER!r}."
+        )
     return spec
 
 
@@ -248,16 +266,26 @@ def _decode_strings(values: np.ndarray) -> np.ndarray:
     return raw.astype(str)
 
 
-def _decode_text_series(values: pd.Series) -> pd.Series:
-    return values.map(
-        lambda value: (
-            None
-            if pd.isna(value)
-            else value.decode("utf-8")
-            if isinstance(value, (bytes, np.bytes_))
-            else str(value)
-        )
-    )
+def _decode_text_value(value: object, *, strict_utf8: bool) -> str | None:
+    if pd.isna(value):
+        return None
+    if isinstance(value, (bytes, np.bytes_)):
+        raw = bytes(value)
+        try:
+            return raw.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            if strict_utf8:
+                raise ValueError(
+                    f"US housing text column contains invalid UTF-8 bytes: {raw!r}."
+                ) from exc
+            return f"<invalid-utf8:{raw!r}>"
+    return str(value)
+
+
+def _decode_text_series(
+    values: pd.Series, *, strict_utf8: bool = True
+) -> pd.Series:
+    return values.map(lambda value: _decode_text_value(value, strict_utf8=strict_utf8))
 
 
 def _numeric_array(values: Any, *, name: str) -> np.ndarray:
@@ -465,10 +493,15 @@ def _constant_source_by_unit(
         raise ValueError(
             f"US housing source {source_column!r} contains missing values."
         )
+    source_values = source.to_numpy(dtype=np.float64)
+    if not np.isfinite(source_values).all():
+        raise ValueError(
+            f"US housing source {source_column!r} contains nonfinite values."
+        )
     replicas = pd.DataFrame(
         {
             "unit_id": person[membership_column].to_numpy(),
-            "value": source.to_numpy(dtype=np.float64),
+            "value": source_values,
         }
     )
     bounds = replicas.groupby("unit_id", sort=False)["value"].agg(["min", "max"])
@@ -903,9 +936,13 @@ def _person_puf_predictors(frame: Frame) -> pd.DataFrame:
     predictors = pd.DataFrame(index=person.index)
     predictors["age"] = _person_numeric(person, "age", "A_AGE")
     if "is_male" in person:
-        predictors["is_male"] = person["is_male"].fillna(False).astype(bool)
+        predictors["is_male"] = (
+            person["is_male"].fillna(False).astype(bool).to_numpy(dtype=bool)
+        )
     elif "is_female" in person:
-        predictors["is_male"] = ~person["is_female"].fillna(False).astype(bool)
+        predictors["is_male"] = (
+            ~person["is_female"].fillna(False).astype(bool).to_numpy(dtype=bool)
+        )
     elif "A_SEX" in person:
         predictors["is_male"] = _person_numeric(person, "A_SEX") == 1
     else:
@@ -914,7 +951,9 @@ def _person_puf_predictors(frame: Frame) -> pd.DataFrame:
         )
     if "has_esi" not in person:
         raise ValueError("US housing PUF imputation requires person.has_esi.")
-    predictors["has_esi"] = person["has_esi"].fillna(False).astype(bool)
+    predictors["has_esi"] = (
+        person["has_esi"].fillna(False).astype(bool).to_numpy(dtype=bool)
+    )
 
     filing_status_column = next(
         (
@@ -936,7 +975,11 @@ def _person_puf_predictors(frame: Frame) -> pd.DataFrame:
         index=tax_unit["tax_unit_id"].to_numpy(),
     )
     predictors["tax_unit_is_joint"] = (
-        person["person_tax_unit_id"].map(joint_by_id).fillna(False).astype(bool)
+        person["person_tax_unit_id"]
+        .map(joint_by_id)
+        .fillna(False)
+        .astype(bool)
+        .to_numpy(dtype=bool)
     )
     if "tax_unit_role_input" not in person:
         raise ValueError(
@@ -1021,7 +1064,9 @@ def impute_us_housing_assistance_to_puf_support(
         )
     if pd.Index(spm_unit["spm_unit_id"]).duplicated().any():
         raise ValueError("US housing PUF imputation requires unique spm_unit_id values.")
-    spm_tenure = _decode_text_series(spm_unit["spm_unit_tenure_type"])
+    spm_tenure = _decode_text_series(
+        spm_unit["spm_unit_tenure_type"], strict_utf8=True
+    )
     if spm_tenure.isna().any():
         raise ValueError(
             "US housing PUF imputation requires non-null spm_unit_tenure_type values."
@@ -1032,7 +1077,6 @@ def impute_us_housing_assistance_to_puf_support(
             "US housing PUF imputation has unknown spm_unit_tenure_type value(s): "
             f"{unknown_spm_tenure}."
         )
-    predictors = _person_puf_predictors(frame)
     receipt_values, receipt_missing, receipt_invalid = _strict_boolean_signal(
         spm_unit["receives_housing_assistance"]
     )
@@ -1086,6 +1130,18 @@ def impute_us_housing_assistance_to_puf_support(
     person_is_renter = person_is_renter_mapped.to_numpy(dtype=bool)
 
     role = support_role_series(person, entity="person")
+    role_by_unit = pd.Series(spm_roles.to_numpy(dtype=object), index=spm_unit_ids)
+    person_unit_role = person["person_spm_unit_id"].map(role_by_unit)
+    mismatched_roles = int(
+        np.count_nonzero(
+            person_unit_role.to_numpy(dtype=object) != role.to_numpy(dtype=object)
+        )
+    )
+    if mismatched_roles:
+        raise ValueError(
+            "US housing PUF imputation found person/SPM-unit support-channel "
+            f"mismatch on {mismatched_roles} person row(s)."
+        )
     asec_mask = (role == BASE_ASEC_SUPPORT_CHANNEL).to_numpy(dtype=bool)
     puf_mask = (role == PUF_TAX_DETAIL_SUPPORT_CHANNEL).to_numpy(dtype=bool)
     if not asec_mask.any() or not puf_mask.any():
@@ -1095,8 +1151,8 @@ def impute_us_housing_assistance_to_puf_support(
         )
     asec_renter_mask = asec_mask & person_is_renter
     puf_renter_mask = puf_mask & person_is_renter
-    person_result = person_target.astype(bool).copy()
-    person_result.loc[puf_mask] = False
+    person_result = person_target.to_numpy(dtype=bool).copy()
+    person_result[puf_mask] = False
 
     if puf_renter_mask.any():
         if not asec_renter_mask.any():
@@ -1104,32 +1160,37 @@ def impute_us_housing_assistance_to_puf_support(
                 "US housing PUF imputation requires nonempty ASEC renter "
                 "training rows."
             )
+        predictors = _person_puf_predictors(frame)
         predictor_names = tuple(predictors.columns)
-        training = predictors.loc[asec_renter_mask].copy()
-        training["receives_housing_assistance"] = person_target.loc[
-            asec_renter_mask
-        ].to_numpy(dtype=np.float64)
-        weights = pd.Series(
-            np.asarray(frame.resolve_weights("person").values, dtype=np.float64),
-            index=person.index,
-        ).loc[asec_renter_mask]
-        if not np.isfinite(weights.to_numpy()).all() or (weights < 0.0).any():
+        asec_renter_positions = np.flatnonzero(asec_renter_mask)
+        puf_renter_positions = np.flatnonzero(puf_renter_mask)
+        training = predictors.iloc[asec_renter_positions].copy()
+        training["receives_housing_assistance"] = person_target.to_numpy(
+            dtype=np.float64
+        )[asec_renter_positions]
+        weights = np.asarray(frame.resolve_weights("person").values, dtype=np.float64)[
+            asec_renter_positions
+        ]
+        if not np.isfinite(weights).all() or (weights < 0.0).any():
             raise ValueError(
                 "US housing PUF QRF person weights must be finite/nonnegative."
             )
         if float(weights.sum()) <= 0.0:
             raise ValueError("US housing PUF QRF person weights sum to zero.")
         if len(training) > int(max_train_samples):
-            selected = training.sample(
-                n=int(max_train_samples), random_state=int(seed)
-            ).index
-            training = training.loc[selected]
-            weights = weights.loc[selected]
+            selected_positions = (
+                pd.RangeIndex(len(training))
+                .to_series()
+                .sample(n=int(max_train_samples), random_state=int(seed))
+                .to_numpy(dtype=np.int64)
+            )
+            training = training.iloc[selected_positions]
+            weights = weights[selected_positions]
             if float(weights.sum()) <= 0.0:
                 raise ValueError(
                     "US housing PUF QRF sampled person weights sum to zero."
                 )
-        test = predictors.loc[puf_renter_mask].copy()
+        test = predictors.iloc[puf_renter_positions].copy()
         for column in (*predictor_names, "receives_housing_assistance"):
             training[column] = pd.to_numeric(training[column], errors="coerce")
             if not np.isfinite(training[column].to_numpy(dtype=np.float64)).all():
@@ -1152,20 +1213,20 @@ def impute_us_housing_assistance_to_puf_support(
             training,
             predictors=list(predictor_names),
             targets=["receives_housing_assistance"],
-            weights=weights.to_numpy(dtype=np.float64),
+            weights=weights,
         )
         predicted = pd.to_numeric(
             fitted.predict(test)["receives_housing_assistance"], errors="coerce"
         ).to_numpy(dtype=np.float64)
         if not np.isfinite(predicted).all():
             raise ValueError("US housing PUF QRF produced nonfinite predictions.")
-        person_result.loc[puf_renter_mask] = predicted >= 0.5
+        person_result[puf_renter_positions] = predicted >= 0.5
 
     unit_values = (
         pd.DataFrame(
             {
                 "spm_unit_id": person["person_spm_unit_id"].to_numpy(),
-                "value": person_result.to_numpy(dtype=bool),
+                "value": person_result,
             }
         )
         .groupby("spm_unit_id", sort=False)["value"]
@@ -1175,10 +1236,12 @@ def impute_us_housing_assistance_to_puf_support(
     if aligned.isna().any():
         raise ValueError("US housing PUF QRF output does not cover every SPM unit.")
     puf_assigned = aligned.to_numpy(dtype=bool)[puf_units] & spm_is_renter[puf_units]
+    final_receipt = receipt_values.copy()
+    final_receipt[puf_units] = puf_assigned
     tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables["spm_unit"].loc[puf_units, "receives_housing_assistance"] = puf_assigned
-    tables["spm_unit"].loc[puf_units, "takes_up_housing_assistance_if_eligible"] = (
-        puf_assigned
+    tables["spm_unit"]["receives_housing_assistance"] = final_receipt
+    tables["spm_unit"]["takes_up_housing_assistance_if_eligible"] = (
+        final_receipt.copy()
     )
     return Frame(
         tables,
@@ -1252,7 +1315,9 @@ def us_housing_inputs_summary(frame: Frame) -> dict[str, object]:
     )
 
     head = person["is_household_head"].fillna(False).astype(bool).to_numpy()
-    household_tenure = _decode_text_series(household["tenure_type"])
+    household_tenure = _decode_text_series(
+        household["tenure_type"], strict_utf8=False
+    )
     tenure_by_household = pd.Series(
         household_tenure.to_numpy(),
         index=household["household_id"].to_numpy(),
@@ -1268,7 +1333,9 @@ def us_housing_inputs_summary(frame: Frame) -> dict[str, object]:
     takes_up, takes_up_missing, takes_up_invalid = _strict_boolean_signal(
         spm_unit["takes_up_housing_assistance_if_eligible"]
     )
-    spm_tenure = _decode_text_series(spm_unit["spm_unit_tenure_type"])
+    spm_tenure = _decode_text_series(
+        spm_unit["spm_unit_tenure_type"], strict_utf8=False
+    )
     nonrenter_assisted = (
         receives & ~spm_tenure.eq(_SPM_HOUSING_ASSISTANCE_TENURE_FILTER).to_numpy()
     )
@@ -1331,6 +1398,8 @@ def us_housing_inputs_summary(frame: Frame) -> dict[str, object]:
         "positive_rent_nonrenter": int(np.count_nonzero(nonrenter_positive)),
         "household_tenure_values": household_values,
         "spm_tenure_values": spm_values,
+        "missing_household_tenure": int(household_tenure.isna().sum()),
+        "missing_spm_tenure": int(spm_tenure.isna().sum()),
         "unknown_household_tenure_values": sorted(
             set(household_values) - _HOUSEHOLD_TENURE_VALUES
         ),
@@ -1459,6 +1528,14 @@ def us_housing_inputs_signal_gate(frame: Frame) -> GateResult:
         failures.append(
             "spm_unit_tenure_type does not carry the three locked ASEC "
             f"categories: {spm_values}."
+        )
+    if summary["missing_household_tenure"]:
+        failures.append(
+            f"missing household tenure values: {summary['missing_household_tenure']}."
+        )
+    if summary["missing_spm_tenure"]:
+        failures.append(
+            f"missing SPM tenure values: {summary['missing_spm_tenure']}."
         )
     if summary["unknown_household_tenure_values"]:
         failures.append(
