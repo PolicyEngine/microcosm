@@ -216,6 +216,24 @@ the frame's trade turnover, against 0.29 in ABS; that was outside its
 pre-written range. ABS was seen at design stage: this is a check, not a
 held-out test of step 1, and no ABS figure changes step 1.
 
+Tier 2 step 5, headcount coverage (opt-in, `--headcount-coverage` with
+`--bpe-dir`, `uk_runtime/firm_headcount_coverage.py`, status "assumed", role
+"draw"), runs the BPE small-band redraw and the mid and large headcount
+remaps after the solve and compares in-frame private (ONS legal statuses 1-4)
+employees with DBT BPE 2025 Table 1. It fails. On step 1 alone with the
+paper targets (thinned builds, seeds 42-44), every weight, score and
+turnover is unchanged and every row keeps its ONS band. The 1000+ and
+500-999 bands match BPE by construction (1.000-1.008), and the bands below
+250 sit at 0.99-1.10 of BPE. But 250-499 is 1.24-1.27 times BPE, against a
+pre-registered limit of 1.10. The solved weights hold 9,345-9,486 private
+in-frame firms at 250+ (ONS 8,365; BPE 8,335), and the remap puts the excess
+in 250-499. Paybill is 1.01 times ASHE in A and 1.12-1.14 in H. Headcount is
+assigned by headcount rank, while turnover is the paper's, capped at £50m and
+drawn independently, so no per-firm ratio of pay or headcount to turnover is
+meaningful with the flag on. The BPE bands were seen before the build, so
+this is not a held-out test. The flag stays opt-in and off and is not used
+downstream: the PAYE RTI check runs on step 1 alone, with the 1000+ gap open.
+
 The other policyengine-uk firm inputs (capital expenditure, the other
 pay-distribution inputs and several flags) wait for sources.
 
