@@ -8,10 +8,13 @@ calibrated candidate, plus the **multi-part release certification** the
 2026-08-25 audit (issue comment 5413502559) specified — the spine build's
 battery report, the calibration seam's battery report, and the release-cut
 battery report must union to the full declared gate-entry set with no gap
-and no overlap beyond ``UK_SHARED_GATE_IDS``, each part signed by its
-producer, with the phase and digest checks moving from per-report to
-per-certification. A candidate's shippability verdict comes only from the
-certification, never from a single scoped report.
+and no overlap beyond ``UK_SHARED_GATE_IDS``, with the phase and digest
+checks moving from per-report to per-certification. The certification
+records each part's SHA-256 and the release manifest records the
+certification's, so a part cannot change after certifying without the
+release contract refusing it; nothing is signed. A candidate's
+shippability verdict comes only from the certification, never from a
+single scoped report.
 
 Evidence adaptation only, never verdict re-implementation: every gate in
 the release-cut battery runs the same ``UK_GATE_REGISTRY`` binding the June
@@ -23,9 +26,7 @@ per-run licensed input-mass reference).
 
 from __future__ import annotations
 
-import base64
 import hashlib
-import hmac
 import json
 import os
 from collections.abc import Mapping, Sequence
@@ -37,11 +38,10 @@ from typing import Any
 
 from microcosm.build.country_spec import GatesManifest, load_country_spec
 from microcosm.build.gate_battery import (
+    GATE_BATTERY_ATTESTATION_SCHEMA_VERSION,
     BlockingMode,
     EvidenceContext,
     GateBatteryRun,
-    canonical_report_bytes,
-    gate_signing_key_env,
 )
 from microcosm.build.gates import FitWeightRecord
 from microcosm.build.uk_runtime.battery_bindings import UK_GATE_REGISTRY
@@ -61,10 +61,6 @@ from microcosm.build.uk_runtime.cgt_projection import (
     uk_cgt_projection_read_from_engine,
 )
 from microcosm.build.uk_runtime.terminal_gates import uk_export_candidate_columns
-from microcosm.data.gate_signing_keys import (
-    GateSigningKeyError,
-    require_registered_gate_signing_key,
-)
 
 __all__ = [
     "UK_RELEASE_CERTIFICATION_KIND",
@@ -79,10 +75,13 @@ __all__ = [
     "uk_release_parity_evidence",
 ]
 
-#: Schema 2 (microcosm#1095) names the reference the cut was compared with,
-#: the current national build, and reads a head-to-head receipt with no
-#: verdict; schema 1 compared with the enhanced FRS under a strict rule.
-UK_RELEASE_CERTIFICATION_SCHEMA_VERSION = 2
+#: Schema 3 drops schema 2's HMAC-SHA256 ``attestation`` block: the
+#: certification is tied to its parts by their SHA-256 digests and to the
+#: release by the manifest's digest of it. Schema 2 (microcosm#1095) named the
+#: reference the cut was compared with, the current national build, and read
+#: a head-to-head receipt with no verdict; schema 1 compared with the enhanced
+#: FRS under a strict rule.
+UK_RELEASE_CERTIFICATION_SCHEMA_VERSION = 3
 UK_RELEASE_CERTIFICATION_KIND = "uk_release_certification"
 UK_RELEASE_CUT_POSTURE = "release_cut"
 UK_CERTIFICATION_EXCLUDED_GATE_IDS = frozenset(UK_LOCAL_GATE_SCOPE) | frozenset(
@@ -317,7 +316,7 @@ def run_uk_release_cut_battery(
     gate_registry: Mapping[str, Any] | None = None,
     spine_frame: Any | None = None,
 ) -> dict[str, Any]:
-    """Run the 18 national gates over the calibrated candidate, signed.
+    """Run the 18 national gates over the calibrated candidate.
 
     ``spine_frame`` is the frame the spine build produced, the evidence the
     input-coverage gate's family build-state half reads (typed importance
@@ -478,12 +477,12 @@ def compose_uk_release_certification(
     certification_path: Path,
     reviewed_unresolvable_measures: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Verify the three scoped parts and compose the signed certification.
+    """Verify the three scoped parts and compose the certification.
 
     Every check is a refusal: a certification only exists when the parts
     union to the full declared entry set with no gap, no overlap beyond
-    ``UK_SHARED_GATE_IDS``, full phase coverage, verified signatures, the
-    committed spec's scoped digests, green release-blocking verdicts, a
+    ``UK_SHARED_GATE_IDS``, full phase coverage, the current attestation
+    schema, the committed spec's scoped digests, green release-blocking verdicts, a
     closed identity join from the spine report through the sidecar, the
     build record, the diagnostics digest, and the candidate bytes, a
     head-to-head receipt that measured this candidate against the cut's own
@@ -516,7 +515,6 @@ def compose_uk_release_certification(
         "calibration_seam": _load_part(seam_report_path),
         "release_cut": _load_part(release_cut_report_path),
     }
-    signing_key = _require_signing_key()
     declared = _uk_gates_spec()
     declared_ids = {entry.id for entry in declared.gates}
     declared_phases = tuple(declared.phases)
@@ -531,7 +529,6 @@ def compose_uk_release_certification(
             phases=tuple(spec["phases"]),
             policy_suffix=str(spec["policy_suffix"]),
             posture=spec["posture"],
-            signing_key=signing_key,
         )
         part_summaries[part_name] = {
             "path": str(
@@ -640,7 +637,6 @@ def compose_uk_release_certification(
         "exclusions_evaluated_on": exclusions_evaluated_on.isoformat(),
         "shippable": True,
     }
-    _sign_certification(certification, signing_key)
     _write_json(certification_path, certification)
     return certification
 
@@ -675,27 +671,6 @@ def _load_part(path: Path) -> tuple[dict[str, Any], bytes]:
     return dict(payload), raw
 
 
-def _require_signing_key() -> bytes:
-    env_name = gate_signing_key_env("uk")
-    encoded = os.environ.get(env_name)
-    if not encoded:
-        raise UKReleaseCertificationError(
-            f"{env_name} must be set: a certification and every part it "
-            "verifies are signed artifacts."
-        )
-    key = base64.b64decode(encoded)
-    if len(key) != 32:
-        raise UKReleaseCertificationError(
-            f"{env_name} must decode to exactly 32 bytes."
-        )
-    # The certifier verifies every part and signs the certification with
-    # this one key, so it must be a registered key that may still sign.
-    try:
-        return require_registered_gate_signing_key("uk", key, purpose="sign")
-    except GateSigningKeyError as exc:
-        raise UKReleaseCertificationError(f"{env_name}: {exc}") from exc
-
-
 def _verify_part(
     part_name: str,
     payload: Mapping[str, Any],
@@ -704,7 +679,6 @@ def _verify_part(
     phases: tuple[str, ...],
     policy_suffix: str,
     posture: str | None,
-    signing_key: bytes,
 ) -> None:
     if payload.get("schema_version") != 4:
         raise UKReleaseCertificationError(
@@ -755,7 +729,7 @@ def _verify_part(
                 f"{expected[field]!r}); the part did not run the declared "
                 "gate spec."
             )
-    _verify_part_signature(part_name, payload, signing_key)
+    _verify_part_attestation(part_name, payload)
 
 
 def _verify_projection_source(part_name: str, gates: Mapping[str, Any]) -> None:
@@ -782,34 +756,22 @@ def _verify_projection_source(part_name: str, gates: Mapping[str, Any]) -> None:
         )
 
 
-def _verify_part_signature(
-    part_name: str, payload: Mapping[str, Any], signing_key: bytes
-) -> None:
+def _verify_part_attestation(part_name: str, payload: Mapping[str, Any]) -> None:
+    """Refuse a part whose attestation is absent or of another schema.
+
+    A part carries no signature; the certification records its SHA-256. A
+    part written under an older attestation schema (6 carried an HMAC
+    signature) comes from code before this one and cannot certify.
+    """
+
     attestation = payload.get("attestation")
     if not isinstance(attestation, Mapping):
         raise UKReleaseCertificationError(f"{part_name}: attestation absent.")
-    if attestation.get("signing_error") is not None:
+    if attestation.get("schema_version") != GATE_BATTERY_ATTESTATION_SCHEMA_VERSION:
         raise UKReleaseCertificationError(
-            f"{part_name}: unsigned report ({attestation['signing_error']}); "
-            "every certification part must be signed by its producer."
-        )
-    signature = attestation.get("signature")
-    if not isinstance(signature, str) or not signature:
-        raise UKReleaseCertificationError(f"{part_name}: signature absent.")
-    unsigned = json.loads(json.dumps(payload))
-    unsigned["attestation"]["signature"] = None
-    # The parts are gate-battery reports, signed over the battery's
-    # canonical bytes; a verifier that canonicalised them any other way
-    # would refuse every real report (the logbook form renders 1.0 as 1,
-    # so the two agree only on reports without such floats, which is why
-    # synthetic fixtures never showed the difference; microcosm#1063).
-    recomputed = hmac.new(
-        signing_key, canonical_report_bytes(unsigned), hashlib.sha256
-    ).hexdigest()
-    if not hmac.compare_digest(recomputed, signature):
-        raise UKReleaseCertificationError(
-            f"{part_name}: signature does not authenticate under the "
-            "release signing key."
+            f"{part_name}: attestation.schema_version must be "
+            f"{GATE_BATTERY_ATTESTATION_SCHEMA_VERSION}, got "
+            f"{attestation.get('schema_version')!r}."
         )
 
 
@@ -1205,19 +1167,6 @@ def _manifest_digests(manifest: GatesManifest) -> dict[str, str]:
         "policy_sha256": run.policy_sha256,
         "spec_fingerprint": run.spec_fingerprint,
     }
-
-
-def _sign_certification(payload: dict[str, Any], signing_key: bytes) -> None:
-    attestation = {
-        "producer": "microcosm.build.uk_runtime.release_certification",
-        "signature_algorithm": "hmac-sha256",
-        "signing_key_sha256": hashlib.sha256(signing_key).hexdigest(),
-        "signature": None,
-    }
-    payload["attestation"] = attestation
-    attestation["signature"] = hmac.new(
-        signing_key, canonical_report_bytes(payload), hashlib.sha256
-    ).hexdigest()
 
 
 def _write_json(path: Path, payload: Mapping[str, Any]) -> None:

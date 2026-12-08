@@ -447,7 +447,7 @@ def _assert_primary_qrf_raw_bits_identical(
         *PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
         *PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
     )
-    assert len(target_order) == 64
+    assert len(target_order) == 65
     manifest = json.loads((staged_root / "manifest.json").read_text())
     assert tuple(manifest["target_order"]) == target_order
     expected_names = [
@@ -550,7 +550,7 @@ def _assert_successful_stage_profiles(
         *PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
         *PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
     )
-    assert len(target_order) == 64
+    assert len(target_order) == 65
     target_stages = tuple(
         f"primary_qrf_{index:03d}_{target}" for index, target in enumerate(target_order)
     )

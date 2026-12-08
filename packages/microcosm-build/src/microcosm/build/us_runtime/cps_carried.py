@@ -17,6 +17,9 @@ from microcosm.build.us_runtime.alimony import (
     US_ASEC_OTHER_INCOME_OUTPUT_COLUMNS,
     derive_us_alimony_from_asec,
 )
+from microcosm.build.us_runtime.pension_source import (
+    split_asec_pensions_public_private,
+)
 from microcosm.build.us_runtime.public_assistance_type_source import (
     PAW_TYPE_TANF_CODES,
     fill_asec_public_assistance_type_source,
@@ -28,6 +31,7 @@ __all__ = [
     "CPS_CARRIED_PERSON_INPUTS",
     "CPS_CARRIED_SPM_UNIT_INPUTS",
     "CPS_REPORTED_SNAP_RAW_COLUMN",
+    "CPS_REPORTED_SUBSIDIZED_MARKETPLACE_RAW_COLUMN",
     "CPS_REPORTED_TANF_AMOUNT_RAW_COLUMN",
     "CPS_REPORTED_TANF_TYPE_RAW_COLUMN",
     "CPS_REPORTED_WIC_RAW_COLUMN",
@@ -36,6 +40,7 @@ __all__ = [
     "WIC_CARRIER_ADJUDICATION_URL",
     "derive_us_cps_carried_inputs",
     "reported_snap_receipt_by_spm_unit",
+    "reported_subsidized_marketplace_coverage_at_interview",
     "reported_tanf_enrollment_by_spm_unit",
     "reported_wic_receipt_carrier",
 ]
@@ -45,6 +50,7 @@ QUALIFIED_DIVIDEND_FRACTION = 0.448
 TAXABLE_PENSION_FRACTION = 0.590
 LONG_TERM_CAPITAL_GAIN_FRACTION = 0.880
 CPS_REPORTED_SNAP_RAW_COLUMN = "SPM_SNAPSUB"
+CPS_REPORTED_SUBSIDIZED_MARKETPLACE_RAW_COLUMN = "NOW_MRKS"
 CPS_REPORTED_TANF_AMOUNT_RAW_COLUMN = "PAW_VAL"
 CPS_REPORTED_TANF_TYPE_RAW_COLUMN = "PAW_TYP"
 CPS_REPORTED_WIC_RAW_COLUMN = "WICYN"
@@ -102,6 +108,8 @@ CPS_CARRIED_PERSON_INPUTS = frozenset(
         "social_security_dependents",
         "taxable_private_pension_income",
         "tax_exempt_private_pension_income",
+        "taxable_public_pension_income",
+        "tax_exempt_public_pension_income",
         "taxable_ira_distributions",
         "health_insurance_premiums_without_medicare_part_b",
         "other_medical_expenses",
@@ -137,6 +145,7 @@ def derive_us_cps_carried_inputs(
     frame: Frame,
     *,
     public_assistance_type_source: pd.DataFrame | None = None,
+    pension_source: pd.DataFrame | None = None,
 ) -> Frame:
     """Carry raw CPS ASEC values onto PE input leaves.
 
@@ -208,17 +217,7 @@ def derive_us_cps_carried_inputs(
     )
 
     _fill_social_security_leaves(person)
-    pensions = _source(person, "PNSN_VAL") + _source(person, "ANN_VAL")
-    _fill_missing(
-        person,
-        "taxable_private_pension_income",
-        pensions * TAXABLE_PENSION_FRACTION,
-    )
-    _fill_missing(
-        person,
-        "tax_exempt_private_pension_income",
-        pensions * (1 - TAXABLE_PENSION_FRACTION),
-    )
+    _fill_pension_leaves(person, pension_source=pension_source)
     _fill_missing(person, "taxable_ira_distributions", _ira_distributions(person))
 
     person = derive_us_alimony_from_asec(person)
@@ -365,9 +364,161 @@ def reported_wic_receipt_carrier(person: pd.DataFrame) -> np.ndarray:
     return _integer_source(person, CPS_REPORTED_WIC_RAW_COLUMN) == 1
 
 
+def reported_subsidized_marketplace_coverage_at_interview(
+    person: pd.DataFrame,
+) -> np.ndarray:
+    """Return reported subsidized Marketplace coverage at interview from ``NOW_MRKS``.
+
+    Census CPS ASEC ``NOW_MRKS`` identifies subsidized Marketplace coverage
+    at interview (``NOW_MRKS == 1``), a strict subset of broader Marketplace
+    coverage (``NOW_MRK == 1``) which also includes unsubsidized enrollees.
+    Reading ``NOW_MRKS == 1`` gives the ACA Marketplace take-up stage its
+    narrower APTC anchor without freezing unsubsidized Marketplace enrollees
+    (``NOW_MRK == 1``, ``NOW_MRKS == 2``) as APTC recipients (microcosm#74).
+
+    When ``NOW_MRKS`` is absent (for example on synthetic frames or non-ASEC
+    rows) or carries missing/non-integer values, this returns ``False`` rather
+    than falling back to broader Marketplace coverage ``NOW_MRK``.
+    """
+
+    if CPS_REPORTED_SUBSIDIZED_MARKETPLACE_RAW_COLUMN not in person.columns:
+        return np.zeros(len(person), dtype=bool)
+    raw = person[CPS_REPORTED_SUBSIDIZED_MARKETPLACE_RAW_COLUMN]
+    if (
+        pd.api.types.is_bool_dtype(raw)
+        or pd.api.types.is_datetime64_any_dtype(raw)
+        or pd.api.types.is_timedelta64_dtype(raw)
+    ):
+        raise ValueError(
+            f"{CPS_REPORTED_SUBSIDIZED_MARKETPLACE_RAW_COLUMN} must carry "
+            "Census ASEC yes/no codes (1=yes, 2=no), not boolean or "
+            "datetime/timedelta values."
+        )
+    if raw.dtype == object or isinstance(raw.dtype, pd.CategoricalDtype):
+        if any(
+            isinstance(
+                value,
+                (
+                    bool,
+                    np.bool_,
+                    pd.Timestamp,
+                    pd.Timedelta,
+                    np.datetime64,
+                    np.timedelta64,
+                ),
+            )
+            for value in raw
+        ):
+            raise ValueError(
+                f"{CPS_REPORTED_SUBSIDIZED_MARKETPLACE_RAW_COLUMN} must carry "
+                "Census ASEC yes/no codes (1=yes, 2=no), not boolean or "
+                "datetime/timedelta values."
+            )
+    numeric = pd.to_numeric(raw, errors="coerce")
+    return numeric.eq(1).fillna(False).to_numpy(dtype=bool)
+
+
 def _fill_missing(table: pd.DataFrame, column: str, values: np.ndarray) -> None:
     if column not in table.columns:
         table[column] = values.astype("float64")
+
+
+_PRIVATE_PENSION_LEAF_COLUMNS = (
+    "taxable_private_pension_income",
+    "tax_exempt_private_pension_income",
+)
+_PUBLIC_PENSION_LEAF_COLUMNS = (
+    "taxable_public_pension_income",
+    "tax_exempt_public_pension_income",
+)
+_PENSION_LEAF_COLUMNS = (
+    *_PRIVATE_PENSION_LEAF_COLUMNS,
+    *_PUBLIC_PENSION_LEAF_COLUMNS,
+)
+
+
+def _has_complete_numeric_column(table: pd.DataFrame, column: str) -> bool:
+    if column not in table.columns:
+        return False
+    raw = table[column]
+    if (
+        pd.api.types.is_bool_dtype(raw.dtype)
+        or pd.api.types.is_datetime64_any_dtype(raw.dtype)
+        or pd.api.types.is_timedelta64_dtype(raw.dtype)
+        or np.iscomplexobj(raw.to_numpy())
+        or any(
+            isinstance(
+                value,
+                (
+                    bool,
+                    np.bool_,
+                    complex,
+                    np.complexfloating,
+                    pd.Timestamp,
+                    pd.Timedelta,
+                    np.datetime64,
+                    np.timedelta64,
+                ),
+            )
+            or value is pd.NaT
+            for value in raw
+        )
+    ):
+        return False
+    values = pd.to_numeric(raw, errors="coerce").to_numpy(dtype=np.float64)
+    return bool(np.isfinite(values).all())
+
+
+def _fill_pension_leaves(
+    person: pd.DataFrame,
+    *,
+    pension_source: pd.DataFrame | None = None,
+) -> None:
+    """Populate the four private/public pension leaves without double-counting.
+
+    - If all four split leaves are already present, leave them untouched
+      (idempotent re-entry).
+    - If none of the four leaves are present, derive them from raw ASEC
+      pension columns.
+    - If only pre-split private leaves are present and raw ASEC pension source
+      columns exist, recompute and overwrite all four leaves from the raw
+      columns so public pensions are moved cleanly instead of double-counted.
+    - Reject any other partial pension-leaf state or pre-split leaves lacking
+      raw ASEC pension source columns.
+    """
+
+    present = {col for col in _PENSION_LEAF_COLUMNS if col in person.columns}
+    if len(present) == len(_PENSION_LEAF_COLUMNS):
+        return
+    if present:
+        has_raw_pension_source = _has_complete_numeric_column(person, "PNSN_VAL") or (
+            _has_complete_numeric_column(person, "PEN_VAL1")
+            and _has_complete_numeric_column(person, "PEN_VAL2")
+        )
+        if present != set(_PRIVATE_PENSION_LEAF_COLUMNS) or not has_raw_pension_source:
+            missing = sorted(set(_PENSION_LEAF_COLUMNS) - present)
+            raise ValueError(
+                "Incompatible partial pension leaves on person table "
+                f"(present={sorted(present)}, missing={missing}): cannot "
+                "safely populate missing leaves without raw ASEC pension "
+                "source columns (microcosm#1068)."
+            )
+    private_pensions, public_pensions = split_asec_pensions_public_private(
+        person,
+        pension_source=pension_source,
+    )
+    person["taxable_private_pension_income"] = (
+        private_pensions * TAXABLE_PENSION_FRACTION
+    ).astype("float64")
+    person["tax_exempt_private_pension_income"] = (
+        private_pensions * (1 - TAXABLE_PENSION_FRACTION)
+    ).astype("float64")
+    person["taxable_public_pension_income"] = (
+        public_pensions * TAXABLE_PENSION_FRACTION
+    ).astype("float64")
+    person["tax_exempt_public_pension_income"] = (
+        public_pensions * (1 - TAXABLE_PENSION_FRACTION)
+    ).astype("float64")
 
 
 def _fill_bool_missing(table: pd.DataFrame, column: str, values: np.ndarray) -> None:

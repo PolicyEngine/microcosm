@@ -2,14 +2,14 @@
 
 Numerical operations and verdicts belong to the composed graph. This module
 resolves requests, executes graph endpoints and atomically materializes their
-stored artifacts. Publication and signing remain explicit external services.
+stored artifacts. Publication remains an explicit external service.
 
 ``--release-role`` declares which UK dataset line the run builds and is
 required (microcosm#823): ``dense`` is the K-clone joint national + local
 surface under the local doctrine; ``national`` is the certified national
 line, the bound spine checkpoint solved as bound under the national doctrine
 (:mod:`microcosm.build.uk_runtime.graph_national`), with the seam-shaped
-evidence (``build_record.json``, the signed calibration-seam gate report,
+evidence (``build_record.json``, the calibration-seam gate report,
 the diagnostics, the frozen registries, the schema-4 national manifest;
 :mod:`microcosm.build.uk_runtime.national_role`) materialised from the
 graph's stored artifacts. Both lines are built here through the graph. The
@@ -274,7 +274,7 @@ __all__ = [
 ]
 
 #: The graph's full terminal gate document (every declared UK gate), as the
-#: evidence materialization names it. The package binds its bytes; the signed
+#: evidence materialization names it. The package binds its bytes; the
 #: local battery report takes the posture's ``*.local_gates.json`` name.
 FULL_GATE_REPORT_FILENAME = "uk.full.gates.calibrated.gate_report.json"
 
@@ -2255,7 +2255,7 @@ def _apply_graph_gate_verdicts(
 
     A battery report keys its gates (``#/gates/<id>``); a graph gate document
     lists outcomes (``#/report/outcomes/<index>``), so its caller passes the
-    outcome positions. Gates a signed scoped report also carries (the dense
+    outcome positions. Gates a scoped report also carries (the dense
     line's local battery) point at that report instead.
     """
     receipt = local_artifact_reference(report_path, repository_hint=REPOSITORY)
@@ -2284,16 +2284,13 @@ def _apply_graph_gate_verdicts(
 #: Why a filtered dense build ships no local gate report.
 LOCAL_GATE_REPORT_ABSENCE = (
     "The target filter selected no local targets, so the local fit claim the "
-    "signed local gate report attests does not apply; no report is written."
+    "local gate report attests does not apply; no report is written."
 )
 
 
 def _local_gate_report_state(report: Mapping | None) -> str:
-    """How the build left its local gate report: signed, unsigned, or absent."""
-    if report is None:
-        return "not_written"
-    attestation = report.get("attestation") or {}
-    return "unsigned" if "signing_error" in attestation else "signed"
+    """Whether the build wrote its local gate report."""
+    return "not_written" if report is None else "written"
 
 
 def _graph_gate_rows(document: Mapping) -> tuple[dict, dict[str, int]]:
@@ -2629,7 +2626,7 @@ def _execute_full_build(
     del manifest
     _, enforcement = decode_full_gate_report(gate_report_bytes)
     gate_document = json.loads(gate_report_bytes)
-    # The signed local battery report, written before any refusal so a
+    # The local battery report, written before any refusal so a
     # blocked candidate leaves it too; the graph's enforcement still decides
     # the exit status. A filtered build that drops the local fit claim writes
     # none.
@@ -3417,7 +3414,7 @@ def _execute_national_build(
         "completed",
         files=sorted(str(path.name) for path in sidecars.values()),
     )
-    # 6. The seam battery, replayed from the graph's phase report and signed.
+    # 6. The seam battery, replayed from the graph's phase report.
     stage(telemetry, "release_check_evaluation", "started")
     gate_report_path = paths["terminal_gates"]
     try:
@@ -3847,7 +3844,6 @@ def _national_attempt(
         # These checks must precede input loading. The emitter is already
         # running so a refusal is visible as a failed attempt.
         refuse_occupied_national_output(args)
-        national_role.require_signing_key()
         preflight_staged_dataset(args)
         predecessor = resolve_predecessor(args.logbook_prev_row_digest)
         telemetry = create_staging_run_bundle(args, build_id=state.build_id)
