@@ -696,13 +696,13 @@ _UK_GATE_BATTERY_SHIPPABLE_STATUSES = frozenset({"passed", "not_applicable"})
 # fingerprint derives from the manifest digest. Editing the spec moves all
 # three here in the same reviewed change.
 _UK_GATE_BATTERY_POLICY_SHA256 = (
-    "428d83b4e0c6c67b23efeb7b26c5df974d1dfae49742d51f192c2dcccba5e090"
+    "ffeb1c0b532f91fa0dd8f2a7ef39231e6913c44a67620047e31489a1bd93ea20"
 )
 _UK_GATE_BATTERY_GATES_MANIFEST_SHA256 = (
-    "ae360b0faaa5d79298286dfee6942791d596c716fff9208a5c3653183859165b"
+    "db0ebcf6d760669ef95c45ba99076684123e9151b8843bc9d0cdf4f8147e008c"
 )
 _UK_GATE_BATTERY_SPEC_FINGERPRINT = (
-    "53132051d2c2a2c407790567c35bf214200f6c7bc10dfe566e90febe74750cc0"
+    "71fc7329c1e0abd8ddea9bf64725a33fea18d6cc4e5f470fa6c7a525f7aa7630"
 )
 #: Spec entry id -> the legacy gate name whose observable detail checks
 #: apply unchanged (the battery re-keys the report by entry id; the gate
@@ -1090,9 +1090,17 @@ _UK_CERTIFICATION_PART_EVIDENCE_FILES: Mapping[str, str] = {
 #: Only new builds are validated (the assemblers call this contract), at the
 #: spec they are assembled under, so schema 1 has no path here.
 _UK_CERTIFICATION_SCORE_RECEIPT_FILE = "score_vs_reference.json"
-#: Schema 3 drops schema 2's HMAC-SHA256 ``attestation`` block; only new
-#: builds are validated, so schema 2 has no path here.
-_UK_RELEASE_CERTIFICATION_SCHEMA_VERSION = 3
+#: HMRC's ready-reckoner changes scored on the candidate
+#: (``microcosm.build.uk_runtime.reform_validation``), which certification
+#: schema 4 checked and records by digest.
+_UK_CERTIFICATION_REFORM_VALIDATION_FILE = "reform_validation.json"
+_UK_CERTIFICATION_REFORM_VALIDATION_FIELDS = frozenset(
+    {"filename", "sha256", "reform_ids"}
+)
+#: Schema 4 adds ``reform_validation``; schema 3 dropped schema 2's
+#: HMAC-SHA256 ``attestation`` block. Only new builds are validated, so
+#: earlier schemas have no path here.
+_UK_RELEASE_CERTIFICATION_SCHEMA_VERSION = 4
 _UK_CERTIFICATION_REFERENCE_FIELDS = frozenset(
     {"release", "build", "filename", "sha256", "built_with_model_package", "selection"}
 )
@@ -1329,10 +1337,10 @@ _UK_CERTIFICATION_PART_SCOPES: Mapping[str, frozenset[str]] = {
 _UK_CERTIFICATION_PART_DIGESTS: Mapping[str, Mapping[str, str]] = {
     "spine": {
         "gates_manifest_sha256": (
-            "01455c9b551106847d19a45ac9d338d71e0925cf17f0b09690a17ca0c2472b71"
+            "cadea561fa37937588bd7e7ffbcac669b1a560e9c76932d22e564ce8184c553d"
         ),
         "policy_sha256": (
-            "7749b423484bc4953b88d386f8c220a2ae7ff46fcc8c5cf3f022d977b4e96792"
+            "a46739d9ab8aef032b885ca2aab528c4e53f90b2a803efe2a9702a0264e10783"
         ),
     },
     "calibration_seam": {
@@ -1345,10 +1353,10 @@ _UK_CERTIFICATION_PART_DIGESTS: Mapping[str, Mapping[str, str]] = {
     },
     "release_cut": {
         "gates_manifest_sha256": (
-            "a1fc92804f4613ce29ae0334f68ece82273960d4cb432a38fdb44a2191ddeeff"
+            "0b3f74c90ce3fd9468eaad397bb71260050e63576c0dc517e69ad260027ff91d"
         ),
         "policy_sha256": (
-            "c5228ffee556e0366e32697561462c223ae186f9589b670e17b63dcb59bd4a96"
+            "f6f0c45cafe802882b176ee3f93c609beeeef76c8b6ea0d1ab3f24ceb356a64f"
         ),
     },
 }
@@ -1371,6 +1379,8 @@ _UK_CERTIFICATION_REQUIRED_FIELDS = frozenset(
         "doctrine",
         "diagnostics_sha256",
         "score_receipt",
+        # The reform validation the certification checked (schema 4).
+        "reform_validation",
         "exclusions_evaluated_on",
         "shippable",
     }
@@ -3718,6 +3728,26 @@ def _check_uk_release_certification(
     _check_uk_certification_since_baseline(
         certification.get("since_baseline"), file=file, failures=failures
     )
+    reform_validation = certification.get("reform_validation")
+    reform_ids = (
+        reform_validation.get("reform_ids")
+        if isinstance(reform_validation, Mapping)
+        else None
+    )
+    if (
+        not isinstance(reform_validation, Mapping)
+        or set(reform_validation) != _UK_CERTIFICATION_REFORM_VALIDATION_FIELDS
+        or reform_validation.get("filename") != _UK_CERTIFICATION_REFORM_VALIDATION_FILE
+        or not isinstance(reform_ids, list)
+        or not reform_ids
+        or not all(isinstance(reform_id, str) and reform_id for reform_id in reform_ids)
+        or len(set(reform_ids)) != len(reform_ids)
+    ):
+        failures.append(
+            f"{file} reform_validation must name "
+            f"{_UK_CERTIFICATION_REFORM_VALIDATION_FILE!r}, its sha256 digest "
+            "and the ids of the reforms it scored, and nothing else."
+        )
     parent_spine = certification.get("parent_spine")
     parent_sha = (
         parent_spine.get("sha256") if isinstance(parent_spine, Mapping) else None
@@ -3865,9 +3895,10 @@ def _check_uk_certification_evidence_binding(
 ) -> None:
     """Bind every recorded evidence digest to the local file's actual bytes.
 
-    The certification records the part-report and score-receipt digests; a
-    release directory whose copies were removed or rewritten must refuse
-    here, not validate on the digest fields alone.
+    The certification records the part-report, score-receipt and
+    reform-validation digests; a release directory whose copies were
+    removed or rewritten must refuse here, not validate on the digest
+    fields alone.
     """
 
     parts = certification.get("parts")
@@ -3887,6 +3918,16 @@ def _check_uk_certification_evidence_binding(
             score_receipt.get("sha256") if isinstance(score_receipt, Mapping) else None,
         )
     )
+    reform_validation = certification.get("reform_validation")
+    bindings.append(
+        (
+            "reform_validation",
+            _UK_CERTIFICATION_REFORM_VALIDATION_FILE,
+            reform_validation.get("sha256")
+            if isinstance(reform_validation, Mapping)
+            else None,
+        )
+    )
     for owner, filename, recorded_sha in bindings:
         path = release_dir / filename
         if not path.is_file():
@@ -3897,8 +3938,9 @@ def _check_uk_certification_evidence_binding(
             continue
         if not isinstance(recorded_sha, str) or not _SHA256_RE.fullmatch(recorded_sha):
             # Refuse, never skip: the parts block is shape-checked elsewhere
-            # but score_receipt.sha256 is not, and a malformed digest must
-            # not leave its evidence file unbound.
+            # but the score receipt's and reform validation's digests are
+            # not, and a malformed digest must not leave its evidence file
+            # unbound.
             failures.append(
                 f"{_UK_RELEASE_CERTIFICATION_FILE} {owner}.sha256 is not a "
                 f"sha256 digest; {filename!r} cannot be bound."
@@ -3936,6 +3978,7 @@ def _check_uk_certification_manifest_binding(
         _UK_RELEASE_CERTIFICATION_FILE,
         *_UK_CERTIFICATION_PART_EVIDENCE_FILES.values(),
         _UK_CERTIFICATION_SCORE_RECEIPT_FILE,
+        _UK_CERTIFICATION_REFORM_VALIDATION_FILE,
     ):
         listed = _artifact_by_path(release_manifest, filename)
         if listed is None or not (

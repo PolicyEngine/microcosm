@@ -25,22 +25,24 @@ from tools.generate_nz_target_references import SPEC, _selector
 
 _QES_JUNE_2025_HASH = "25053dcbd343320cad72e2896475eaebaf5f5bb0b5965ca788506ca15efcea30"
 _QES_JUNE_2026_HASH = "1af2e7e37f1c108a2656842cf1f519c903e1a982bcdc03ee02d0ad888ebc3a97"
-_QES_SEPTEMBER_2026_HASH = "d6fb9a947185551292dd6e81a527d994615ae15053b800a11e364ddb915626f3"
+_QES_SEPTEMBER_2026_HASH = (
+    "d6fb9a947185551292dd6e81a527d994615ae15053b800a11e364ddb915626f3"
+)
 _TREASURY_HASH = "e2486375dde515d0722f8c3022f481804bb014beb83c81b8bfc99bc9426544d9"
 _OPERANDS = (
-    (12028, "2023-Q2", "cfbce1343aa646fce0411631", "1502.27"),
-    (12030, "2023-Q3", "f9f4f127d080fe2f06617947", "1528.92"),
-    (12032, "2023-Q4", "fb5938810b7b37ae8534e5f7", "1556.16"),
-    (12034, "2024-Q1", "854e91ec1dd95e396659ad8e", "1563.54"),
-    (12036, "2024-Q2", "c07fd9ce3137fa20386bafe0", "1586.32"),
-    (12038, "2024-Q3", "d5556ef840710807f613f744", "1595.11"),
-    (12040, "2024-Q4", "245872b74d3fa4c5d3ff76ab", "1622.73"),
-    (12044, "2025-Q2", "e8b5cdf88ef225693d90ab7d", "1652.72"),
-    (12046, "2025-Q3", "2cc4746a60d99a9ec89bd329", "1661.12"),
-    (12048, "2025-Q4", "f6a6066ab1b1efdb6a8c0d37", "1681.06"),
-    (12050, "2026-Q1", "a8640856bd04c28d42ed22fa", "1685.39"),
-    (12052, "2026-Q2", "b7af729aa786dd45cfec097e", "1700.68"),
-    (12054, "2026-Q3", "8eacd5e7db3db27d35aa128a", "1714.86"),
+    ("2023-Q2", "cfbce1343aa646fce0411631", "1502.27"),
+    ("2023-Q3", "f9f4f127d080fe2f06617947", "1528.92"),
+    ("2023-Q4", "fb5938810b7b37ae8534e5f7", "1556.16"),
+    ("2024-Q1", "854e91ec1dd95e396659ad8e", "1563.54"),
+    ("2024-Q2", "c07fd9ce3137fa20386bafe0", "1586.32"),
+    ("2024-Q3", "d5556ef840710807f613f744", "1595.11"),
+    ("2024-Q4", "245872b74d3fa4c5d3ff76ab", "1622.73"),
+    ("2025-Q2", "e8b5cdf88ef225693d90ab7d", "1652.72"),
+    ("2025-Q3", "2cc4746a60d99a9ec89bd329", "1661.12"),
+    ("2025-Q4", "f6a6066ab1b1efdb6a8c0d37", "1681.06"),
+    ("2026-Q1", "a8640856bd04c28d42ed22fa", "1685.39"),
+    ("2026-Q2", "b7af729aa786dd45cfec097e", "1700.68"),
+    ("2026-Q3", "8eacd5e7db3db27d35aa128a", "1714.86"),
 )
 _TY2024 = ("2023-Q2", "2023-Q3", "2023-Q4", "2024-Q1")
 _TY2026 = ("2025-Q2", "2025-Q3", "2025-Q4", "2026-Q1")
@@ -113,7 +115,7 @@ def build_aging_declarations(artifact, *, package_dir=SPEC):
     feed_pin = chronicle_feed_identity(feed_pin)
     facts_by_key = {fact["aggregate_fact_key"]: fact for fact in artifact.facts}
     qes = {}
-    for _line, period, suffix, expected in _OPERANDS:
+    for period, suffix, expected in _OPERANDS:
         fact = facts_by_key[f"ledger.aggregate_fact.v2:{suffix}"]
         if str(fact["value"]) != expected or fact["period"]["value"] != period:
             raise ValueError(f"Reviewed QES operand changed for {period}")

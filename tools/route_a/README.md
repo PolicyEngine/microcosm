@@ -464,6 +464,21 @@ both gate preflights as `BLOCKED`, permits the build, and ends with exit 4:
 after a run without `--certify`, with `ROUTE_A_BUILT.json`; after
 certification, with `ROUTE_A_BLOCKED.json` instead of `ROUTE_A_DONE.json`.
 
+The release stage compiles its targets in a pool of worker processes sized
+when compilation starts (see [the release build
+rule](../../docs/us-release-build-rule.md#target-compilation-in-the-worker-pool));
+`MICROCOSM_TARGET_COMPILATION_WORKERS` in `route_a.env` (a number of
+workers, or `serial`) overrides it, and the driver exports it. The stage's
+110 GiB RSS cap counts the workers too. The formula keeps the release
+process's footprint when compilation starts, the base target columns it
+fills, 1 GiB for results waiting and the workers' caps within the memory
+budget, 75% of the machine's memory by default (96 GiB on the 128 GiB build
+Mac); on a machine over about 147 GiB, `MICROCOSM_MEMORY_BUDGET=100GiB`
+keeps that within the limit, as for certification below. A count set in the
+variable is not held to the budget, with each worker capped at 6 GiB or
+more, so it can plan past it; no more workers start than units may run at
+once (10 at 2,000-household batches), whatever the count.
+
 Every stage runs through the supervisor's admission check and limits:
 
 | Stage | RSS cap (GiB) | RAM admission (GiB) | Disk admission (GiB) | Wall limit (seconds) | CPU limit (seconds) |

@@ -19,6 +19,8 @@ import types
 from fractions import Fraction
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from microcosm.build import host_resources
 from test_support.paths import paths_for
@@ -716,3 +718,139 @@ def test_the_loader_reads_available_memory_through_psutil(tmp_path) -> None:
     )
     assert completed.returncode == 0, completed.stderr
     assert int(completed.stdout) <= 3 * GIB
+
+
+# --- the memory ceiling and its floor (microcosm#1815) ---------------------------------
+
+
+def test_the_lowest_limit_on_the_process_cgroup_and_those_above_it_is_read(
+    tmp_path,
+) -> None:
+    """cgroup v2: the process sits in /a/b. The root sets no limit, /a sets 8
+    GiB and /a/b 16 GiB, so the process may use 8 GiB: the root's reading
+    alone gives none. A sibling's lower limit binds nothing, and a root limit
+    below both wins."""
+
+    _write(tmp_path, "memory.max", "max")
+    _write(tmp_path, "a/memory.max", str(8 * GIB))
+    _write(tmp_path, "a/b/memory.max", str(16 * GIB))
+    _write(tmp_path, "c/memory.max", str(1 * GIB))
+    lowest = host_resources.lowest_cgroup_memory_limit_bytes
+    assert host_resources.cgroup_memory_limit_bytes(tmp_path) is None
+    assert lowest(tmp_path, process_cgroup="0::/a/b") == 8 * GIB
+    assert lowest(tmp_path, process_cgroup="0::/a") == 8 * GIB
+    assert lowest(tmp_path, process_cgroup="0::/c") == 1 * GIB
+    assert lowest(tmp_path, process_cgroup="0::/") is None
+    # With a root and no membership only the root is read.
+    assert lowest(tmp_path) is None
+    _write(tmp_path, "memory.max", str(4 * GIB))
+    assert lowest(tmp_path, process_cgroup="0::/a/b") == 4 * GIB
+    assert lowest(tmp_path) == 4 * GIB
+    # A path that climbs out of the tree is not followed.
+    assert lowest(tmp_path, process_cgroup="0::/a/../c") == 4 * GIB
+
+
+def test_a_cgroup_v1_memory_hierarchy_is_walked_by_its_own_line(tmp_path) -> None:
+    _write(tmp_path, "memory/memory.limit_in_bytes", str(2**63 - 4096))
+    _write(tmp_path, "memory/x/memory.limit_in_bytes", str(6 * GIB))
+    _write(tmp_path, "memory/x/y/memory.limit_in_bytes", str(2**63 - 4096))
+    membership = "12:cpu,cpuacct:/other\n5:memory:/x/y\n1:name=systemd:/x/y"
+    assert (
+        host_resources.lowest_cgroup_memory_limit_bytes(
+            tmp_path, process_cgroup=membership
+        )
+        == 6 * GIB
+    )
+    assert (
+        host_resources.lowest_cgroup_memory_limit_bytes(
+            tmp_path, process_cgroup="12:cpu,cpuacct:/x/y"
+        )
+        is None
+    )
+
+
+@settings(max_examples=200, deadline=None)
+@given(
+    limits=st.lists(
+        st.one_of(st.none(), st.integers(min_value=1, max_value=512)),
+        min_size=1,
+        max_size=6,
+    ),
+    depth=st.integers(min_value=0, max_value=5),
+)
+def test_the_lowest_limit_is_the_least_of_the_chains_limits(
+    tmp_path_factory, limits, depth
+) -> None:
+    """Any chain of nested cgroups with any limits (None for ``max``): from a
+    process ``depth`` levels down, the reading is the least limit on the root
+    and on each cgroup down to its own, and no limit below it is read."""
+
+    root = tmp_path_factory.mktemp("cgroup")
+    names = [f"level{number}" for number in range(1, len(limits))]
+    for level, limit in enumerate(limits):
+        relative = "/".join([*names[:level], "memory.max"])
+        _write(root, relative, "max" if limit is None else str(limit * GIB))
+    depth = min(depth, len(names))
+    on_chain = [limit for limit in limits[: depth + 1] if limit is not None]
+    expected = min(on_chain) * GIB if on_chain else None
+    membership = "0::/" + "/".join(names[:depth])
+    assert (
+        host_resources.lowest_cgroup_memory_limit_bytes(root, process_cgroup=membership)
+        == expected
+    )
+
+
+def test_the_memory_ceiling_names_its_source(tmp_path) -> None:
+    ceiling = host_resources.memory_ceiling
+    assert ceiling(
+        physical_memory_bytes=96 * GIB, cgroup_root=tmp_path, environ={}
+    ) == (96 * GIB, "physical_memory")
+    _write(tmp_path, "slice/memory.max", str(32 * GIB))
+    assert ceiling(
+        physical_memory_bytes=96 * GIB,
+        cgroup_root=tmp_path,
+        environ={},
+        process_cgroup="0::/slice",
+    ) == (32 * GIB, "cgroup_limit")
+    # A limit above the machine's memory binds nothing.
+    assert ceiling(
+        physical_memory_bytes=16 * GIB,
+        cgroup_root=tmp_path,
+        environ={},
+        process_cgroup="0::/slice",
+    ) == (16 * GIB, "physical_memory")
+    # A Modal stage container's request is the figure, whatever the cgroups say.
+    assert ceiling(
+        physical_memory_bytes=96 * GIB,
+        cgroup_root=tmp_path,
+        environ=_modal(memory_mib=112 * 1024),
+        process_cgroup="0::/slice",
+    ) == (112 * GIB, "modal_request")
+    assert set(host_resources.MEMORY_SOURCE_TEXT) == {
+        "physical_memory",
+        "cgroup_limit",
+        "modal_request",
+    }
+
+
+@pytest.mark.parametrize(
+    ("floor", "reading", "passed", "fragment"),
+    [
+        (72, (96 * GIB, "physical_memory"), True, "96.0 GiB (this machine's"),
+        (72, (72 * GIB, "physical_memory"), True, "floor 72 GiB"),
+        (72, (64 * GIB, "cgroup_limit"), False, "(a control group's memory limit)"),
+        (72, (64 * GIB, "modal_request"), False, "too little for the build's peak"),
+        (72, None, False, "could not be read; floor 72 GiB"),
+        (0, None, True, "could not be read; no floor"),
+        (0, (1 * GIB, "physical_memory"), True, "floor 0 GiB"),
+        (float("nan"), (96 * GIB, "physical_memory"), False, "not a finite number"),
+        (float("inf"), (96 * GIB, "physical_memory"), False, "not a finite number"),
+    ],
+)
+def test_the_memory_floor_check(floor, reading, passed, fragment) -> None:
+    verdict = host_resources.check_memory_floor(
+        floor, reading=reading, need="the build's peak", option="--min-memory-gib"
+    )
+    assert verdict.passed is passed
+    assert fragment in verdict.detail
+    assert ("--min-memory-gib" in verdict.detail) is (not passed)

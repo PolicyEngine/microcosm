@@ -259,6 +259,8 @@ def test_us_emitter_starts_before_dirty_worktree_refusal(monkeypatch) -> None:
             release_id="release-id",
             dry_run_gates_report=None,
             maximum_microsim_batch_size=None,
+            # The parser's default: not a sample build.
+            sample=None,
         ),
     )
     monkeypatch.setattr(builder._ReleaseDryRun, "start", lambda args, argv: None)
@@ -7215,6 +7217,36 @@ def _run_dry_run_release(
         assert degenerate.passed is True
 
 
+#: What the harness's certification records as its comparison with a build
+#: of the national release, in place of downloading one and scoring both
+#: (microcosm#1889; tested in test_us_certification_scores_against_national_release).
+STUB_CERTIFICATION_COMPARISON = {
+    "comparison_build": {"build": "stub national build", "selection": "current"},
+    "scorecard": {"path": "us_certification_comparison.json", "sha256": "0" * 64},
+    "summary": {"decision": "owner_decides_flip"},
+}
+
+
+def _stub_certification_comparison(builder, monkeypatch) -> list[str]:
+    """Certify with no Hub and no scoring tool: stand-ins check and score the
+    comparison, and the list they return records the order they ran in."""
+
+    ran: list[str] = []
+
+    def prepare(record, certification):
+        ran.append("prepared")
+        return "prepared comparison"
+
+    def score(record, comparison, *, certification, post_export_pooling, telemetry):
+        assert comparison == "prepared comparison"
+        ran.append("scored")
+        return dict(STUB_CERTIFICATION_COMPARISON)
+
+    monkeypatch.setattr(builder, "_prepare_certification_comparison", prepare)
+    monkeypatch.setattr(builder, "_score_against_comparison_build", score)
+    return ran
+
+
 def _assert_a_refused_certification_keeps_its_manifests(
     builder, monkeypatch, *, captured, out: Path, release_dir: Path
 ) -> None:
@@ -7554,6 +7586,7 @@ def _run_green_register_release(
         "validate_evidence_release_dir",
         lambda directory: evidence_validated.append(Path(directory)),
     )
+    compared = _stub_certification_comparison(builder, monkeypatch)
 
     if evidence_failure is not None:
         _certify_a_failed_build_as_evidence(
@@ -7611,6 +7644,7 @@ def _run_green_register_release(
         "command": "tools/certify_us_national_build.py",
         "overrides": ["--allow-incomplete-reform-validation"],
     }
+    assert compared == ["prepared", "scored"]
     assert captured["terminal_gate_events"] == [
         "input_coverage",
         "input_mass_parity",
@@ -7719,6 +7753,7 @@ def _run_green_register_release(
                 "build": release_id,
                 "sha256": build_record["record_sha256"],
             },
+            "comparison": STUB_CERTIFICATION_COMPARISON,
         }
     assert release_manifest["built_at"] == build_record["built_at"]
     assert build_manifest["created_at"] == build_record["built_at"]
@@ -8400,6 +8435,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     if terminal_mode == "merge":
         # An export audit that errors on a failed build joins its failures.
         def failing_export_audit(path, result, target_specs, **kwargs):
+            captured["export_audit_kwargs"] = kwargs
             raise AssertionError("export audit sentinel")
 
         monkeypatch.setattr(
@@ -10536,6 +10572,16 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         ]
         assert failed_record["terminal_gate_failures"][-2:] == integrity
         assert failed_record["artifact_integrity_failures"] == integrity
+        # The build compiles its targets, and its export audit the export's,
+        # in the shared worker pool, with batch files under the build's --out
+        # (tracker task 2.3 · 1).
+        for request in (
+            captured["materialize_kwargs"]["target_compilation_workers"],
+            captured["export_audit_kwargs"]["target_compilation_workers"],
+        ):
+            assert request.batch_parent == (
+                out / builder.US_TARGET_COMPILATION_BATCH_DIRECTORY
+            )
         assert captured["refusal_type"] == "RuntimeError"
     else:
         assert failed_record["artifact_integrity_failures"] == []
@@ -22046,6 +22092,8 @@ def test_a_build_that_must_send_telemetry_stops_before_any_input_without_an_emit
             dry_run_gates_report=None,
             out=output,
             maximum_microsim_batch_size=None,
+            # The parser's default: not a sample build.
+            sample=None,
         ),
     )
 
@@ -22298,9 +22346,10 @@ def test_the_build_record_carries_what_certification_reads(tmp_path: Path) -> No
     # A build has no tier (microcosm#1585 item 11): the record names no
     # release, no evidence_release setting and no owner patterns, and its
     # own directory is build_dir.
-    assert payload["schema_version"] == 4
-    # Schema 4 carries the build run's resource plan (tracker task 1.8 · 4),
-    # which certification puts in the manifests beside its own.
+    assert payload["schema_version"] == 5
+    # Schema 4 added the build run's resource plan (tracker task 1.8 · 4),
+    # which certification puts in the manifests beside its own; schema 5
+    # added the feed's path and its target-period options (microcosm#1889).
     assert payload.get("resource_plan") == BUILD_RESOURCE_PLAN
     assert getattr(record, "resource_plan", None) == BUILD_RESOURCE_PLAN
     assert "release" not in payload
@@ -22454,8 +22503,63 @@ def test_the_build_run_sends_and_records_its_resource_plan() -> None:
     assert ast.unparse(assignment.value) == (
         "_release_resource_plan(host_resources.report_resource_budget(args), "
         "options=args, "
-        "maximum_microsim_batch_size=args.maximum_microsim_batch_size)"
+        "maximum_microsim_batch_size=args.maximum_microsim_batch_size, "
+        "sample=args.sample)"
     )
+
+
+def test_a_sample_builds_resource_plan_records_its_sample() -> None:
+    """Tracker task 2.6 · 1: a sample build (--sample-receipt) records the
+    fraction and the households of its sample in its resource plan, so its
+    telemetry's stage costs are kept apart from full builds'."""
+    builder = _load_builder_module()
+    budget = builder.host_resources.resource_budget(
+        {}, total_memory_bytes=32 * 2**30, usable_cores=6
+    )
+    receipt = {
+        "receipt": {"path": "/sample/sample_receipt.json", "sha256": "a" * 64},
+        "sampled_h5_sha256": "b" * 64,
+        "full_base_sha256": "c" * 64,
+        "fraction": 0.05,
+        "seed": 0,
+        "households": 17_646,
+        "source_households": 8_268,
+    }
+    plan = builder._release_resource_plan(
+        budget, options=None, maximum_microsim_batch_size=500, sample=receipt
+    )
+    assert plan.get("sample") == {"fraction": 0.05, "households": 17_646}
+    full = builder._release_resource_plan(
+        budget, options=None, maximum_microsim_batch_size=2_000, sample=None
+    )
+    assert "sample" not in full
+
+
+def test_a_sample_receipt_of_the_whole_base_records_no_sample() -> None:
+    """The sampler accepts a fraction of 1 (review round 1 of tracker task
+    2.6 · 1). Its receipt is the whole base, recorded as no sample, as the
+    local-area release records a full-size --sample-fraction; the build
+    goes on as it did before plans recorded samples."""
+    builder = _load_builder_module()
+    budget = builder.host_resources.resource_budget(
+        {}, total_memory_bytes=32 * 2**30, usable_cores=6
+    )
+    receipt = {
+        "receipt": {"path": "/sample/sample_receipt.json", "sha256": "a" * 64},
+        "sampled_h5_sha256": "b" * 64,
+        "full_base_sha256": "c" * 64,
+        "fraction": 1.0,
+        "seed": 0,
+        "households": 352_918,
+        "source_households": 165_360,
+    }
+    try:
+        plan = builder._release_resource_plan(
+            budget, options=None, maximum_microsim_batch_size=2_000, sample=receipt
+        )
+    except ValueError as error:
+        pytest.fail(f"a receipt at fraction 1 stopped the build's plan: {error}")
+    assert "sample" not in plan
 
 
 def test_a_release_resource_plan_names_the_microsimulation_batch_size(
@@ -23090,10 +23194,13 @@ class _ScoringStartedError(Exception):
 def _certify_until_scoring(builder, monkeypatch) -> list[Path]:
     """Let certify_main run at the build's commit, from a clean worktree, with
     a recording progress handle, and stop it where it would start scoring.
-    Returns the H5 each attempt would have scored."""
+    Returns the H5 each attempt would have scored. The comparison with a
+    build of the national release, whose inputs certification checks before
+    it scores, is a stand-in (:func:`_stub_certification_comparison`)."""
     monkeypatch.setattr(builder, "_git_dirty_paths", lambda **_: [])
     monkeypatch.setattr(builder, "_git_output", lambda *args: "c" * 40)
     _stub_certify_telemetry(builder, monkeypatch)
+    _stub_certification_comparison(builder, monkeypatch)
     opened: list[Path] = []
 
     def open_scorer(plan, dataset_path, **_options):

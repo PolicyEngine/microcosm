@@ -563,12 +563,14 @@ lists, which do not include these two.
 - `--memory-budget`: the memory a build may plan to use, a share of total memory
   from 0 to 1 (`0.75` when unset, decision 1.1 · 2) or an amount such as
   `24GiB`. A bare number above 1, and a budget above total memory, are refused.
-  Today it sizes the post-export scoring pool only (`plan_post_export_workers`);
-  task 2.6 · 2's planner will read it for every stage.
+  Today it sizes the post-export scoring pool (`plan_post_export_workers`) and
+  the target compilation pool (`plan_target_compilation_workers`); task
+  2.6 · 2's planner will read it for every stage.
 - `--max-cores N`: the most threads any library may use, and the most cores the
-  post-export pool's formula plans for (N − 1 workers at most, and at least
-  one; a count set in `MICROCOSM_POST_EXPORT_WORKERS`, `POPULACE_FIT_N_JOBS` or
-  `POPULACE_FIT_PREDICT_WORKERS` is used as given). The thread count becomes
+  post-export and target compilation pools' formulas plan for (N − 1 workers
+  at most, and at least one; a count set in `MICROCOSM_POST_EXPORT_WORKERS`,
+  `MICROCOSM_TARGET_COMPILATION_WORKERS`, `POPULACE_FIT_N_JOBS` or
+  `POPULACE_FIT_PREDICT_WORKERS` is not lowered to N). The thread count becomes
   the smaller of N and `MICROCOSM_THREADS` or the release default; a variable
   already above N is lowered to N (each level of an `OMP_NUM_THREADS` list),
   and a `MICROCOSM_THREADS` above N is refused. N binds only below the
@@ -618,8 +620,8 @@ that scores the written H5, the post-export workers it chose. The run's first
 telemetry event carries it (`details.identity.resource_plan`), and:
 
 - the national release's build run records its plan in `build_record.json`
-  (schema 4; certification refuses a schema 3 record and names the code that
-  built it), and certification writes it, with its own plan, into both
+  (schema 4 added it; certification refuses a record of another schema and
+  names the code that built it), and certification writes it, with its own plan, into both
   manifests as `resource_plan` (`build` and `certification`);
 - the local-area release keeps each invocation's plan, with the stages it
   finished, in `resource_plans.json` in its checkpoint directory, so stages
