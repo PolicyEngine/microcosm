@@ -1643,7 +1643,7 @@ def test_the_current_build_cannot_be_withdrawn() -> None:
     assert not outcome.succeeded
     assert outcome.receipt["error_code"] == "WITHDRAWING_CURRENT_BUILD"
     assert outcome.as_json()["withdrawn"] is False
-    assert "--promote" in outcome.explanation()
+    assert "microcosm-promote-release-build" in outcome.explanation()
     entry = _record(client)["releases"][UK_NATIONAL_RELEASE_ID]
     assert entry["builds"][UK_EARLIER_BUILD]["withdrawn"] is False
 

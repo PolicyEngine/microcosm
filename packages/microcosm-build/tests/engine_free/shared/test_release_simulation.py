@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import h5py
 import numpy as np
@@ -253,8 +254,10 @@ def test_the_load_check_installs_microcosm_data_from_this_checkout() -> None:
 
     assert (data_project / "pyproject.toml").is_file()
     assert (diagnostics_project / "pyproject.toml").is_file()
-    assert ["--with", str(data_project)] == command[10:12]
-    assert ["--with", str(diagnostics_project)] == command[12:14]
+    # Editable, so the environment runs this checkout's code, never a wheel
+    # uv cached from an earlier commit.
+    assert ["--with-editable", str(data_project)] == command[10:12]
+    assert ["--with-editable", str(diagnostics_project)] == command[12:14]
 
 
 # --- Running it, and its verdict --------------------------------------------
@@ -395,6 +398,82 @@ def test_the_simulation_refuses_when_the_environment_fails(
     assert report.status == "refused"
     assert "exited with 2" in report.reason
     assert "failed to install" in report.reason
+
+
+def test_a_refused_environment_is_reported_on_one_line(tmp_path, monkeypatch) -> None:
+    """The refusal quotes the environment's last stderr line; the whole tail
+    stays in the JSON result."""
+    plan = _us_plan()
+    dataset = tmp_path / US_DATASET
+    dataset.write_bytes(b"h5")
+
+    def run(argv, *, timeout):
+        return release_simulation.CommandResult(
+            exit_code=1,
+            stderr=(
+                "Resolved 40 packages\n"
+                "error: No solution found when resolving: policyengine-us==9.9.9\n"
+            ),
+        )
+
+    monkeypatch.setattr(release_simulation, "_run_in_environment", run)
+
+    report = release_simulation.simulate(plan, {US_DATASET: dataset}, uv="uv")
+
+    assert "\n" not in report.reason
+    assert "No solution found" in report.reason
+    assert "Resolved 40 packages" in report.as_json()["datasets"][0]["stderr"]
+
+
+@pytest.mark.parametrize(
+    ("variables", "expected"),
+    [
+        ({"HUGGINGFACE_TOKEN": "token-b"}, "token-b"),
+        ({"HF_TOKEN": "token-a", "HUGGINGFACE_TOKEN": "token-b"}, "token-a"),
+    ],
+)
+def test_the_environment_gets_the_credential_the_command_uses(
+    monkeypatch, variables, expected
+) -> None:
+    """huggingface_hub reads HF_TOKEN only; the command also accepts
+    HUGGINGFACE_TOKEN, so the environment gets it as HF_TOKEN."""
+    for name in ("HF_TOKEN", "HUGGINGFACE_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in variables.items():
+        monkeypatch.setenv(name, value)
+    seen: list[dict] = []
+
+    def run(argv, **kwargs):
+        seen.append(kwargs["env"])
+        return SimpleNamespace(returncode=0, stderr="")
+
+    monkeypatch.setattr(release_simulation.subprocess, "run", run)
+
+    release_simulation._run_in_environment(["uv"], timeout=1.0)
+
+    assert seen[0]["HF_TOKEN"] == expected
+
+
+def test_the_sample_keeps_object_columns_of_a_fixed_format_file(tmp_path) -> None:
+    """The US writer stores a nullable Boolean with missing values as an
+    object column in the fixed format; the sample keeps it as the model
+    reads it."""
+    source, sample = tmp_path / "us.h5", tmp_path / "sample.h5"
+    _us_like_file(source)
+    with pd.HDFStore(source, mode="a") as store:
+        household = store["household"]
+        household["is_homeowner"] = [True, None, False] * 3 + [None]
+        store.put("household", household, format="fixed")
+
+    release_simulation_script.write_sample(
+        source, sample, households=10, seed=release_simulation.SAMPLE_SEED
+    )
+
+    with pd.HDFStore(sample, mode="r") as store:
+        values = store["household"]["is_homeowner"].tolist()
+    assert sorted(values, key=repr) == sorted(
+        [True, None, False] * 3 + [None], key=repr
+    )
 
 
 def test_a_passing_simulation_says_its_totals_on_one_line(

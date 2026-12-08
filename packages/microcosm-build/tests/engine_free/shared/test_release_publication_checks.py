@@ -699,6 +699,53 @@ def test_the_promote_command_takes_skip_simulation_with_its_reason(
     assert "rolling back after an incident" in output.err
 
 
+def test_a_registry_promotion_with_skip_simulation_needs_no_environment(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """Skipping the simulation skips the throwaway environment altogether:
+    the check after the promotion reads releases.json instead of loading the
+    build, and uv need not be installed."""
+    client, _ = _promotion(tmp_path, monkeypatch, REGISTRY_RELEASE)
+    environment = FakeEnvironment().install(monkeypatch, client)
+
+    def no_uv():
+        raise ValueError("uv is not installed")
+
+    monkeypatch.setattr(release_simulation, "find_uv", no_uv)
+
+    exit_code = release_publication.promote_main(
+        [REPOSITORY, REGISTRY_RELEASE, BUILD, "--skip-simulation", "no PyPI here"]
+    )
+
+    output = capsys.readouterr()
+    assert exit_code == 0, output.err
+    assert environment.calls == []
+    check = json.loads(output.out)["check_after_hand_over"]
+    assert check["check"] == "releases_json"
+    assert check["passed"] is True
+
+
+def test_releases_json_is_read_fresh_from_the_hub(tmp_path, monkeypatch) -> None:
+    """A check after a promotion must not compare against a cached copy from
+    before it."""
+    record = tmp_path / "releases.json"
+    record.write_text(
+        json.dumps({"schema_version": 1, "default": None, "releases": {}})
+    )
+    requests: list[dict] = []
+
+    class Hub:
+        def hf_hub_download(self, **kwargs):
+            requests.append(kwargs)
+            return str(record)
+
+    monkeypatch.setattr(release_publication, "_hub_api", Hub)
+
+    release_publication._releases_record(REPOSITORY)
+
+    assert [request.get("force_download") for request in requests] == [True]
+
+
 def test_the_promote_command_refuses_a_release_without_build_folders(
     capsys,
 ) -> None:
