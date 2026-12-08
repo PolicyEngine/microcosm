@@ -12,6 +12,7 @@ These tests start no ``uv`` environment and never reach the Hub.
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -205,9 +206,48 @@ def test_a_build_without_a_dataset_file_is_refused() -> None:
         release_simulation.plan_simulation(release_manifest, build_manifest)
 
 
-def test_a_build_manifest_without_its_python_version_is_refused() -> None:
-    release_manifest, build_manifest = _manifests()
-    del build_manifest["runtime"]["python"]
+def test_a_build_recording_python_under_code_runtime_is_simulated_under_it() -> None:
+    """US source enrichments (SPM-role, receipt-donor) and compatibility
+    recertifications record Python only under ``code.runtime``."""
+    release_manifest, _ = _manifests(release_type="source_enrichment")
+    build_manifest = {
+        "build": BUILD,
+        "code": {"git_commit": "0" * 40, "runtime": {"python": "3.13.9"}},
+        "release_type": "source_enrichment",
+    }
+
+    plan = release_simulation.plan_simulation(release_manifest, build_manifest)
+
+    assert plan.environment.python == "3.13"
+    assert plan.environment.as_json()["python_from"] == "code.runtime.python"
+
+
+def test_a_build_recording_no_python_is_simulated_under_the_commands_python() -> None:
+    """UK dense builds record their model and core versions but no Python."""
+    release_manifest, _ = _manifests(
+        "microcosm-uk-2024-25-dense",
+        model=("policyengine-uk", "2.162.12"),
+        core="3.33.3",
+    )
+    build_manifest = {
+        "runtime": {
+            "microcosm-data": "0.1.0",
+            "policyengine-core": "3.33.3",
+            "policyengine-uk": "2.162.12",
+        },
+        "code": {"git_commit": "0" * 40, "git_dirty": False},
+    }
+
+    plan = release_simulation.plan_simulation(release_manifest, build_manifest)
+
+    running = f"{sys.version_info.major}.{sys.version_info.minor}"
+    assert plan.environment.python == running
+    assert plan.environment.as_json()["python_from"] == "command"
+    assert "the build records none" in plan.environment.describe()
+
+
+def test_a_build_manifest_with_an_unreadable_python_version_is_refused() -> None:
+    release_manifest, build_manifest = _manifests(python="three")
 
     with pytest.raises(ValueError, match="runtime.python"):
         release_simulation.plan_simulation(release_manifest, build_manifest)
@@ -423,6 +463,55 @@ def test_a_refused_environment_is_reported_on_one_line(tmp_path, monkeypatch) ->
     assert "\n" not in report.reason
     assert "No solution found" in report.reason
     assert "Resolved 40 packages" in report.as_json()["datasets"][0]["stderr"]
+
+
+def test_an_output_error_of_several_lines_is_reported_on_one_line(
+    tmp_path, monkeypatch
+) -> None:
+    """policyengine-core joins VariableNotFoundError's message over several
+    lines; the refusal quotes its first, and the JSON result keeps it all."""
+    plan = _us_plan()
+    dataset = tmp_path / US_DATASET
+    dataset.write_bytes(b"h5")
+    error = (
+        "VariableNotFoundError: You tried to calculate or to set a value for "
+        "variable 'eitc', but it was not found in the loaded tax and benefit "
+        "system (policyengine-us@2.0.0).\n"
+        "Are you sure you spelled 'eitc' correctly?\n"
+        "If this code used to work and suddenly does not, this is most "
+        "probably linked to an update of the tax and benefit system."
+    )
+    outputs = _passing_outputs(plan, eitc={"total": None, "missing": 0, "error": error})
+    _runner(monkeypatch, outputs=outputs)
+
+    report = release_simulation.simulate(plan, {US_DATASET: dataset}, uv="uv")
+
+    assert report.status == "refused"
+    assert "\n" not in report.reason
+    assert "'eitc', but it was not found" in report.reason
+    recorded = report.as_json()["datasets"][0]["outputs"]["eitc"]["error"]
+    assert "spelled 'eitc' correctly" in recorded
+
+
+def test_a_file_error_of_several_lines_is_reported_on_one_line(
+    tmp_path, monkeypatch
+) -> None:
+    plan = _us_plan()
+    dataset = tmp_path / US_DATASET
+    dataset.write_bytes(b"h5")
+    error = (
+        "HDF5ExtError: HDF5 error back trace\n\n"
+        '  File "H5F.c", line 620, in H5Fopen\n'
+        "    unable to open file\n"
+    )
+    _runner(monkeypatch, outputs={}, error=error)
+
+    report = release_simulation.simulate(plan, {US_DATASET: dataset}, uv="uv")
+
+    assert report.status == "refused"
+    assert "\n" not in report.reason
+    assert "HDF5ExtError: HDF5 error back trace" in report.reason
+    assert "unable to open file" in report.as_json()["datasets"][0]["error"]
 
 
 @pytest.mark.parametrize(

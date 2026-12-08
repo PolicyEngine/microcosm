@@ -468,6 +468,32 @@ def test_a_current_upload_the_hub_holds_differently_says_to_promote_the_previous
     )
 
 
+def test_a_hash_check_that_could_not_run_says_to_repeat_it_not_to_withdraw(
+    tmp_path, monkeypatch
+) -> None:
+    """A withdrawal cannot be undone, so a comparison that never ran must not
+    advise one."""
+    release_dir, _ = _upload_setup(tmp_path, monkeypatch)
+    client = _landing_client()
+    hub = _hub_with_upload(tmp_path, monkeypatch, release_dir, client)
+
+    def unreachable(**_arguments):
+        raise OSError("504 Gateway Timeout")
+
+    monkeypatch.setattr(hub, "get_paths_info", unreachable)
+    FakeEnvironment().install(monkeypatch)
+
+    outcome = release_publication.publish_release_build(release_dir, client=client)
+
+    assert not outcome.succeeded
+    check = outcome.as_json()["check_after_hand_over"]
+    assert check["passed"] is False
+    assert check["compared"] is False
+    assert "504 Gateway Timeout" in outcome.explanation()
+    assert "microcosm-withdraw-release-build" not in outcome.explanation()
+    assert "nothing is known to differ" in outcome.explanation()
+
+
 # --- Promotion ----------------------------------------------------------------
 
 
@@ -588,6 +614,64 @@ def test_a_promotion_load_does_not_return_exits_1_and_says_what_to_do(
         f"{PREVIOUS_BUILD}" in output.err
     )
     assert [type(request) for request in client.release_requests] == [PromoteBuild]
+
+
+def test_a_load_check_that_could_not_run_keeps_the_environments_stderr(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    client, _ = _promotion(tmp_path, monkeypatch, REGISTRY_RELEASE)
+    environment = FakeEnvironment().install(monkeypatch, client)
+    simulate = environment.run
+
+    def run(argv, *, timeout):
+        arguments = argv[argv.index(str(release_simulation.SCRIPT)) + 1 :]
+        if arguments[0] != "load":
+            return simulate(argv, timeout=timeout)
+        return release_simulation.CommandResult(
+            exit_code=1,
+            stderr=(
+                "Traceback (most recent call last):\n"
+                '  File "microcosm/data/release.py", line 40, in load\n'
+                "OSError: [Errno 28] No space left on device\n"
+            ),
+        )
+
+    monkeypatch.setattr(release_simulation, "_run_in_environment", run)
+
+    exit_code = release_publication.promote_main([REPOSITORY, REGISTRY_RELEASE, BUILD])
+
+    output = capsys.readouterr()
+    assert exit_code == 1
+    check = json.loads(output.out)["check_after_hand_over"]
+    assert check["check"] == "load"
+    assert check["compared"] is False
+    assert "No space left on device" in check["detail"]
+    assert "microcosm/data/release.py" in check["stderr"]
+    assert "nothing is known to differ" in output.err
+    assert "microcosm-withdraw-release-build" not in output.err
+
+
+def test_a_registry_promotion_without_the_load_checks_needs_is_refused_first(
+    tmp_path, monkeypatch
+) -> None:
+    """The load check needs this checkout's project folders and uv; a
+    promotion without them is refused before its simulation, which can take
+    an hour."""
+    client, _ = _promotion(tmp_path, monkeypatch, REGISTRY_RELEASE)
+    environment = FakeEnvironment().install(monkeypatch, client)
+
+    def no_projects():
+        raise ValueError("microcosm-data's project folder is not here")
+
+    monkeypatch.setattr(release_simulation, "microcosm_data_projects", no_projects)
+
+    with pytest.raises(ValueError, match="project folder"):
+        release_publication.promote_build(
+            REPOSITORY, REGISTRY_RELEASE, BUILD, client=client
+        )
+
+    assert environment.calls == []
+    assert client.release_requests == []
 
 
 def test_a_promotion_of_another_release_checks_releases_json(
