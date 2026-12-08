@@ -1242,7 +1242,8 @@ def build_annual_static_aging(
     together; given, each receipt also compares the weights' growth with
     CBO's (:func:`_vintage_record`). Each year's receipt records the weight
     shift from the base weights, the distance over persons beside its lower
-    bound, the skipped cells, the bounds rung under the ladder, household
+    bound, the skipped cells, the cells whose source counts zero in both years
+    (each keeps the base count), the bounds rung under the ladder, household
     composition (:func:`composition_diagnostics`) and state and county share
     drift. A complete candidate is not a certified release. Existing output directories are never reused,
     including failed attempts. A failure preserves its partial artifacts and
@@ -1671,6 +1672,9 @@ def build_annual_static_aging(
                     "skipped_cells": None
                     if projection.skipped_cells is None
                     else projection.skipped_cells.to_dict(orient="records"),
+                    "zero_source_cells": None
+                    if projection.zero_source_cells is None
+                    else projection.zero_source_cells.to_dict(orient="records"),
                     "bounds": None
                     if projection.bounds is None
                     else projection.bounds.to_dict(),

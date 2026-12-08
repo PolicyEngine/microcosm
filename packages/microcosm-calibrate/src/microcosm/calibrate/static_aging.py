@@ -286,6 +286,11 @@ class NestedMargin:
     count times the projection's growth for that cell, so the frame's own
     split is kept and only the projected change in it is applied.
 
+    A cell that no record with a positive base weight holds cannot carry a
+    target. Its parent group's target is split across the group's supported
+    cells instead, and the year's ``skipped_cells`` lists the cell with its
+    parent group and the cells that carry the group's target.
+
     ``projection_anchor_requires`` names a frame metadata key that must be
     the Boolean ``True`` (not a truthy string or number) before the margin may
     run with ``anchor="projection"``, which would impose the projection's
@@ -614,9 +619,28 @@ class YearProjection:
         bounds: Under ``ratio_bounds="ladder"``, the rung the weights came
             from; otherwise ``None``.
         person_distance: The year's :class:`PersonDistance`.
-        skipped_cells: The demographic cells the year could not target, with
-            the projection's count for each, its share of the projection's
-            total, and the reason.
+        skipped_cells: The cells the year could not target: cells that no
+            record with a positive base weight holds. Under
+            ``method="adam"`` a cell held only by zero-weight records is
+            still targeted (Adam leaves those records at zero), so it is
+            listed only when other cells carry its count. One row per cell
+            with the demographic cell columns (``None`` on a nested row),
+            ``projected`` (the projection's count), ``share`` (of its
+            margin's projected total that year; 0 when that total is 0),
+            ``reason``, ``margin``
+            (``"demographic"``, or ``"nested[i]"`` for the ``i``-th
+            :class:`NestedMargin`) and ``cell`` (its label). A nested row
+            also names its ``parent`` group, its ``parent_share`` of that
+            group's projected count, the group's ``parent_target`` and the
+            cells that carry that target (``carried_by``); those four are
+            ``None`` on a demographic row.
+        zero_source_cells: The supported cells whose projection counts
+            zero in both the base year and this year, under
+            ``anchor="frame"``. Their growth is taken as 1, so each keeps
+            the frame's base-year count (``base``; a nested cell's count
+            before its parent group's scaling). One row per cell with
+            ``margin``, ``cell``, ``parent`` (``None`` on a demographic row)
+            and ``base``.
     """
 
     year: int
@@ -628,6 +652,7 @@ class YearProjection:
     bounds: BoundsRung | None = None
     person_distance: PersonDistance | None = None
     skipped_cells: pd.DataFrame | None = None
+    zero_source_cells: pd.DataFrame | None = None
 
     @property
     def fraction_within_10pct(self) -> float:
@@ -771,7 +796,12 @@ def static_aging(
         anchor: ``"frame"`` (default) targets each cell at the frame's own
             base-year weighted count times the projection's growth for that
             cell, so the base-year calibration is kept and only projected
-            change is applied. ``"projection"`` targets the projection's
+            change is applied. A supported cell (one a record with a
+            positive base weight holds) that the projection counts zero in
+            the base year has no growth: it raises if the projection counts
+            it positive in the year, and keeps the frame's count (growth 1)
+            if the projection counts it zero then too, listed in the year's
+            ``zero_source_cells``. ``"projection"`` targets the projection's
             absolute counts.
         epochs, learning_rate, l2_lambda, l2_basis, seed: ``method="adam"``
             only. Passed to :func:`~microcosm.calibrate.calibrate`; unset,
@@ -809,13 +839,17 @@ def static_aging(
         RakingInfeasibleError: Under ``method="raking"``, when no weights
             within the ratio bounds meet a year's cells, when every rung of
             the ladder fails, or when ``anchor="projection"`` gives a positive
-            target to a cell no record holds.
+            target to a demographic cell that no record with a positive base
+            weight holds (checked before any pooling, which would otherwise
+            hand that target to the cells pooled with it).
         RakingConvergenceError: Under ``method="raking"`` with fixed bounds,
             when the cells are feasible but the solver stopped before meeting
             them.
         ValueError: When a projection-anchored :class:`NestedMargin` needs a
-            frame metadata flag the frame lacks, or a nested margin's parent
-            groups hold persons outside its cells.
+            frame metadata flag the frame lacks, a nested margin's parent
+            groups hold persons outside its cells, or, under
+            ``anchor="frame"``, a supported cell (demographic or nested)
+            grows from a zero base-year projection count to a positive one.
     """
     if anchor not in ("frame", "projection"):
         raise ValueError(f"anchor must be 'frame' or 'projection', got {anchor!r}.")
@@ -943,6 +977,10 @@ def static_aging(
         for mask in masks
     ]
     base_counts = np.array([float((mask * base_weights).sum()) for mask in masks])
+    # A cell is supported when a person with a positive base weight holds it:
+    # weights move multiplicatively, so zero-weight records cannot carry a
+    # target. Decided here, before any pooling or rescaling.
+    supported = _positive_support(masks, base_weights)
     labels = [
         _cell_label(demographics, row)
         for row in base_cells[list(demographics.cells)].itertuples(index=False)
@@ -960,8 +998,9 @@ def static_aging(
             base_year,
             anchor,
             weight_entity,
+            name=f"nested[{index}]",
         )
-        for margin in nested
+        for index, margin in enumerate(nested)
     ]
 
     base_cell_frame = base_cells[list(demographics.cells)]
@@ -1003,7 +1042,17 @@ def static_aging(
         if not cells[list(demographics.cells)].equals(base_cell_frame):
             raise ValueError("Demographic cells differ between years.")
         projected = cells[COUNT].to_numpy()
+        zero_source = np.zeros(projected.size, dtype=bool)
         if anchor == "frame":
+            zero_source = _zero_source(
+                supported,
+                base_projection,
+                projected,
+                labels,
+                year=year,
+                base_year=base_year,
+                what=f"demographic cells of {demographics.source or 'the projection'}",
+            )
             growth = np.divide(
                 projected,
                 base_projection,
@@ -1016,22 +1065,26 @@ def static_aging(
         if method == RAKING and anchor == "projection":
             stranded = [
                 label
-                for label, counts, value in zip(
-                    labels, cell_counts, target_counts, strict=True
+                for label, held, value in zip(
+                    labels, supported, target_counts, strict=True
                 )
-                if counts.sum() == 0 and value > 0
+                if not held and value > 0
             ]
             if stranded:
                 raise RakingInfeasibleError(
-                    "anchor='projection' gives these cells positive targets, but "
-                    "no record holds them, so raking cannot meet them: "
+                    f"{year}: anchor='projection' gives these cells positive "
+                    "targets, but no record with a positive base weight holds "
+                    "them, so raking cannot meet them, and pooling would hand "
+                    "their targets to the cells pooled with them: "
                     f"{', '.join(stranded[:10])}. Pool them in the projection."
                 )
         nested_years = [
             part.year_targets(year, base_counts, target_counts, method)
             for part in nested_parts
         ]
-        nested_targets = [item for _, items in nested_years for item in items]
+        nested_targets = [
+            item for part_year in nested_years for item in part_year.targets
+        ]
 
         def problem(
             level: int,
@@ -1052,7 +1105,24 @@ def static_aging(
             )
 
         skipped = _skipped_cells(
-            base_cell_frame, cells, cell_counts, base_counts, target_counts, method
+            base_cell_frame,
+            cells,
+            cell_counts,
+            base_counts,
+            target_counts,
+            method,
+            labels,
+            [part_year.skipped for part_year in nested_years],
+        )
+        zero_source_cells = _zero_source_cells(
+            [
+                ("demographic", label, None, base)
+                for label, base, kept in zip(
+                    labels, base_counts, zero_source, strict=True
+                )
+                if kept
+            ]
+            + [row for part_year in nested_years for row in part_year.zero_source]
         )
         mass_reason = (
             f"static aging: {year} population by {', '.join(demographics.cells)}"
@@ -1112,8 +1182,8 @@ def static_aging(
         fit["target"] = target_counts
         fit["achieved"] = achieved
         nested_fit = tuple(
-            part.fit(year_person_weights, values)
-            for part, (values, _) in zip(nested_parts, nested_years, strict=True)
+            part.fit(year_person_weights, part_year.values)
+            for part, part_year in zip(nested_parts, nested_years, strict=True)
         )
         factors = _factors(result.frame, frame, base_year, year, series, column_series)
         projections.append(
@@ -1129,6 +1199,7 @@ def static_aging(
                     kept, base_weights, year_person_weights
                 ),
                 skipped_cells=skipped,
+                zero_source_cells=zero_source_cells,
             )
         )
     return StaticAgingResult(
@@ -1271,6 +1342,75 @@ def _year_problem(
     )
 
 
+#: The :attr:`YearProjection.skipped_cells` columns only a nested row fills.
+_SKIPPED_NESTED_COLUMNS = ("parent", "parent_share", "parent_target", "carried_by")
+_NO_RECORD = "no record holds the cell"
+_ZERO_WEIGHT_ONLY = "only zero-weight records hold the cell"
+
+
+def _positive_support(
+    masks: Sequence[np.ndarray], base_weights: np.ndarray
+) -> np.ndarray:
+    """Whether a person with a positive base weight holds each cell.
+
+    Weights move multiplicatively from their base values, so a cell held only
+    by zero-weight records cannot carry a target, whatever its record count.
+    """
+    positive = base_weights > 0.0
+    return np.array([bool((mask & positive).any()) for mask in masks], dtype=bool)
+
+
+def _zero_source(
+    supported: np.ndarray,
+    base_projection: np.ndarray,
+    projected: np.ndarray,
+    labels: Sequence[str],
+    *,
+    year: int,
+    base_year: int,
+    what: str,
+) -> np.ndarray:
+    """The supported cells the projection counts zero in both years.
+
+    Under ``anchor="frame"`` a cell's growth is its projected count over its
+    base-year count. From zero to a positive count that ratio is undefined:
+    taking it as 1 would keep the frame's count while the projection says the
+    cell grew from nothing, so the year raises, naming the cells. From zero to
+    zero the projection records no change, so the cell keeps the frame's
+    count (growth 1) and the caller lists it in ``zero_source_cells``.
+    Unsupported cells are left out: their target is zero whatever the growth.
+    """
+    zero_base = base_projection <= 0.0
+    undefined = np.flatnonzero(supported & zero_base & (projected > 0.0))
+    if undefined.size:
+        named = ", ".join(
+            f"{labels[index]} (0 to {projected[index]:.6g})" for index in undefined[:10]
+        )
+        raise ValueError(
+            f"{year}: anchor='frame' cannot grow {what} that a record with a "
+            f"positive base weight holds but the projection counts zero in base "
+            f"year {base_year}; growth from zero to a positive {year} count is "
+            f"undefined: {named}. Pool them in the projection so each held cell "
+            "has a positive base-year count."
+        )
+    return supported & zero_base
+
+
+def _zero_source_cells(
+    rows: Sequence[tuple[str, str, str | None, float]],
+) -> pd.DataFrame:
+    """:attr:`YearProjection.zero_source_cells` from ``(margin, cell, parent,
+    base)`` rows."""
+    return pd.DataFrame(
+        {
+            "margin": pd.Series([row[0] for row in rows], dtype=object),
+            "cell": pd.Series([row[1] for row in rows], dtype=object),
+            "parent": pd.Series([row[2] for row in rows], dtype=object),
+            "base": pd.Series([float(row[3]) for row in rows], dtype=np.float64),
+        }
+    )
+
+
 def _skipped_cells(
     cell_frame: pd.DataFrame,
     cells: pd.DataFrame,
@@ -1278,27 +1418,59 @@ def _skipped_cells(
     base_counts: np.ndarray,
     target_counts: np.ndarray,
     method: str,
+    labels: Sequence[str],
+    nested: Sequence[Sequence[Mapping[str, object]]] = (),
 ) -> pd.DataFrame:
-    """The demographic cells a year cannot target, with their population share."""
+    """The cells a year cannot target, with their population share.
+
+    Demographic rows come first, then each nested margin's rows (``nested``,
+    from :meth:`_NestedPart.year_targets`). The receipt is JSON written with
+    ``allow_nan=False``, so the columns one kind of row leaves empty hold
+    ``None``, never NaN.
+    """
     projected = cells[COUNT].to_numpy(dtype=np.float64)
     total = float(projected.sum())
     rows, reasons = [], []
     for index, counts in enumerate(cell_counts):
         if counts.sum() == 0:
-            reasons.append("no record holds the cell")
+            reasons.append(_NO_RECORD)
         elif (
             method == RAKING
             and base_counts[index] == 0.0
             and target_counts[index] == 0.0
         ):
-            reasons.append("only zero-weight records hold the cell")
+            reasons.append(_ZERO_WEIGHT_ONLY)
         else:
             continue
         rows.append(index)
     skipped = cell_frame.iloc[rows].reset_index(drop=True)
-    skipped["projected"] = projected[rows]
-    skipped["share"] = projected[rows] / total if total > 0 else np.nan
-    skipped["reason"] = reasons
+    nested_rows = [row for part in nested for row in part]
+    if nested_rows:
+        # A nested row has no demographic cell: its label is in ``cell``.
+        skipped = pd.DataFrame(
+            {
+                column: pd.Series(
+                    [*skipped[column].tolist(), *([None] * len(nested_rows))],
+                    dtype=object,
+                )
+                for column in cell_frame.columns
+            }
+        )
+
+    def column(demographic: list, key: str, dtype: object) -> pd.Series:
+        return pd.Series(
+            [*demographic, *(row[key] for row in nested_rows)], dtype=dtype
+        )
+
+    # Counts are non-negative, so a zero total holds only zero counts.
+    shares = (projected[rows] / total).tolist() if total > 0 else [0.0] * len(rows)
+    skipped["projected"] = column(projected[rows].tolist(), "projected", np.float64)
+    skipped["share"] = column(shares, "share", np.float64)
+    skipped["reason"] = column(reasons, "reason", object)
+    skipped["margin"] = column(["demographic"] * len(rows), "margin", object)
+    skipped["cell"] = column([labels[index] for index in rows], "cell", object)
+    for key in _SKIPPED_NESTED_COLUMNS:
+        skipped[key] = column([None] * len(rows), key, object)
     return skipped
 
 
@@ -1548,19 +1720,46 @@ def _rake(
 
 
 @dataclass(frozen=True)
+class _NestedYear:
+    """One nested margin's targets in one year.
+
+    ``values`` holds every cell's target; ``targets`` the cells that can be
+    targeted, each with its count column and person mask; ``skipped`` the
+    :attr:`YearProjection.skipped_cells` rows; ``zero_source`` the
+    ``(margin, cell, parent, base)`` rows of
+    :attr:`YearProjection.zero_source_cells`.
+    """
+
+    values: np.ndarray
+    targets: list[tuple[Target, np.ndarray, np.ndarray]]
+    skipped: list[dict[str, object]]
+    zero_source: list[tuple[str, str, str | None, float]]
+
+
+@dataclass(frozen=True)
 class _NestedPart:
-    """A :class:`NestedMargin` compiled against one frame."""
+    """A :class:`NestedMargin` compiled against one frame.
+
+    ``held`` marks the cells any record holds; ``supported`` those a record
+    with a positive base weight holds, the only cells that can carry a
+    target.
+    """
 
     margin: NestedMargin
+    name: str
     cells: pd.DataFrame
     labels: tuple[str, ...]
+    parent_labels: tuple[str, ...]
     masks: tuple[np.ndarray, ...]
     cell_counts: tuple[np.ndarray, ...]
     base_counts: np.ndarray
+    held: np.ndarray
+    supported: np.ndarray
     cell_parent: np.ndarray
     person_parent: np.ndarray
     person_main: np.ndarray
     base_weights: np.ndarray
+    base_year: int
     base_projection: np.ndarray | None
     weight_entity: str
 
@@ -1576,6 +1775,8 @@ class _NestedPart:
         base_year: int,
         anchor: str,
         weight_entity: str,
+        *,
+        name: str,
     ) -> _NestedPart:
         projection = margin.projection
         cells = projection.for_year(projection.years[0])
@@ -1586,6 +1787,10 @@ class _NestedPart:
             key: index
             for index, key in enumerate(map(tuple, parents.to_numpy().tolist()))
         }
+        parent_labels = tuple(
+            ",".join(f"{c}={v}" for c, v in zip(within, row, strict=True))
+            for row in parents.itertuples(index=False)
+        )
         cell_parent = np.array(
             [parent_keys[key] for key in map(tuple, cells[within].to_numpy().tolist())]
         )
@@ -1621,25 +1826,31 @@ class _NestedPart:
                 "person a nested cell (for example a status the projection "
                 "carries), or leave them out of the parent groups."
             )
+        cell_counts = tuple(
+            np.bincount(positions, weights=mask.astype(float), minlength=n_groups)
+            for mask in masks
+        )
         return cls(
             margin=margin,
+            name=name,
             cells=cells,
             labels=tuple(
                 _cell_label(projection, row)
                 for row in cells[list(projection.cells)].itertuples(index=False)
             ),
+            parent_labels=parent_labels,
             masks=masks,
-            cell_counts=tuple(
-                np.bincount(positions, weights=mask.astype(float), minlength=n_groups)
-                for mask in masks
-            ),
+            cell_counts=cell_counts,
             base_counts=np.array(
                 [float((mask * base_weights).sum()) for mask in masks]
             ),
+            held=np.array([counts.sum() > 0 for counts in cell_counts], dtype=bool),
+            supported=_positive_support(masks, base_weights),
             cell_parent=cell_parent,
             person_parent=person_parent,
             person_main=person_main,
             base_weights=base_weights,
+            base_year=base_year,
             base_projection=(
                 projection.for_year(base_year)[COUNT].to_numpy()
                 if anchor == "frame"
@@ -1654,28 +1865,49 @@ class _NestedPart:
         main_base: np.ndarray,
         main_targets: np.ndarray,
         method: str,
-    ) -> tuple[np.ndarray, list[tuple[Target, np.ndarray, np.ndarray]]]:
+    ) -> _NestedYear:
         """Every cell's target this year, scaled within its parent group, and
         the targets for the cells that can be targeted, each with its count
-        column and person mask."""
+        column and person mask.
+
+        A cell that no record with a positive base weight holds cannot carry
+        a target: its count goes to the supported cells of its parent group,
+        whose targets split the group's whole demographic target. It is
+        listed in the year's skipped cells with its projected count, its
+        share of the group's, the group's target and the cells that carry
+        it. Under ``anchor="projection"`` that changes the projection's split
+        within the group, which the listing records.
+        """
         projection = self.margin.projection
         cells = projection.for_year(year)
         cell_columns = list(projection.cells)
         if not cells[cell_columns].equals(self.cells[cell_columns]):
             raise ValueError("NestedMargin cells differ between years.")
         projected = cells[COUNT].to_numpy()
+        zero_source = np.zeros(projected.size, dtype=bool)
         if self.base_projection is not None:
+            zero_source = _zero_source(
+                self.supported,
+                self.base_projection,
+                projected,
+                self.labels,
+                year=year,
+                base_year=self.base_year,
+                what=(
+                    f"{self.name} cells of "
+                    f"{projection.source or 'the nested projection'}"
+                ),
+            )
             growth = np.divide(
                 projected,
                 self.base_projection,
                 out=np.ones_like(projected),
                 where=self.base_projection > 0,
             )
-            raw = self.base_counts * growth
+            anchored = self.base_counts * growth
         else:
-            raw = projected.astype(float)
-        supported = np.array([counts.sum() > 0 for counts in self.cell_counts])
-        raw = np.where(supported, raw, 0.0)
+            anchored = projected.astype(float)
+        raw = np.where(self.supported, anchored, 0.0)
         # Each person carries their demographic cell's target per base person;
         # a parent group's total is the sum over its persons.
         per_base = np.divide(
@@ -1698,9 +1930,10 @@ class _NestedPart:
         stranded = np.flatnonzero((parent_raw <= 0.0) & (parent_total > 0.0))
         if stranded.size:
             raise ValueError(
-                "A NestedMargin parent group has a positive demographic target "
-                "but no supported cell with a positive projected count to split "
-                f"it across (parent groups {stranded.tolist()[:10]})."
+                f"{year}: a NestedMargin parent group has a positive demographic "
+                "target but no supported cell with a positive projected count "
+                "to split it across ("
+                f"{', '.join(self.parent_labels[i] for i in stranded[:10])})."
             )
         share = np.divide(
             raw,
@@ -1710,10 +1943,13 @@ class _NestedPart:
         )
         values = parent_total[self.cell_parent] * share
         result = []
+        emitted = np.zeros(len(self.labels), dtype=bool)
         for index, (label, counts) in enumerate(
             zip(self.labels, self.cell_counts, strict=True)
         ):
-            if not supported[index]:
+            # Which cells reach the solver is unchanged: Adam still gets a
+            # zero target on a cell only zero-weight records hold.
+            if not self.held[index]:
                 continue
             if (
                 method == RAKING
@@ -1721,6 +1957,7 @@ class _NestedPart:
                 and values[index] == 0.0
             ):
                 continue
+            emitted[index] = True
             result.append(
                 (
                     Target(
@@ -1735,7 +1972,50 @@ class _NestedPart:
                     self.masks[index],
                 )
             )
-        return values, result
+        # List every unsupported cell the solver skips, and any whose anchored
+        # count the group's supported cells carry instead (a zero-weight-only
+        # cell under Adam is targeted at zero, so only its count says so).
+        total = float(projected.sum())
+        group_projected = np.bincount(
+            self.cell_parent, weights=projected, minlength=n_parents
+        )
+        skipped = []
+        for index in np.flatnonzero(~self.supported & (~emitted | (anchored > 0.0))):
+            parent = int(self.cell_parent[index])
+            carriers = np.flatnonzero((self.cell_parent == parent) & (raw > 0.0))
+            count = float(projected[index])
+            skipped.append(
+                {
+                    "projected": count,
+                    # Counts are non-negative, so a zero total holds a zero count.
+                    "share": count / total if total > 0.0 else 0.0,
+                    "reason": _ZERO_WEIGHT_ONLY if self.held[index] else _NO_RECORD,
+                    "margin": self.name,
+                    "cell": self.labels[index],
+                    "parent": self.parent_labels[parent],
+                    "parent_share": (
+                        count / float(group_projected[parent])
+                        if group_projected[parent] > 0.0
+                        else 0.0
+                    ),
+                    "parent_target": float(parent_total[parent]),
+                    "carried_by": [self.labels[i] for i in carriers],
+                }
+            )
+        return _NestedYear(
+            values=values,
+            targets=result,
+            skipped=skipped,
+            zero_source=[
+                (
+                    self.name,
+                    self.labels[index],
+                    self.parent_labels[int(self.cell_parent[index])],
+                    float(self.base_counts[index]),
+                )
+                for index in np.flatnonzero(zero_source)
+            ],
+        )
 
     def fit(self, year_person_weights: np.ndarray, values: np.ndarray) -> pd.DataFrame:
         """One row per cell with ``base``, ``target`` and ``achieved``."""

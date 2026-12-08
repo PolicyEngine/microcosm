@@ -389,6 +389,7 @@ def scaling_static_aging(scale: Mapping[int, float] | float = 1.1):
             bounds=None,
             person_distance=None,
             skipped_cells=None,
+            zero_source_cells=None,
         )
         return SimpleNamespace(year=lambda requested: projection)
 

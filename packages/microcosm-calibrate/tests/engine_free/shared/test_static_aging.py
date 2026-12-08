@@ -1557,6 +1557,349 @@ def test_projection_anchor_raking_refuses_a_cell_no_record_holds() -> None:
         )
 
 
+# Support is a record with a positive base weight; growth from a zero source
+# count is undefined (microcosm#1950 review r1).
+
+OLD_WOMEN = "age_group=75,is_female=True"
+
+
+def _reweighted(frame: Frame, weights: np.ndarray, **columns) -> Frame:
+    """``frame`` with new household weights and person columns."""
+    return Frame(
+        {
+            "person": frame.person.assign(**columns),
+            "household": frame.table("household"),
+        },
+        SCHEMA,
+        {"household": Weights(values=weights, kind=WeightKind.CALIBRATED)},
+    )
+
+
+def _old_women_at_zero_weight() -> tuple[Frame, DemographicProjection]:
+    """The banded fixture with every household holding a woman aged 75 or
+    over at zero weight: records hold that cell, but none can move."""
+    frame, projection = _banded()
+    person = frame.person
+    old_women = (person["age_group"].eq(75) & person["is_female"]).to_numpy()
+    weights = frame.weights_for("household").values.copy()
+    weights[np.unique(person.loc[old_women, "person_household_id"])] = 0.0
+    zeroed = _reweighted(frame, weights)
+    positive = zeroed.resolve_weights("person").values > 0
+    cells = person[["age_group", "is_female"]].astype(str).agg("|".join, axis=1)
+    supported = set(cells[positive])
+    assert "75|True" not in supported
+    assert len(supported) == cells.nunique() - 1
+    return zeroed, projection
+
+
+@pytest.mark.parametrize("ratio_bounds", [None, BOUNDS_LADDER])
+def test_projection_anchor_raking_refuses_a_cell_only_zero_weight_records_hold(
+    ratio_bounds,
+) -> None:
+    """With the cell's projected count cut to 5%, the ladder before the fix
+    pooled ages 65-75 and returned: women 75 and over got none of their
+    target and women 65-74 carried all of it, with no skipped cell. The
+    refusal now comes before any pooling."""
+    frame, projection = _old_women_at_zero_weight()
+    counts = projection.counts.copy()
+    old_women = counts["age_group"].eq(75) & counts["is_female"]
+    counts.loc[old_women, "count"] *= 0.05
+    projection = DemographicProjection(
+        counts=counts, cells=projection.cells, source=projection.source
+    )
+    options = {}
+    if ratio_bounds is not None:
+        options = {
+            "ratio_bounds": ratio_bounds,
+            "pooling": CellPooling("age_group", ((65, 75),)),
+        }
+    with pytest.raises(
+        RakingInfeasibleError,
+        match=rf"^2025: .*positive base weight.*{OLD_WOMEN}\. Pool them",
+    ):
+        static_aging(
+            frame,
+            base_year=BASE_YEAR,
+            years=(2025,),
+            demographics=projection,
+            method=RAKING,
+            anchor="projection",
+            max_weight_ratio=None,
+            **options,
+        )
+
+
+def test_frame_anchor_skips_a_cell_only_zero_weight_records_hold() -> None:
+    frame, projection = _old_women_at_zero_weight()
+    year = static_aging(
+        frame,
+        base_year=BASE_YEAR,
+        years=(2025,),
+        demographics=projection,
+        method=RAKING,
+        max_weight_ratio=None,
+    ).year(2025)
+    skipped = year.skipped_cells
+    assert skipped["cell"].tolist() == [OLD_WOMEN]
+    assert skipped["reason"].item() == "only zero-weight records hold the cell"
+    assert skipped["margin"].item() == "demographic"
+    assert skipped[["parent", "parent_share", "parent_target", "carried_by"]].iloc[
+        0
+    ].tolist() == [None, None, None, None]
+    fit = year.demographic_fit.set_index(["age_group", "is_female"])
+    assert fit.loc[(75, True), "target"] == 0.0
+    json.dumps(skipped.to_dict(orient="records"), allow_nan=False)
+
+
+def _married_old_women(mode: str) -> tuple[Frame, DemographicProjection]:
+    """The banded fixture with marital status, every woman aged 65-74 married.
+
+    ``mode="zero_weight"`` makes a few of those women who live alone widowed
+    and sets their households' weights to zero, so records hold the widowed
+    cell but none with a positive weight.
+    """
+    frame, projection = _banded()
+    frame = _with_marital(frame)
+    person = frame.person
+    group = (person["age_group"].eq(65) & person["is_female"]).to_numpy()
+    status = np.where(group, "married", person["marital_status"].to_numpy())
+    weights = frame.weights_for("household").values.copy()
+    if mode == "zero_weight":
+        household = person["person_household_id"].to_numpy()
+        alone = np.bincount(household, minlength=weights.size)[household] == 1
+        widowed = np.flatnonzero(group & alone)[:3]
+        assert widowed.size
+        status[widowed] = "widowed"
+        weights[household[widowed]] = 0.0
+    return _reweighted(frame, weights, marital_status=status), projection
+
+
+def _split_margin(
+    frame: Frame, demographics: DemographicProjection, split: dict[str, float]
+) -> NestedMargin:
+    """The marital margin with the 65-74 women's group split as ``split`` of
+    the group's demographic count in every year (other statuses at zero)."""
+    margin = _marital_margin(frame)
+    counts = margin.projection.counts
+    group = counts["age_group"].eq(65) & counts["is_female"]
+    demographic = demographics.counts
+    totals = demographic[
+        demographic["age_group"].eq(65) & demographic["is_female"]
+    ].set_index("year")["count"]
+    added = pd.DataFrame(
+        [
+            {
+                "age_group": 65,
+                "is_female": True,
+                "marital_status": status,
+                "count": split.get(status, 0.0) * totals[year],
+                "year": year,
+            }
+            for year in totals.index
+            for status in MARITAL_STATUSES
+        ]
+    )
+    return NestedMargin(
+        projection=DemographicProjection(
+            counts=pd.concat([counts[~group], added]), cells=margin.projection.cells
+        ),
+        within=margin.within,
+    )
+
+
+@pytest.mark.parametrize("anchor", ["frame", "projection"])
+@pytest.mark.parametrize("mode", ["no_record", "zero_weight"])
+@pytest.mark.parametrize("method", [ADAM, RAKING])
+def test_a_nested_cell_without_positive_weight_support_is_listed_and_carried(
+    method, mode, anchor
+) -> None:
+    """The review's example: SSA splits a group 60 married, 40 widowed, but
+    the base holds only married records (or widowed records at zero weight).
+    The married cell must carry the group's whole target, and the year's
+    skipped cells say so instead of reporting an exact fit to a 100-0 split."""
+    frame, projection = _married_old_women(mode)
+    margin = _split_margin(frame, projection, {"married": 0.6, "widowed": 0.4})
+    options = {"epochs": 20} if method == ADAM else {"max_weight_ratio": None}
+    year = static_aging(
+        frame,
+        base_year=BASE_YEAR,
+        years=(2025,),
+        demographics=projection,
+        nested=(margin,),
+        method=method,
+        anchor=anchor,
+        **options,
+    ).year(2025)
+    (nested,) = year.nested_fit
+    nested = nested.set_index(["age_group", "is_female", "marital_status"])
+    group = year.demographic_fit.set_index(["age_group", "is_female"]).loc[
+        (65, True), "target"
+    ]
+    assert nested.loc[(65, True, "married"), "target"] == pytest.approx(
+        group, rel=1e-12
+    )
+    assert nested.loc[(65, True, "widowed"), "target"] == 0.0
+    widowed = "age_group=65,is_female=True,marital_status=widowed"
+    rows = year.skipped_cells[year.skipped_cells["cell"] == widowed]
+    # Adam keeps a zero target on zero-weight records, and the frame anchor
+    # gives that cell no count to carry, so only then is nothing listed.
+    if method == ADAM and mode == "zero_weight" and anchor == "frame":
+        assert rows.empty
+        return
+    row = rows.iloc[0].to_dict()
+    expected = margin.projection.for_year(2025)
+    in_group = expected["age_group"].eq(65) & expected["is_female"]
+    count = expected.loc[
+        in_group & expected["marital_status"].eq("widowed"), "count"
+    ].item()
+    assert row["margin"] == "nested[0]"
+    assert row["parent"] == "age_group=65,is_female=True"
+    assert row["projected"] == pytest.approx(count)
+    assert row["share"] == pytest.approx(count / expected["count"].sum())
+    assert row["parent_share"] == pytest.approx(0.4)
+    assert row["parent_target"] == pytest.approx(group, rel=1e-12)
+    assert row["carried_by"] == ["age_group=65,is_female=True,marital_status=married"]
+    assert row["reason"] == (
+        "no record holds the cell"
+        if mode == "no_record"
+        else "only zero-weight records hold the cell"
+    )
+    assert row["age_group"] is None and row["is_female"] is None
+    assert (year.skipped_cells["margin"] == "nested[0]").all()
+    json.dumps(year.skipped_cells.to_dict(orient="records"), allow_nan=False)
+
+
+def _source_counts(
+    projection: DemographicProjection,
+    cell: dict[str, object],
+    counts: dict[int, float],
+) -> DemographicProjection:
+    """``projection`` with the cell's count replaced in the given years."""
+    table = projection.counts.copy()
+    chosen = np.logical_and.reduce([table[c].eq(v) for c, v in cell.items()])
+    for year, count in counts.items():
+        rows = chosen & table["year"].eq(year)
+        assert rows.sum() == 1
+        table.loc[rows, "count"] = count
+    return DemographicProjection(
+        counts=table, cells=projection.cells, source=projection.source
+    )
+
+
+@pytest.mark.parametrize("method", [ADAM, RAKING])
+def test_frame_anchor_refuses_growth_from_a_zero_source_count(method) -> None:
+    """The review's example: the frame holds the cell, the source counts it 0
+    in the base year and 5 times the frame's count in 2025. Before the fix
+    the growth fell back to 1 and the target stayed at the frame's count."""
+    frame, projection = _banded()
+    held = (
+        frame.resolve_weights("person").values
+        * (frame.person["age_group"].eq(75) & frame.person["is_female"])
+    ).sum()
+    source = _source_counts(
+        projection,
+        {"age_group": 75, "is_female": True},
+        {BASE_YEAR: 0.0, 2025: 5.0 * held},
+    )
+    common = {"base_year": BASE_YEAR, "years": (2025,), "method": method}
+    with pytest.raises(
+        ValueError, match=rf"^2025: anchor='frame' .*base year 2024.*{OLD_WOMEN} \(0 to"
+    ):
+        static_aging(frame, demographics=source, **common)
+    # The projection anchor needs no growth: it targets the 2025 count.
+    if method == RAKING:
+        common["max_weight_ratio"] = None
+    else:
+        common["epochs"] = 20
+    fit = static_aging(frame, demographics=source, anchor="projection", **common)
+    target = fit.year(2025).demographic_fit.set_index(["age_group", "is_female"])
+    assert target.loc[(75, True), "target"] == pytest.approx(5.0 * held)
+
+
+@pytest.mark.parametrize("method", [ADAM, RAKING])
+def test_frame_anchor_refuses_nested_growth_from_a_zero_source_count(method) -> None:
+    frame, projection = _banded()
+    frame = _with_marital(frame)
+    margin = _marital_margin(frame)
+    widowed = {"age_group": 65, "is_female": True, "marital_status": "widowed"}
+    source = NestedMargin(
+        projection=_source_counts(margin.projection, widowed, {BASE_YEAR: 0.0}),
+        within=margin.within,
+    )
+    assert (frame.person[list(widowed)] == pd.Series(widowed)).all(axis=1).any()
+    with pytest.raises(
+        ValueError,
+        match=r"^2025: anchor='frame' cannot grow nested\[0\] cells .*"
+        r"age_group=65,is_female=True,marital_status=widowed \(0 to",
+    ):
+        static_aging(
+            frame,
+            base_year=BASE_YEAR,
+            years=(2025,),
+            demographics=projection,
+            nested=(source,),
+            method=method,
+        )
+
+
+@pytest.mark.parametrize("method", [ADAM, RAKING])
+def test_frame_anchor_keeps_the_frames_count_from_zero_to_zero(method) -> None:
+    """A held cell the source counts zero in both years keeps the frame's
+    count (growth 1), and the year records it, demographic and nested."""
+    frame, projection = _banded()
+    frame = _with_marital(frame)
+    source = _source_counts(
+        projection,
+        {"age_group": 75, "is_female": True},
+        {BASE_YEAR: 0.0, 2025: 0.0},
+    )
+    margin = _marital_margin(frame)
+    widowed = {"age_group": 65, "is_female": True, "marital_status": "widowed"}
+    nested = NestedMargin(
+        projection=_source_counts(
+            margin.projection, widowed, {BASE_YEAR: 0.0, 2025: 0.0}
+        ),
+        within=margin.within,
+    )
+    options = {"epochs": 20} if method == ADAM else {"max_weight_ratio": None}
+    year = static_aging(
+        frame,
+        base_year=BASE_YEAR,
+        years=(2025,),
+        demographics=source,
+        nested=(nested,),
+        method=method,
+        **options,
+    ).year(2025)
+    fit = year.demographic_fit.set_index(["age_group", "is_female"])
+    assert fit.loc[(75, True), "base"] > 0.0
+    assert fit.loc[(75, True), "target"] == fit.loc[(75, True), "base"]
+    (nested_fit,) = year.nested_fit
+    nested_base = nested_fit.set_index(["age_group", "is_female", "marital_status"])
+    zero = year.zero_source_cells
+    assert zero.to_dict(orient="records") == [
+        {
+            "margin": "demographic",
+            "cell": OLD_WOMEN,
+            "parent": None,
+            "base": fit.loc[(75, True), "base"],
+        },
+        {
+            "margin": "nested[0]",
+            "cell": "age_group=65,is_female=True,marital_status=widowed",
+            "parent": "age_group=65,is_female=True",
+            "base": nested_base.loc[(65, True, "widowed"), "base"],
+        },
+    ]
+    assert nested_base.loc[(65, True, "widowed"), "target"] > 0.0
+    json.dumps(zero.to_dict(orient="records"), allow_nan=False)
+    assert year.skipped_cells.empty
+    if method == RAKING:
+        assert fit.loc[(75, True), "achieved"] == pytest.approx(
+            fit.loc[(75, True), "base"], rel=1e-9
+        )
+
+
 @pytest.mark.parametrize("method", [ADAM, RAKING])
 def test_nested_margins_refuse_persons_outside_every_nested_cell(method) -> None:
     frame, projection = _banded()

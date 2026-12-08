@@ -89,6 +89,7 @@ def test_annual_files_preserve_base_shape_values_and_year(inputs, monkeypatch):
             bounds=None,
             person_distance=None,
             skipped_cells=None,
+            zero_source_cells=None,
         )
         return SimpleNamespace(year=lambda requested: projection)
 
@@ -157,6 +158,7 @@ def test_the_base_year_keeps_the_base_build_s_dataset_key(inputs, monkeypatch):
         bounds=None,
         person_distance=None,
         skipped_cells=None,
+        zero_source_cells=None,
     )
     monkeypatch.setattr(
         annual,
