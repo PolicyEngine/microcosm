@@ -59,6 +59,15 @@ A_MARITL_STATUS = MappingProxyType(
         7: "never_married",
     }
 )
+#: The same codes in the four statuses of the Social Security area population
+#: projections (SSA's Trustees Report table and CBO's): never married, married,
+#: widowed and divorced. Both count separated persons (code 6) as married.
+A_MARITL_SS_AREA_STATUS = MappingProxyType(
+    {
+        code: "married" if status == "separated" else status
+        for code, status in A_MARITL_STATUS.items()
+    }
+)
 OLDER_AGE = 65
 
 

@@ -238,7 +238,11 @@ def test_receipts_name_both_population_paths_from_parameter_metadata(inputs):
     target_growth = fit["target"].sum() / fit["base"].sum()
     assert target_growth == pytest.approx((4 * 1.25 + 2 * 1.5) / 6)
     assert vintages["weights"]["target_growth"] == pytest.approx(target_growth)
-    assert vintages["factor_demographics"] is None
+    # The default SSA build has no January 2026 CBO file to compare with.
+    assert vintages["factor_demographics"]["compared"] is False
+    assert vintages["factor_demographics"]["reason"].startswith(
+        "no vintage_cbo_csv was given"
+    )
     assert vintages["growth_ratio"] is None
     aggregate = vintages["aggregate"]
     parameters = CountryTaxBenefitSystem().parameters

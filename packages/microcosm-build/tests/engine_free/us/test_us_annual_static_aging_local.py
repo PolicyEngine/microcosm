@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import gc
 import json
+import re
 import shutil
 import tempfile
 import weakref
@@ -870,18 +871,22 @@ def test_every_receipt_records_the_weights_growth_beside_each_population_path(
     the weights' own targeted growth, CBO's SS-area growth and PolicyEngine-US's
     population series. Cells grow at their own rates, so the weights' growth
     (the frame's mix of cell growths) differs from the file's total growth,
-    and the growth ratio is taken against CBO's growth."""
+    and the growth ratio is taken against CBO's growth. The synthetic CBO
+    file stands in for the January 2026 one by taking over its pinned
+    digest."""
     install_engine_stand_ins(monkeypatch)
     kwargs = local_build_kwargs(tmp_path)
     _nonuniform_ssa(kwargs)
     cbo = write_cbo_csv(tmp_path / "ss_area_population_2026-01.csv")
+    monkeypatch.setattr(annual, "CBO_JANUARY_2026_SHA256", sha256(cbo))
     manifest = annual.build_annual_static_aging(
-        **kwargs, years=[2026, 2027], cbo_csv=cbo, cbo_sha256=sha256(cbo)
+        **kwargs, years=[2026, 2027], vintage_cbo_csv=cbo
     )
-    assert manifest["inputs"]["cbo"] == {
+    assert manifest["inputs"]["vintage_cbo"] == {
         "path": str(cbo.absolute()),
         "sha256": sha256(cbo),
     }
+    assert "cbo" not in manifest["inputs"]
     assert manifest["settings"]["demographic_source"] == "ssa"
     ssa = ssa_population_projection(
         kwargs["ssa_csv"],
@@ -912,7 +917,10 @@ def test_every_receipt_records_the_weights_growth_beside_each_population_path(
         # The frame's age-sex mix is not SSA's, so the two growths differ.
         assert abs(target_growth / demographic["growth"] - 1) > 1e-6
         factor = vintages["factor_demographics"]
-        assert factor["sha256"] == sha256(cbo)
+        assert (factor["compared"], factor["vintage"]) == (True, "cbo_2026_01")
+        assert factor["sha256"] == factor["required_sha256"] == sha256(cbo)
+        assert Path(factor["path"]) == cbo.absolute()
+        assert "reason" not in factor
         assert factor["source"].startswith("CBO")
         assert factor["growth"] == pytest.approx(CBO_GROWTH ** (year - 2024))
         assert vintages["growth_ratio"] == pytest.approx(
@@ -932,20 +940,108 @@ def test_every_receipt_records_the_weights_growth_beside_each_population_path(
         )
 
 
-def test_without_cbo_the_receipt_has_no_factor_demographics(tmp_path, monkeypatch):
+def test_the_default_ssa_build_records_the_vintage_comparison_as_not_made(
+    tmp_path, monkeypatch
+):
+    """Without vintage_cbo_csv the default SSA build compares nothing, and
+    each receipt says so and why rather than leaving a bare null."""
     install_engine_stand_ins(monkeypatch)
     kwargs = local_build_kwargs(tmp_path)
     manifest = annual.build_annual_static_aging(**kwargs, years=[2026])
     assert "cbo" not in manifest["inputs"]
+    assert "vintage_cbo" not in manifest["inputs"]
     receipt = json.loads((kwargs["output_dir"] / "projection_2026.json").read_text())
-    assert receipt["vintages"]["factor_demographics"] is None
+    factor = receipt["vintages"]["factor_demographics"]
+    assert set(factor) == {"vintage", "required_sha256", "compared", "reason"}
+    assert factor["vintage"] == "cbo_2026_01"
+    assert factor["required_sha256"] == annual.CBO_JANUARY_2026_SHA256
+    assert factor["compared"] is False
+    assert factor["reason"].startswith("no vintage_cbo_csv was given")
     assert receipt["vintages"]["growth_ratio"] is None
 
 
+def test_the_pinned_digest_is_a_sha256():
+    assert re.fullmatch(r"[0-9a-f]{64}", annual.CBO_JANUARY_2026_SHA256)
+    assert annual.CBO_JANUARY_2026_VINTAGE == "cbo_2026_01"
+
+
+@pytest.mark.parametrize("source", ["ssa", "cbo"])
+def test_a_vintage_file_other_than_the_january_2026_one_is_refused(
+    tmp_path, monkeypatch, source
+):
+    """A CBO file whose bytes are not the pinned January 2026 projection is
+    refused for the comparison, whatever cbo_sha256 says (here the file's
+    own digest, under the CBO source), before the build writes anything."""
+    install_engine_stand_ins(monkeypatch)
+    kwargs = local_build_kwargs(tmp_path)
+    cbo = write_cbo_csv(tmp_path / "ss_area_population_2026-01.csv")
+    assert sha256(cbo) != annual.CBO_JANUARY_2026_SHA256
+    options = {"vintage_cbo_csv": cbo}
+    if source == "cbo":
+        options.update(demographic_source="cbo", cbo_csv=cbo, cbo_sha256=sha256(cbo))
+    with pytest.raises(ValueError, match="vintage comparison file") as error:
+        annual.build_annual_static_aging(**kwargs, years=[2026], **options)
+    assert sha256(cbo) in str(error.value)
+    assert annual.CBO_JANUARY_2026_SHA256 in str(error.value)
+    assert not kwargs["output_dir"].exists()
+
+
+def test_a_cbo_build_on_another_vintage_records_why_it_compares_nothing(
+    tmp_path, monkeypatch
+):
+    """Under the CBO source the weights' file serves the comparison only when
+    it is the January 2026 file; another vintage leaves the comparison
+    unmade, with the reason, and its weights still come from it."""
+    install_engine_stand_ins(monkeypatch)
+    kwargs = local_build_kwargs(tmp_path)
+    cbo = write_cbo_csv(tmp_path / "ss_area_population_2025-01.csv")
+    manifest = annual.build_annual_static_aging(
+        **kwargs,
+        years=[2026],
+        demographic_source="cbo",
+        cbo_csv=cbo,
+        cbo_sha256=sha256(cbo),
+    )
+    assert manifest["inputs"]["cbo"] == {
+        "path": str(cbo.absolute()),
+        "sha256": sha256(cbo),
+    }
+    assert "vintage_cbo" not in manifest["inputs"]
+    receipt = json.loads((kwargs["output_dir"] / "projection_2026.json").read_text())
+    vintages = receipt["vintages"]
+    assert vintages["demographic"]["sha256"] == sha256(cbo)
+    factor = vintages["factor_demographics"]
+    assert factor["compared"] is False
+    assert factor["reason"].startswith(f"the weights' CBO file (SHA-256 {sha256(cbo)})")
+    assert vintages["growth_ratio"] is None
+
+
+def test_a_vintage_file_changed_during_the_build_fails_it(tmp_path, monkeypatch):
+    install_engine_stand_ins(monkeypatch)
+    kwargs = local_build_kwargs(tmp_path)
+    cbo = write_cbo_csv(tmp_path / "ss_area_population_2026-01.csv")
+    monkeypatch.setattr(annual, "CBO_JANUARY_2026_SHA256", sha256(cbo))
+    real_static_aging = annual.static_aging
+
+    def tampering(frame, **options):
+        with cbo.open("a") as stream:
+            stream.write("2027,0,married,male,1\n")
+        return real_static_aging(frame, **options)
+
+    monkeypatch.setattr(annual, "static_aging", tampering)
+    with pytest.raises(ValueError, match="SHA256 mismatch"):
+        annual.build_annual_static_aging(**kwargs, years=[2026], vintage_cbo_csv=cbo)
+    assert not (kwargs["output_dir"] / "annual_manifest.json").exists()
+
+
 def test_a_cbo_build_takes_its_cells_and_marital_split_from_cbo(tmp_path, monkeypatch):
+    """The CBO file behind the weights also serves the vintage comparison
+    when it is the January 2026 file (here a stand-in taking over its
+    digest), with no vintage_cbo_csv."""
     install_engine_stand_ins(monkeypatch)
     kwargs = local_build_kwargs(tmp_path, person_columns={"A_MARITL": _A_MARITL})
     cbo = write_cbo_csv(tmp_path / "ss_area_population_2026-01.csv")
+    monkeypatch.setattr(annual, "CBO_JANUARY_2026_SHA256", sha256(cbo))
     seen: list = []
     real_static_aging = annual.static_aging
 
@@ -984,6 +1080,9 @@ def test_a_cbo_build_takes_its_cells_and_marital_split_from_cbo(tmp_path, monkey
     assert vintages["demographic"]["path"] == str(cbo.absolute())
     assert vintages["demographic"]["growth"] == pytest.approx(CBO_GROWTH**2)
     # The weights' file and the factors' demographics are the same file.
+    assert manifest["inputs"]["vintage_cbo"] == manifest["inputs"]["cbo"]
+    assert vintages["factor_demographics"]["compared"] is True
+    assert vintages["factor_demographics"]["path"] == str(cbo.absolute())
     assert vintages["growth_ratio"] == pytest.approx(1.0, rel=1e-9)
 
 
@@ -1136,6 +1235,10 @@ def test_a_raking_build_fails_closed_when_no_weights_meet_the_cells(
         ({"cbo_csv": "cbo.csv"}, "go together"),
         ({"cbo_sha256": "0" * 64}, "go together"),
         ({"demographic_source": "cbo"}, "needs cbo_csv"),
+        (
+            {"cbo_csv": "cbo.csv", "cbo_sha256": "0" * 64},
+            "pass that file as vintage_cbo_csv",
+        ),
     ],
 )
 def test_aging_options_are_checked_before_any_work(tmp_path, options, match):
@@ -1302,6 +1405,7 @@ def test_the_command_takes_the_aging_options_by_the_builder_s_names():
     assert (defaults.distance_form, defaults.raking_bounds) == (None, None)
     assert (defaults.max_weight_ratio, defaults.demographic_source) == (None, "ssa")
     assert (defaults.cbo_csv, defaults.cbo_sha256) == (None, None)
+    assert defaults.vintage_cbo_csv is None
     args = annual.command_parser().parse_args(
         [
             *required,
@@ -1312,11 +1416,13 @@ def test_the_command_takes_the_aging_options_by_the_builder_s_names():
             "--demographic-source=cbo",
             "--cbo-csv=cbo.csv",
             f"--cbo-sha256={'d' * 64}",
+            "--vintage-cbo-csv=ss_area_population_2026-01.csv",
         ]
     )
     assert (args.distance_form, args.raking_bounds) == ("mean", "fixed")
     assert (args.max_weight_ratio, args.demographic_source) == (3.0, "cbo")
     assert (args.cbo_csv, args.cbo_sha256) == ("cbo.csv", "d" * 64)
+    assert args.vintage_cbo_csv == "ss_area_population_2026-01.csv"
     parameters = inspect.signature(annual.build_annual_static_aging).parameters
     assert set(vars(args)) <= set(parameters)
 
@@ -1351,6 +1457,7 @@ def test_composition_reports_untargeted_shares_by_age_and_sex():
         "persons": 55.25,
         "living_alone_share": 0.0,
         "married_share": 1.0,
+        "married_share_unavailable": None,
     }
     assert groups["85_plus_female"]["persons"] == pytest.approx(55.25)
     assert groups["85_plus_female"]["living_alone_share"] == 0.0
@@ -1363,14 +1470,113 @@ def test_composition_reports_untargeted_shares_by_age_and_sex():
         (weights * sizes).sum() / weights.sum()
     )
     assert composition["marital_counts"] == {
-        "60_plus": {"widowed": 210.0, "never_married": 0.0},
-        "65_plus": {"widowed": 210.0, "never_married": 0.0},
+        "60_plus": {"widowed": 210.0, "never_married": 0.0, "unavailable": None},
+        "65_plus": {"widowed": 210.0, "never_married": 0.0, "unavailable": None},
     }
+    assert composition["marital_codes"] == {
+        "column": "A_MARITL",
+        "stored": True,
+        "coverage": 1.0,
+        "unmapped_persons": 0,
+        "unmapped_codes": [],
+    }
+    # Without A_MARITL every marital statistic is unavailable, with the reason.
     bare = annual.composition_diagnostics(local_frame(households), weights)
-    assert bare["marital_counts"] is None
-    assert bare["groups"]["65_plus_female"]["married_share"] is None
+    no_column = "the base stores no A_MARITL (CPS marital status)"
+    assert bare["marital_counts"] == {
+        "60_plus": {"widowed": None, "never_married": None, "unavailable": no_column},
+        "65_plus": {"widowed": None, "never_married": None, "unavailable": no_column},
+    }
+    for group in bare["groups"].values():
+        assert group["married_share"] is None
+        assert group["married_share_unavailable"] == no_column
+    assert bare["marital_codes"] == {
+        "column": "A_MARITL",
+        "stored": False,
+        "coverage": None,
+        "unmapped_persons": None,
+        "unmapped_codes": None,
+    }
     with pytest.raises(ValueError, match="one weight per household"):
         annual.composition_diagnostics(frame, weights[:2])
+
+
+def test_an_unknown_marital_code_makes_the_statistics_it_touches_unavailable():
+    """The reviewer's case: a married man of 70 and an equally weighted man of
+    72 whose A_MARITL (9) is no CPS code. Over the mapped codes alone the men's
+    65-plus married share would read 50% and the widowed and never-married
+    counts would leave him out, so each statistic whose population holds him
+    is unavailable, with the reason. A widowed woman of 68 keeps her group's
+    share; coverage is the weighted share of persons whose code maps."""
+    households = [
+        Household(6, 1, 50.0, ((70, False, False, 0, 0, 0.0, 0.0),)),
+        Household(6, 3, 50.0, ((72, False, False, 0, 0, 0.0, 0.0),)),
+        Household(6, 5, 25.0, ((68, True, False, 0, 0, 0.0, 0.0),)),
+    ]
+    frame = local_frame(households).with_columns("person", A_MARITL=[1, 9, 4])
+    weights = np.array([50.0, 50.0, 25.0])
+    composition = annual.composition_diagnostics(frame, weights)
+    men = composition["groups"]["65_plus_male"]
+    assert men["persons"] == 100.0
+    assert men["married_share"] is None
+    assert men["married_share_unavailable"].startswith(
+        "1 of the 2 persons in this population hold an A_MARITL code outside "
+        "CPS's [1, 2, 3, 4, 5, 6, 7]"
+    )
+    women = composition["groups"]["65_plus_female"]
+    assert (women["married_share"], women["married_share_unavailable"]) == (0.0, None)
+    for lower in ("60_plus", "65_plus"):
+        counts = composition["marital_counts"][lower]
+        assert (counts["widowed"], counts["never_married"]) == (None, None)
+        assert counts["unavailable"].startswith("1 of the 3 persons")
+    assert composition["marital_codes"] == {
+        "column": "A_MARITL",
+        "stored": True,
+        "coverage": pytest.approx(75.0 / 125.0),
+        "unmapped_persons": 1,
+        "unmapped_codes": ["9"],
+    }
+    # The same weights with the code known give the share the receipt withholds.
+    known = local_frame(households).with_columns("person", A_MARITL=[1, 7, 4])
+    assert annual.composition_diagnostics(known, weights)["groups"]["65_plus_male"][
+        "married_share"
+    ] == pytest.approx(0.5)
+    # A missing code is unmapped too, and an unmapped code outside a
+    # statistic's population leaves that statistic available.
+    missing = local_frame(households).with_columns(
+        "person", A_MARITL=pd.array([1, 7, pd.NA], dtype="Int64")
+    )
+    composition = annual.composition_diagnostics(missing, weights)
+    assert composition["marital_codes"]["unmapped_codes"] == ["<NA>"]
+    assert composition["groups"]["65_plus_male"] == {
+        "persons": 100.0,
+        "living_alone_share": 1.0,
+        "married_share": 0.5,
+        "married_share_unavailable": None,
+    }
+    assert composition["groups"]["65_plus_female"]["married_share"] is None
+    assert composition["marital_counts"]["60_plus"]["widowed"] is None
+
+
+def test_the_ss_area_marital_view_derives_from_the_cps_code_mapping():
+    """The builder reads A_MARITL through the one CPS code table, viewed in
+    the Social Security area files' four statuses: separated counts as
+    married, every other code keeps its status."""
+    from microcosm.build.us_runtime.population_structure_holdout import (
+        A_MARITL_SS_AREA_STATUS,
+        A_MARITL_STATUS,
+    )
+    from microcosm.calibrate import MARITAL_STATUSES
+
+    assert annual.A_MARITL_SS_AREA_STATUS is A_MARITL_SS_AREA_STATUS
+    assert not hasattr(annual, "CPS_MARITAL_STATUS")
+    assert list(A_MARITL_SS_AREA_STATUS) == list(A_MARITL_STATUS)
+    for code, status in A_MARITL_STATUS.items():
+        expected = "married" if status == "separated" else status
+        assert A_MARITL_SS_AREA_STATUS[code] == expected
+    assert set(A_MARITL_SS_AREA_STATUS.values()) == set(MARITAL_STATUSES)
+    with pytest.raises(TypeError):
+        A_MARITL_SS_AREA_STATUS[8] = "married"
 
 
 def test_each_receipt_carries_base_and_projected_composition(tmp_path, monkeypatch):
