@@ -17,22 +17,40 @@
   "profile_dimension": "family_discrepancy",
   "profiles": {
     "central": {
-      "positive_recipient_codes": [1, 2, 3]
+      "positive_recipient_codes": [
+        1,
+        2,
+        3
+      ]
     },
     "family_discrepancy_positive_to_type3": {
-      "positive_recipient_codes": [3]
+      "positive_recipient_codes": [
+        3
+      ]
     }
   },
   "default_profile": "central",
   "geography_vintage": "unstated",
   "basis": "2023-03-07 Census family counts, reconciled before one 2025-06-30 / 2023-06-30 ERP bridge; no further projection to TY2026-27",
   "region_99_proxy": "Region 99 remains separate; no regional ERP series exists, so its bridge uses the national ERP pair 5,324,700 / 5,200,000 exactly once.",
-  "activation": "Parked and exempt until the Census family multiplicity classifier exists (G8-r3b). Reconciliation and sensitivity do not activate references.",
+  "activation": "G8-r3b activates the 48 mainland regional family-type targets via family_discrepancy profile resolution (census_families_type_1/2/3); region 99 remains exempt under requires_region_99_release_evidence pending G8-w4.",
   "numerical_check": {
     "absolute_tolerance": "0.000001",
-    "type_order": [1, 2, 3],
-    "central": ["549923.187358", "556879.098527", "218615.140900"],
-    "family_discrepancy_positive_to_type3": ["549916.657264", "556873.115175", "218627.654345"],
+    "type_order": [
+      1,
+      2,
+      3
+    ],
+    "central": [
+      "549923.187358",
+      "556879.098527",
+      "218615.140900"
+    ],
+    "family_discrepancy_positive_to_type3": [
+      "549916.657264",
+      "556873.115175",
+      "218627.654345"
+    ],
     "total": "1325417.426784"
   }
 }
