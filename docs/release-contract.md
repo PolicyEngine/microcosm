@@ -258,8 +258,8 @@ output in `OUTPUTS` for the year the file stores:
 `require_passed` refuses the build when the environment or the script
 fails, or an output has an error, a missing value, no total, or a zero or
 negative total. Nothing is compared with targets. A BE build is not
-simulated, and `--skip-simulation "<reason>"` skips the simulation for any
-build; either way the reason is printed. `--preflight-only` runs it. The
+simulated, and the reason is printed; no option skips the simulation for
+any other build. `--preflight-only` runs it. The
 result is the `simulation` block of the command's JSON output and one line
 on stderr.
 
@@ -296,14 +296,14 @@ withdrawn. It downloads the build's manifests from its folder, refuses a
 compatibility recertification (which a consumer loads with `build=`), then
 downloads the build's dataset files, refuses a file whose SHA-256 differs
 from the release manifest, and runs the same basic simulation
-(`_simulate_published`). A BE build, or a promotion with `--skip-simulation`,
-downloads no dataset file. It runs neither the release contract nor
-`publication_refusal`. It then hands the emitter a `PromoteBuild` request.
+(`_simulate_published`). A BE build downloads no dataset file. It runs
+neither the release contract nor `publication_refusal`. It then hands the emitter a `PromoteBuild` request.
 Once the promotion has landed, `_check_promotion` checks that, for a release
 the registry names, `microcosm.data.load` with no build named, run in a
 throwaway environment with the build's versions, returns the promoted
-build; for any other release, and after `--skip-simulation`, it checks that
-`releases.json` names the build as current. A failed check exits 1, says
+build; for any other release, and for a BE build, which makes no
+simulation environment, it checks that `releases.json` names the build as
+current. A failed check exits 1, says
 what to do (make the previous current build current again), and undoes
 nothing. Making an older build current again is the same promotion.
 

@@ -727,9 +727,8 @@ contract lists every refusal in order, in
    It compares with no target. The result is the `simulation` block of the
    printed outcome and a line on stderr. A BE build is not simulated (BE runs
    on the Axiom rules engine and EUROMOD, not a PolicyEngine model package),
-   and `--skip-simulation "<reason>"` skips the simulation for any build;
-   either way the reason is printed. `--preflight-only` runs the simulation
-   too.
+   and the reason is printed. No option skips the simulation for any other
+   build. `--preflight-only` runs the simulation too.
 7. The emitter's write access to the repository.
 
 Once the emitter reports that the upload landed, the command compares the
@@ -745,13 +744,13 @@ repeating it.
 `releases.json` does not list or lists as withdrawn, downloads the build's
 manifests from its folder and refuses a compatibility recertification, then
 downloads its dataset files, refusing a file whose SHA-256 differs from the
-release manifest, and runs the same basic simulation. With
-`--skip-simulation` it downloads no dataset file. After the promotion lands,
+release manifest, and runs the same basic simulation. For a BE build it
+downloads no dataset file. After the promotion lands,
 it checks that `microcosm.data.load`, run with no build named in a throwaway
 environment with the build's versions, returns the promoted build, for the
-releases the dataset registry names; for every other release, and after
-`--skip-simulation`, it checks that `releases.json` names the build as
-current. `microcosm-publish-release-build <release directory> --promote`
+releases the dataset registry names; for every other release, and for a BE
+build, which makes no simulation environment, it checks that
+`releases.json` names the build as current. `microcosm-publish-release-build <release directory> --promote`
 does the same, reading only the repository, release and build names from the
 directory.
 
