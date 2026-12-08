@@ -54,6 +54,11 @@ UK_FIRM_TAX_DOUBLES_PERIOD = 2024
 UK_FIRM_TAX_DOUBLES_PARITY_INPUTS_SHA256 = (
     "cb782b7cc643c6f0afc86fb0368c8d66c78bff7ead8e3a993044c641c42c8f09"
 )
+#: sha256 of the policyengine-uk outputs on those rows (hand-off H1, pe-uk
+#: 32c8e0a37, policyengine-core 3.34.9, numpy 2.5.4).
+UK_FIRM_TAX_DOUBLES_PARITY_OUTPUTS_SHA256 = (
+    "bd48be5149f14d73eaf3d8f67014c4ea8d9a29e704aa320936904876ccd30880"
+)
 
 # --- parameters at period 2024, as the formulas receive them (Python scalars) ---
 # gov.hmrc.vat

@@ -322,6 +322,9 @@ def test_the_record_adds_up(pair) -> None:
     assert record["rules"]["policyengine_uk_commit"] == "32c8e0a37"
     assert record["rules"]["period"] == 2024
     assert record["rules"]["parity_inputs_sha256"] == PARITY_INPUTS_SHA256
+    assert record["rules"]["parity_outputs_sha256"] == sha256_file(
+        PARITY / "parity_outputs.csv"
+    )
     w = written["firm_weight"].to_numpy(np.float64)
     for key in (
         "firm_vat",
@@ -613,10 +616,7 @@ def test_vat_kinks_by_hand() -> None:
 
 
 def _parity_outputs() -> tuple[pd.DataFrame, dict]:
-    outputs = PARITY / "parity_outputs.csv"
-    if not outputs.exists():
-        pytest.skip("parity_outputs.csv is not committed yet (hand-off H1)")
-    table = pd.read_csv(outputs, dtype=str, keep_default_na=False)
+    table = pd.read_csv(PARITY / "parity_outputs.csv", dtype=str, keep_default_na=False)
     parameters = json.loads((PARITY / "parity_parameters.json").read_text())
     return table, parameters
 

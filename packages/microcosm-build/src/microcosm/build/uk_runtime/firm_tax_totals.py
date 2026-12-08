@@ -34,6 +34,7 @@ from microcosm.build.trace import sha256_file
 from microcosm.build.uk_runtime.firm_tax_doubles import (
     UK_FIRM_TAX_DOUBLES_NOT_MODELLED,
     UK_FIRM_TAX_DOUBLES_PARITY_INPUTS_SHA256,
+    UK_FIRM_TAX_DOUBLES_PARITY_OUTPUTS_SHA256,
     UK_FIRM_TAX_DOUBLES_PERIOD,
     UK_FIRM_TAX_DOUBLES_POLICYENGINE_UK_COMMIT,
     uk_firm_tax_doubles,
@@ -462,6 +463,7 @@ def uk_firm_tax_totals_record(
             "policyengine_uk_commit": UK_FIRM_TAX_DOUBLES_POLICYENGINE_UK_COMMIT,
             "period": UK_FIRM_TAX_DOUBLES_PERIOD,
             "parity_inputs_sha256": UK_FIRM_TAX_DOUBLES_PARITY_INPUTS_SHA256,
+            "parity_outputs_sha256": UK_FIRM_TAX_DOUBLES_PARITY_OUTPUTS_SHA256,
             "not_modelled": {
                 k: list(v) for k, v in UK_FIRM_TAX_DOUBLES_NOT_MODELLED.items()
             },
