@@ -384,7 +384,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # microcosm#1883's two exact-k target-set inputs move it again.
             # Calibration from stored target rows (target_rows on the
             # calibrate kernel's entries) moves it again.
-            "spec_sha256": '2743745c8bc0e397e451fc9e814baa2cf3fc77f68ddc455ea6fe42abb4f4b65b',
+            "spec_sha256": 'bfe5baa8b773e5bec586b36d0703c39e6c99e6dca1fabe9eda06f9e2c5b9c9ab',
         },
     }
 
