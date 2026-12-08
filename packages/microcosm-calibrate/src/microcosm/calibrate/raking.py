@@ -421,8 +421,11 @@ def bounded_raking(
         # Minimizing sum c d G(w / d) is the unit-scale problem on rows x / c
         # and starting weights c d: its estimates (x / c)' (c d r) = x' (d r)
         # are the margins' own, and its LP over [c d L, c d U] is the same.
+        # Each row's stored entries are divided in place, so the matrix keeps
+        # its structure and a unit scale leaves every sum's order unchanged.
         scale_active = distance_scale[active]
-        matrix_active = (sparse.diags(1.0 / scale_active) @ matrix_active).tocsr()
+        matrix_active = sparse.csr_matrix(matrix_active, copy=True)
+        matrix_active.data /= np.repeat(scale_active, np.diff(matrix_active.indptr))
         base_active = scale_active * base_active
     dual = _Dual(matrix_active, base_active, targets, lower, upper)
     multipliers = np.zeros(k)
