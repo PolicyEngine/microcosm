@@ -381,13 +381,8 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # Merging the policyengine-us 2.145.3 engine refresh (#1676) moves it again.
             # microcosm#1728's three declared US resources (target sets, local
             # target construction and compile registers) move it again.
-            # microcosm#1760 moves it again: the US cross-grain declarations,
-            # the feed re-pin to Chronicle 13294b93 with its registers, the
-            # district record set and seat 98 in congressional_district_geography
-            # (through the seed protocol), and the set order of exclude and
-            # left_out_levels in the target sets.
             # microcosm#1883's two exact-k target-set inputs move it again.
-            "spec_sha256": '131e423aa06ca4e35c64901d28289109d43e4334fd462f26e4fe12be16f6da03',
+            "spec_sha256": '9a97aa82f2cc23057e27e114112a69daa8088acef25cf8d14f2cb9aad2d57a13',
         },
     }
 
@@ -812,7 +807,7 @@ def test_stacked_checkpoint_identity_binds_both_scale_controls_and_manifest(
     producer_schedule = identities["base"]["pool_code"]["gap_fill_producer_schedule"]
     assert producer_schedule["status"] == "all_producers_precede_activation"
     assert producer_schedule["direction_count"] == 2
-    assert producer_schedule["target_count"] == 48
+    assert producer_schedule["target_count"] == 50
     digests = {
         name: pool_tool._pool_checkpoint_identity_sha256(value)
         for name, value in identities.items()

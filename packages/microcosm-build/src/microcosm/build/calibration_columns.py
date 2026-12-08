@@ -23,7 +23,10 @@ from microcosm.build.reference_intervals import (
     interval_indicators,
     validate_interval_document,
 )
-from microcosm.frame.unit_construction import prepare_roster_counts
+from microcosm.frame.unit_construction import (
+    prepare_census_family_counts,
+    prepare_roster_counts,
+)
 
 
 def prepare_calibration_columns(
@@ -45,6 +48,16 @@ def prepare_calibration_columns(
     interval_columns = _interval_columns(tables, columns, required, intervals)
     out = {entity: table.copy(deep=True) for entity, table in tables.items()}
     derived = prepare_roster_counts(out, bindings.get("roster_counts", ()), required)
+    census_derived = prepare_census_family_counts(
+        out, bindings.get("census_family_counts", ()), required
+    )
+    for entity, names in census_derived.items():
+        overlap = names & derived.get(entity, set())
+        if overlap:
+            raise ValueError(
+                f"Calibration census_family_counts collides with roster_counts on {entity}: {sorted(overlap)}."
+            )
+        derived.setdefault(entity, set()).update(names)
     prepared: dict[str, dict[str, object]] = {}
     seen: set[tuple[str, str]] = set()
     for entry in columns:

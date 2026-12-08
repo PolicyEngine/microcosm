@@ -362,6 +362,7 @@ tail_contracts:
     - taxable_interest_income
     - taxable_ira_distributions
     - taxable_private_pension_income
+    - taxable_public_pension_income
     - traditional_ira_contributions_desired
     - unadjusted_basis_qualified_property
     - unrecaptured_section_1250_gain

@@ -4060,6 +4060,9 @@
       "target": {
        "type": "string"
       },
+      "tenure_filter": {
+       "const": "RENTER"
+      },
       "weight": {
        "type": "string"
       }
@@ -4074,6 +4077,7 @@
       "take_up_assignment",
       "take_up_output",
       "target",
+      "tenure_filter",
       "weight"
      ]
     },

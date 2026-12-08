@@ -672,7 +672,7 @@ excuse a present invalid raw value.
 
 | Post-clone source producer | Complete effective kernel input set |
 |---|---|
-| `impute_us_housing_assistance_to_puf_support` | `C + p.person_spm_unit_id + s.spm_unit_id + F(s.receives_housing_assistance) + F(s.takes_up_housing_assistance_if_eligible) + s.spm_unit_support_channel + s.spm_unit_support_clone_index ?R` |
+| `impute_us_housing_assistance_to_puf_support` | `C + p.person_spm_unit_id + s.spm_unit_id + s.spm_unit_tenure_type + F(s.receives_housing_assistance) + F(s.takes_up_housing_assistance_if_eligible) + s.spm_unit_support_channel + s.spm_unit_support_clone_index ?R` |
 | `with_us_adult_care_inputs` | `F(p.age) + F(p.employment_income_before_lsr) + F(p.self_employment_income_before_lsr) + F(p.sstb_self_employment_income_before_lsr) + F(p.PEDISDRS) + F(p.is_full_time_college_student) + p.tax_unit_role_input + F(p.person_tax_unit_id) + F(p.person_spm_unit_id) + F(p.person_id) + [p.person_support_channel + F(p.person_support_clone_index)] + F(s.spm_unit_pre_subsidy_childcare_expenses) + F(s.spm_unit_id) + F(tu.tax_unit_id) + p.@weight + s.@weight + tu.@weight` |
 | `with_us_child_support_inputs` | `C + p.CSP_VAL + p.CHSP_VAL` |
 | `with_us_childcare_inputs` | `C + F(p.person_spm_unit_id) + F(p.SPM_CHILDCAREXPNS) + s.spm_unit_id` |
@@ -696,7 +696,7 @@ table. These counts make that expansion auditable:
 
 | Source producer | External inventory rows | Executable contract inputs |
 |---|---:|---:|
-| `impute_us_housing_assistance_to_puf_support` | 36 | 59 |
+| `impute_us_housing_assistance_to_puf_support` | 37 | 60 |
 | `with_us_adult_care_inputs` | 33 | 54 |
 | `with_us_child_support_inputs` | 32 | 53 |
 | `with_us_childcare_inputs` | 33 | 54 |
