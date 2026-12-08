@@ -2696,13 +2696,14 @@ def test_the_sparse_cut_flags_are_declared_and_pass_the_release_args_check() -> 
     source = (
         _TEST_PATHS.repository / "tools" / "build_us_fiscal_refresh_release.py"
     ).read_text(encoding="utf-8")
-    flags = ["--l0-target-records", "--fence-ssi-adult-bands"]
+    flags = ["--l0-target-records", "--fence-ssi-adult-bands", "--max-weight-ratio"]
     assert not checker.missing_flags(source, flags)
     result = _run_functions(
         ["refuse_bad_release_args"],
         {
             "RELEASE_EXTRA_ARGS": "--target-surface national_state "
-            "--l0-target-records 57240 --fence-ssi-adult-bands",
+            "--l0-target-records 57240 --fence-ssi-adult-bands "
+            "--max-weight-ratio 10",
             "DENSE_RELEASE_D122": "0",
         },
         "refuse_bad_release_args\necho ACCEPTED_ARGS\n",
@@ -2945,6 +2946,54 @@ def test_the_sparse_cut_replaces_an_earlier_count_and_reads_no_staging(
     assert "1" not in extra and "--l0-target-records=2" not in extra
 
 
+def test_the_sparse_cut_sets_the_weight_cap_on_a_root_of_its_own(
+    tmp_path: Path,
+) -> None:
+    argv = [
+        *_DENSE_RELEASE_ARGV,
+        "--max-weight-ratio",
+        "3",
+        "--max-weight-ratio=4",
+    ]
+    capped, paths = _sparse_cut(
+        tmp_path / "a",
+        release_argv=argv,
+        env={"SPARSE_CUT_HOUSEHOLDS": "100000", "SPARSE_CUT_MAX_WEIGHT_RATIO": "10"},
+    )
+    assert capped.returncode == 0, capped.stdout + capped.stderr
+    settings = _stub_settings(capped.stdout)
+    extra = settings["RELEASE_EXTRA_ARGS"].split()
+    # The cap replaces the dense release's, in either spelling.
+    assert extra.count("--max-weight-ratio") == 1
+    assert "3" not in extra and "--max-weight-ratio=4" not in extra
+    assert extra[-5:] == [
+        "--l0-target-records",
+        "100000",
+        "--fence-ssi-adult-bands",
+        "--max-weight-ratio",
+        "10",
+    ]
+    # Another count and cap: a root of their own, beside the default cut's.
+    new_root = Path(f"{paths['dense_root']}-sparse-cut-100000-x10")
+    assert settings["RUN_ROOT"] == str(new_root)
+    assert (new_root / "route_a.sparse_cut.env").is_file()
+    assert not Path(f"{paths['dense_root']}-sparse-cut").exists()
+
+    # Unset, the dense release's own cap passes through untouched.
+    uncapped, paths = _sparse_cut(tmp_path / "b", release_argv=argv)
+    assert uncapped.returncode == 0, uncapped.stdout + uncapped.stderr
+    settings = _stub_settings(uncapped.stdout)
+    extra = settings["RELEASE_EXTRA_ARGS"].split()
+    assert extra[-5:] == [
+        "3",
+        "--max-weight-ratio=4",
+        "--l0-target-records",
+        "57240",
+        "--fence-ssi-adult-bands",
+    ]
+    assert settings["RUN_ROOT"] == f"{paths['dense_root']}-sparse-cut"
+
+
 @pytest.mark.parametrize(
     ("case", "message"),
     [
@@ -2953,6 +3002,8 @@ def test_the_sparse_cut_replaces_an_earlier_count_and_reads_no_staging(
         ("unaccepted", "no accepted base at"),
         ("same-root", "needs a RUN_ROOT of its own"),
         ("households", "SPARSE_CUT_HOUSEHOLDS must be a positive household count"),
+        ("cap-one", "SPARSE_CUT_MAX_WEIGHT_RATIO must be a number above 1"),
+        ("cap-text", "SPARSE_CUT_MAX_WEIGHT_RATIO must be a number above 1"),
         ("relative", "must be an absolute path"),
         ("spaces", "cannot pass through RELEASE_EXTRA_ARGS"),
     ],
@@ -2970,6 +3021,10 @@ def test_the_sparse_cut_refuses_before_the_driver_runs(
         env["SPARSE_CUT_RUN_ROOT"] = str(tmp_path / "dense-root")
     if case == "households":
         env["SPARSE_CUT_HOUSEHOLDS"] = "57k"
+    if case == "cap-one":
+        env["SPARSE_CUT_MAX_WEIGHT_RATIO"] = "1"
+    if case == "cap-text":
+        env["SPARSE_CUT_MAX_WEIGHT_RATIO"] = "10x"
     if case == "relative":
         env["SPARSE_CUT_FROM_RUN"] = "dense-root/run-12693b9db03d"
     if case in ("no-config", "unaccepted"):

@@ -461,16 +461,24 @@ sets:
 
 - `COMMIT` to the checkout's `HEAD`, with `REQUIRE_ON_MAIN=0` and an empty
   `PREFLIGHT_COMMIT` (the build commit);
-- `RUN_ROOT` to `<the dense run's root>-sparse-cut`;
+- `RUN_ROOT` to `<the dense run's root>-sparse-cut`, followed by
+  `-<households>` and `-x<cap>` when the count or the cap is overridden, so
+  a cut with other settings never resumes or certifies an earlier cut's build;
 - `BASE_FROM_RUN` to `<RUN_ROOT of the settings>/run-12693b9db03d`;
 - `RELEASE_EXTRA_ARGS` to the dense release's extra arguments without
-  `--dense-default-dataset`, with the household count and the fence, and
+  `--dense-default-dataset`, with the household count, the fence and any
+  weight cap set, and
   `EXPORT_MASS_REF_H5` to the reference they name;
 - `ROUTE_A_CERTIFY=1` at the `certified` tier, with the release-gate dry run on.
 
 The settings it runs with are written to `<RUN_ROOT>/route_a.sparse_cut.env`.
 `SPARSE_CUT_FROM_RUN`, `SPARSE_CUT_RUN_ROOT` and `SPARSE_CUT_HOUSEHOLDS` override
 the dense run's directory, the new root and the household count.
+`SPARSE_CUT_MAX_WEIGHT_RATIO` passes `--max-weight-ratio` to the release, in
+place of any the dense release set; unset, the release tool's default of 5
+holds. The L0+refit arm applies it to both stages, and the refit measures it
+from the selection's weights, so a final weight can reach the cap squared
+times its base weight.
 `bash tools/route_a/sparse_cut.sh --resolve` checks the inputs and pins without
 running a stage. A rerun resumes from the accepted stages. At the end the
 script packs the run's logs and JSON (no H5, npz, checkpoint or artifact) into
@@ -482,9 +490,9 @@ The household count is a search. The L0 penalty starts at the fixed
 households within 5%, in at most 10 selection solves; the refit then
 calibrates the households kept. `default_dataset.l0_budget_search` in the
 build's `build_record.json` lists each penalty tried and the households it
-kept. Under mass conservation and the 5x weight cap the kept households must
-carry at least a fifth of the base's weight, so the search can settle above
-the count when fewer households cannot carry it.
+kept. Under mass conservation and a weight cap of c, the kept households must
+carry at least 1/c of the base's weight (a fifth at the default 5x), so the
+search can settle above the count when fewer households cannot carry it.
 
 `--fence-ssi-adult-bands` fences the adult SSI recipient bands (18-64 and 65+)
 on the L0+refit arm, as `--dense-default-dataset` does on the dense arm: their
