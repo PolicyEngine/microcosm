@@ -353,9 +353,7 @@ package `census/acs_s1501_state_2024`).
   `census_educational_attainment`, materializer `population_attainment`).
   The fiscal-refresh build writes the column with
   `--cps-educational-attainment`. A frame without it refuses to materialize
-  the rows. The rows of one state differ only in their class, so the
-  congressional-district reconciliation rule in `fiscal_target_references.json`
-  matches on `educational_attainment_category` too.
+  the rows.
 - **Levels.** The rows bind as levels. ACS 1-year weights are controlled to
   the Census population estimates, so their 25-and-over totals sit close to
   the PEP totals the release already binds. The receipt measures the gap per

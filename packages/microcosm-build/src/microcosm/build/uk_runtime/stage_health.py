@@ -15,14 +15,25 @@ from microcosm.build.copy_agreement import rows_agree_with_parents
 from microcosm.build.gates import GateResult
 from microcosm.build.stochastic_assignment import binomial_share_tolerance
 from microcosm.build.uk_runtime import copy_id_table
+from microcosm.build.uk_runtime.float_tolerance import UK_FLOAT_RELATIVE_TOLERANCE
+from microcosm.build.uk_runtime.geographic_clones import ladder_clone_index_column
 from microcosm.build.uk_runtime.receipt_counts import (
     UK_BELOW_TEN_BAND,
+    UK_COUNTED_AMONG_CLONE_ZERO,
     UK_DISCLOSURE_FLOOR,
     UK_WITHHELD,
 )
+from microcosm.build.uk_runtime.support_channel_names import (
+    HOUSEHOLD_IS_SPI_INCOME_BAND_DONOR,
+    PERSON_IS_SPI_INCOME_BAND_CARRIER,
+    SPI_INCOME_BAND_DONOR_LOWER_BOUND_COLUMN,
+    SPI_INCOME_BAND_FULL_SEATING,
+    SPI_INCOME_BAND_SEATINGS,
+    SPI_SUPPORT_COPY_ID_FIELD,
+)
 
 _UK_PACKAGE = "microcosm.build.uk"
-_FLOAT_RELATIVE_TOLERANCE = 8.0 * np.finfo(np.float64).eps
+_FLOAT_RELATIVE_TOLERANCE = UK_FLOAT_RELATIVE_TOLERANCE
 
 
 def uk_stage_health_gate(
@@ -1318,11 +1329,24 @@ def _child_benefit_copy_report_failures(
     if minimum < 1 or not isinstance(cells, list) or not cells:
         failures.append(f"{stage}: the copy report receipt carries no cells.")
         cells = []
+    if receipt.get("counted_among") != UK_COUNTED_AMONG_CLONE_ZERO:
+        failures.append(
+            f"{stage}: the copy report does not count its units among geographic "
+            "clone 0's."
+        )
     short = 0
     for row in cells:
         row = _mapping(row, label=f"{stage}.copy_reports.cells[]")
+        # The receipt prints a cell's support as a band (microcosm#1815): the
+        # cell is short unless the lowest count its band stands for meets the
+        # minimum.
         support = row.get("frs_source_households")
-        if not isinstance(support, int) or support < minimum:
+        if (
+            support is None
+            or isinstance(support, bool)
+            or (isinstance(support, str) and support not in _SUPPORT_BAND_BOUNDS)
+            or _count_bounds(support)[0] < minimum
+        ):
             short += 1
     if short:
         failures.append(
@@ -1561,6 +1585,12 @@ def _pension_credit_take_up_gate(
     least the rate there. DWP's rates cover Great Britain, so each band is
     measured there, and a receipt measured over any other scope fails
     (uk-data#510).
+
+    The receipt counts each band's entitled units in distinct source
+    households among geographic clone 0's units and prints the count rounded
+    or as a band (microcosm#1815), so the floor is held on the lowest count
+    the printed one stands for. A receipt that counts another way fails, and
+    so does a band whose realized take-up the receipt withholds.
     """
 
     check = "pension_credit_take_up"
@@ -1575,11 +1605,16 @@ def _pension_credit_take_up_gate(
     if not isinstance(bands, list) or not bands:
         failures.append(f"{stage}: the receipt carries no take-up bands.")
         bands = []
+    if evidence.get("counted_among") != UK_COUNTED_AMONG_CLONE_ZERO:
+        failures.append(
+            f"{stage}: the receipt does not count its units among geographic clone 0's."
+        )
     for band in bands:
         band = _mapping(band, label=f"{stage}.bands[]")
         name = str(band.get("band"))
         rate = _finite_number(band.get("rate"), label=f"{stage}.{name}.rate")
-        units = int(band.get("entitled_units", 0))
+        units = band.get("entitled_units", 0)
+        lowest_units, _ = _count_bounds(units)
         realized = band.get("realized_take_up")
         scope = band.get("scope")
         details[name] = {
@@ -1593,7 +1628,7 @@ def _pension_credit_take_up_gate(
                 f"{stage}: band {name} is measured over {scope!r}, not Great Britain."
             )
             continue
-        if units < minimum_units or realized is None:
+        if lowest_units < minimum_units or realized in (None, UK_WITHHELD):
             failures.append(f"{stage}: band {name} has {units} entitled units.")
             continue
         realized = _finite_number(realized, label=f"{stage}.{name}.realized_take_up")
@@ -2170,23 +2205,21 @@ def _cgt_support_split_gate(
     )
 
 
-#: The two forms the band donor receipt records its seating scale in:
-#: ``spi_band_donors.SPI_INCOME_BAND_FULL_SEATING`` and ``..._CAPPED_SEATING``.
-_BAND_DONOR_SEATINGS = ("full", "capped")
-#: The band donor stage's columns, spelled here so the gate imports no stage
-#: module (``spi_band_donors``' names; a test holds the spellings equal): its
-#: donor flag and band on the household, its carrier flag on the person, and
-#: the geographic clone index every household of a clone-first spine carries.
-_BAND_DONOR_FLAG_COLUMN = "household_is_spi_income_band_donor"
-_BAND_DONOR_BAND_COLUMN = "spi_income_band_donor_lower_bound"
-_BAND_CARRIER_FLAG_COLUMN = "person_is_spi_income_band_carrier"
-_BAND_DONOR_CLONE_INDEX_COLUMN = "household_clone_index"
-#: The copy-id field the band donors take (``spi_support.
-#: SPI_SUPPORT_COPY_ID_FIELD``), and the fields minted after it. Every later
-#: layer keeps each row it copies at its own id and mints the copies at
-#: ordinals from one, so a band donor's seat is its row whose id holds no
-#: ordinal in any later field (microcosm#931).
-_BAND_DONOR_COPY_ID_FIELD = "spi_support_channel"
+#: The two forms the band donor receipt records its seating scale in.
+_BAND_DONOR_SEATINGS = SPI_INCOME_BAND_SEATINGS
+#: The band donor stage's columns, read from ``support_channel_names`` so
+#: the gate imports no stage module (microcosm#1815): its donor flag and
+#: band on the household, its carrier flag on the person, and the geographic
+#: clone index every household of a clone-first spine carries.
+_BAND_DONOR_FLAG_COLUMN = HOUSEHOLD_IS_SPI_INCOME_BAND_DONOR
+_BAND_DONOR_BAND_COLUMN = SPI_INCOME_BAND_DONOR_LOWER_BOUND_COLUMN
+_BAND_CARRIER_FLAG_COLUMN = PERSON_IS_SPI_INCOME_BAND_CARRIER
+_BAND_DONOR_CLONE_INDEX_COLUMN = ladder_clone_index_column("household")
+#: The copy-id field the band donors take, and the fields minted after it.
+#: Every later layer keeps each row it copies at its own id and mints the
+#: copies at ordinals from one, so a band donor's seat is its row whose id
+#: holds no ordinal in any later field (microcosm#931).
+_BAND_DONOR_COPY_ID_FIELD = SPI_SUPPORT_COPY_ID_FIELD
 _COPY_ID_FIELDS_AFTER_BAND_DONORS = tuple(
     field.name
     for field in copy_id_table.UK_COPY_ID_FIELDS
@@ -2226,7 +2259,11 @@ def _spi_income_band_donor_support_gate(
     over ``K``: a donor's weight times ``K`` must stay within the maximum, a
     band's donors split evenly across the clones, and at full seating the
     plan and the minimum are ``K`` times one clone's. The band's published
-    mass is checked as on one clone.
+    mass is checked as on one clone. Each clone funds its donors at its own
+    mass scale (microcosm#1815): the receipt's ``mass_scale`` is the least any
+    clone takes, a band row's ``donor_weight`` is clone 0's, and at full
+    seating the bands' mass is read from each band's ``weighted_taxpayers``,
+    which at a mass scale of one must be its donors at its donor weight.
 
     The receipt states the funding in two booleans at every seating
     (microcosm#931): ``funding_within_share``, every funding stratum keeping
@@ -2295,7 +2332,7 @@ def _spi_income_band_donor_support_gate(
         failures.append(
             f"{stage}: mass_scale is not a share above zero and at most one."
         )
-    full_seating = seating == "full"
+    full_seating = seating == SPI_INCOME_BAND_FULL_SEATING
     full_scale = full_seating and mass_scale == 1.0
     sample_fraction = _finite_number(
         evidence.get("sample_fraction"), label=f"{stage}.sample_fraction"
@@ -2360,7 +2397,21 @@ def _spi_income_band_donor_support_gate(
                 row.get("published_taxpayers"), label=f"{stage}.published_taxpayers"
             )
             donor_total += donors
-            donor_mass += weight * donors
+            # The band's own donors' mass. Its donor_weight is clone 0's, and
+            # each clone funds its donors at its own mass scale, so weight x
+            # donors is the band's mass only where every clone takes one
+            # scale, as at a mass scale of one (microcosm#1815).
+            banded = _finite_number(
+                row.get("weighted_taxpayers"), label=f"{stage}.weighted_taxpayers"
+            )
+            donor_mass += banded
+            if mass_scale == 1.0 and abs(weight * donors - banded) > (
+                effective_tolerance * max(abs(banded), 1.0)
+            ):
+                failures.append(
+                    f"{stage}: band from {lower} carries other mass than its "
+                    "donors at its donor weight."
+                )
             if donors <= 0:
                 failures.append(f"{stage}: band from {lower} seats no donor.")
             if donors != carriers:
@@ -4902,6 +4953,15 @@ def _property_components_gate(
     its declared cap; a multiplier at its floor of 1 is reported, not failed.
     The two row maxima are declared for one geographic clone; on ``K`` clones
     they are multiplied by the receipt's ``clone_count`` (microcosm#931).
+
+    On ``K`` clones each clone's landlords are walked on their own
+    (microcosm#1815), and the receipt's bands are clone 0's walk at one-clone
+    weights. Its ``clones`` block gives what the other walks need held: the
+    largest band error over its rounding allowance among every clone's
+    bands, which must stay within the declared multiple; the bands with an
+    error and no allowance, which must be none; and the largest top-band
+    multiplier, which must stay below the cap. A receipt of more than one
+    clone without the block is refused.
     """
 
     check = "property_components"
@@ -4999,6 +5059,36 @@ def _property_components_gate(
     }
     if clone_count > 1:
         details["clone_count"] = clone_count
+        clones = _mapping(receipts.get("clones"), label=f"{stage}.receipts.clones")
+        ratio = _finite_number(
+            clones.get("largest_band_error_in_boundary_weights"),
+            label=f"{stage}.receipts.clones.largest_band_error_in_boundary_weights",
+        )
+        unallowed = int(
+            _finite_number(
+                clones.get("bands_with_an_error_and_no_allowance"),
+                label=f"{stage}.receipts.clones.bands_with_an_error_and_no_allowance",
+            )
+        )
+        most = _finite_number(
+            clones.get("largest_top_band_profit_multiplier"),
+            label=f"{stage}.receipts.clones.largest_top_band_profit_multiplier",
+        )
+        if ratio > factor or unallowed:
+            failures.append(
+                f"{stage}: a geographic clone's walk leaves a band beyond "
+                f"{factor} x its rounding allowance."
+            )
+        if most >= cap:
+            failures.append(
+                f"{stage}: a geographic clone's top-band profit multiplier "
+                f"reached its cap {cap}; the receipts total is out of reach."
+            )
+        details["clones"] = {
+            "largest_band_error_in_boundary_weights": ratio,
+            "bands_with_an_error_and_no_allowance": unallowed,
+            "largest_top_band_profit_multiplier": most,
+        }
     if failures:
         return _fail(stage, check, failures, details)
     return _pass(stage, check, details)
@@ -5013,8 +5103,18 @@ def _high_value_home_support_gate(
 
     microcosm#1240 fix 1: every region's owner households at or above the
     declared rank are copied the declared number of times at equal weight;
-    the total household mass is conserved to the declared deviation and no
-    value moves, so nothing distributional is held.
+    the total household mass is conserved to the declared deviation. The
+    split moves no value, so nothing distributional is held here; a copy
+    placed in another constituency reads its home there
+    (microcosm#1815), which the copies' area gate holds.
+
+    The receipt prints its counts as every receipt after the clones does:
+    distinct source households among geographic clone 0's rows, rounded
+    (``receipt_counts.ReceiptCells``). A printed count still says whether a
+    cell is empty, so the gate holds that every region with owner
+    households selected some. The copies' count is held by the stage's own
+    measure of the split frame, the copy rows off the declared rule, which
+    must be zero.
     """
 
     check = "high_value_home_support"
@@ -5046,16 +5146,20 @@ def _high_value_home_support_gate(
             f"{stage}: household mass deviation {deviation} exceeds the effective "
             f"tolerance {effective_tolerance}."
         )
+    if evidence.get("counted_among") != UK_COUNTED_AMONG_CLONE_ZERO:
+        failures.append(
+            f"{stage}: the receipt does not say that it counts distinct source "
+            f"households among {UK_COUNTED_AMONG_CLONE_ZERO}."
+        )
     totals = _mapping(evidence.get("totals"), label=f"{stage}.totals")
     selected = totals.get("households_selected")
-    created = totals.get("copies_created")
-    for key, value in (("households_selected", selected), ("copies_created", created)):
-        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
-            raise ValueError(f"{stage}.totals.{key} must be a non-negative integer.")
-    if created != selected * (int(copies) - 1):
+    _printed_count_bounds(selected, label=f"{stage}.totals.households_selected")
+    off = totals.get("copy_rows_off_declared")
+    _printed_count_bounds(off, label=f"{stage}.totals.copy_rows_off_declared")
+    if off != 0:
         failures.append(
-            f"{stage}: {created} copies created for {selected} selected households "
-            f"at {int(copies)} copies each."
+            f"{stage}: the split frame's copy rows are off the declared "
+            f"{int(copies)} copies of each selected household."
         )
     rows = evidence.get("regions")
     if not isinstance(rows, list | tuple):
@@ -5065,25 +5169,26 @@ def _high_value_home_support_gate(
         if not isinstance(row, Mapping):
             failures.append(f"{stage}: region row is not an object.")
             continue
-        owners = row.get("owner_households")
-        chosen = row.get("households_selected")
-        if not isinstance(owners, int) or not isinstance(chosen, int):
-            raise ValueError(f"{stage}: region counts must be integers.")
-        if owners > 0:
+        lowest_owners, _ = _printed_count_bounds(
+            row.get("owner_households"), label=f"{stage}: region owner_households"
+        )
+        _, highest_chosen = _printed_count_bounds(
+            row.get("households_selected"),
+            label=f"{stage}: region households_selected",
+        )
+        if lowest_owners > 0:
             regions_with_owners += 1
-            if chosen < 1:
+            if highest_chosen < 1:
                 failures.append(
                     f"{stage}: region {row.get('region')!r} has owner households but "
                     "selected none into the stratum."
                 )
     if regions_with_owners == 0:
         failures.append(f"{stage}: no region carries owner households.")
-    # The shipped details round the survey counts to the nearest ten (the
-    # receipts rule of microcosm#1095); the exact counts stay in the stage
-    # receipt the checkpoint holds.
+    # The shipped details repeat the receipt's printed count, which is
+    # already rounded by the receipts' one rule.
     details = {
-        "households_selected_nearest_10": int(round(selected / 10.0)) * 10,
-        "copies_created_nearest_10": int(round(created / 10.0)) * 10,
+        "households_selected": selected,
         "mass_deviation": deviation,
         "regions_with_owners": regions_with_owners,
     }
@@ -5106,7 +5211,10 @@ def _property_purchases_gate(
     and the individuals' shares that carry the all-buyers totals onto
     households are proper shares. A kind whose buyers rest on fewer than three
     sources, which the receipt prints "<3", is flagged unchecked, never
-    failed (María's ruling of 2026-10-26).
+    failed (María's ruling of 2026-10-26). On more than one geographic clone
+    each clone's purchases are fitted on their own and the kind's figures are
+    clone 0's; its ``clones`` block gives the largest deviation and shortfall
+    of any clone, held to the same limits (microcosm#1815).
     """
 
     check = "property_purchases"
@@ -5180,6 +5288,33 @@ def _property_purchases_gate(
                 f"{stage}: {name} fits value {fitted_value:.6g}, not HMRC's less "
                 f"the recorded shortfall ({expected_value:.6g})."
             )
+        # On more than one geographic clone each clone's purchases are fitted
+        # on their own and the figures above are clone 0's; the receipt gives
+        # the largest deviation and shortfall of any clone (microcosm#1815).
+        if kind.get("clones") is not None:
+            block = _mapping(kind.get("clones"), label=f"{stage}.{name}.clones")
+            worst = _finite_number(
+                block.get("largest_transactions_relative_deviation"),
+                label=f"{stage}.{name}.clones.largest_transactions_relative_deviation",
+            )
+            worst_shortfall = _finite_number(
+                block.get("largest_value_shortfall_share"),
+                label=f"{stage}.{name}.clones.largest_value_shortfall_share",
+            )
+            details[name]["clones"] = {
+                "largest_transactions_relative_deviation": worst,
+                "largest_value_shortfall_share": worst_shortfall,
+            }
+            if worst > deviation:
+                failures.append(
+                    f"{stage}: {name} draws {worst:.4f} from HMRC's transactions "
+                    f"in a geographic clone (limit {deviation})."
+                )
+            if not 0.0 <= worst_shortfall <= maximum_shortfall:
+                failures.append(
+                    f"{stage}: {name} falls {worst_shortfall:.4f} short of HMRC's "
+                    f"value in a geographic clone (limit {maximum_shortfall})."
+                )
     derivation = evidence.get("derivation")
     shares = {}
     if isinstance(derivation, Mapping):
@@ -5272,13 +5407,22 @@ def _atomic_mapping_integrity_gate(
       household's region, and in its IMD decile where the household's level
       keeps the decile. At the assembled boundary those are the rows the
       area draw placed; at the transferred boundary every row, the copies'
-      among them.
+      among them. Then the draw itself is run again, once for each distinct
+      geography key on that key's draw inputs at its level, and must give
+      every household its stored area, system and basis: the draw is keyed,
+      so the comparison is exact. So a draw that dropped the band weights
+      (L0 drawn as L1, L2 as L3) fails, and so does a copy left at its
+      parent's area under a key of its own. Where the frame carries them,
+      each Great Britain household's BRMA must be the area-to-BRMA layer's
+      for its stored area, and each household's rural fuel duty relief flag
+      the fuel-relief layer's (microcosm#1815).
 
-    What it does not hold: it repeats no draw and reads no geography key, so
-    it cannot tell a draw that dropped the band weights (L0 drawn as L1, L2
-    as L3) from the declared draw, nor a copy left at its parent's area
-    where that area lies in the copy's region and decile; and it reads no
-    BRMA, rural fuel duty relief flag or council tax (microcosm#931).
+    What it does not hold: Northern Ireland's BRMAs, which are drawn from
+    census counts on an engine read; council tax, which
+    ``copy_area_agreement`` holds for the copies placed again; and the
+    choice of a household's draw inputs, which it reads as stored. The
+    whole-frame pass runs once for a frame: the gates of one boundary share
+    its verdict (``_stored_areas_failure``).
 
     Run without the block, the supports or a frame the check fails; in a
     battery, whose stage-health binding declares the frame and both
@@ -5463,25 +5607,26 @@ def _stored_areas_failure(
 
     ``supports`` must hold, for each system ``pins`` names, the bytes whose
     SHA-256 and size it pins, and the area draw's definition on them the
-    one ``definition_sha256`` names. Then, as the area draw checks the rows
-    it places, every household's level is re-derived from its stored draw
-    inputs and the shared validation runs on its stored assignment and
-    ladder columns, so no draw is repeated. A refusal is the draw inputs'
-    or the shared operator's own, which name columns and declared constants
-    only (microcosm#931).
+    one ``definition_sha256`` names. Then the whole-frame pass runs
+    (:func:`_stored_areas_pass`): every household's level is re-derived
+    from its stored draw inputs, the shared validation runs on its stored
+    assignment and ladder columns, the draw is run again for each distinct
+    geography key and compared, and the stored BRMA and fuel-relief flag
+    are held to their lookups. The pass's verdict is kept by a digest of
+    what it reads, so a second gate on the same frame does not run it again
+    (microcosm#1815). A refusal is the draw inputs' or the shared
+    operator's own, or the pass's, which name columns and declared
+    constants only (microcosm#931).
     """
 
     from microcosm.build.atomic_geography import (
         decode_atomic_support,
-        validate_geography,
     )
     from microcosm.build.uk_runtime.atomic_area_conditioning import (
         UK_SPINE_AREA_COLUMNS,
         UK_SPINE_ATOMIC_AREA_SEED,
         uk_conditioned_assignment_definition,
-        uk_draw_frame,
         uk_draw_inputs,
-        uk_draw_levels,
     )
     from microcosm.graph.canonical import canonical_json
 
@@ -5525,6 +5670,90 @@ def _stored_areas_failure(
         return f"the phase's household table lacks {missing}."
     try:
         inputs = uk_draw_inputs(household)
+    except ValueError as error:
+        return f"the phase's frame fails the shared mapping-integrity check: {error}"
+    # Two gates read one frame at the transferred boundary, so the pass runs
+    # once for each frame it reads (microcosm#1815): its verdict is kept by a
+    # digest of everything it reads.
+    read = household[
+        [
+            column
+            for column in dict.fromkeys(
+                (*UK_SPINE_AREA_COLUMNS, *_AREA_LOOKUP_COLUMNS, *_AREA_LOOKUP_INPUTS)
+            )
+            if column in household.columns
+        ]
+    ]
+    digest = hashlib.sha256(
+        b"\x00".join(
+            (
+                definition_sha256.encode(),
+                *(str(pins[system]["sha256"]).encode() for system in sorted(pins)),
+                ",".join((*inputs.columns, *read.columns)).encode(),
+                pd.util.hash_pandas_object(inputs, index=False).to_numpy().tobytes(),
+                pd.util.hash_pandas_object(read, index=False).to_numpy().tobytes(),
+            )
+        )
+    ).hexdigest()
+    if digest not in _STORED_AREA_VERDICTS:
+        while len(_STORED_AREA_VERDICTS) >= _STORED_AREA_VERDICT_LIMIT:
+            _STORED_AREA_VERDICTS.pop(next(iter(_STORED_AREA_VERDICTS)))
+        _STORED_AREA_VERDICTS[digest] = _stored_areas_pass(
+            household, inputs, definition, decoded
+        )
+    return _STORED_AREA_VERDICTS[digest]
+
+
+#: The whole-frame area pass's verdicts, by a digest of the definition, the
+#: pinned supports and every household column the pass reads: the last few
+#: frames checked, so that the gates of one boundary share one pass.
+_STORED_AREA_VERDICTS: dict[str, str | None] = {}
+_STORED_AREA_VERDICT_LIMIT = 4
+#: The columns the area stages look up from a household's stored area, which
+#: the pass holds to their lookups where the frame carries them: the BRMA
+#: (Great Britain's, off the area-to-BRMA layer) and the fuel-relief flag.
+_AREA_LOOKUP_COLUMNS = ("brma", "in_rural_fuel_duty_relief_area")
+#: What those lookups read beside the area columns.
+_AREA_LOOKUP_INPUTS = ("region",)
+
+
+def _stored_areas_pass(
+    household: pd.DataFrame,
+    inputs: pd.DataFrame,
+    definition: Mapping[str, object],
+    decoded: Mapping[str, object],
+) -> str | None:
+    """The whole-frame area pass on one household table (microcosm#1815).
+
+    Three things, in order, each a refusal that names columns and declared
+    constants only:
+
+    - the shared validation on every row's stored assignment and ladder
+      columns, at the level its stored draw inputs give it;
+    - the draw itself: the area draw, run again once for each distinct
+      geography key on that key's draw inputs at its level, gives every
+      household its stored area, system and basis. Each draw is keyed on its
+      key, system, level, definition and support, so the comparison is exact.
+      It fails a draw that dropped the band weights, a copy left at its
+      parent's area under a key of its own, and households of one key that
+      hold different draw inputs;
+    - where the frame carries them, the columns the area stages look up from
+      the stored area: each Great Britain household's BRMA is the
+      area-to-BRMA layer's for its area, and each household's fuel-relief
+      flag the fuel-relief layer's. A copy placed again that kept its
+      parent's BRMA or flag fails here.
+    """
+
+    from microcosm.build.atomic_geography import assign_atomic, validate_geography
+    from microcosm.build.uk_runtime.atomic_area_conditioning import (
+        ASSIGNMENT_COLUMNS,
+        IDENTITY_COLUMN,
+        UK_SPINE_AREA_COLUMNS,
+        uk_draw_frame,
+        uk_draw_levels,
+    )
+
+    try:
         drawn = uk_draw_frame(inputs, uk_draw_levels(inputs, definition, decoded))
         validate_geography(
             pd.concat([drawn, household[list(UK_SPINE_AREA_COLUMNS)]], axis=1),
@@ -5533,6 +5762,84 @@ def _stored_areas_failure(
         )
     except ValueError as error:
         return f"the phase's frame fails the shared mapping-integrity check: {error}"
+    distinct = drawn.drop_duplicates()
+    if distinct[IDENTITY_COLUMN].duplicated().any():
+        return (
+            f"households of one {IDENTITY_COLUMN} hold different draw inputs, so "
+            "the area draw cannot be run again for them."
+        )
+    try:
+        again = assign_atomic(distinct, definition, decoded)
+    except ValueError as error:
+        return f"the area draw cannot be run again on the phase's frame: {error}"
+    again.index = pd.Index(distinct[IDENTITY_COLUMN].to_numpy(dtype=object))
+    keys = drawn[IDENTITY_COLUMN].to_numpy(dtype=object)
+    for column in ASSIGNMENT_COLUMNS:
+        stored = household[column].astype("string").to_numpy(dtype=object)
+        redrawn = again[column].reindex(keys).to_numpy(dtype=object)
+        if not all(
+            isinstance(held, str) and held == given
+            for held, given in zip(stored, redrawn, strict=True)
+        ):
+            return (
+                f"the area draw, run again on each household's {IDENTITY_COLUMN} "
+                f"and draw inputs, does not give every household its stored "
+                f"{column}: a draw input, the key or the area changed after the "
+                "draw, or the stage did not draw as declared."
+            )
+    return _area_lookups_failure(household, decoded)
+
+
+def _area_lookups_failure(
+    household: pd.DataFrame, decoded: Mapping[str, object]
+) -> str | None:
+    """Why a stored BRMA or fuel-relief flag is not its area's lookup, or
+    ``None``; a column the frame does not carry is not read."""
+
+    from microcosm.build.uk_runtime import spine_geography as areas
+
+    if "brma" in household.columns:
+        try:
+            systems = areas._brma_systems(household, "The area mapping check")
+            layer, _ = areas.load_committed_brma_layer()
+            stored = household["brma"].to_numpy(dtype=object)
+            looked_up = areas._layer_brmas(
+                household,
+                systems,
+                stored.copy(),
+                layer=layer,
+                what="The area mapping check",
+            )
+        except ValueError as error:
+            return f"the phase's frame gives no BRMA lookup: {error}"
+        if not all(
+            (held is given)
+            or (isinstance(held, str) and isinstance(given, str) and held == given)
+            or (pd.isna(held) and pd.isna(given))
+            for held, given in zip(stored, looked_up, strict=True)
+        ):
+            return (
+                "a Great Britain household's brma is not the area-to-BRMA layer's "
+                "for its stored area."
+            )
+    if "in_rural_fuel_duty_relief_area" in household.columns:
+        try:
+            layer, _ = areas.load_committed_rfdr_layer()
+            flags = areas.uk_rfdr_flags(household, layer=layer, supports=decoded)
+        except ValueError as error:
+            return f"the phase's frame gives no fuel-relief lookup: {error}"
+        stored_flags = household["in_rural_fuel_duty_relief_area"]
+        if not (
+            pd.api.types.is_bool_dtype(stored_flags.dtype)
+            and not stored_flags.isna().any()
+            and np.array_equal(
+                stored_flags.to_numpy(dtype=bool), np.asarray(flags, dtype=bool)
+            )
+        ):
+            return (
+                "a household's in_rural_fuel_duty_relief_area is not the "
+                "fuel-relief layer's flag for its stored area."
+            )
     return None
 
 
@@ -5638,7 +5945,7 @@ def _area_home_values_gate(
     basis = ranking.get("rank_basis") if isinstance(ranking, Mapping) else None
     if basis != parameters["rank_basis"]:
         failures.append(f"{stage}: {check}: the ranking basis is not the declared one.")
-    if block.get("counted_among") != "clone_0":
+    if block.get("counted_among") != UK_COUNTED_AMONG_CLONE_ZERO:
         failures.append(
             f"{stage}: {check}: the receipt does not count its sources among "
             "geographic clone 0's rows."
@@ -5698,6 +6005,28 @@ def _copy_area_agreement_gate(
     layer's columns (``copy_agreement.rows_agree_with_parents``). The support
     channel's and the high-value support copies are held on their region and
     clone index only, since they draw the rest.
+
+    Two more holds, each where the gate declares it (microcosm#1815):
+
+    - ``rescaled_by_copy_layer``: for a layer whose stage places its copies
+      again (the high-value support copies), each named council tax column of
+      a copy is its immediate parent's, carried to the copy's local authority
+      as the stage carries it
+      (``spine_council_tax.relocalise_uk_council_tax`` at the committed Band
+      D): the parent's times its new authority's Band D over the parent's in
+      Great Britain, the parent's own in Northern Ireland. The comparison is
+      bit for bit. A copy placed in another authority that kept its parent's
+      bill fails.
+    - ``home_values``: every England and Wales owner household with a
+      positive kept draw holds, as its main residence, its stored
+      constituency's knots at the point ``was_wealth`` kept for it, to one
+      rounding, and a home read at the knots' cap the cap or up to four
+      roundings below it, never above. That is what the area home values and
+      the regional uprating leave an owner, and what
+      ``high_value_home_support`` gives a copy it places in another
+      constituency, so a moved copy that kept its parent's value fails. The
+      check reads no factor: a home's knot bounds what the two stages give it.
+
     Its details are booleans per layer and column, and its texts name the
     layer and column, never an id, a value or a count.
     """
@@ -5762,10 +6091,252 @@ def _copy_area_agreement_gate(
         failures.extend(
             f"{stage}: {check}: {layer}: {failure}" for failure in agreement.failures
         )
-    details = {"layers": by_layer}
+    details: dict[str, object] = {"layers": by_layer}
+    rescaled = parameters.get("rescaled_by_copy_layer")
+    if rescaled is not None:
+        held: dict[str, object] = {}
+        if not isinstance(rescaled, Mapping) or not rescaled:
+            failures.append(
+                f"{stage}: {check}: rescaled_by_copy_layer declares no copy layer."
+            )
+            rescaled = {}
+        for layer, columns in sorted(rescaled.items()):
+            layer = str(layer)
+            names = _declared_names(columns)
+            if layer not in fields or layer in _NOT_COPY_LAYERS or not names:
+                failures.append(
+                    f"{stage}: {check}: {layer!r} is not a copy layer with a list "
+                    "of rescaled columns."
+                )
+                continue
+            failure = _rescaled_copies_failure(
+                household,
+                rows=layer_of_row == layer,
+                parent_ids=copy_id_table.parent(ids, layer),
+                columns=names,
+            )
+            held[layer] = failure is None
+            if failure is not None:
+                failures.append(f"{stage}: {check}: {layer}: {failure}")
+        details["rescaled"] = held
+    if parameters.get("home_values") is not None:
+        localised = _frame_holds_localised_homes(household)
+        if localised:
+            failure = _home_values_on_knots_failure(
+                household, parameters["home_values"]
+            )
+            if failure is not None:
+                failures.append(f"{stage}: {check}: {failure}")
+        # None on a frame whose WAS stage localised no home: it carries
+        # neither the kept draw nor the kept point, so no home is read off a
+        # constituency's knots and the hold has nothing to read.
+        details["home_values_on_knots"] = (failure is None) if localised else None
     if failures:
         return _fail(stage, check, failures, details)
     return _pass(stage, check, details)
+
+
+def _frame_holds_localised_homes(household: pd.DataFrame) -> bool:
+    """Whether the household table carries the area home values' kept draw
+    or kept point: the WAS stage writes both where it localises homes, and
+    neither where its declaration does not ask for them. A table with one
+    alone is read as localised, so the hold then fails it by name."""
+
+    from microcosm.build.uk_runtime.property_localisation import (
+        RANK_BASIS_COLUMN,
+        SLICE_POINT_COLUMN,
+    )
+
+    return (
+        RANK_BASIS_COLUMN in household.columns
+        or SLICE_POINT_COLUMN in household.columns
+    )
+
+
+def _rescaled_copies_failure(
+    household: pd.DataFrame,
+    *,
+    rows: np.ndarray,
+    parent_ids: np.ndarray,
+    columns: tuple[str, ...],
+) -> str | None:
+    """Why a copy of ``rows`` does not hold its parent's council tax carried
+    to its own local authority, or ``None`` (microcosm#1815).
+
+    The copies' parents are the households ``parent_ids`` name. Each copy is
+    given its parent's bill and rebate and its parent's authority as the one
+    it held before, and the stage's own carrier
+    (``relocalise_uk_council_tax``, at the committed Band D) rescales them to
+    the authority the copy holds now; ``columns`` of the result must be the
+    copy's stored ones, bit for bit. The carrier is handed no person, since
+    the hold reads no person's reduction. A refusal is the carrier's own,
+    which names columns only.
+    """
+
+    from microcosm.build.uk_runtime.council_tax_band_d import (
+        load_uk_council_tax_band_d,
+    )
+    from microcosm.build.uk_runtime.local_authority_input import (
+        UK_LOCAL_AUTHORITY_CODE_COLUMN,
+    )
+    from microcosm.build.uk_runtime.spine_council_tax import (
+        UK_COUNCIL_TAX_LOCALISE_HOUSEHOLD_REWRITES,
+        UK_COUNCIL_TAX_LOCALISE_PERSON_REWRITES,
+        relocalise_uk_council_tax,
+    )
+
+    unknown = [
+        column
+        for column in columns
+        if column not in UK_COUNCIL_TAX_LOCALISE_HOUSEHOLD_REWRITES
+    ]
+    if unknown:
+        return f"{unknown} are not household columns the stage rescales."
+    if not rows.any():
+        return None
+    needed = (
+        "household_id",
+        "region",
+        UK_LOCAL_AUTHORITY_CODE_COLUMN,
+        *UK_COUNCIL_TAX_LOCALISE_HOUSEHOLD_REWRITES,
+    )
+    missing = [column for column in needed if column not in household.columns]
+    if missing:
+        return f"the phase's household table lacks {missing}."
+    parents = pd.Index(household["household_id"]).get_indexer(parent_ids)
+    if (parents[rows] < 0).any():
+        return "a copy's parent is not in the phase's frame."
+    try:
+        carried = household.loc[:, list(needed)].copy()
+        for column in UK_COUNCIL_TAX_LOCALISE_HOUSEHOLD_REWRITES:
+            values = carried[column].to_numpy(copy=True)
+            values[rows] = values[parents[rows]]
+            carried[column] = values
+        before = household[UK_LOCAL_AUTHORITY_CODE_COLUMN].to_numpy(
+            dtype=object, copy=True
+        )
+        before[rows] = before[parents[rows]]
+        nobody = pd.DataFrame(
+            {
+                "person_household_id": household["household_id"].iloc[:0],
+                **{
+                    column: np.zeros(0, dtype=np.float64)
+                    for column in UK_COUNCIL_TAX_LOCALISE_PERSON_REWRITES
+                },
+            }
+        )
+        rescaled = relocalise_uk_council_tax(
+            carried,
+            nobody,
+            rows=rows,
+            authorities_before=before,
+            band_d=load_uk_council_tax_band_d(),
+        )
+    except (KeyError, TypeError, ValueError) as error:
+        return f"the copies' council tax cannot be carried again: {error}"
+    for column in columns:
+        expected = np.asarray(getattr(rescaled, column), dtype=np.float64)[rows]
+        stored = household[column].to_numpy(dtype=np.float64)[rows]
+        if not np.array_equal(expected.view(np.int64), stored.view(np.int64)):
+            return (
+                f"a copy's {column} is not its parent's carried to the copy's "
+                f"{UK_LOCAL_AUTHORITY_CODE_COLUMN}."
+            )
+    return None
+
+
+#: How far below the knots' cap a home read at the cap may sit, in roundings
+#: of the cap: the area home values take the largest quotient the uprating's
+#: factor multiplies back to the cap or below.
+_HOME_AT_CAP_ROUNDINGS = 4
+
+
+def _home_values_on_knots_failure(
+    household: pd.DataFrame, declared: object
+) -> str | None:
+    """Why an England and Wales owner's main residence is not its stored
+    constituency's knots at its kept point, or ``None`` (microcosm#1815).
+
+    ``declared`` names the packaged knots resource the homes are read off
+    (the gate declares the one the area home values read; a test holds the
+    two names equal). The rows are the owner households with a
+    positive kept draw whose constituency is in England and Wales. Below the
+    cap a home is within one rounding of its knot value; at the cap it is the
+    cap or up to :data:`_HOME_AT_CAP_ROUNDINGS` roundings below, never above.
+    """
+
+    from importlib.resources import files
+
+    from microcosm.build.uk_runtime.property_localisation import (
+        RANK_BASIS_COLUMN,
+        SLICE_POINT_COLUMN,
+        _england_wales,
+        load_value_knots,
+        localise_main_residence_values,
+        owner_mask,
+    )
+    from microcosm.build.uk_runtime.rowwise_geography import (
+        AREA_TYPE_TO_CROSSWALK_COLUMN,
+    )
+
+    resource = declared.get("knots") if isinstance(declared, Mapping) else None
+    if not isinstance(resource, str) or not resource.endswith(".json"):
+        return "home_values declares no packaged knots resource."
+    constituency = AREA_TYPE_TO_CROSSWALK_COLUMN["constituency"]
+    needed = (
+        "tenure_type",
+        "main_residence_value",
+        constituency,
+        RANK_BASIS_COLUMN,
+        SLICE_POINT_COLUMN,
+    )
+    missing = [column for column in needed if column not in household.columns]
+    if missing:
+        return f"the phase's household table lacks {missing}."
+    try:
+        value = household["main_residence_value"].to_numpy(dtype=np.float64)
+        drawn = household[RANK_BASIS_COLUMN].to_numpy(dtype=np.float64)
+        point = household[SLICE_POINT_COLUMN].to_numpy(dtype=np.float64)
+        codes = np.asarray(household[constituency].to_numpy(dtype=object)).astype(str)
+        tenure = household["tenure_type"].to_numpy()
+        rows = owner_mask(tenure) & (drawn > 0) & _england_wales(codes)
+        if not rows.any():
+            return None
+        if (
+            not np.isfinite(point[rows]).all()
+            or (point[rows] < 0).any()
+            or (point[rows] >= 1).any()
+        ):
+            return (
+                f"an owner's {SLICE_POINT_COLUMN} is not a point of the unit interval."
+            )
+        # The committed knots alone: the hold reads no regional reference.
+        knots = load_value_knots(
+            files("microcosm.build.uk").joinpath(resource).read_bytes()
+        )
+        knot, _ = localise_main_residence_values(
+            u=point[rows],
+            constituency_code=codes[rows],
+            tenure_type=tenure[rows],
+            value=drawn[rows],
+            knots=knots,
+        )
+    except (OSError, TypeError, ValueError) as error:
+        return f"the homes cannot be read off their knots: {error}"
+    held = value[rows]
+    spacing = np.spacing(knot)
+    at_cap = knot >= knots.cap
+    on_knot = np.where(
+        at_cap,
+        (held <= knot) & (held >= knot - _HOME_AT_CAP_ROUNDINGS * spacing),
+        np.abs(held - knot) <= spacing,
+    )
+    if not bool(np.all(on_knot)):
+        return (
+            "an England and Wales owner's main_residence_value is not its "
+            f"{constituency}'s knots at its {SLICE_POINT_COLUMN}."
+        )
+    return None
 
 
 #: The council-tax check's parameters that each declare a list of names: the
@@ -5944,6 +6515,24 @@ _SUPPORT_BAND_BOUNDS = {
     "10-29": (10, 29),
     "30+": (30, math.inf),
 }
+
+
+def _printed_count_bounds(count: object, *, label: str) -> tuple[float, float]:
+    """The bounds of a count a receipt printed, refused if it printed none.
+
+    A printed count is a non-negative integer or one of the receipts' bands
+    (:func:`_count_bounds`); a missing value, a boolean, a float or another
+    text is refused by ``label``.
+    """
+
+    if (
+        isinstance(count, bool)
+        or not isinstance(count, int | str)
+        or (isinstance(count, str) and count not in _SUPPORT_BAND_BOUNDS)
+        or (isinstance(count, int) and count < 0)
+    ):
+        raise ValueError(f"{label} must be a printed count, not {count!r}.")
+    return _count_bounds(count)
 
 
 def _count_bounds(count: object) -> tuple[float, float]:

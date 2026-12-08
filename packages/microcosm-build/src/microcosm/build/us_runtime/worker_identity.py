@@ -1349,8 +1349,12 @@ def _thread_controls(
     }
 
 
-def _audit_thread_controls() -> dict[str, object]:
-    """The thread counts this process would launch the worker with."""
+def audit_thread_controls() -> dict[str, object]:
+    """The thread counts this process would launch the worker with.
+
+    The run's resource plan records them too
+    (:mod:`microcosm.build.resource_plan`, tracker task 1.8 · 4).
+    """
 
     return _thread_controls(
         unset_predict_workers=_default_predict_workers,
@@ -1521,7 +1525,7 @@ def primary_qrf_worker_execution_binding() -> dict[str, object]:
     """
 
     # Checked before the attestation, so a malformed count fails fast.
-    thread_controls = _audit_thread_controls()
+    thread_controls = audit_thread_controls()
     raw_executable = sys.executable
     executable = Path(raw_executable).absolute()
     # Execution bindings become mutable artifact payloads; their edits must

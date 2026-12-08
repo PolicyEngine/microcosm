@@ -6,7 +6,7 @@ the executable home the June driver's retirement left empty — then composes
 the multi-part certification over the spine build's battery report, the
 calibration seam's battery report, and the fresh release-cut report. The
 parts must union to the full declared gate-entry set with no gap and no
-overlap beyond the declared shared ids, each signed by its producer, over
+overlap beyond the declared shared ids, each recorded by its SHA-256, over
 one closed identity join (spine report -> sidecar -> build record ->
 diagnostics -> candidate bytes). The spine's build sidecar must be the one
 the build record's digest names, and its geography binding a release's: one
@@ -20,11 +20,14 @@ driver writes.
 
 The battery always runs at release-candidate strictness: evidence_absent
 gaps block. The head-to-head score receipt is cross-pinned into the
-certification (the audit's third carried defect), so the comparison is signed
-run evidence rather than a null slot. The certification names the reference
+certification (the audit's third carried defect), so the comparison is
+recorded run evidence rather than a null slot. The certification names the reference
 the cut was compared with, the current national build the cut recorded
 (``--reference-record``, microcosm#1095), and refuses a receipt measured
-against any other.
+against any other. It refuses a candidate whose reform validation
+(``--reform-validation-json``, HMRC's ready-reckoner changes scored on the
+candidate by ``tools/validate_uk_reforms.py``) is missing or incomplete,
+before any gate runs, and records the file's digest.
 """
 
 from __future__ import annotations
@@ -77,6 +80,7 @@ from microcosm.build.uk_runtime.release_certification import (
     compose_uk_release_certification,
     rehydrate_uk_fit_weight_records,
     run_uk_release_cut_battery,
+    uk_reform_validation_record,
     uk_release_parity_evidence,
 )
 from microcosm.build.uk_runtime.release_identity import UK_NATIONAL_RELEASE_ID
@@ -331,7 +335,7 @@ def _run(args: argparse.Namespace, state: AttemptState) -> dict[str, object]:
         )
     # The spine is stage evidence for the family build-state gates, so it
     # must be the parent the calibration actually consumed: the build record
-    # and the signed diagnostics both carry that parent's digest. A spine
+    # and the diagnostics both carry that parent's digest. A spine
     # regenerated at the same path after the solve pins fine on its own hash
     # and would lend another build's receipts to this candidate.
     recorded_parents = {
@@ -373,7 +377,7 @@ def _run(args: argparse.Namespace, state: AttemptState) -> dict[str, object]:
         )
     # The geography binding, before any gate runs: the composer holds the
     # sidecar to it again, but a spine it refuses should not cost the
-    # release-cut battery and its signed report first (microcosm#931).
+    # release-cut battery and its report first (microcosm#931).
     try:
         _verify_spine_geography(sidecar)
     except UKReleaseCertificationError as refused:
@@ -382,6 +386,17 @@ def _run(args: argparse.Namespace, state: AttemptState) -> dict[str, object]:
     # spine's recorded resource and stage artifact pins, and its area
     # definition, recomputed from the conditioned supports (microcosm#931).
     _verify_spine_package(sidecar, args)
+    # The reform validation, also before the release checks run: the
+    # composer checks it again and records it, but a candidate whose reforms
+    # were not all scored on it must not cost those checks first.
+    try:
+        uk_reform_validation_record(
+            args.reform_validation_json,
+            candidate_sha256=args.candidate_sha256,
+            release_id=args.release_id,
+        )
+    except UKReleaseCertificationError as refused:
+        raise SystemExit(f"error: {refused}") from refused
     append_phase(state, "inputs_bound")
 
     artifact = load_ledger_consumer_artifact(
@@ -503,6 +518,7 @@ def _run(args: argparse.Namespace, state: AttemptState) -> dict[str, object]:
         spine_sidecar=sidecar,
         build_record=build_record,
         score_receipt_path=args.score_receipt,
+        reform_validation_path=args.reform_validation_json,
         reference_record=json.loads(args.reference_record.read_text()),
         exclusions_evaluated_on=evaluated_on,
         certification_path=args.certification_json,
@@ -603,6 +619,15 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     )
     parser.add_argument("--score-receipt", required=True, type=Path)
     parser.add_argument(
+        "--reform-validation-json",
+        required=True,
+        type=Path,
+        help=(
+            "The candidate's reform validation (tools/validate_uk_reforms.py); "
+            "the certification refuses one that is missing or incomplete."
+        ),
+    )
+    parser.add_argument(
         "--reference-record",
         required=True,
         type=Path,
@@ -645,6 +670,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         "--release-cut-gate-json": args.release_cut_gate_json,
         "--certification-json": args.certification_json,
         "--score-receipt": args.score_receipt,
+        "--reform-validation-json": args.reform_validation_json,
         "--reference-record": args.reference_record,
         "--reference-surface": args.reference_surface,
     }

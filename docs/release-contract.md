@@ -31,6 +31,14 @@ command, `microcosm-publish-release-build`, refuses a build that fails today's
 C1 (`validate_release_dir`, or its evidence sibling) or that recorded staging
 it never delivered (today's C3, `publication_refusal`). On 2026-11-12 the
 tagged publisher `microcosm-publish-release`, since removed, refused them too.
+Since then the step that finishes a build runs C1's data checks and the C3
+refusals itself and records in the build manifest that it did
+(`microcosm.data.build_checks`); for such a build publication runs C1's upload
+checks only. A build without that record (an older build, or a US
+certification whose final checks refused it after scoring, which keeps its
+manifests) gets all of C1 and the C3 refusals at publication, each C3
+refusal with its override flag (a compatibility recertification, which
+carries its published parent's files, excepted).
 Max decides when the version-1 refusals of C1 to C4 start.
 
 This document replaces `docs/us-uk-release-path.md`, a planning snapshot that
@@ -124,9 +132,9 @@ repository.
 
 | | Contract | Freezes | Enforced today by | Golden fixture |
 | --- | --- | --- | --- | --- |
-| C1 | Release manifest and certification | The release directory's files, both manifests, and a certification that the certifier composes from gate-battery reports | `validate_release_dir` (`microcosm/data/contract.py`), which `prepare_build_folder_release` runs before every build-folder publication; a build of `microcosm-us-2024-evidence` answers to `validate_evidence_release_dir` instead | `v1/c1/` |
+| C1 | Release manifest and certification | The release directory's files, both manifests, and a certification that the certifier composes from gate-battery reports | `validate_release_dir` (`microcosm/data/contract.py`), which `complete_build_checks` (`microcosm/data/build_checks.py`) runs where a build finishes and `prepare_build_folder_release` runs before every build-folder publication, with its upload checks only for a build that recorded its own; a build of `microcosm-us-2024-evidence` answers to `validate_evidence_release_dir` instead | `v1/c1/` |
 | C2 | Loader compatibility | One rule admitting a model and Core version against a release | `microcosm.data.loader` and policyengine.py, separately | none |
-| C3 | Staging telemetry and run outcome | How a build records and delivers its end | `publication_refusal` (`microcosm/data/release.py`), through `_staging_undelivered`, in `microcosm-publish-release-build` | the staging fixtures |
+| C3 | Staging telemetry and run outcome | How a build records and delivers its end | `complete_build_checks` (`microcosm/data/build_checks.py`), through `staging_undelivered`, where a build finishes; `publication_refusal` (`microcosm/data/release.py`) in `microcosm-publish-release-build` for a build that recorded no checks of its own | the staging fixtures |
 | C4 | Logbook | One durable row per terminal build attempt | nothing at publication | none |
 | C5 | Publish and registry | The build-folder layout, `releases.json`, release names and the registry | `microcosm-publish-release-build` (`publish_release_build` and `promote_release_build` in `microcosm.build.release_publication`), `prepare_build_folder_release`, `publishes_to_build_folder`, the emitter's release writer, `parse_releases_record` and `microcosm.data.registry` | `v1/c5/` |
 
@@ -144,6 +152,28 @@ No other command publishes a build. Promotion
 (`microcosm-publish-release-build --promote`, through `promote_release_build`)
 uploads no file and runs no contract: it reads the release and the build that
 the local release manifest names.
+
+The step that finishes a build runs the contract first, data checks included,
+and records in `build_manifest.json` that it did: `complete_build_checks`
+(`microcosm/data/build_checks.py`) writes a `build_checks` object naming the
+build, the command and the override flags it was given. US certification
+(`tools/certify_us_national_build.py`), the US local-area builder's `package`
+stage, the US annual assembler, the UK national and dense assemblers and the
+spec-driven assembler call it. For a build that carries the record,
+`prepare_build_folder_release` passes `data_checks=False`: the contract skips
+the US critical-target fit, the US stored-input evidence check (with the
+two manifests' agreement on the `gate_evidence` and `stored_inputs` blocks it
+reads, and the build manifest's policyengine-us runtime against the built-with
+engine), the US source-coverage checks, and a local-area release's check
+results in `gate_summary.json`. It still checks the required files, both
+manifests and the rest of their agreement, and each file's SHA-256. Every one
+of those data checks is a US or local-area check, so a UK national or BE
+build gets its whole contract at publication either way. A build without the
+record, made before builds recorded their checks or a US certification whose
+final checks refused it after scoring, gets the whole contract at
+publication. A source enrichment, a
+compatibility recertification and a UK dense release run their own contracts
+in full either way.
 
 The validator reads the release's name from the directory. For a release that
 publishes each build into its own folder, the directory carries the release's
@@ -316,32 +346,48 @@ name, the validator also refuses a calibration build in the national-default
 role when its directory carries a `release_cut_gates.json`, or a
 `terminal_gates.json` whose `posture` is `calibration_seam`, and no
 certification. `_check_uk_release_certification` then requires exactly the
-certification's sixteen fields. They include the integer `schema_version` 2,
+certification's sixteen fields. They include the integer `schema_version` 4,
 `kind: uk_release_certification`, `country: uk`, the release id, the parent
-spine's digest, and three records: `reference`, `since_baseline` and `parts`.
+spine's digest, and four records: `reference`, `since_baseline`, `parts` and
+`reform_validation`.
 The `reference` names the build of `microcosm-uk-2024-25-national` that the
 certifier compared the cut with: its build, file name, digest and built-with
 policyengine-uk version, and whether the cut took the current build or a pinned
 one. The `since_baseline` record states what changed since a fixed national
-baseline build (`_check_uk_certification_since_baseline`). The `parts` number
+baseline build (`_check_uk_certification_since_baseline`). The
+`reform_validation` record names `reform_validation.json`, its digest and the
+ids of the reforms it scored: HMRC's ready-reckoner changes, each simulated on
+the candidate beside HMRC's figure, in the US file's schema 1. The certifier
+refuses a candidate whose reform validation is missing, was scored on another
+file, names another release, or lacks a configured reform or a finite effect
+(`uk_reform_validation_record` in
+`microcosm.build.uk_runtime.release_certification`); no difference between an
+effect and HMRC's figure refuses one. The `parts` number
 exactly three: `spine`, `calibration_seam` and `release_cut`. Each part's
 scoped spec digests must match the pins in `contract.py`, and every gate in its
 scope must have passed: its `statuses` must equal
 `{"passed": <the number of gates in the scope>}`. The document must also say
 `shippable: true` and carry, in `spec`, the full gate spec's digests, which
-must match the committed full-manifest pins. One HMAC-SHA256 attestation covers
-the whole document, under the key in `MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY`.
-The validator accepts only a key that `microcosm.data.gate_signing_keys`
-registers for verification (microcosm#1405, merged 2026-11-09), and the
-attestation names that key by its SHA-256. The certification's parts carry no
-signatures of their own; each part report beside it carries one, which
-`compose_uk_release_certification` verifies before it signs.
-`_check_uk_certification_evidence_binding` binds each part's report file in the
-release directory (`spine_gates.json`, `terminal_gates.json`,
-`release_cut_gates.json`) and the score receipt (`score_vs_reference.json`) to
-the signed digests. Schema 2, the reference and the baseline record reached
-main with microcosm#1574, merged 2026-11-11. On the national line, a
-shippability verdict lives only in the certification.
+must match the committed full-manifest pins. Neither the certification nor
+its part reports carry a signature; SHA-256 digests tie them to the release.
+`_check_uk_certification_evidence_binding` compares each part's report file in
+the release directory (`spine_gates.json`, `terminal_gates.json`,
+`release_cut_gates.json`), the score receipt (`score_vs_reference.json`) and
+the reform validation (`reform_validation.json`) with the SHA-256 the
+certification records for it (`parts.<name>.sha256`, `score_receipt.sha256`,
+`reform_validation.sha256`). `_check_uk_certification_manifest_binding`
+requires the release manifest to list `release_certification.json`, the three
+part reports, the score receipt and the reform validation with their SHA-256
+digests, which the
+local-artifact check compares with each file's bytes, and requires the
+certification's `candidate.sha256` to equal the SHA-256 the release manifest
+records for its national dataset (`default_datasets.national`). Schema 4 adds
+the reform validation record. Schema 3 removed schema 2's HMAC-SHA256
+`attestation` block; the validator accepts only schema 4, so a build certified
+before these changes must be certified again before upload. Schema 2, the
+reference and the baseline record reached main with microcosm#1574, merged
+2026-11-11. On the national line, a shippability verdict lives only in the
+certification.
 
 #### The id-string keying, and how C1 version 1 keys by declared country instead
 
@@ -472,10 +518,11 @@ carries:
 - `calibration_diagnostics.json`;
 - `release_certification.json`, which the release-cut certifier
   (`tools/certify_uk_release_cut.py`, through
-  `compose_uk_release_certification`) composes from the gate battery's signed
+  `compose_uk_release_certification`) composes from the gate battery's
   part reports;
-- every part's report file and the score receipt that compares the cut with its
-  reference build, each of which the certification binds by digest.
+- every part's report file, the score receipt that compares the cut with its
+  reference build, and the reform validation, each of which the
+  certification binds by digest.
 
 The UK dense and local-area releases carry no certification today
 (`_UK_DENSE_REQUIRED_RELEASE_FILES` and `LOCAL_AREA_REQUIRED_RELEASE_FILES`
@@ -732,20 +779,39 @@ unchanged.
   (`start_bundle_emitter`): `tools/stage_uk_rowwise_candidate.py`,
   `tools/run_uk_cut.py` and `microcosm-publish-release-build`, which hands a
   release build to it.
-- **The publication checks.** `publication_refusal` (`microcosm.data.release`)
-  holds the checks that run before a build's release contract: non-release
-  smoke output, a reform validation that skipped its out-of-sample reforms,
-  and undelivered staging (`_staging_undelivered`).
+- **The build's checks and the publication checks.** `complete_build_checks`
+  (`microcosm.data.build_checks`) runs where a build finishes: it refuses a
+  reform validation that skipped its out-of-sample reforms (and, in US
+  certification, a missing one) and undelivered staging (`staging_undelivered`),
+  each unless the finishing command was given its override flag
+  (`--allow-incomplete-reform-validation`, `--allow-missing-staging`), then runs
+  the release contract and records the overrides in the build manifest's
+  `build_checks` object. A US annual build carries its base build's reform
+  validation and staging record, which the base's checks judged, so its
+  assembler skips those two refusals. `publication_refusal`
+  (`microcosm.data.release`) runs before a build's release contract at
+  publication: it refuses non-release smoke output, and, for a build that
+  records no checks of its own, the same two refusals (a missing reform
+  validation too, for a US national or evidence calibration build, as
+  certification refuses it), each unless `microcosm-publish-release-build`
+  was given its override flag. That covers
+  an older build and a US certification whose final checks refused it after
+  scoring, which keeps its manifests, so neither is scored again. For a build
+  that records its checks, either flag is refused: its overrides are in its
+  `build_checks` record. A compatibility recertification records none but
+  carries its parent's release files, which passed those refusals when the
+  parent was published, so it is not refused for them, and an override is
+  refused for it too.
   `microcosm-publish-release-build` runs it once it has confirmed that the
-  release publishes into build folders. `_staging_undelivered`
+  release publishes into build folders. `staging_undelivered`
   refuses a build whose manifest records staging the build intended but never
   delivered: an empty block, a version-2 record in `local_only` mode or with a
   failed read-back, or an enabled run with no successful upload. It passes a
   disabled record with a non-empty reason as an opt-out. It also passes a
   manifest with no `staging` key, and a US ACS-local build publishes that way.
-  `--allow-missing-staging` overrides the staging check. Neither
-  `prepare_build_folder_release` nor the function `publish_release_build` runs
-  these checks, and promotion (`--promote`) runs none. The Route A candidate in the
+  Neither `prepare_build_folder_release` nor the function
+  `publish_release_build` runs these checks, and promotion (`--promote`) runs
+  none. The Route A candidate in the
   2026-10-15 table carried the version-1 opt-out.
 
 #### Version 1 (planned)
@@ -787,8 +853,9 @@ unchanged.
   `microcosm-publish-release-build` has no C3 or C4 refusal for a derived
   build. Each lane's own validator checks its parent reference. The staging
   gate has no rule for a derived build: it passes the disabled block that a
-  source enrichment or a recertification declares, and it judges an annual
-  build by the `staging` block the assembler copied from its base. Version 1
+  source enrichment or a recertification declares, and no step judges an
+  annual build's `staging` block, which the assembler copied from its base
+  and the base's own checks judged. Version 1
   adds the refusal: a derived build must carry the pinned parent reference and
   its own step's outcome record, and may carry no staging or Logbook record
   that another run wrote.
@@ -824,7 +891,7 @@ unchanged.
   block a release.
 - microcosm#1135 deleted staging version 1 and its re-export from
   `microcosm.build` once the US wrote version 3. The version-1 branch of
-  `_staging_undelivered` stays, so a US build certified before that change
+  `staging_undelivered` stays, so a US build certified before that change
   can still be published. Under the plan the staging dashboard keeps a
   version-1 reader for history; this document has not read the dashboard's
   code.
@@ -931,9 +998,11 @@ reads nor writes one (microcosm#1794).
   and the US tools print. Before it hands anything to an emitter, the command
   refuses, in this order:
   1. a release directory whose name `publishes_to_build_folder` rejects;
-  2. what `publication_refusal` refuses: non-release smoke output, a reform
-     validation that skipped its out-of-sample reforms, and staging that
-     never arrived (each of the last two with its override flag);
+  2. what `publication_refusal` refuses: non-release smoke output and, for
+     a build that records no checks of its own, a reform validation that
+     skipped its out-of-sample reforms and staging that never arrived, each
+     unless its override flag is given, and either flag for a build whose
+     checks upload does not run;
   3. `HF_HUB_OFFLINE` or `TRANSFORMERS_OFFLINE`, which the emitter would
      inherit (`_refuse_offline`);
   4. `--make-current` on a compatibility recertification
@@ -1191,7 +1260,7 @@ work.
   release contract (C1) and the staging gate and refuses every release outside
   `publishes_to_build_folder`. It checks no `run_outcome` and no Logbook row,
   and `--promote` runs neither the contract nor the staging gate. The UK dense
-  line ships no `release_certification.json`: its signed verdict is its gate
+  line ships no `release_certification.json`: its verdict is its gate
   report, `uk_local_gates.json`. The plan does not yet say whether the dense
   line composes a certification or whether that report counts as one.
 
@@ -1256,7 +1325,7 @@ same file in a real build gives for the generator's synthetic inputs, and
 | --- | --- | --- |
 | `c1/microcosm-uk-2024-25-national/build_manifest.json` and `release_manifest.json` | C1 | `uk_national_release_manifests`, then `_write_json`, both in `tools/assemble_uk_release_dir.py`. The assembler's `_stage_and_finalize` calls the same two |
 | `c1/microcosm-us-2024-national/build_manifest.json` and `release_manifest.json` | C1 | `_build_manifests`, then `_finish_build_folder_release`, both in `tools/build_us_fiscal_refresh_release.py`, then `rewrite_release_dir` (`microcosm.data.build_folder_manifests`), which `_finish_build_folder_release` calls. The builder's `_main` calls the first two |
-| `c1/inventory.json` | C1 | The generator's `_c1_inventory`. It records what `microcosm.data.contract` requires of the UK national release: its line, its dataset role and its role in `releases.json`, whether it publishes into build folders, the required files, the retired build fields, the release manifest's schema version, and the certification's file, schema version, kind, required fields, part evidence files, score receipt, gate-battery phases and signing-key variable. It also lists the files the assembler ships, from the assembler's `_EVIDENCE` |
+| `c1/inventory.json` | C1 | The generator's `_c1_inventory`. It records what `microcosm.data.contract` requires of the UK national release: its line, its dataset role and its role in `releases.json`, whether it publishes into build folders, the required files, the retired build fields, the release manifest's schema version, and the certification's file, schema version, kind, required fields, part evidence files, score receipt, reform validation file and gate-battery phases. It also lists the files the assembler ships, from the assembler's `_EVIDENCE` |
 | `c5/uk/releases.json` and `c5/us/releases.json` | C5 | `add_build` and `make_current` (`microcosm_emitter_interface.releases`), `dataclasses.replace`, then `ReleasesRecord.serialize` |
 | `c5/registry.json` | C5 | The generator's `_c5_registry`: every field of every `DatasetSpec` in `REGISTRY`, and the registry's default variant |
 | `writers.json` | | The generator's `_writers`, which writes the generator's `WRITERS` table |
@@ -1346,7 +1415,7 @@ the bytes. Each release takes the role `national`: the UK's from
 `RELEASE_ROLES` and the national line's dataset role, the US's from
 `US_RELEASES`.
 
-**What the goldens leave out.** No fixture holds a signed certification or a
+**What the goldens leave out.** No fixture holds a certification or a
 gate-battery report. `_check_uk_gate_battery_report` and
 `_check_uk_release_certification` refuse either one unless its spec digests
 equal the UK gate spec's pins in `contract.py`:
@@ -1355,21 +1424,22 @@ equal the UK gate spec's pins in `contract.py`:
 `_UK_CERTIFICATION_PART_DIGESTS`. Seven merges to main moved the spec
 fingerprint between 2026-11-04 and 2026-11-12 (microcosm#1426, #1391, #1511,
 #1535, #1550, #1574 and #1583), so a copy frozen before one of them fails those
-checks after it. `test_no_fixture_holds_a_signed_certification` checks that no
+checks after it. `test_no_fixture_holds_a_certification` checks that no
 fixture file is `release_certification.json`, that no document's `kind` is the
 certification's, and that no document carries an `attestation` or a
 `signature` key at any depth. `inventory.json` freezes the certification's
 shape instead. `test_assemble_green_release_dir`, which assembles a national
-release directory with a signed certification and validates it, keeps
-covering its signed validity.
+release directory with a certification and validates it, keeps
+covering its validity.
 
 Each golden build folder holds only its two manifests, and its test pins
 exactly the refusals that its omissions draw:
 
-- The UK golden leaves out the dataset, the calibration weights and the six
+- The UK golden leaves out the dataset, the calibration weights and the seven
   evidence files (`calibration_diagnostics.json`, `release_certification.json`,
-  `terminal_gates.json`, `release_cut_gates.json`, `spine_gates.json` and
-  `score_vs_reference.json`). `validate_release_dir` refuses it for the two
+  `terminal_gates.json`, `release_cut_gates.json`, `spine_gates.json`,
+  `score_vs_reference.json` and `reform_validation.json`).
+  `validate_release_dir` refuses it for the two
   required files among them, `calibration_diagnostics.json` and
   `release_certification.json`, and for nothing else
   (`test_uk_national_golden_is_refused_only_for_the_files_it_omits`).
@@ -1398,7 +1468,7 @@ The tests:
   `microcosm.build`. It pins every byte through `SHA256SUMS`. It checks that
   `writers.json` names writers for exactly the files that `SHA256SUMS` lists,
   that no golden names the generator among its writers, and that no fixture
-  holds a signed certification. It passes both pairs of manifests through the
+  holds a certification. It passes both pairs of manifests through the
   manifest checks, pins each golden's refusals and checks the build-folder
   layout of both pairs: release and build as strings, no retired field, and a
   role and no revision on each artifact. It checks that the UK build
@@ -1427,7 +1497,7 @@ The tests:
   generated inputs each run, a Hypothesis property checks that for any valid
   input `uk_national_release_manifests` meets the contract: the manifest
   checks pass, the build-folder layout holds, the diagnostics match the
-  assembler's six evidence files, the loader selects the build through a
+  assembler's seven evidence files, the loader selects the build through a
   published and promoted record, the SPI marker and each part's census carry
   through, and the output depends on the inputs alone, key order included.
 - `test_assembled_release_has_the_release_contract_golden_shape` in

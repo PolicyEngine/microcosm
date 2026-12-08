@@ -9,8 +9,8 @@ decides which SOI specs it keeps.
 |---|---|---|
 | `state` | State-level `irs_soi` specs at `ledger_geography_level == "state"` whose `ledger_layout_record_set_spec_id` is not a congressional-district file, of any `target_role` | Default |
 | `totals` | State-level `irs_soi` specs whose `target_role` is not `soi_fiscal_distribution` | Explicit opt-in |
-| `full` | Every state-level `irs_soi` spec | Explicit opt-in |
-| `state_cd` | `state`, plus the congressional-district file's district rows reconciled to one vintage per state concept, and the district file's state rows for concepts Historic Table 2 lacks (see [The `state_cd` surface](#the-state_cd-surface)) | Explicit opt-in |
+| `full` | Every state-level `irs_soi` spec; since microcosm#1760 the congressional-district file's district rows nest in the Historic Table 2 state row, as in `state_cd` | Explicit opt-in |
+| `state_cd` | `state`, plus the congressional-district file's district rows, each nested in its Historic Table 2 state row so that every state concept has one vintage (see [The `state_cd` surface](#the-state_cd-surface)) | Explicit opt-in |
 
 Every mode now materializes into a sparse target matrix (see
 [Target matrix storage](#target-matrix-storage)), so the surface size is no
@@ -97,6 +97,22 @@ district file carries. Measured on the `41b2fb2` feed on 25 November 2026:
 | `irs_soi` | 4,227 | 102 | 29,824 |
 | **Admin specs** | **4,380** | **255** | **29,977** |
 
+**Re-measured 30 November 2026 on `consumer_facts_us_13294b9.jsonl`**
+(sha256 `2e880fd3…`, the Chronicle `13294b93` re-pin of microcosm#1760; see
+[US Chronicle feed re-pin](us-chronicle-feed-repin.md)). `state` gains the 204
+Historic Table 2 state rows of charitable contributions and the QBI deduction
+(51 states x returns and amounts of each). The district file now carries
+district rows only, and `full` nests them in the Historic Table 2 state row,
+as `state_cd` does, so `full` and `state_cd` compile the same targets. The
+district rows of 14 measures are held out of the compile
+(`deferred_district_measures`; see [What stays off the
+surface](#what-stays-off-the-surface)):
+
+| Family | `state` | `totals` | `full` |
+|---|---:|---:|---:|
+| `irs_soi` | 4,431 | 102 | 25,310 |
+| **Admin specs** | **4,584** | **255** | **25,463** |
+
 The rest of this section describes the 2026-09-22 measurement.
 
 The 487 population marginals (51 states and 436 congressional districts) are
@@ -176,18 +192,24 @@ storage](#target-matrix-storage) replaces this.
 ## The `state_cd` surface
 
 `state_cd` binds district-level SOI targets. It is the `state` surface plus
-the TY2022 SOI congressional-district file (`22incd.csv`, record-set spec
-`irs_soi.congressional_district_2022.all_returns.v1`), reconciled so that
-every state concept has one vintage. The rule is
-`us_acs_local_cd_surface.state_cd_soi_surface`.
+the district rows of the TY2022 SOI congressional-district file (`22incd.csv`,
+record set `irs_soi.ty2022.congressional_district_2022.all_returns`), each
+nested in its Historic Table 2 state row, so that every state concept has one
+vintage. The rule is `us_acs_local_cd_surface.state_cd_soi_surface`. Since
+microcosm#1760 that function calls
+`us_runtime.target_nesting.district_soi_surface`: the shared cross-grain
+operator divides each state row among its district rows, with the choices
+below declared in `us/cross_grain_declarations.json`. `full` nests its
+district rows by the same rule. See [US target nesting](us-target-nesting.md).
 
 ### One vintage per state concept
 
-Both files carry state totals for 48 of the district file's measures:
-Historic Table 2 (TY2022) and the district file's own `<st>_total` rows.
-After aging they disagree by a few percent. `state_cd` keeps **Historic Table
-2 as the single vintage of every state concept it carries**, and uses the
-district file only for each district's **share** of its state:
+Since the 2026-11-30 re-pin (Chronicle `13294b93`, PolicyEngine/chronicle#451)
+the district file carries district rows only: it has no `<st>_total` row.
+Historic Table 2 carries the state row of each of the 49 district measures
+that the surface binds. `state_cd` keeps **Historic Table 2 as the single
+vintage of every state concept**, and uses the district file only for each
+district's **share** of its state:
 
 ```
 district target = Historic Table 2 state total
@@ -198,142 +220,110 @@ Why Historic Table 2:
 
 - **It is the level `state` already calibrates to** (Build O, Build P and the
   2026-09-23 run), so a `state_cd` build is comparable to them state by state.
-- **The district file's state levels are off in ways the shares are not.** The
-  feed labels the file "Congressional District Data 2022" but stamps it tax
-  year 2023 (PR #1040, #1030), so it is aged one year less than Historic Table
-  2; its taxable-interest rows are not rebased to Table 4.3 (Historic Table
-  2's are; the rebase factor here is about 2.47). A within-state share is
+- **The district file's level in a state is off in ways the shares are not.**
+  Its taxable-interest rows are not rebased to Table 4.3 (Historic Table 2's
+  are; the rebase factor here is about 2.40). A within-state share is
   unaffected by a level factor common to the state.
 - **Two vintages of one concept are contradictory constraints**; the solve can
   only split the difference.
 
-The rebase factors on the pinned feed, by measure across the 43 states with
-district rows, are mostly 1.00 to 1.10.
+Since 1 December 2026 the Historic Table 2 state rows of fourteen quantities
+are at the level of a newer national row (decision 2 of microcosm#1760: one
+factor for each quantity, [US target nesting](us-target-nesting.md),
+"National to state"). The district rows are shares of those state rows, so
+they move with them. The district-file rows take the same factor in the
+compile, so the factors below are as measured at the re-pin.
 
-- **Counts cluster near 1.017** (median `return_count` factor), from 1.00 to
-  1.03. Counts are never aged in either file (`aging_factor` 1,
-  `not_dollar_amount`), so this is purely a level difference between the two
-  publications: the district file's state totals count about 1.7% fewer
-  returns than Historic Table 2 (California: 18,242,570 against 18,487,690).
-- **Amounts cluster near 1.05.** That is the same level difference times the
-  aging gap: the district file is aged 2023→2024 by one CBO growth factor
-  (about 1.087 for AGI), while Historic Table 2 is aged 2022→2024 on the
-  chained SOI and CBO series (about 1.120). The smallest amount factor,
-  1.03, is that aging ratio alone. Correcting the district file's stamp
-  (#1030) would remove the aging part only.
-- **Taxable interest reflects a known level difference** (2.35 to 2.70, the
-  Table 4.3 rebase). Capital-gains factors sit near 1: since microcosm#1038
-  (#1040) both files' capital-gains rows are shares of the same Table 1.4
-  control (amounts 0.93 to 1.20, median 0.98; before, 0.77 to 1.00; returns
-  0.98 to 1.00).
-- **The largest single-state factors** were on qualified and ordinary
-  dividends (Hawaii, 2.68 and 2.17), tax-exempt interest (Utah, 1.43) and
-  rental income (New York, 0.72), where the two tables disagree about one
-  state's level. The factor band below drops those blocks.
+The factor of a (state, concept) block is the Historic Table 2 state row over
+the sum of the state's district rows. On the pinned feed, by measure across
+the 43 states with district rows, the factors are mostly 1.00 to 1.05.
 
-`materialize_rss.json` records the full table under
-`soi_surface.rebase_factor_by_measure`.
+- **Counts and amounts cluster near 1.02** (median `return_count` factor
+  1.017, median AGI factor 1.019). Both files are tax year 2022 and are aged
+  to 2024 by the same factors, so a factor is the level difference between
+  the two publications: the district file's districts count about 1.7% fewer
+  returns than Historic Table 2. Before the re-pin the district file was
+  stamped tax year 2023 (PR #1040, #1030), so it was aged one year less, and
+  the amount factors clustered near 1.05.
+- **Taxable interest reflects a known level difference** (2.28 to 2.62,
+  median 2.40, the Table 4.3 rebase). Capital-gains factors sit near 1: since
+  microcosm#1038 (#1040) both files' capital-gains rows are shares of the same
+  Table 1.4 control (amounts 0.93 to 1.20, median 0.98; returns 0.98 to 1.00).
+- **The largest single-state factors** are on qualified and ordinary dividends
+  (Hawaii, 2.47 and 2.10), charitable contributions (Washington, 1.38),
+  tax-exempt interest (Utah, 1.39) and rental income (New York, 0.70), where
+  the two tables disagree about one state's level. The factor band below drops
+  those blocks.
+
+`materialize_rss.json` records the table of the blocks the band keeps under
+`soi_surface.factor_by_measure`.
+
+Historic Table 2 names the QBI deduction `qbi_amount` and `qbi_claims`; the
+district file names it `qualified_business_income_deduction_amount` and
+`..._returns`. The declaration pairs the two by measure id (`paired_values`
+on the district selector), and the receipt records the pairs under
+`paired_measure_ids`.
 
 ### The factor band
 
-A factor mixes a part common to every state (the coverage and aging gap, or
-a measure-wide rebase such as taxable interest's Table 4.3 factor) with a
-part specific to one state. The median across states absorbs the common
-part. A state whose factor sits more than 1.25x from its concept's median
-(`STATE_CD_FACTOR_BAND`, either direction) is one where the two publications
-disagree about that state, so neither the district file's shares nor a
-bridge built on that sibling is trusted there:
+A factor mixes a part common to every state (the level gap between the two
+publications, or a measure-wide rebase such as taxable interest's Table 4.3
+factor) with a part specific to one state. The median across states absorbs
+the common part. A state whose factor sits more than 1.25x from its concept's
+median (either direction: the declared shift is +25% and -20% around the
+median) is one where the two publications disagree about that state, so the
+district file's shares are not trusted there. The block loses its district
+rows (`rebase_out_of_band:<measure>`); its Historic Table 2 state row stays.
 
-- a rebase block out of band loses its district rows
-  (`rebase_out_of_band:<measure>`); its Historic Table 2 state row stays;
-- a bridge is distrusted if either verdict on its sibling fails: the
-  sibling's two state levels (Historic Table 2 over the district file's state
-  row, against the median over every state carrying both), or, where the
-  sibling has district rows, the rebase of its own district block (against
-  the median over the states with district blocks). The two medians can
-  differ, because at-large states count only in the first. A distrusted
-  bridge loses the bridged state row and its district rows
-  (`level_bridge_out_of_band:<measure>`).
+The band is the declared bound of the bridge between the two files
+(`historic_table_2_state_vs_district_file` in
+`us/cross_grain_declarations.json`), and the shared cross-grain operator
+applies it (see [US target nesting](us-target-nesting.md)). The median is
+over every state's block of the concept, out-of-band blocks included. The
+receipt records each block that the bound takes off under `bridge.unbound`,
+with its factor.
 
-Every failing verdict is recorded in the receipt under
-`factor_band.out_of_band` with the verdict, its ratio, the median and the
-relative gap. The band only judges finite positive ratios: a sibling whose
-two levels differ in sign is a data defect and is refused outright. So is a
-district file that disagrees with itself: wherever the file carries a state
-row beside its district rows, the two must agree to 1e-6
-(`STATE_CD_INTERNAL_RTOL`), since no median absorbs a column or crosswalk
-defect inside the file. On the pinned feed all 2,193 blocks agree to float
-precision (largest relative gap 4e-16; the receipt records it under
-`internal_consistency`, and the feed-gated test pins it).
+On the pinned feed the band drops five blocks:
 
-On the pinned feed the band drops eight:
+| State | Measure | Factor | Median | Relative |
+|---|---|---:|---:|---:|
+| Hawaii | `qualified_dividends_amount` | 2.47 | 1.04 | 2.37 |
+| Hawaii | `ordinary_dividends_amount` | 2.10 | 1.04 | 2.03 |
+| Washington | `charitable_amount` | 1.38 | 1.05 | 1.32 |
+| Utah | `tax_exempt_interest_amount` | 1.39 | 1.06 | 1.32 |
+| New York | `rental_royalty_income_amount` | 0.70 | 1.02 | 0.68 |
 
-| State | Measure | Basis | Ratio | Median | Relative |
-|---|---|---|---:|---:|---:|
-| Hawaii | `qualified_dividends_amount` | rebase | 2.68 | 1.13 | 2.37 |
-| Hawaii | `ordinary_dividends_amount` | rebase | 2.17 | 1.07 | 2.03 |
-| New York | `rental_royalty_income_amount` | rebase | 0.72 | 1.05 | 0.68 |
-| Utah | `tax_exempt_interest_amount` | rebase | 1.43 | 1.09 | 1.32 |
-| Wyoming | `charitable_amount`, `interest_paid_deduction_amount` | bridge (itemized) | 1.75 | 1.06 | 1.65 |
-| South Dakota | `charitable_amount`, `interest_paid_deduction_amount` | bridge (itemized) | 1.44 | 1.06 | 1.36 |
+That removes 44 district rows (Washington 10, Hawaii 2 x 2, New York 26,
+Utah 4). The largest gaps the band keeps are 1.22x (Wisconsin partnership and
+S-corporation income, West Virginia capital gains) and 1.20x (Mississippi
+capital gains); every other kept block is within 1.19x. So on this feed any
+tolerance above the largest kept gap (1.220) and below Utah's (1.316) drops
+the same five. The band is a reviewed tolerance, not an estimate; changing it
+moves the contract counts below, which a feed-gated test pins.
 
-That removes 34 district rows (Hawaii 2 x 2, New York 26, Utah 4) and four
-bridged state rows (Wyoming and South Dakota are at-large, so they had no
-district rows). The largest gaps the band keeps are 1.22x (Wisconsin
-partnership and S-corporation income, West Virginia capital gains) and 1.20x
-(Mississippi capital gains); every other kept block is within 1.17x. So on
-this feed any tolerance above the largest kept gap (1.220) and below Utah's
-(1.316) drops the same eight. The band
-is a reviewed tolerance, not an estimate; changing it moves the contract
-counts below, which a feed-gated test pins.
+Before the re-pin, the compile had no Historic Table 2 state target for
+charitable contributions, the QBI deduction or the interest-paid deduction.
+Their district rows nested in the district file's own state row, lifted onto the
+Historic Table 2 basis by a sibling concept (the level bridges), and the band
+judged the bridges too. The re-pin removed the district file's state rows and
+gave charitable contributions and the QBI deduction Historic Table 2 state
+targets, so microcosm#1760 removed the level bridges. Until microcosm#1760
+this stage also refused a district file whose own state row was not the sum
+of its district rows; that state row is gone too.
 
-The six measures only the district file has (`charitable_*`,
-`interest_paid_deduction_*`, `qualified_business_income_deduction_*`) have no
-Historic Table 2 parent. Their parent is the district file's own state row,
-**lifted onto the Historic Table 2 basis** by a sibling concept both files
-carry in the same state (`STATE_CD_LEVEL_BRIDGES`):
-
-- counts use `return_count`;
-- charitable and interest-paid amounts use `itemized_deductions_amount`;
-- QBI deduction amounts use `adjusted_gross_income`.
-
-The bridge assumes the measure shares its sibling's Historic Table 2 /
-district-file ratio in that state: the coverage and aging gap above, plus
-whatever the two publications disagree about for the sibling. It is an
-estimate, not an identity, which is why the factor band applies to it too.
-Without it these state rows and their 2,562 district rows would sit 2–6%
-below every related concept. On the pinned feed the bridge factors are
-1.00–1.03 for counts (median 1.016), 1.03–1.75 for the itemized-deduction
-amounts (median 1.062; the two above 1.25x the median are dropped) and
-1.03–1.08 for QBI amounts (median 1.049). The bridge is stamp-invariant: if #1030 corrects the
-stamp, the sibling ratio shrinks with it. Its district rows keep their
-within-state shares, as every other district row does.
-
-Every district row records its parent (`state_cd_parent_target_name`), the
-parent's basis, the district file's own value and the rebase factor; a
-bridged state row records its sibling and bridge factor.
+Every district row records its parent (`cross_grain_parent`), what
+reconciled it (`cross_grain_control`), the district file's own value
+(`cross_grain_value_before`) and the factor (`cross_grain_factor`). These are
+the keys of every row that the shared cross-grain operator reconciles.
 
 ### What stays off the surface
 
-| Rows | Specs on the pinned feed | Why |
+| Rows | Rows on the pinned feed | Why |
 |---|---:|---|
-| District-file `limited_state_local_taxes_*`, both geographies | 974 | Column A18425/N18425 is state and local income taxes, not the limited SALT deduction (microcosm#1038). Since #1038 the compiler drops them first; `STATE_CD_DEFECTIVE_CD_FILE_MEASURES` stays as a second fence |
-| District-file `premium_tax_credit_returns`, both geographies | 487 | Column N85530 is the additional Medicare tax, not the premium tax credit (microcosm#1038); dropped first by the compiler, as above |
-| District `tax_filer_individual_count` | 436 | No state parent in either vintage, so it could not nest in a bound state target |
-| District rows of states with one district on the 117th plan (AK, DE, DC, MT, ND, SD, VT, WY) | 459 | The SOI file has no sub-state rows there. These rows are the state total copied, or for Montana split by population, so they carry no district information |
-| Historic Table 2 rows copied to at-large districts | 360 | The same copies from the other vintage |
-| District-file state rows for concepts Historic Table 2 carries | 2,295 | Second vintage of a state concept |
-| District rows of the four out-of-band rebase blocks | 34 | The factor band (above) |
-| Bridged state rows whose sibling ratio is out of band | 4 | The factor band (above) |
-
-Since microcosm#1038 the compiler excludes the same SALT and PTC columns
-(`US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS`, #1224) and rescales the
-district file's capital-gains rows by one national factor per measure
-(#1040). `state_cd` takes district capital gains as within-state shares of
-Historic Table 2, which a national factor does not move, so their level
-changes only when Historic Table 2's own capital-gains rows do (#1036). Its
-capital-gains rebase factors move by the reciprocal of that factor, and no
-factor-band verdict or contract count changes.
+| District rows of the 14 measures in the `deferred_district_measures` register | 6,104 | The compiler drops them (`us/fiscal_target_registers.json`, one reason per measure). Twelve would be new district targets, which are for microcosm#1731: CTC, real estate taxes, taxable income, wages, and SALT and the premium tax credit, which the district file reads from the right IRS column since chronicle#451 (microcosm#1038). The district file's mortgage interest (`mortgage_interest_paid_*`, column A19300) is one part of the interest-paid deduction and binds no variable under that id; which variable it binds is a decision of its own |
+| District `tax_filer_individual_count` | 436 | No state parent, so it could not nest in a bound state target |
+| District rows of states with one district on the 117th plan (AK, DE, DC, MT, ND, SD, VT, WY) | 441 | The district row is the whole state, so it carries no district information. Through the crosswalk it is 9 districts on the 119th plan (Montana's row splits by population) x 49 measures |
+| District rows of the five out-of-band blocks | 44 | The factor band (above) |
 
 North Carolina's district rows are bound. Before #1043 the packaged
 117th→119th crosswalk was built from NC's 2016 plan rather than the 2019 plan
@@ -349,17 +339,19 @@ change forces the same review.
 |---|---:|
 | `usda_snap` | 102 |
 | `cms_medicaid` (enrollment) | 51 |
-| `irs_soi` state, Historic Table 2 | 4,227 |
-| `irs_soi` state, district file (district-file-only measures) | 302 |
-| `irs_soi` district (427 districts x 51 measures, less 34 banded) | 21,743 |
-| **Admin specs** | **26,425** |
+| `irs_soi` state, Historic Table 2 | 4,431 |
+| `irs_soi` district (427 districts x 49 measures, less 44 banded) | 20,879 |
+| **Admin specs** | **25,463** |
 
-Of the 21,743 district rows, 19,181 are rebased to a Historic Table 2 parent
-and 2,562 keep a district-file parent. The 2,189 (state, concept) district
-blocks each sum to their parent within 1e-9. Adding the 487 population
-marginals gives 26,912 targets, before the holdout. The Historic Table 2
-state count includes the 408 state AGI-band rows of #940 (3,819 and 26,017
-admin specs before the 2026-10-04 re-pin). The feed-gated test
+Every district row nests in a Historic Table 2 parent. The 2,102 (state,
+concept) district blocks each sum to their parent within 1e-9. Adding the 487
+population marginals gives 25,950 targets, before the holdout. The Historic
+Table 2 state count includes the 408 state AGI-band rows of #940 and, since
+the 2026-11-30 re-pin, the 204 state rows of charitable contributions and the
+QBI deduction. On the previous pin (Chronicle `41b2fb2`) the surface had 26,425
+admin specs: 4,227 Historic Table 2 state rows, 302 district-file state rows
+under the level bridges and 21,743 district rows (51 measures, less 34
+banded). The feed-gated test
 `test_pinned_feed_state_cd_surface_matches_its_contract` pins these counts
 and the reconciliation.
 
@@ -456,9 +448,24 @@ f001, f004, f010 or f025 (`tools/build_us_multispine_pool.py`; DESIGN.md
 - **Refusals.** `run_identity.json` records the rung, seed and selected-id
   digest. The calibrate stage re-draws the same households before attaching
   weights and refuses a mismatch, and `--stage package` refuses any rung but
-  f100.
-- **Memory.** The staging frame is still loaded in full before sampling, so a
-  rung lowers the engine pass and the solve, not the load.
+  f100. It also records the staging H5's SHA-256 (`staging_sha256`), hashed
+  before materialize reads the file. Every read of the staging H5 by
+  materialize, at every rung including f100, and calibrate's read for the
+  calibrated H5 refuse a file whose bytes, when the read opens it, are not
+  that digest, so a staging file replaced after it was hashed is refused
+  before any table is read for the run (the check against refused pool
+  files, which comes first, reads the stored household weights).
+- **Memory.** Materialize reads a rung's staging H5 in two parts: first the
+  columns its hours and self-employment refusals, ACS take-up and the draw
+  read, for every row, so those run on every household as at full size; then
+  every column of the drawn households only. Part of its memory does not
+  shrink with the rung: those columns for every row, and, during the second
+  read, every string column, object column and nullable-Boolean column
+  holding a missing value, for every row (they can only be decoded whole).
+  The rest grows with the rung; read time does not. A full-size run
+  loads the whole staging frame. The calibrate stage re-draws the rung from
+  its own read of the staging H5: the person columns its steps read and the
+  other tables whole, for every row.
 
 ## Target matrix storage
 

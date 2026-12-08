@@ -282,18 +282,29 @@ def test_any_other_setting_is_refused(pool_module, value) -> None:
 
 def test_the_plan_says_what_it_chose_and_why(pool_module) -> None:
     plan = _plan(pool_module, 32 * GIB, 10)
+    # The workers' figures alone: the run's resource plan records the
+    # machine, the memory budget and the core limit once, beside them
+    # (tracker task 1.8 · 4).
     assert plan.record() == {
         "mode": "pooled",
         "chosen_by": "formula",
         "workers": 2,
-        "total_memory_bytes": 32 * GIB,
-        "usable_cores": 10,
         "maximum_batch_size": None,
         "worker_peak_bytes": 8 * GIB,
-        "budget_bytes": 24 * GIB,
         "planned_peak_bytes": 22 * GIB,
         "memory_cap_bytes": 9 * GIB,
         "max_units_per_worker": 2,
+    }
+    serial = _plan(pool_module, 32 * GIB, 10, "serial")
+    assert serial.record() == {
+        "mode": "serial",
+        "chosen_by": f"{VARIABLE}=serial",
+        "workers": None,
+        "maximum_batch_size": None,
+        "worker_peak_bytes": 8 * GIB,
+        "planned_peak_bytes": None,
+        "memory_cap_bytes": None,
+        "max_units_per_worker": None,
     }
     line = plan.describe()
     for text in ("2 pool workers", "formula", "22.00 GiB", "24.00 GiB", "9.00 GiB"):
@@ -336,6 +347,70 @@ def test_each_workers_figure_follows_the_batch_size(
     assert plan.memory_cap_bytes == max(per_worker * GIB, 90 * GIB // plan.workers)
     assert plan.planned_peak_bytes == 6 * GIB + plan.workers * per_worker * GIB
     assert plan.pool_settings().memory_cap_bytes == plan.memory_cap_bytes
+
+
+BUDGET = "MICROCOSM_MEMORY_BUDGET"
+MAX_CORES = "MICROCOSM_MAX_CORES"
+
+
+def _build_mac_plan(pool_module, environment):
+    """The 128 GiB, 18-core build Mac, where the default plans 11 workers."""
+    return pool_module.plan_post_export_workers(
+        environment, total_memory_bytes=128 * GIB, usable_cores=18
+    )
+
+
+def test_the_memory_budget_sets_the_formulas_memory_term(pool_module) -> None:
+    """``--memory-budget`` replaces 75% of memory (tracker task 1.8 · 1)."""
+    assert _build_mac_plan(pool_module, {}).workers == 11
+    amount = _build_mac_plan(pool_module, {BUDGET: "24GiB"})
+    # 24 GiB less this process's 6 GiB leaves 18 GiB: two 8 GiB workers.
+    assert (amount.workers, amount.budget_bytes) == (2, 24 * GIB)
+    assert amount.memory_cap_bytes == 9 * GIB
+    # The run's resource plan records the budget beside the workers' figures
+    # (tracker task 1.8 · 4).
+    assert amount.budget.memory_budget.text == "24GiB"
+    assert "24.00 GiB set by --memory-budget" in amount.describe()
+    share = _build_mac_plan(pool_module, {BUDGET: "0.5"})
+    # 64 GiB less 6 GiB: seven workers.
+    assert (share.workers, share.budget_bytes) == (7, 64 * GIB)
+    assert "50% of memory" in share.describe()
+
+
+def test_max_cores_sets_the_formulas_core_term(pool_module) -> None:
+    """``--max-cores`` holds the pool to N cores: at most N - 1 workers
+    (Anthony, 2 December)."""
+    capped = _build_mac_plan(pool_module, {MAX_CORES: "4"})
+    assert capped.workers == 3
+    assert (capped.usable_cores, capped.budget.max_cores) == (18, 4)
+    assert _build_mac_plan(pool_module, {MAX_CORES: "64"}).workers == 11
+    assert _build_mac_plan(pool_module, {MAX_CORES: "1"}).workers == 1
+    # A count the operator names is not held to --max-cores.
+    named = _build_mac_plan(pool_module, {MAX_CORES: "4", VARIABLE: "6"})
+    assert named.workers == 6
+
+
+def test_a_budget_with_no_room_for_one_worker_is_refused(pool_module) -> None:
+    with pytest.raises(pool_module.PostExportWorkersError) as refused:
+        _build_mac_plan(pool_module, {BUDGET: "12GiB"})
+    message = str(refused.value)
+    assert "12.00 GiB" in message and "--memory-budget" in message
+    assert VARIABLE in message
+
+
+@pytest.mark.parametrize(
+    ("environment", "named"),
+    [
+        ({BUDGET: "75"}, BUDGET),
+        ({BUDGET: "256GiB"}, "above"),
+        ({MAX_CORES: "x"}, MAX_CORES),
+    ],
+)
+def test_a_resource_setting_that_is_not_one_is_refused(
+    pool_module, environment, named
+) -> None:
+    with pytest.raises(pool_module.PostExportWorkersError, match=named):
+        _build_mac_plan(pool_module, environment)
 
 
 def test_route_a_s_batch_size_fits_smaller_machines(pool_module) -> None:

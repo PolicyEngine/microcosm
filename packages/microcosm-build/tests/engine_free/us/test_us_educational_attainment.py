@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -475,6 +476,17 @@ def _s1501_fact(
     )
     fact["layout"]["table_record_kind"] = record_kind or (
         "total" if category == "all" else "detail"
+    )
+    # The feed keys each fact's universe on its domain and constraints
+    # (chronicle consumer_contract.build_universe_constraint_set_key), so each
+    # class's row is a calibration cell of its own (microcosm.build.ledger_cells).
+    payload = json.dumps(
+        sorted(constraints, key=lambda row: json.dumps(row, sort_keys=True)),
+        sort_keys=True,
+    )
+    fact["universe_constraint_set_key"] = (
+        "ledger.universe_constraint_set.v2:"
+        + hashlib.sha256(payload.encode()).hexdigest()[:24]
     )
     return fact
 

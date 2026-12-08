@@ -99,7 +99,7 @@ sources:
 stage_asset:
   id: source_stages
   path: microcosm.build.us/source_stages.json
-  sha256: 7ba871f1493c2cb5c4711f16e58be8e76dabfc9d0c1be0c738614ec695ec94e5
+  sha256: 85039758ac5518a6493bd3adce4d385047f287dc2267e263291eb03f0430d7c5
 stage_manifest:
   version: 1
   country: us
@@ -272,6 +272,7 @@ stages:
   - unrecaptured_section_1250_gain
   - non_sch_d_capital_gains
   - taxable_private_pension_income
+  - taxable_public_pension_income
   - taxable_ira_distributions
   - social_security_retirement
   - social_security_disability
@@ -335,6 +336,7 @@ stages:
   - long_term_capital_gains_on_collectibles
   - unrecaptured_section_1250_gain
   - taxable_private_pension_income
+  - taxable_public_pension_income
   - taxable_ira_distributions
   - social_security_retirement
   - social_security_disability
@@ -962,17 +964,16 @@ stages:
     vintage: '2022'
     locator: https://www.federalreserve.gov/econres/files/scfp2022s.zip
     member: rscfp2022.dta
-    sha256: d4e139c69f6acf72c47512c7a204ae9a38d263781a9f0f51cdaecdf101d2d657
-    member_sha256: 6ff73d5206ed9344a955ba66f8edee2d9f74297188f03e823346413cfacfc4e0
+    sha256: 474753142e74a474a93a46de2a3ffa3c11ba716fef6467006fe2413f31d23e79
+    member_sha256: ab53e33ede4fed467016812f2c6dcd767c5b3838d757eca5c2818797590b174a
   - kind: public_microdata
     format: stata_in_zip
     vintage: '2022'
     locator: https://www.federalreserve.gov/econres/files/scf2022s.zip
     member: p22i6.dta
     expected_rows: 22975
-    integrity_note: Full-file SHA-256 pending one network-enabled provisioning fetch; do not reuse the
-      unrelated summary-extract hashes. Runtime validates the exact member plus a complete one-to-one
-      (y1, yy1) implicate join.
+    sha256: 409e6811df895766d50b2f597c10b1b3c5813e7d3e0e45d910ad26c0cb07f4eb
+    member_sha256: 61e2fceb1594e4009eb996d6e25d38a5d8e4874930fc2bfce3c87ffa6946ad0a
   - kind: public_microdata
     format: pipe_delimited_csv
     vintage: '2023'
@@ -993,8 +994,8 @@ stages:
     vintage: '2025'
     locator: https://www.federalreserve.gov/econres/files/scfp2025s.zip
     member: rscfp2025.dta
-    sha256: 32dcf86be48b20fb5fd9e659f79fa22a4d9cccf456e44b6ca9b1329e9869bbeb
-    member_sha256: 454a287f188bf13f94efc09820fa878482d897db1d2a16ac63bec14eb580d2dd
+    sha256: cd8db59099db8f7bc4b0ee46ba1dbbfa3f463aff80f2f3d5ef35560e3cd7a067
+    member_sha256: 9960f1421b1851693b47718cbf4cda57c4e97d76caeb3c6f7336b0e2e247ad5c
     expected_rows: 21800
   - kind: public_microdata
     format: stata_in_zip
@@ -2397,7 +2398,8 @@ stages:
     format: census_asec
     vintage: build_year
     locator: Census CPS ASEC person household sequence (PH_SEQ), within-household person sequence (P_SEQ),
-      and marital status (A_MARITL)
+      marital status (A_MARITL), and expanded relationship to the reference person (PERRP, restored from
+      the pinned Census person file)
   operations:
   - kind: read_table
     table: person
@@ -2406,10 +2408,15 @@ stages:
   - is_household_head
   - is_separated
   - is_surviving_spouse
+  - is_unmarried_partner_of_household_head
   notes: 'Exact measured ASEC mappings from archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe datasets/cps/cps.py
     lines 1069-1075 and 1209-1221: is_household_head <- P_SEQ == 1; is_separated <- A_MARITL == 6; is_surviving_spouse
-    <- A_MARITL == 4. Nothing is imputed. The stage fails unless every frame household has exactly one
-    P_SEQ == 1 record (PH_SEQ before support cloning, person_household_id after cloning).'
+    <- A_MARITL == 4; is_unmarried_partner_of_household_head <- PERRP in {43, 44, 46, 47} (opposite-sex
+    and same-sex unmarried partner of the reference person, with and without relatives; microcosm #38).
+    Nothing is imputed. The stage fails unless every frame household has exactly one P_SEQ == 1 record
+    (PH_SEQ before support cloning, person_household_id after cloning), PERRP reference-person codes 40
+    and 41 fall on exactly those records, and no household has more than one unmarried partner. A missing
+    PERRP is refused, never read as no partner.'
 - stage: spm_independence_role
   survey: Census CPS ASEC
   source: https://www.census.gov/programs-surveys/cps.html
@@ -2861,22 +2868,15 @@ stages:
     - is_household_head
     - age
     - is_male
-    - tenure_type
     - employment_income
     - self_employment_income
     - social_security
     - pension_income
     - state_code_str
     - household_size
+    tenure_filter: RENTED
     target: rent
-    shared_sample_targets:
-    - rent
-    - real_estate_taxes
-    target_allocation_flags:
-      rent: rent_is_allocated
-      real_estate_taxes: real_estate_taxes_is_allocated
-    per_target_initial_cap: 5000
-    sample_fill_salt: fill
+    allocation_flag: rent_is_allocated
     weight: household_weight
     max_train_samples: 10000
     n_estimators: 100
@@ -2893,6 +2893,7 @@ stages:
     - employment_income
     - self_employment_income
     - social_security
+    tenure_filter: RENTER
     target: receives_housing_assistance
     take_up_output: takes_up_housing_assistance_if_eligible
     take_up_assignment: equal_to_imputed_receipt
@@ -2909,16 +2910,17 @@ stages:
   - tenure_type
   nonnegative_outputs:
   - pre_subsidy_rent
-  notes: Exact CPS H_TENURE and SPM carries plus the archived 10-predictor ACS rent QRF. receives_housing_assistance
-    receives the retired second-stage CPS-to-PUF QRF, and takes_up_housing_assistance_if_eligible is kept
-    exactly equal to that measured/imputed receipt anchor. Archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe
-    datasets/cps/cps.py lines 664-682 preserved reporters before adding eligible nonreporters from a 0.50
-    draw; parameters/take_up/housing_assistance.yaml lines 12-15 say 0.50 was an ad hoc eCPS benchmark
-    adjustment pending fuller calibration. Archived db/etl_housing_assistance.py lines 35-169 use a live
-    HUD workbook to produce household-grain state counts, not SPM-unit recipient identities; that workbook
-    is not pinned in the hermetic build and allocating its counts to SPM units would synthesize recipients.
-    Microcosm never turns a reporter off and does not add unobserved take-up. Rent and both tenure enums
-    are cloned unchanged.
+  notes: Exact CPS H_TENURE and SPM carries plus the renter-conditioned 9-predictor ACS rent QRF (non-renters
+    structurally zero). receives_housing_assistance receives the renter-conditioned second-stage CPS-to-PUF
+    QRF (trained and predicted strictly on spm_unit_tenure_type == RENTER, with non-renter PUF SPM units
+    set to False), and takes_up_housing_assistance_if_eligible is kept exactly equal to that measured/imputed
+    receipt anchor. Archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe datasets/cps/cps.py lines
+    664-682 preserved reporters before adding eligible nonreporters from a 0.50 draw; parameters/take_up/housing_assistance.yaml
+    lines 12-15 say 0.50 was an ad hoc eCPS benchmark adjustment pending fuller calibration. Archived
+    db/etl_housing_assistance.py lines 35-169 use a live HUD workbook to produce household-grain state
+    counts, not SPM-unit recipient identities; that workbook is not pinned in the hermetic build and allocating
+    its counts to SPM units would synthesize recipients. Microcosm never turns a reporter off and does
+    not add unobserved take-up. Rent and both tenure enums are cloned unchanged.
 - stage: vehicle_assets
   survey: Census SIPP
   source: https://www.census.gov/programs-surveys/sipp.html
@@ -3094,9 +3096,23 @@ stages:
     - has_marketplace_health_coverage_at_interview
     - reported_has_subsidized_marketplace_health_coverage_at_interview
     operation: any
+  - kind: prepare_aca_fpl_fill_draws
+    output: aca_fill_draw
+    propensity_output: aca_fpl_propensity
+    base_draw: stable_tax_unit_draw
+    fpl_column: aca_magi_fraction
+    fpl_band_output: aca_fpl_band
+    eligibility: is_aca_ptc_eligible
+    weight: tax_unit_weight
+    state_column: state_fips
+    anchor_column: reported_has_subsidized_marketplace_health_coverage_at_interview
+    targets:
+    - cms_aca_aptc_recipients_by_state
+    fpl_bands_asset: microcosm.build.us_runtime.data/cms_aca_oep_2024_fpl_bands.json
   - kind: assign_binary_from_rate
     output: takes_up_aca_if_eligible
-    draw: stable_tax_unit_draw
+    draw: aca_fill_draw
+    require_draw: true
     rate_key: aca
     rate_column: aca_take_up_rate
     eligibility: is_aca_ptc_eligible
@@ -3110,20 +3126,8 @@ stages:
     preserve_true_anchor: reported_has_subsidized_marketplace_health_coverage_at_interview
     domain: is_aca_ptc_eligible
     weight: tax_unit_weight
-    draw: stable_tax_unit_draw
-  - kind: calibrate_binary_assignment_joint_targets
-    variable: takes_up_aca_if_eligible
-    count_targets:
-    - irs_soi_premium_tax_credit_returns_by_state
-    amount_targets:
-    - irs_soi_premium_tax_credit_amount_by_state
-    optional: true
-    preserve_true_anchors: true
-    preserve_true_anchor: reported_has_subsidized_marketplace_health_coverage_at_interview
-    domain: is_aca_ptc_eligible
-    count_weight: household_weight
-    amount_weight: weighted_assigned_aca_ptc
-    draw: stable_tax_unit_draw
+    draw: aca_fill_draw
+    require_draw: true
   - kind: compute_ratio
     output: selected_marketplace_plan_benchmark_ratio
     numerator:
@@ -3140,17 +3144,22 @@ stages:
     variable: selected_marketplace_plan_benchmark_ratio < 1.0
     targets:
     - cms_aca_bronze_aptc_consumers_by_state
-    domain: assigned_aca_ptc > 0
+    domain: takes_up_aca_if_eligible and assigned_aca_ptc > 0
     weight: tax_unit_weight
     draw: stable_tax_unit_draw
+    require_draw: true
   outputs:
   - takes_up_aca_if_eligible
   - selected_marketplace_plan_benchmark_ratio
   nonnegative_outputs:
   - selected_marketplace_plan_benchmark_ratio
-  notes: When PolicyEngine-US separates observed Marketplace coverage from simulated take-up, this stage
-    should write the simulated take-up input while reported coverage remains a CPS-carried person-level
-    input.
+  notes: 'Anchored CMS 2024 OEP FPL-band propensity calibration (microcosm#74, #168, #232; decision d3800).
+    Eligible Census ASEC NOW_MRKS == 1 reporters are preserved as subsidized Marketplace anchors; remaining
+    state CMS 2024 OEP APTC recipient counts fill in propensity-adjusted draw order (aca_fill_draw = stable_tax_unit_draw
+    / aca_fpl_propensity) targeting each state''s CMS 2024 OEP FPL-band enrollment mix without overriding
+    CMS calibration with stale TY2022 IRS SOI PTC averages. When PolicyEngine-US separates observed Marketplace
+    coverage from simulated take-up, this stage should write the simulated take-up input while reported
+    coverage remains a CPS-carried person-level input.'
 - stage: medicaid_take_up
   survey: CPS ASEC reported coverage + CMS Medicaid monthly enrollment snapshot
   source: https://data.medicaid.gov/dataset/6165f45b-ca93-5bb5-9d06-db29c692a360

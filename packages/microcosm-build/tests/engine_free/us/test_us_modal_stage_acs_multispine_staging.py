@@ -21,6 +21,7 @@ from pathlib import Path
 
 import pytest
 
+from microcosm.build import host_resources
 from test_support.microcosm_build.us_modal_stage_plan_tool import (
     COMMIT,
     ROOT,
@@ -61,6 +62,8 @@ OWNED_FLAGS = {
     "--location-seed",
     "--location-clones",
     "--block-ladder",
+    # microcosm#454: a Modal staging run always enforces the ESI premium.
+    "--allow-esi-premium-gaps",
     "--allow-default-donor-column",
 }
 
@@ -134,6 +137,9 @@ def _parse_function(source: str):
         # block_location's rule names (importing it would load us_runtime).
         "US_LOCATION_RULE_CHOICES": ("legacy", "block_v1"),
         "US_LOCATION_RULE_LEGACY": "legacy",
+        # The parser adds --memory-budget and --max-cores from this module,
+        # which imports only the standard library (tracker task 1.8 · 1).
+        "host_resources": host_resources,
     }
     # Every tuning value is supplied explicitly below; synthetic default
     # paths are never used. No executable engine or build code is extracted.
@@ -193,6 +199,7 @@ def test_only_all_is_registered(stage: str) -> None:
         "puma_ladder",
         "donor_release_manifest",
         "allow_dirty",
+        "allow_esi_premium_gaps",
     ],
 )
 def test_plan_cannot_control_sources_or_outputs(option: str) -> None:
@@ -304,6 +311,10 @@ def test_local_builder_parser_accepts_every_allowlisted_option() -> None:
     )
     for key, value in OPTIONS.items():
         assert getattr(parsed, key) == value
+    # A plan passes neither resource option: it sets MICROCOSM_MEMORY_BUDGET and
+    # MICROCOSM_MAX_CORES in its env, so they are neither tuning nor runner-owned
+    # flags (tracker task 1.8 · 1).
+    assert (parsed.memory_budget, parsed.max_cores) == (None, None)
     assert parsed.inputs_dir == Path("/work/acs-pums")
     assert parsed.source_manifest == (
         Path(plan_lib.IMAGE_REPO_ROOT) / plan_lib.ACS_MULTISPINE_SOURCE_MANIFEST.path
@@ -645,6 +656,13 @@ def _synthetic_builder_source(plan) -> str:
         "ACS_LOCAL_SSI_DISABILITY_ISSUE = 'microcosm#1022'\n"
         "US_LOCATION_RULE_CHOICES = ('legacy', 'block_v1')\n"
         "US_LOCATION_RULE_LEGACY = 'legacy'\n"
+        # The parser adds --memory-budget and --max-cores from host_resources,
+        # loaded from its file as the build commands load it (tracker task
+        # 1.8 · 1).
+        + f"sys.path.insert(0, {str(ROOT / 'tools')!r})\n"
+        + "from load_host_resources import load_host_resources\n"
+        + "del sys.path[0]\n"
+        + "host_resources = load_host_resources()\n"
         + parser_source
         + "\n_legacy = types.SimpleNamespace(_parse_args=_parse_args)\n"
         + "if __name__ == '__main__':\n"

@@ -147,7 +147,7 @@ Canonical artifact keys:
 | `tail_concentration_values`, `tail_concentration_weights` | data-only builds | `tail_concentration` (shared binding) |
 | `coverage_engine`, `coverage_manifest` (optional override) | the UK national build | `release_input_coverage`, both phases |
 | `build_stage_names` | the UK national build preflight | `source_coverage` |
-| `parity_evidence` | the UK national build | `export_surface`, `target_surface`, `target_fit` |
+| `parity_evidence` | the UK national build and the UK local-area (dense) build | `export_surface`, `target_surface`, `target_fit`, `named_target_fit` (UK binding; the named targets' rows, with no reviewed exclusion, microcosm#1876) |
 | `reference_surface` | the UK release cut (`--reference-surface`), and the dense build when given one | `export_surface` (the reference's exported columns), `release_input_coverage` (the inputs it carries), microcosm#1095 |
 | `input_mass_reference` | the UK release cut and the dense build: the current build's totals and carriers, from the cut's reference step | `input_mass_parity` (UK override) |
 | `reviewed_input_mass_exclusions` (optional override) | the UK national build | `input_mass_parity` (UK override) |
@@ -243,14 +243,14 @@ recording `blocked_at_phase` in the same write. The run keeps the outcome of
 each entry it evaluates at a stage, and refuses a second `evaluate_entries`
 for that entry and a `run_phase` for its phase. Until that entry's phase is
 recorded, the report carries the outcome in place of `unreached`, so a block
-in an earlier phase cannot sign the gate as never reached; the outcome counts
+in an earlier phase cannot record the gate as never reached; the outcome counts
 toward `shippable` only once its phase is recorded. `record_phase` refuses a
 phase that marks one of those entries `unreached` or carries another outcome
 for it. Outcomes are compared by content, so the same outcomes carried
 through a phase payload and back still record. These checks see only the
 run's own stages: for an entry the run did not evaluate, such as one in a
 phase carried in from another process, it has no outcome of its own to
-compare. A signed run can then be assembled at the end, from phases carried
+compare. The report can then be assembled at the end, from phases carried
 between stages or processes. Stage-assembled phases are for `GateBatteryRun`
 only for now. The transport kernel evaluates each phase in one batch, so
 there `unreached` still means only that an earlier phase blocked, and its
@@ -261,10 +261,13 @@ or a dry run, runs every phase and never calls `enforce`. Every phase is
 recorded, nothing is marked blocked, and the report stays unshippable while a
 release-blocking entry has not passed.
 
-The report is signed (HMAC-SHA256) with a per-country key; the signature
-is valid over failed reports — a blocked build's evidence is still
-attested. A missing key is captured as `signing_error` in the attestation
-and forces `shippable: false` rather than crashing the build.
+The report carries no signature, and writing it needs no key. Its
+attestation (schema 7) records the SHA-256 digests of the gates manifest,
+the policy, each gate's evidence and the gate outcomes, and the report is
+written for failed runs too, so a blocked build's evidence is still kept. A
+UK report is tied to its build by its SHA-256: the release manifest lists
+it with that digest, a national release's certification records it, and the
+release contract compares both with the file's bytes.
 
 ## The worked example
 
@@ -322,15 +325,15 @@ scope is a manifest of its own, built by the shared `scoped_gate_manifest`
 The first three compose the national release certification. The six
 local-candidate entries are explicitly classified as excluded from that
 certification until the
-local publication work in #146; they are evaluated in their own signed
+local publication work in #146; they are evaluated in their own
 `local_candidate` report rather than silently disappearing from union
 accounting.
 
 US adoption is in progress (microcosm#1585 item 11), in four steps, and
-`us/gates.json` now declares 144 entries, each US build tool's share of
+`us/gates.json` now declares 146 entries, each US build tool's share of
 them a scope of its own (`us_runtime/gate_scopes.py`): `us_base` (Route
 A's base, 37), `us_pool` (the multispine pool's stacked path, 6),
-`us_national` (the national release, 77) and `us_local` (ACS local, 24). A
+`us_national` (the national release, 77) and `us_local` (ACS local, 26). A
 scope owns the entries whose id starts with its name, checked
 closed-world. In this step the battery runs **in shadow**: each tool still
 gates as it did, and beside each gate it evaluates the declared entry
@@ -372,8 +375,7 @@ where the site runs, so a test that patches one reaches both verdicts. A
 threshold the gate takes as a keyword is routed from the entry; one it
 reads from a module constant is declared at today's value and pinned equal
 to it until the flip, when the spec becomes the only source. The flip,
-signing, the verifier and head-to-head certification are the next three
-steps.
+the verifier and head-to-head certification are the next three steps.
 
 ## The reference rule
 
@@ -427,10 +429,7 @@ enhanced FRS, through a closed registry of named identities with
 5. **Run identity**: `release_id`, `release_candidate` (and
    `synthetic_smoke` for a build on a fixture), and a `report_path` for the
    atomically-written report.
-6. **The signing key**: `gate_signing_key_env("<cc>")` names the
-   variable — `MICROCOSM_<CC>_TERMINAL_GATE_SIGNING_KEY`, base64,
-   exactly 32 decoded bytes.
-7. **Regenerated pins** wherever the country's spec shape is asserted:
+6. **Regenerated pins** wherever the country's spec shape is asserted:
    adding or editing `gates.json` moves `CountrySpec.fingerprint`,
    `gates_manifest_sha256`, and (unless only `notes` changed)
    `policy_sha256`. Anything that pins them — golden spec files, resource

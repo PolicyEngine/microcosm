@@ -80,7 +80,8 @@ starts, since the emitter uploads the bundle. Before it starts the emitter,
 the build reads its version from `microcosm-emitter version` and does not
 start one older than 0.17.0. That release includes
 `parent_build_manifest.json` and `reform_validation.json`, which a release
-publication hands over when the release has them (only some US releases do),
+publication hands over when the release has them (some US releases, the UK
+national release and BE builds do),
 in the build's `calibration-diagnostics` submission to the collector; 0.16.0
 leaves both out. 0.16.0 added collector provenance
 on a promotion or withdrawal, so the emitter submits the `releases.json` the
@@ -190,9 +191,13 @@ checks refuse stays in the build directory, with a warning.
 The build manifest records the run's version 2 delivery summary: the run id,
 the destination, how many files the emitter attempted and committed, and the
 last error, or a disabled summary with its reason for a declared opt-out.
-`microcosm-publish-release-build` **refuses** a build that
-meant to stage and delivered nothing (`--allow-missing-staging` overrides); a
-declared `--no-staging` build publishes without the flag:
+The step that finishes a build (US certification, or the UK assemblers)
+**refuses** a build that meant to stage and delivered nothing; that step's
+`--allow-missing-staging` overrides it, and the build manifest records the
+override. `microcosm-publish-release-build` takes the same flag only for a
+build without that record: one made before builds recorded their checks, or
+a US certification whose final checks refused it after scoring. A declared
+`--no-staging` build needs no flag:
 
 ```bash
 python tools/build_us_fiscal_refresh_release.py \
@@ -207,8 +212,9 @@ The build stops once its H5 and its own gates' verdicts are written, at
 `<out>/build_record.json`, so it can be evaluated first; nothing it writes is
 publishable. To publish it, certify it with
 `tools/certify_us_national_build.py <out>`, which chooses its tier (certified,
-or `--evidence-release`), runs the release's post-export checks and writes the
-manifests
+or `--evidence-release`), runs the release's post-export checks, scores the
+build against the national release's current build (or a listed build named
+with `--reference-build`) and writes the manifests
 ([Build, then certify](docs/us-release-build-rule.md#build-then-certify)).
 Nothing is published to `policyengine/populace-us`: the build is published
 only by the commands described in [Releasing & alerts](#releasing--alerts).
@@ -513,7 +519,11 @@ for what each mode contains and where the build records it. Its
 `--l2-basis chi_square` and `--mass-parametrization softmax` options (defaults:
 the historical `record` and `projection`) penalize distance from the design
 weights; see [penalized calibration toward the design weights](docs/calibration-l2-basis.md)
-for the algebra, the evidence and the measured frontier.
+for the algebra, the evidence and the measured frontier. The chain needs a
+donor release that carries `employer_sponsored_insurance_premiums`: its
+staging build transfers the column onto the ACS spine, and finalize grades it
+on the calibrated artifact with both ESI premium gates. See
+[ACS local releases](docs/us-esi-employer-premiums.md#acs-local-releases).
 
 National and ACS local-area builds now use the same typed calibration
 diagnostics writer, which publishes schema 9: the schema-8 document builders
@@ -862,7 +872,13 @@ runbook says how to grade a candidate against another released version before
 declaring a range.
 
 US exact-k ladder builds are builds of the national release. Run
-`tools/build_us_exact_k_ladder_release.py`. It runs the national builder,
+`tools/build_us_exact_k_ladder_release.py`. Its config records SHA-256
+hashes of the earlier release's target names and of its target values as
+`targets.target_names_sha256` and `targets.target_values_sha256`, copied from
+`target_surface.names_sha256` and `values_sha256` in that release's
+`calibration_diagnostics.json`; the launcher refuses that file, and the build
+refuses its own target set, when either hash differs. The full target-set
+hash is not compared. The launcher runs the national builder,
 which writes the build's own files to `<out>/build/`, and records in
 `package_result.json` the release, the build, its directory, the release
 directory certification places it in, `<out>/releases/microcosm-us-2024-national/`,
@@ -894,29 +910,22 @@ which the US switch deleted with every other `latest*.json` file.
 
 No release command posts a Slack alert: `microcosm-publish-release-build`
 sends none, and the calibration diagnostics dashboard posts release alerts
-from changes to `releases.json`. `tools/release.env` holds the UK release key
-below; create it once on the build machine:
+from changes to `releases.json`.
 
-```bash
-cp tools/release.env.example tools/release.env   # then fill in the values
-```
-
-`tools/release.env` is gitignored.
-
-Canonical UK exact-k builds also require a stable, base64-encoded 32-byte
-release key. Source `tools/release.env` before the national build as well as
-publication. Two variables carry it during the report-format migration —
-export both from the same key material:
-
-- `MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY` — what the national build signs
-  with (the gate-battery executor) and what schema-4 report verification
-  reads.
-- `POPULACE_UK_TERMINAL_GATE_SIGNING_KEY` — what schema-3 (legacy-format)
-  report verification reads; retires with the legacy format.
-
-The gate battery authenticates the complete report, canonical release id, and
-exact calibration-diagnostics digest with HMAC-SHA256; the persistence seam
-cannot sign caller-composed gate results, and publication independently
-verifies the report from the same out-of-band key. If the key is missing or
-malformed, a full-scale build persists the unsigned report and then refuses
-to stage, and publication rejects unsigned reports.
+UK builds need no signing key: building, certifying, assembling and
+publishing read no key from the environment, and the check reports
+(`spine_gates.json`, `terminal_gates.json`, `release_cut_gates.json`, the
+dense release's `uk_local_gates.json`) and the national certification
+(`release_certification.json`) carry no signature. They are tied to the build
+by SHA-256 digests. The certification records the SHA-256 of each national
+check report and of the score receipt, and the release manifest lists
+`release_certification.json`, `spine_gates.json`, `terminal_gates.json`,
+`release_cut_gates.json` and `score_vs_reference.json` with their SHA-256
+digests. The dense release's `uk_local_gates.json` is listed in its release
+manifest and its SHA-256 is recorded in the candidate manifest's
+`outputs.local_gate_report.sha256`. At upload the release contract recomputes
+the SHA-256 of every local file the release manifest lists and refuses a
+mismatch; it also refuses a national release whose manifest omits one of
+those five files, or whose certification's `candidate.sha256` differs from the
+SHA-256 the manifest records for the national dataset. Exact-k releases
+accept only the schema-4 check report.

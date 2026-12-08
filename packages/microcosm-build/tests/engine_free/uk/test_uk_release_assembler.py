@@ -12,7 +12,6 @@ import pandas as pd
 import pytest
 
 from microcosm.build.country_spec import load_country_spec
-from microcosm.build.uk_runtime.calibration_run import resign_uk_gate_report
 from microcosm.build.uk_runtime.local_targets import load_uk_population_contract
 from microcosm.build.uk_runtime.national_frame import (
     uk_national_frame,
@@ -27,9 +26,12 @@ from microcosm.build.uk_runtime.weight_year import (
     uk_dataset_year_frame,
     uk_weight_projection_factor,
 )
-from microcosm.data.contract import validate_release_dir
+from microcosm.data.contract import ReleaseContractError, validate_release_dir
 from microcosm.data.registry import DEFAULT_VARIANT, REGISTRY
 from microcosm.frame import WeightKind
+from test_support.microcosm_build.uk_reform_validation import (
+    write_complete_uk_reform_validation,
+)
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -46,15 +48,11 @@ def _load_fixture_module():
 
 _FIXTURES = _load_fixture_module()
 _green_certification_inputs_fixture = _FIXTURES.green_certification_inputs
-_signing_key_fixture = _FIXTURES.signing_key
 sha256 = _FIXTURES.sha256
 
-_SHARED_FIXTURES = (
-    _green_certification_inputs_fixture,
-    _signing_key_fixture,
-)
+_SHARED_FIXTURES = (_green_certification_inputs_fixture,)
 _CODE_PIN = "5fa48f07436a806ad75ff76fd22cfb8613bddbe0"
-#: The stages a national spine runs: the signed provenance names them, and the
+#: The stages a national spine runs: the certified provenance names them, and the
 #: assembler rederives the SPI Public Use Tape marker from them.
 _SPINE_STAGES = tuple(stage.stage for stage in load_country_spec("uk").sources.stages)
 _ATTEMPT_ID = "uk-frs-calibration-attempt-20260828T101112Z-1a2b3c4d"
@@ -264,7 +262,6 @@ def _build_assembler_inputs(
         report["release_evidence"]["calibration_diagnostics_sha256"] = diagnostics_sha
         if report_name == "release_cut_report_path":
             report["release_id"] = UK_NATIONAL_RELEASE_ID
-        resign_uk_gate_report(report)
         report_path.write_text(
             json.dumps(report, indent=2, sort_keys=True), encoding="utf-8"
         )
@@ -276,6 +273,12 @@ def _build_assembler_inputs(
         sha256=candidate_sha, size_bytes=candidate.stat().st_size
     )
     score_path.write_text(json.dumps(score), encoding="utf-8")
+    # The reform validation scored this candidate too.
+    reform_validation_path = write_complete_uk_reform_validation(
+        green_certification_inputs["reform_validation_path"],
+        dataset_sha256=candidate_sha,
+        release_id=UK_NATIONAL_RELEASE_ID,
+    )
 
     build_record = green_certification_inputs["build_record"]
     build_record.update(
@@ -343,6 +346,8 @@ def _build_assembler_inputs(
         str(green_certification_inputs["release_cut_report_path"]),
         "--score-receipt",
         str(score_path),
+        "--reform-validation-json",
+        str(reform_validation_path),
         "--out-dir",
         str(out_dir),
         "--runtime-version",
@@ -355,6 +360,7 @@ def _build_assembler_inputs(
         "diagnostics": diagnostics_path,
         "certification": certification_path,
         "score": score_path,
+        "reform_validation": reform_validation_path,
         "out_dir": out_dir,
     }
 
@@ -411,6 +417,14 @@ def test_assemble_green_release_dir(assembler_inputs, capsys) -> None:
             _ATTEMPT_ID,
         )
         assert not {"build_id", "attempt_id", "cut_tag"} & set(manifest)
+    # The assembler ran the release contract's data checks and recorded that
+    # it did, so upload checks only the files, their digests and the manifests.
+    assert build_manifest["build_checks"] == {
+        "schema_version": 1,
+        "build": _ATTEMPT_ID,
+        "command": "tools/assemble_uk_release_dir.py",
+        "overrides": [],
+    }
     assert release_manifest["built_at"] == build_manifest["created_at"]
     assert release_manifest["built_with_core_package"]["name"] == "policyengine-core"
     assert release_manifest["built_with_model_package"]["name"] == "policyengine-uk"
@@ -436,6 +450,8 @@ def test_assemble_green_release_dir(assembler_inputs, capsys) -> None:
         "release_cut_gates": "release_cut_gates",
         "spine_gates": "spine_gates",
         "score_vs_reference": "score_vs_reference",
+        # The emitter hands the reform validation to the collector by role.
+        "reform_validation": "reform_validation",
     }
     assert "dataset_role" not in release_manifest
     # The spine ran the SPI stages, so the release says it rests on the tape,
@@ -454,6 +470,9 @@ def test_assemble_green_release_dir(assembler_inputs, capsys) -> None:
     assert (
         release_dir / "release_certification.json"
     ).read_bytes() == assembler_inputs["certification"].read_bytes()
+    assert (release_dir / "reform_validation.json").read_bytes() == assembler_inputs[
+        "reform_validation"
+    ].read_bytes()
     assert (summary.get("release"), summary.get("build")) == (
         UK_NATIONAL_RELEASE_ID,
         _ATTEMPT_ID,
@@ -577,6 +596,41 @@ def test_assemble_preserves_successful_version_2_delivery(
     assert manifest["staging"] == delivery
 
 
+def test_assemble_refuses_a_build_whose_progress_uploads_never_arrived(
+    assembler_inputs, capsys
+) -> None:
+    """A run whose staging uploads never arrived was never on the staging
+    dashboard: the assembler refuses it, leaving no release, unless told to go
+    on, and records that it was told."""
+    record_path = assembler_inputs["diagnostics"].parent / "build_record.json"
+    record = json.loads(record_path.read_text())
+    record["staging_delivery"] = {
+        "contract_version": 2,
+        "enabled": True,
+        "mode": "local_and_remote",
+        "run_id": "uk-calibration-run",
+        "configured_repository": "policyengine/populace-uk-staging",
+        "upload_attempts": 3,
+        "upload_successes": 0,
+        "read_back": "not_requested",
+        "last_error_code": "UPLOAD_FAILED",
+        "opt_out_reason": None,
+    }
+    record_path.write_text(json.dumps(record), encoding="utf-8")
+    driver = _load_driver_module()
+    release_dir = assembler_inputs["out_dir"] / UK_NATIONAL_RELEASE_ID
+
+    with pytest.raises(ReleaseContractError, match="--allow-missing-staging"):
+        driver.main(assembler_inputs["argv"])
+    assert not release_dir.exists()
+    assert not list(assembler_inputs["candidate"].parent.glob("*_calibration.npz"))
+
+    assert driver.main([*assembler_inputs["argv"], "--allow-missing-staging"]) == 0
+    capsys.readouterr()
+    manifest = json.loads((release_dir / "build_manifest.json").read_text())
+    assert manifest["build_checks"]["overrides"] == ["--allow-missing-staging"]
+
+
 _RELEASE_CONTRACT_C1 = (
     paths_for("microcosm-data").tests / "fixtures" / "release_contract" / "v1" / "c1"
 )
@@ -629,6 +683,12 @@ def test_assembled_release_has_the_release_contract_golden_shape(
 
     for name in ("build_manifest.json", "release_manifest.json"):
         assembled = json.loads((release_dir / name).read_text())
+        if name == "build_manifest.json":
+            # The golden is the manifest writer's output; the record of the
+            # build's own checks is added after the release contract passes.
+            assert assembled.pop("build_checks")["command"] == (
+                "tools/assemble_uk_release_dir.py"
+            )
         golden = json.loads(
             (_RELEASE_CONTRACT_C1 / UK_NATIONAL_RELEASE_ID / name).read_text()
         )
@@ -733,6 +793,25 @@ def test_assemble_refuses_missing_score_receipt(assembler_inputs) -> None:
         _load_driver_module().main(assembler_inputs["argv"])
 
 
+def test_assemble_refuses_a_reform_validation_the_certification_did_not_check(
+    assembler_inputs,
+) -> None:
+    write_complete_uk_reform_validation(
+        assembler_inputs["reform_validation"],
+        dataset_sha256="0" * 64,
+        release_id=UK_NATIONAL_RELEASE_ID,
+    )
+    with pytest.raises(SystemExit, match="reform validation"):
+        _load_driver_module().main(assembler_inputs["argv"])
+    assert not (assembler_inputs["out_dir"] / UK_NATIONAL_RELEASE_ID).exists()
+
+
+def test_assemble_refuses_missing_reform_validation(assembler_inputs) -> None:
+    assembler_inputs["reform_validation"].unlink()
+    with pytest.raises(FileNotFoundError, match="reform_validation"):
+        _load_driver_module().main(assembler_inputs["argv"])
+
+
 def test_assemble_takes_no_cut_tag(assembler_inputs, capsys) -> None:
     """A build in its own folder has no tag to name."""
     with pytest.raises(SystemExit):
@@ -747,8 +826,8 @@ def test_assemble_takes_no_cut_tag(assembler_inputs, capsys) -> None:
 
 
 def test_assemble_refuses_substituted_spine(assembler_inputs) -> None:
-    # A same-shape spine with different weights, with only the unsigned build
-    # record's digest updated to match: the signed diagnostics pin must catch
+    # A same-shape spine with different weights, with only the uncertified build
+    # record's digest updated to match: the certified diagnostics pin must catch
     # the substitution before any NPZ pairing happens.
     write_uk_national_frame(
         _frame([9.0, 9.0], weight_kind=WeightKind.DESIGN),
@@ -758,7 +837,7 @@ def test_assemble_refuses_substituted_spine(assembler_inputs) -> None:
     record = json.loads(record_path.read_text(encoding="utf-8"))
     record["input_posture"]["sha256"] = sha256(assembler_inputs["spine"])
     record_path.write_text(json.dumps(record), encoding="utf-8")
-    with pytest.raises(SystemExit, match="signed diagnostics.build.input_posture"):
+    with pytest.raises(SystemExit, match="certified diagnostics.build.input_posture"):
         _load_driver_module().main(assembler_inputs["argv"])
 
 
@@ -767,7 +846,7 @@ def test_assemble_refuses_build_record_attempt_id_tamper(assembler_inputs) -> No
     record = json.loads(record_path.read_text(encoding="utf-8"))
     record["build_id"] = "uk-frs-calibration-attempt-20260901T000000Z-deadbeef"
     record_path.write_text(json.dumps(record), encoding="utf-8")
-    with pytest.raises(SystemExit, match="signed diagnostics.build.build_id"):
+    with pytest.raises(SystemExit, match="certified diagnostics.build.build_id"):
         _load_driver_module().main(assembler_inputs["argv"])
 
 
@@ -884,7 +963,7 @@ def test_assemble_refuses_spine_with_different_household_ids(
 def test_assemble_refuses_runtime_override_contradicting_provenance(
     assembler_inputs,
 ) -> None:
-    with pytest.raises(SystemExit, match="contradicts the signed provenance"):
+    with pytest.raises(SystemExit, match="contradicts the certified provenance"):
         _load_driver_module().main(
             [
                 *assembler_inputs["argv"],
@@ -924,10 +1003,10 @@ def test_assemble_late_failure_leaves_no_partial_release(
 ) -> None:
     driver = _load_driver_module()
 
-    def _explode(_release_dir):
+    def _explode(_release_dir, **_options):
         raise RuntimeError("late validation failure")
 
-    monkeypatch.setattr(driver, "validate_release_dir", _explode)
+    monkeypatch.setattr(driver, "complete_build_checks", _explode)
     with pytest.raises(RuntimeError, match="late validation failure"):
         driver.main(assembler_inputs["argv"])
     out_dir = assembler_inputs["out_dir"]

@@ -142,6 +142,7 @@ ALLOWED_GATE_FUNCTIONS = frozenset(
         "ledger_compile_parity",
         "macro_realism",
         "measurement_prefit",
+        "named_target_fit",
         "nonconstant_columns",
         "nonnegative_columns",
         "parity",

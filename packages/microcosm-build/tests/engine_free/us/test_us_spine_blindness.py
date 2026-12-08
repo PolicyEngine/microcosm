@@ -217,6 +217,7 @@ _GATE_SOURCE_CHANNEL_ACCESSOR = "support_gate_source_channel_series"
 _GATE_SOURCE_CHANNEL_CALLERS = {
     "alimony.py": frozenset({"us_alimony_signal_gate"}),
     "medicare_take_up.py": frozenset({"_asec_source_mask"}),
+    "relationship_inputs.py": frozenset({"_verified_acs_group_quarters_households"}),
     "retirement_contributions.py": frozenset({"_asec_source_mask"}),
     "retirement_distributions.py": frozenset({"_asec_source_mask"}),
     "ssi_take_up.py": frozenset({"us_ssi_take_up_reporter_source_ids"}),
@@ -226,6 +227,9 @@ _GATE_SOURCE_CHANNEL_CALLERS = {
 _GATE_SOURCE_SCOPE_HELPER_CALLERS = {
     ("medicare_take_up.py", "_asec_source_mask"): frozenset(
         {"us_medicare_take_up_summary"}
+    ),
+    ("relationship_inputs.py", "_verified_acs_group_quarters_households"): frozenset(
+        {"us_relationship_inputs_summary"}
     ),
     ("retirement_contributions.py", "_asec_source_mask"): frozenset(
         {"_source_reconciliation_mask", "us_retirement_contributions_summary"}
@@ -250,9 +254,18 @@ _GATE_SOURCE_SCOPE_HELPER_CALLERS = {
 _OTHER_US_RUNTIME_MODULES = frozenset(
     {
         "__init__.py",
+        # CMS 2024 OEP FPL-band propensity & subsidy-depth diagnostics
+        # (#168/#232); outside the population-treatment registry.
+        "aca_take_up.py",
         # Exact source-universe validator/receipt owner; no population treatment.
         "acs_income_universe.py",
         "acs_inputs.py",
+        # Legacy local-lane employer premium (#454): donor qualification, a
+        # one-family transfer plan and narrow views for the pool anchor and
+        # the two ESI gates. It selects donors by support role and tells the
+        # rows apart by whether the raw ASEC fields are present, never by a
+        # spine or support-channel column, so it owns no provenance boundary.
+        "acs_local_esi_premiums.py",
         # Legacy source-hours completion and release gate; outside the registry.
         "acs_local_hours.py",
         # Legacy local-lane take-up fill and release gate; outside the registry.
@@ -279,6 +292,11 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # receipt and grade helpers (#1022); tag-free, the take-up stage
         # passes the spine masks. Outside the registry.
         "acs_local_vehicles_head_start.py",
+        # Legacy local-lane WIC take-up draw on the ACS-only frame before
+        # pooling, and its completeness check (#1154); tag-free: it runs before
+        # origin tags exist, and the take-up gate grades both spines. Outside
+        # the registry.
+        "acs_local_wic_take_up.py",
         # Reviewed-fill consumer register loader, dependency walk and release
         # gate (#1022); reads fill manifests and the packaged register, never a
         # frame. Outside the registry.
@@ -311,6 +329,12 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # validating loader and 2010->2020 plan crosswalk. Assigns no
         # households and applies no population treatment.
         "cd_plan_registry.py",
+        # Certification's comparison with a national release build
+        # (microcosm#1889): chooses the build to compare with, downloads and
+        # checks its H5, checks the feed and crosswalk files, and summarizes
+        # the scorecard; reads no frame and applies no population treatment.
+        # Remains subject to the all-runtime source-identity scan.
+        "certification_comparison.py",
         # Reviewed Chronicle feed pin loader; no population treatment. Remains
         # subject to the all-runtime source-identity scan.
         "chronicle_feed.py",
@@ -325,6 +349,9 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # 2020 tract/county -> 2023 county-equivalent metadata and its gate;
         # writes calibration geography only, no population treatment.
         "county_vintage.py",
+        # The US nesting declarations of the shared cross-grain operator
+        # (microcosm#1760): a typed read of a packaged JSON file.
+        "cross_grain_declarations.py",
         # Household location v1 (#696): one block per household within its
         # finest source geography; every geography derives from the block.
         # Reached by the stacked pool under --location-rule block_v1 and
@@ -351,8 +378,11 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         "engine_lifecycle.py",
         # MEPS-IC employer-premium input (#454): a base-builder pre-clone
         # stage keyed on restored ASEC coverage fields,
-        # not yet a multispine pool operator. Reads no spine or support-channel
-        # column and remains subject to the all-runtime source-identity scan.
+        # not yet a multispine pool operator. Its gates also grade frames that
+        # mix CPS rows with rows a transfer filled (allow_transferred_rows,
+        # d2283), telling them apart by whether the raw ASEC fields are
+        # present. Reads no spine or support-channel column and remains
+        # subject to the all-runtime source-identity scan.
         "esi_premiums.py",
         "exact_k_ladder.py",  # Calibration/selection seam; no source treatment.
         "fiscal_targets.py",
@@ -373,6 +403,11 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # policyengine-us; reads no frame and treats no population.
         "household_pass_inputs.py",
         "h5_io.py",  # US artifact I/O; no population treatment.
+        # Household batches kept in files with the SHA-256 of their bytes, for
+        # the release's pooled passes (post-export scoring, target
+        # compilation); pickles and reads back batch frames another module
+        # selected, reads no column and treats no population.
+        "household_batch_files.py",
         # Household batches for the release's policyengine-us passes: the
         # partition, the frame checks, the population-aggregate refusal and
         # engine release; reads no spine or support-channel column and applies
@@ -410,6 +445,8 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # and the reforms they carry; reads no frame and treats no population.
         "post_export_requests.py",
         "pregnancy.py",
+        # Pinned-archive sidecar restore (PEN_VAL1/PEN_VAL2); no population treatment.
+        "pension_source.py",
         # Pinned-archive sidecar restore (PAW_TYP); no population treatment.
         "public_assistance_type_source.py",
         "puf_aggregate_records.py",
@@ -500,9 +537,21 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         "take_up.py",
         "take_up_contract.py",
         "target_aging.py",
+        # The units, worker plan and worker entry points of the release's
+        # target compilation in the shared worker pool; reads no frame and
+        # treats no population.
+        "target_compilation_pool.py",
         # Calibration loss weights computed from target specs alone; reads no
         # frame and treats no population.
         "target_loss_weights.py",
+        # Target nesting across geography levels on the shared cross-grain
+        # operator (microcosm#1760): reads target specs and facts only, no
+        # frame and no population.
+        "target_nesting.py",
+        # Stores target compilation's household columns as float64 sparse
+        # rows; reads only the household IDs and the columns it is given, and
+        # treats no population.
+        "target_rows.py",
         # Names and loads the declared US target sets (us/spec/target_sets.yaml);
         # selects target specs only, reads no frame and treats no population.
         "target_sets.py",
@@ -3595,12 +3644,13 @@ def test_acs_local_hours_provenance_is_limited_to_reviewed_boundaries() -> None:
 def test_acs_local_take_up_provenance_is_limited_to_reviewed_boundaries() -> None:
     """Pin the ACS-row take-up fill and per-origin take-up gate (#1019).
 
-    Each boundary reads exactly three origin tags, spm_unit, person and
-    household: the engine-free fills (#1022) are person- and SPM-unit-level,
-    and the ACS VEH availability receipt and owned-count grade are
-    household-level. Their helpers, including the tag-free
-    acs_local_vehicles_head_start module, receive the resulting masks and
-    read no tag themselves.
+    Each boundary reads exactly four origin tags, spm_unit, person, household
+    and tax_unit: the engine-free fills (#1022) are person- and SPM-unit-level,
+    the ACS VEH availability receipt and owned-count grade are
+    household-level, and EITC take-up (#1675) is tax-unit-level. Their
+    helpers, including the tag-free acs_local_vehicles_head_start module,
+    receive the resulting masks and read no tag themselves, and the WIC
+    take-up module (#1154) runs before pooling, so it reads none either.
     """
 
     source = (_US_RUNTIME / "acs_local_take_up.py").read_text()
@@ -3610,7 +3660,7 @@ def test_acs_local_take_up_provenance_is_limited_to_reviewed_boundaries() -> Non
     )
     assert tuple(
         sorted(caller for caller, _line in _function_callers(source, "spine_column"))
-    ) == tuple(sorted(boundaries * 3))
+    ) == tuple(sorted(boundaries * 4))
     tree = ast.parse(source)
     remaining = ast.Module(
         body=[
@@ -3624,9 +3674,10 @@ def test_acs_local_take_up_provenance_is_limited_to_reviewed_boundaries() -> Non
         type_ignores=[],
     )
     assert not _source_spine_accesses(ast.unparse(remaining))
-    helpers = (_US_RUNTIME / "acs_local_vehicles_head_start.py").read_text()
-    assert not _function_callers(helpers, "spine_column")
-    assert not _source_spine_accesses(helpers)
+    for module in ("acs_local_vehicles_head_start.py", "acs_local_wic_take_up.py"):
+        helpers = (_US_RUNTIME / module).read_text()
+        assert not _function_callers(helpers, "spine_column"), module
+        assert not _source_spine_accesses(helpers), module
 
 
 def test_acs_local_immigration_provenance_is_limited_to_reviewed_boundaries() -> None:
@@ -3913,8 +3964,11 @@ def test_pool_build_tool_import_graph_is_source_spine_blind() -> None:
         # battery the pool runs in shadow beside its gates (#1585 item 11).
         # 87 adds sipp_december_person_rows.py, the shared SIPP person-file
         # read that sipp_financial_assets.py now builds its donor from.
-        assert len(runtime_graph) == 87, (
-            f"{tool.name} must reach the pinned 87-module runtime graph; "
+        # 88 adds pension_source.py, the ASEC PEN_SC1/2 + PEN_VAL1/2 pension
+        # sidecar that cps_carried.py splits public and private pensions from
+        # (#1068).
+        assert len(runtime_graph) == 88, (
+            f"{tool.name} must reach the pinned 88-module runtime graph; "
             f"reached {len(runtime_graph)}"
         )
         assert not missing_modules, (

@@ -234,6 +234,18 @@ def map_acs_native_inputs(frame: Frame) -> AcsNativeInputResult:
             transformation="RELSHIPP == 20",
             register=native,
         )
+        # 22 and 24: the opposite-sex and same-sex unmarried partner of the
+        # reference person (2024 ACS PUMS data dictionary), the ACS spine's
+        # own answer to the ASEC PERRP 43/44/46/47 the CPS rows read (#38).
+        _add_native(
+            person,
+            "is_unmarried_partner_of_household_head",
+            relationship.isin([22, 24]).to_numpy(dtype=bool),
+            entity="person",
+            source_columns=("RELSHIPP",),
+            transformation="RELSHIPP in {22, 24}",
+            register=native,
+        )
 
     _map_usual_hours(person, register=native)
     _map_work_experience(person, register=native)

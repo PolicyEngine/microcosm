@@ -20,12 +20,17 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pandas as pd
 
 from microcosm.build.gates import FitWeightRecord
 from microcosm.build.us_runtime.acs_inputs import (
     map_acs_native_inputs,
     with_acs_spm_independence_role,
     without_acs_group_quarters_children,
+)
+from microcosm.build.us_runtime.acs_local_esi_premiums import (
+    acs_local_esi_premium_transfer_target_families,
+    with_acs_local_esi_premium_anchor,
 )
 from microcosm.build.us_runtime.acs_local_hours import (
     acs_local_hours_transfer_target_families,
@@ -44,6 +49,10 @@ from microcosm.build.us_runtime.acs_local_income import (
 from microcosm.build.us_runtime.acs_local_receipt_anchors import (
     require_acs_receipt_anchor_sources,
     with_acs_local_snap_receipt_anchor,
+)
+from microcosm.build.us_runtime.acs_local_wic_take_up import (
+    require_complete_us_wic_take_up,
+    with_acs_local_wic_take_up,
 )
 from microcosm.build.us_runtime.acs_local_work_disability import (
     map_acs_local_work_disability_inputs,
@@ -84,6 +93,9 @@ from microcosm.build.us_runtime.puma_ladder import (
     UsPumaLadder,
     us_puma_ladder_assignment_summary,
 )
+from microcosm.build.us_runtime.relationship_inputs import (
+    US_UNMARRIED_PARTNER_FLAG,
+)
 from microcosm.build.us_runtime.spm_role_source import NATIVE_SPM_ROLE
 from microcosm.build.us_runtime.support_provenance import BASE_ASEC_SUPPORT_CHANNEL
 from microcosm.frame import Frame
@@ -99,6 +111,8 @@ class AcsMultispineResult:
     build-level weights audit. ``provenance`` contains the same fit evidence,
     along with loader, native-input, and imputed-input records, converted to
     values accepted by strict ``json.dumps(..., allow_nan=False)``.
+    ``provenance["withheld_native_inputs"]`` maps each ACS native column
+    left off the ACS spine, because the base lacks it, to the reason.
     ``provenance["spm_independence_role"]`` is the ACS role receipt, or
     ``None`` when the base carries no role for the ACS spine to match.
     ``provenance["acs_group_quarters_children"]`` is the interim drop's
@@ -121,9 +135,12 @@ def build_optional_acs_multispine(
     hours_donor_factory: Callable[[Frame], tuple[Frame, Frame, dict[str, object]]]
     | None = None,
     hours_under15_policy: str | None = None,
+    esi_premium_donor_factory: Callable[[Frame], tuple[Frame, dict[str, object]]]
+    | None = None,
     work_disability_inputs: bool = False,
     income_transfer: bool = False,
     native_receipt_anchors: bool = False,
+    wic_take_up: bool = False,
     semp_covers_partnership_income: bool = False,
     donor_spine: str = ASEC_PUF_DONOR_SPINE,
     donor_channel: str | None = ACS_DONOR_CHANNEL_AUTO,
@@ -168,13 +185,29 @@ def build_optional_acs_multispine(
     public-assistance counts it records against ``receives_tanf``) is
     ``provenance["acs_local_receipt_anchors"]``. The source is checked before
     any fit.
+    ``wic_take_up`` (the ACS local lane, microcosm#1154, the design of
+    microcosm#1156) draws the ACS rows' ``takes_up_wic_if_eligible`` with the
+    national generator after the shared transfer, which completes the
+    pregnancy and own-children inputs it reads, and before pooling, while the
+    loader's source identity keys each draw. The donor's decisions are kept:
+    they must be complete before the ACS spine is loaded, and the pooled frame
+    after assembly. Its receipt is ``provenance["wic_take_up"]``.
     ``semp_covers_partnership_income`` (the ACS local lane, microcosm#1387)
     tells the shared transfer that ACS ``SEMP`` already includes
     own-partnership income, so a ``partnership_income`` draw is kept at zero
     where the row's or its tax unit's SEMP accounts for it (see
     :func:`~microcosm.build.us_runtime.acs_transfer.keep_semp_covered_partnership_income`).
-    Only the shared call receives it; the hours and income passes do not
-    draw ``partnership_income``.
+    Only the shared call receives it; the hours, income and ESI passes do
+    not draw ``partnership_income``.
+    ``esi_premium_donor_factory`` (the ACS local lane, microcosm#454)
+    qualifies the base as the donor of the employer premium and returns its
+    ASEC observation role. The premium then reaches the ACS rows through its
+    own ASEC-only pass, after the income pass and immediately before the
+    shared transfer, so the hours and income passes see the frame they saw
+    without it. After pooling, the frame is held to the donor rows' premium
+    per unit of household mass
+    (:func:`~.acs_local_esi_premiums.with_acs_local_esi_premium_anchor`). Its
+    receipt is ``provenance["local_esi_premiums"]``.
 
     Large intermediate frames are released as soon as the next stage has
     materialized its own frame.  This cannot make the final dense pool small,
@@ -214,6 +247,10 @@ def build_optional_acs_multispine(
             donor_location_rule=donor_location_rule,
         )
 
+    if wic_take_up:
+        # microcosm#1154: the donor's WIC decisions are kept, never redrawn,
+        # so they must be complete before any ACS record is loaded.
+        require_complete_us_wic_take_up(base.table("person"), what="ACS pool donor")
     raw_acs, loader_metadata = build_acs_pums_unit_frame(
         source,
         chunksize=chunksize,
@@ -241,6 +278,36 @@ def build_optional_acs_multispine(
     native_provenance = _json_ready_mapping(mapped.native_inputs)
     mapped_frame = mapped.frame
     del mapped
+    # A pooled column must be complete on both spines (see the SPM role
+    # below). A base gets the unmarried-partner flag from Census PERRP only
+    # from microcosm#38 on. For an older base the ACS spine withholds its
+    # RELSHIPP 22/24 flag, so neither spine carries the column, as before #38.
+    # Otherwise the base rows would reach the reviewed-fill gate as nulls,
+    # which refuses the package only after every fit has run.
+    withheld_native_inputs: dict[str, str] = {}
+    if US_UNMARRIED_PARTNER_FLAG in native_provenance:
+        base_person = base.table("person")
+        if US_UNMARRIED_PARTNER_FLAG not in base_person.columns:
+            mapped_frame = _without_person_column(
+                mapped_frame, US_UNMARRIED_PARTNER_FLAG
+            )
+            del native_provenance[US_UNMARRIED_PARTNER_FLAG]
+            withheld_native_inputs[US_UNMARRIED_PARTNER_FLAG] = (
+                "the base carries no such column"
+            )
+        else:
+            donor_partner = base_person[US_UNMARRIED_PARTNER_FLAG]
+            if donor_partner.isna().any() or (
+                not pd.api.types.is_bool_dtype(donor_partner.dtype)
+                and any(
+                    not isinstance(value, (bool, np.bool_))
+                    for value in donor_partner
+                )
+            ):
+                raise ValueError(
+                    "Base donor column 'is_unmarried_partner_of_household_head' "
+                    "must carry complete Boolean values without nulls."
+                )
     work_disability = None
     if work_disability_inputs:
         # Local lane only: map_acs_native_inputs is shared with the pool and
@@ -365,6 +432,32 @@ def build_optional_acs_multispine(
         )
         income_receipt["resolved_donor_channel"] = income.resolved_donor_channel
         del income
+    esi_fit_records = ()
+    esi_imputed_inputs = ()
+    esi_donor_channel = None
+    esi_source = None
+    if esi_premium_donor_factory is not None:
+        # Local lane only (microcosm#454). The premium follows measured wages,
+        # so it fits on the ASEC observation role like usual hours, not on the
+        # PUF-detail role the tax details use: that role's wages are
+        # PUF-imputed. It runs last before the shared transfer, so the hours
+        # and income passes see exactly the frame they see without it.
+        esi_donor, esi_source = esi_premium_donor_factory(base)
+        esi_transfer = transfer_acs_inputs(
+            mapped_frame,
+            esi_donor,
+            target_families=acs_local_esi_premium_transfer_target_families(),
+            donor_spine=donor_spine,
+            donor_channel=BASE_ASEC_SUPPORT_CHANNEL,
+            seed=seed,
+            n_estimators=n_estimators,
+            max_targets_per_fit=max_targets_per_fit,
+        )
+        mapped_frame = esi_transfer.frame
+        esi_fit_records = tuple(esi_transfer.fit_records)
+        esi_imputed_inputs = tuple(esi_transfer.imputed_inputs)
+        esi_donor_channel = esi_transfer.resolved_donor_channel
+        del esi_transfer, esi_donor
     transferred = transfer_acs_inputs(
         mapped_frame,
         base,
@@ -383,10 +476,16 @@ def build_optional_acs_multispine(
     del mapped_frame
     adult_care_gate = _require_recipient_adult_care_structure(transferred.frame)
     fit_records = (
-        hours_fit_records + income_fit_records + tuple(transferred.fit_records)
+        hours_fit_records
+        + income_fit_records
+        + esi_fit_records
+        + tuple(transferred.fit_records)
     )
     imputed_provenance = _json_ready_sequence(
-        hours_imputed_inputs + income_imputed_inputs + tuple(transferred.imputed_inputs)
+        hours_imputed_inputs
+        + income_imputed_inputs
+        + esi_imputed_inputs
+        + tuple(transferred.imputed_inputs)
     )
     deferred_inputs = tuple(transferred.deferred_inputs)
     if block_location:
@@ -416,6 +515,15 @@ def build_optional_acs_multispine(
         # ACS rows only and the donor's ASEC receipt is never touched.
         transferred_frame, receipt_anchors = with_acs_local_snap_receipt_anchor(
             transferred_frame
+        )
+    # microcosm#1154 (the design of microcosm#1156): the transfer has completed
+    # the pregnancy and own-children inputs, and the frame still holds ACS
+    # rows only with the loader's source identity, so the national generator
+    # draws the ACS rows' WIC decisions here, before pooling.
+    wic_take_up_receipt = None
+    if wic_take_up:
+        transferred_frame, wic_take_up_receipt = with_acs_local_wic_take_up(
+            transferred_frame, seed=seed, time_period=source.vintage
         )
 
     pool_options: dict[str, Any] = {"acs_share": acs_share}
@@ -458,12 +566,20 @@ def build_optional_acs_multispine(
         pool_options["dropped_base_person_columns"] = dropped_base_columns
     pooled = with_optional_acs_spine(base, transferred_frame, **pool_options)
     del transferred_frame
+    esi_anchor = None
+    if esi_premium_donor_factory is not None:
+        # Pooling has set each spine's share of household mass; the anchor
+        # reads it from the live frame.
+        pooled, esi_anchor = with_acs_local_esi_premium_anchor(pooled)
+    if wic_take_up:
+        require_complete_us_wic_take_up(pooled.table("person"), what="ACS pool")
 
     provenance = {
         "enabled": True,
         "acs_share": _json_ready(acs_share),
         "loader": loader_provenance,
         "native_inputs": native_provenance,
+        "withheld_native_inputs": withheld_native_inputs,
         "spm_independence_role": spm_role_provenance,
         "acs_group_quarters_children": group_quarters_children_provenance,
         "imputed_inputs": imputed_provenance,
@@ -481,6 +597,8 @@ def build_optional_acs_multispine(
             "max_targets_per_fit": max_targets_per_fit,
         },
     }
+    if wic_take_up_receipt is not None:
+        provenance["wic_take_up"] = _json_ready(wic_take_up_receipt)
     if hours_donor is not None or hours_donor_factory is not None:
         provenance["fit_configuration"]["hours_donor_channel"] = hours_donor_channel
         provenance["local_hours_source"] = hours_source
@@ -488,6 +606,11 @@ def build_optional_acs_multispine(
         provenance["hours_modeled_completion"] = modeled_hours
     if dropped_base_columns:
         provenance["dropped_base_person_columns"] = dropped_base_columns
+    if esi_premium_donor_factory is not None:
+        provenance["fit_configuration"]["esi_premium_donor_channel"] = esi_donor_channel
+        provenance["local_esi_premiums"] = _json_ready_mapping(
+            {"source": esi_source, "anchor": esi_anchor}
+        )
     if income_receipt is not None:
         provenance["fit_configuration"]["income_donor_channel"] = income_receipt[
             "resolved_donor_channel"
@@ -647,6 +770,11 @@ def _thawed_metadata(value: Any) -> Any:
     if isinstance(value, (tuple, list)):
         return [_thawed_metadata(item) for item in value]
     return value
+
+
+def _without_person_column(frame: Frame, column: str) -> Frame:
+    # Shallow copies under copy-on-write: the full ACS spine is not duplicated.
+    return frame.replace_tables(person=frame.table("person").drop(columns=[column]))
 
 
 def _json_ready_mapping(value: Mapping[str, Any]) -> dict[str, Any]:

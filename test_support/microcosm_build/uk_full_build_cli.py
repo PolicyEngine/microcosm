@@ -24,7 +24,6 @@ from microcosm.build.gate_battery import (
     GatePhaseReport,
     GateStatus,
     gate_phase_report_payload,
-    gate_signing_key_env,
 )
 from microcosm.build.gates import GateResult
 from microcosm.build.logbook import LOGBOOK_ROW_FIELDS, load_spool_rows
@@ -387,11 +386,9 @@ def committed_registers_review_date() -> str:
 
 
 STEM = "microcosm_uk_2024_25_local"
-#: The UK gate signing key's variable and a synthetic 32-byte key: a
-#: release-candidate request is refused without one, and the dense build signs
-#: its local gate report with it.
-SIGNING_KEY_ENV = gate_signing_key_env("uk")
-TEST_SIGNING_KEY = base64.b64encode(b"\x05" * 32).decode()
+#: The retired UK report-signing key's variable: tests unset it to show that
+#: no build step reads it.
+SIGNING_KEY_ENV = "MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY"
 
 _TEST_PATHS = paths_for("microcosm-build")
 
@@ -987,6 +984,27 @@ def certification_service_fixture(monkeypatch):
     # Scientific certification validation has its own graph-artifact tests.
     # This suite tests the filesystem/execution service with synthetic evidence.
     patch_certification(monkeypatch)
+
+
+#: The early support check itself, before the fixture below stands it in.
+EARLY_SUPPORT_CHECK = cli._require_bound_spine_local_support
+
+
+@pytest.fixture(autouse=True)
+def early_support_check_calls(monkeypatch) -> list:
+    """Toy spines of a few households support none of the real local cells,
+    so the preparation and command tests stand the early support check in
+    (microcosm#1815) and record what each call is given.
+    ``test_uk_local_support_preflight`` holds the check itself, and
+    ``test_uk_full_build_preparation`` its wiring."""
+
+    calls: list[dict] = []
+
+    def stand_in(frame, **keywords):
+        calls.append(keywords)
+
+    monkeypatch.setattr(cli, "_require_bound_spine_local_support", stand_in)
+    return calls
 
 
 def run_dense_main(

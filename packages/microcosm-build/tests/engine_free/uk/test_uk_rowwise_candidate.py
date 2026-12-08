@@ -8,6 +8,9 @@ the retired rowwise tool pinned them, plus the tool's stub.
 
 # ruff: noqa: F403, F405
 from microcosm.build.calibration_epoch_telemetry import CALIBRATION_MAX_EPOCH_ROWS
+from test_support.microcosm_build.uk_full_build_cli import (
+    early_support_check_calls,  # noqa: F401 - an autouse fixture
+)
 from test_support.microcosm_build.uk_rowwise_candidate import *
 
 
@@ -844,5 +847,5 @@ def test_the_rotated_holdout_is_an_opt_in_on_the_dense_line(tmp_path) -> None:
 def test_national_role_refuses_release_candidate_with_the_seam_reason(tmp_path):
     builder = _load_builder_module()
     args = builder._parse_args(_role_argv(tmp_path, "national", "--release-candidate"))
-    with pytest.raises(ValueError, match="cannot sign shippability"):
+    with pytest.raises(ValueError, match="cannot claim shippability"):
         builder._validate_cli_args(args)

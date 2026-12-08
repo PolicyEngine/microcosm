@@ -53,6 +53,7 @@ from pathlib import Path
 from typing import Any
 
 from microcosm.build import host_resources
+from microcosm.build.stage_cost_model import SMALL_BATCH_HOUSEHOLDS
 from microcosm.build.us_runtime.post_export_requests import (
     PostExportReform,
     check_post_export_reform,
@@ -60,7 +61,6 @@ from microcosm.build.us_runtime.post_export_requests import (
 from microcosm.build.worker_pool import WorkerPoolSettings
 
 __all__ = [
-    "MEMORY_BUDGET_FRACTION",
     "PARENT_PEAK_BYTES",
     "POST_EXPORT_WORKERS_VARIABLE",
     "SMALL_BATCH_HOUSEHOLDS",
@@ -244,9 +244,10 @@ class PostExportUnitFailure:
             bases (``KeyError``, ``RuntimeError``, ``Exception``, ...).
         message: ``str()`` of the exception.
         traceback: The exception's traceback, formatted in the worker.
-        batch_file_error: Whether it is the release tool's
-            ``PostExportBatchFileError`` (a batch file that changed or cannot
-            be read), which the release tool raises as its own.
+        batch_file_error: Whether it is a ``HouseholdBatchFileError``
+            (:mod:`microcosm.build.us_runtime.household_batch_files`: a batch
+            file that changed or cannot be read), which the release tool
+            raises again as that class.
     """
 
     stage: str
@@ -364,10 +365,10 @@ def _refuse_other_bytes(module, path: Path, sha256: str | None) -> None:
     observed = _source_sha256(module)
     if observed != sha256:
         raise RuntimeError(
-            f"The release tool at {path} has SHA-256 {observed}; the scoring "
-            f"process runs {sha256}. A worker scores only with the code the "
-            "scoring process runs, so a tool file changed while scoring ran is "
-            "refused."
+            f"The release tool at {path} has SHA-256 {observed}; the process "
+            f"that starts the pool runs {sha256}. A worker runs only the code "
+            "that process runs, so a tool file changed while a pooled run is "
+            "under way is refused."
         )
 
 
@@ -441,9 +442,6 @@ _GIB = 2**30
 #: the certifying process alone.
 POST_EXPORT_WORKERS_VARIABLE = "MICROCOSM_POST_EXPORT_WORKERS"
 
-#: The share of the machine's memory a build may plan to use (decision 1.1 · 2).
-MEMORY_BUDGET_FRACTION = 0.75
-
 #: The certifying process's planned peak while workers score, after its
 #: baseline passes (Anthony, 30 November). In the export probe at the release
 #: tool's default 5,000-household batches its memory footprint was 4.05 GiB
@@ -462,10 +460,10 @@ PARENT_PEAK_BYTES = 6 * _GIB
 #: GiB, over 1.4 · 6's 5 GiB; 24 of 108 reform units were measured.
 WORKER_PEAK_BYTES = 8 * _GIB
 
-#: The largest batch, in households, that plans
-#: :data:`SMALL_BATCH_WORKER_PEAK_BYTES` per worker: Route A's builds pass
-#: ``--maximum-microsim-batch-size 2000``.
-SMALL_BATCH_HOUSEHOLDS = 2_000
+# SMALL_BATCH_HOUSEHOLDS, the largest batch, in households, that plans
+# SMALL_BATCH_WORKER_PEAK_BYTES per worker, is the per-stage cost model's
+# small batch band (microcosm.build.stage_cost_model), so the planned peak
+# and the measured figures it is checked against split batches the same way.
 
 #: One worker's planned peak for batches of up to
 #: :data:`SMALL_BATCH_HOUSEHOLDS` households (Anthony, 1 December). 1.4 · 6's
@@ -512,8 +510,9 @@ class PostExportWorkerPlan:
         workers: The most pool workers; ``None`` when serial. The scorer
             starts no more than a pool run has units.
         chosen_by: ``"formula"``, or ``MICROCOSM_POST_EXPORT_WORKERS=<value>``.
-        total_memory_bytes: The machine's or container's memory.
-        usable_cores: The cores this process may use.
+        budget: The machine's memory and cores and the operator's
+            ``--memory-budget`` and ``--max-cores``
+            (:func:`microcosm.build.host_resources.resource_budget`).
         maximum_batch_size: The largest household batch the scoring plans
             for (the build's recorded maximum, or the probe's), ``0`` for a
             whole-file batch, ``None`` when not known.
@@ -528,17 +527,27 @@ class PostExportWorkerPlan:
     serial: bool
     workers: int | None
     chosen_by: str
-    total_memory_bytes: int
-    usable_cores: int
+    budget: host_resources.ResourceBudget
     memory_cap_bytes: int | None
     max_units_per_worker: int | None
     maximum_batch_size: int | None = None
     worker_peak_bytes: int = WORKER_PEAK_BYTES
 
     @property
+    def total_memory_bytes(self) -> int:
+        """The machine's or container's memory."""
+        return self.budget.total_memory_bytes
+
+    @property
+    def usable_cores(self) -> int:
+        """The cores this process may use, before ``--max-cores``."""
+        return self.budget.usable_cores
+
+    @property
     def budget_bytes(self) -> int:
-        """75% of the memory (decision 1.1 · 2), in bytes."""
-        return self.total_memory_bytes * 3 // 4
+        """The memory budget in bytes: ``--memory-budget``, 75% of the memory
+        by default (decision 1.1 · 2)."""
+        return self.budget.memory_budget_bytes
 
     @property
     def planned_peak_bytes(self) -> int | None:
@@ -559,16 +568,16 @@ class PostExportWorkerPlan:
         )
 
     def record(self) -> dict[str, object]:
-        """The plan as run metadata, for the manifests' scoring block."""
+        """The workers' figures, as run metadata: the run's resource plan's
+        ``post_export_workers`` (tracker task 1.8 · 4). The plan records the
+        machine's memory and cores, the memory budget and the core limit
+        once, beside them."""
         return {
             "mode": "serial" if self.serial else "pooled",
             "chosen_by": self.chosen_by,
             "workers": self.workers,
-            "total_memory_bytes": self.total_memory_bytes,
-            "usable_cores": self.usable_cores,
             "maximum_batch_size": self.maximum_batch_size,
             "worker_peak_bytes": self.worker_peak_bytes,
-            "budget_bytes": self.budget_bytes,
             "planned_peak_bytes": self.planned_peak_bytes,
             "memory_cap_bytes": self.memory_cap_bytes,
             "max_units_per_worker": self.max_units_per_worker,
@@ -576,10 +585,10 @@ class PostExportWorkerPlan:
 
     def describe(self) -> str:
         """The line certification and the export probe print."""
-        machine = (
-            f"{self.usable_cores} usable core(s), {_gib(self.total_memory_bytes)} "
-            "of memory"
-        )
+        cores = f"{self.usable_cores} usable core(s)"
+        if self.budget.max_cores is not None:
+            cores += f", {host_resources.MAX_CORES_OPTION} {self.budget.max_cores}"
+        machine = f"{cores}, {_gib(self.total_memory_bytes)} of memory"
         if self.serial:
             return (
                 f"Post-export scoring runs in this process alone ({self.chosen_by}; "
@@ -599,8 +608,8 @@ class PostExportWorkerPlan:
             f"{'' if self.workers == 1 else 's'} ({self.chosen_by}; {machine}). "
             f"Planned peak {_gib(planned)} ({_gib(PARENT_PEAK_BYTES)} for this "
             f"process, {_gib(self.worker_peak_bytes)} per worker for "
-            f"{batch_size}), {against} the budget of {_gib(budget)} (75% of "
-            "memory). Each worker is capped at "
+            f"{batch_size}), {against} the budget of {_gib(budget)} "
+            f"({self.budget.memory_budget.describe()}). Each worker is capped at "
             f"{_gib(self.memory_cap_bytes)} and replaced after "
             f"{self.max_units_per_worker} units."
         )
@@ -638,41 +647,44 @@ def plan_post_export_workers(
     (:func:`worker_peak_bytes`: 6 GiB for batches of up to 2,000 households,
     8 GiB otherwise):
 
-    - Workers: ``min(usable cores - 1, floor((0.75 * memory - 6 GiB) / W))``,
-      at least one, unless ``MICROCOSM_POST_EXPORT_WORKERS`` names a count
-      (``1`` is one pool worker, a process of its own) or ``serial``.
+    - Workers: ``min(cores - 1, floor((budget - 6 GiB) / W))``, at least one,
+      unless ``MICROCOSM_POST_EXPORT_WORKERS`` names a count (``1`` is one
+      pool worker, a process of its own) or ``serial``. The budget is
+      ``--memory-budget`` (``MICROCOSM_MEMORY_BUDGET``), 75% of memory by
+      default, and the cores are the usable cores, at most ``--max-cores``
+      (``MICROCOSM_MAX_CORES``; tracker task 1.8 · 1).
     - A memory term below one means no room for this process and one worker
       within the budget, which is refused unless the variable names a count
       or ``serial``.
-    - Each worker is capped at ``max(W, (0.75 * memory - 6 GiB) / workers)``
+    - Each worker is capped at ``max(W, (budget - 6 GiB) / workers)``
       of memory footprint and replaced after :data:`UNITS_PER_WORKER` units;
       it inherits this process's thread variables.
 
-    ``total_memory_bytes`` and ``usable_cores`` replace the machine's readings
+    ``environment`` supplies the three settings. ``total_memory_bytes`` and
+    ``usable_cores`` replace the machine's readings
     (:mod:`microcosm.build.host_resources`), for tests.
 
     Raises:
-        PostExportWorkersError: For a value that is not a setting, or a
-            machine too small for one worker.
+        PostExportWorkersError: For a value that is not a setting, a budget
+            the machine cannot give, or a budget too small for one worker.
     """
     requested = _requested_workers(environment.get(POST_EXPORT_WORKERS_VARIABLE, ""))
-    memory = int(
-        total_memory_bytes
-        if total_memory_bytes is not None
-        else host_resources.total_memory_bytes()
-    )
-    cores = int(
-        usable_cores if usable_cores is not None else host_resources.usable_cores()
-    )
-    room = memory * 3 // 4 - PARENT_PEAK_BYTES
+    try:
+        budget = host_resources.resource_budget(
+            environment,
+            total_memory_bytes=total_memory_bytes,
+            usable_cores=usable_cores,
+        )
+    except host_resources.HostResourcesError as error:
+        raise PostExportWorkersError(str(error)) from None
+    room = budget.memory_budget_bytes - PARENT_PEAK_BYTES
     per_worker = worker_peak_bytes(maximum_batch_size)
     if requested == "serial":
         return PostExportWorkerPlan(
             serial=True,
             workers=None,
             chosen_by=f"{POST_EXPORT_WORKERS_VARIABLE}=serial",
-            total_memory_bytes=memory,
-            usable_cores=cores,
+            budget=budget,
             memory_cap_bytes=None,
             max_units_per_worker=None,
             maximum_batch_size=maximum_batch_size,
@@ -685,11 +697,14 @@ def plan_post_export_workers(
                 f"There is no room for post-export scoring on this machine: "
                 f"this process and one pool worker need "
                 f"{_gib(PARENT_PEAK_BYTES + per_worker)} within the memory "
-                f"budget, 75% of {_gib(memory)}, which is {_gib(memory * 3 // 4)}. "
-                f"Set {POST_EXPORT_WORKERS_VARIABLE} to a number of workers, or "
-                "to serial to score in this process alone, to run it anyway."
+                f"budget of {_gib(budget.memory_budget_bytes)} "
+                f"({budget.memory_budget.describe()}, of "
+                f"{_gib(budget.total_memory_bytes)}). Set "
+                f"{POST_EXPORT_WORKERS_VARIABLE} to a number of workers, or to "
+                "serial to score in this process alone, to run it anyway, or "
+                f"give a larger {host_resources.MEMORY_BUDGET_OPTION}."
             )
-        workers = min(max(1, cores - 1), memory_term)
+        workers = min(max(1, budget.cores - 1), memory_term)
         chosen_by = "formula"
     else:
         workers = requested
@@ -698,8 +713,7 @@ def plan_post_export_workers(
         serial=False,
         workers=workers,
         chosen_by=chosen_by,
-        total_memory_bytes=memory,
-        usable_cores=cores,
+        budget=budget,
         memory_cap_bytes=max(per_worker, room // workers),
         max_units_per_worker=UNITS_PER_WORKER,
         maximum_batch_size=maximum_batch_size,

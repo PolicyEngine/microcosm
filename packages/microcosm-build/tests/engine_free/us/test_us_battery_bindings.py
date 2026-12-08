@@ -59,15 +59,16 @@ WIRED_SCOPES = ("us_base", "us_pool", "us_national", "us_local")
 #: (review of #1635, round 3).
 SCOPE_PINS: dict[str, dict[str, str]] = {
     "us_base": {
-        # Moved by the child-support channel floor (0.002 to 0.001, #1676).
+        # Moved by the child-support channel floor (0.002 to 0.001, #1676),
+        # and by the relationship gate's unmarried-partner share band (#38).
         "gates_manifest_sha256": (
-            "778bd71d98c1161bcfcccb42f256652c9817e7a5518942edd00e6189352c6722"
+            "a5f0c51d6401bc4ddf1810c26237bb86873e8e82ae80cb374846a09cf8b6ced8"
         ),
         "policy_sha256": (
-            "a88df010ae2f7a88e47717e468e6002c095ee3ffc13b003c5df90f4ee9ff1eee"
+            "5c6d03d8a13bce8a64a8b2bfe5ddb54a94805fd7f7b1af472068910e47a14fe0"
         ),
         "spec_fingerprint": (
-            "9522d6e80e372d467e1f7ff23a010f2f30f17ad9d8222a1767ed5e9b51c0b57f"
+            "09eb8a475b1c796bd25fd0f94a33d27110a5a7d9ceab7ac6dd4acef06bd8f19f"
         ),
     },
     "us_pool": {
@@ -86,28 +87,30 @@ SCOPE_PINS: dict[str, dict[str, str]] = {
         # thresholds they compare against (review of #1635, round 2), and by
         # the QRF tail gate's notes, which now say it grades base weights, and
         # by the child-support channel floor (0.002 to 0.001, #1676), and by
+        # the relationship gate's unmarried-partner share band (#38), and by
         # the CPS educational-attainment signal gate's entry (#1356).
         "gates_manifest_sha256": (
-            "5ae2bb8e3eca61ed9771831726d6e257b2c17dd6e954793b6a6cd513500bd0a3"
+            "aca39d25956f6215a3ade18fd56b0e53f371f0cab0497241d9460fff22241ab7"
         ),
         "policy_sha256": (
-            "a112472e91d0b60494bd018706fd53357aada0263a05edf7b66750b52ca7f8e3"
+            "d4fcc85226bf7d21fe17ef908f1af9d7510a312a0a687ed616c3a69f86052b06"
         ),
         "spec_fingerprint": (
-            "c51a403a1d315fabe6ae074ea71ff3a7d5977d6ebfe2baf5a4c236fcf4e43852"
+            "b7bd0bc687211f9c206f907bb45461a659646524bfc44ddda1025c68e429a071"
         ),
     },
     "us_local": {
         # Moved by the entries that pin the thresholds they compare against
-        # (review of #1635, rounds 1 and 2).
+        # (review of #1635, rounds 1 and 2), then by the lane's two ESI
+        # premium entries (microcosm#454, d2283 PR 0).
         "gates_manifest_sha256": (
-            "e436bc1fc2ce141270e49684e43e2546881ba93969f42e0ae7092857d509ed0f"
+            "016410cb9f1b7b6f9ec977ef9cd1edb40abeea2f1877ee3c958d95e7c4c05374"
         ),
         "policy_sha256": (
-            "8c0a58ddee2fd707ba2e45d285c197b689c11723281e7f925965ff33d65ace21"
+            "fb38b4ceb7bc719ecaab8f6e9c013a78f8aef40490d00656bc4cd0c94a51b9cc"
         ),
         "spec_fingerprint": (
-            "6b329c7dd72713c127dcd917e62aaa875e6b87f2b072c76db3724e8dace0bc08"
+            "c3774138d171c169b3a61d8dcb5bd15fdf65a65f5da13ecdd0a1792ffcfc5023"
         ),
     },
 }

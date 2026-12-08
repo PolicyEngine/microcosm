@@ -254,9 +254,7 @@
    "status": "required"
   },
   "is_unmarried_partner_of_household_head": {
-   "issue": "PolicyEngine/microcosm#38",
-   "reason": "SOURCE UNAVAILABILITY WITH EVIDENCE: archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe datasets/cps/cps.py lines 1214-1221 derives is_unmarried_partner_of_household_head exclusively from person PERRP; datasets/cps/census_cps.py lines 306-318 declares that person source. All three SHA-recorded 2022-2024 ASEC HDF inputs consumed by the hermetic Build J base (experiments/build_j_recert) omit PERRP, and the 2022 and 2023 inputs also omit PECOHAB, A_EXPRRP, and A_FAMREL. Build J predates microcosm #720 and derived its 2022 and 2023 relationship codes from line, spouse, sex, parent, and household-size inputs, a fallback that never emits code 13. Since #720 (PR #991), tools/build_us_puf_support_base.py and tools/build_us_asec_pooled_source_base.py bind each pooled year to its pinned Census person file, and microcosm.build.us_runtime.asec_pool._prepare_year_input restores the microcosm.build.us_runtime.asec_census_person_columns.ASEC_CENSUS_PERSON_COLUMNS an input lacks before the relationship recode, so every vintage those tools pool carries Census A_EXPRRP and none reaches the fallback; a raw-stage checkpoint built before #720, such as the asec_raw_stage the US spec sources.yaml has pinned since 2026-08-17, keeps the fallback codes. Those reviewed columns exclude PERRP, PECOHAB, and A_FAMREL, although the pinned 2022-2024 Census person files carry all three. A_EXPRRP code 13 conflates partner with roommate, and partners who have their own relatives in the household fall in code 12 with other such nonrelatives. Using the 2024 pointer for one-third of Build J's pool while treating the other two-thirds as false, or assigning partner status from the combined partner/roommate code, would synthesize statuses that neither Build J's HDF inputs nor A_EXPRRP codes 12 and 13 report.",
-   "status": "reviewed_exclusion"
+   "status": "required"
   },
   "is_wic_at_nutritional_risk": {
    "issue": "PolicyEngine/microcosm#312",
@@ -486,6 +484,10 @@
   "tax_exempt_private_pension_income": {
    "status": "required"
   },
+  "tax_exempt_public_pension_income": {
+   "note": "Tax-exempt income from public (government) defined-benefit pensions (PolicyEngine/microcosm#1068): split from private pensions using Census ASEC PEN_SC1/PEN_SC2 and PEN_VAL1/PEN_VAL2 in cps_carried.derive_us_cps_carried_inputs, reconciled on PUF clones, and transferred onto ACS rows. Required with NO reviewed exclusion so no national default can silently drop public DB pensions back to zero.",
+   "status": "required"
+  },
   "taxable_401k_distributions": {
    "status": "required"
   },
@@ -499,6 +501,10 @@
    "status": "required"
   },
   "taxable_private_pension_income": {
+   "status": "required"
+  },
+  "taxable_public_pension_income": {
+   "note": "Taxable income from public (government) defined-benefit pensions (PolicyEngine/microcosm#1068): split from private pensions using Census ASEC PEN_SC1/PEN_SC2 and PEN_VAL1/PEN_VAL2 in cps_carried.derive_us_cps_carried_inputs, reconciled on PUF clones, and transferred onto ACS rows. Required with NO reviewed exclusion so no national default can silently drop public DB pensions back to zero.",
    "status": "required"
   },
   "taxable_sep_distributions": {
@@ -558,11 +564,11 @@
   }
  },
  "counts": {
-  "required": 170,
-  "reviewed_exclusion": 6,
-  "total": 176
+  "required": 173,
+  "reviewed_exclusion": 5,
+  "total": 178
  },
- "derivation": "Required surface = input columns in the pinned, sha-verified ecps_parity_reference.json populated layers, plus the documented post-reference fsla_overtime_premium, qualified_passenger_vehicle_loan_interest, five desired retirement-contribution inputs, meets_ssi_disability_criteria required by shipped validation probes, the #282 Schedule-D capital-gain-distributions route leg schedule_d_capital_gain_distributions (PolicyEngine/microcosm#462), the three ASEC reported-receipt inputs receives_wic, receives_snap, receives_tanf that the ACS local-area transfer requires in its donor (PolicyEngine/microcosm#978 option 1), the work-experience inputs detailed_industry_recode, major_industry_recode, worked_last_year (PolicyEngine/microcosm#719), and the engine's declared dataset source input is_spm_independent_minor_role (the spm_independence_role base-builder stage; PolicyEngine/microcosm#893). status='reviewed_exclusion' for ecps_parity_known_gaps.json entries (reason+issue from that register); EXCEPT every primary-source restoration pinned by RESTORED_REFERENCE_ECPS_REQUIRED_INPUTS (including the Section 199A QBI family), and the SSI countable-resource asset inputs (bank_account_assets, stock_assets, bond_assets), which are status='required' with NO exclusion per PolicyEngine/microcosm#368 so the gate fails on today's artifacts and asset restoration (Deliverable 2) turns it green. All other populated layers are 'required'. Regenerate with tools/build_us_release_input_coverage_manifest.py.",
+ "derivation": "Required surface = input columns in the pinned, sha-verified ecps_parity_reference.json populated layers, plus the documented post-reference fsla_overtime_premium, qualified_passenger_vehicle_loan_interest, five desired retirement-contribution inputs, meets_ssi_disability_criteria required by shipped validation probes, the #282 Schedule-D capital-gain-distributions route leg schedule_d_capital_gain_distributions (PolicyEngine/microcosm#462), the three ASEC reported-receipt inputs receives_wic, receives_snap, receives_tanf that the ACS local-area transfer requires in its donor (PolicyEngine/microcosm#978 option 1), the work-experience inputs detailed_industry_recode, major_industry_recode, worked_last_year (PolicyEngine/microcosm#719), the public defined-benefit pension leaves taxable_public_pension_income and tax_exempt_public_pension_income (PolicyEngine/microcosm#1068), and the engine's declared dataset source input is_spm_independent_minor_role (the spm_independence_role base-builder stage; PolicyEngine/microcosm#893). status='reviewed_exclusion' for ecps_parity_known_gaps.json entries (reason+issue from that register); EXCEPT every primary-source restoration pinned by RESTORED_REFERENCE_ECPS_REQUIRED_INPUTS (including the Section 199A QBI family), and the SSI countable-resource asset inputs (bank_account_assets, stock_assets, bond_assets), which are status='required' with NO exclusion per PolicyEngine/microcosm#368 so the gate fails on today's artifacts and asset restoration (Deliverable 2) turns it green. All other populated layers are 'required'. Regenerate with tools/build_us_release_input_coverage_manifest.py.",
  "description": "Declared full-coverage contract for a US release: every input column the reference eCPS exports must be persisted as a key with non-default signal, or carry a reviewed exclusion. Enforced as a hard release gate (microcosm.build.us_runtime.release_input_coverage) that generalizes assert_required_us_release_source_columns from 5 columns to the full eCPS input surface. Its reform-coverage probes declare list-valued parameter changes as list_edits (items removed or added), resolved against the installed PolicyEngine-US baseline when each reform is built; schema_version 2 refuses a whole list pinned in parameter_changes.",
  "issue": "PolicyEngine/microcosm#368",
  "reference": {

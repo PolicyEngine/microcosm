@@ -370,6 +370,54 @@ def test__given_donor_assigned_geography__then_pool_preserves_it_and_derives_pum
     assert acs_row["county_fips"].tolist() == ["01001"]
 
 
+def test__given_a_block_v1_donor__then_the_legacy_pool_keeps_its_block_geography() -> (
+    None
+):
+    # Given: a block_v1 base's donors carry a block and the geography derived
+    # from it beside the assigned triple. The County Files staging may run
+    # the legacy rule on such a base, so the legacy pool must keep each
+    # donor's own location rather than draw one.
+    tracts = ["01001000100", "01001000100"]
+    base = _assigned_geography_base_frame(
+        tracts=tracts, congressional_districts=[101, 102], counties=["01001", "01001"]
+    )
+    tables = {entity: base.table(entity).copy() for entity in base.entities}
+    blocks = ["010010001001000", "010010001002001"]
+    tables["household"]["block_geoid"] = blocks
+    tables["household"]["cbsa_code"] = ["33860", "33860"]
+    base = Frame(
+        tables,
+        US_SCHEMA,
+        {entity: base.weights_for(entity) for entity in base.weighted_entities},
+        base.strata,
+    )
+
+    # When
+    result = with_optional_acs_spine(
+        base,
+        _acs_frame(),
+        puma_ladder=_test_puma_ladder(),
+        geography_seed=17,
+        expected_congressional_district_vintage="119th_congress",
+    )
+
+    # Then: the donors keep their block, its tract, district and county, and
+    # their 2023 county follows the tract; ACS rows get no block.
+    household = result.table("household")
+    donor = household[household[spine_column("household")].eq(ASEC_PUF_SPINE)]
+    assert donor["block_geoid"].tolist() == blocks
+    assert donor["cbsa_code"].tolist() == ["33860", "33860"]
+    assert donor["tract_geoid"].tolist() == tracts
+    assert donor["congressional_district_geoid"].tolist() == [101, 102]
+    assert donor["county_fips"].tolist() == ["01001", "01001"]
+    np.testing.assert_array_equal(
+        donor[COUNTY_FIPS_2023_COLUMN], county_fips_2023_from_tracts(tracts)
+    )
+    acs = household[household[spine_column("household")].eq(ACS_2024_1YR_SPINE)]
+    assert acs["block_geoid"].isna().all()
+    assert acs["county_fips"].tolist() == ["01001"]
+
+
 def _single_puma_ladder(
     puma: str, tracts: list[str], counties: list[str], district: int
 ) -> UsPumaLadder:
@@ -872,12 +920,17 @@ def test__given_dropped_base_person_columns__then_the_pool_leaves_them_out() -> 
     assert "base_only_income" in base.table("person")
 
 
-def test__given_dropped_base_person_columns__then_the_preflight_budgets_the_output() -> (
-    None
-):
+def test__given_dropped_base_person_columns__then_the_preflight_budgets_the_output(
+    monkeypatch,
+) -> None:
     """The estimate counts the inputs as received and an output without the
-    dropped column, and the preflight inside the pool uses that estimate."""
+    dropped column, and the preflight inside the pool uses that estimate.
+    Copy-on-write is held on, so the drop copy, which the next test covers,
+    doesn't enter the difference in either pandas mode."""
 
+    from microcosm.build.us_runtime import base_pool
+
+    monkeypatch.setattr(base_pool, "_copy_on_write_active", lambda: True)
     # Given
     base = _base_frame()
     acs = _acs_frame()
@@ -930,9 +983,20 @@ def test__given_no_copy_on_write__then_the_preflight_budgets_the_drop_copy(
         base, acs, dropped_base_person_columns=dropped
     )
     monkeypatch.setattr(base_pool, "_copy_on_write_active", lambda: False)
-    copied = estimate_optional_acs_pool_peak_bytes(
-        base, acs, dropped_base_person_columns=dropped
-    )
+    # Sizing the copy must not make it: no drop of the dropped column runs
+    # before the preflight's limit check (review of #1356).
+    real_drop = pd.DataFrame.drop
+
+    def drop(frame, *args, **kwargs):
+        if set(dropped) & set(kwargs.get("columns") or ()):
+            raise AssertionError("the estimate copied the base person table")
+        return real_drop(frame, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pd.DataFrame, "drop", drop)
+        copied = estimate_optional_acs_pool_peak_bytes(
+            base, acs, dropped_base_person_columns=dropped
+        )
     undropped = estimate_optional_acs_pool_peak_bytes(base, acs)
 
     # Then

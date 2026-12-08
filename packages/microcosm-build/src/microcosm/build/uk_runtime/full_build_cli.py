@@ -2,14 +2,14 @@
 
 Numerical operations and verdicts belong to the composed graph. This module
 resolves requests, executes graph endpoints and atomically materializes their
-stored artifacts. Publication and signing remain explicit external services.
+stored artifacts. Publication remains an explicit external service.
 
 ``--release-role`` declares which UK dataset line the run builds and is
 required (microcosm#823): ``dense`` is the K-clone joint national + local
 surface under the local doctrine; ``national`` is the certified national
 line, the bound spine checkpoint solved as bound under the national doctrine
 (:mod:`microcosm.build.uk_runtime.graph_national`), with the seam-shaped
-evidence (``build_record.json``, the signed calibration-seam gate report,
+evidence (``build_record.json``, the calibration-seam gate report,
 the diagnostics, the frozen registries, the schema-4 national manifest;
 :mod:`microcosm.build.uk_runtime.national_role`) materialised from the
 graph's stored artifacts. Both lines are built here through the graph. The
@@ -274,7 +274,7 @@ __all__ = [
 ]
 
 #: The graph's full terminal gate document (every declared UK gate), as the
-#: evidence materialization names it. The package binds its bytes; the signed
+#: evidence materialization names it. The package binds its bytes; the
 #: local battery report takes the posture's ``*.local_gates.json`` name.
 FULL_GATE_REPORT_FILENAME = "uk.full.gates.calibrated.gate_report.json"
 
@@ -532,7 +532,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=_target_geographies,
         default=None,
         metavar="all|country,...",
-        help="Default all: calibrate all applicable geographies together. country is an explicit filter in this same build; brma (Scotland's BRMA rent rows) binds on the BRMAs the spine reads off its areas.",
+        help="Default all: calibrate all applicable geographies together. country is an explicit filter in this same build; brma (Scotland's BRMA rent rows) binds on the BRMAs the spine reads off its areas. In the dense role, a selection without country stops the build at uk_universal_credit_coverage, which needs the two country-level Universal Credit rows.",
     )
     parser.add_argument(
         "--households-only",
@@ -1287,6 +1287,45 @@ def _require_release_candidate_spine(
         )
 
 
+def _require_bound_spine_local_support(
+    frame,
+    *,
+    local_rows: bool,
+    sample_fraction: float,
+    geography_levels: tuple[str, ...] | None,
+    households_only: bool,
+) -> dict[str, object] | None:
+    """The early support check on a bound spine's frame (microcosm#1815).
+
+    A full-sample build with local target rows counts, from the spine's
+    stored household columns, the households that support each active local
+    cell whose support is a plain fact of the frame (council tax bands and
+    tenures by local authority, household counts by area), and refuses a
+    cell without any (``local_support_preflight``). The dense problem
+    refuses the same rows, but after the target surface is compiled and the
+    engine has computed the measures. Returns what was checked, or ``None``
+    where nothing is: a role without local rows, a build whose levels and
+    families hold no such cell, and a spine below the full sample, whose
+    unreachable cells the dense problem drops and receipts.
+    """
+
+    from .local_support_preflight import (
+        require_uk_spine_supports_plain_fact_cells,
+        uk_build_plain_fact_scope,
+    )
+
+    if not local_rows or sample_fraction != 1.0:
+        return None
+    grains, metrics = uk_build_plain_fact_scope(
+        geography_levels, households_only=households_only
+    )
+    if not grains:
+        return None
+    return require_uk_spine_supports_plain_fact_cells(
+        frame.table("household"), grains=grains, metrics=metrics
+    )
+
+
 def prepare_full_build(
     args: argparse.Namespace, *, telemetry=None, attempt: dict | None = None
 ) -> PreparedUKFullBuild:
@@ -1320,6 +1359,7 @@ def prepare_full_build(
     sources = {"uk_ladder": args.ladder, "uk_ledger_facts": args.ledger_facts}
     provenance = None
     bound_sidecar = None
+    bound_frame = None
     if args.input_h5 is not None:
         pins["dataset"] = _pin(args.input_h5, args.input_sha256)
         inputs["dataset"] = _input_record(
@@ -1327,6 +1367,7 @@ def prepare_full_build(
         )
         frame, _ = load_uk_national_frame(args.input_h5)
         require_uk_producer_isa_income_contract(frame, label="--input-h5")
+        bound_frame = frame
         sidecar_path = args.input_sidecar or args.input_h5.with_suffix(".build.json")
         gates_path = args.input_spine_gates or args.input_h5.with_suffix(
             ".spine_gates.json"
@@ -1486,6 +1527,16 @@ def prepare_full_build(
             raise ValueError(
                 "Requested Chronicle pin differs from the committed full-build feed."
             )
+    # The early support check, after the refusals that read no frame and
+    # before any graph is composed or any engine runs (microcosm#1815).
+    if bound_frame is not None:
+        _require_bound_spine_local_support(
+            bound_frame,
+            local_rows=posture.local_rows,
+            sample_fraction=config.effective_sample_fraction,
+            geography_levels=config.geography_levels,
+            households_only=bool(args.households_only),
+        )
     optional = []
     for name, path in (
         ("uk_measure_exclusions", args.measure_exclusions),
@@ -2255,7 +2306,7 @@ def _apply_graph_gate_verdicts(
 
     A battery report keys its gates (``#/gates/<id>``); a graph gate document
     lists outcomes (``#/report/outcomes/<index>``), so its caller passes the
-    outcome positions. Gates a signed scoped report also carries (the dense
+    outcome positions. Gates a scoped report also carries (the dense
     line's local battery) point at that report instead.
     """
     receipt = local_artifact_reference(report_path, repository_hint=REPOSITORY)
@@ -2284,16 +2335,13 @@ def _apply_graph_gate_verdicts(
 #: Why a filtered dense build ships no local gate report.
 LOCAL_GATE_REPORT_ABSENCE = (
     "The target filter selected no local targets, so the local fit claim the "
-    "signed local gate report attests does not apply; no report is written."
+    "local gate report attests does not apply; no report is written."
 )
 
 
 def _local_gate_report_state(report: Mapping | None) -> str:
-    """How the build left its local gate report: signed, unsigned, or absent."""
-    if report is None:
-        return "not_written"
-    attestation = report.get("attestation") or {}
-    return "unsigned" if "signing_error" in attestation else "signed"
+    """Whether the build wrote its local gate report."""
+    return "not_written" if report is None else "written"
 
 
 def _graph_gate_rows(document: Mapping) -> tuple[dict, dict[str, int]]:
@@ -2629,7 +2677,7 @@ def _execute_full_build(
     del manifest
     _, enforcement = decode_full_gate_report(gate_report_bytes)
     gate_document = json.loads(gate_report_bytes)
-    # The signed local battery report, written before any refusal so a
+    # The local battery report, written before any refusal so a
     # blocked candidate leaves it too; the graph's enforcement still decides
     # the exit status. A filtered build that drops the local fit claim writes
     # none.
@@ -3417,7 +3465,7 @@ def _execute_national_build(
         "completed",
         files=sorted(str(path.name) for path in sidecars.values()),
     )
-    # 6. The seam battery, replayed from the graph's phase report and signed.
+    # 6. The seam battery, replayed from the graph's phase report.
     stage(telemetry, "release_check_evaluation", "started")
     gate_report_path = paths["terminal_gates"]
     try:
@@ -3847,7 +3895,6 @@ def _national_attempt(
         # These checks must precede input loading. The emitter is already
         # running so a refusal is visible as a failed attempt.
         refuse_occupied_national_output(args)
-        national_role.require_signing_key()
         preflight_staged_dataset(args)
         predecessor = resolve_predecessor(args.logbook_prev_row_digest)
         telemetry = create_staging_run_bundle(args, build_id=state.build_id)

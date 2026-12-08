@@ -1,6 +1,6 @@
 # Building a UK national cut without the original builder's machine
 
-Any team member or agent session with the credentials below can build, sign
+Any team member or agent session with the credentials below can build, certify
 and publish a Microcosm UK national cut. Its policyengine.py certification
 pull request waits for the certification tool to read builds published into
 their own folders (see [Certifying into policyengine.py](#certifying-into-policyenginepy)).
@@ -12,8 +12,8 @@ This is the short path. The step-by-step reference behind it stays in
 
 **Status (2026-10-26).** The runner's steps have so far run end to end only
 against stand-in tools. Its first real run, by Vahid Ahmadi from his own
-laptop with his own registered key, is the last check before it is relied
-on for a re-cut; until then the hand-run launchers stay the fallback.
+laptop, is the last check before it is relied on for a re-cut; until then
+the hand-run launchers stay the fallback.
 
 ## What you need
 
@@ -22,7 +22,6 @@ on for a re-cut; until then the hand-run launchers stay the fallback.
 | A clean checkout of `main` locked at the policyengine-uk you want | a "Lock policyengine-uk X" PR merged to main | `tools/run_uk_cut.py preflight` |
 | `HF_TOKEN` | write access to `policyengine/populace-uk-private` and `policyengine/populace-uk-staging`, and read access to the input repos below | preflight |
 | `microcosm-emitter`, at the release `minimum_emitter_version.json` names or later | `uv tool install microcosm-emitter`. The build hands every upload to it (#1460), and preflight starts it to check that `HF_TOKEN` can write both repos. A read-only token is refused there | preflight |
-| `MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY` | a key registered **active** in `microcosm.data.gate_signing_keys` (see [Signing keys](#signing-keys)) | `python -m microcosm.data.gate_signing_keys check` |
 | Cover under the UK Data Service licences for the FRS, SPI, WAS, LCFS, NTS, ETB and APS | the licence holders | access to the input repositories (below) |
 | About 60 GB of free disk, AC power, a quiet host | the machine | preflight |
 
@@ -32,19 +31,14 @@ on for a re-cut; until then the hand-run launchers stay the fallback.
 cd <clean checkout of main>
 uv sync --all-packages --locked --extra uk
 export HF_TOKEN=…
-# The key goes to this one command, never to the whole shell:
-MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY="$(security find-generic-password -a "$USER" -s microcosm-uk-gate-signing-key -w)" \
-  uv run --no-sync python tools/run_uk_cut.py all --label sat24              # build, certify, assemble
+uv run --no-sync python tools/run_uk_cut.py all --label sat24              # build, certify, assemble
 # add --publish to publish the build without making it current
 ```
 
-The runner passes the key on only to the steps that sign (spine, national
-build, certification) or verify (assembly, publication); the dry run, the
-scoring, the stage-1 comparison and the preflight tests never see it.
+No step needs a signing key: `HF_TOKEN` is the only credential.
 
-Agent sessions on Max's build Mac read the team key, whose custodian is Max,
-with `agent-secret get microcosm/uk-gate-signing-key-team maxghenis`, and
-`HF_TOKEN` with `agent-secret get HUGGING_FACE_TOKEN_MAX maxghenis`.
+Agent sessions on Max's build Mac read `HF_TOKEN` with
+`agent-secret get HUGGING_FACE_TOKEN_MAX maxghenis`.
 
 `all` runs these steps in order:
 
@@ -57,15 +51,29 @@ with `agent-secret get microcosm/uk-gate-signing-key-team maxghenis`, and
 5. national dry run, then the national calibration
 6. re-score, only when the build's comparison with the reference is missing
    or names another candidate or reference
-7. certify (before any gate runs, the certifier checks the spine's geography
+7. reform validation (`tools/validate_uk_reforms.py`): HMRC's tax ready
+   reckoner changes listed in
+   `packages/microcosm-build/src/microcosm/build/uk/hmrc_ready_reckoner_reforms.json`,
+   each simulated on the candidate in the pinned policyengine-uk, written to
+   `national/reform_validation.json` beside HMRC's figures for 2026-27; run
+   again only when that file is missing, incomplete, scored on another
+   candidate or for another release. It loads the national file once, into
+   one current-law simulation, and scores each reform, one after another, on
+   a copy of that simulation with the reform applied and the copied values
+   dropped. policyengine-uk keeps a copy of the file's arrays in a
+   current-law simulation, so while a reform is scored the step holds three
+   copies of them, one more than scoring
+8. certify (before any check runs, the certifier checks the spine's geography
    binding, recomputes its area definition from the three conditioned
-   supports the spine read, and holds its recorded resource and stage
-   artifact pins to the checkout's package)
-8. stage-1 comparison, against the reference (`--previous-h5` names another
+   supports the spine read, holds its recorded resource and stage artifact
+   pins to the checkout's package, and refuses a reform validation that is
+   missing, incomplete or for another candidate or release)
+9. stage-1 comparison, against the reference (`--previous-h5` names another
    file)
-9. assemble
-10. publish preflight
-11. publish (with `--publish`)
+10. assemble (the release carries `reform_validation.json`, which publication
+    hands to the collector for the dashboard)
+11. publish preflight
+12. publish (with `--publish`)
 
 The national step refuses to build until the degenerate-surface register's
 reviewed exclusion of `household.atomic_area_basis` applies on the national
@@ -80,11 +88,13 @@ Nothing is overwritten:
 
 - An unfinished spine attempt is left for you to inspect. The builder
   deletes a spine's sidecars when it starts, including a gate-blocked
-  attempt's signed report, so a retry needs `--retry-spine`, which moves the
+  attempt's report, so a retry needs `--retry-spine`, which moves the
   whole attempt to `spine.failed-<time>` first.
 - An unfinished national run is moved aside only with `--retry-national`.
-- A score receipt, a certification or a stage-1 comparison that is redone
-  keeps the earlier one as `<name>.superseded-<time>`.
+- A score receipt, a reform validation, a certification or a stage-1
+  comparison that is redone keeps the earlier one as
+  `<name>.superseded-<time>`. A certification is redone when the reform
+  validation it checked has been redone since.
 - An existing release directory is never re-assembled.
 
 Other subcommands:
@@ -105,7 +115,7 @@ derive from licensed data:
 | `cuts/<label>-<sha9>/national/` | the calibration run |
 | `cuts/<label>-<sha9>/release/` | the assembled release |
 | `cuts/<label>-<sha9>/logs/` | one log per step |
-| `cuts/<label>-<sha9>/cut_receipt.json` | commit, engine, the signing key's fingerprint (from the signed reports), input pins, step timings, build |
+| `cuts/<label>-<sha9>/cut_receipt.json` | commit, engine, input pins, step timings, build |
 
 If the machine runs a disk cleaner, keep it away from the work directory for
 the length of a run. On a host booked through a reservation tool, pass
@@ -154,17 +164,15 @@ the Mac is busy, short of disk or asleep. The container:
 **Processing UKDS microdata on Modal needs the data owners' OK before first
 use.** Three things move to Modal with a run:
 
-- `HF_TOKEN` and the signing key, as an ephemeral secret attached to that
-  run only. Modal holds both for the run; no named workspace secret keeps
-  them. A key used there is then also held on Modal, and its registry
-  entry's `held_in` must say so first.
+- `HF_TOKEN`, as an ephemeral secret attached to that run only. Modal
+  holds it for the run; no named workspace secret keeps it.
 - The UKDS inputs and every output, on the `microcosm-uk-cuts` volume, which
   anyone in the Modal workspace can read. Only a workspace or environment
   restricted to licensed users may hold it.
 - The app and its image, built from the pushed commit.
 
 Planning contacts no Modal service and sends nothing. `modal run` creates
-the app before its entrypoint can refuse, so it attaches the credentials
+the app before its entrypoint can refuse, so it attaches the token
 only when `MICROCOSM_UK_CUT_MODAL_RUN=1` is set:
 
 ```bash
@@ -275,8 +283,10 @@ it (microcosm#1095). Until then every cut compared with the enhanced FRS.
 
 The `reference` step resolves that build once per cut. It refuses a build
 that is withdrawn or whose `release_certification.json` is not shippable,
-names another file or was signed by an unregistered key. It downloads the
-dataset, checks its sha256 and writes four files to
+certifies another release or names another file. It reads the certification
+by those fields only and ignores any signature fields, so builds published
+while certifications still carried a signature remain usable as references.
+It downloads the dataset, checks its sha256 and writes four files to
 `cuts/<label>-<sha9>/reference/`:
 
 - the dataset;
@@ -309,15 +319,16 @@ and publish steps, even once the cut is certified, and `status` says so; the
 cut keeps its record until `--re-resolve-reference` moves it, which certifies
 the cut again.
 
-A line with no current build (a new line, or one whose only current build
-was withdrawn, `current: null`) refuses at the reference step. Pin one of its
-listed builds instead, with `--reference-build <build>` here or `--build` on
-`tools/resolve_uk_reference.py`. A pinned build passes the same certification
-checks as the current one and is refused if withdrawn. The record and the
-certification mark it `pinned`. A cut that already compares with another
-build keeps it unless `--re-resolve-reference` is given too. The release ids
-and the registry year are code constants, so the next FRS year needs a code
-change.
+A cut can compare with any listed build of its release instead of the
+current one: name it with `--reference-build <build>` here or `--build` on
+`tools/resolve_uk_reference.py`. A release with no current build (a new
+release, or one whose only current build was withdrawn, `current: null`)
+refuses at the reference step unless a build is named. A pinned build passes
+the same certification checks as the current one and is refused if withdrawn.
+The record and the certification mark it `pinned`. A cut that already
+compares with another build keeps it unless `--re-resolve-reference` is given
+too. The release ids and the registry year are code constants, so the next
+FRS year needs a code change.
 
 Every check compares a cut with the build before it, so the certification
 also records the change since a fixed baseline:
@@ -341,80 +352,36 @@ began, say) has restarted, and the certification records `restarted_from`.
 The record carries no verdict. The dense line's published evidence carries
 none of these gates, so its chain restarts at each reference.
 
-## Signing keys
+## How the reports are tied to the build
 
-Gate reports, release-cut certifications and dense gate reports are signed
-with HMAC-SHA256. Verification now also requires the key's fingerprint to be
-registered in `microcosm.data.gate_signing_keys`. Before this, any key that
-signed a report also verified it.
+No step signs anything or needs a key. The check reports
+(`spine_gates.json`, `terminal_gates.json`, `release_cut_gates.json`) and
+`release_certification.json` are tied to the build by SHA-256 digests:
 
-Each registered key has a status:
+- the certification records each part report's SHA-256
+  (`parts.<name>.sha256`), the score receipt's (`score_receipt.sha256`) and
+  the reform validation's (`reform_validation.sha256`);
+- the release manifest lists `release_certification.json`, the three part
+  reports, `score_vs_reference.json` and `reform_validation.json` with their
+  SHA-256 digests, and the
+  release contract refuses a national release whose manifest omits one;
+- at upload the release contract compares each listed local file's bytes
+  with its digest, and the certification's `candidate.sha256` with the
+  SHA-256 the release manifest records for its national dataset
+  (`default_datasets.national`).
 
-- **active**: signs and verifies.
-- **retired**: verifies the cuts it already signed, but signs nothing new.
-- **revoked**: does neither.
+So anyone can resume a build that someone else started.
 
-Every UK signer refuses an unregistered or retired key:
+Builds published while reports and certifications still carried an
+HMAC-SHA256 signature keep it, and stay usable as references. A build
+finished then but not yet uploaded must be built again. Upload accepts only
+national certifications of schema 4, and the certifier writes one only from
+check reports of attestation schema 7. A dense release's check report must
+itself be of attestation schema 7. Neither schema carries a signature.
 
-- the gate battery;
-- the certifier;
-- the scoped re-signer;
-- the national role, which checks before it loads any input. Before, a
-  missing key failed only after the solve.
-
-HMAC verification needs the secret that signed. So a cut is signed,
-certified and published by one key holder, and the registry holds one key
-per builder rather than one shared secret. The runner holds a cut to that:
-its preflight refuses to resume a cut under any key but the one its signed
-reports name (`attestation.signing_key_sha256`), and `cut_receipt.json`
-records that signer, whoever resumed it.
-
-| Label | Fingerprint | Held by | Status |
-|---|---|---|---|
-| `uk-gate-juaristi22-2026` | `66bf0e29…` | María Juaristi's build machine | active; signed every cut on record |
-| `uk-gate-team-2026` | `dd31e325…` | Max Ghenis: agent-secret `microcosm/uk-gate-signing-key-team` on his build Mac, readable by agent sessions on that Mac | active |
-| `uk-gate-vahid-ahmadi-2026` | `e9ab40bd…` | Vahid Ahmadi: his laptop's login keychain, service `microcosm-uk-gate-signing-key` | active |
-
-**Add a builder or rotate a key.**
-
-1. On macOS, run `uv run --no-sync python -m microcosm.data.gate_signing_keys
-   generate --keychain-service microcosm-uk-gate-signing-key`. It stores the
-   key in your login keychain through `security -i` on stdin, so the key is
-   in no process list, reads it back, and prints only its fingerprint. It
-   never replaces an item that is already there. Elsewhere, pipe
-   `generate`'s stdout straight into a secret store: it refuses to print a
-   key to a terminal, where scrollback and agent transcripts would keep it.
-2. Never commit, post or print the key.
-3. Open a pull request that adds the fingerprint as `active`.
-4. To rotate, store the new key under a new `--keychain-service` name, so
-   the old key stays held. Then set the old entry to `retired` with a
-   `retired_on` date, in the same or a later PR. Its cuts still verify, but
-   only for someone who still holds that key.
-
-A key stored this way is readable, with no prompt, by any process running
-as your user that asks `security find-generic-password -w`, which is how the
-recipes above read it. The login keychain, like Max's agent store, shields
-the key from other users, not from your own agent sessions.
-
-**Revoke a leaked key.** Set it to `revoked`. Every cut it signed then fails
-verification, so re-sign or withdraw those cuts.
-
-**What the signature does not prove.** The reports are signed with HMAC,
-which is symmetric, so:
-
-- Verifying a cut needs the secret that signed it, and whoever can verify
-  can also sign. A "certified" cut is its key holder vouching for their own
-  reports. policyengine.py and anyone downstream rely on Hugging Face write
-  access to the private repositories and on this reviewed registry, not on
-  a signature they can check themselves.
-- Retiring a key stops the registry's checks from accepting new signatures
-  from it, but `retired_on` is only recorded: whoever still holds a retired
-  key can mint reports that verify.
-- Revocation binds only checkouts and wheels that include the revoking
-  commit.
-
-A public-key scheme (Ed25519) would let the registry hold public keys and
-anyone verify; that is tracked in microcosm#1406.
+The digests show that the files are the ones the build wrote and the
+certification recorded, not who wrote them. policyengine.py and anyone
+downstream rely on Hugging Face write access to the private repositories.
 
 ## Certifying into policyengine.py
 
@@ -529,19 +496,18 @@ are copied to.
 cd <clean checkout of the commit to build>
 uv sync --all-packages --locked --extra uk
 export HF_TOKEN=…
-MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY="$(security find-generic-password -a "$USER" -s microcosm-uk-gate-signing-key -w)" \
-  uv run --no-sync python tools/run_uk_cut.py dense-spine --label k15
+uv run --no-sync python tools/run_uk_cut.py dense-spine --label k15
 # a pushed commit not on main also takes --allow-off-main '<who agreed and why>'
 ```
 
-It first refuses a host with less than 72 GiB of physical memory, before
-it fetches anything; `--min-memory-gib` lowers that floor. It fetches every
+It first refuses a host that may use less than 72 GiB of memory, before
+it fetches anything; `--min-memory-gib` lowers that floor. The figure is the
+machine's physical memory, or a container's or control group's limit where
+that is lower, and the check says which. The spine build holds the same
+floor itself. It fetches every
 input but the Chronicle artifact. Then it checks the checkout, the
-environment, the signing key, the registers' expiries and the host: 400 GB
-of free disk by default, which `--min-free-gb` changes, and the memory floor
-again. A release-candidate spine is shippable
-only once a registered key signs it, so the key must be registered
-**active** ([Signing keys](#signing-keys)). It
+environment, the registers' expiries and the host: 400 GB of free disk by
+default, which `--min-free-gb` changes, and the memory floor again. It
 needs no emitter, reference or publication access, and its telemetry stays
 local. It builds the spine as a release candidate at 15 clones, with
 `--stage-profile-dir`:
@@ -581,8 +547,8 @@ and its H5 is 6.9 GB. So build it on a machine with more than 64 GiB of RAM;
 96 GiB or more leaves room for the rest of the system. For scale, the
 one-clone full-sample spine took 46 minutes, 21 GB of peak memory and a 15
 GB checkpoint store (17 Nov). The command checks for 400 GB of free disk
-(`--min-free-gb` sets another floor). It refuses a host with less than 72
-GiB of physical memory, so a 64 GiB host stops before it fetches the inputs
+(`--min-free-gb` sets another floor). It refuses a host that may use less than
+72 GiB of memory, so a 64 GiB host stops before it fetches the inputs
 (`--min-memory-gib` lowers the floor). The profile records each build's own
 figures.
 

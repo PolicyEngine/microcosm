@@ -1605,14 +1605,15 @@ def _estimate_peak_bytes(
 ) -> int:
     input_bytes = _frame_storage_bytes(base) + _frame_storage_bytes(acs)
     # The base person view drops columns; without copy-on-write that copies
-    # every kept column (_prepared_source_view).
+    # every kept column (_prepared_source_view). Sum the kept columns' usage
+    # on the frame itself: sizing a drop of it would make that copy here,
+    # before the limit check.
     drop_copy_bytes = 0
     if dropped_base_person_columns and not _copy_on_write_active():
-        person = base_tables[US_SCHEMA.person_entity]
+        usage = base_tables[US_SCHEMA.person_entity].memory_usage(index=True, deep=True)
+        dropped = set(dropped_base_person_columns)
         drop_copy_bytes = int(
-            person.drop(columns=list(dropped_base_person_columns))
-            .memory_usage(index=True, deep=True)
-            .sum()
+            usage[[label not in dropped for label in usage.index]].sum()
         )
     output_table_bytes: dict[str, int] = {}
     for entity in US_SCHEMA.entities:

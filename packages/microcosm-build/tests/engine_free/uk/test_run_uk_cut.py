@@ -2,25 +2,24 @@
 
 from __future__ import annotations
 
-import base64
-import dataclasses
 import hashlib
 import io
 import json
-import os
 import re
 import shlex
 import zipfile
 from collections.abc import Mapping
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from microcosm.build import release_publication, telemetry_emitter
+from microcosm.build import host_resources, release_publication, telemetry_emitter
+from test_support.microcosm_build.uk_reform_validation import (
+    write_complete_uk_reform_validation,
+)
 from tools import run_uk_cut as cut
 
 REPO = Path(cut.__file__).resolve().parents[1]
@@ -347,6 +346,7 @@ def test_certify_and_assemble_argv_parse(tmp_path):
     assert certify.release_id == cut.RELEASE_ID
     assert certify.reference_record == paths.reference_record
     assert certify.score_receipt == paths.score_receipt
+    assert certify.reform_validation_json == paths.reform_validation
     # The certifier recomputes the spine's area definition from the
     # conditioned supports the spine read, from the cut's inputs (microcosm#931).
     from microcosm.build.uk_runtime import spine_build
@@ -361,6 +361,22 @@ def test_certify_and_assemble_argv_parse(tmp_path):
         cut.assemble_argv(paths, python="py")[2:]
     )
     assert str(assemble.out_dir) == "releases"
+    assert assemble.reform_validation_json == paths.reform_validation
+
+
+def test_the_reform_validation_argv_parses(tmp_path):
+    paths = _paths(tmp_path)
+    parsed = _tool("validate_uk_reforms")._parse_args(
+        cut.reform_validation_argv(paths, python="py", candidate_sha256="d" * 64)[2:]
+    )
+    assert parsed.candidate_h5 == paths.candidate_h5
+    assert parsed.candidate_sha256 == "d" * 64
+    assert parsed.release_id == cut.RELEASE_ID
+    assert (
+        parsed.output_json
+        == paths.reform_validation
+        == (paths.run_dir / "reform_validation.json")
+    )
 
 
 def test_score_argv_names_only_flags_the_scorer_declares(tmp_path, capsys):
@@ -636,28 +652,24 @@ BUILD_ROW = "d" * 64
 
 
 class FakeBuild:
-    """Stands in for the five tools: writes what each step writes."""
+    """Stands in for the six tools: writes what each step writes."""
 
     def __init__(
         self,
         paths: cut.CutPaths,
         fail: set[str] | None = None,
-        signer: str | None = None,
     ) -> None:
         self.paths = paths
         self.calls: list[str] = []
         self.argv: dict[str, list[str]] = {}
         self.env: dict[str, dict[str, str]] = {}
         self.fail = fail or set()
-        self.signer = signer
         #: Builds the fake publisher listed, as ``releases.json`` would.
         self.published: list[str] = []
 
     def _report(self, **payload) -> str:
-        """A gate report, signed by ``signer``'s fingerprint when one is set."""
+        """A gate report."""
 
-        if self.signer:
-            payload["attestation"] = {"signing_key_sha256": self.signer}
         return json.dumps(payload)
 
     def __call__(
@@ -670,6 +682,7 @@ class FakeBuild:
             if "--dry-run" in argv
             else "national",
             "score_uk_national_candidate.py": "score",
+            "validate_uk_reforms.py": "reform-validation",
             "certify_uk_release_cut.py": "certify",
             "assemble_uk_release_dir.py": "assemble",
             "microcosm.build.release_publication": "publish",
@@ -726,8 +739,14 @@ class FakeBuild:
             )
         )
 
+    def reform_validation(self, log_path):
+        write_complete_uk_reform_validation(
+            self.paths.reform_validation, dataset_sha256=_sha(b"candidate")
+        )
+
     def certify(self, log_path):
         run = self.paths.run_dir
+        validation = self.paths.reform_validation
         (run / f"{cut.CANDIDATE_NAME}.release_cut_gates.json").write_text(
             self._report(shippable=True)
         )
@@ -736,6 +755,11 @@ class FakeBuild:
                 shippable=True,
                 candidate={"sha256": _sha(b"candidate")},
                 reference=self._reference(),
+                reform_validation={
+                    "sha256": _sha(validation.read_bytes())
+                    if validation.exists()
+                    else None
+                },
             )
         )
 
@@ -772,11 +796,11 @@ def _recorded_reference_stands(monkeypatch):
     monkeypatch.setattr(cut, "uk_cut_reference_withdrawal", lambda reference: None)
 
 
-def _runner(tmp_path, fake=None, signer=None, *, reference=True):
+def _runner(tmp_path, fake=None, *, reference=True):
     paths = _paths(tmp_path)
     if reference:
         _reference(paths)
-    fake = fake or FakeBuild(paths, signer=signer)
+    fake = fake or FakeBuild(paths)
     sources = {s.key: s for s in cut.load_input_sources()}
     runner = cut.Runner(
         paths=paths, sources=sources, python="py", execute=fake, log=lambda _: None
@@ -788,6 +812,7 @@ def _all(runner):
     cut.run_spine(runner, staging_local_only=True)
     cut.run_national(runner, retry=False, logbook_prev_row_digest=None)
     cut.run_score(runner)
+    cut.run_reform_validation(runner)
     cut.run_certify(runner)
     return cut.run_assemble(runner)
 
@@ -797,6 +822,7 @@ def test_certification_chains_on_the_national_build_row(tmp_path):
     cut.run_spine(runner, staging_local_only=True)
     cut.run_national(runner, retry=False, logbook_prev_row_digest="a" * 64)
     cut.run_score(runner)
+    cut.run_reform_validation(runner)
     cut.run_certify(runner)
     national, certify = fake.argv["national"], fake.argv["certify"]
     assert national[national.index("--logbook-prev-row-digest") + 1] == "a" * 64
@@ -829,11 +855,12 @@ def test_a_complete_run_executes_each_step_once_and_resumes_to_nothing(tmp_path)
         "national-dry-run",
         "national",
         "score",
+        "reform-validation",
         "certify",
         "assemble",
     ]
     _all(runner)  # every done-check now passes
-    assert len(fake.calls) == 6
+    assert len(fake.calls) == 7
     state = json.loads(runner.paths.state.read_text())
     assert {step: s["status"] for step, s in state["steps"].items()} == {
         step: "done"
@@ -842,6 +869,7 @@ def test_a_complete_run_executes_each_step_once_and_resumes_to_nothing(tmp_path)
             "national-dry-run",
             "national",
             "score",
+            "reform-validation",
             "certify",
             "assemble",
         )
@@ -874,7 +902,8 @@ def test_without_publish_only_the_publication_preflight_runs(tmp_path, monkeypat
 
 
 @pytest.mark.parametrize(
-    "failing", ["spine", "national", "score", "certify", "assemble"]
+    "failing",
+    ["spine", "national", "score", "reform-validation", "certify", "assemble"],
 )
 def test_a_failed_step_stops_the_run_and_a_rerun_resumes_there(tmp_path, failing):
     runner, fake = _runner(tmp_path)
@@ -1031,15 +1060,15 @@ def test_a_failed_dry_run_is_rerun(tmp_path):
     assert fake.calls.count("national") == 1
 
 
-def test_a_retried_spine_keeps_the_signed_failure_report(tmp_path):
-    """A gate-blocked spine writes its signed report before any H5; the
+def test_a_retried_spine_keeps_the_failure_report(tmp_path):
+    """A gate-blocked spine writes its report before any H5; the
     builder deletes sidecars on start, so a retry must move the attempt."""
 
     runner, fake = _runner(tmp_path)
     paths = runner.paths
     paths.spine_dir.mkdir(parents=True)
     report = paths.spine_h5.with_suffix(".spine_gates.json")
-    report.write_text('{"shippable": false, "attestation": {"signature": "s"}}')
+    report.write_text('{"shippable": false}')
     with pytest.raises(cut.CutError, match="--retry-spine"):
         cut.run_spine(runner, staging_local_only=True)
     assert fake.calls == [] and report.exists()
@@ -1062,10 +1091,99 @@ def test_retried_score_and_certification_keep_the_earlier_evidence(tmp_path):
         runner.paths.run_dir / f"{cut.CANDIDATE_NAME}.release_certification.json"
     )
     certification.write_text('{"shippable": false}')
+    cut.run_reform_validation(runner)
     cut.run_certify(runner)
     kept = list(runner.paths.run_dir.glob(f"{certification.name}.superseded-*"))
     assert len(kept) == 1 and "false" in kept[0].read_text()
     assert cut.certify_done(runner.paths)[0]
+
+
+def _through_the_score(runner) -> None:
+    cut.run_spine(runner, staging_local_only=True)
+    cut.run_national(runner, retry=False, logbook_prev_row_digest=None)
+    cut.run_score(runner)
+
+
+def test_an_incomplete_reform_validation_is_redone_and_kept(tmp_path):
+    runner, fake = _runner(tmp_path)
+    _through_the_score(runner)
+    validation = runner.paths.reform_validation
+    validation.write_text('{"schema_version": 1, "reforms": []}')
+    assert not cut.reform_validation_done(runner.paths)[0]
+    cut.run_reform_validation(runner)
+    kept = list(runner.paths.run_dir.glob("reform_validation.json.superseded-*"))
+    assert len(kept) == 1 and '"reforms": []' in kept[0].read_text()
+    assert cut.reform_validation_done(runner.paths)[0]
+    assert fake.calls.count("reform-validation") == 1
+    cut.run_reform_validation(runner)  # done: not run again
+    assert fake.calls.count("reform-validation") == 1
+
+
+def test_a_reform_validation_of_another_candidate_is_not_done(tmp_path):
+    runner, _ = _runner(tmp_path)
+    _through_the_score(runner)
+    write_complete_uk_reform_validation(
+        runner.paths.reform_validation, dataset_sha256="0" * 64
+    )
+    done, detail = cut.reform_validation_done(runner.paths)
+    assert not done and "0" * 64 in detail
+
+
+def test_a_reform_validation_of_another_release_is_not_done(tmp_path):
+    runner, _ = _runner(tmp_path)
+    _through_the_score(runner)
+    write_complete_uk_reform_validation(
+        runner.paths.reform_validation,
+        dataset_sha256=_sha(b"candidate"),
+        release_id="another-release",
+    )
+    done, detail = cut.reform_validation_done(runner.paths)
+    assert not done and "another-release" in detail
+
+
+def test_a_reform_validation_that_stays_incomplete_stops_the_cut(tmp_path):
+    runner, fake = _runner(tmp_path)
+    _through_the_score(runner)
+
+    def incomplete(log_path):
+        runner.paths.reform_validation.write_text('{"schema_version": 1}')
+
+    fake.reform_validation = incomplete
+    with pytest.raises(cut.CutError, match="reform validation is not complete"):
+        cut.run_reform_validation(runner)
+    with pytest.raises(cut.CutError):
+        _all(runner)
+    assert "certify" not in fake.calls
+
+
+def test_a_certification_of_another_reform_validation_is_not_done(tmp_path):
+    runner, fake = _runner(tmp_path)
+    _all(runner)
+    assert cut.certify_done(runner.paths)[0]
+    write_complete_uk_reform_validation(
+        runner.paths.reform_validation,
+        dataset_sha256=_sha(b"candidate"),
+        dataset_filename="renamed.h5",
+    )
+    assert cut.reform_validation_done(runner.paths)[0]
+    assert cut.certify_done(runner.paths) == (
+        False,
+        "certification names another reform validation",
+    )
+    cut.run_certify(runner)
+    assert fake.calls.count("certify") == 2
+    assert cut.certify_done(runner.paths)[0]
+
+
+def test_status_reports_the_reform_validation(tmp_path):
+    runner, _ = _runner(tmp_path)
+    _all(runner)
+    out = io.StringIO()
+    with redirect_stdout(out):
+        cut.status(runner.paths)
+    assert "done reform-validation: 7 reforms scored on the candidate" in (
+        out.getvalue()
+    )
 
 
 def test_a_relative_work_dir_is_made_absolute(tmp_path, monkeypatch):
@@ -1128,138 +1246,18 @@ def test_the_cache_never_trusts_bytes_it_did_not_hash(tmp_path):
 
 
 # --------------------------------------------------------------------------- #
-# Signing key: a cut resumes only under the key that signed it                  #
+# The receipt                                                                  #
 # --------------------------------------------------------------------------- #
 
-KEY_A, KEY_B = b"\xa1" * 32, b"\xb2" * 32
 
+def test_the_receipt_records_no_signing_key(tmp_path):
+    """Reports are tied to the build by SHA-256, so a cut has no signer."""
 
-def _fp(key: bytes) -> str:
-    return hashlib.sha256(key).hexdigest()
-
-
-def _env(key: bytes) -> dict[str, str]:
-    from microcosm.data.gate_signing_keys import UK_GATE_SIGNING_KEY_ENV
-
-    return {UK_GATE_SIGNING_KEY_ENV: base64.b64encode(key).decode()}
-
-
-@pytest.fixture
-def two_builders(monkeypatch):
-    """Two registered, active builders' keys, each with its own label."""
-
-    from microcosm.data import gate_signing_keys as registry
-
-    table = {
-        _fp(key): registry.GateSigningKey(
-            key_sha256=_fp(key),
-            label=label,
-            status="active",
-            custodian=f"{label}'s holder",
-            held_in="the test",
-            registered="2026-10-26",
-            evidence="test",
-        )
-        for key, label in ((KEY_A, "builder-a"), (KEY_B, "builder-b"))
-    }
-    monkeypatch.setattr(
-        registry, "_registry", lambda country: table if country == "uk" else None
-    )
-    return table
-
-
-def test_a_resumed_cut_needs_the_key_that_signed_it(tmp_path, two_builders):
-    runner, _ = _runner(tmp_path, signer=_fp(KEY_A))
-    cut.run_spine(runner, staging_local_only=True)
-    cut.run_national(runner, retry=False, logbook_prev_row_digest=None)
-    other = cut.signing_key_check(paths=runner.paths, environ=_env(KEY_B))
-    assert not other.ok
-    assert "builder-a" in other.detail and _fp(KEY_A) in other.detail
-    assert cut.signing_key_check(paths=runner.paths, environ=_env(KEY_A)).ok
-
-
-def test_an_unfinished_attempt_does_not_bind_the_key(tmp_path, two_builders):
-    runner, _ = _runner(tmp_path, signer=_fp(KEY_A))
-    cut.run_spine(runner, staging_local_only=True)
-    run = runner.paths.run_dir
-    run.mkdir(parents=True)
-    (run / f"{cut.CANDIDATE_NAME}.terminal_gates.json").write_text(
-        json.dumps({"attestation": {"signing_key_sha256": _fp(KEY_B)}})
-    )
-    # No build record: --retry-national moves this attempt aside before it runs.
-    assert cut.signing_key_check(paths=runner.paths, environ=_env(KEY_A)).ok
-
-
-def test_a_cut_signed_by_two_keys_is_refused(tmp_path, two_builders):
-    runner, fake = _runner(tmp_path, signer=_fp(KEY_A))
-    cut.run_spine(runner, staging_local_only=True)
-    fake.signer = _fp(KEY_B)
-    cut.run_national(runner, retry=False, logbook_prev_row_digest=None)
-    check = cut.signing_key_check(paths=runner.paths, environ=_env(KEY_A))
-    assert not check.ok and "more than one key" in check.detail
-
-
-def test_a_signer_retired_after_certification_still_finishes(tmp_path, two_builders):
-    runner, _ = _runner(tmp_path, signer=_fp(KEY_A))
-    cut.run_spine(runner, staging_local_only=True)
-    cut.run_national(runner, retry=False, logbook_prev_row_digest=None)
-    cut.run_score(runner)
-    two_builders[_fp(KEY_A)] = dataclasses.replace(
-        two_builders[_fp(KEY_A)], status="retired", retired_on="2026-10-26"
-    )
-    # The certification still has to be signed, which a retired key may not do.
-    assert not cut.signing_key_check(paths=runner.paths, environ=_env(KEY_A)).ok
-    cut.run_certify(runner)
-    # Assembly and publication only verify.
-    assert cut.signing_key_check(paths=runner.paths, environ=_env(KEY_A)).ok
-
-
-def test_the_receipt_names_the_cut_signer(tmp_path, two_builders, monkeypatch):
-    runner, _ = _runner(tmp_path, signer=_fp(KEY_A))
-    _all(runner)
-    for name, value in _env(KEY_B).items():
-        monkeypatch.setenv(name, value)
-    cut.write_receipt(runner, {"build": ASSEMBLED_BUILD, "published": False})
-    receipt = json.loads(runner.paths.receipt.read_text())
-    assert receipt["signing_key_sha256"] == _fp(KEY_A)
-
-
-def test_the_signed_reports_are_the_ones_assembly_reads(tmp_path):
     runner, _ = _runner(tmp_path)
     _all(runner)
-    argv = cut.assemble_argv(runner.paths, python="py")
-
-    def value(flag: str) -> Path:
-        return Path(argv[argv.index(flag) + 1])
-
-    assert set(cut.cut_signed_reports(runner.paths)) == {
-        value("--spine-h5").with_suffix(".spine_gates.json"),
-        value("--seam-gate-report"),
-        value("--release-cut-gate-json"),
-        value("--certification-json"),
-    }
-
-
-@settings(max_examples=60, deadline=None)
-@given(signers=st.lists(st.sampled_from([None, "a", "b"]), min_size=1, max_size=4))
-def test_reports_bind_one_key_or_none(tmp_path_factory, signers):
-    root = tmp_path_factory.mktemp("reports")
-    fingerprints = {"a": _fp(KEY_A), "b": _fp(KEY_B)}
-    reports = []
-    for index, signer in enumerate(signers):
-        attestation = (
-            {} if signer is None else {"signing_key_sha256": fingerprints[signer]}
-        )
-        report = root / f"report{index}.json"
-        report.write_text(json.dumps({"attestation": attestation}))
-        reports.append(report)
-    named = {signer for signer in signers if signer}
-    if len(named) > 1:
-        with pytest.raises(cut.CutError, match="more than one key"):
-            cut.reports_signing_key(reports)
-    else:
-        expected = fingerprints[named.pop()] if named else None
-        assert cut.reports_signing_key(reports) == expected
+    cut.write_receipt(runner, {"build": ASSEMBLED_BUILD, "published": False})
+    receipt = json.loads(runner.paths.receipt.read_text())
+    assert "signing_key_sha256" not in receipt
 
 
 # --------------------------------------------------------------------------- #
@@ -1305,12 +1303,7 @@ def test_a_reservation_needs_both_its_tool_and_its_caller(flags):
         cut._parse(["preflight", "--label", "t", *flags])
 
 
-def test_the_signing_key_reaches_only_the_steps_that_sign_or_verify(
-    tmp_path, monkeypatch
-):
-    from microcosm.data.gate_signing_keys import UK_GATE_SIGNING_KEY_ENV
-
-    monkeypatch.setenv(UK_GATE_SIGNING_KEY_ENV, "key-under-test")
+def test_every_step_gets_the_hub_token(tmp_path, monkeypatch):
     monkeypatch.setenv("HF_TOKEN", "hf-under-test")
     runner, fake = _runner(tmp_path)
     cut.run_spine(runner, staging_local_only=True)
@@ -1318,20 +1311,21 @@ def test_the_signing_key_reaches_only_the_steps_that_sign_or_verify(
     # Make the score step run, so its environment is seen too.
     runner.paths.score_receipt.unlink(missing_ok=True)
     cut.run_score(runner)
+    cut.run_reform_validation(runner)
     cut.run_certify(runner)
     cut.run_assemble(runner)
-    with_key = {
-        step for step, env in fake.env.items() if UK_GATE_SIGNING_KEY_ENV in env
-    }
-    assert with_key == {"spine", "national", "certify", "assemble"}
-    assert {"national-dry-run", "score"} <= set(fake.env) - with_key
+    assert {
+        "spine",
+        "national-dry-run",
+        "national",
+        "score",
+        "reform-validation",
+        "certify",
+    } <= set(fake.env)
     assert all(env["HF_TOKEN"] == "hf-under-test" for env in fake.env.values())
 
 
-def test_the_preflight_test_runs_never_get_the_key(monkeypatch):
-    from microcosm.data.gate_signing_keys import UK_GATE_SIGNING_KEY_ENV
-
-    monkeypatch.setenv(UK_GATE_SIGNING_KEY_ENV, "key-under-test")
+def test_the_surface_check_is_told_where_the_facts_are(monkeypatch):
     seen = []
     monkeypatch.setattr(
         cut.subprocess,
@@ -1343,7 +1337,6 @@ def test_the_preflight_test_runs_never_get_the_key(monkeypatch):
     cut.contract_pin_check("py")
     cut.surfaces_check("py", Path("/facts"))
     assert len(seen) == 2
-    assert all(UK_GATE_SIGNING_KEY_ENV not in env for env in seen)
     assert seen[1]["CHRONICLE_UK_FACTS"] == "/facts"
 
 
@@ -1368,12 +1361,10 @@ def hub(monkeypatch):
 
 
 def _with_emitter(monkeypatch, emitter):
-    from microcosm.data.gate_signing_keys import UK_GATE_SIGNING_KEY_ENV
-
     started = []
 
     def start():
-        started.append(UK_GATE_SIGNING_KEY_ENV in os.environ)
+        started.append(True)
         return emitter
 
     # Where the build's own code has it, so a rename there fails here.
@@ -1382,10 +1373,8 @@ def _with_emitter(monkeypatch, emitter):
 
 
 def test_the_hub_checks_ask_the_builds_emitter(hub, monkeypatch):
-    from microcosm.data.gate_signing_keys import UK_GATE_SIGNING_KEY_ENV
     from test_support.microcosm_build.emitter import FakeEmitterClient
 
-    monkeypatch.setenv(UK_GATE_SIGNING_KEY_ENV, "key-under-test")
     emitter = FakeEmitterClient()
     started = _with_emitter(monkeypatch, emitter)
     checks = cut.hub_checks()
@@ -1396,9 +1385,7 @@ def test_the_hub_checks_ask_the_builds_emitter(hub, monkeypatch):
     ]
     assert all(c.ok for c in checks), checks
     assert emitter.calls.count("check_write_access") == 2 and emitter.closed
-    # The emitter inherits the environment; preflight signs nothing.
-    assert started == [False]
-    assert os.environ[UK_GATE_SIGNING_KEY_ENV] == "key-under-test"
+    assert started == [True]
 
 
 def _read_only():
@@ -1675,6 +1662,7 @@ def test_a_reference_withdrawn_after_certification_stops_the_cut(tmp_path, monke
     cut.run_spine(runner, staging_local_only=True)
     cut.run_national(runner, retry=False, logbook_prev_row_digest=None)
     cut.run_score(runner)
+    cut.run_reform_validation(runner)
     cut.run_certify(runner)
     assert cut.certify_done(runner.paths)[0]
     monkeypatch.setattr(
@@ -1894,10 +1882,7 @@ class FakeDenseSpine:
         self.argv, self.env = argv, env
         h5 = Path(argv[argv.index("--spine-h5") + 1])
         profile = Path(argv[argv.index("--stage-profile-dir") + 1])
-        report = {
-            "shippable": not self.fail,
-            "attestation": {"signing_key_sha256": "e" * 64},
-        }
+        report = {"shippable": not self.fail}
         h5.with_suffix(".spine_gates.json").write_text(json.dumps(report))
         (profile / "stage_profile.json").write_text('{"schema_version": 1}')
         if self.fail:
@@ -1919,17 +1904,12 @@ def _dense_runner(tmp_path: Path, fake: FakeDenseSpine):
     return runner, paths
 
 
-def test_a_dense_spine_is_built_once_then_handed_over(tmp_path, monkeypatch):
-    from microcosm.data.gate_signing_keys import UK_GATE_SIGNING_KEY_ENV
-
-    monkeypatch.setenv(UK_GATE_SIGNING_KEY_ENV, "a key")
+def test_a_dense_spine_is_built_once_then_handed_over(tmp_path):
     fake = FakeDenseSpine()
     runner, paths = _dense_runner(tmp_path, fake)
     cut.run_dense_spine(runner)
     cut.run_dense_spine(runner)
     assert fake.calls == 1
-    # A release-candidate spine is shippable only once signed.
-    assert fake.env[UK_GATE_SIGNING_KEY_ENV] == "a key"
     assert not paths.spine_dir.exists()
     files = cut.dense_spine_handoff(paths)
     assert [file.name for file in files] == [
@@ -1978,7 +1958,7 @@ def test_an_unfinished_dense_spine_is_kept_and_moved_aside_only_on_retry(tmp_pat
 
 
 def test_the_dense_spine_checks_what_it_needs_and_nothing_else(tmp_path, monkeypatch):
-    """Git, the environment, the key, the registers, a larger disk floor and
+    """Git, the environment, the registers, a larger disk floor and
     a memory floor; never the reference, the Hub's write access, the contract
     pins or the target surfaces, which only a national cut needs."""
 
@@ -1994,14 +1974,11 @@ def test_the_dense_spine_checks_what_it_needs_and_nothing_else(tmp_path, monkeyp
     monkeypatch.setattr(cut, "git_checks", passing("git"))
     monkeypatch.setattr(cut, "environment_checks", passing("environment"))
     monkeypatch.setattr(
-        cut, "signing_key_check", lambda **k: cut.Check("key", True, "")
-    )
-    monkeypatch.setattr(
         cut, "register_expiry_check", lambda today: cut.Check("registers", True, "")
     )
     monkeypatch.setattr(cut, "host_checks", host)
     # Never this machine's memory: a CI runner holds far less than the floor.
-    monkeypatch.setattr(cut, "physical_memory_gib", lambda: 96.0)
+    monkeypatch.setattr(cut, "usable_memory", lambda: _memory(96.0))
     for name in (
         "hub_checks",
         "contract_pin_check",
@@ -2036,21 +2013,32 @@ def test_the_dense_spine_checks_what_it_needs_and_nothing_else(tmp_path, monkeyp
     )
 
 
+def _memory(gib: float, source: str = "physical_memory") -> tuple[int, str]:
+    """A reading of the memory a process may use: bytes and the source."""
+
+    return int(gib * 2**30), source
+
+
+_PHYSICAL = "this machine's physical memory"
+
+
 @pytest.mark.parametrize(
     "physical, ok",
     [
         (64.0, False),
-        (cut.DENSE_SPINE_MIN_MEMORY_GIB - 0.1, False),
+        (cut.DENSE_SPINE_MIN_MEMORY_GIB - 0.5, False),
         (cut.DENSE_SPINE_MIN_MEMORY_GIB, True),
         (96.0, True),
     ],
 )
 def test_the_memory_check_holds_the_host_to_its_floor(physical, ok):
     floor = cut.DENSE_SPINE_MIN_MEMORY_GIB
-    check = cut.memory_check(floor, physical_gib=physical)
-    assert check.name == "physical memory"
+    check = cut.memory_check(floor, reading=_memory(physical))
+    assert check.name == "memory"
     assert check.ok is ok and check.blocking
-    assert check.detail.startswith(f"{physical:.1f} GiB; floor {floor:g} GiB")
+    assert check.detail.startswith(
+        f"{physical:.1f} GiB ({_PHYSICAL}); floor {floor:g} GiB"
+    )
     assert ("--min-memory-gib" in check.detail) is not ok
     # Only this host's figure and the floor.
     assert re.findall(r"\d+(?:\.\d+)?", check.detail) == [
@@ -2059,8 +2047,35 @@ def test_the_memory_check_holds_the_host_to_its_floor(physical, ok):
     ]
 
 
+@pytest.mark.parametrize(
+    "source, text",
+    [
+        ("physical_memory", "this machine's physical memory"),
+        ("cgroup_limit", "a control group's memory limit"),
+        ("modal_request", "the Modal container's requested memory"),
+    ],
+)
+def test_the_memory_check_names_where_its_figure_comes_from(source, text):
+    """A container's limit does not read as the machine's memory
+    (microcosm#1815): the check's sentence names the figure's source."""
+
+    check = cut.memory_check(72, reading=_memory(64.0, source))
+    assert not check.ok
+    assert check.detail.startswith(f"64.0 GiB ({text}); floor 72 GiB")
+
+
+def test_the_cut_tools_floor_is_the_spine_builds_own():
+    from microcosm.build.uk_runtime import spine_memory_floor
+
+    assert (
+        cut.DENSE_SPINE_MIN_MEMORY_GIB
+        == spine_memory_floor.UK_MULTI_CLONE_SPINE_MIN_MEMORY_GIB
+        == 72.0
+    )
+
+
 def test_a_memory_that_cannot_be_read_blocks_unless_there_is_no_floor(monkeypatch):
-    monkeypatch.setattr(cut, "physical_memory_gib", lambda: None)
+    monkeypatch.setattr(cut, "usable_memory", lambda: None)
     unread = cut.memory_check(cut.DENSE_SPINE_MIN_MEMORY_GIB)
     assert not unread.ok and unread.blocking
     assert "could not be read" in unread.detail
@@ -2068,65 +2083,62 @@ def test_a_memory_that_cannot_be_read_blocks_unless_there_is_no_floor(monkeypatc
     assert cut.memory_check(0).ok
 
 
-@pytest.mark.parametrize(
-    "values, expected",
-    [
-        ({"SC_PAGE_SIZE": 16384, "SC_PHYS_PAGES": 96 * 2**16}, 96.0),
-        ({"SC_PAGE_SIZE": 4096, "SC_PHYS_PAGES": -1}, None),
-        ({"SC_PAGE_SIZE": 4096}, None),
-        (None, None),
-    ],
-)
-def test_the_host_memory_is_read_from_sysconf_or_not_at_all(
-    monkeypatch, values, expected
-):
-    """Linux and macOS give both values. A system without sysconf, or without
-    the name, reads as None, and so does sysconf's indeterminate -1."""
+def test_the_host_memory_is_the_builds_memory_ceiling(monkeypatch):
+    """The memory check reads the machine the one way the build does
+    (``microcosm.build.host_resources.memory_ceiling``), whose tests hold
+    the sysconf and cgroup cases; a machine whose memory cannot be read reads
+    as None."""
 
-    def sysconf(name):
-        if name not in values:
-            raise ValueError(f"unrecognized configuration name {name!r}")
-        return values[name]
+    monkeypatch.setattr(host_resources, "memory_ceiling", lambda: _memory(96.0))
+    assert cut.usable_memory() == _memory(96.0)
 
-    host = SimpleNamespace() if values is None else SimpleNamespace(sysconf=sysconf)
-    monkeypatch.setattr(cut, "os", host)
-    monkeypatch.setattr(cut, "container_memory_limit_gib", lambda: None)
-    assert cut.physical_memory_gib() == expected
+    def unreadable():
+        raise host_resources.HostResourcesError("no physical memory")
 
-
-@pytest.mark.parametrize(
-    "files, expected",
-    [
-        ({"memory.max": "8589934592\n"}, 8.0),
-        ({"memory.max": "max\n"}, None),
-        ({"memory.limit_in_bytes": "4294967296"}, 4.0),
-        ({"memory.limit_in_bytes": "9223372036854771712"}, None),
-        ({"memory.max": "not a number", "memory.limit_in_bytes": "2147483648"}, 2.0),
-        ({}, None),
-    ],
-)
-def test_a_containers_memory_limit_is_read_from_its_cgroup(tmp_path, files, expected):
-    """cgroup v2's memory.max, else cgroup v1's limit: a number of bytes, or
-    "max" and v1's near-2**63 value for no limit (microcosm#931)."""
-
-    for name, text in files.items():
-        (tmp_path / name).write_text(text, encoding="ascii")
-    paths = (tmp_path / "memory.max", tmp_path / "memory.limit_in_bytes")
-    assert cut.container_memory_limit_gib(paths) == expected
+    monkeypatch.setattr(host_resources, "memory_ceiling", unreadable)
+    assert cut.usable_memory() is None
 
 
 def test_a_container_limit_below_the_host_is_the_memory_the_floor_reads(monkeypatch):
     """In a container whose limit is below the host's physical memory, the
     floor reads the limit, so a build there stops before it starts and not
-    in the SPI income stage (microcosm#931)."""
+    in the SPI income stage (microcosm#931), and the check says the figure
+    is a control group's limit (microcosm#1815)."""
 
-    sizes = {"SC_PAGE_SIZE": 4096, "SC_PHYS_PAGES": 96 * 2**30 // 4096}
-    monkeypatch.setattr(cut, "os", SimpleNamespace(sysconf=sizes.__getitem__))
-    monkeypatch.setattr(cut, "container_memory_limit_gib", lambda: 32.0)
-    assert cut.physical_memory_gib() == 32.0
-    assert not cut.memory_check(cut.DENSE_SPINE_MIN_MEMORY_GIB).ok
-    monkeypatch.setattr(cut, "container_memory_limit_gib", lambda: 128.0)
-    assert cut.physical_memory_gib() == 96.0
+    monkeypatch.delenv("MICROCOSM_MODAL_RESOURCES", raising=False)
+    monkeypatch.setattr(host_resources, "machine_memory_bytes", lambda: 96 * 2**30)
+    monkeypatch.setattr(
+        host_resources,
+        "lowest_cgroup_memory_limit_bytes",
+        lambda cgroup_root=None, process_cgroup=None: 32 * 2**30,
+    )
+    assert cut.usable_memory() == _memory(32.0, "cgroup_limit")
+    refused = cut.memory_check(cut.DENSE_SPINE_MIN_MEMORY_GIB)
+    assert not refused.ok
+    assert "a control group's memory limit" in refused.detail
+    monkeypatch.setattr(
+        host_resources,
+        "lowest_cgroup_memory_limit_bytes",
+        lambda cgroup_root=None, process_cgroup=None: 128 * 2**30,
+    )
+    assert cut.usable_memory() == _memory(96.0)
+
+
+def test_the_dense_spine_command_hands_its_floor_to_the_spine_build(tmp_path):
+    """The spine build holds the floor too (microcosm#1815), so a floor the
+    operator sets on this command reaches it; without one the spine build
+    holds its own default."""
+
+    from microcosm.build.uk_runtime import spine_build
+
+    paths = cut.CutPaths(tmp_path, "test", "a" * 40)
+    default = spine_build._parse_args(cut.dense_spine_argv(paths, python="py")[2:])
+    assert default.min_memory_gib == cut.DENSE_SPINE_MIN_MEMORY_GIB
+    lowered = cut.dense_spine_argv(paths, python="py", min_memory_gib=60.0)
+    assert lowered[-2:] == ["--min-memory-gib", "60"]
+    assert spine_build._parse_args(lowered[2:]).min_memory_gib == 60.0
+    none = cut.dense_spine_argv(paths, python="py", min_memory_gib=0.0)
+    assert spine_build._parse_args(none[2:]).min_memory_gib == 0.0
 
 
 def test_a_floor_that_is_not_a_finite_number_is_refused(tmp_path):
@@ -2137,7 +2149,7 @@ def test_a_floor_that_is_not_a_finite_number_is_refused(tmp_path):
     for value in ("nan", "inf", "-inf"):
         with pytest.raises(SystemExit), redirect_stderr(io.StringIO()):
             cut._parse([*argv, "--min-memory-gib", value])
-    check = cut.memory_check(float("nan"), physical_gib=96.0)
+    check = cut.memory_check(float("nan"), reading=_memory(96.0))
     assert not check.ok and check.blocking
     assert "--min-memory-gib 0" in check.detail
 
@@ -2153,12 +2165,12 @@ def test_a_host_under_the_memory_floor_fetches_nothing(tmp_path, monkeypatch):
     def fetch(*args, **kwargs):
         raise _FetchedError
 
-    monkeypatch.setattr(cut, "physical_memory_gib", lambda: 64.0)
+    monkeypatch.setattr(cut, "usable_memory", lambda: _memory(64.0))
     monkeypatch.setattr(cut, "fetch_inputs", fetch)
     argv = ["dense-spine", "--label", "test", "--work-dir", str(tmp_path)]
     with redirect_stdout(io.StringIO()) as out:
         assert cut.main(argv) == 1
-    assert "FAIL physical memory: 64.0 GiB; floor 72 GiB" in out.getvalue()
+    assert f"FAIL memory: 64.0 GiB ({_PHYSICAL}); floor 72 GiB" in out.getvalue()
     assert "nothing was fetched or built" in out.getvalue()
     assert "inputs:" not in out.getvalue()
     with redirect_stdout(io.StringIO()), pytest.raises(_FetchedError):
@@ -2166,18 +2178,15 @@ def test_a_host_under_the_memory_floor_fetches_nothing(tmp_path, monkeypatch):
 
 
 def test_a_host_under_the_memory_floor_builds_no_dense_spine(tmp_path, monkeypatch):
-    """The dense-spine preflight holds the host's physical memory to the
+    """The dense-spine preflight holds the memory the host gives to the
     floor in one blocking check; ``--min-memory-gib`` sets another floor."""
 
     for name in ("git_checks", "environment_checks", "host_checks"):
         monkeypatch.setattr(cut, name, lambda *a, **k: [])
     monkeypatch.setattr(
-        cut, "signing_key_check", lambda **k: cut.Check("key", True, "")
-    )
-    monkeypatch.setattr(
         cut, "register_expiry_check", lambda today: cut.Check("registers", True, "")
     )
-    monkeypatch.setattr(cut, "physical_memory_gib", lambda: 64.0)
+    monkeypatch.setattr(cut, "usable_memory", lambda: _memory(64.0))
     argv = ["dense-spine", "--label", "test", "--work-dir", str(tmp_path)]
     args = cut._parse(argv)
     lowered = cut._parse([*argv, "--min-memory-gib", "60"])
@@ -2190,7 +2199,7 @@ def test_a_host_under_the_memory_floor_builds_no_dense_spine(tmp_path, monkeypat
         (check,) = [
             check
             for check in cut.dense_spine_preflight(parsed, paths)
-            if check.name == "physical memory"
+            if check.name == "memory"
         ]
         return check
 
@@ -2200,10 +2209,10 @@ def test_a_host_under_the_memory_floor_builds_no_dense_spine(tmp_path, monkeypat
         assert cut.dense_spine_command(args, paths, {}, runner=runner) == 1
     assert fake.calls == 0
     floor = f"floor {cut.DENSE_SPINE_MIN_MEMORY_GIB:g} GiB"
-    assert f"FAIL physical memory: 64.0 GiB; {floor}" in out.getvalue()
+    assert f"FAIL memory: 64.0 GiB ({_PHYSICAL}); {floor}" in out.getvalue()
     allowed = memory(lowered)
     assert allowed.blocking and allowed.ok
-    assert allowed.detail == "64.0 GiB; floor 60 GiB"
+    assert allowed.detail == f"64.0 GiB ({_PHYSICAL}); floor 60 GiB"
 
 
 def test_the_dense_spine_command_fetches_only_the_spine_inputs(tmp_path, monkeypatch):
@@ -2216,7 +2225,7 @@ def test_the_dense_spine_command_fetches_only_the_spine_inputs(tmp_path, monkeyp
     monkeypatch.setattr(cut, "fetch_inputs", fetch)
     monkeypatch.setattr(cut, "dense_spine_command", lambda args, paths, sources: 0)
     # Never this machine's memory, which the command checks before the fetch.
-    monkeypatch.setattr(cut, "physical_memory_gib", lambda: 96.0)
+    monkeypatch.setattr(cut, "usable_memory", lambda: _memory(96.0))
     work = ["--label", "t", "--work-dir", str(tmp_path)]
     assert cut.main(["dense-spine", *work]) == 0
     assert seen["only"] == set(cut.SPINE_INPUT_KEYS)

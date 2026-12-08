@@ -456,6 +456,18 @@ def main(argv: list[str] | None = None) -> int:
         # the release tool for this check's register anyway.
         import build_us_fiscal_refresh_release as release_tool
 
+        # A sample build's H5 holds a sample of its base's households, so it
+        # is no reference either (tracker task 1.9 · 2).
+        sample_build = release_tool._sample_build_holding(
+            args.export_input_mass_reference_h5
+        )
+        if sample_build is not None:
+            parser.error(
+                "--export-input-mass-reference-h5 "
+                f"{args.export_input_mass_reference_h5} belongs to {sample_build}. "
+                "A sample build is never the reference a check judges a build "
+                "against."
+            )
         failed = release_tool._failed_build_holding(args.export_input_mass_reference_h5)
         if failed is not None:
             parser.error(

@@ -16,6 +16,11 @@ records the change before each child interpreter starts, and, for the child
 that runs several of ``ONE_PROCESS_STEPS``, when that child reports starting
 each later one. The compatibility path records the single stage ``all``, and
 a named ``--stage`` run by hand records that stage.
+
+A checkpointed run also ends each step's stage itself, with the figures of
+the record the step wrote to ``stage_profile.json`` (peak memory, CPU time
+and wall time), and, when ``primary_qrf_chain`` ends, sends each QRF target's
+record as one progress event of that stage (``_StepProfileSender``).
 """
 
 from __future__ import annotations
@@ -34,9 +39,16 @@ if __name__ == "__main__":
     # LOKY_MAX_CPU_COUNT and NUMEXPR_MAX_THREADS (``_stage_run_config``). E402
     # is ignored for this file in pyproject for this block.
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from us_build_thread_environment import set_build_thread_environment
+    from us_build_thread_environment import (
+        apply_resource_options,
+        set_build_thread_environment,
+    )
 
     del sys.path[0]
+    # --memory-budget and --max-cores reach MICROCOSM_MEMORY_BUDGET and
+    # MICROCOSM_MAX_CORES first, so every thread count, and every child
+    # process, is held to them (tracker task 1.8 · 1).
+    apply_resource_options(sys.argv[1:])
     set_build_thread_environment()
 
 import argparse
@@ -64,11 +76,17 @@ import numpy as np
 import pandas as pd
 from threadpoolctl import threadpool_info
 
-from microcosm.build import FitWeightRecord, GateResult, weights_audit_gate
+from microcosm.build import (
+    FitWeightRecord,
+    GateResult,
+    host_resources,
+    weights_audit_gate,
+)
 from microcosm.build.frame_checkpoint import write_frame_checkpoint
 from microcosm.build.gate_battery import EvidenceContext
 from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
 from microcosm.build.outer_stage_runtime import (
+    OUTER_STAGE_CONTEXT_FILENAME,
     FrameIdentity,
     LoadedStageCheckpoint,
     Stage,
@@ -82,12 +100,22 @@ from microcosm.build.program_telemetry import (
     program_telemetry,
     telemetry_recorded_by_parent,
 )
+from microcosm.build.resource_plan import (
+    HouseholdLimit,
+    InvocationPlans,
+    resource_plan,
+)
 from microcosm.build.source_manifest import (
     SupportSpineSpec,
     load_support_spine_manifest,
 )
 from microcosm.build.source_runtime import SourceRuntimeConfig, run_source_stage
-from microcosm.build.stage_profile import profile_stage
+from microcosm.build.stage_profile import (
+    STAGE_PROFILE_FILENAME,
+    profile_stage,
+    read_stage_profile_records,
+    stage_profile_telemetry_details,
+)
 from microcosm.build.telemetry_emitter import LocalTelemetryEmitter
 from microcosm.build.us_runtime import (
     ASEC_2023_WEEKS_UNEMPLOYED_MEMBER,
@@ -125,6 +153,7 @@ from microcosm.build.us_runtime import (
     fetch_asec_2023_weeks_unemployed_source,
     fill_asec_2022_weeks_unemployed_source,
     fill_asec_education_assistance_source,
+    fill_asec_pension_source,
     fill_asec_public_assistance_type_source,
     finalize_puf_e01000_reconciliation,
     impute_us_housing_assistance_to_puf_support,
@@ -132,6 +161,7 @@ from microcosm.build.us_runtime import (
     load_acs_2022_rent_donor,
     load_asec_2023_weeks_unemployed_source,
     load_asec_education_assistance_sources,
+    load_asec_pension_sources,
     load_asec_public_assistance_type_sources,
     load_asec_raw_stage_checkpoint,
     load_congressional_district_vintage_crosswalk,
@@ -246,6 +276,8 @@ from microcosm.build.us_runtime.h5_io import (
 from microcosm.build.us_runtime.puf_qrf_chain import (
     finalize_primary_puf_qrf_chain,
     initialize_primary_puf_qrf_chain,
+    primary_qrf_target_order,
+    primary_qrf_target_profile_stage,
     run_primary_puf_qrf_chain,
 )
 from microcosm.build.us_runtime.puf_support import (
@@ -439,8 +471,11 @@ ALL_STAGE_NAMES = (*STAGE_NAMES, HOUSEHOLD_LOCATION_STAGE_NAME)
 #: handed over keeps its columns' memory layout, where a checkpoint read
 #: gives contiguous arrays. pandas 3 copies a column into new, contiguous
 #: memory when it builds a table unless given ``copy=False``, and a review
-#: of the 16 steps' code found no table built that way, so this is not
-#: checked.
+#: of the 16 steps' code found no table built that way. The
+#: capital-gain-distributions step builds its result from shallow copies of
+#: its input's tables (``Frame.with_columns``), so it keeps the layout of a
+#: frame built by the step before it, whose columns are contiguous. So this
+#: is not checked.
 ONE_PROCESS_STEPS = PIPELINE_STEPS[
     PIPELINE_STEPS.index(PUF_CAPITAL_GAINS_TAIL_STAGE_NAME) : (
         PIPELINE_STEPS.index("education_inputs_post_clone") + 1
@@ -657,6 +692,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "admitted on this line today; see the parse-time refusal."
         ),
     )
+    host_resources.add_resource_arguments(parser)
     args = parser.parse_args(argv)
     if args.location_rule == US_LOCATION_RULE_BLOCK_V1:
         _validate_block_v1_args(parser, args)
@@ -961,6 +997,9 @@ def _verify_asec_source_digests(args: argparse.Namespace) -> dict[str, str]:
 
 #: The telemetry pipeline this builder reports under.
 TELEMETRY_PIPELINE = "us_puf_support_base"
+#: The run's resource plan, beside the summary (tracker task 1.8 · 4): one
+#: entry per invocation, with the steps it finished.
+RESOURCE_PLAN_FILENAME = "resource_plan.json"
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -971,11 +1010,86 @@ def main(argv: list[str] | None = None) -> None:
     """
 
     args = _parse_args() if argv is None else _parse_args(argv)
+    budget = host_resources.report_resource_budget(args)
     if telemetry_recorded_by_parent():
         _dispatch(args, None)
         return
-    with program_telemetry(pipeline=TELEMETRY_PIPELINE) as telemetry:
-        _dispatch(args, telemetry)
+    # This invocation's resource plan (tracker task 1.8 · 4): its telemetry
+    # run's first event carries it, and --out keeps it, with the steps this
+    # invocation finished, beside the summary, which the resume check hashes
+    # and so must not hold it. A child stage leaves it to its parent.
+    # A smoke run's --asec-max-households cap goes in the plan, so the
+    # per-stage cost model leaves its figures out (tracker task 2.6 · 1).
+    plan = resource_plan(
+        budget,
+        options=args,
+        household_limit=(
+            None
+            if args.asec_max_households is None
+            else HouseholdLimit("--asec-max-households", args.asec_max_households)
+        ),
+    )
+    with program_telemetry(
+        pipeline=TELEMETRY_PIPELINE, resource_plan=plan
+    ) as telemetry:
+        finished_before = _finished_steps(args)
+        # A run with nothing finished yet starts a new build, whose outputs
+        # replace the earlier build's in --out when it finishes: once it
+        # finishes a step, the file describes the new build alone.
+        invocation = InvocationPlans(
+            Path(args.out) / RESOURCE_PLAN_FILENAME,
+            plan,
+            telemetry_run_id=telemetry.run.run_id,
+            replaces_earlier=not finished_before,
+        )
+        returned = False
+        try:
+            _dispatch(args, telemetry)
+            returned = True
+        finally:
+            invocation.add(
+                _steps_finished_since(args, finished_before, returned=returned)
+            )
+
+
+def _finished_steps(args: argparse.Namespace) -> tuple[str, ...]:
+    """The steps the checkpoint run context lists as finished: none without a
+    checkpoint directory, or when the context is absent or cannot be read."""
+
+    checkpoint_dir = getattr(args, "checkpoint_dir", None)
+    if checkpoint_dir is None:
+        return ()
+    try:
+        document = json.loads(
+            (Path(checkpoint_dir) / OUTER_STAGE_CONTEXT_FILENAME).read_text(
+                encoding="utf-8"
+            )
+        )
+    except (OSError, ValueError):
+        return ()
+    completed = document.get("completed") if isinstance(document, dict) else None
+    if not isinstance(completed, list) or not all(
+        isinstance(step, str) for step in completed
+    ):
+        return ()
+    return tuple(completed)
+
+
+def _steps_finished_since(
+    args: argparse.Namespace, finished_before: Sequence[str], *, returned: bool
+) -> list[str]:
+    """The steps this invocation finished, for its resource plan's entry.
+
+    With a checkpoint directory, the steps it added to the run context: a
+    resumed ``--stage all`` run skips the steps an earlier run finished, and
+    a failed run keeps the ones it finished. Without one (the compatibility
+    path), the stage it was asked to run, if it returned.
+    """
+
+    if getattr(args, "checkpoint_dir", None) is None:
+        return [getattr(args, "stage", "all")] if returned else []
+    earlier = set(finished_before)
+    return [step for step in _finished_steps(args) if step not in earlier]
 
 
 def _dispatch(
@@ -997,16 +1111,32 @@ def _dispatch(
                 "Named staged builds require an explicit PYTHONHASHSEED; use "
                 "--stage all to default fresh child processes to 0."
             )
+        step_profiles = _StepProfileSender(telemetry, checkpoint_dir)
+        step_profiles.note_records()
         if telemetry is not None:
             telemetry.transition_stage(stage)
-        _run_configured_stage(args)
+        try:
+            _run_configured_stage(args)
+        except BaseException as error:
+            # After Ctrl-C or a SIGTERM (BuildTerminatedError, also a
+            # KeyboardInterrupt) program_telemetry records the end alone.
+            if not isinstance(error, KeyboardInterrupt):
+                step_profiles.end_step(
+                    stage,
+                    failed=not (
+                        isinstance(error, SystemExit) and error.code in (None, 0)
+                    ),
+                )
+            raise
+        step_profiles.end_step(stage, failed=False)
         return
     if checkpoint_dir is None:
         # This is intentionally a direct call with no profiler, checkpoint
         # directory creation, or other side effect, except telemetry (the
-        # emitter started in main() and the one stage change below) and the
-        # gate battery's shadow files beside the outputs, none of which
-        # changes an output byte. It is the pre-refactor pipeline and remains
+        # emitter started in main() and the one stage change below), the
+        # gate battery's shadow files beside the outputs and, once it returns,
+        # main()'s resource_plan.json in --out, none of which changes an
+        # output byte. It is the pre-refactor pipeline and remains
         # the byte-for-byte compatibility path.
         if telemetry is not None:
             telemetry.transition_stage("all")
@@ -1040,9 +1170,11 @@ def _run_staged_all(
     Each step still to run gets a child interpreter of its own, except that
     the ``ONE_PROCESS_STEPS`` still to run share one
     (``_run_one_process_steps``). ``telemetry`` (the parent's, if any)
-    records each step's stage as it starts; a child that exits nonzero stops
-    the run, which main() records as the failure of the step it was running.
-    The children start no emitter.
+    records each step's stage as it starts, and ends it with the figures of
+    the step's profile record (``_StepProfileSender``); a child that exits
+    nonzero ends its step as failed and stops the run, which main() records
+    as the failure of the step it was running. The children start no
+    emitter.
     ``verified_asec_sha256`` holds the digests this process's pin check
     computed (``_verify_asec_source_digests``), which the children's pin
     checks use, except in ``_STEPS_HASHING_THEIR_ASEC_SOURCES``.
@@ -1072,6 +1204,7 @@ def _run_staged_all(
     # The stages that ran, in an earlier run of this checkpoint or here: each
     # one should have saved its observations.
     stages_run = list(completed_prefix)
+    step_profiles = _StepProfileSender(telemetry, args.checkpoint_dir)
     try:
         for steps in _step_process_runs(remaining):
             stage = steps[0]
@@ -1091,13 +1224,16 @@ def _run_staged_all(
                     steps,
                     telemetry=telemetry,
                     stages_run=stages_run,
+                    step_profiles=step_profiles,
                 )
                 continue
             if stage not in stages_run:
                 stages_run.append(stage)
+            step_profiles.note_records()
             if telemetry is not None:
                 telemetry.transition_stage(stage)
             completed = subprocess.run(command, check=False, env=environment)
+            step_profiles.end_step(stage, failed=completed.returncode != 0)
             if completed.returncode != 0:
                 raise SystemExit(
                     f"Checkpointed stage {stage!r} failed with exit code "
@@ -1142,6 +1278,7 @@ def _run_one_process_steps(
     *,
     telemetry: LocalTelemetryEmitter | None,
     stages_run: list[str],
+    step_profiles: _StepProfileSender | None = None,
 ) -> None:
     """Run ``steps`` in the one child ``command`` starts, step by step.
 
@@ -1150,6 +1287,12 @@ def _run_one_process_steps(
     to ``stages_run`` and recorded on ``telemetry`` as it starts: the first
     before the child starts, as for any child, and each later one when the
     child reports it, so a failure is recorded against the step that failed.
+    With ``step_profiles``, a step's stage ends with its profile record's
+    figures when the child reports the next step's start (the child writes
+    the record before that report), and the last step reported, or the first
+    step when none was, ends when the child exits: as failed when the child
+    exits nonzero, otherwise as completed, also before the refusal of a
+    child that exited cleanly before its last step.
     A report that is not the next step stops the child and raises
     ``RuntimeError``; so does a child that exits cleanly before its last
     step started. As with ``subprocess.run``, an exception raised here while
@@ -1159,12 +1302,19 @@ def _run_one_process_steps(
     handling.
     """
 
+    started: list[str] = []
+
     def step_started(step: str) -> None:
+        if step_profiles is not None and started:
+            step_profiles.end_step(started[-1], failed=False)
+        started.append(step)
         if step not in stages_run:
             stages_run.append(step)
         if telemetry is not None:
             telemetry.transition_stage(step)
 
+    if step_profiles is not None:
+        step_profiles.note_records()
     step_started(steps[0])
     read_fd, write_fd = _report_pipe_fds()
     try:
@@ -1192,10 +1342,16 @@ def _run_one_process_steps(
             process.kill()
             raise
     if returncode != 0:
+        if step_profiles is not None:
+            step_profiles.end_step(steps[max(reported - 1, 0)], failed=True)
         raise SystemExit(
             f"Checkpointed stage {steps[max(reported - 1, 0)]!r} failed with "
             f"exit code {returncode}."
         )
+    if reported < len(steps) and step_profiles is not None:
+        # A child that exited cleanly early ran the last step it reported, or
+        # the first step alone when it reported none.
+        step_profiles.end_step(steps[max(reported - 1, 0)], failed=False)
     if reported == 0:
         raise RuntimeError(
             f"The step process for {steps[0]!r} through {steps[-1]!r} exited "
@@ -1208,6 +1364,167 @@ def _run_one_process_steps(
             f"The step process for {steps[0]!r} through {steps[-1]!r} exited "
             f"cleanly before step {steps[reported]!r} started."
         )
+    if step_profiles is not None:
+        step_profiles.end_step(steps[-1], failed=False)
+
+
+#: The unit of the progress events that carry the QRF targets' figures.
+QRF_TARGET_PROGRESS_UNIT = "QRF targets"
+#: The primary QRF chain's directory in the checkpoint directory.
+PRIMARY_QRF_DIRECTORY = "primary_qrf"
+
+
+class _StepProfileSender:
+    """Ends each step's telemetry stage with its ``stage_profile.json`` figures.
+
+    Each step writes one record to ``stage_profile.json`` in the checkpoint
+    directory (``profile_stage``), and each primary QRF target's worker
+    writes one for its target (``primary_qrf_target_profile_stage``).
+    ``note_records`` reads the records before a step process starts.
+    ``end_step`` reads them again when the step ends and sends each record
+    that changed since. When ``primary_qrf_chain`` ends, each QRF target's
+    record goes on one progress event of that stage, in target order:
+    ``done`` is the target's position, ``total`` the number of targets, and
+    ``qrf_target_status`` the record's ``succeeded`` or ``failed``. Then the
+    step's record goes on the step's own end event, ``transition_stage``
+    with status ``completed`` or ``failed``. A record that did not change,
+    such as one left by an earlier attempt for a step that was already
+    complete, is not sent, and the step ends without figures.
+
+    Without ``telemetry`` or a checkpoint directory it reads nothing and ends
+    no stage. Reading the records or the QRF chain's manifest never stops
+    the build: a failure prints a warning, and the step ends without the
+    figures that could not be read. When the records could not be read
+    before the step, none are sent at its end, since a changed record cannot
+    be told from an earlier one.
+    """
+
+    def __init__(
+        self,
+        telemetry: LocalTelemetryEmitter | None,
+        checkpoint_dir: Path | None,
+    ) -> None:
+        self._telemetry = telemetry if checkpoint_dir is not None else None
+        self._checkpoint_dir = None if checkpoint_dir is None else Path(checkpoint_dir)
+        self._noted: dict[str, dict[str, object]] | None = None
+
+    def note_records(self) -> None:
+        """Read the records there are before a step process starts."""
+
+        if self._telemetry is not None:
+            self._noted = self._read_records()
+
+    def end_step(self, step: str, *, failed: bool) -> None:
+        """End ``step``'s stage, sending the records it wrote."""
+
+        if self._telemetry is None:
+            return
+        changed = self._changed_records()
+        if step == "primary_qrf_chain":
+            self._send_qrf_targets(changed)
+        record = changed.get(step)
+        details = {} if record is None else self._details(step, record)
+        self._telemetry.transition_stage(
+            step, status="failed" if failed else "completed", **details
+        )
+
+    def _read_records(self) -> dict[str, dict[str, object]] | None:
+        try:
+            return read_stage_profile_records(self._checkpoint_dir)
+        except Exception as error:  # noqa: BLE001
+            _warn(
+                f"Could not read {self._checkpoint_dir / STAGE_PROFILE_FILENAME} "
+                f"({type(error).__name__}: {error}); the step's figures are not "
+                "sent to telemetry."
+            )
+            return None
+
+    def _changed_records(self) -> dict[str, dict[str, object]]:
+        if self._noted is None:
+            return {}
+        records = self._read_records()
+        if records is None:
+            return {}
+        return {
+            name: record
+            for name, record in records.items()
+            if self._noted.get(name) != record
+        }
+
+    def _details(self, name: str, record: Mapping[str, object]) -> dict[str, object]:
+        try:
+            return stage_profile_telemetry_details(record)
+        except Exception as error:  # noqa: BLE001
+            _warn(
+                f"Could not read the figures of {name!r}'s record in "
+                f"{STAGE_PROFILE_FILENAME} ({type(error).__name__}: {error}); "
+                "they are not sent to telemetry."
+            )
+            return {}
+
+    def _send_qrf_targets(self, changed: Mapping[str, dict[str, object]]) -> None:
+        chain_dir = self._checkpoint_dir / PRIMARY_QRF_DIRECTORY
+        try:
+            target_order = primary_qrf_target_order(chain_dir)
+        except FileNotFoundError:
+            # No chain was set up, so no target ran.
+            return
+        except Exception as error:  # noqa: BLE001
+            _warn(
+                f"Could not read the QRF target order in {chain_dir} "
+                f"({type(error).__name__}: {error}); the QRF targets' figures "
+                "are not sent to telemetry."
+            )
+            return
+        for index, target in enumerate(target_order):
+            name = primary_qrf_target_profile_stage(index, target)
+            record = changed.get(name)
+            if record is None:
+                continue
+            details = self._details(name, record)
+            if not details:
+                continue
+            self._telemetry.progress(
+                "primary_qrf_chain",
+                done=index + 1,
+                total=len(target_order),
+                unit=QRF_TARGET_PROGRESS_UNIT,
+                qrf_target=target,
+                qrf_target_index=index,
+                qrf_target_status=record.get("status"),
+                **details,
+            )
+
+
+def _warn(message: str) -> None:
+    """Write ``message`` to standard error, unless it cannot be written there.
+
+    A warning about figures the build does not send must not stop the build
+    or change its exit status. So it writes to standard error's file
+    descriptor, after flushing ``sys.stderr``, rather than through
+    ``sys.stderr``'s buffer: a message that cannot be written then leaves
+    nothing there for the interpreter to fail to flush at exit, which would
+    make the process exit with status 120. A ``sys.stderr`` without a
+    descriptor, such as a test's capture, gets the message through
+    ``print``. Without ``sys.stderr`` nothing is written.
+    """
+
+    stream = sys.stderr
+    if stream is None:
+        return
+    try:
+        try:
+            descriptor = stream.fileno()
+        except (AttributeError, OSError, ValueError):
+            print(message, file=stream)
+            return
+        stream.flush()
+        os.write(
+            descriptor,
+            f"{message}\n".encode(stream.encoding or "utf-8", errors="replace"),
+        )
+    except (OSError, ValueError):
+        pass
 
 
 #: How long the parent waits for the child after a Ctrl-C before stopping
@@ -2305,9 +2622,14 @@ def _run_all(
         _asec_education_source_paths(args),
         income_years=_pooled_income_years(args),
     )
+    pension_source = load_asec_pension_sources(
+        _asec_education_source_paths(args),
+        income_years=_pooled_income_years(args),
+    )
     base = derive_us_cps_carried_inputs(
         raw_base,
         public_assistance_type_source=public_assistance_type_source,
+        pension_source=pension_source,
     )
     base = with_us_prior_year_income_inputs(
         base,
@@ -3061,6 +3383,10 @@ def _run_all(
             "income_years": [int(year) for year in _pooled_income_years(args)],
             "audit": dict(public_assistance_type_source.attrs.get("source_audit", {})),
         },
+        "pension_source": {
+            "income_years": [int(year) for year in _pooled_income_years(args)],
+            "audit": dict(pension_source.attrs.get("source_audit", {})),
+        },
         "output_h5": str(output_h5),
         "output_sha256": _sha256(output_h5),
         "seed": args.seed,
@@ -3461,12 +3787,12 @@ def _run_outer_step(
 
         if args.stage == "primary_qrf_chain":
             runtime.require_ready(args.stage)
-            run_primary_puf_qrf_chain(args.checkpoint_dir / "primary_qrf")
+            run_primary_puf_qrf_chain(args.checkpoint_dir / PRIMARY_QRF_DIRECTORY)
             runtime.complete_without_frame(
                 args.stage,
                 metadata={
                     "primary_qrf_checkpoint_dir": str(
-                        (args.checkpoint_dir / "primary_qrf").resolve()
+                        (args.checkpoint_dir / PRIMARY_QRF_DIRECTORY).resolve()
                     )
                 },
             )
@@ -3721,12 +4047,11 @@ def _asec_raw_source_mapping_frame(
         _asec_education_source_paths(args),
         income_years=_pooled_income_years(args),
     )
-    tables = {
-        entity: source_frame.table(entity).copy(deep=True)
-        for entity in source_frame.entities
-    }
+    # Each join returns a new person table and leaves the one it is given
+    # unchanged, so the frame shares every other table, the weights and the
+    # strata with the source frame instead of copying them.
     person = fill_asec_2022_weeks_unemployed_source(
-        tables["person"],
+        source_frame.table("person"),
         weeks_source,
     )
     person = fill_asec_education_assistance_source(person, education_source)
@@ -3734,21 +4059,15 @@ def _asec_raw_source_mapping_frame(
         person,
         public_assistance_type_source,
     )
-    tables["person"] = person
-    raw_frame = Frame(
-        tables,
-        source_frame.schema,
-        {
-            entity: Weights(
-                source_frame.weights_for(entity).values.copy(),
-                source_frame.weights_for(entity).kind,
-            )
-            for entity in source_frame.weighted_entities
-        },
-        source_frame.strata.copy(deep=True),
-        mass_log=source_frame.mass_log,
-        metadata=source_frame.metadata,
+    pension_source = load_asec_pension_sources(
+        _asec_education_source_paths(args),
+        income_years=_pooled_income_years(args),
     )
+    person = fill_asec_pension_source(
+        person,
+        pension_source,
+    )
+    raw_frame = source_frame.replace_tables(person=person)
     assert_operator_free_source_frame(
         raw_frame,
         label="producer ASEC raw_source_mapping artifact",
@@ -3800,6 +4119,24 @@ def _asec_raw_source_mapping_frame(
             "operation": "exact_source_join",
             "source_pins": education_pins,
         },
+        # PEN_VAL1 and PEN_VAL2 live in the same pinned survey-year person
+        # members as ED_VAL (microcosm#1068).
+        "PEN_VAL1": {
+            "audit": dict(pension_source.attrs.get("source_audit", {})),
+            "column": "PEN_VAL1",
+            "entity": "person",
+            "join_keys": ["source_year", "PERIDNUM"],
+            "operation": "exact_source_join",
+            "source_pins": education_pins,
+        },
+        "PEN_VAL2": {
+            "audit": dict(pension_source.attrs.get("source_audit", {})),
+            "column": "PEN_VAL2",
+            "entity": "person",
+            "join_keys": ["source_year", "PERIDNUM"],
+            "operation": "exact_source_join",
+            "source_pins": education_pins,
+        },
     }
 
 
@@ -3814,9 +4151,14 @@ def _pre_clone_enrichment_stage(
         _asec_education_source_paths(args),
         income_years=_pooled_income_years(args),
     )
+    pension_source = load_asec_pension_sources(
+        _asec_education_source_paths(args),
+        income_years=_pooled_income_years(args),
+    )
     base = derive_us_cps_carried_inputs(
         raw_base,
         public_assistance_type_source=public_assistance_type_source,
+        pension_source=pension_source,
     )
     base = with_us_prior_year_income_inputs(
         base,
@@ -4024,7 +4366,7 @@ def _clone_feature_extraction_stage(
         donor,
         donor_build_summary,
     )
-    qrf_dir = args.checkpoint_dir / "primary_qrf"
+    qrf_dir = args.checkpoint_dir / PRIMARY_QRF_DIRECTORY
     if qrf_dir.exists():
         # The outer context marks clone_feature_extraction only after both its
         # Frame and chain inputs commit. A retry before that mark cannot have a
@@ -4060,7 +4402,7 @@ def _qrf_finalization_stage(
     tail_bound_diagnostics: list[dict[str, object]] = []
     imputed, weight_kind = finalize_primary_puf_qrf_chain(
         expanded,
-        args.checkpoint_dir / "primary_qrf",
+        args.checkpoint_dir / PRIMARY_QRF_DIRECTORY,
         tail_bound_diagnostics=tail_bound_diagnostics,
     )
     fit_records = [FitWeightRecord(US_PUF_SUPPORT_FIT_NAME, weight_kind)]
@@ -4281,7 +4623,10 @@ def _capital_gain_distributions_stage(
             f"{CAPITAL_GAIN_DISTRIBUTIONS_STAGE_NAME!r} read_table contract "
             "must name its tax_unit table and weight."
         )
-    stage_data = staged.table(stage.grain).copy(deep=True)
+    # Adding the weight column to a shallow copy leaves ``staged`` unchanged,
+    # and run_source_stage reads its tables only through a deep copy of its
+    # own, so its operations cannot write into ``staged`` either.
+    stage_data = staged.table(stage.grain).copy(deep=False)
     stage_data[weight_column] = frame.resolve_weights(stage.grain).values
     source_output = run_source_stage(
         stage,
@@ -4308,14 +4653,11 @@ def _capital_gain_distributions_stage(
             "not cover every tax unit."
         )
 
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables[stage.grain][output] = aligned_output.to_numpy(dtype=np.float64)
-    result = Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
+    # The result shares every other column with ``frame`` and carries its mass
+    # log and metadata.
+    result = frame.with_columns(
+        stage.grain,
+        **{output: aligned_output.to_numpy(dtype=np.float64)},
     )
     # policyengine-us defines the memo leg as a person input; the stage
     # derives it once per tax unit (LTCG x SOCA share), so any within-unit
@@ -5191,17 +5533,20 @@ def _load_frame(path: Path) -> Frame:
     from policyengine_us.data import USSingleYearDataset
 
     dataset = USSingleYearDataset(file_path=str(path))
+    # Each table is a new DataFrame read from the H5 that only this local
+    # dataset object holds, so the frame takes the tables over instead of
+    # copying them.
     tables = {
-        "person": dataset.person.copy(),
-        "household": dataset.household.copy(),
-        "tax_unit": dataset.tax_unit.copy(),
-        "spm_unit": dataset.spm_unit.copy(),
-        "family": dataset.family.copy(),
-        "marital_unit": dataset.marital_unit.copy(),
+        "person": dataset.person,
+        "household": dataset.household,
+        "tax_unit": dataset.tax_unit,
+        "spm_unit": dataset.spm_unit,
+        "family": dataset.family,
+        "marital_unit": dataset.marital_unit,
     }
     weights = tables["household"].pop("household_weight").to_numpy(dtype=np.float64)
     assert_h5_unchanged(path, sha256, consumer=consumer)
-    frame = Frame(
+    frame = Frame.adopt(
         tables,
         US_SCHEMA,
         {"household": Weights(weights, WeightKind.CALIBRATED)},

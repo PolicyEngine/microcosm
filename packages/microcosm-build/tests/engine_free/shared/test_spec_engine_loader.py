@@ -46,8 +46,14 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # passing its workers a lock-file check record, move it again.
     # #931's additions to stochastic_assignment move it again.
     # Merging the policyengine-us 2.145.3 engine refresh (#1676) moves it again.
+    # Pinning the SCF 2022 reissue and caching SCF members by digest moves it
+    # again.
+    # microcosm#1841's helpers for the QRF chain's target order and each
+    # target's profile record name move puf_qrf_chain's attested bytes.
+    # microcosm#1883's two exact-k target-set inputs (target names and target
+    # values in place of the full target-set hash) move it again.
     assert first.spec_sha256 == (
-        '7828d622ccf20a7a4f568be9292db0ba060b89bf5a179f1633e020889720322e'
+        '4b37eab332c27406fce141c91184fe6a17855d638ebf086f105d1ab53f4e4aa2'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

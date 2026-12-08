@@ -2,8 +2,13 @@
 
 This derivative packaging step closes the certification/build-record identity
 join, mints the calibration weight bundle, writes the two release manifests,
-copies the signed evidence byte-for-byte, and validates the finished release
-directory before printing its publication and promotion commands.
+copies the certified evidence byte-for-byte, and runs the build checks on the
+finished release directory before printing its publication and promotion
+commands: a run whose progress uploads never reached the staging repository
+is refused unless ``--allow-missing-staging`` says to go on, the release
+contract runs, and the build manifest records that they did, with the
+override if given. Upload still runs the whole contract: the checks it leaves
+to a build that recorded its own are all US or local-area checks.
 
 The national release publishes each build into its own folder,
 ``releases/microcosm-uk-2024-25-national/<build>/``, through the emitter.
@@ -45,7 +50,8 @@ from microcosm.build.uk_runtime.spi_dependency import (
     uk_spi_public_use_tape_marker_for_stage_names,
 )
 from microcosm.build.uk_runtime.weight_year import uk_weights_are_at_dataset_year
-from microcosm.data.contract import release_artifact_role, validate_release_dir
+from microcosm.data.build_checks import ALLOW_MISSING_STAGING, complete_build_checks
+from microcosm.data.contract import release_artifact_role
 
 _GIT_COMMIT = re.compile(r"[0-9a-f]{40}")
 _REPO_ID = "policyengine/populace-uk-private"
@@ -59,7 +65,7 @@ _RUNTIME_PACKAGES = (
     "microcosm-build",
     "microcosm-calibrate",
 )
-#: The signed evidence a national release ships beside its manifests, in
+#: The evidence a national release ships beside its manifests, in
 #: release-manifest order: the artifact key, the release-directory filename, and
 #: the name ``_assemble`` measures its digest under.
 _EVIDENCE = (
@@ -70,6 +76,9 @@ _EVIDENCE = (
     ("spine_gates", "spine_gates.json", "spine report"),
     # The head-to-head with the reference (microcosm#1095).
     ("score_vs_reference", "score_vs_reference.json", "score receipt"),
+    # HMRC's ready-reckoner changes scored on the candidate, which the
+    # certification checked; the emitter hands it to the collector by role.
+    ("reform_validation", "reform_validation.json", "reform validation"),
 )
 
 
@@ -155,6 +164,7 @@ def _assemble(args: argparse.Namespace) -> dict[str, object]:
         "release-cut report": args.release_cut_gate_json,
         "spine report": spine_report_path,
         "score receipt": args.score_receipt,
+        "reform validation": args.reform_validation_json,
         "spine H5": args.spine_h5,
     }
     measured = {name: _sha256(path) for name, path in inputs.items()}
@@ -182,6 +192,9 @@ def _assemble(args: argparse.Namespace) -> dict[str, object]:
     )
     score_binding = _mapping(
         certification.get("score_receipt"), "certification.score_receipt"
+    )
+    reform_validation_binding = _mapping(
+        certification.get("reform_validation"), "certification.reform_validation"
     )
     input_posture = _mapping(
         build_record.get("input_posture"), "build_record.input_posture"
@@ -238,6 +251,11 @@ def _assemble(args: argparse.Namespace) -> dict[str, object]:
         score_binding.get("sha256"),
     )
     _require_equal(
+        "reform validation vs certification.reform_validation.sha256",
+        measured["reform validation"],
+        reform_validation_binding.get("sha256"),
+    )
+    _require_equal(
         "spine H5 vs build_record.input_posture.sha256",
         measured["spine H5"],
         input_posture.get("sha256"),
@@ -252,26 +270,26 @@ def _assemble(args: argparse.Namespace) -> dict[str, object]:
             "error: certification.shippable must be true before release assembly"
         )
 
-    # Release identity comes only from the signed diagnostics build block
+    # Release identity comes only from the certified diagnostics build block
     # (its bytes are pinned by certification.diagnostics_sha256). The
     # separately supplied build record is convenience input and must agree
-    # with the authenticated fields, never substitute for them.
+    # with the certified fields, never substitute for them.
     build_block = _mapping(diagnostics.get("build"), "diagnostics.build")
     attempt_id = build_block.get("build_id")
     if not isinstance(attempt_id, str) or not attempt_id:
         raise SystemExit("error: diagnostics.build.build_id must be a non-empty string")
     _require_equal(
-        "build_record.build_id vs signed diagnostics.build.build_id",
+        "build_record.build_id vs certified diagnostics.build.build_id",
         build_record.get("build_id"),
         attempt_id,
     )
-    signed_input_posture = _mapping(
+    certified_input_posture = _mapping(
         build_block.get("input_posture"), "diagnostics.build.input_posture"
     )
     _require_equal(
-        "spine H5 vs signed diagnostics.build.input_posture.sha256",
+        "spine H5 vs certified diagnostics.build.input_posture.sha256",
         measured["spine H5"],
-        signed_input_posture.get("sha256"),
+        certified_input_posture.get("sha256"),
     )
     spi_marker = _spi_public_use_tape_marker(build_block)
     runtime = _runtime_versions(build_block, dict(args.runtime_version))
@@ -441,9 +459,9 @@ def uk_national_release_manifests(
                 "n_specs": target_registry.get("n_specs"),
             },
         },
-        # Signed sources only: the certification's part statuses. The build
-        # record's gate summary is unsigned convenience input and deliberately
-        # does not reach the manifest.
+        # Certified sources only: the certification's part statuses. The
+        # build record's gate summary is uncertified convenience input and
+        # deliberately does not reach the manifest.
         "gates": {
             "spine": spine_part.get("statuses"),
             "calibration_seam": seam_part.get("statuses"),
@@ -586,6 +604,7 @@ def _stage_and_finalize(
         "release_cut_gates": args.release_cut_gate_json,
         "spine_gates": spine_report_path,
         "score_vs_reference": args.score_receipt,
+        "reform_validation": args.reform_validation_json,
     }
     evidence_summary: dict[str, dict[str, str]] = {}
     for key, filename, _measured_as in _EVIDENCE:
@@ -596,7 +615,11 @@ def _stage_and_finalize(
             "sha256": _sha256(copy_path),
         }
 
-    validate_release_dir(release_dir)
+    complete_build_checks(
+        release_dir,
+        command="tools/assemble_uk_release_dir.py",
+        allow_missing_staging=args.allow_missing_staging,
+    )
 
     # Only a directory that already validated moves into place, and only into
     # the destinations proven empty before staging began. Both renames stay
@@ -674,6 +697,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--seam-gate-report", required=True, type=Path)
     parser.add_argument("--release-cut-gate-json", type=Path)
     parser.add_argument("--score-receipt", required=True, type=Path)
+    parser.add_argument("--reform-validation-json", required=True, type=Path)
     parser.add_argument("--out-dir", type=Path, default=Path("releases"))
     parser.add_argument(
         "--runtime-version",
@@ -681,6 +705,15 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         default=[],
         type=_runtime_version,
         metavar="PACKAGE=VERSION",
+    )
+    parser.add_argument(
+        ALLOW_MISSING_STAGING,
+        action="store_true",
+        help=(
+            "assemble a run whose progress uploads never reached the staging "
+            "repository, which is otherwise refused; build_manifest.json "
+            "records the override"
+        ),
     )
     args = parser.parse_args(argv)
     args.certification_json = args.certification_json or args.candidate_h5.with_suffix(
@@ -699,6 +732,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         "--seam-gate-report": args.seam_gate_report,
         "--release-cut-gate-json": args.release_cut_gate_json,
         "--score-receipt": args.score_receipt,
+        "--reform-validation-json": args.reform_validation_json,
     }
     resolved: dict[Path, str] = {}
     for flag, path in distinct.items():
@@ -712,9 +746,9 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
 def _spi_public_use_tape_marker(
     build_block: Mapping[str, object],
 ) -> dict[str, object]:
-    """The SPI Public Use Tape marker, rederived from the signed stage list.
+    """The SPI Public Use Tape marker, rederived from the certified stage list.
 
-    The spine provenance in the signed diagnostics names the stages the spine
+    The spine provenance in the certified diagnostics names the stages the spine
     ran; the packaged spec says which of them read the tape. A provenance that
     also records a marker must agree with the rederived one (microcosm#1095).
     """
@@ -746,19 +780,22 @@ def _runtime_version(value: str) -> tuple[str, str]:
 def _runtime_versions(
     build_block: Mapping[str, object], overrides: dict[str, str]
 ) -> dict[str, str]:
-    """Runtime pins from the signed diagnostics build block, and only there.
+    """Runtime pins from the certified diagnostics build block, and only there.
 
     The seam captures the calibrating environment's versions at solve time
-    (``diagnostics.build.runtime``), signed with the diagnostics bytes. An
-    override may re-assert an authenticated value but never replace it: a
-    manifest pin that contradicts the signed provenance is an invented
-    environment, which is exactly what the release contract cannot detect.
+    (``diagnostics.build.runtime``), pinned with the diagnostics bytes by
+    ``certification.diagnostics_sha256``. An override may re-assert a
+    certified value but never replace it: a manifest pin that contradicts the
+    certified provenance is an invented environment, which is exactly what the
+    release contract cannot detect.
     """
 
-    signed_runtime = _mapping(build_block.get("runtime"), "diagnostics.build.runtime")
+    certified_runtime = _mapping(
+        build_block.get("runtime"), "diagnostics.build.runtime"
+    )
     runtime: dict[str, str] = {}
     for package in _RUNTIME_PACKAGES:
-        value = signed_runtime.get(package)
+        value = certified_runtime.get(package)
         if not isinstance(value, str) or not value or value == "unavailable":
             raise SystemExit(
                 f"error: diagnostics.build.runtime.{package!r} is missing or "
@@ -769,7 +806,7 @@ def _runtime_versions(
         if override is not None and override != value:
             raise SystemExit(
                 f"error: --runtime-version {package}={override} contradicts "
-                f"the signed provenance {value}"
+                f"the certified provenance {value}"
             )
         runtime[package] = value
     return runtime

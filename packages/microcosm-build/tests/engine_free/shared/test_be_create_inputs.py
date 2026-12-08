@@ -2,12 +2,13 @@
 
 Both files are inactive data. Belgium has no transport graph, so no CREATE node
 reads them yet and activation still refuses. The mass row's series and year are
-a proposal under d1902 (METHOD-CARD-BE row BE-MC11), not a settled method.
+adopted under d1902 (METHOD-CARD-BE row BE-MC11); the 0.025 mass-change limit
+waits for Belgium's gate declarations, with the graph.
 
 The CREATE test runs ``transport.create@1`` itself on the synthetic donor, with
-Belgium's mass row and a fixture of the pinned artifact's two FPB T07 facts, so
-a later change to CREATE's own mass conditions reaches this file. The feed test
-needs ``BE_CHRONICLE_ARTIFACT``, as the other Belgian feed audits do.
+Belgium's mass row and a fixture of two of the pinned artifact's FPB T07
+facts, so a later change to CREATE's own mass conditions reaches this file. The
+feed test needs ``BE_CHRONICLE_ARTIFACT``, as the other Belgian feed audits do.
 """
 
 from __future__ import annotations
@@ -70,9 +71,10 @@ MASS_DOCUMENT = {
         "CREATE scales design weights to the Federal Planning Bureau's 2025 "
         "annual-average population of Belgium (June 2026 Economic Outlook annex, "
         "table T07), used unaged as the 2026 destination mass. This unfiltered "
-        "person count supplies mass, not a calibration row. The series and the "
-        "year are a proposal under d1902 (METHOD-CARD-BE row BE-MC11), which also "
-        "proposes the weights audit's mass-change limit that goes with them."
+        "person count supplies mass, not a calibration row. METHOD-CARD-BE row "
+        "BE-MC11 adopts the series and the year (ruled by Max 2026-11-28, d1902), "
+        "with a 0.025 limit on the weights audit's mass change, which Belgium's "
+        "gates declare with its graph."
     ),
     "target_references": [
         {
@@ -105,7 +107,7 @@ MASS_DOCUMENT = {
                 "target_role": "pre_calibration",
                 "reference_set": "mass",
                 "method_card_row": "BE-MC11",
-                "method_card_status": "proposed_pending_d1902",
+                "method_card_status": "adopted_d1902",
                 "fact_aggregation": "time_mean",
                 "ageing": (
                     "none: FPB's 2025 annual average is used unaged as the 2026 "

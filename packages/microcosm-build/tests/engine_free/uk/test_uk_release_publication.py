@@ -1303,15 +1303,16 @@ def test_the_command_refuses_a_build_whose_staging_never_arrived(
     assert "refusing to publish" in error
     assert client.release_requests == []
 
-    code, _, _ = _run(
-        [
-            str(national),
-            "--artifact-root",
-            str(artifact_root),
-            "--allow-missing-staging",
-        ],
-        capsys,
-    )
+    # The national assembler refuses such a build itself, or records the
+    # --allow-missing-staging it was given; upload then leaves it to that.
+    manifest["build_checks"] = {
+        "schema_version": 1,
+        "build": manifest["build"],
+        "command": "tools/assemble_uk_release_dir.py",
+        "overrides": ["--allow-missing-staging"],
+    }
+    path.write_text(json.dumps(manifest))
+    code, _, _ = _run([str(national), "--artifact-root", str(artifact_root)], capsys)
     assert code == 0
 
 

@@ -1,4 +1,4 @@
-"""The UK national calibration seam's contracts: scopes, sidecars, signing.
+"""The UK national calibration seam's contracts: scopes, sidecars, reports.
 
 The seam's in-process runner (``run_uk_calibration``, the attempt runner and
 its gate battery) retired when the national release role moved onto the
@@ -9,19 +9,15 @@ prefix, the gate scopes and their closed-world exclusions, the bound spine
 sidecar and checkpoint authentication, the spine provenance blocks, the CGT
 projection and admin-anchor artifacts, the Ledger and runtime provenance
 blocks, the register census and doctrine payloads, and the scoped-report
-signing. The spine and local gate scopes and the scoped gate manifest live
+fields. The spine and local gate scopes and the scoped gate manifest live
 in :mod:`.gate_scopes`, which the full build's gate battery hashes for them
 in place of this module, and are re-exported here.
 """
 
 from __future__ import annotations
 
-import base64
-import binascii
 import hashlib
-import hmac
 import json
-import os
 import platform
 import uuid
 from collections.abc import Mapping
@@ -33,12 +29,6 @@ from typing import Any
 import numpy as np
 
 from microcosm.build.country_spec import GatesManifest, load_country_spec
-from microcosm.build.gate_battery import (
-    _canonical_json_bytes as gate_battery_canonical_json_bytes,
-)
-from microcosm.build.gate_battery import (
-    gate_signing_key_env,
-)
 from microcosm.build.uk_runtime.cgt_projection import (
     UKCGTProjection,
     uk_cgt_projection,
@@ -75,7 +65,6 @@ from microcosm.build.uk_runtime.national_frame import (
     uk_time_period,
 )
 from microcosm.calibrate import TargetRegistry
-from microcosm.data.gate_signing_keys import require_registered_gate_signing_key
 from microcosm.frame import Frame
 
 _REPOSITORY = Path(__file__).resolve().parents[6]
@@ -92,6 +81,10 @@ _PIPELINE = UK_CALIBRATION_PIPELINE
 
 UK_CALIBRATION_GATE_SCOPE = (
     "uk_target_fit",
+    # Universal Credit benefit units and spend within ten percent of the
+    # figures the build calibrates to, read from the same relative errors as
+    # uk_target_fit; no reviewed exclusion applies.
+    "uk_universal_credit_coverage",
     # The projection fence over sub-exempt gainers is a property of the
     # calibrated frame under the engine's uprating; the seam owns it and the
     # release cut inherits the seam's verdict (microcosm#970).
@@ -739,7 +732,7 @@ def uk_aggregate_admin_totals(
     return totals, receipt
 
 
-#: Packages whose versions the seam pins into the signed diagnostics build
+#: Packages whose versions the seam pins into the diagnostics build
 #: block. The release assembler treats these as the only legitimate source
 #: for manifest runtime/compatibility pins.
 _RUNTIME_PROVENANCE_PACKAGES = (
@@ -817,56 +810,21 @@ def finalize_uk_scoped_gate_report(
     posture: str,
     scope_exclusions: Mapping[str, str],
     aggregate_admin_measurement: object,
-    resign: bool = True,
 ) -> None:
-    """Graft the scoped-report trio onto a battery payload and re-sign it.
+    """Graft the scoped-report trio onto a battery payload.
 
     Every scoped UK producer (the calibration seam, the release-cut
     certification, the dense line's local battery) declares its posture,
     the rationale for each gate it does not run, and its admin-anchor
-    measurement receipt, then signs the augmented bytes. One
-    implementation, shared, so the parts the certification composes over
-    cannot drift apart in shape. ``resign=False`` grafts the trio onto a
-    report that stays unsigned (its attestation keeps ``signing_error``).
+    measurement receipt. One implementation, shared, so the parts the
+    certification composes over cannot drift apart in shape. The report
+    carries no signature: the certification and the release manifest record
+    the SHA-256 of the bytes written.
     """
 
     payload["posture"] = posture
     payload["scope_exclusions"] = dict(scope_exclusions)
     payload["aggregate_admin_measurement"] = aggregate_admin_measurement
-    if resign:
-        resign_uk_gate_report(payload)
-
-
-def resign_uk_gate_report(payload: dict[str, object]) -> None:
-    attestation = payload.get("attestation")
-    if not isinstance(attestation, dict):
-        raise RuntimeError("gate report has no attestation block.")
-    env = gate_signing_key_env("uk")
-    encoded = os.environ.get(env)
-    if not encoded:
-        raise RuntimeError(
-            f"{env} must be set; unsigned full-scale calibration runs refuse to stage."
-        )
-    try:
-        key = base64.b64decode(encoded, validate=True)
-    except (binascii.Error, ValueError) as exc:
-        raise RuntimeError(f"{env} must be valid base64.") from exc
-    if len(key) != 32:
-        raise RuntimeError(f"{env} must decode to exactly 32 bytes.")
-    require_registered_gate_signing_key("uk", key, purpose="sign")
-    attestation.pop("signing_error", None)
-    attestation["signing_key_sha256"] = hashlib.sha256(key).hexdigest()
-    attestation["signature"] = None
-    # Sign with the gate battery's canonical form — the one the battery used
-    # for the original signature and the one every verifier (the data
-    # contract's terminal and dense checks) recomputes. The Logbook's
-    # canonical form renders integral floats without the ".0" (50.0 -> 50),
-    # so a report re-signed with it cannot be authenticated wherever a gate
-    # detail carries an integral float (microcosm#762 R17: the local
-    # battery's ESS floor 50.0).
-    attestation["signature"] = hmac.new(
-        key, gate_battery_canonical_json_bytes(payload), hashlib.sha256
-    ).hexdigest()
 
 
 def _sha256_file(path: Path) -> str:
