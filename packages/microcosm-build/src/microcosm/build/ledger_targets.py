@@ -32,7 +32,10 @@ from microcosm.calibrate import (
     TargetRegistry,
     TargetSpec,
 )
-from microcosm.calibrate.geography_constants import UK_GEOGRAPHY_ID_TO_LABEL
+from microcosm.calibrate.geography_constants import (
+    NZ_GEOGRAPHY_LEVEL_ID_TO_LABEL,
+    UK_GEOGRAPHY_ID_TO_LABEL,
+)
 
 SUPPORTED_LEDGER_AGGREGATIONS = frozenset(("sum",))
 ALLOWED_ASSERTION_POLICIES = frozenset(("observed_only", "allow_source_projection"))
@@ -1850,7 +1853,7 @@ def _composed_row_geography(
             f"Ledger target reference {reference.name!r}: composed row members "
             f"must all sit at {composed_from!r}, got {sorted(member_levels)!r}."
         )
-    label = _geography_fallback_label(geography_id)
+    label = _composed_geography_label(level, geography_id)
     if not label:
         raise LedgerHierarchyMetadataError(
             f"Ledger target reference {reference.name!r}: composed geography "
@@ -1907,6 +1910,12 @@ def _aliased_row_geography(
 
 def _geography_fallback_label(geography_id: str) -> str:
     return UK_GEOGRAPHY_ID_TO_LABEL.get(geography_id, "")
+
+
+def _composed_geography_label(level: str, geography_id: str) -> str:
+    return NZ_GEOGRAPHY_LEVEL_ID_TO_LABEL.get(
+        (level, geography_id), _geography_fallback_label(geography_id)
+    )
 
 
 def ledger_target_registry_parity_report(
@@ -2285,6 +2294,24 @@ def _resolve_sum_reference_facts(
             f"expected {reference.expected_member_count} members at the latest "
             f"period but resolved {len(latest_matches)}; a declared member is missing."
         )
+    # A duplicate occurrence can hide a missing key in a count-only check.
+    pinned_keys = reference.ledger_selector.get("aggregate_fact_key")
+    geography = (
+        str(reference.metadata.get("geography_level") or "").strip(),
+        str(reference.metadata.get("geography_id") or "").strip(),
+    )
+    if (
+        isinstance(pinned_keys, (list, tuple))
+        and reference.metadata.get("composed_from_level")
+        and geography in NZ_GEOGRAPHY_LEVEL_ID_TO_LABEL
+    ):
+        resolved_keys = {_str_at(fact, "aggregate_fact_key") for fact in latest_matches}
+        missing_keys = {str(key) for key in pinned_keys} - resolved_keys
+        if missing_keys:
+            raise ValueError(
+                f"Ledger target reference {reference.name!r}: value_operation=sum "
+                f"is missing declared aggregate fact keys {sorted(missing_keys)!r}."
+            )
     return tuple(
         sorted(
             latest_matches,
@@ -5663,12 +5690,13 @@ def _reference_metadata(reference: LedgerTargetReference) -> dict[str, str]:
     if reference.metadata.get("composed_from_level"):
         # A composed row's Ledger geography is the row's own, not the
         # representative member fact's (which sits one grain below).
+        geography_level = str(reference.metadata.get("geography_level") or "")
         geography_id = str(reference.metadata.get("geography_id") or "")
-        metadata["ledger_geography_level"] = str(
-            reference.metadata.get("geography_level") or ""
-        )
+        metadata["ledger_geography_level"] = geography_level
         metadata["ledger_geography_id"] = geography_id
-        metadata["ledger_geography_name"] = _geography_fallback_label(geography_id)
+        metadata["ledger_geography_name"] = _composed_geography_label(
+            geography_level, geography_id
+        )
     for key, value in sorted(reference.ledger_selector.items()):
         if isinstance(value, Mapping):
             continue
