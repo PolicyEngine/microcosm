@@ -40,7 +40,9 @@ base-year calibration is kept and only projected change is applied. The
 population concepts differ (SSA's area population runs above the frame's
 Census-calibrated total), and forcing the level would move the base year.
 `anchor="projection"` targets absolute counts for a frame that should adopt
-the projection's level.
+the projection's level. Under raking it refuses a cell with a positive
+projected count that no record holds, since no weights can meet it; pool
+such cells in the projection.
 
 Match the projection cells to the survey's age codes before fitting. Census
 CPS ASEC codes age 80 for ages 80–84 and age 85 for ages 85 and above
@@ -50,6 +52,13 @@ age_bands={80: 84})`. The reader sums SSA counts within each band before
 calculating growth; it leaves the frame's stored age values unchanged.
 Applying single-age-80 growth to the entire 80–84 group would misstate its
 projected population.
+
+`cbo_population_projection` reads CBO's Social Security area population
+projection (`ss_area_population_2026-01.csv` in US-CBO/cbo-data for the
+January 2026 baseline) into the same cells. CBO's file gives persons by
+year, single year of age to 99 and an open `100+`, sex and marital status;
+the reader sums out marital status and pools ages with the same `age_top`
+and `age_bands` arguments.
 
 ## Bounds
 
@@ -61,8 +70,9 @@ as well as group weights, and preserves the frame's link tables.
 `max_weight_ratio` (default 5) caps each record's weight at that multiple of
 its base-year weight. It imposes no reciprocal lower bound. The operator fits
 each year from the base-year weights. It skips cells that no record supports;
-they appear in the year's
-`demographic_fit` with a zero base.
+they appear in the year's `demographic_fit` with a zero base and in its
+`skipped_cells`, with the projection's count and its share of the
+projection's total.
 
 ## Weight method
 
@@ -91,10 +101,63 @@ feasible problem that stops before meeting the tolerance raises
 Fine cells held only by households that also hold other cells may have no
 exact solution; Adam misses them silently, and raking refuses them.
 
-`YearProjection.shift` reports how far a year's weights moved from the
-base-year weights, under either method: the KL and chi-square distances, the
-smallest and largest weight ratio, the effective sample size before and
-after, the share of records whose weight changed, and the largest cell error.
+### Distance form
+
+Raking measures distance over records by default (`distance_form="count"`):
+the solution is `w_h = d_h exp(x_h' lambda)`, so a household moves on the
+sum of its members' cell multipliers in logs. If a cell must grow by 75
+percent and half its people live in couples, couples grow by more than singles
+and the couple share of the cell rises.
+
+`distance_form="mean"` sums the distance over persons instead: each record's
+term is weighted by its persons `c_h`, so `w_h = d_h exp(x_h' lambda / c_h)`
+and a household moves on its members' mean multiplier. When every cell grows
+by the same `g`, every household's ratio is `g`. The mean form is raking with
+rows `x_h / c_h` and starting weights `c_h d_h` (`bounded_raking`'s
+`distance_scale`), so the solver is the same. Neither form is neutral to
+household composition when cells grow at different rates; compare the two
+on the untargeted composition before choosing one.
+
+### Bounds ladder
+
+`ratio_bounds="ladder"` (raking only; pass `max_weight_ratio=None`) sets each
+year's bounds from that year's cell growth range `[g_min, g_max]` (target over
+base, over targetable cells), in rungs:
+
+1. Solve with no bounds.
+2. Keep that solve if every ratio lies in the box `[0.8 g_min, 1.25 g_max]`,
+   widened if needed to contain 1.
+3. Otherwise solve within the box. The bounds sit inside the dual, so every
+   cell is still met; the unbounded weights are never clipped afterwards.
+4. If the box cannot meet the cells, solve within `[1/3, 3]` (or the box, if
+   wider).
+5. If that fails, pool cells one `CellPooling` step at a time, retrying rungs
+   1 to 4 at each step. `five_year_age_pooling` pools single ages into
+   five-year bands, oldest first, within each sex.
+6. Otherwise raise `RakingInfeasibleError` listing every attempt.
+
+A rung fails on `RakingInfeasibleError` or `RakingConvergenceError`; an
+unbounded solve that is infeasible skips its step's bounded solves.
+`YearProjection.bounds` (`BoundsRung`) records the rung, the kept bounds, the
+box, the growth range, the pooled cells and every attempt with its outcome.
+At rung 5 the pooled cells are met; the single cells inside them are not
+targeted, and `demographic_fit` shows how far each one landed.
+
+### Receipts
+
+Under either method, each year reports:
+
+- `shift` (`WeightShift`): the KL and chi-square distances over records; the
+  minimum, 1st percentile, median, 99th percentile and maximum weight ratio;
+  Kish's effective sample size before and after and their ratio; the share
+  of records whose weight changed; and the largest cell error.
+- `person_distance` (`PersonDistance`): the KL and chi-square distances over
+  persons, each person carrying their record's weight, beside the smallest
+  distance any person-level weights meeting the same cells could have (from
+  unbounded raking and linear calibration over persons). Household weights
+  move every member together, so they cannot reach these bounds; the gap
+  measures what keeping households whole costs.
+- `skipped_cells` and, under the ladder, `bounds`.
 
 ## Nested margins
 
@@ -108,6 +171,21 @@ Under `anchor="frame"` a cell's target before scaling is the frame's own
 base-year count times SSA's growth for that cell. A base-year error in the
 frame's split, such as too many married persons aged 65 and over, therefore
 carries forward unchanged rather than growing or being corrected.
+`cbo_marital_projection` reads the same margin from CBO's SS-area file,
+whose `single` is never married.
+
+Every person in a parent group must fall in a demographic cell and in one of
+the margin's cells. The margin's targets split the whole group's target, so a
+person in neither (a marital status the projection does not carry, say)
+would be pushed towards zero weight; static aging raises instead.
+
+`anchor="projection"` would impose the projection's split on the frame's
+level, which is only right once the frame's own split is calibrated. Both
+marital readers set `projection_anchor_requires="marital_levels_calibrated"`,
+so the projection anchor raises unless the frame's metadata carries that
+flag set true. A base sets it once its marital levels are calibrated
+(microcosm#1212); `anchor="frame"` needs no flag, since it applies growth
+only.
 
 ## Income and losses
 

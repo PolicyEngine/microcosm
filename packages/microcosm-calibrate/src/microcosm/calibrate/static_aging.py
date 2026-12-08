@@ -48,11 +48,27 @@ Two methods find a year's weights:
   learning rate or seed, and bounds that cannot meet the cells raise rather
   than loosen.
 
+Raking measures the distance over records by default (``distance_form=
+"count"``): a household moves on the sum of its members' cell multipliers (in
+logs). ``distance_form="mean"`` sums the distance over persons instead, so a
+household moves on its members' mean multiplier. Neither form is neutral to
+household composition; the receipts let the two be compared.
+
+``ratio_bounds="ladder"`` replaces fixed ratio bounds with a ladder of
+attempts per year: the unbounded solve, kept if every ratio lies in a box
+around the year's cell growth range; the box itself; a wider box; then cells
+pooled in a declared order (:class:`CellPooling`), each step retried with the
+same three bounds. The year fails if every rung fails. :class:`BoundsRung`
+records the rung each year used and every attempt before it.
+
 Either method reports each year's :class:`WeightShift` from the base-year
-weights. A :class:`NestedMargin` adds cells that refine the demographic cells
-(marital status within age band and sex, say); its targets are scaled to sum,
-within each parent group, to the demographic cells' targets, so the two sets
-never conflict.
+weights, its :class:`PersonDistance` beside the smallest distance any weights
+meeting the same cells could have, and the cells it could not target. A
+:class:`NestedMargin` adds cells that refine the demographic cells (marital
+status within age band and sex, say); its targets are scaled to sum, within
+each parent group, to the demographic cells' targets. Every person in a parent
+group must fall in a demographic cell and a nested cell, so the two sets never
+conflict.
 """
 
 from __future__ import annotations
@@ -69,6 +85,7 @@ from scipy import sparse
 from microcosm.calibrate.raking import (
     DEFAULT_MARGIN_TOLERANCE,
     DEFAULT_MAX_ITERATIONS,
+    RakingError,
     RakingInfeasibleError,
     bounded_raking,
     kl_distance,
@@ -100,16 +117,29 @@ from microcosm.frame import (
 __all__ = [
     "ADAM",
     "AGING_METHODS",
+    "BOUNDS_LADDER",
+    "COUNT_FORM",
+    "DISTANCE_FORMS",
+    "FIXED_BOUNDS",
     "MARITAL_AGE_BANDS",
+    "MARITAL_LEVELS_CALIBRATED",
     "MARITAL_STATUSES",
+    "MEAN_FORM",
     "RAKING",
+    "RATIO_BOUNDS",
+    "BoundsRung",
+    "CellPooling",
     "DemographicProjection",
     "NestedMargin",
+    "PersonDistance",
     "SeriesProjection",
     "StaticAgingResult",
     "WeightShift",
     "YearProjection",
     "age_band",
+    "cbo_marital_projection",
+    "cbo_population_projection",
+    "five_year_age_pooling",
     "score_predictions",
     "ssa_marital_projection",
     "ssa_population_projection",
@@ -132,6 +162,28 @@ _ADAM_EPOCHS = 256
 _ADAM_LEARNING_RATE = 0.02
 _ADAM_L2_LAMBDA = 0.0
 _ADAM_SEED = 0
+
+#: Raking's distance summed over weight-entity records (the default): a
+#: household moves on the sum of its members' cell multipliers, in logs.
+COUNT_FORM = "count"
+#: Raking's distance summed over persons: a household moves on the mean of its
+#: members' cell multipliers, in logs.
+MEAN_FORM = "mean"
+DISTANCE_FORMS = (COUNT_FORM, MEAN_FORM)
+#: Raking within ``[min_weight_ratio, max_weight_ratio]`` (the default).
+FIXED_BOUNDS = "fixed"
+#: Raking through the bounds ladder (:class:`BoundsRung`).
+BOUNDS_LADDER = "ladder"
+RATIO_BOUNDS = (FIXED_BOUNDS, BOUNDS_LADDER)
+#: The ladder's box around a year's cell growth range ``[g_min, g_max]``:
+#: ``[0.8 g_min, 1.25 g_max]``, kept within ``[0, 1]`` below and at least 1
+#: above. The multipliers are judgment, to be confirmed on a real build.
+LADDER_BOX_MULTIPLIERS = (0.8, 1.25)
+#: The ladder's wide rung, widened further if the box already reaches past it.
+LADDER_WIDE_BOUNDS = (1.0 / 3.0, 3.0)
+#: The frame metadata key a base sets once its marital levels are calibrated
+#: (microcosm#1212). A projection-anchored marital margin needs it.
+MARITAL_LEVELS_CALIBRATED = "marital_levels_calibrated"
 
 #: A weight whose ratio to its base value moves by more than this counts as
 #: changed in :attr:`WeightShift.share_changed`.
@@ -232,10 +284,17 @@ class NestedMargin:
     Under ``anchor="frame"`` a cell's raw target is its base-year weighted
     count times the projection's growth for that cell, so the frame's own
     split is kept and only the projected change in it is applied.
+
+    ``projection_anchor_requires`` names a frame metadata key that must be
+    true before the margin may run with ``anchor="projection"``, which would
+    impose the projection's level on the frame's split. The marital readers
+    set it to :data:`MARITAL_LEVELS_CALIBRATED`: the base's marital levels are
+    wrong until microcosm#1212 is fixed.
     """
 
     projection: DemographicProjection
     within: tuple[str, ...]
+    projection_anchor_requires: str | None = None
 
     def __post_init__(self) -> None:
         within = tuple(self.within)
@@ -254,6 +313,55 @@ class NestedMargin:
                 "split each parent group."
             )
         object.__setattr__(self, "within", within)
+
+
+@dataclass(frozen=True)
+class CellPooling:
+    """The order in which the bounds ladder pools demographic cells.
+
+    Pooling step ``k`` merges each of the first ``k`` groups of ``column``
+    values into one cell, within every combination of the other cell columns
+    (for age and sex cells: within each sex). Groups must be disjoint and hold
+    at least two values each.
+    """
+
+    column: str
+    groups: tuple[tuple[object, ...], ...]
+
+    def __post_init__(self) -> None:
+        groups = tuple(tuple(group) for group in self.groups)
+        if not groups:
+            raise ValueError("CellPooling needs at least one group.")
+        seen: set[object] = set()
+        for group in groups:
+            if len(group) < 2:
+                raise ValueError(
+                    f"Each CellPooling group pools at least two values: {group}."
+                )
+            if seen & set(group):
+                raise ValueError("CellPooling groups must be disjoint.")
+            seen |= set(group)
+        object.__setattr__(self, "groups", groups)
+
+
+def five_year_age_pooling(ages: Sequence[int], *, column: str = "age") -> CellPooling:
+    """Single ages pooled into five-year bands (0-4, 5-9, ...), oldest first.
+
+    ``ages`` are the single-year age codes to pool, for CPS-coded cells the
+    ages below the 80-84 band. A band with fewer than two of them is left out.
+    """
+    values = sorted({int(age) for age in ages})
+    if any(age < 0 for age in values):
+        raise ValueError("Ages must be non-negative.")
+    bands: dict[int, list[int]] = {}
+    for age in values:
+        bands.setdefault(age // 5, []).append(age)
+    groups = tuple(
+        tuple(bands[band])
+        for band in sorted(bands, reverse=True)
+        if len(bands[band]) > 1
+    )
+    return CellPooling(column=column, groups=groups)
 
 
 @dataclass(frozen=True)
@@ -310,6 +418,8 @@ class WeightShift:
         chi_square_distance: ``sum((w - d) ** 2 / d) / sum(d)``
             (:func:`~microcosm.calibrate.chi_square_distance`).
         min_ratio, max_ratio: The smallest and largest ``w / d``.
+        p1_ratio, median_ratio, p99_ratio: The 1st, 50th and 99th
+            percentiles of ``w / d`` over records, unweighted.
         effective_sample_size: Kish's ``(sum w) ** 2 / sum(w ** 2)`` for the
             year's weights.
         base_effective_sample_size: The same for the base-year weights.
@@ -328,15 +438,27 @@ class WeightShift:
     base_effective_sample_size: float
     share_changed: float
     max_margin_error: float | None
+    p1_ratio: float
+    median_ratio: float
+    p99_ratio: float
+
+    @property
+    def effective_sample_size_ratio(self) -> float:
+        """The year's Kish effective sample size over the base year's."""
+        return self.effective_sample_size / self.base_effective_sample_size
 
     def to_dict(self) -> dict[str, float | None]:
         return {
             "kl_distance": self.kl_distance,
             "chi_square_distance": self.chi_square_distance,
             "min_ratio": self.min_ratio,
+            "p1_ratio": self.p1_ratio,
+            "median_ratio": self.median_ratio,
+            "p99_ratio": self.p99_ratio,
             "max_ratio": self.max_ratio,
             "effective_sample_size": self.effective_sample_size,
             "base_effective_sample_size": self.base_effective_sample_size,
+            "effective_sample_size_ratio": self.effective_sample_size_ratio,
             "share_changed": self.share_changed,
             "max_margin_error": self.max_margin_error,
         }
@@ -385,7 +507,86 @@ def weight_shift(
         base_effective_sample_size=effective_sample_size(base),
         share_changed=float(np.mean(np.abs(ratio - 1.0) > CHANGED_RATIO)),
         max_margin_error=max(errors) if errors else None,
+        p1_ratio=float(np.quantile(ratio, 0.01)),
+        median_ratio=float(np.quantile(ratio, 0.5)),
+        p99_ratio=float(np.quantile(ratio, 0.99)),
     )
+
+
+@dataclass(frozen=True)
+class BoundsRung:
+    """Which rung of the bounds ladder gave a year's weights.
+
+    The rungs: (1) solve unbounded; (2) keep it if every ratio lies in the
+    box; (3) solve within the box; (4) solve within the wide bounds; (5) pool
+    cells (:class:`CellPooling`) one step at a time, retrying (1) to (4) at
+    each step; (6) otherwise the year fails.
+
+    Attributes:
+        rung: 2, 3, 4 or 5.
+        bounds: ``"unbounded"``, ``"box"`` or ``"wide"``: the bounds of the
+            kept solve (at rung 5, at the kept pooling step).
+        lower, upper: The kept solve's ratio bounds (``0`` and ``inf`` when
+            unbounded).
+        box: The year's box ``(L, U)``.
+        growth_range: The smallest and largest target-to-base ratio over the
+            year's targeted demographic cells.
+        pooled: The pooled cells' labels at the kept step (empty below rung
+            5).
+        attempts: Every solve tried, in order, with its outcome.
+    """
+
+    rung: int
+    bounds: str
+    lower: float
+    upper: float
+    box: tuple[float, float]
+    growth_range: tuple[float, float]
+    pooled: tuple[str, ...]
+    attempts: tuple[Mapping[str, object], ...]
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "rung": self.rung,
+            "bounds": self.bounds,
+            "lower": self.lower,
+            "upper": self.upper if math.isfinite(self.upper) else None,
+            "box": list(self.box),
+            "growth_range": list(self.growth_range),
+            "pooled": list(self.pooled),
+            "attempts": [dict(attempt) for attempt in self.attempts],
+        }
+
+
+@dataclass(frozen=True)
+class PersonDistance:
+    """A year's weight shift measured over persons, beside its lower bound.
+
+    Each person carries their weight-entity record's weight, and every
+    distance is a sum over persons divided by the base person total, as in
+    :class:`WeightShift`. The bounds are the distances of person-level weights
+    (each person free to move alone) that meet the same cells: no
+    household weights that meet them can sit closer to the base. The KL bound
+    comes from unbounded raking, the chi-square bound from linear calibration.
+
+    Attributes:
+        kl_distance, chi_square_distance: The year's weights.
+        kl_lower_bound, chi_square_lower_bound: The bounds, or ``None`` when
+            no person-level weights meet the cells.
+    """
+
+    kl_distance: float
+    chi_square_distance: float
+    kl_lower_bound: float | None
+    chi_square_lower_bound: float | None
+
+    def to_dict(self) -> dict[str, float | None]:
+        return {
+            "kl_distance": self.kl_distance,
+            "chi_square_distance": self.chi_square_distance,
+            "kl_lower_bound": self.kl_lower_bound,
+            "chi_square_lower_bound": self.chi_square_lower_bound,
+        }
 
 
 @dataclass(frozen=True)
@@ -406,6 +607,12 @@ class YearProjection:
             loss at the base and at the raked weights.
         nested_fit: One fit table per :class:`NestedMargin`, in order, with
             the same columns as :attr:`demographic_fit`.
+        bounds: Under ``ratio_bounds="ladder"``, the rung the weights came
+            from; otherwise ``None``.
+        person_distance: The year's :class:`PersonDistance`.
+        skipped_cells: The demographic cells the year could not target, with
+            the projection's count for each, its share of the projection's
+            total, and the reason.
     """
 
     year: int
@@ -414,6 +621,9 @@ class YearProjection:
     demographic_fit: pd.DataFrame
     calibration: CalibrationResult
     nested_fit: tuple[pd.DataFrame, ...] = ()
+    bounds: BoundsRung | None = None
+    person_distance: PersonDistance | None = None
+    skipped_cells: pd.DataFrame | None = None
 
     @property
     def fraction_within_10pct(self) -> float:
@@ -535,6 +745,9 @@ def static_aging(
     margin_tolerance: float | None = None,
     max_iterations: int | None = None,
     nested: Sequence[NestedMargin] = (),
+    distance_form: str | None = None,
+    ratio_bounds: str | None = None,
+    pooling: CellPooling | None = None,
 ) -> StaticAgingResult:
     """Project ``frame`` from ``base_year`` to each of ``years``.
 
@@ -574,15 +787,31 @@ def static_aging(
             leave (unset: 1e-9) and the cap on Newton iterations (unset: 100).
         nested: Margins that refine the demographic cells; see
             :class:`NestedMargin`.
+        distance_form: ``method="raking"`` only. ``"count"`` (unset) sums the
+            distance over weight-entity records; ``"mean"`` sums it over
+            persons, so a record moves on its members' mean cell multiplier.
+        ratio_bounds: ``method="raking"`` only. ``"fixed"`` (unset) rakes
+            within ``[min_weight_ratio, max_weight_ratio]``; ``"ladder"`` runs
+            the bounds ladder (:class:`BoundsRung`) and needs
+            ``max_weight_ratio=None`` and no ``min_weight_ratio``.
+        pooling: ``ratio_bounds="ladder"`` only. The order in which the
+            ladder's last rung pools demographic cells; unset, the ladder
+            fails after its wide rung.
 
     Returns:
         A :class:`StaticAgingResult` with one :class:`YearProjection` per year.
 
     Raises:
         RakingInfeasibleError: Under ``method="raking"``, when no weights
-            within the ratio bounds meet a year's cells.
-        RakingConvergenceError: Under ``method="raking"``, when the cells are
-            feasible but the solver stopped before meeting them.
+            within the ratio bounds meet a year's cells, when every rung of
+            the ladder fails, or when ``anchor="projection"`` gives a positive
+            target to a cell no record holds.
+        RakingConvergenceError: Under ``method="raking"`` with fixed bounds,
+            when the cells are feasible but the solver stopped before meeting
+            them.
+        ValueError: When a projection-anchored :class:`NestedMargin` needs a
+            frame metadata flag the frame lacks, or a nested margin's parent
+            groups hold persons outside its cells.
     """
     if anchor not in ("frame", "projection"):
         raise ValueError(f"anchor must be 'frame' or 'projection', got {anchor!r}.")
@@ -599,6 +828,9 @@ def static_aging(
         "min_weight_ratio": min_weight_ratio,
         "margin_tolerance": margin_tolerance,
         "max_iterations": max_iterations,
+        "distance_form": distance_form,
+        "ratio_bounds": ratio_bounds,
+        "pooling": pooling,
     }
     unused = adam_only if method == RAKING else raking_only
     passed = sorted(name for name, value in unused.items() if value is not None)
@@ -609,6 +841,30 @@ def static_aging(
             f"method={method!r}."
         )
     if method == RAKING:
+        distance_form = COUNT_FORM if distance_form is None else distance_form
+        if distance_form not in DISTANCE_FORMS:
+            raise ValueError(
+                f"distance_form must be one of {DISTANCE_FORMS}, got {distance_form!r}."
+            )
+        ratio_bounds = FIXED_BOUNDS if ratio_bounds is None else ratio_bounds
+        if ratio_bounds not in RATIO_BOUNDS:
+            raise ValueError(
+                f"ratio_bounds must be one of {RATIO_BOUNDS}, got {ratio_bounds!r}."
+            )
+        if ratio_bounds == BOUNDS_LADDER and (
+            min_weight_ratio is not None or max_weight_ratio is not None
+        ):
+            raise ValueError(
+                "ratio_bounds='ladder' sets each year's bounds itself; pass "
+                "max_weight_ratio=None and leave min_weight_ratio unset."
+            )
+        if pooling is not None and ratio_bounds != BOUNDS_LADDER:
+            raise ValueError("pooling applies only to ratio_bounds='ladder'.")
+        if pooling is not None and pooling.column not in demographics.cells:
+            raise ValueError(
+                f"pooling column {pooling.column!r} is not a demographic cell "
+                f"column {demographics.cells}."
+            )
         lower = 0.0 if min_weight_ratio is None else float(min_weight_ratio)
         upper = math.inf if max_weight_ratio is None else float(max_weight_ratio)
         if not (math.isfinite(lower) and 0.0 <= lower <= 1.0):
@@ -649,6 +905,17 @@ def static_aging(
             )
         frame.column_entity(column)  # raises if the column is absent
     nested = tuple(nested)
+    if anchor == "projection":
+        for margin in nested:
+            flag = margin.projection_anchor_requires
+            if flag is not None and not frame.metadata.get(flag):
+                raise ValueError(
+                    f"anchor='projection' would impose {margin.projection.source or 'the nested projection'}'s "
+                    f"levels on the frame's split, which needs frame metadata "
+                    f"{flag!r} to be true (the base's marital levels are not "
+                    "calibrated until microcosm#1212 is fixed). Use "
+                    "anchor='frame', which applies only the projected growth."
+                )
     if anchor == "frame":
         for projection in (demographics, *(margin.projection for margin in nested)):
             if base_year not in projection.years:
@@ -687,12 +954,43 @@ def static_aging(
         for margin in nested
     ]
 
+    base_cell_frame = base_cells[list(demographics.cells)]
+    if pooling is not None:
+        present = set(base_cell_frame[pooling.column].tolist())
+        absent = sorted(
+            {value for group in pooling.groups for value in group} - present, key=str
+        )
+        if absent:
+            raise ValueError(
+                f"pooling names {pooling.column} values the projection lacks: "
+                f"{absent[:10]}."
+            )
+    levels = [
+        _pooled_cells(
+            base_cell_frame,
+            demographics.cells,
+            pooling,
+            level,
+            masks,
+            cell_counts,
+            labels,
+        )
+        for level in range(1 + (len(pooling.groups) if pooling is not None else 0))
+    ]
+    person_counts = np.bincount(positions, minlength=n_groups).astype(np.float64)
+    distance_scale = (
+        np.maximum(person_counts, 1.0)
+        if method == RAKING and distance_form == MEAN_FORM
+        else None
+    )
+    household_base = np.asarray(
+        frame.weights_for(weight_entity).values, dtype=np.float64
+    )
+
     projections = []
     for year in years:
         cells = demographics.for_year(year)
-        if not cells[list(demographics.cells)].equals(
-            base_cells[list(demographics.cells)]
-        ):
+        if not cells[list(demographics.cells)].equals(base_cell_frame):
             raise ValueError("Demographic cells differ between years.")
         projected = cells[COUNT].to_numpy()
         if anchor == "frame":
@@ -705,53 +1003,86 @@ def static_aging(
             target_counts = base_counts * growth
         else:
             target_counts = projected
-        targets = []
-        columns = []
-        for label, counts, value, base_count in zip(
-            labels, cell_counts, target_counts, base_counts, strict=True
-        ):
-            if counts.sum() == 0:
-                continue  # no record supports this cell; it cannot be targeted
-            if method == RAKING and base_count == 0.0 and value == 0.0:
-                continue  # only zero-weight records: raking keeps them at zero
-            targets.append(
-                Target(
-                    name=f"population[{label}]",
-                    entity=weight_entity,
-                    measure=_constant_measure(counts),
-                    value=float(value),
-                    period=year,
-                    source=demographics.source,
+        if method == RAKING and anchor == "projection":
+            stranded = [
+                label
+                for label, counts, value in zip(
+                    labels, cell_counts, target_counts, strict=True
                 )
-            )
-            columns.append(counts)
+                if counts.sum() == 0 and value > 0
+            ]
+            if stranded:
+                raise RakingInfeasibleError(
+                    "anchor='projection' gives these cells positive targets, but "
+                    "no record holds them, so raking cannot meet them: "
+                    f"{', '.join(stranded[:10])}. Pool them in the projection."
+                )
         nested_years = [
             part.year_targets(year, base_counts, target_counts, method)
             for part in nested_parts
         ]
-        for _, part_targets in nested_years:
-            for target, counts in part_targets:
-                targets.append(target)
-                columns.append(counts)
+        nested_targets = [item for _, items in nested_years for item in items]
+
+        def problem(
+            level: int,
+            year: int = year,
+            target_counts: np.ndarray = target_counts,
+            nested_targets: list = nested_targets,
+        ) -> _YearProblem:
+            return _year_problem(
+                levels[level],
+                target_counts,
+                base_counts,
+                nested_targets,
+                year=year,
+                level=level,
+                method=method,
+                weight_entity=weight_entity,
+                source=demographics.source,
+            )
+
+        skipped = _skipped_cells(
+            base_cell_frame, cells, cell_counts, base_counts, target_counts, method
+        )
         mass_reason = (
             f"static aging: {year} population by {', '.join(demographics.cells)}"
         )
-        if method == RAKING:
+        bounds = None
+        if method == RAKING and ratio_bounds == BOUNDS_LADDER:
+            result, bounds, kept = _ladder(
+                frame,
+                problem,
+                len(levels) - 1,
+                household_base,
+                year=year,
+                weight_entity=weight_entity,
+                mass_reason=mass_reason,
+                tolerance=tolerance,
+                max_iterations=iterations,
+                distance_scale=distance_scale,
+                distance_form=distance_form,
+                growth_range=_growth_range(cell_counts, base_counts, target_counts),
+            )
+        elif method == RAKING:
+            kept = problem(0)
             result = _rake(
                 frame,
-                targets,
-                columns,
+                kept.targets,
+                kept.columns,
                 weight_entity=weight_entity,
                 mass_reason=mass_reason,
                 lower=lower,
                 upper=upper,
                 tolerance=tolerance,
                 max_iterations=iterations,
+                distance_scale=distance_scale,
+                distance_form=distance_form,
             )
         else:
+            kept = problem(0)
             result = calibrate(
                 frame,
-                TargetSet(targets),
+                TargetSet(kept.targets),
                 weight_entity=weight_entity,
                 epochs=epochs,
                 learning_rate=learning_rate,
@@ -766,7 +1097,7 @@ def static_aging(
         achieved = np.array(
             [float((mask * year_person_weights).sum()) for mask in masks]
         )
-        fit = base_cells[list(demographics.cells)].copy()
+        fit = base_cell_frame.copy()
         fit["base"] = base_counts
         fit["target"] = target_counts
         fit["achieved"] = achieved
@@ -783,10 +1114,336 @@ def static_aging(
                 demographic_fit=fit,
                 calibration=result,
                 nested_fit=nested_fit,
+                bounds=bounds,
+                person_distance=_person_distance(
+                    kept, base_weights, year_person_weights
+                ),
+                skipped_cells=skipped,
             )
         )
     return StaticAgingResult(
         base_year=base_year, weight_entity=weight_entity, years=tuple(projections)
+    )
+
+
+@dataclass(frozen=True)
+class _PooledCells:
+    """The demographic cells at one pooling step, ready to target."""
+
+    labels: tuple[str, ...]
+    members: tuple[tuple[int, ...], ...]
+    counts: tuple[np.ndarray, ...]
+    masks: tuple[np.ndarray, ...]
+    pooled: tuple[str, ...]
+
+
+def _pooled_cells(
+    cells: pd.DataFrame,
+    columns: Sequence[str],
+    pooling: CellPooling | None,
+    level: int,
+    masks: Sequence[np.ndarray],
+    cell_counts: Sequence[np.ndarray],
+    cell_labels: Sequence[str],
+) -> _PooledCells:
+    """Merge the first ``level`` pooling groups, within the other columns.
+
+    Unpooled cells keep their order and label (``cell_labels``), so step 0
+    targets exactly the cells static aging always has; a pooled cell takes
+    the place of its first member, and its label gives the pooled column's
+    range.
+    """
+    merged: dict[object, int] = {}
+    if pooling is not None:
+        for index, group in enumerate(pooling.groups[:level]):
+            for value in group:
+                merged[value] = index
+    keys: dict[tuple, list[int]] = {}
+    for position, row in enumerate(cells[list(columns)].itertuples(index=False)):
+        key = tuple(
+            ("pooled", merged[value])
+            if pooling is not None and column == pooling.column and value in merged
+            else (column, value)
+            for column, value in zip(columns, row, strict=True)
+        )
+        keys.setdefault(key, []).append(position)
+    labels: list[str] = []
+    pooled: list[str] = []
+    for positions in keys.values():
+        if len(positions) == 1:
+            labels.append(cell_labels[positions[0]])
+            continue
+        rows = cells.iloc[list(positions)]
+        parts = []
+        for column in columns:
+            values = rows[column].tolist()
+            if len(set(values)) == 1:
+                parts.append(f"{column}={values[0]}")
+            else:
+                parts.append(f"{column}={min(values)}..{max(values)}")
+        labels.append(",".join(parts))
+        pooled.append(labels[-1])
+    members = tuple(tuple(positions) for positions in keys.values())
+    return _PooledCells(
+        labels=tuple(labels),
+        members=members,
+        counts=tuple(
+            np.sum([cell_counts[i] for i in group], axis=0) for group in members
+        ),
+        masks=tuple(
+            np.logical_or.reduce([masks[i] for i in group]) for group in members
+        ),
+        pooled=tuple(pooled),
+    )
+
+
+@dataclass(frozen=True)
+class _YearProblem:
+    """One year's targets at one pooling step.
+
+    ``columns`` count each weight-entity record's persons in a target's cell;
+    ``person_masks`` mark the persons themselves.
+    """
+
+    targets: list[Target]
+    columns: list[np.ndarray]
+    person_masks: list[np.ndarray]
+    pooled: tuple[str, ...]
+    level: int
+
+
+def _year_problem(
+    cells: _PooledCells,
+    target_counts: np.ndarray,
+    base_counts: np.ndarray,
+    nested_targets: Sequence[tuple[Target, np.ndarray, np.ndarray]],
+    *,
+    year: int,
+    level: int,
+    method: str,
+    weight_entity: str,
+    source: str,
+) -> _YearProblem:
+    targets: list[Target] = []
+    columns: list[np.ndarray] = []
+    person_masks: list[np.ndarray] = []
+    for label, group, counts, mask in zip(
+        cells.labels, cells.members, cells.counts, cells.masks, strict=True
+    ):
+        value = float(target_counts[list(group)].sum())
+        base = float(base_counts[list(group)].sum())
+        if counts.sum() == 0:
+            continue  # no record supports this cell; it cannot be targeted
+        if method == RAKING and base == 0.0 and value == 0.0:
+            continue  # only zero-weight records: raking keeps them at zero
+        targets.append(
+            Target(
+                name=f"population[{label}]",
+                entity=weight_entity,
+                measure=_constant_measure(counts),
+                value=value,
+                period=year,
+                source=source,
+            )
+        )
+        columns.append(counts)
+        person_masks.append(mask)
+    for target, counts, mask in nested_targets:
+        targets.append(target)
+        columns.append(counts)
+        person_masks.append(mask)
+    return _YearProblem(
+        targets=targets,
+        columns=columns,
+        person_masks=person_masks,
+        pooled=cells.pooled,
+        level=level,
+    )
+
+
+def _skipped_cells(
+    cell_frame: pd.DataFrame,
+    cells: pd.DataFrame,
+    cell_counts: Sequence[np.ndarray],
+    base_counts: np.ndarray,
+    target_counts: np.ndarray,
+    method: str,
+) -> pd.DataFrame:
+    """The demographic cells a year cannot target, with their population share."""
+    projected = cells[COUNT].to_numpy(dtype=np.float64)
+    total = float(projected.sum())
+    rows, reasons = [], []
+    for index, counts in enumerate(cell_counts):
+        if counts.sum() == 0:
+            reasons.append("no record holds the cell")
+        elif (
+            method == RAKING
+            and base_counts[index] == 0.0
+            and target_counts[index] == 0.0
+        ):
+            reasons.append("only zero-weight records hold the cell")
+        else:
+            continue
+        rows.append(index)
+    skipped = cell_frame.iloc[rows].reset_index(drop=True)
+    skipped["projected"] = projected[rows]
+    skipped["share"] = projected[rows] / total if total > 0 else np.nan
+    skipped["reason"] = reasons
+    return skipped
+
+
+def _growth_range(
+    cell_counts: Sequence[np.ndarray],
+    base_counts: np.ndarray,
+    target_counts: np.ndarray,
+) -> tuple[float, float]:
+    """The year's cell growth range: target over base, over targetable cells.
+
+    A cell counts when a record holds it and its base weighted count is
+    positive. With no such cell the range is (1, 1).
+    """
+    held = np.array([counts.sum() > 0 for counts in cell_counts], dtype=bool)
+    usable = held & (base_counts > 0.0)
+    if not usable.any():
+        return 1.0, 1.0
+    ratio = target_counts[usable] / base_counts[usable]
+    return float(ratio.min()), float(ratio.max())
+
+
+def _ladder(
+    frame: Frame,
+    problem: Callable[[int], _YearProblem],
+    steps: int,
+    base: np.ndarray,
+    *,
+    year: int,
+    weight_entity: str,
+    mass_reason: str,
+    tolerance: float,
+    max_iterations: int,
+    distance_scale: np.ndarray | None,
+    distance_form: str,
+    growth_range: tuple[float, float],
+) -> tuple[CalibrationResult, BoundsRung, _YearProblem]:
+    """Run the bounds ladder for one year (see :class:`BoundsRung`)."""
+    low, high = growth_range
+    box = (
+        min(LADDER_BOX_MULTIPLIERS[0] * low, 1.0),
+        max(LADDER_BOX_MULTIPLIERS[1] * high, 1.0),
+    )
+    wide = (min(LADDER_WIDE_BOUNDS[0], box[0]), max(LADDER_WIDE_BOUNDS[1], box[1]))
+    rungs = [("unbounded", 0.0, math.inf), ("box", *box)]
+    if wide != box:
+        rungs.append(("wide", *wide))
+    supported = base > 0.0
+    attempts: list[dict[str, object]] = []
+    for level in range(steps + 1):
+        current = problem(level)
+        for name, lower, upper in rungs:
+            attempt: dict[str, object] = {
+                "pooling_step": level,
+                "bounds": name,
+                "lower": lower,
+                "upper": upper if math.isfinite(upper) else None,
+            }
+            try:
+                result = _rake(
+                    frame,
+                    current.targets,
+                    current.columns,
+                    weight_entity=weight_entity,
+                    mass_reason=mass_reason,
+                    lower=lower,
+                    upper=upper,
+                    tolerance=tolerance,
+                    max_iterations=max_iterations,
+                    distance_scale=distance_scale,
+                    distance_form=distance_form,
+                )
+            except RakingError as error:
+                attempt["outcome"] = f"{type(error).__name__}: {error}"
+                attempts.append(attempt)
+                if name == "unbounded" and isinstance(error, RakingInfeasibleError):
+                    break  # no bounds can help: pool the next step
+                continue
+            if name == "unbounded":
+                ratio = result.weights[supported] / base[supported]
+                if ratio.min() < box[0] * (1 - 1e-12) or ratio.max() > box[1] * (
+                    1 + 1e-12
+                ):
+                    attempt["outcome"] = (
+                        f"ratios {ratio.min():.6g} to {ratio.max():.6g} leave the "
+                        f"box [{box[0]:.6g}, {box[1]:.6g}]"
+                    )
+                    attempts.append(attempt)
+                    continue
+            attempt["outcome"] = "kept"
+            attempts.append(attempt)
+            rung = 5 if level else {"unbounded": 2, "box": 3, "wide": 4}[name]
+            return (
+                result,
+                BoundsRung(
+                    rung=rung,
+                    bounds=name,
+                    lower=lower,
+                    upper=upper,
+                    box=box,
+                    growth_range=growth_range,
+                    pooled=current.pooled,
+                    attempts=tuple(attempts),
+                ),
+                current,
+            )
+    shown = "; ".join(
+        f"step {a['pooling_step']} {a['bounds']}: {a['outcome']}" for a in attempts
+    )
+    raise RakingInfeasibleError(
+        f"{year}: every rung of the bounds ladder failed (rung 6). {shown}"
+    )
+
+
+def _person_distance(
+    problem: _YearProblem, base_weights: np.ndarray, weights: np.ndarray
+) -> PersonDistance:
+    """The year's distance over persons, beside the person-level bounds."""
+    values = np.array([target.value for target in problem.targets], dtype=np.float64)
+    if values.size == 0:
+        return PersonDistance(
+            kl_distance=kl_distance(weights, base_weights),
+            chi_square_distance=chi_square_distance(weights, base_weights),
+            kl_lower_bound=None,
+            chi_square_lower_bound=None,
+        )
+    rows = np.concatenate([np.flatnonzero(mask) for mask in problem.person_masks])
+    cols = np.concatenate(
+        [
+            np.full(int(mask.sum()), index, dtype=np.int64)
+            for index, mask in enumerate(problem.person_masks)
+        ]
+    )
+    matrix = sparse.csr_matrix(
+        (np.ones(rows.size), (rows, cols)),
+        shape=(base_weights.size, len(problem.person_masks)),
+    )
+    try:
+        bound = bounded_raking(matrix, values, base_weights)
+        kl_bound: float | None = kl_distance(bound.weights, base_weights)
+    except RakingError:
+        kl_bound = None
+    # Linear calibration: r = 1 + x' mu minimizes sum d (r - 1)^2 subject to
+    # X'(d r) = T, so (X' D X) mu = T - X' d; lstsq handles nested redundancy.
+    gram = (matrix.T @ matrix.multiply(base_weights[:, None])).toarray()
+    gap = values - matrix.T @ base_weights
+    mu, *_ = np.linalg.lstsq(gram, gap, rcond=None)
+    if np.allclose(gram @ mu, gap, rtol=1e-8, atol=1e-8 * np.abs(values).max()):
+        chi_bound: float | None = float(mu @ gram @ mu) / float(base_weights.sum())
+    else:
+        chi_bound = None
+    return PersonDistance(
+        kl_distance=kl_distance(weights, base_weights),
+        chi_square_distance=chi_square_distance(weights, base_weights),
+        kl_lower_bound=kl_bound,
+        chi_square_lower_bound=chi_bound,
     )
 
 
@@ -801,6 +1458,8 @@ def _rake(
     upper: float,
     tolerance: float,
     max_iterations: int,
+    distance_scale: np.ndarray | None = None,
+    distance_form: str = COUNT_FORM,
 ) -> CalibrationResult:
     """One year's bounded raking, recorded as a :class:`CalibrationResult`."""
     values = np.array([target.value for target in targets], dtype=np.float64)
@@ -834,6 +1493,7 @@ def _rake(
         tolerance=tolerance,
         max_iterations=max_iterations,
         names=names,
+        distance_scale=distance_scale,
     )
     scales = default_target_loss_scales(values)
     losses = [
@@ -861,6 +1521,7 @@ def _rake(
         options={
             "method": RAKING,
             "distance": "kl",
+            "distance_form": distance_form,
             "mass": FREE_MASS,
             "mass_reason": mass_reason,
             "min_weight_ratio": lower,
@@ -933,6 +1594,20 @@ class _NestedPart:
                     f"demographic cell {index}; each demographic cell must fall "
                     "in one parent group."
                 )
+        covered = np.zeros(len(person), dtype=bool)
+        for mask in masks:
+            covered |= mask
+        uncovered = (person_parent >= 0) & ((person_main < 0) | ~covered)
+        if uncovered.any():
+            raise ValueError(
+                f"{int(uncovered.sum())} persons in NestedMargin parent groups "
+                f"{tuple(within)} fall in no demographic cell or in no nested "
+                "cell. The nested targets split each parent group's whole "
+                "demographic target across its nested cells, so they would push "
+                "those persons' households towards zero weight. Give every such "
+                "person a nested cell (for example a status the projection "
+                "carries), or leave them out of the parent groups."
+            )
         return cls(
             margin=margin,
             cells=cells,
@@ -966,9 +1641,10 @@ class _NestedPart:
         main_base: np.ndarray,
         main_targets: np.ndarray,
         method: str,
-    ) -> tuple[np.ndarray, list[tuple[Target, np.ndarray]]]:
+    ) -> tuple[np.ndarray, list[tuple[Target, np.ndarray, np.ndarray]]]:
         """Every cell's target this year, scaled within its parent group, and
-        the targets for the cells that can be targeted."""
+        the targets for the cells that can be targeted, each with its count
+        column and person mask."""
         projection = self.margin.projection
         cells = projection.for_year(year)
         cell_columns = list(projection.cells)
@@ -1043,6 +1719,7 @@ class _NestedPart:
                         source=projection.source,
                     ),
                     counts,
+                    self.masks[index],
                 )
             )
         return values, result
@@ -1205,27 +1882,13 @@ def ssa_population_projection(
     ASEC coding, pass ``age_bands={80: 84}`` alongside ``age_top=85``.
     Bands must not overlap each other or the open-ended top-coded cell.
     """
-    bands = sorted((age_bands or {}).items())
-    previous_upper = -1
-    for lower, upper in bands:
-        if (
-            not isinstance(lower, (int, np.integer))
-            or not isinstance(upper, (int, np.integer))
-            or not 0 <= lower <= upper < age_top
-            or lower <= previous_upper
-        ):
-            raise ValueError(
-                "age_bands must contain disjoint integer ranges below age_top."
-            )
-        previous_upper = upper
+    bands = _checked_age_bands(age_bands, age_top)
     table = pd.read_csv(path)
     required = {"Year", "Age", "M Tot", "F Tot"}
     missing = sorted(required - set(table.columns))
     if missing:
         raise ValueError(f"SSA population file is missing columns {missing}.")
-    age = table["Age"].astype(int).clip(upper=age_top)
-    for lower, upper in bands:
-        age = age.mask(age.between(lower, upper), lower)
+    age = _pooled_ages(table["Age"].astype(int), bands, age_top)
     long = pd.concat(
         [
             pd.DataFrame(
@@ -1244,6 +1907,165 @@ def ssa_population_projection(
         counts=counts,
         cells=(age_column, sex_column),
         source=f"SSA Trustees Report population projection ({Path(path).name})",
+    )
+
+
+def _checked_age_bands(
+    age_bands: Mapping[int, int] | None, age_top: int
+) -> list[tuple[int, int]]:
+    bands = sorted((age_bands or {}).items())
+    previous_upper = -1
+    for lower, upper in bands:
+        if (
+            not isinstance(lower, (int, np.integer))
+            or not isinstance(upper, (int, np.integer))
+            or not 0 <= lower <= upper < age_top
+            or lower <= previous_upper
+        ):
+            raise ValueError(
+                "age_bands must contain disjoint integer ranges below age_top."
+            )
+        previous_upper = upper
+    return bands
+
+
+def _pooled_ages(
+    age: pd.Series, bands: Sequence[tuple[int, int]], age_top: int
+) -> pd.Series:
+    age = age.clip(upper=age_top)
+    for lower, upper in bands:
+        age = age.mask(age.between(lower, upper), lower)
+    return age
+
+
+#: CBO's SS-area marital codes, mapped to :data:`MARITAL_STATUSES`.
+_CBO_MARITAL = {
+    "single": "never_married",
+    "married": "married",
+    "widowed": "widowed",
+    "divorced": "divorced",
+}
+_CBO_SEX = {"female": True, "male": False}
+
+
+def _read_cbo_ss_area(path: str | Path) -> pd.DataFrame:
+    """CBO's Social Security area population file in long form.
+
+    The file (``ss_area_population_<vintage>.csv`` in US-CBO/cbo-data) has
+    ``year``, ``age`` (``"0"`` to ``"99"`` and ``"100+"``), ``marital``,
+    ``sex`` and ``number_of_people`` (persons). Returns ``year``, ``age``
+    (100 for ``"100+"``), ``female``, ``marital`` (a
+    :data:`MARITAL_STATUSES` value) and ``count``.
+    """
+    table = pd.read_csv(path, dtype={"age": str, "marital": str, "sex": str})
+    required = {"year", "age", "marital", "sex", "number_of_people"}
+    missing = sorted(required - set(table.columns))
+    if missing:
+        raise ValueError(f"CBO SS-area population file is missing columns {missing}.")
+    ages = table["age"].str.strip()
+    top = ages.str.endswith("+")
+    numeric = pd.to_numeric(ages.str.rstrip("+"), errors="coerce")
+    if numeric.isna().any() or (numeric < 0).any():
+        bad = sorted(set(ages[numeric.isna() | (numeric < 0)]))[:10]
+        raise ValueError(f"CBO SS-area population file has unreadable ages {bad}.")
+    if top.sum() and numeric[top].nunique() != 1:
+        raise ValueError("CBO SS-area population file has more than one top age.")
+    for column, codes in (("marital", _CBO_MARITAL), ("sex", _CBO_SEX)):
+        unknown = sorted(set(table[column]) - set(codes))
+        if unknown:
+            raise ValueError(
+                f"CBO SS-area population file has unknown {column} codes {unknown}."
+            )
+    counts = table["number_of_people"].astype(float)
+    if not np.isfinite(counts).all() or (counts < 0).any():
+        raise ValueError(
+            "CBO SS-area population file has negative or non-finite counts."
+        )
+    return pd.DataFrame(
+        {
+            YEAR: table["year"].astype(int),
+            "age": numeric.astype(int),
+            "female": table["sex"].map(_CBO_SEX).astype(bool),
+            "marital": table["marital"].map(_CBO_MARITAL),
+            COUNT: counts,
+        }
+    )
+
+
+def cbo_population_projection(
+    path: str | Path,
+    *,
+    age_top: int = 85,
+    age_bands: Mapping[int, int] | None = None,
+    sex_column: str = "is_female",
+    age_column: str = "age",
+) -> DemographicProjection:
+    """Read CBO's Social Security area population projection into cells.
+
+    The file is CBO's demographic projection by single year of age, sex and
+    marital status (``ss_area_population_2026-01.csv`` for the January 2026
+    baseline; see :func:`_read_cbo_ss_area`). Marital status is summed out.
+    ``age_top`` and ``age_bands`` pool ages as in
+    :func:`ssa_population_projection`, so the cells match the SSA reader's.
+    """
+    bands = _checked_age_bands(age_bands, age_top)
+    table = _read_cbo_ss_area(path)
+    long = pd.DataFrame(
+        {
+            YEAR: table[YEAR],
+            age_column: _pooled_ages(table["age"], bands, age_top),
+            sex_column: table["female"],
+            COUNT: table[COUNT],
+        }
+    )
+    counts = long.groupby([YEAR, age_column, sex_column], as_index=False)[COUNT].sum()
+    return DemographicProjection(
+        counts=counts,
+        cells=(age_column, sex_column),
+        source=f"CBO Social Security area population projection ({Path(path).name})",
+    )
+
+
+def cbo_marital_projection(
+    path: str | Path,
+    *,
+    age_bands: Sequence[int] = MARITAL_AGE_BANDS,
+    sex_column: str = "is_female",
+    band_column: str = "marital_age_band",
+    marital_column: str = "marital_status",
+) -> NestedMargin:
+    """Read CBO's SS-area projection by age band, sex and marital status.
+
+    The same nested margin as :func:`ssa_marital_projection`, from CBO's file
+    (:func:`_read_cbo_ss_area`); CBO's ``single`` is never married.
+    """
+    edges = _checked_band_edges(age_bands)
+    table = _read_cbo_ss_area(path)
+    band = age_band(table["age"].to_numpy(), edges.tolist())
+    keep = band >= 0
+    long = pd.DataFrame(
+        {
+            YEAR: table[YEAR].to_numpy()[keep],
+            band_column: band[keep],
+            sex_column: table["female"].to_numpy()[keep],
+            marital_column: table["marital"].to_numpy()[keep],
+            COUNT: table[COUNT].to_numpy()[keep],
+        }
+    )
+    counts = long.groupby(
+        [YEAR, band_column, sex_column, marital_column], as_index=False
+    )[COUNT].sum()
+    return NestedMargin(
+        projection=DemographicProjection(
+            counts=counts,
+            cells=(band_column, sex_column, marital_column),
+            source=(
+                "CBO Social Security area population projection by marital "
+                f"status ({Path(path).name})"
+            ),
+        ),
+        within=(band_column, sex_column),
+        projection_anchor_requires=MARITAL_LEVELS_CALIBRATED,
     )
 
 
@@ -1336,4 +2158,5 @@ def ssa_marital_projection(
             ),
         ),
         within=(band_column, sex_column),
+        projection_anchor_requires=MARITAL_LEVELS_CALIBRATED,
     )

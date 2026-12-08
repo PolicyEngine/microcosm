@@ -9,7 +9,9 @@ predictions the projected frame makes and are never fed back.
 
 from __future__ import annotations
 
+import dataclasses
 import importlib
+import json
 
 import numpy as np
 import pandas as pd
@@ -17,17 +19,26 @@ import pytest
 
 from microcosm.calibrate import (
     ADAM,
+    BOUNDS_LADDER,
+    COUNT_FORM,
     FREE_MASS,
     L2_BASIS_CHI_SQUARE,
     MARITAL_AGE_BANDS,
+    MARITAL_LEVELS_CALIBRATED,
     MARITAL_STATUSES,
+    MEAN_FORM,
     RAKING,
+    CellPooling,
     DemographicProjection,
     NestedMargin,
     RakingInfeasibleError,
     SeriesProjection,
     age_band,
     bounded_raking,
+    cbo_marital_projection,
+    cbo_population_projection,
+    chi_square_distance,
+    five_year_age_pooling,
     kl_distance,
     score_predictions,
     ssa_marital_projection,
@@ -967,15 +978,26 @@ def test_weight_shift_statistics() -> None:
     assert shift.effective_sample_size == pytest.approx(36.0 / 14.0)
     assert shift.base_effective_sample_size == pytest.approx(49.0 / 21.0)
     assert shift.share_changed == pytest.approx(2.0 / 3.0)
+    # Ratios 0.5, 1.0 and 1.5 over the three supported records, unweighted.
+    assert shift.p1_ratio == pytest.approx(0.51)
+    assert shift.median_ratio == pytest.approx(1.0)
+    assert shift.p99_ratio == pytest.approx(1.49)
+    assert shift.effective_sample_size_ratio == pytest.approx(
+        (36.0 / 14.0) / (49.0 / 21.0)
+    )
     # Rows without base support or with a zero target are not scored.
     assert shift.max_margin_error == pytest.approx(0.1)
     assert set(shift.to_dict()) == {
         "kl_distance",
         "chi_square_distance",
         "min_ratio",
+        "p1_ratio",
+        "median_ratio",
+        "p99_ratio",
         "max_ratio",
         "effective_sample_size",
         "base_effective_sample_size",
+        "effective_sample_size_ratio",
         "share_changed",
         "max_margin_error",
     }
@@ -1219,6 +1241,7 @@ def test_ssa_marital_projection_parses_bands_and_statuses(tmp_path) -> None:
     ]["count"].item()
     assert widowed_women_15 == pytest.approx(10 * 5)
     assert "marital status" in projection.source
+    assert margin.projection_anchor_requires == MARITAL_LEVELS_CALIBRATED
 
 
 def test_ssa_marital_projection_requires_marital_columns(tmp_path) -> None:
@@ -1226,3 +1249,498 @@ def test_ssa_marital_projection_requires_marital_columns(tmp_path) -> None:
     _ssa_marital_csv(path).drop(columns=["F Div"]).to_csv(path, index=False)
     with pytest.raises(ValueError, match=r"missing marital-status columns \['F Div'\]"):
         ssa_marital_projection(path)
+
+
+# Distance form, bounds ladder and per-year receipts (microcosm#1950).
+
+
+def _static_aging_module():
+    # The package exports the function under the module's name.
+    return importlib.import_module("microcosm.calibrate.static_aging")
+
+
+def _banded_projection(frame: Frame, growth: float) -> DemographicProjection:
+    """Base-year age-group cells at the frame's own counts, every cell
+    growing by ``growth`` a year."""
+    person = frame.person.assign(w=frame.resolve_weights("person").values)
+    base = (
+        person.groupby(["age_group", "is_female"], as_index=False)["w"]
+        .sum()
+        .rename(columns={"w": "count"})
+    )
+    rows = []
+    for year, power in ((BASE_YEAR, 0), (2025, 1), (2026, 2)):
+        cells = base.copy()
+        cells["count"] = cells["count"] * growth**power
+        cells["year"] = year
+        rows.append(cells)
+    return DemographicProjection(
+        counts=pd.concat(rows), cells=("age_group", "is_female"), source="synthetic"
+    )
+
+
+def _banded_targets(frame: Frame, fit: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
+    """Persons per household and cell, and each cell's target, aligned."""
+    matrix = _household_cell_matrix(frame, ("age_group", "is_female"))
+    keys = fit[["age_group", "is_female"]].astype(str).agg("|".join, axis=1)
+    targets = fit.set_index(keys)["target"].reindex(matrix.columns).to_numpy()
+    return matrix.to_numpy(dtype=float), targets
+
+
+def _ladder(frame: Frame, projection: DemographicProjection, **options):
+    return static_aging(
+        frame,
+        base_year=BASE_YEAR,
+        years=(2026,),
+        demographics=projection,
+        method=RAKING,
+        max_weight_ratio=None,
+        ratio_bounds=BOUNDS_LADDER,
+        **options,
+    ).year(2026)
+
+
+def test_the_mean_form_rakes_with_household_size_as_the_distance_scale() -> None:
+    frame, projection = _banded()
+    common = {
+        "base_year": BASE_YEAR,
+        "years": (2026,),
+        "demographics": projection,
+        "method": RAKING,
+        "max_weight_ratio": 3.0,
+    }
+    mean = static_aging(frame, distance_form=MEAN_FORM, **common).year(2026)
+    count = static_aging(frame, **common).year(2026)
+    counts, targets = _banded_targets(frame, mean.demographic_fit)
+    base = frame.weights_for("household").values
+    members = np.bincount(
+        frame.person["person_household_id"].to_numpy(), minlength=base.size
+    ).astype(float)
+    expected = bounded_raking(counts, targets, base, upper=3.0, distance_scale=members)
+    np.testing.assert_allclose(mean.weights.values, expected.weights, rtol=1e-9)
+    assert mean.calibration.options["distance_form"] == MEAN_FORM
+    assert count.calibration.options["distance_form"] == COUNT_FORM
+    assert not np.allclose(mean.weights.values, count.weights.values)
+
+
+def test_the_ladder_keeps_an_unbounded_solve_inside_the_box() -> None:
+    """Under the mean form, cells that all grow by g give every household
+    ratio g, which lies inside the box."""
+    frame, _ = _banded()
+    year = _ladder(frame, _banded_projection(frame, 1.05), distance_form=MEAN_FORM)
+    base = frame.weights_for("household").values
+    np.testing.assert_allclose(year.weights.values / base, 1.05**2, rtol=1e-8)
+    bounds = year.bounds
+    assert (bounds.rung, bounds.bounds) == (2, "unbounded")
+    assert (bounds.lower, bounds.upper) == (0.0, np.inf)
+    assert bounds.growth_range == pytest.approx((1.1025, 1.1025))
+    assert bounds.box == pytest.approx((0.8 * 1.1025, 1.25 * 1.1025))
+    assert bounds.pooled == ()
+    assert bounds.attempts == (
+        {
+            "pooling_step": 0,
+            "bounds": "unbounded",
+            "lower": 0.0,
+            "upper": None,
+            "outcome": "kept",
+        },
+    )
+    receipt = json.loads(json.dumps(bounds.to_dict()))
+    assert receipt["rung"] == 2
+    assert receipt["upper"] is None
+
+
+def test_the_ladder_box_is_clamped_to_contain_ratio_one() -> None:
+    frame, _ = _banded()
+    year = _ladder(frame, _banded_projection(frame, 0.85), distance_form=MEAN_FORM)
+    # 0.85 ** 2 = 0.7225, and 1.25 * 0.7225 < 1: the box's top is raised to 1.
+    assert year.bounds.box == pytest.approx((0.8 * 0.7225, 1.0))
+    assert year.bounds.rung == 2
+
+
+def _unbounded_max_ratio(frame: Frame, projection: DemographicProjection) -> float:
+    fit = _ladder(frame, projection).demographic_fit
+    counts, targets = _banded_targets(frame, fit)
+    base = frame.weights_for("household").values
+    return float((bounded_raking(counts, targets, base).weights / base).max())
+
+
+def test_the_ladder_solves_within_the_box_when_the_unbounded_solve_leaves_it(
+    monkeypatch,
+) -> None:
+    frame, projection = _banded()
+    # The 65-and-over cells grow 21 percent by 2026; the existing fixture
+    # meets every cell within [0.8, 1.5], so a box with that top is feasible.
+    assert _unbounded_max_ratio(frame, projection) > 1.5
+    monkeypatch.setattr(
+        _static_aging_module(), "LADDER_BOX_MULTIPLIERS", (0.8, 1.5 / 1.21)
+    )
+    year = _ladder(frame, projection)
+    bounds = year.bounds
+    assert (bounds.rung, bounds.bounds) == (3, "box")
+    assert bounds.growth_range == pytest.approx((1.0, 1.21))
+    assert (bounds.lower, bounds.upper) == pytest.approx((0.8, 1.5))
+    assert [attempt["bounds"] for attempt in bounds.attempts] == ["unbounded", "box"]
+    assert "leave the box" in bounds.attempts[0]["outcome"]
+    counts, targets = _banded_targets(frame, year.demographic_fit)
+    base = frame.weights_for("household").values
+    expected = bounded_raking(
+        counts, targets, base, lower=bounds.lower, upper=bounds.upper
+    )
+    np.testing.assert_allclose(year.weights.values, expected.weights, rtol=1e-9)
+
+
+def test_the_ladder_widens_the_box_when_the_box_cannot_meet_the_cells(
+    monkeypatch,
+) -> None:
+    frame, projection = _banded()
+    # A box topping out at 1.2 cannot meet cells that need an average 1.21.
+    monkeypatch.setattr(
+        _static_aging_module(), "LADDER_BOX_MULTIPLIERS", (0.8, 1.2 / 1.21)
+    )
+    year = _ladder(frame, projection)
+    bounds = year.bounds
+    assert (bounds.rung, bounds.bounds) == (4, "wide")
+    assert (bounds.lower, bounds.upper) == (1 / 3, 3.0)
+    outcomes = [attempt["outcome"] for attempt in bounds.attempts]
+    assert outcomes[1].startswith("RakingInfeasibleError")
+    assert outcomes[2] == "kept"
+    counts, targets = _banded_targets(frame, year.demographic_fit)
+    base = frame.weights_for("household").values
+    expected = bounded_raking(counts, targets, base, lower=1 / 3, upper=3.0)
+    np.testing.assert_allclose(year.weights.values, expected.weights, rtol=1e-9)
+
+
+def _infeasible_bounds(monkeypatch) -> None:
+    module = _static_aging_module()
+    monkeypatch.setattr(module, "LADDER_BOX_MULTIPLIERS", (0.8, 1.2 / 1.21))
+    monkeypatch.setattr(module, "LADDER_WIDE_BOUNDS", (0.8, 1.2))
+
+
+def test_the_ladder_pools_cells_in_the_declared_order(monkeypatch) -> None:
+    frame, projection = _banded()
+    _infeasible_bounds(monkeypatch)
+    pooling = CellPooling("age_group", ((0, 18), (35, 50, 65, 75)))
+    year = _ladder(frame, projection, pooling=pooling)
+    bounds = year.bounds
+    assert bounds.rung == 5
+    assert bounds.pooled == (
+        "age_group=0..18,is_female=False",
+        "age_group=0..18,is_female=True",
+        "age_group=35..75,is_female=False",
+        "age_group=35..75,is_female=True",
+    )
+    steps = [attempt["pooling_step"] for attempt in bounds.attempts]
+    assert steps[0] == 0 and steps[-1] == 2 and steps == sorted(steps)
+    assert bounds.attempts[-1]["outcome"] == "kept"
+    base = frame.weights_for("household").values
+    ratio = year.weights.values / base
+    assert ratio.min() >= bounds.lower * (1 - 1e-12)
+    assert ratio.max() <= bounds.upper * (1 + 1e-12)
+    # The pooled cells are met; the single cells inside them are not targeted.
+    fit = year.demographic_fit
+    for female in (False, True):
+        for groups in ((0, 18), (35, 50, 65, 75)):
+            rows = fit[fit["is_female"].eq(female) & fit["age_group"].isin(groups)]
+            assert rows["achieved"].sum() == pytest.approx(
+                rows["target"].sum(), rel=1e-9
+            )
+    assert year.person_distance.kl_distance >= year.person_distance.kl_lower_bound
+
+
+def test_the_ladder_fails_the_year_after_the_last_rung(monkeypatch) -> None:
+    frame, projection = _banded()
+    _infeasible_bounds(monkeypatch)
+    with pytest.raises(RakingInfeasibleError, match=r"(?s)rung 6.*step 0 box"):
+        _ladder(frame, projection)
+
+
+def test_person_distance_sits_on_or_above_the_person_level_bounds(raked) -> None:
+    """With every person in one cell, person-level weights meet the cells
+    by moving each cell's persons by its growth g, so the bounds are
+    sum(B g log g - B g + B) and sum(B (g - 1) ** 2) over the base total."""
+    frame, _, result = raked
+    person_base = frame.resolve_weights("person").values
+    total = person_base.sum()
+    for year in result.years:
+        fit = year.demographic_fit
+        base = fit["base"].to_numpy()
+        growth = fit["target"].to_numpy() / base
+        kl_bound = float((base * (growth * np.log(growth) - growth + 1)).sum()) / total
+        chi_bound = float((base * (growth - 1) ** 2).sum()) / total
+        distance = year.person_distance
+        assert distance.kl_lower_bound == pytest.approx(kl_bound, rel=1e-6)
+        assert distance.chi_square_lower_bound == pytest.approx(chi_bound, rel=1e-9)
+        weights = result.frame_for(frame, year.year).resolve_weights("person").values
+        assert distance.kl_distance == pytest.approx(
+            kl_distance(weights, person_base), rel=1e-12
+        )
+        assert distance.chi_square_distance == pytest.approx(
+            chi_square_distance(weights, person_base), rel=1e-12
+        )
+        assert distance.kl_distance >= distance.kl_lower_bound
+        assert distance.chi_square_distance >= distance.chi_square_lower_bound
+        assert set(distance.to_dict()) == {
+            "kl_distance",
+            "chi_square_distance",
+            "kl_lower_bound",
+            "chi_square_lower_bound",
+        }
+
+
+def test_adam_years_report_person_distance_and_no_rung(aged) -> None:
+    _, result = aged
+    year = result.year(2025)
+    assert year.bounds is None
+    assert year.person_distance.chi_square_lower_bound is not None
+    assert year.person_distance.chi_square_distance > 0.0
+
+
+def _without_old_women(frame: Frame) -> Frame:
+    keep = ~((frame.person["age_group"] == 75) & frame.person["is_female"])
+    return frame.select(keep.to_numpy())
+
+
+def test_skipped_cells_carry_their_projected_share() -> None:
+    frame, projection = _banded()
+    result = static_aging(
+        _without_old_women(frame),
+        base_year=BASE_YEAR,
+        years=(2025,),
+        demographics=projection,
+        method=RAKING,
+        max_weight_ratio=None,
+    )
+    skipped = result.year(2025).skipped_cells
+    assert skipped[["age_group", "is_female"]].to_numpy().tolist() == [[75, True]]
+    cells = projection.for_year(2025)
+    held = cells["age_group"].eq(75) & cells["is_female"]
+    assert skipped["projected"].item() == pytest.approx(cells.loc[held, "count"].item())
+    assert skipped["share"].item() == pytest.approx(
+        cells.loc[held, "count"].item() / cells["count"].sum()
+    )
+    assert skipped["reason"].item() == "no record holds the cell"
+
+
+def test_projection_anchor_raking_refuses_a_cell_no_record_holds() -> None:
+    frame, projection = _banded()
+    with pytest.raises(
+        RakingInfeasibleError, match=r"age_group=75,is_female=True.*Pool them"
+    ):
+        static_aging(
+            _without_old_women(frame),
+            base_year=BASE_YEAR,
+            years=(2025,),
+            demographics=projection,
+            method=RAKING,
+            anchor="projection",
+            max_weight_ratio=None,
+        )
+
+
+@pytest.mark.parametrize("method", [ADAM, RAKING])
+def test_nested_margins_refuse_persons_outside_every_nested_cell(method) -> None:
+    frame, projection = _banded()
+    frame = _with_marital(frame)
+    margin = _marital_margin(frame)
+    status = frame.person["marital_status"].to_numpy().copy()
+    status[np.flatnonzero(frame.person["age"].to_numpy() >= 20)[0]] = "separated"
+    with pytest.raises(
+        ValueError, match="1 persons in NestedMargin parent groups.*no nested cell"
+    ):
+        static_aging(
+            frame.with_columns("person", marital_status=status),
+            base_year=BASE_YEAR,
+            years=(2025,),
+            demographics=projection,
+            nested=(margin,),
+            method=method,
+            max_weight_ratio=3.0,
+        )
+
+
+def test_nested_margins_refuse_persons_outside_every_demographic_cell() -> None:
+    frame, projection = _banded()
+    frame = _with_marital(frame)
+    margin = _marital_margin(frame)
+    counts = projection.counts
+    partial = DemographicProjection(
+        counts=counts[~(counts["age_group"].eq(75) & counts["is_female"])],
+        cells=projection.cells,
+    )
+    with pytest.raises(ValueError, match="fall in no demographic cell"):
+        static_aging(
+            frame,
+            base_year=BASE_YEAR,
+            years=(2025,),
+            demographics=partial,
+            nested=(margin,),
+        )
+
+
+def test_projection_anchor_needs_calibrated_marital_levels() -> None:
+    frame, projection = _banded()
+    frame = _with_marital(frame)
+    margin = dataclasses.replace(
+        _marital_margin(frame), projection_anchor_requires=MARITAL_LEVELS_CALIBRATED
+    )
+    common = {
+        "base_year": BASE_YEAR,
+        "years": (2025,),
+        "demographics": projection,
+        "nested": (margin,),
+        "method": RAKING,
+        "max_weight_ratio": None,
+    }
+    with pytest.raises(ValueError, match="'marital_levels_calibrated'"):
+        static_aging(frame, anchor="projection", **common)
+    # The frame anchor applies only the projected growth, so it needs no flag.
+    static_aging(frame, **common)
+    flagged = Frame(
+        {"person": frame.person, "household": frame.table("household")},
+        SCHEMA,
+        {"household": frame.weights_for("household")},
+        metadata={MARITAL_LEVELS_CALIBRATED: True},
+    )
+    static_aging(flagged, anchor="projection", **common)
+
+
+def test_distance_and_ladder_options_are_checked() -> None:
+    frame, projection = _banded()
+    common = {"base_year": BASE_YEAR, "years": (2025,), "demographics": projection}
+    pooling = CellPooling("age_group", ((65, 75),))
+    with pytest.raises(
+        ValueError,
+        match=r"distance_form, pooling, ratio_bounds apply only to method='raking'",
+    ):
+        static_aging(
+            frame,
+            distance_form=MEAN_FORM,
+            ratio_bounds=BOUNDS_LADDER,
+            pooling=pooling,
+            **common,
+        )
+    with pytest.raises(ValueError, match="distance_form must be one of"):
+        static_aging(frame, method=RAKING, distance_form="median", **common)
+    with pytest.raises(ValueError, match="ratio_bounds must be one of"):
+        static_aging(frame, method=RAKING, ratio_bounds="loose", **common)
+    with pytest.raises(ValueError, match="sets each year's bounds itself"):
+        static_aging(frame, method=RAKING, ratio_bounds=BOUNDS_LADDER, **common)
+    with pytest.raises(ValueError, match="pooling applies only to ratio_bounds"):
+        static_aging(
+            frame, method=RAKING, max_weight_ratio=None, pooling=pooling, **common
+        )
+    with pytest.raises(ValueError, match="is not a demographic cell"):
+        _ladder(frame, projection, pooling=CellPooling("age", ((1, 2),)))
+    with pytest.raises(ValueError, match="values the projection lacks"):
+        _ladder(frame, projection, pooling=CellPooling("age_group", ((65, 99),)))
+
+
+def test_cell_pooling() -> None:
+    pooling = five_year_age_pooling(range(80))
+    assert pooling.column == "age"
+    assert len(pooling.groups) == 16
+    assert pooling.groups[0] == (75, 76, 77, 78, 79)
+    assert pooling.groups[-1] == (0, 1, 2, 3, 4)
+    # A band holding one listed age has nothing to pool.
+    assert five_year_age_pooling([10, 15, 16], column="a").groups == ((15, 16),)
+    with pytest.raises(ValueError, match="at least one group"):
+        CellPooling("age", ())
+    with pytest.raises(ValueError, match="at least two values"):
+        CellPooling("age", ((1,),))
+    with pytest.raises(ValueError, match="disjoint"):
+        CellPooling("age", ((1, 2), (2, 3)))
+    with pytest.raises(ValueError, match="non-negative"):
+        five_year_age_pooling([-1, 0])
+
+
+_CBO_AGES = ("0", "1", "15", "84", "85", "99", "100+")
+_CBO_MARITAL_CODES = ("single", "married", "widowed", "divorced")
+
+
+def _cbo_csv(path) -> pd.DataFrame:
+    rows = []
+    for year in (2024, 2025):
+        for age in _CBO_AGES:
+            for code_index, marital in enumerate(_CBO_MARITAL_CODES):
+                for sex in ("female", "male"):
+                    rows.append(
+                        {
+                            "year": year,
+                            "age": age,
+                            "marital": marital,
+                            "sex": sex,
+                            "number_of_people": (year - 2023) * 1_000
+                            + int(age.rstrip("+")) * 10
+                            + code_index
+                            + (0.5 if sex == "female" else 0.0),
+                        }
+                    )
+    table = pd.DataFrame(rows)
+    table.to_csv(path, index=False)
+    return table
+
+
+def test_cbo_population_projection_sums_out_marital_status(tmp_path) -> None:
+    path = tmp_path / "ss_area_population_2026-01.csv"
+    table = _cbo_csv(path)
+    projection = cbo_population_projection(path, age_top=85, age_bands={80: 84})
+    assert projection.cells == ("age", "is_female")
+    assert projection.years == (2024, 2025)
+    cells = projection.for_year(2025)
+    assert sorted(cells["age"].unique()) == [0, 1, 15, 80, 85]
+    # 85, 99 and 100+ pool into the top cell.
+    top_women = cells[(cells["age"] == 85) & cells["is_female"]]["count"].item()
+    source = table[
+        (table["year"] == 2025)
+        & table["age"].isin(["85", "99", "100+"])
+        & (table["sex"] == "female")
+    ]
+    assert top_women == pytest.approx(source["number_of_people"].sum())
+    assert projection.total(2025) == pytest.approx(
+        table.loc[table["year"] == 2025, "number_of_people"].sum()
+    )
+    assert "CBO" in projection.source
+    assert path.name in projection.source
+
+
+def test_cbo_marital_projection_maps_single_to_never_married(tmp_path) -> None:
+    path = tmp_path / "ss_area_population_2026-01.csv"
+    table = _cbo_csv(path)
+    margin = cbo_marital_projection(path)
+    projection = margin.projection
+    assert margin.within == ("marital_age_band", "is_female")
+    assert margin.projection_anchor_requires == MARITAL_LEVELS_CALIBRATED
+    cells = projection.for_year(2024)
+    assert set(cells["marital_status"]) == set(MARITAL_STATUSES)
+    # Ages under 15 are left out; 84 is in the 75 band; 85 and over pool.
+    assert sorted(cells["marital_age_band"].unique()) == [15, 75, 85]
+    never_married_men = cells[
+        (cells["marital_age_band"] == 85)
+        & ~cells["is_female"]
+        & (cells["marital_status"] == "never_married")
+    ]["count"].item()
+    source = table[
+        (table["year"] == 2024)
+        & table["age"].isin(["85", "99", "100+"])
+        & (table["sex"] == "male")
+        & (table["marital"] == "single")
+    ]
+    assert never_married_men == pytest.approx(source["number_of_people"].sum())
+
+
+@pytest.mark.parametrize(
+    "mutate, match",
+    [
+        (lambda t: t.drop(columns=["marital"]), r"missing columns \['marital'\]"),
+        (lambda t: t.assign(marital="separated"), "unknown marital codes"),
+        (lambda t: t.assign(sex="other"), "unknown sex codes"),
+        (lambda t: t.assign(age="old"), "unreadable ages"),
+        (lambda t: t.assign(number_of_people=-1.0), "negative or non-finite"),
+    ],
+)
+def test_cbo_reader_refuses_malformed_files(tmp_path, mutate, match) -> None:
+    path = tmp_path / "cbo.csv"
+    mutate(_cbo_csv(path)).to_csv(path, index=False)
+    with pytest.raises(ValueError, match=match):
+        cbo_population_projection(path)
