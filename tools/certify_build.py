@@ -12,8 +12,11 @@ country built it:
   ``microcosm_us_national_build_record``. The command runs the US
   certification (``certify_main`` in that tool) with the folder and the
   options given here, unchanged: the release's post-export checks on the
-  written dataset, then the release folder of the tier it chooses, the
-  certified tier by default or the evidence tier with
+  written dataset, then a comparison with a build of the national release
+  (its current build, or the listed build ``--reference-build`` names)
+  scored on the targets compiled from the build's feed (``--ledger-facts``,
+  else the path the build recorded), then the release folder of the tier it
+  chooses, the certified tier by default or the evidence tier with
   ``--evidence-release``.
 - A UK build is the folder ``tools/run_uk_cut.py`` builds a national build
   in, ``<work dir>/cuts/<label>-<commit>/``; its record has no ``kind`` and
@@ -40,13 +43,16 @@ the build; the certification record lists each one it was given, in
 Either way the release folder holds ``release_certification.json``, the
 record of kind ``microcosm_release_certification`` that names the release,
 the build, the dataset, the commit that certified it, the commit that built
-it, and each check report by file name and SHA-256, and the release
-manifest lists it. ``microcosm-publish-release-build`` then publishes the
+it, each check report by file name and SHA-256, and the build it was
+compared with and the comparison's report, and the release manifest lists
+it. ``microcosm-publish-release-build`` then publishes the
 release folder::
 
     uv run --no-sync python tools/certify_build.py <build folder>
     uv run --no-sync python tools/certify_build.py <US build folder> \\
         --evidence-release --evidence-failure-owners owners.json
+    uv run --no-sync python tools/certify_build.py <US build folder> \\
+        --ledger-facts <feed> --reference-build <listed build>
 
 This file imports only the standard library before it knows the country: the
 US tool sets the numerical libraries' thread counts when it is imported, so
@@ -81,6 +87,8 @@ US_OPTIONS = {
     "staging_run_id": "--staging-run-id",
     "staging_dir": "--staging-dir",
     "allow_incomplete_reform_validation": "--allow-incomplete-reform-validation",
+    "ledger_facts": "--ledger-facts",
+    "reference_build": "--reference-build",
 }
 #: The US certification's options a UK build takes too (``ALLOW_MISSING_STAGING``
 #: in ``microcosm.data.build_checks``).
@@ -155,6 +163,21 @@ def _parser() -> argparse.ArgumentParser:
             "Certify a build whose reform validation skipped its out-of-sample "
             "reforms, or that has none, which is otherwise refused; the "
             "certification record and the build manifest list the override."
+        ),
+    )
+    us.add_argument(
+        "--ledger-facts",
+        type=Path,
+        help=(
+            "The feed the build was calibrated with, for the comparison's "
+            "targets (default: the path the build recorded)."
+        ),
+    )
+    us.add_argument(
+        "--reference-build",
+        help=(
+            "The listed build of the national release to compare with "
+            "(default: the release's current build)."
         ),
     )
     return parser

@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from types import MappingProxyType
 
 __all__ = [
+    "NZ_GEOGRAPHY_LEVEL_ID_TO_LABEL",
     "UK_GEOGRAPHY_ID_TO_LABEL",
     "UK_LADDER_NATION_REGION_CODES",
     "UK_REGION_TIER",
@@ -21,6 +22,11 @@ __all__ = [
     "US_STATE_NUMERIC_FIPS_TO_POSTAL",
     "US_STATE_POSTAL_TO_NUMERIC_FIPS",
 ]
+
+
+NZ_GEOGRAPHY_LEVEL_ID_TO_LABEL: Mapping[tuple[str, str], str] = MappingProxyType(
+    {("country", "NZ"): "New Zealand"}
+)
 
 
 UK_GEOGRAPHY_ID_TO_LABEL: Mapping[str, str] = MappingProxyType(

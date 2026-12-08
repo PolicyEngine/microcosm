@@ -112,9 +112,9 @@ _RECORD_KEYS = frozenset(
         "selection",
     }
 )
-#: How the cut chose its reference: the line's current build, or a listed
-#: build the operator pinned (``--reference-build``; the review of
-#: microcosm#1574, for a line with no current build).
+#: How the cut chose its reference: its release's current build, or any
+#: listed build the operator pinned (``--reference-build``, added in the
+#: review of microcosm#1574), whether or not the release has a current build.
 UK_CUT_REFERENCE_SELECTIONS = frozenset({"current", "pinned"})
 
 
@@ -490,10 +490,11 @@ def resolve_uk_cut_reference(
 
     Returns the verified dataset's local path and the record a cut keeps.
     Refuses a release the Hub does not record in ``releases.json`` and a
-    build whose certification evidence does not pass. ``build`` pins a
-    listed build instead of the current one, for a line with no current
-    build (the review of microcosm#1574); a pinned build is checked like the
-    current one, refused if withdrawn, and recorded as pinned.
+    build whose certification evidence does not pass. ``build`` pins any
+    listed build instead of the current one, whether or not the release has
+    a current build (added in the review of microcosm#1574); a pinned build
+    is checked like the current one, refused if withdrawn, and recorded as
+    pinned.
     """
 
     import warnings

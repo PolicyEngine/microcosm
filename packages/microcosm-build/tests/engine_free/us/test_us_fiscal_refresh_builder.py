@@ -7018,8 +7018,9 @@ def _assert_release_certification(
     Neither manifest carries a certification block. The record names the
     release, the build, the certifying commit (the harness's), the build's
     commit, the SHA-256 of the build record file (as a UK record does, not
-    the record's own ``record_sha256``), the dataset the manifests pin and
-    the overrides certification was given, ``overrides``, as the build
+    the record's own ``record_sha256``), the dataset the manifests pin, the
+    comparison with the stub build of the national release, and the
+    overrides certification was given, ``overrides``, as the build
     manifest's build_checks record lists them; each check report it names is
     listed under the same key with the same digest; the release manifest
     lists the record; and the release contract's check of the record passes
@@ -7059,7 +7060,14 @@ def _assert_release_certification(
         .stat()
         .st_size,
     }
-    assert certification["comparison"] is None
+    # Every certification here scores the build against the stub build of
+    # the national release (microcosm#1889): the record names that build and
+    # the scorecard the release manifest lists.
+    scorecard = release_manifest["artifacts"]["us_certification_comparison"]
+    assert certification["comparison"] == {
+        "reference": STUB_CERTIFICATION_COMPARISON["comparison_build"],
+        "report": {"filename": scorecard["path"], "sha256": scorecard["sha256"]},
+    }
     assert certification["overrides"] == overrides
     assert build_manifest["build_checks"]["overrides"] == overrides
     assert "us_source_coverage" in certification["checks"]
@@ -7345,6 +7353,46 @@ def _run_dry_run_release(
         )
     else:
         assert degenerate.passed is True
+
+
+#: The scorecard the harness's certification copies into the release folder.
+STUB_CERTIFICATION_SCORECARD = b'{"stub": "scorecard"}\n'
+#: What the harness's certification records as its comparison with a build
+#: of the national release, in place of downloading one and scoring both
+#: (microcosm#1889; tested in test_us_certification_scores_against_national_release).
+STUB_CERTIFICATION_COMPARISON = {
+    "comparison_build": {"build": "stub national build", "selection": "current"},
+    "scorecard": {
+        "path": "us_certification_comparison.json",
+        "sha256": hashlib.sha256(STUB_CERTIFICATION_SCORECARD).hexdigest(),
+    },
+    "summary": {"decision": "owner_decides_flip"},
+}
+
+
+def _stub_certification_comparison(builder, monkeypatch) -> list[str]:
+    """Certify with no Hub and no scoring tool: stand-ins check and score the
+    comparison, and the list they return records the order they ran in."""
+
+    ran: list[str] = []
+
+    def prepare(record, certification):
+        ran.append("prepared")
+        return "prepared comparison"
+
+    def score(record, comparison, *, certification, post_export_pooling, telemetry):
+        assert comparison == "prepared comparison"
+        ran.append("scored")
+        # Scoring copies its scorecard into the release folder, which the
+        # release manifest lists and the certification record names.
+        (certification.release_dir / "us_certification_comparison.json").write_bytes(
+            STUB_CERTIFICATION_SCORECARD
+        )
+        return dict(STUB_CERTIFICATION_COMPARISON)
+
+    monkeypatch.setattr(builder, "_prepare_certification_comparison", prepare)
+    monkeypatch.setattr(builder, "_score_against_comparison_build", score)
+    return ran
 
 
 def _assert_a_refused_certification_keeps_its_manifests(
@@ -7692,6 +7740,7 @@ def _run_green_register_release(
         "validate_evidence_release_dir",
         lambda directory: evidence_validated.append(Path(directory)),
     )
+    compared = _stub_certification_comparison(builder, monkeypatch)
 
     if evidence_failure is not None:
         _certify_a_failed_build_as_evidence(
@@ -7749,6 +7798,7 @@ def _run_green_register_release(
         "command": "tools/certify_build.py",
         "overrides": ["--allow-incomplete-reform-validation"],
     }
+    assert compared == ["prepared", "scored"]
     assert captured["terminal_gate_events"] == [
         "input_coverage",
         "input_mass_parity",
@@ -7855,6 +7905,14 @@ def _run_green_register_release(
     )
     assert certification["tier"] == "certified"
     assert certification["us"] == {"evidence_failure_owners": None}
+    # The scorecard scoring wrote, copied into the release folder and listed
+    # with its digest (microcosm#1889).
+    assert (release_dir / "us_certification_comparison.json").read_bytes() == (
+        STUB_CERTIFICATION_SCORECARD
+    )
+    assert release_manifest["artifacts"]["us_certification_comparison"]["sha256"] == (
+        hashlib.sha256(STUB_CERTIFICATION_SCORECARD).hexdigest()
+    )
     assert ("reform_coverage_smoke" in certification["checks"]) is not skipped_smoke
     assert release_manifest["built_at"] == build_record["built_at"]
     assert build_manifest["created_at"] == build_record["built_at"]
@@ -8536,6 +8594,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     if terminal_mode == "merge":
         # An export audit that errors on a failed build joins its failures.
         def failing_export_audit(path, result, target_specs, **kwargs):
+            captured["export_audit_kwargs"] = kwargs
             raise AssertionError("export audit sentinel")
 
         monkeypatch.setattr(
@@ -10672,6 +10731,16 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         ]
         assert failed_record["terminal_gate_failures"][-2:] == integrity
         assert failed_record["artifact_integrity_failures"] == integrity
+        # The build compiles its targets, and its export audit the export's,
+        # in the shared worker pool, with batch files under the build's --out
+        # (tracker task 2.3 · 1).
+        for request in (
+            captured["materialize_kwargs"]["target_compilation_workers"],
+            captured["export_audit_kwargs"]["target_compilation_workers"],
+        ):
+            assert request.batch_parent == (
+                out / builder.US_TARGET_COMPILATION_BATCH_DIRECTORY
+            )
         assert captured["refusal_type"] == "RuntimeError"
     else:
         assert failed_record["artifact_integrity_failures"] == []
@@ -22444,9 +22513,10 @@ def test_the_build_record_carries_what_certification_reads(tmp_path: Path) -> No
     # A build has no tier (microcosm#1585 item 11): the record names no
     # release, no evidence_release setting and no owner patterns, and its
     # own directory is build_dir.
-    assert payload["schema_version"] == 4
-    # Schema 4 carries the build run's resource plan (tracker task 1.8 · 4),
-    # which certification puts in the manifests beside its own.
+    assert payload["schema_version"] == 5
+    # Schema 4 added the build run's resource plan (tracker task 1.8 · 4),
+    # which certification puts in the manifests beside its own; schema 5
+    # added the feed's path and its target-period options (microcosm#1889).
     assert payload.get("resource_plan") == BUILD_RESOURCE_PLAN
     assert getattr(record, "resource_plan", None) == BUILD_RESOURCE_PLAN
     assert "release" not in payload
@@ -23292,10 +23362,13 @@ class _ScoringStartedError(Exception):
 def _certify_until_scoring(builder, monkeypatch) -> list[Path]:
     """Let certify_main run at the build's commit, from a clean worktree, with
     a recording progress handle, and stop it where it would start scoring.
-    Returns the H5 each attempt would have scored."""
+    Returns the H5 each attempt would have scored. The comparison with a
+    build of the national release, whose inputs certification checks before
+    it scores, is a stand-in (:func:`_stub_certification_comparison`)."""
     monkeypatch.setattr(builder, "_git_dirty_paths", lambda **_: [])
     monkeypatch.setattr(builder, "_git_output", lambda *args: "c" * 40)
     _stub_certify_telemetry(builder, monkeypatch)
+    _stub_certification_comparison(builder, monkeypatch)
     opened: list[Path] = []
 
     def open_scorer(plan, dataset_path, **_options):

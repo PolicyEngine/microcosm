@@ -166,6 +166,9 @@ def test_a_folder_without_a_build_record_is_refused(tmp_path: Path) -> None:
         ["--staging-run-id", "run-1"],
         ["--staging-dir", "staging"],
         ["--allow-incomplete-reform-validation"],
+        # The comparison with a build of the US national release (microcosm#1889).
+        ["--ledger-facts", "facts.jsonl"],
+        ["--reference-build", "a-listed-build"],
     ],
 )
 def test_the_us_options_are_refused_for_a_uk_build(

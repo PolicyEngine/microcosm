@@ -483,7 +483,11 @@ with `tools/compare_us_sample_builds.py`. Running it starts two data builds,
 so it needs the operator's go-ahead; see the runbook's "Comparing two
 commits".
 
-The US fiscal-refresh builder scores its written H5 in household batches,
+The US fiscal-refresh builder compiles its targets, and its export audit
+the export's, in the shared worker pool when the machine has room, unless
+`MICROCOSM_TARGET_COMPILATION_WORKERS=serial` (see [the release build
+rule](us-release-build-rule.md#target-compilation-in-the-worker-pool)).
+It scores its written H5 in household batches,
 with the reform passes in the shared worker pool unless
 `MICROCOSM_POST_EXPORT_WORKERS=serial`
 (see [the release build rule](us-release-build-rule.md#post-export-scoring)).
@@ -641,6 +645,21 @@ choose the 2023 column explicitly. See [the vintage investigation](us-county-202
 A source-enrichment publisher claim widens the range
 consumers accept, not what was checked: the bundle's
 `compatibility.claim_measurement` names the one version the probe measured.
+
+The ACS local-area chain produces `employer_sponsored_insurance_premiums` on
+its ACS spine itself (microcosm#454): the staging build
+(`tools/build_us_acs_multispine_base.py`) transfers it from the donor
+release's ASEC observations and holds it to the donor rows' premium per unit
+of household mass, and both ESI premium gates run on the staging frame and
+again in finalize on the calibrated artifact. A donor built before the
+`meps_esi_premiums` stage is refused. `--allow-esi-premium-gaps`, on the
+staging tool and the release tool, is for diagnostic builds only: it records a
+red verdict in the staging summary and the gate report instead of failing.
+Modal staging plans cannot pass it. The lane's calls to the ESI gates pass
+`allow_transferred_rows=True`; the base build and the fiscal-refresh release
+tool keep the default, which refuses any row without the raw ASEC coverage
+fields, so do not pass it on those paths. See
+[the ESI premium note](us-esi-employer-premiums.md#acs-local-releases).
 
 A US release or release-gate preflight that receives a multispine pool through
 `--base-h5` must authenticate its sibling terminal manifest. A current stacked
