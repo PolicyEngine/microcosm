@@ -117,7 +117,7 @@ from microcosm.build.household_pass_reuse import (
     reuse_household_pass,
 )
 from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
-from microcosm.build.resource_plan import BatchSize
+from microcosm.build.resource_plan import BatchSize, SampleSize
 from microcosm.build.resource_plan import resource_plan as run_resource_plan
 from microcosm.build.run_outcome import classify_failure
 from microcosm.build.source_runtime import SourceRuntimeConfig, run_source_stage
@@ -8617,12 +8617,19 @@ def _release_resource_plan(
     options: object | None,
     maximum_microsim_batch_size: int | None,
     post_export_workers: PostExportWorkerPlan | None = None,
+    sample: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """One run's resource plan (tracker task 1.8 · 4): the build run's, which
     its telemetry and its record carry, or certification's, with the
     post-export workers it chose. ``options`` are the run's parsed arguments,
     which tell ``--memory-budget`` and ``--max-cores`` from their variables;
-    certification takes neither option."""
+    certification takes neither option. ``sample`` is a sample build's
+    ``args.sample`` (its receipt's fraction and households), which the plan
+    records so the per-stage cost model keeps the run's figures apart from
+    full builds' (tracker task 2.6 · 1); certification refuses a sample
+    build, so its plan has none. A receipt at fraction 1, which the sampler
+    accepts, holds the whole base and is recorded as no sample, as the
+    local-area release records a full-size ``--sample-fraction``."""
     return run_resource_plan(
         budget,
         options=options,
@@ -8631,6 +8638,13 @@ def _release_resource_plan(
         ),
         post_export_workers=(
             None if post_export_workers is None else post_export_workers.record()
+        ),
+        sample=(
+            None
+            if sample is None or sample["fraction"] >= 1
+            else SampleSize(
+                fraction=sample["fraction"], households=sample.get("households")
+            )
         ),
     )
 
@@ -9263,6 +9277,9 @@ class _PooledPostExportScorer(_HouseholdBatchedPostExportScorer):
             key: _concatenate_post_export_parts(key_parts)
             for key, key_parts in zip(keys, outcome.parts, strict=True)
         }
+        # The pool's workers go with each reform unit's progress (run
+        # metadata): the per-stage cost model reads a worker's peak only from
+        # a run whose pool started (tracker task 2.6 · 1).
         _WorkCounter(
             stage_id="post_export_scoring",
             unit="scoring_batch",
@@ -9273,6 +9290,7 @@ class _PooledPostExportScorer(_HouseholdBatchedPostExportScorer):
             pass_name=label,
             batch=self.n_batches,
             batches=self.n_batches,
+            workers=self._workers,
         )
         return values
 
@@ -19322,6 +19340,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         host_resources.report_resource_budget(args),
         options=args,
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+        sample=args.sample,
     )
     build_started = time.perf_counter()
     attempt_started_at = datetime.now(UTC)

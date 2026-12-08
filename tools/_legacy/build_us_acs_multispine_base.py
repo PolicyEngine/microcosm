@@ -82,7 +82,12 @@ from microcosm.build import (
     weights_audit_gate,
 )
 from microcosm.build.program_telemetry import program_telemetry
-from microcosm.build.resource_plan import BatchSize, InvocationPlans, resource_plan
+from microcosm.build.resource_plan import (
+    BatchSize,
+    HouseholdLimit,
+    InvocationPlans,
+    resource_plan,
+)
 from microcosm.build.telemetry_emitter import LocalTelemetryEmitter
 from microcosm.build.us_runtime import acs_sources
 from microcosm.build.us_runtime.acs_inputs import acs_self_employment_identity_gate
@@ -572,11 +577,17 @@ def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     # The run's resource plan (tracker task 1.8 · 4): its telemetry run's
     # first event carries it, and a file beside the summary keeps it once the
-    # run has finished.
+    # run has finished. A smoke run's --max-households cap goes in it, so the
+    # per-stage cost model leaves its figures out (tracker task 2.6 · 1).
     plan = resource_plan(
         host_resources.report_resource_budget(args),
         options=args,
         batch_size=BatchSize("--chunksize", args.chunksize),
+        household_limit=(
+            None
+            if args.max_households is None
+            else HouseholdLimit("--max-households", args.max_households)
+        ),
     )
     with program_telemetry(
         pipeline=TELEMETRY_PIPELINE, resource_plan=plan

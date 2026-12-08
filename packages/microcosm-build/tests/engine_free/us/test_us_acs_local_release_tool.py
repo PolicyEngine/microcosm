@@ -3507,6 +3507,168 @@ def test_package_binds_the_hours_gate_to_the_packaged_bytes(
     assert build_manifest["staging_orchestration"]["max_households"] is None
 
 
+def test_a_reduced_size_runs_resource_plan_records_its_sample_fraction(
+    tmp_path: Path,
+) -> None:
+    """Tracker task 2.6 · 1: a run at a reduced size (--sample-fraction below
+    1) says so in its resource plan, which its telemetry's first event
+    carries, so the per-stage cost model keeps its figures apart from
+    full-size runs'."""
+    module = _load_tool_module()
+    budget = module.host_resources.resource_budget(
+        {}, total_memory_bytes=32 * 2**30, usable_cores=6
+    )
+
+    def options(fraction: float) -> SimpleNamespace:
+        # A run that materializes draws at its own --sample-fraction.
+        return SimpleNamespace(
+            memory_budget=None,
+            max_cores=None,
+            hh_chunk=20_000,
+            sample_fraction=fraction,
+            stages=["materialize", "calibrate"],
+            staging_h5=tmp_path / "staging.h5",
+            staging_summary=None,
+        )
+
+    reduced = module._local_resource_plan(options(0.04), budget)
+    assert reduced.get("sample") == {"fraction": 0.04, "households": None}
+    assert reduced["batch_size"] == {"option": "--hh-chunk", "value": 20_000}
+    assert "sample" not in module._local_resource_plan(options(1.0), budget)
+    # main() sends this plan.
+    tree = ast.parse(textwrap.dedent(inspect.getsource(module.main)))
+    (assignment,) = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign)
+        and [ast.unparse(target) for target in node.targets] == ["plan"]
+    ]
+    assert ast.unparse(assignment.value) == (
+        "_local_resource_plan(args, host_resources.report_resource_budget(args))"
+    )
+
+
+@pytest.mark.parametrize(
+    ("stages", "option_fraction", "checkpoint_sampling", "recorded"),
+    [
+        # A later stage works on the households materialize drew, whatever
+        # its own --sample-fraction says.
+        (
+            ["calibrate"],
+            1.0,
+            {"sampled": True, "sample_fraction": 0.05, "households": 7_000},
+            {"fraction": 0.05, "households": 7_000},
+        ),
+        (
+            ["qa", "finalize"],
+            0.05,
+            {"sampled": False, "sample_fraction": 1.0, "households": 140_000},
+            None,
+        ),
+        # A checkpoint from before development rungs is full-size.
+        (["package"], 0.05, "no sampling block", None),
+        # A run that materializes draws at its own fraction.
+        (
+            ["materialize", "calibrate"],
+            0.05,
+            {"sampled": False, "sample_fraction": 1.0, "households": 140_000},
+            {"fraction": 0.05, "households": None},
+        ),
+        # No checkpoint yet: the stage refuses later; the plan reads the option.
+        (["calibrate"], 0.05, None, {"fraction": 0.05, "households": None}),
+    ],
+)
+def test_a_later_stage_records_the_sample_its_checkpoint_was_drawn_at(
+    tmp_path: Path, stages, option_fraction, checkpoint_sampling, recorded
+) -> None:
+    """Tracker task 2.6 · 1 (review round 1): calibrate, qa, finalize and
+    package work on the frame an earlier materialize drew, so their plan
+    records the fraction in the checkpoint's run identity."""
+    module = _load_tool_module()
+    budget = module.host_resources.resource_budget(
+        {}, total_memory_bytes=32 * 2**30, usable_cores=6
+    )
+    checkpoint = tmp_path / "checkpoints"
+    checkpoint.mkdir()
+    if checkpoint_sampling is not None:
+        identity = {"staging_sha256": "a" * 64, "households": 140_000}
+        if isinstance(checkpoint_sampling, dict):
+            identity["sampling"] = {
+                "rung": "f005",
+                "sample_seed": 0,
+                **checkpoint_sampling,
+            }
+        (checkpoint / "run_identity.json").write_text(json.dumps(identity))
+    args = SimpleNamespace(
+        memory_budget=None,
+        max_cores=None,
+        hh_chunk=20_000,
+        sample_fraction=option_fraction,
+        stages=stages,
+        checkpoint_dir=checkpoint,
+        staging_h5=tmp_path / "staging.h5",
+        staging_summary=None,
+    )
+    plan = module._local_resource_plan(args, budget)
+    assert plan.get("sample") == recorded
+
+
+@pytest.mark.parametrize(
+    ("summary", "named_by_option", "recorded"),
+    [
+        (
+            {"orchestration": {"max_households": 2_000}},
+            False,
+            {"option": "staging --max-households", "households": 2_000},
+        ),
+        (
+            {"orchestration": {"max_households": 2_000}},
+            True,
+            {"option": "staging --max-households", "households": 2_000},
+        ),
+        ({"orchestration": {"max_households": None}}, False, None),
+        # A summary that records no cap, a missing summary and one that is
+        # not JSON say nothing here; package refuses the first two.
+        ({"orchestration": {}}, False, None),
+        (None, False, None),
+        ("not JSON", False, None),
+    ],
+)
+def test_a_run_on_a_household_capped_staging_file_records_the_cap(
+    tmp_path: Path, summary, named_by_option, recorded
+) -> None:
+    """Review round 3: materialize, calibrate, qa and finalize run on a
+    staging file built with --max-households (only package refuses it), so
+    the plan records the staging summary's cap, and the per-stage cost model
+    leaves the run out (tracker task 2.6 · 1)."""
+    module = _load_tool_module()
+    budget = module.host_resources.resource_budget(
+        {}, total_memory_bytes=32 * 2**30, usable_cores=6
+    )
+    staging = tmp_path / "staging.h5"
+    summary_path = (
+        tmp_path / "elsewhere.summary.json"
+        if named_by_option
+        else staging.with_suffix(".summary.json")
+    )
+    if isinstance(summary, dict):
+        summary_path.write_text(json.dumps(summary))
+    elif isinstance(summary, str):
+        summary_path.write_text(summary)
+    args = SimpleNamespace(
+        memory_budget=None,
+        max_cores=None,
+        hh_chunk=20_000,
+        sample_fraction=1.0,
+        stages=["materialize", "calibrate", "qa", "finalize"],
+        checkpoint_dir=tmp_path / "checkpoints",
+        staging_h5=staging,
+        staging_summary=summary_path if named_by_option else None,
+    )
+    plan = module._local_resource_plan(args, budget)
+    assert plan.get("household_limit") == recorded
+
+
 def test_the_package_stage_runs_the_release_contract_and_records_that_it_did(
     tmp_path: Path, monkeypatch, _release_contract_calls
 ) -> None:
@@ -8892,10 +9054,16 @@ def _run_local_main_with_stubbed_stages(module, monkeypatch, checkpoint, stages)
     """Run ``main`` for ``stages`` with each stage's work replaced by nothing."""
     import contextlib
 
-    # hh_chunk, which the parser always gives, sizes the run's resource plan
-    # (tracker task 1.8 · 4).
+    # hh_chunk, sample_fraction and the staging file (whose summary records
+    # any household cap), which the parser always gives, size the run's
+    # resource plan (tracker tasks 1.8 · 4 and 2.6 · 1).
     args = SimpleNamespace(
-        stages=list(stages), checkpoint_dir=checkpoint, hh_chunk=40_000
+        stages=list(stages),
+        checkpoint_dir=checkpoint,
+        hh_chunk=40_000,
+        sample_fraction=1.0,
+        staging_h5=checkpoint.parent / "staging.h5",
+        staging_summary=None,
     )
     monkeypatch.setattr(module, "_parse_args", lambda argv: args)
     for name in (

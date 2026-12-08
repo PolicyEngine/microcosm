@@ -169,7 +169,9 @@ from microcosm.build.gate_battery import EvidenceContext
 from microcosm.build.program_telemetry import program_telemetry
 from microcosm.build.resource_plan import (
     BatchSize,
+    HouseholdLimit,
     InvocationPlans,
+    SampleSize,
     invocation_plans,
     read_invocation_plans,
     resource_plan,
@@ -9510,17 +9512,98 @@ def _legacy_district_ess_verdict(entry: dict) -> LegacyVerdict:
     return LegacyVerdict.from_failures(district_ess_collapse_failures(entry))
 
 
+def _checkpoint_sample(checkpoint_dir: Path) -> tuple[bool, SampleSize | None]:
+    """Whether the checkpoint's run identity says what materialize drew, and
+    the sample it drew (``None`` for the whole staging frame). A checkpoint
+    from before development rungs records no sampling and is full-size. An
+    identity that cannot be read says nothing: the stage refuses it later."""
+    try:
+        identity = _load_json(checkpoint_dir / "run_identity.json")
+    except (OSError, ValueError):
+        return False, None
+    if not isinstance(identity, dict) or not identity:
+        return False, None
+    sampling = identity.get("sampling")
+    if not isinstance(sampling, dict) or not sampling.get("sampled"):
+        return True, None
+    try:
+        households = sampling.get("households")
+        return True, SampleSize(
+            fraction=float(sampling["sample_fraction"]),
+            households=households if isinstance(households, int) else None,
+        )
+    except (KeyError, TypeError, ValueError):
+        return False, None
+
+
+def _staging_household_cap(args: argparse.Namespace) -> int | None:
+    """The household cap the staging file was built with
+    (``tools/build_us_acs_multispine_base.py --max-households``), as its
+    summary's ``orchestration.max_households`` records it.
+
+    ``None`` for an uncapped staging file, and for a summary that is missing,
+    unreadable or records no cap: package refuses those
+    (:func:`_require_uncapped_staging`), but materialize, calibrate, qa and
+    finalize run on them, and what they read is not known here.
+    """
+    try:
+        summary = _load_json(_staging_summary_path(args))
+    except (OSError, ValueError):
+        return None
+    orchestration = summary.get("orchestration") if isinstance(summary, dict) else None
+    cap = (
+        orchestration.get("max_households") if isinstance(orchestration, dict) else None
+    )
+    if isinstance(cap, bool) or not isinstance(cap, int):
+        return None
+    return cap
+
+
+def _local_resource_plan(
+    args: argparse.Namespace, budget: host_resources.ResourceBudget
+) -> dict[str, object]:
+    """This invocation's resource plan (tracker task 1.8 · 4). A run at a
+    reduced size records it, so the per-stage cost model keeps its figures
+    apart from full-size runs' (tracker task 2.6 · 1):
+
+    - a run that materializes draws at its own ``--sample-fraction``, and how
+      many households that is is not known until materialize draws them;
+    - a run of later stages only (calibrate, qa, finalize, package) works on
+      the households an earlier materialize drew, so it records the fraction
+      and households its checkpoint's run identity records, whatever its own
+      ``--sample-fraction`` says;
+    - a run on a staging file built with ``--max-households`` records that
+      cap, which its staging summary holds, whatever its stages: every stage
+      works on households drawn from that file.
+    """
+    sample: SampleSize | None
+    known = False
+    if "materialize" not in args.stages:
+        known, sample = _checkpoint_sample(args.checkpoint_dir)
+    if not known:
+        fraction = args.sample_fraction
+        sample = (
+            None if fraction is None or fraction >= 1 else SampleSize(fraction=fraction)
+        )
+    cap = _staging_household_cap(args)
+    return resource_plan(
+        budget,
+        options=args,
+        batch_size=BatchSize("--hh-chunk", args.hh_chunk),
+        sample=sample,
+        household_limit=(
+            None if cap is None else HouseholdLimit("staging --max-households", cap)
+        ),
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     # This invocation's resource plan (tracker task 1.8 · 4): its telemetry
     # run's first event carries it, and the checkpoint directory keeps it,
     # with the stages this invocation finished, beside the other invocations'
     # for the package stage's manifests.
-    plan = resource_plan(
-        host_resources.report_resource_budget(args),
-        options=args,
-        batch_size=BatchSize("--hh-chunk", args.hh_chunk),
-    )
+    plan = _local_resource_plan(args, host_resources.report_resource_budget(args))
     with program_telemetry(
         pipeline=TELEMETRY_PIPELINE,
         resource_plan=plan,
