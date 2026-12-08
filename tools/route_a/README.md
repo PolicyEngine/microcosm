@@ -309,7 +309,8 @@ problem exits 3. A source the running Python cannot parse exits 4, because a
 broken file and newer syntax look the same; that and any other failure block
 as "the check ... failed (exit N)" rather than as the commit's problem. It runs
 under `PYTHON`, so it keeps to Python 3.9; a `PYTHON` at least as new as the
-pin modules' syntax tells a broken file from newer syntax. `test_route_a_asec_pool.py` fails when the pooled years leave the
+pin modules' syntax tells a broken file from newer syntax.
+`test_route_a_asec_pool.py` fails when the pooled years leave the
 default pool or a pin leaves its registry, so the PR that pins a newer year
 moves Route A too. Builds through the November 2026 certified build pooled
 2022-2024. Each keeps the driver of its own commit, and main keeps their Modal
