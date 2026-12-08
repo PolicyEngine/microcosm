@@ -44,6 +44,7 @@ from scipy import sparse
 
 from microcosm.build.declared_registers import ReviewWindow, canonical_date
 from microcosm.calibrate import TargetRegistry
+from microcosm.frame.concepts import SOURCE_HOUSEHOLD_ID_COLUMN
 
 UK_SUPPORT_FLOOR_KEY = "support_floor"
 #: The one floor the register may sign: a row that any source household
@@ -53,10 +54,10 @@ UK_SUPPORT_FLOOR_VALUE = 1
 UK_SUPPORT_FLOOR_KIND = "support_floor"
 UK_SUPPORT_FLOOR_METRIC = "distinct_source_households_with_positive_prior_weight"
 #: The survey household each row was built from, its true source: every copy
-#: and clone shares it. The receipts' column (``receipt_counts.
-#: SOURCE_HOUSEHOLD_COLUMN``), named here because the target kernels hash this
-#: module and not that one; a test holds the two equal (microcosm#931).
-UK_SUPPORT_LINEAGE_COLUMN = "source_household_id"
+#: and clone shares it. The frame's own name for it, which the receipts read
+#: too (``receipt_counts.SOURCE_HOUSEHOLD_COLUMN``; microcosm#931,
+#: microcosm#1815).
+UK_SUPPORT_LINEAGE_COLUMN = SOURCE_HOUSEHOLD_ID_COLUMN
 _FIELDS = (
     "metric",
     "floor",

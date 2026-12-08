@@ -1,6 +1,9 @@
 """Tests split from packages/microcosm-build/tests/test_uk_frs_stochastic.py."""
 
 # ruff: noqa: F403, F405
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
 from microcosm.build.stochastic_assignment import sample_categorical_from_counts
 from microcosm.build.uk_runtime.frs_brma import (
     UK_BRMA_BENUNIT_SALT,
@@ -156,9 +159,15 @@ def test_person_and_household_stage_families_are_deterministic() -> None:
         "person.would_claim_scp",
     ]
     household_evidence = household_stage.checkpoint_metadata()["evidence"]
+    # The signal gate reads the four flags; the stored uniform is no flag
+    # (microcosm#1815).
     assert [row["output"] for row in household_evidence["take_up_signal"]["flags"]] == [
-        f"household.{column}" for column in FRS_HOUSEHOLD_DRAW_OUTPUT_COLUMNS
+        f"household.{column}" for column in FRS_HOUSEHOLD_FLAG_OUTPUT_COLUMNS
     ]
+    assert FRS_HOUSEHOLD_DRAW_OUTPUT_COLUMNS == (
+        *FRS_HOUSEHOLD_FLAG_OUTPUT_COLUMNS,
+        WARM_HOME_DISCOUNT_DRAW_COLUMN,
+    )
 
 
 def test_brma_cell_membership_and_household_collapse() -> None:
@@ -760,3 +769,73 @@ def test_the_declarations_say_the_targets_count_within_each_geographic_clone() -
         "anchored draws"
     ) in policy
     assert "spi_benefit_coherence's SPI-channel Universal Credit redraw" in policy
+
+
+def test_the_warm_home_discount_draw_is_a_uniform_keyed_on_the_households_own_id() -> (
+    None
+):
+    """policyengine-uk's receipt draw, stored (microcosm#1815): the identity
+    uniform under the declared seed and the column's own salt, a float on
+    [0, 1), which the stage writes and its manifest declares."""
+
+    from microcosm.build.country_spec import load_country_spec
+    from microcosm.build.uk_runtime.frs_household_draws import (
+        UK_HOUSEHOLD_DRAW_DECLARED_SEEDS,
+    )
+
+    household = _frame().table("household")
+    derived = derive_frs_household_draws(household, contract=_Contract())
+    draw = derived[WARM_HOME_DISCOUNT_DRAW_COLUMN].to_numpy()
+    assert draw.dtype == np.float64
+    assert ((draw >= 0) & (draw < 1)).all()
+    np.testing.assert_array_equal(
+        draw,
+        stable_identity_uniforms(
+            household["household_id"].to_numpy(),
+            seed=0,
+            salt="warm_home_discount_random_draw",
+        ),
+    )
+    assert UK_HOUSEHOLD_DRAW_DECLARED_SEEDS[WARM_HOME_DISCOUNT_DRAW_COLUMN] == 0
+    stage = load_country_spec("uk").sources.stage_map()["frs_household_draws"]
+    assert stage.outputs == FRS_HOUSEHOLD_DRAW_OUTPUT_COLUMNS
+    (operation,) = [
+        operation
+        for operation in stage.operations
+        if operation.kind == "assign_uniform_draw"
+    ]
+    assert dict(operation.parameters) == {
+        "output": WARM_HOME_DISCOUNT_DRAW_COLUMN,
+        "seed": 0,
+    }
+    written = UKFRSHouseholdDrawsStageTransform(contract=_Contract(), stage=None)(
+        _frame()
+    ).table("household")
+    np.testing.assert_array_equal(
+        written[WARM_HOME_DISCOUNT_DRAW_COLUMN].to_numpy(), draw
+    )
+
+
+@settings(max_examples=50, deadline=None)
+@given(
+    ids=st.lists(
+        st.integers(min_value=1, max_value=10**15), min_size=1, max_size=12, unique=True
+    ),
+    data=st.data(),
+)
+def test_a_households_warm_home_discount_draw_reads_its_own_id_alone(ids, data) -> None:
+    """Whatever households stand beside it and in whatever order, a household
+    holds the draw of its own id: so a geographic clone, whose id is its own,
+    has its own draw, and geographic clone 0, which keeps the one-clone
+    frame's id, keeps that frame's draw at any clone count."""
+
+    table = pd.DataFrame({"household_id": np.array(ids, dtype=np.int64)})
+    whole = derive_frs_household_draws(table, contract=_Contract()).set_axis(ids)
+    order = data.draw(st.permutations(ids))
+    kept = order[: data.draw(st.integers(min_value=1, max_value=len(order)))]
+    part_table = pd.DataFrame({"household_id": np.array(kept, dtype=np.int64)})
+    part = derive_frs_household_draws(part_table, contract=_Contract()).set_axis(kept)
+    np.testing.assert_array_equal(
+        part[WARM_HOME_DISCOUNT_DRAW_COLUMN].to_numpy(),
+        whole.loc[kept, WARM_HOME_DISCOUNT_DRAW_COLUMN].to_numpy(),
+    )

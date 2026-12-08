@@ -109,9 +109,12 @@ def test_no_column_an_r2_stage_fills_is_an_agi_input() -> None:
     """The check holds back a null stage-filled column on ACS rows because
     the AGI does not read it in R2's year; an engine release whose AGI read
     one would make the check refuse a staging file R2 accepts (review of
-    #1660). policyengine-us 2.145.3's static closure reaches four of them
-    through charitable_contributions_ald alone, which reads nothing in a year
-    whose above-the-line deductions leave it out."""
+    #1660). The closure follows reads inside the engine's helper functions:
+    the self-employed health insurance deduction reads its two Form 7206
+    inputs only in the module-level ``form_7206_line_13`` (microcosm#1675).
+    policyengine-us 2.145.3's closure reaches stage-filled columns only
+    through formulas that read nothing in R2's year: the 2020 charitable
+    deduction, and the behavioral responses in a pass without a reform."""
 
     from microcosm.frame.adapters.policyengine_us import (
         PolicyEngineUSVariableMetadataIndex,
@@ -120,11 +123,19 @@ def test_no_column_an_r2_stage_fills_is_an_agi_input() -> None:
     check = _check()
     release = check._release_tool()
     inputs = check.agi_engine_inputs(
+        PolicyEngineUSVariableMetadataIndex(follow_helpers=True), release.PERIOD
+    )
+    gapped = check.agi_engine_inputs(
         PolicyEngineUSVariableMetadataIndex(), release.PERIOD
     )
     stage_filled = _stage_filled_columns(check, release)
 
     assert "employment_income_before_lsr" in inputs
+    form_7206 = {
+        "s_corp_shareholder_medicare_wages",
+        "self_employed_health_insurance_plan_business",
+    }
+    assert form_7206 <= inputs - gapped
     assert stage_filled
     assert inputs.isdisjoint(stage_filled)
 
@@ -297,6 +308,104 @@ def test_a_formula_that_returns_before_reading_passes_on_no_read() -> None:
     }
 
 
+def test_the_behavioral_responses_read_nothing_in_a_pass_without_a_reform() -> None:
+    """Through the engine's ``get_behavioral_response_measurements`` helper,
+    the behavioral responses read ``household_net_income``, and through it
+    the take-up flags R2's stages fill. An engine pass without a reform has no
+    baseline, so the responses return 0 before reading anything and the labor
+    supply elasticity effects are never computed (microcosm#1675). The check's
+    probe runs them as such a pass does, so their reads drop out of the AGI's
+    inputs in R2's year."""
+
+    from policyengine_core.periods import period as engine_period
+    from policyengine_us import CountryTaxBenefitSystem, Simulation
+
+    from microcosm.frame.adapters.policyengine_us import (
+        PolicyEngineUSVariableMetadataIndex,
+    )
+
+    check = _check()
+    release = check._release_tool()
+    system = CountryTaxBenefitSystem()
+    index = PolicyEngineUSVariableMetadataIndex(follow_helpers=True)
+    stage_filled = _stage_filled_columns(check, release)
+    assert not check.agi_engine_inputs(index).isdisjoint(stage_filled)
+    assert check.agi_engine_inputs(index, release.PERIOD, system=system).isdisjoint(
+        stage_filled
+    )
+    year = engine_period(str(release.PERIOD))
+    for name in (
+        "labor_supply_behavioral_response",
+        "capital_gains_behavioral_response",
+    ):
+        variable = system.variables[name]
+        assert check._reads_nothing(variable, year, system.parameters), name
+
+    y = str(release.PERIOD)
+    members = {"members": ["filer"]}
+    simulation = Simulation(
+        situation={
+            "people": {
+                "filer": {
+                    "age": {y: 40},
+                    "employment_income_before_lsr": {y: 50_000},
+                    "self_employment_income_before_lsr": {y: 10_000},
+                    "long_term_capital_gains_before_response": {y: 20_000},
+                    "weekly_hours_worked_before_lsr": {y: 40},
+                }
+            },
+            "tax_units": {"tax_unit": members},
+            "spm_units": {"spm_unit": members},
+            "families": {"family": members},
+            "marital_units": {"marital_unit": members},
+            "households": {"household": {**members, "state_code_str": {y: "TX"}}},
+        }
+    )
+    assert simulation.baseline is None
+    for name in (
+        "labor_supply_behavioral_response",
+        "capital_gains_behavioral_response",
+        "weekly_hours_worked_behavioural_response",
+    ):
+        assert float(simulation.calculate(name, release.PERIOD)[0]) == 0.0, name
+    assert float(simulation.calculate("adjusted_gross_income", release.PERIOD)[0]) > 0
+    for name in ("income_elasticity_lsr", "substitution_elasticity_lsr"):
+        assert simulation.get_holder(name).get_known_periods() == [], name
+
+
+def test_the_charitable_deduction_counts_only_in_a_year_that_lists_it() -> None:
+    """policyengine-us 2.145.3's 2020 charitable deduction for non-itemizers
+    lowers AGI in 2020, which lists it, and is 0 in R2's year, which does not:
+    the year the check's probe finds it reading in."""
+
+    from policyengine_us import Simulation
+
+    check = _check()
+    release = check._release_tool()
+
+    for year, deduction in ((2020, 300.0), (release.PERIOD, 0.0)):
+        y = str(year)
+        members = {"members": ["filer"]}
+        simulation = Simulation(
+            situation={
+                "people": {
+                    "filer": {
+                        "age": {y: 40},
+                        "employment_income": {y: 50_000},
+                        "charitable_cash_donations": {y: 1_000},
+                    }
+                },
+                "tax_units": {"tax_unit": members},
+                "spm_units": {"spm_unit": members},
+                "families": {"family": members},
+                "marital_units": {"marital_unit": members},
+                "households": {"household": {**members, "state_code_str": {y: "TX"}}},
+            }
+        )
+        got = simulation.calculate("charitable_contributions_ald", year)
+        assert float(got[0]) == deduction, year
+
+
 def test_household_agi_counts_only_heads_and_spouses_as_the_soi_row_does(
     tmp_path,
 ) -> None:
@@ -339,3 +448,38 @@ def test_household_agi_counts_only_heads_and_spouses_as_the_soi_row_does(
     np.testing.assert_array_equal(
         target_frame.table("household")["agi_amount"].to_numpy(dtype=np.float64), agi
     )
+
+
+def test_r2s_own_agi_pass_stores_the_soi_rows_agi(tmp_path) -> None:
+    """R2 computes each household's AGI before minimum support on a county
+    SOI surface (microcosm#1661), one chunk at a time; it must be the value
+    the state SOI AGI row stores, as the pre-check's is."""
+
+    check = _check()
+    release = check._release_tool()
+    summary = tmp_path / "staging.summary.json"
+    summary.write_text(
+        json.dumps(
+            {
+                "reviewed_engine_input_nulls": [
+                    {
+                        "entity": "person",
+                        "column": "taxable_interest_income",
+                        "missing_rows": 1,
+                        "rows": 10,
+                    }
+                ]
+            }
+        )
+    )
+
+    # R2's stages have filled the take-up flags by then, so its pass holds
+    # nothing back; the registered interest null is filled chunk by chunk.
+    frame = _frame(with_nulls=True)
+    tables = {entity: frame.table(entity) for entity in frame.entities}
+    tables["spm_unit"] = tables["spm_unit"].assign(takes_up_snap_if_eligible=True)
+    frame = Frame(tables, frame.schema, {"household": frame.weights_for("household")})
+
+    agi = release._household_agi(frame, summary, hh_chunk=2)
+
+    np.testing.assert_array_equal(agi, _EXPECTED_AGI)
