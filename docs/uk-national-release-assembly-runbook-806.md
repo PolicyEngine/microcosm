@@ -116,8 +116,30 @@ create it with `tools/score_uk_national_candidate.py`, given `--reference-h5
 <reference-dir>/reference.json`. The certifier reads no verdict from it: it
 refuses a receipt that names another candidate or another reference than the
 cut's, whose scored surface does not close over its pruned rows, or which
-carries no evaluation block. Then run the release-cut battery and compose the
-certification:
+carries no evaluation block.
+
+Next, score the reform validation: the candidate simulated in the pinned
+policyengine-uk under current law and under each of HMRC's ready-reckoner
+changes in `uk/hmrc_ready_reckoner_reforms.json`, with each simulated budget
+effect written beside HMRC's figure for 2026-27. The command writes nothing
+unless every configured change has a finite effect, and no difference from
+HMRC's figure refuses the build. It loads the national file once and scores
+each reform on a copy of the current-law simulation, holding up to three
+copies of the file's arrays at once:
+
+```bash
+uv run --no-sync python tools/validate_uk_reforms.py \
+  --candidate-h5 <candidate-dir>/microcosm_uk_2024_25.h5 \
+  --candidate-sha256 <candidate-sha256-from-build-record> \
+  --release-id microcosm-uk-2024-25-national \
+  --output-json <candidate-dir>/reform_validation.json
+```
+
+Then run the release-cut battery and compose the certification. The
+certifier refuses, before any check runs, a reform validation that is
+missing, was scored on another file, names another release, or lacks a
+configured change or a finite effect; the certification records the file's
+digest:
 
 ```bash
 uv run --no-sync python tools/certify_uk_release_cut.py \
@@ -136,6 +158,7 @@ uv run --no-sync python tools/certify_uk_release_cut.py \
   --reference-surface <reference-dir>/reference_surface.json \
   --score-receipt <candidate-dir>/score_vs_reference.json \
   --reference-record <reference-dir>/reference.json \
+  --reform-validation-json <candidate-dir>/reform_validation.json \
   --release-id microcosm-uk-2024-25-national \
   --spine-support-ew <file> --spine-support-scotland <file> \
   --spine-support-ni <file>
@@ -213,6 +236,7 @@ uv run --no-sync python tools/assemble_uk_release_dir.py \
   --seam-gate-report <candidate-dir>/microcosm_uk_2024_25.terminal_gates.json \
   --release-cut-gate-json <candidate-dir>/microcosm_uk_2024_25.release_cut_gates.json \
   --score-receipt <candidate-dir>/score_vs_reference.json \
+  --reform-validation-json <candidate-dir>/reform_validation.json \
   --out-dir releases
 ```
 
@@ -226,11 +250,11 @@ pins a revision. The JSON summary records every digest, the release and the
 build, and the exact publication and promotion commands.
 
 The release manifest lists `release_certification.json`, `spine_gates.json`,
-`terminal_gates.json`, `release_cut_gates.json` and `score_vs_reference.json`
-with their SHA-256 digests. Validation refuses a manifest that omits one, a
+`terminal_gates.json`, `release_cut_gates.json`, `score_vs_reference.json` and
+`reform_validation.json` with their SHA-256 digests. Validation refuses a manifest that omits one, a
 file whose bytes differ from the digest the manifest lists or the
-certification records for it (`parts.<name>.sha256`, `score_receipt.sha256`),
-and a certification whose `candidate.sha256` differs from the SHA-256 the
+certification records for it (`parts.<name>.sha256`, `score_receipt.sha256`,
+`reform_validation.sha256`), and a certification whose `candidate.sha256` differs from the SHA-256 the
 manifest records for the national dataset (`default_datasets.national`). A
 candidate certified before signatures were removed (certification schema 2)
 fails this validation and must be built again.
