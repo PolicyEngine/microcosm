@@ -1281,6 +1281,12 @@ class _Forest:
         self._grid_predictions(features, _locate)
         return out
 
+    def _only_training_value(self) -> float | None:
+        """The value every training target holds, or ``None`` if they differ."""
+        values = np.asarray(self.model.forest_.y_train, dtype=np.float64)
+        lowest = values.min()
+        return float(lowest) if lowest == values.max() else None
+
     def _grid_predictions(
         self,
         features: np.ndarray,
@@ -1294,6 +1300,14 @@ class _Forest:
         needs no lock. Chunk boundaries never change a row's predictions (the
         forest predict is pure per row), so the parallel pass is bit-identical
         to a serial one; the tests pin that exact equality.
+
+        A forest whose training targets all hold one value is not queried: the
+        grid is filled with that value, which is what the library predicts for
+        every row and quantile. Such a forest is common, because a yes/no
+        target's positive forest is fit on rows that are all ``1``, and querying
+        it is slow. Its trees have nothing to split on, so each is one leaf of
+        every training row, and the library would read all of them, once per
+        tree, for every row it predicts.
         """
         grid = _QUANTILE_GRID
         n = len(features)
@@ -1306,18 +1320,24 @@ class _Forest:
         chunk = max(1, min(_PREDICT_CHUNK_ROWS, -(-n // (4 * workers))))
         bounds = [(start, min(start + chunk, n)) for start in range(0, n, chunk)]
 
+        only_value = self._only_training_value()
+
         def _predict_chunk(bound: tuple[int, int]) -> None:
             start, stop = bound
-            # quantile-forest 1.5 defaults to "averaged_inverted_cdf"; the
-            # draws read each quantile by linear interpolation between the
-            # weighted leaf values, as they did under 1.4 (microcosm#1691).
-            predictions = np.asarray(
-                self.model.predict(
-                    features[start:stop],
-                    quantiles=list(grid),
-                    interpolation="linear",
-                )
-            ).reshape(stop - start, len(grid))
+            rows = features[start:stop]
+            if only_value is None:
+                # quantile-forest 1.5 defaults to "averaged_inverted_cdf"; the
+                # draws read each quantile by linear interpolation between the
+                # weighted leaf values, as they did under 1.4 (microcosm#1691).
+                predictions = np.asarray(
+                    self.model.predict(
+                        rows, quantiles=list(grid), interpolation="linear"
+                    )
+                ).reshape(stop - start, len(grid))
+            else:
+                # ``apply`` makes the checks on its input that ``predict`` makes.
+                self.model.apply(rows)
+                predictions = np.full((stop - start, len(grid)), only_value)
             consume(start, stop, predictions)
 
         if workers <= 1 or len(bounds) <= 1:
