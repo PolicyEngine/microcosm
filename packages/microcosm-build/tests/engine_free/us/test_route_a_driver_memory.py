@@ -303,6 +303,7 @@ def _run_check(tmp_path: Path, settings: dict[str, str], stub_exit: int = 0):
         "ROUTE_A_CERTIFY": "0",
         "ROUTE_A_DRY_RUN": "1",
         "MODE": "run",
+        "REBUILD": "0",
         **settings,
     }
     script = "set -u\n" + _shell_settings(every) + _driver_helpers()
@@ -343,6 +344,15 @@ def test_the_driver_plans_every_pooled_stage_the_run_will_start(
 def _accept(run: Path, stage: str) -> None:
     (run / f"{stage}-sup").mkdir(parents=True, exist_ok=True)
     (run / f"{stage}-sup" / "ACCEPTED").write_text("returncode=0\n")
+
+
+def _finish_by_an_earlier_supervisor(run: Path, stage: str) -> None:
+    """The result the supervisor of an earlier, stopped driver wrote for
+    ``stage``, which the driver accepts without starting it again."""
+    (run / f"{stage}-sup").mkdir(parents=True, exist_ok=True)
+    (run / f"{stage}-sup" / "RESULT.json").write_text(
+        json.dumps({"refusal": None, "returncode": 0}, indent=1)
+    )
 
 
 def _accepted_build(run: Path, accepted_by: str) -> Path:
@@ -389,29 +399,36 @@ def test_a_run_that_certifies_an_accepted_build_plans_at_its_recorded_batch_size
 
 
 @pytest.mark.parametrize(
-    ("settings", "accepted", "stages"),
+    ("settings", "accepted", "finished", "stages"),
     [
         (
             {"ROUTE_A_CERTIFY": "1"},
             ["base", "release-dry-run", "certify"],
-            # The dry run runs again whenever the release does, for the
-            # settings the release will run with.
+            [],
+            # The dry run is planned whenever the release is: it is kept only
+            # for the settings it checked.
             ["release-dry-run", "release"],
         ),
-        ({}, ["base", "release"], []),
-        ({"MODE": "probe", "CERTIFY_ONLY": "1"}, ["release", "probe"], []),
+        ({}, ["base", "release"], [], []),
+        ({"MODE": "probe", "CERTIFY_ONLY": "1"}, ["release", "probe"], [], []),
+        ({"ROUTE_A_CERTIFY": "1"}, ["base"], ["release", "certify"], []),
+        ({"MODE": "probe", "CERTIFY_ONLY": "1"}, ["base", "release"], ["probe"], []),
     ],
 )
 def test_a_stage_an_earlier_run_accepted_is_not_planned(
     tmp_path: Path,
     settings: dict[str, str],
     accepted: list[str],
+    finished: list[str],
     stages: list[str],
 ) -> None:
-    """A rerun plans only the stages it will start: one accepted earlier is
-    kept, not started again."""
+    """A rerun plans only the stages it will start: one a driver accepted
+    earlier, or one the supervisor of an earlier, stopped driver finished,
+    is kept, not started again."""
     for stage in accepted:
         _accept(tmp_path / "run", stage)
+    for stage in finished:
+        _finish_by_an_earlier_supervisor(tmp_path / "run", stage)
     result, arguments = _run_check(tmp_path, settings)
     assert result.returncode == 0, result.stdout + result.stderr
     assert arguments == [
@@ -421,6 +438,75 @@ def test_a_stage_an_earlier_run_accepted_is_not_planned(
         *stages,
         "--release-args=--maximum-microsim-batch-size 2000",
     ]
+
+
+def test_a_rebuild_plans_the_release_it_builds_again(tmp_path: Path) -> None:
+    """--rebuild sets the accepted build aside after the start check and
+    builds again with the settings now given: the check plans that release
+    and its dry run, and plans certification at those settings, not at the
+    batch size of the build set aside."""
+    _accept(tmp_path / "run", "base")
+    _accepted_build(tmp_path / "run", "driver")
+    result, arguments = _run_check(
+        tmp_path, {"REBUILD": "1", "ROUTE_A_CERTIFY": "1", "CERTIFY_ONLY": "1"}
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert arguments == [
+        "--build-worktree",
+        "/fixture/worktree",
+        "check",
+        "release-dry-run",
+        "release",
+        "certify",
+        "--release-args=--maximum-microsim-batch-size 2000",
+    ]
+
+
+#: Where the driver configures and starts each pooled stage: from the
+#: section's first line to the line after it.
+POOLED_STAGE_SECTIONS = {
+    "certify": (
+        "wait_prior_supervisor certify\n",
+        '[ -f "$REL_DIR/release_manifest.json" ] || fail',
+    ),
+    "probe": ("  if ! stage_done probe; then\n", '  log "ROUTE A PROBED'),
+}
+
+
+@pytest.mark.parametrize("stage", sorted(POOLED_STAGE_SECTIONS))
+@pytest.mark.parametrize("finished", [True, False])
+def test_a_pooled_stage_an_earlier_supervisor_finished_is_not_planned_again(
+    tmp_path: Path, stage: str, finished: bool
+) -> None:
+    """A pooled stage the supervisor of an earlier, stopped driver finished
+    is accepted as it is: its config, which plans it, is not written again,
+    so a budget lowered since cannot refuse a stage that will not start."""
+    source = _driver_source()
+    opening, after = POOLED_STAGE_SECTIONS[stage]
+    start = source.index(opening)
+    end = source.index(after, start)
+    run = tmp_path / "run"
+    run.mkdir()
+    if finished:
+        _finish_by_an_earlier_supervisor(run, stage)
+    settings = {
+        "RUN": str(run),
+        "LOG": str(tmp_path / "route_a.log"),
+        "W": "/fixture/worktree",
+        "BUILD_ENV": "{}",
+    }
+    script = "set -u\n" + _shell_settings(settings) + _driver_helpers()
+    script += _function("stage_done") + "\n" + _function("result_accepted") + "\n"
+    script += "wait_prior_supervisor() { :; }\n"
+    script += "certify_command() { CERTIFY_ARGV=(certify); }\n"
+    script += "PROBE_ARGV=(probe)\n"
+    script += 'write_config() { echo "configured $1"; }\n'
+    script += 'run_stage() { echo "ran $1"; }\n'
+    script += source[start:end]
+    result = _run_script(script)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"ran {stage}" in result.stdout
+    assert (f"configured {stage}" in result.stdout) is not finished
 
 
 def test_the_driver_refuses_a_run_the_planner_refuses(tmp_path: Path) -> None:
