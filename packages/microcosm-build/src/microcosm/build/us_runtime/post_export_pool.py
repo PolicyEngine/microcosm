@@ -244,9 +244,10 @@ class PostExportUnitFailure:
             bases (``KeyError``, ``RuntimeError``, ``Exception``, ...).
         message: ``str()`` of the exception.
         traceback: The exception's traceback, formatted in the worker.
-        batch_file_error: Whether it is the release tool's
-            ``PostExportBatchFileError`` (a batch file that changed or cannot
-            be read), which the release tool raises as its own.
+        batch_file_error: Whether it is a ``HouseholdBatchFileError``
+            (:mod:`microcosm.build.us_runtime.household_batch_files`: a batch
+            file that changed or cannot be read), which the release tool
+            raises again as that class.
     """
 
     stage: str
@@ -364,10 +365,10 @@ def _refuse_other_bytes(module, path: Path, sha256: str | None) -> None:
     observed = _source_sha256(module)
     if observed != sha256:
         raise RuntimeError(
-            f"The release tool at {path} has SHA-256 {observed}; the scoring "
-            f"process runs {sha256}. A worker scores only with the code the "
-            "scoring process runs, so a tool file changed while scoring ran is "
-            "refused."
+            f"The release tool at {path} has SHA-256 {observed}; the process "
+            f"that starts the pool runs {sha256}. A worker runs only the code "
+            "that process runs, so a tool file changed while a pooled run is "
+            "under way is refused."
         )
 
 

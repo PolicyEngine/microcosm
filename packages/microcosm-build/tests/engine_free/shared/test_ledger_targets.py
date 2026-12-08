@@ -4654,6 +4654,134 @@ def test__given_composed_row_members_at_another_grain__then_it_refuses() -> None
         )
 
 
+@pytest.fixture
+def nz_composed_country_sum():
+    facts = [
+        {
+            "aggregate_fact_key": f"ledger.aggregate_fact.v2:nzs-{code}",
+            "aggregation": {"method": "sum"},
+            "entity": {"name": "person"},
+            "geography": {
+                "id": f"nz-ta-{code:03}",
+                "level": "local_authority",
+                "name": f"Test territorial authority {code}",
+            },
+            "label": f"NZ Super recipients in test territorial authority {code}",
+            "period": {"type": "month", "value": "2026-06"},
+            "source": {"source_name": "msd"},
+            "value": code,
+        }
+        for code in range(1, 67)
+    ]
+    reference = LedgerTargetReference(
+        name="NZ Super recipients",
+        ledger_selector={
+            "aggregate_fact_key": [fact["aggregate_fact_key"] for fact in facts],
+            "geography_id": [fact["geography"]["id"] for fact in facts],
+        },
+        value_operation="sum",
+        expected_member_count=66,
+        entity="person",
+        measure="receives_nz_super",
+        period="2026-06",
+        metadata={
+            "geography_level": "country",
+            "geography_id": "NZ",
+            "composed_from_level": "local_authority",
+        },
+        hierarchy=CalibrationHierarchySeed(
+            provider=HierarchyNode(id="msd", label="Ministry of Social Development"),
+            category=HierarchyCategory(
+                id="superannuation", label="Superannuation", provider_id="msd"
+            ),
+            target_label="NZ Super recipients",
+        ),
+    )
+    return facts, reference
+
+
+def test_nz_composed_country_sum_uses_authoritative_geography(
+    nz_composed_country_sum,
+) -> None:
+    facts, reference = nz_composed_country_sum
+    (spec,) = compile_ledger_target_references(facts, [reference], country="nz").specs
+
+    assert spec.value == 2_211
+    assert spec.hierarchy is not None
+    assert spec.hierarchy.geography.level == "country"
+    assert spec.hierarchy.geography.id == "NZ"
+    assert spec.hierarchy.geography.label == "New Zealand"
+    assert spec.metadata["ledger_geography_level"] == "country"
+    assert spec.metadata["ledger_geography_id"] == "NZ"
+    assert spec.metadata["ledger_geography_name"] == "New Zealand"
+
+
+def test_nz_composed_geography_requires_country_level(nz_composed_country_sum) -> None:
+    facts, reference = nz_composed_country_sum
+    reference = replace(
+        reference, metadata={**reference.metadata, "geography_level": "region"}
+    )
+
+    with pytest.raises(LedgerHierarchyMetadataError, match="'region'/'NZ'"):
+        compile_ledger_target_references(facts, [reference], country="nz")
+
+
+def test_nz_composed_sum_refuses_duplicate_in_place_of_missing_member(
+    nz_composed_country_sum,
+) -> None:
+    (first, _, *rest), reference = nz_composed_country_sum
+
+    with pytest.raises(ValueError, match="Missing declared aggregate fact keys.*nzs-2"):
+        compile_ledger_target_references(
+            [first, first, *rest], [reference], country="nz"
+        )
+
+
+def test_nz_composed_sum_refuses_66_keys_covering_65_geographies(
+    nz_composed_country_sum,
+) -> None:
+    facts, reference = nz_composed_country_sum
+    facts[-1]["geography"] = facts[0]["geography"]
+
+    assert len({fact["aggregate_fact_key"] for fact in facts}) == 66
+    assert len({fact["geography"]["id"] for fact in facts}) == 65
+    with pytest.raises(ValueError, match="[Dd]uplicate member geographies: 1"):
+        compile_ledger_target_references(facts, [reference], country="nz")
+
+
+@pytest.mark.parametrize("identifier", ["ledger_fact_key", "ledger_source_record_id"])
+def test_nz_composed_sum_refuses_direct_fact_identifier(
+    nz_composed_country_sum, identifier
+) -> None:
+    facts, reference = nz_composed_country_sum
+    reference = replace(reference, **{identifier: facts[0]["aggregate_fact_key"]})
+
+    with pytest.raises(ValueError, match=f"refuses direct .*{identifier}"):
+        compile_ledger_target_references(facts, [reference], country="nz")
+
+
+def test_nz_composed_sum_refuses_single_pre_resolved_fact(
+    nz_composed_country_sum,
+) -> None:
+    facts, reference = nz_composed_country_sum
+
+    with pytest.raises(ValueError, match="expected 66 members but resolved 1"):
+        target_spec_from_ledger_reference(facts[0], reference, country="nz")
+
+
+@pytest.mark.parametrize("country", ["uk", "us", "be"])
+def test_nz_composed_geography_refused_in_non_nz_registries(
+    nz_composed_country_sum, country
+) -> None:
+    facts, reference = nz_composed_country_sum
+
+    with pytest.raises(
+        LedgerHierarchyMetadataError,
+        match=rf"'country'/'NZ'.*registry country '{country}'",
+    ):
+        compile_ledger_target_references(facts, [reference], country=country)
+
+
 @pytest.mark.parametrize(
     ("record_set_id", "expected"),
     [
