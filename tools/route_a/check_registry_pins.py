@@ -37,7 +37,8 @@ arguments or a non-literal year or digest, a key differs from its entry's
   ``REGISTRY[2025]()`` or ``next(iter(REGISTRY.values())).__dict__.update()``,
   except ``get``, ``keys``, ``values``, ``items`` and ``copy`` called on the
   registry's bare name, and any method of the new dict ``REGISTRY.copy()``
-  returns, which changes that dict at most (``REGISTRY.copy().popitem()``).
+  returns, which changes that dict at most (``REGISTRY.copy().popitem()``),
+  where the name is the module's registry (see below).
   Python calls a decorator with what it decorates, a class's metaclass to
   build the class, and a raised exception or cause that is a class, so each
   of those that names the registry counts as a callee too
@@ -58,7 +59,10 @@ passes), unless the ``len`` the call finds may be another:
   not bind ``len``, to the module's;
 - the call runs in a class body's own scope, which reads the namespace the
   class's metaclass prepared before anything else, unless the body declares
-  ``global len``;
+  ``global len``, or the class has no bases and no keywords, so ``type``
+  builds it with an empty namespace, and the source never names
+  ``__build_class__`` or ``__builtins__``, through which a class may be
+  built another way;
 - the module stores or deletes an attribute named ``len`` anywhere, on any
   object, since the object may be ``builtins`` (``builtins.len = ...``, but
   also ``notes.len = 3``; an annotation with no value stores nothing);
@@ -86,7 +90,12 @@ pin. The pin modules' entry classes are frozen dataclasses.
 
 A name bound inside a function, a class body, a lambda or a comprehension is
 local to it, and ``nonlocal`` names a function's variable, so none of these
-counts. An annotation with no value stores nothing
+counts. Where the registry's name finds such a binding, though, it is not the
+registry, so the read methods and a copy's methods are not exempt on it:
+``def reset(REGISTRY): REGISTRY.copy().clear()`` counts, since the argument's
+``copy`` may return the registry. Nor are they on a class body's own read
+when the class has bases or keywords, since its metaclass may prepare the
+name. An annotation with no value stores nothing
 (``REGISTRY[2025].sha256: str``) and binds nothing at module level; inside
 a function, ``len: int`` makes ``len`` local, as above. Stores and calls,
 decorators and raises included, count in every scope, though: one naming the
@@ -96,11 +105,22 @@ reads, such as ``REGISTRY[2025].sha256.upper()``, because the checker cannot
 tell a read from a write. Each refused form could hide which entry a pooled
 year resolves to.
 
+It also exits 3 when the module reads the registry before it binds it: in an
+earlier top-level statement, including a class body and a function's
+decorators, defaults and annotations there, or in the registry's own value.
+Importing the module stops there with a ``NameError``, so no year resolves.
+A function's body runs only when called, so a read there does not count,
+and a read that a scope other than the module's binds is not of the
+registry. A function that reads it and is called before the module binds it
+is not followed.
+
 What it promises, within the trust and limits stated here: a source it
 accepts runs with each pooled year resolving to the entry the source shows.
 Every exemption from a refusal (the builtin ``len``, the read methods, the
 methods of a bare copy, the index stored into, an annotation with no value)
-is one Python cannot use to change the registry. A refusal may be of code
+is one Python cannot use to change the registry, except through the code the
+checker trusts as stated: the index goes to the target's ``__setitem__`` or
+``__delitem__``. A refusal may be of code
 that changes nothing, such as ``notes.len = 3`` or a read-only method call
 through an entry: that costs an edit, never a wrong pin.
 
@@ -242,18 +262,22 @@ def _mentions(
 
 
 class _Scope:
-    """A namespace Python looks ``len`` up in, and whether it binds ``len``."""
+    """A namespace Python looks names up in, and the watched names it binds."""
 
-    __slots__ = ("kind", "parent", "binds_len", "global_len")
+    __slots__ = ("kind", "parent", "plain", "binds", "global_names")
 
-    def __init__(self, kind: str, parent: _Scope | None) -> None:
+    def __init__(self, kind: str, parent: _Scope | None, plain: bool = False) -> None:
         # "module", "class", "function" or "comprehension".
         self.kind = kind
         self.parent = parent
-        self.binds_len = False
-        # Whether ``global len`` sends this scope's bindings of ``len`` to
-        # the module.
-        self.global_len = False
+        # A class body whose namespace starts empty: one with no bases and no
+        # keywords, built by ``type``, whose ``__prepare__`` returns an empty
+        # dict.
+        self.plain = plain
+        # The watched names this scope binds, and those that ``global`` sends
+        # to the module.
+        self.binds: set[str] = set()
+        self.global_names: set[str] = set()
 
     def binding_scope(self) -> _Scope:
         """Where a ``:=`` here binds: the nearest scope not a comprehension."""
@@ -263,38 +287,41 @@ class _Scope:
             scope = scope.parent
         return scope
 
-    def finds_len(self) -> bool:
-        """Whether ``len`` read here may find something other than the builtin.
+    def finds(self, name: str) -> str:
+        """Where a read of ``name`` here may find it.
 
         Python looks in this scope, then in each enclosing scope that is not
         a class body (a class body's names reach only that body), the
-        module's last. A scope that declares ``global len``, or encloses this
-        one as a function that does, sends the lookup straight to the
-        module. A class body's own lookup reads the namespace its metaclass's
-        ``__prepare__`` returned first, which may hold a ``len`` the body
-        never binds, so it may.
+        module's last, then the builtins. A scope that declares ``global
+        name``, or encloses this one as a function that does, sends the
+        lookup straight to the module. ``"module"`` means the lookup reaches
+        the module's namespace, ``"local"`` that a scope other than the
+        module's binds the name, and ``"prepared"`` that the lookup is a class
+        body's own and reads the namespace its metaclass's ``__prepare__``
+        returned first, which may hold a name the body never binds.
         """
 
-        module = self
-        while module.parent is not None:
-            module = module.parent
-        if self.global_len:
-            return module.binds_len
-        if self.binds_len or self.kind == "class":
-            return True
+        if self.kind == "module" or name in self.global_names:
+            return "module"
+        if name in self.binds:
+            return "local"
+        if self.kind == "class" and not self.plain:
+            return "prepared"
         scope = self.parent
-        while scope is not None:
+        while scope is not None and scope.kind != "module":
             if scope.kind != "class":
-                if scope.global_len:
-                    return module.binds_len
-                if scope.binds_len:
-                    return True
+                if name in scope.global_names:
+                    return "module"
+                if name in scope.binds:
+                    return "local"
             scope = scope.parent
-        return False
+        return "module"
 
 
-def _binds_len_in(node: ast.AST, scope: _Scope, module: _Scope, bare: set[int]) -> None:
-    """Mark the scope ``node`` binds ``len`` in, if it binds it.
+def _mark_bindings(
+    node: ast.AST, scope: _Scope, bare: set[int], names: Collection[str]
+) -> None:
+    """Mark each of ``names`` that ``node`` binds in the scope it binds it in.
 
     ``bare`` holds the ids of annotation targets with no value: one binds
     nothing at module or class level but makes the name local in a function.
@@ -302,35 +329,34 @@ def _binds_len_in(node: ast.AST, scope: _Scope, module: _Scope, bare: set[int]) 
 
     if isinstance(node, ast.Name):
         if (
-            node.id == "len"
+            node.id in names
             and not isinstance(node.ctx, ast.Load)
             and (id(node) not in bare or scope.kind == "function")
         ):
-            scope.binds_len = True
+            scope.binds.add(node.id)
     elif isinstance(node, ast.NamedExpr):
-        if isinstance(node.target, ast.Name) and node.target.id == "len":
-            scope.binding_scope().binds_len = True
+        if isinstance(node.target, ast.Name) and node.target.id in names:
+            scope.binding_scope().binds.add(node.target.id)
     elif isinstance(node, ast.ExceptHandler):
-        if node.name == "len":
-            scope.binds_len = True
+        if node.name in names:
+            scope.binds.add(node.name)
     elif isinstance(node, (ast.Import, ast.ImportFrom)):
-        if any(
-            alias.name == "*" or (alias.asname or alias.name.split(".")[0]) == "len"
-            for alias in node.names
-        ):
-            scope.binds_len = True
+        for alias in node.names:
+            if alias.name == "*":
+                scope.binds.update(names)
+            elif (alias.asname or alias.name.split(".")[0]) in names:
+                scope.binds.add(alias.asname or alias.name.split(".")[0])
     elif isinstance(node, ast.Global):
         # The declaration binds nothing; a store it redirects does (see
-        # :func:`_builtin_lens`).
-        if "len" in node.names:
-            scope.global_len = True
+        # :func:`_resolve`).
+        scope.global_names.update(name for name in node.names if name in names)
     # Match patterns arrived in 3.10; read them by name so 3.9 still runs.
     elif type(node).__name__ in ("MatchAs", "MatchStar"):
-        if getattr(node, "name", None) == "len":
-            scope.binds_len = True
+        if getattr(node, "name", None) in names:
+            scope.binds.add(node.name)
     elif type(node).__name__ == "MatchMapping":
-        if getattr(node, "rest", None) == "len":
-            scope.binds_len = True
+        if getattr(node, "rest", None) in names:
+            scope.binds.add(node.rest)
 
 
 def _identifiers(node: ast.AST) -> set[str]:
@@ -348,53 +374,91 @@ def _identifiers(node: ast.AST) -> set[str]:
     return names
 
 
-def _builtin_lens(tree: ast.Module, registry: str) -> set[int]:
-    """The ids of the ``len(registry)`` calls that call the builtin ``len``.
+_TYPE_PARAMETERS = ("TypeVar", "ParamSpec", "TypeVarTuple")
 
+
+class _Resolution:
+    """Which reads of the registry, and which ``len(registry)`` calls, are
+    the module's and the builtin's (see :func:`_resolve`)."""
+
+    __slots__ = ("builtin_lens", "module_names", "reads")
+
+    def __init__(
+        self,
+        builtin_lens: set[int],
+        module_names: set[int],
+        reads: list[tuple[ast.Name, str]],
+    ) -> None:
+        self.builtin_lens = builtin_lens
+        self.module_names = module_names
+        # Each Name node of the registry with where its lookup may end (see
+        # :meth:`_Scope.finds`).
+        self.reads = reads
+
+
+def _resolve(tree: ast.Module, registry: str) -> _Resolution:
+    """Resolve the registry's name and ``len`` through Python's scopes.
+
+    ``module_names`` holds the ids of the registry's Name nodes whose lookup
+    finds the module's registry: no scope it looks in binds the name, and it
+    is not a class body's own lookup of a prepared namespace. It is empty when
+    a type parameter takes the registry's name, since the checker does not
+    model type-parameter scopes.
+
+    ``builtin_lens`` holds the ids of the ``len(registry)`` calls that call
+    the builtin ``len``, which returns an integer whatever its argument is.
     A call does when no scope it looks ``len`` up in binds the name and the
-    lookup is not a class body's own (see :meth:`_Scope.finds_len`), and the
-    module stores or deletes no attribute named ``len`` anywhere, which could
-    be ``builtins.len`` (an annotation with no value stores nothing), names
-    no type parameter ``len`` and never names ``__builtins__``. ``global
-    len`` sends a scope's own bindings of ``len`` to the module; the
-    declaration alone binds nothing. A decorator, default,
-    annotation, base or class keyword runs in the scope around its function
-    or class, as does a comprehension's first iterable; the rest of a
-    function, class body or comprehension runs in its own scope.
+    lookup is not a class body's own of a prepared namespace, and
+    the module stores or deletes no attribute named ``len`` anywhere, which
+    could be ``builtins.len`` (an annotation with no value stores nothing),
+    names no type parameter ``len`` and never names ``__builtins__``.
+
+    ``global name`` sends a scope's own bindings of the name to the module;
+    the declaration alone binds nothing. A decorator, default, annotation,
+    base or class keyword runs in the scope around its function or class, as
+    does a comprehension's first iterable; the rest of a function, class body
+    or comprehension runs in its own scope. A class with no bases and no
+    keywords is built by ``type``, whose namespace starts empty, unless the
+    source names ``__build_class__``, which builds every class, or
+    ``__builtins__``, which supplies it.
     """
 
+    watched = {"len", registry}
+    every = list(ast.walk(tree))
     bare = {
         id(node.target)
-        for node in ast.walk(tree)
+        for node in every
         if isinstance(node, ast.AnnAssign) and node.value is None
     }
+    named = set().union(*(_identifiers(node) for node in every))
+    plain_classes = not ({"__build_class__", "__builtins__"} & named)
+    len_moves = "__builtins__" in named
+    registry_typed = False
+    for node in every:
+        if type(node).__name__ in _TYPE_PARAMETERS:
+            # A type parameter binds in a scope of its own, which this walk
+            # does not model, so one named after a watched name counts
+            # everywhere.
+            if getattr(node, "name", None) == "len":
+                len_moves = True
+            if getattr(node, "name", None) == registry:
+                registry_typed = True
+        elif (
+            isinstance(node, ast.Attribute)
+            and node.attr == "len"
+            and not isinstance(node.ctx, ast.Load)
+            # An annotation with no value stores nothing.
+            and id(node) not in bare
+        ):
+            len_moves = True
     module = _Scope("module", None)
     scopes = [module]
     calls: list[tuple[ast.Call, _Scope]] = []
+    names: list[tuple[ast.Name, _Scope]] = []
     work: list[tuple[ast.AST, _Scope]] = [(tree, module)]
     while work:
         node, scope = work.pop()
-        if (
-            (
-                isinstance(node, ast.Attribute)
-                and node.attr == "len"
-                and not isinstance(node.ctx, ast.Load)
-                # An annotation with no value stores nothing.
-                and id(node) not in bare
-            )
-            or (
-                # A type parameter binds in a scope of its own, which this
-                # walk does not model, so one named ``len`` counts everywhere.
-                type(node).__name__ in ("TypeVar", "ParamSpec", "TypeVarTuple")
-                and getattr(node, "name", None) == "len"
-            )
-            # A function takes its builtins from the module's
-            # ``__builtins__`` when it is defined, so any use of that name
-            # counts.
-            or "__builtins__" in _identifiers(node)
-        ):
-            return set()
-        _binds_len_in(node, scope, module, bare)
+        _mark_bindings(node, scope, bare, watched)
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
             inner = _Scope("function", scope)
             scopes.append(inner)
@@ -414,10 +478,8 @@ def _builtin_lens(tree: ast.Module, registry: str) -> set[int]:
             ):
                 if argument is None:
                     continue
-                if argument.arg == "__builtins__":
-                    return set()
-                if argument.arg == "len":
-                    inner.binds_len = True
+                if argument.arg in watched:
+                    inner.binds.add(argument.arg)
                 if argument.annotation is not None:
                     outside.append(argument.annotation)
             if isinstance(node, ast.Lambda):
@@ -426,16 +488,20 @@ def _builtin_lens(tree: ast.Module, registry: str) -> set[int]:
                 body = list(node.body)
                 if node.returns is not None:
                     outside.append(node.returns)
-                if node.name == "len":
-                    scope.binds_len = True
+                if node.name in watched:
+                    scope.binds.add(node.name)
             work.extend((part, scope) for part in outside)
             work.extend((part, inner) for part in body)
             continue
         if isinstance(node, ast.ClassDef):
-            inner = _Scope("class", scope)
+            inner = _Scope(
+                "class",
+                scope,
+                plain=plain_classes and not node.bases and not node.keywords,
+            )
             scopes.append(inner)
-            if node.name == "len":
-                scope.binds_len = True
+            if node.name in watched:
+                scope.binds.add(node.name)
             work.extend(
                 (part, scope)
                 for part in (
@@ -462,13 +528,30 @@ def _builtin_lens(tree: ast.Module, registry: str) -> set[int]:
             else:
                 work.append((node.elt, inner))
             continue
+        if isinstance(node, ast.Name) and node.id == registry:
+            names.append((node, scope))
         if isinstance(node, ast.Call) and _is_len_of(node, registry):
             calls.append((node, scope))
         work.extend((child, scope) for child in ast.iter_child_nodes(node))
-    # A scope that declares ``global len`` and binds it binds the module's.
-    if any(scope.global_len and scope.binds_len for scope in scopes):
-        module.binds_len = True
-    return {id(call) for call, scope in calls if not scope.finds_len()}
+    # A scope that declares a name global and binds it binds the module's.
+    for scope in scopes:
+        module.binds.update(scope.global_names & scope.binds)
+    reads = [(node, scope.finds(registry)) for node, scope in names]
+    module_names = (
+        set()
+        if registry_typed
+        else {id(node) for node, where in reads if where == "module"}
+    )
+    builtin_lens = (
+        set()
+        if len_moves
+        else {
+            id(call)
+            for call, scope in calls
+            if scope.finds("len") == "module" and "len" not in module.binds
+        }
+    )
+    return _Resolution(builtin_lens, module_names, reads)
 
 
 def _metaclass_values(keyword: ast.keyword) -> list[ast.expr]:
@@ -604,12 +687,17 @@ def _changes_anywhere(
     registry: str,
     unstored: set[int],
     builtin_lens: Collection[int] = frozenset(),
+    module_names: Collection[int] = frozenset(),
 ) -> bool:
     """Whether ``node``, at any level, may rebind or change ``registry``.
 
     ``unstored`` holds the ids of the targets of annotations with no value,
     which Python reads but does not store into. ``builtin_lens`` holds the
     ``len(registry)`` calls that call the builtin (see :func:`_mentions`).
+    ``module_names`` holds the registry's Name nodes that find the module's
+    registry (see :func:`_resolve`): only on those are the read methods and
+    a copy's methods exempt, since the name bound anywhere else may be any
+    object, whose ``copy`` may return the registry itself.
     """
 
     if isinstance(node, ast.Global):
@@ -642,10 +730,18 @@ def _changes_anywhere(
             and isinstance(callee.value, ast.Name)
             and callee.value.id == registry
         ):
-            return callee.attr not in _READ_ONLY_METHODS
-        # A method of the new dict that registry.copy() returns changes that
-        # dict at most; what the method returns is checked where it is used.
-        if isinstance(callee, ast.Attribute) and _is_bare_copy(callee.value, registry):
+            return (
+                callee.attr not in _READ_ONLY_METHODS
+                or id(callee.value) not in module_names
+            )
+        # A method of the new dict that the module's registry.copy() returns
+        # changes that dict at most; what the method returns is checked where
+        # it is used.
+        if (
+            isinstance(callee, ast.Attribute)
+            and _is_bare_copy(callee.value, registry)
+            and id(callee.value.func.value) in module_names
+        ):
             return False
         # The arguments are outside the callee, so a call that receives the
         # registry or an entry is not refused (see the module docstring).
@@ -671,7 +767,9 @@ def _registry_assignment(tree: ast.Module, registry: str) -> ast.stmt | None:
     return found
 
 
-def _other_writes(tree: ast.Module, registry: str, assignment: ast.stmt) -> list[str]:
+def _other_writes(
+    tree: ast.Module, registry: str, assignment: ast.stmt, resolution: _Resolution
+) -> list[str]:
     """One problem per line that may rebind or change ``registry``.
 
     ``assignment``'s own binding of the name is not one, but the expressions
@@ -697,9 +795,11 @@ def _other_writes(tree: ast.Module, registry: str, assignment: ast.stmt) -> list
         for node in _module_level(tree)
         if _binds_registry(node, registry, exempt)
     }
-    builtin_lens = _builtin_lens(tree, registry)
+    builtin_lens = resolution.builtin_lens
     for node in ast.walk(tree):
-        if _changes_anywhere(node, registry, unstored, builtin_lens):
+        if _changes_anywhere(
+            node, registry, unstored, builtin_lens, resolution.module_names
+        ):
             lines.add(node.lineno)
         # A decorator, metaclass or raised class naming the registry is a
         # callee that does, reported at its own line.
@@ -711,6 +811,100 @@ def _other_writes(tree: ast.Module, registry: str, assignment: ast.stmt) -> list
     return [
         f"{registry} may be rebound or changed at line {line}, so one "
         "statement does not show what it holds"
+        for line in sorted(lines)
+    ]
+
+
+def _evaluated_before(
+    tree: ast.Module, registry: str, assignment: ast.stmt
+) -> list[ast.AST]:
+    """The nodes Python evaluates on import before the registry is bound.
+
+    That is every top-level statement before the first one that binds the
+    registry at module level and, when that one is ``assignment``, its value
+    (Python evaluates an annotation after the store). A function's or
+    lambda's body runs only when called, so it is left out; its decorators,
+    defaults and annotations run where it is defined.
+    """
+
+    # An annotation with no value binds nothing.
+    bare = {
+        id(node.target)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.AnnAssign) and node.value is None
+    }
+    first = next(
+        index
+        for index, statement in enumerate(tree.body)
+        if statement is assignment
+        or any(
+            _binds_registry(node, registry, bare) for node in _module_level(statement)
+        )
+    )
+    stack: list[ast.AST] = list(tree.body[:first])
+    if tree.body[first] is assignment and assignment.value is not None:
+        stack.append(assignment.value)
+    found: list[ast.AST] = []
+    while stack:
+        node = stack.pop()
+        found.append(node)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            arguments = node.args
+            stack.extend(
+                [
+                    *getattr(node, "decorator_list", []),
+                    *arguments.defaults,
+                    *(value for value in arguments.kw_defaults if value is not None),
+                    *(
+                        argument.annotation
+                        for argument in (
+                            *arguments.posonlyargs,
+                            *arguments.args,
+                            *arguments.kwonlyargs,
+                            arguments.vararg,
+                            arguments.kwarg,
+                        )
+                        if argument is not None and argument.annotation is not None
+                    ),
+                    *getattr(node, "type_params", []),
+                ]
+            )
+            if getattr(node, "returns", None) is not None:
+                stack.append(node.returns)
+            continue
+        stack.extend(ast.iter_child_nodes(node))
+    return found
+
+
+def _early_reads(
+    tree: ast.Module, registry: str, assignment: ast.stmt, resolution: _Resolution
+) -> list[str]:
+    """One problem per line that reads ``registry`` before it is bound.
+
+    Python raises ``NameError`` there on import, so the module never runs to
+    its pins. A read whose lookup a scope other than the module's binds does
+    not count; one through an attribute with the registry's name does.
+    """
+
+    where = {id(node): found for node, found in resolution.reads}
+    lines = {
+        node.lineno
+        for node in _evaluated_before(tree, registry, assignment)
+        if (
+            isinstance(node, ast.Name)
+            and node.id == registry
+            and isinstance(node.ctx, ast.Load)
+            and where.get(id(node)) != "local"
+        )
+        or (
+            isinstance(node, ast.Attribute)
+            and node.attr == registry
+            and isinstance(node.ctx, ast.Load)
+        )
+    }
+    return [
+        f"{registry} is read at line {line}, before the module binds it, so "
+        "importing the module stops there"
         for line in sorted(lines)
     ]
 
@@ -845,7 +1039,9 @@ def registry_pins(
     assignment = _registry_assignment(tree, registry)
     if assignment is None:
         raise LookupError(f"defines no module-level {registry}")
-    problems = _other_writes(tree, registry, assignment)
+    resolution = _resolve(tree, registry)
+    problems = _other_writes(tree, registry, assignment, resolution)
+    problems += _early_reads(tree, registry, assignment, resolution)
     try:
         entries = _entries(assignment.value, registry, entry)
     except UnreadableRegistryError as error:
