@@ -29,8 +29,13 @@ arguments or a non-literal year or digest, a key differs from its entry's
 
 A name bound inside a function, a class body, a lambda or a comprehension is
 local to it, ``nonlocal`` names a function's variable, and an annotation with
-no value binds nothing, so none of these counts.
-Each of the others could hide which entry a pooled year resolves to.
+no value binds nothing, so none of these counts. Stores and method calls
+count in every scope, though: one through the registry's name counts even
+where a function binds that name for itself, and a method call on anything
+reached through the registry or an entry counts even when it only reads, such
+as ``REGISTRY[2025].sha256.upper()``, because the checker cannot tell a read
+from a write. Each refused form could hide which entry a pooled year resolves
+to.
 
 It exits 4 when Python would not compile the source: a broken file, syntax
 newer than the running Python, a NUL byte and an unknown encoding look the
@@ -221,7 +226,7 @@ def _other_writes(tree: ast.Module, registry: str, assignment: ast.stmt) -> list
         node.lineno for node in ast.walk(tree) if _changes_anywhere(node, registry)
     )
     return [
-        f"{registry} is also assigned or changed at line {line}, so one "
+        f"{registry} may be rebound or changed at line {line}, so one "
         "statement does not show what it holds"
         for line in sorted(lines)
     ]

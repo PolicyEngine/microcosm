@@ -623,7 +623,7 @@ def test_check_commit_refuses_a_registry_changed_around_its_entries(
             f"    {_EDU_REGISTRY}[2025], zip_sha256='0' * 64\n)\n"
         )
         problem = (
-            f"{_EDU_REGISTRY} is also assigned or changed at line {line}, so one "
+            f"{_EDU_REGISTRY} may be rebound or changed at line {line}, so one "
             "statement does not show what it holds"
         )
     texts[EDU_PIN_REL] = text
@@ -850,6 +850,18 @@ _TOY_CASES = [
     ),
     (f"PINS = {{PINS.income_year: PINS for PINS in ({_A}, {_B})}}", []),
     (f"{_TOY_REGISTRY}\nf = lambda PINS: PINS", []),
+    # Stores and method calls through the name count in every scope, and a
+    # method call through an entry counts even when it only reads.
+    *(
+        (
+            f"{_TOY_REGISTRY}\n{helper}",
+            [f"PINS may be rebound or changed at line {_TOY_LINE + 2}, {_CHANGED}"],
+        )
+        for helper in (
+            "def f(PINS):\n    PINS[0] = 1",
+            "def digest(year):\n    return PINS[year].sha256.upper()",
+        )
+    ),
     # nonlocal names an enclosing function's variable, never the module's.
     (
         f"{_TOY_REGISTRY}\ndef f():\n    PINS = 1\n\n    def g():\n"
@@ -921,17 +933,17 @@ _TOY_CASES = [
     *(
         (
             f"{_TOY_REGISTRY}\n{move}",
-            [f"PINS is also assigned or changed at line {_TOY_LINE + 1}, {_CHANGED}"],
+            [f"PINS may be rebound or changed at line {_TOY_LINE + 1}, {_CHANGED}"],
         )
         for move in _PIN_MOVES
     ),
     (
         f"PINS = {{2024: {_A}, 2023: {_B}}}\nif True:\n    PINS = {{}}",
-        [f"PINS is also assigned or changed at line {_TOY_LINE + 2}, {_CHANGED}"],
+        [f"PINS may be rebound or changed at line {_TOY_LINE + 2}, {_CHANGED}"],
     ),
     (
         f"PINS = {{2024: {_A}, 2023: {_B}}}\nfrom elsewhere import PINS",
-        [f"PINS is also assigned or changed at line {_TOY_LINE + 1}, {_CHANGED}"],
+        [f"PINS may be rebound or changed at line {_TOY_LINE + 1}, {_CHANGED}"],
     ),
     # The comprehension's value must be the entry it is keyed by.
     (
@@ -954,50 +966,50 @@ _TOY_CASES = [
     # Statements that rebind the registry without an assignment.
     (
         f"PINS = {{2024: {_A}, 2023: {_B}}}\n@_repin\ndef PINS():\n    pass",
-        [f"PINS is also assigned or changed at line {_TOY_LINE + 2}, {_CHANGED}"],
+        [f"PINS may be rebound or changed at line {_TOY_LINE + 2}, {_CHANGED}"],
     ),
     (
         f"PINS = {{2024: {_A}, 2023: {_B}}}\nclass PINS:\n    pass",
-        [f"PINS is also assigned or changed at line {_TOY_LINE + 1}, {_CHANGED}"],
+        [f"PINS may be rebound or changed at line {_TOY_LINE + 1}, {_CHANGED}"],
     ),
     (
         f"PINS = {{2024: {_A}, 2023: {_B}}}\n"
         "try:\n    pass\nexcept KeyError as PINS:\n    pass",
-        [f"PINS is also assigned or changed at line {_TOY_LINE + 3}, {_CHANGED}"],
+        [f"PINS may be rebound or changed at line {_TOY_LINE + 3}, {_CHANGED}"],
     ),
     (
         f"PINS = {{2024: {_A}, 2023: {_B}}}\nmatch 0:\n    case PINS:\n        pass",
-        [f"PINS is also assigned or changed at line {_TOY_LINE + 2}, {_CHANGED}"],
+        [f"PINS may be rebound or changed at line {_TOY_LINE + 2}, {_CHANGED}"],
     ),
     (
         f"PINS = {{2024: {_A}, 2023: {_B}}}\n"
         "def repin():\n    global PINS\n    PINS = {}",
-        [f"PINS is also assigned or changed at line {_TOY_LINE + 2}, {_CHANGED}"],
+        [f"PINS may be rebound or changed at line {_TOY_LINE + 2}, {_CHANGED}"],
     ),
     (
         f"PINS = {{2024: {_A}, 2023: {_B}}}\nfrom elsewhere import *",
-        [f"PINS is also assigned or changed at line {_TOY_LINE + 1}, {_CHANGED}"],
+        [f"PINS may be rebound or changed at line {_TOY_LINE + 1}, {_CHANGED}"],
     ),
     # A store through an entry changes what the registry holds, even
     # where the entry refuses it when the module runs.
     (
         f"PINS = {{2024: {_A}, 2023: {_B}}}\nPINS[2023].sha256 = 'z'",
-        [f"PINS is also assigned or changed at line {_TOY_LINE + 1}, {_CHANGED}"],
+        [f"PINS may be rebound or changed at line {_TOY_LINE + 1}, {_CHANGED}"],
     ),
     *(
         (
             f"{_TOY_REGISTRY}\n{rebind}",
-            [f"PINS is also assigned or changed at line {_TOY_LINE + 1}, {_CHANGED}"],
+            [f"PINS may be rebound or changed at line {_TOY_LINE + 1}, {_CHANGED}"],
         )
         for rebind in _REBINDS
     ),
     (
         f"{_TOY_REGISTRY}\nmatch [0]:\n    case [*PINS]:\n        pass",
-        [f"PINS is also assigned or changed at line {_TOY_LINE + 2}, {_CHANGED}"],
+        [f"PINS may be rebound or changed at line {_TOY_LINE + 2}, {_CHANGED}"],
     ),
     (
         f"{_TOY_REGISTRY}\nmatch {{}}:\n    case {{**PINS}}:\n        pass",
-        [f"PINS is also assigned or changed at line {_TOY_LINE + 2}, {_CHANGED}"],
+        [f"PINS may be rebound or changed at line {_TOY_LINE + 2}, {_CHANGED}"],
     ),
     # Shapes the checker does not read: unpacked entry keywords, wrapper
     # arguments, and comprehensions that are not one loop over the entries.
@@ -1037,7 +1049,7 @@ _TOY_CASES = [
     (
         f"PINS = {{2024: {_A}, 2023: {_B}}}\nPINS = {{}}",
         [
-            f"PINS is also assigned or changed at line {_TOY_LINE}, {_CHANGED}",
+            f"PINS may be rebound or changed at line {_TOY_LINE}, {_CHANGED}",
             "PINS has no readable income_year 2024 entry pinning a",
             "PINS has no readable income_year 2023 entry pinning b",
         ],
@@ -1046,7 +1058,7 @@ _TOY_CASES = [
     (
         f"_P = {{2024: {_A}}}\nPINS = _P\nPINS[2023] = {_B}",
         [
-            f"PINS is also assigned or changed at line {_TOY_LINE + 2}, {_CHANGED}",
+            f"PINS may be rebound or changed at line {_TOY_LINE + 2}, {_CHANGED}",
             f"PINS at line {_TOY_LINE + 1} is not a dict display or "
             f"comprehension of Pin(...) calls, {_UNREAD}",
         ],

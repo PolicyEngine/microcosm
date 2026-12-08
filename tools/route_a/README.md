@@ -305,14 +305,17 @@ keyed by each entry's `income_year`, optionally in `MappingProxyType`), and
 it trusts `ENTRY(income_year=Y, FIELD=X)` to store Y and X. It also refuses a
 module-level statement that rebinds the registry, and a statement anywhere that
 changes it in place or through an entry, or that reaches the module's name
-(`global`, `:=`, a star import). A name a function, class or
-comprehension binds for itself is another variable. Its docstring lists the
-forms it reads and what it does not follow (an alias, a call that receives the
-registry or an entry, another module). It reads the blob's bytes as Python
-compiles them, so a byte-order mark and a coding line count. A registry problem
-exits 3. A source the running Python will not compile exits 4: a broken file,
-newer syntax, a NUL byte or an unknown encoding. That and any other failure
-block as "the check ... failed (exit N)" rather than as the commit's problem.
+(`global`, `:=`, a star import). A name a function, class or comprehension
+binds for itself is another variable, but a store or method call through the
+name counts in every scope, and so does a method call on anything reached
+through an entry, even a read such as `REGISTRY[2025].sha256.upper()`. Its
+docstring lists the forms it reads and what it does not follow (an alias, a
+call that receives the registry or an entry, another module). It reads the
+blob's bytes as Python compiles them, so a byte-order mark and a coding line
+count. A registry problem exits 3. A source the running Python will not compile
+exits 4: a broken file, newer syntax, a NUL byte or an unknown encoding. That
+and any other failure block as "the check ... failed (exit N)" rather than as
+the commit's problem.
 It runs under `PYTHON`, so it keeps to Python 3.9; a `PYTHON` at least as new
 as the pin modules' syntax tells a broken file from newer syntax.
 `test_route_a_asec_pool.py` fails when the pooled years leave the
