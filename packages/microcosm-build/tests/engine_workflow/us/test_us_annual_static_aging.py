@@ -201,12 +201,19 @@ def test_receipts_name_both_population_paths_from_parameter_metadata(inputs):
         "path": str(inputs["ssa_csv"].absolute()),
         "sha256": inputs["ssa_sha256"],
         "population": 8.0,  # 5 men and 3 women in the 2025 row
+        "growth": 8.0 / 6.0,  # 4 men and 2 women in 2024
     }
     aggregate = vintages["aggregate"]
     parameters = CountryTaxBenefitSystem().parameters
     population = get_parameter(parameters, aggregate["population_series"])
     assert aggregate["population"] == float(population("2025-01-01"))
+    assert aggregate["growth"] == pytest.approx(
+        aggregate["population"] / float(population("2024-01-01")), rel=1e-12
+    )
     assert vintages["population_ratio"] == pytest.approx(8.0 / aggregate["population"])
+    assert vintages["growth_ratio"] == pytest.approx(
+        (8.0 / 6.0) / aggregate["growth"], rel=1e-12
+    )
     assert set(aggregate["series"]) == set(receipt["totals"])
     for series, chain in aggregate["series"].items():
         assert chain[0] == series

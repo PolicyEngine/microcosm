@@ -877,13 +877,20 @@ def test_every_receipt_records_both_population_paths(tmp_path, monkeypatch):
         assert demographic["sha256"] == kwargs["ssa_sha256"]
         assert Path(demographic["path"]) == Path(kwargs["ssa_csv"]).absolute()
         assert demographic["population"] == pytest.approx(ssa.total(year), rel=1e-12)
+        assert demographic["growth"] == pytest.approx(
+            ssa.total(year) / ssa.total(2024), rel=1e-12
+        )
         aggregate = vintages["aggregate"]
         assert aggregate["population_series"] == "population"
         assert aggregate["population"] == pytest.approx(1000.0 * 1.01 ** (year - 2024))
+        assert aggregate["growth"] == pytest.approx(1.01 ** (year - 2024))
         assert aggregate["series"] == {path: [path] for path in receipt["totals"]}
         assert aggregate["references"]["wages"] == [{"title": "wages source"}]
         assert vintages["population_ratio"] == pytest.approx(
             demographic["population"] / aggregate["population"], rel=1e-12
+        )
+        assert vintages["growth_ratio"] == pytest.approx(
+            demographic["growth"] / aggregate["growth"], rel=1e-12
         )
 
 

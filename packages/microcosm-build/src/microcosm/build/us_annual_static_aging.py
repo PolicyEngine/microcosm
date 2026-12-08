@@ -968,6 +968,7 @@ def _factor_record(factors: Mapping[str, Any]) -> dict:
 
 def _vintage_record(
     year: int,
+    base_year: int,
     demographics: DemographicProjection,
     ssa: Path,
     ssa_sha256: str,
@@ -977,25 +978,33 @@ def _vintage_record(
 
     The weights follow the SSA file's population; the national totals the
     factors follow rest on their own sources, whose population PolicyEngine-US
-    carries as the series that grows its weights. The record names both, gives
-    each one's population in the year and their ratio. It records a mismatch;
+    carries as the series that grows its weights. The record names both and
+    gives each one's population in the year and its growth since the base year.
+    Under the frame anchor the weights take SSA's growth, not its level, so
+    ``growth_ratio`` is the gap between the paths the weights and the totals
+    follow; ``population_ratio`` compares their levels. It records a mismatch;
     it does not remove one.
     """
     weights_population = float(demographics.total(year))
+    weights_growth = weights_population / float(demographics.total(base_year))
     series_population = float(provenance["population"][year])
+    series_growth = series_population / float(provenance["population"][base_year])
     return {
         "demographic": {
             "path": str(ssa),
             "sha256": ssa_sha256,
             "population": weights_population,
+            "growth": weights_growth,
         },
         "aggregate": {
             "population_series": provenance["population_series"],
             "population": series_population,
+            "growth": series_growth,
             "series": provenance["series"],
             "references": provenance["references"],
         },
         "population_ratio": weights_population / series_population,
+        "growth_ratio": weights_growth / series_growth,
     }
 
 
@@ -1377,7 +1386,7 @@ def build_annual_static_aging(
                         (projection.demographic_fit, *projection.nested_fit),
                     ).to_dict(),
                     "vintages": _vintage_record(
-                        year, demographics, ssa, ssa_sha256, provenance
+                        year, base_year, demographics, ssa, ssa_sha256, provenance
                     ),
                 }
                 if nested:

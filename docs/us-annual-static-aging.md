@@ -94,11 +94,13 @@ It contains:
   ratio range, effective sample size, share of households changed and largest
   cell error); with `--marital-margin`, the marital cells' fit. Each receipt's
   `vintages` names the two population paths the year rests on: the SSA file the
-  weights follow (path, SHA-256 and its population in the year) and the sources
-  of the national totals the factors follow (each total's uprating chain and
-  every reference its parameters cite, and PolicyEngine-US's population series
-  with its value in the year), with the ratio of the two populations. The
-  record shows a mismatch between the two paths; it does not remove one.
+  weights follow (path, SHA-256, its population in the year and its growth
+  since the base year) and the sources of the national totals the factors
+  follow (each total's uprating chain and every reference its parameters cite,
+  and PolicyEngine-US's population series with its value and growth), with the
+  ratio of the two populations and of their growths. The weights take SSA's
+  growth from the base frame, not its level, so `growth_ratio` is the gap
+  between the two paths. The record shows a mismatch; it does not remove one.
 
 A complete candidate is not a certified release. It is published only as a
 build of its own release, after a separate acceptance report passes and the
