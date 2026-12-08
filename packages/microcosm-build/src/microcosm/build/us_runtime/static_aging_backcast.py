@@ -25,12 +25,21 @@ IRS SOI wage aggregates come from the pinned Chronicle feed instead of a new
 capture: pass the feed's ``consumer_facts.jsonl`` and its digest must equal the
 pin in ``us/chronicle_feed.json``.
 
+Every actual names its statistical series (the ``*_SERIES`` constants), and
+so does every input. A method's row is targeted only when it fits the series
+the row scores: uprating Social Security by SSA's calendar-year payments fits
+those payments, not CBO's fiscal-year outlays, which stay held out.
+
 CBO's outlays are their own fiscal-year quantity, never mixed into SSA's
 calendar-year or December figures. policyengine-us
 ``calibration/gov/cbo/social_security.yaml`` holds SSA's calendar-year value
 for 2023 and a different, lower value for 2024, so a growth rate read across
 2023 to 2024 from it is about 1.2% low (see ``docs/static-aging-backcast.md``);
 :func:`main` refuses engine series across that break.
+
+Ages are scored and reweighted in the annual builder's SSA age cells
+(:func:`~microcosm.build.us_annual_static_aging.age_cells`: 80 to 84 pooled
+at 80, 85 and over at 85), on a cell column beside the frame's raw ``age``.
 """
 
 from __future__ import annotations
@@ -38,6 +47,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import html
+import inspect
 import io
 import json
 import math
@@ -50,14 +60,24 @@ from numbers import Integral
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
+from microcosm.build.us_annual_static_aging import (
+    _AGE_CELL_COLUMN,
+    _SSA_AGE_BANDS,
+    _SSA_AGE_TOP,
+    age_cells,
+    build_annual_static_aging,
+)
 from microcosm.calibrate.backcast import (
     AMOUNT,
     AVERAGE,
     COUNT,
     FORECAST,
+    MIXED,
     REALIZED,
+    VINTAGES,
     Actual,
     ActualSet,
     BackcastInputError,
@@ -86,12 +106,21 @@ from microcosm.frame.materialize import read_frame_table
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
+    "AGE_CELL_COLUMN",
     "CAPTURE_DIRECTORY",
     "CAPTURE_MANIFEST",
+    "CBO_OUTLAYS_SERIES",
+    "CENSUS_SERIES",
+    "ENGINE_SERIES_PREFIX",
+    "FNS_SNAP_SERIES",
+    "SOI_WAGES_SERIES",
+    "SSA_PAYMENTS_SERIES",
+    "SSA_SNAPSHOT_SERIES",
     "SOCIAL_SECURITY_COLUMNS",
     "STATIC_AGING_SETTINGS",
     "US_QUANTITIES",
     "Capture",
+    "SeriesInputs",
     "census_demographics",
     "census_population",
     "census_population_totals",
@@ -110,6 +139,7 @@ __all__ = [
     "us_actuals",
     "us_methods",
     "us_quantity",
+    "with_age_cells",
 ]
 
 CAPTURE_PACKAGE = "microcosm.build.us_runtime.data"
@@ -129,22 +159,41 @@ def _snap_capture(fiscal_year: int) -> str:
     return f"fns_snap_FY{fiscal_year % 100:02d}.xlsx"
 
 
-#: Ages at or above this pool into one cell, and 80 to 84 pool at 80, as CPS
-#: ASEC codes them and as the annual builder bands SSA's projection.
-AGE_TOP = 85
-AGE_BANDS: Mapping[int, int] = {80: 84}
+#: The annual builder's age cells: ages at or above ``AGE_TOP`` pool into one
+#: cell and 80 to 84 pool at 80, as CPS ASEC codes them. The cell column sits
+#: beside the frame's raw ``age``.
+AGE_CELL_COLUMN = _AGE_CELL_COLUMN
+AGE_TOP = _SSA_AGE_TOP
+AGE_BANDS: Mapping[int, int] = _SSA_AGE_BANDS
 
-#: The annual builder's static-aging settings
-#: (``microcosm.build.us_annual_static_aging``); the CLI's ``static_aging``
-#: method uses them.
+_BUILDER_DEFAULTS = inspect.signature(build_annual_static_aging).parameters
+
+#: The annual builder's static-aging settings: ``epochs``, ``seed`` and
+#: ``max_weight_ratio`` are its defaults, read from its signature; ``anchor``,
+#: ``learning_rate`` and ``l2_lambda`` are the values it passes inline. The
+#: CLI's ``static_aging`` method uses them.
 STATIC_AGING_SETTINGS: Mapping[str, Any] = {
     "anchor": "frame",
-    "epochs": 300,
+    "epochs": _BUILDER_DEFAULTS["epochs"].default,
     "learning_rate": 0.02,
     "l2_lambda": 0.0,
-    "max_weight_ratio": 5.0,
-    "seed": 0,
+    "max_weight_ratio": _BUILDER_DEFAULTS["max_weight_ratio"].default,
+    "seed": _BUILDER_DEFAULTS["seed"].default,
 }
+
+#: Statistical series identifiers. Each is one series across years and
+#: editions; an actual and the input a method fits must name the same one for
+#: the method's row to count as targeted.
+CENSUS_SERIES = "census.popest.vintage_2025.national.july_1"
+SSA_SNAPSHOT_SERIES = "ssa.monthly_statistical_snapshot.table_2.december"
+SSA_PAYMENTS_SERIES = "ssa.oact.table_4a3.oasdi_benefit_payments.calendar_year"
+CBO_OUTLAYS_SERIES = "cbo.historical_budget.mand_social_security.fiscal_year"
+FNS_SNAP_SERIES = "usda.fns.snap.national_summary.fiscal_year"
+SOI_WAGES_SERIES = "irs.soi.table_1_4.wages.tax_year"
+#: An engine parameter's series is its path under this prefix.
+ENGINE_SERIES_PREFIX = "policyengine-us:"
+#: An SSA Trustees population file's series is its file name under this prefix.
+SSA_TRUSTEES_SERIES_PREFIX = "ssa.trustees.population:"
 
 SOCIAL_SECURITY_COLUMNS = (
     "social_security_retirement",
@@ -273,11 +322,17 @@ def read_capture(name: str, captures: Mapping[str, Capture] | None = None) -> by
 # --------------------------------------------------------------------------
 
 
+_CENSUS_SEXES = (0, 1, 2)
+_CENSUS_AGES = (*range(101), 999)
+
+
 def census_population(data: bytes) -> pd.DataFrame:
     """Census national estimates as ``year, sex, age, count`` rows.
 
     ``sex`` is the file's code (0 both, 1 male, 2 female) and ``age`` its
-    single year (100 is 100 and over; 999 is all ages).
+    single year (100 is 100 and over; 999 is all ages). Every year must carry
+    every sex and age, with finite non-negative counts that add up: single
+    ages to the all-ages row, and male plus female to both sexes.
     """
     table = pd.read_csv(io.BytesIO(data))
     columns = [c for c in table.columns if re.fullmatch(r"POPESTIMATE\d{4}", c)]
@@ -298,7 +353,45 @@ def census_population(data: bytes) -> pd.DataFrame:
     )
     if result.duplicated(["year", "sex", "age"]).any():
         raise BackcastInputError("The Census file repeats a (sex, age) row.")
+    _check_census(result)
     return result
+
+
+def _check_census(population: pd.DataFrame) -> None:
+    counts = population["count"].to_numpy(dtype=float)
+    if not (np.isfinite(counts).all() and (counts >= 0).all()):
+        raise BackcastInputError(
+            "The Census file has a missing, infinite or negative count."
+        )
+    expected = pd.MultiIndex.from_product(
+        [sorted(set(population["year"])), _CENSUS_SEXES, _CENSUS_AGES],
+        names=["year", "sex", "age"],
+    )
+    table = population.set_index(["year", "sex", "age"])["count"]
+    missing = expected.difference(table.index)
+    if len(missing):
+        raise BackcastInputError(
+            f"The Census file lacks {len(missing)} (year, sex, age) rows, for "
+            f"example {list(missing[:3])}."
+        )
+    table = table.reindex(expected)
+    single = table.drop(999, level="age")
+    by_sex = single.groupby(level=["year", "sex"]).sum()
+    totals = table.xs(999, level="age")
+    if not np.allclose(
+        by_sex.to_numpy(), totals.reindex(by_sex.index).to_numpy(), rtol=0, atol=0.5
+    ):
+        raise BackcastInputError(
+            "The Census file's single ages do not sum to its all-ages rows."
+        )
+    both = table.xs(0, level="sex")
+    parts = table.xs(1, level="sex") + table.xs(2, level="sex")
+    if not np.allclose(
+        both.to_numpy(), parts.reindex(both.index).to_numpy(), rtol=0, atol=0.5
+    ):
+        raise BackcastInputError(
+            "The Census file's male and female rows do not sum to both sexes."
+        )
 
 
 def census_population_totals(population: pd.DataFrame) -> dict[int, float]:
@@ -310,27 +403,27 @@ def census_population_totals(population: pd.DataFrame) -> dict[int, float]:
 def census_demographics(
     population: pd.DataFrame, *, source: str = ""
 ) -> DemographicProjection:
-    """Realized person counts by ``(age, is_female)`` cell, coded as CPS codes them.
+    """Realized person counts by ``(AGE_CELL_COLUMN, is_female)`` cell.
 
-    Ages at or above :data:`AGE_TOP` pool at :data:`AGE_TOP`; 80 to 84 pool at
-    80. The cells match the base frame's ``age`` and ``is_female`` columns.
+    Ages fall in the annual builder's SSA age cells (``age_cells``: 80 to 84
+    at 80, 85 and over at 85), the cells :func:`with_age_cells` adds to a
+    frame. Its series is :data:`CENSUS_SERIES`.
     """
     people = population[population["sex"].isin((1, 2)) & (population["age"] < 999)]
-    age = people["age"].clip(upper=AGE_TOP)
-    for lower, upper in AGE_BANDS.items():
-        age = age.mask(age.between(lower, upper), lower)
     cells = pd.DataFrame(
         {
             YEAR: people["year"].to_numpy(),
-            "age": age.to_numpy(),
+            AGE_CELL_COLUMN: age_cells(people["age"]),
             "is_female": (people["sex"] == 2).to_numpy(),
             CELL_COUNT: people["count"].to_numpy(),
         }
     )
-    counts = cells.groupby([YEAR, "age", "is_female"], as_index=False)[CELL_COUNT].sum()
+    counts = cells.groupby([YEAR, AGE_CELL_COLUMN, "is_female"], as_index=False)[
+        CELL_COUNT
+    ].sum()
     return DemographicProjection(
         counts=counts,
-        cells=("age", "is_female"),
+        cells=(AGE_CELL_COLUMN, "is_female"),
         source=source or "Census Vintage 2025 national population estimates",
     )
 
@@ -513,7 +606,7 @@ def _population_quantities() -> tuple[Quantity, ...]:
             family="census",
             entity="person",
             metrics=(COUNT,),
-            count_margin=("age", "is_female"),
+            count_margin=(AGE_CELL_COLUMN, "is_female"),
             description="Resident population, July 1.",
         )
     ]
@@ -525,11 +618,13 @@ def _population_quantities() -> tuple[Quantity, ...]:
                     family="census",
                     entity="person",
                     metrics=(COUNT,),
+                    # Group bounds fall on cell bounds, so the cell column
+                    # selects exactly the ages in the group.
                     filters=(
-                        Filter("age", low=low, high=high),
+                        Filter(AGE_CELL_COLUMN, low=low, high=high),
                         Filter("is_female", values=(female,)),
                     ),
-                    count_margin=("age", "is_female"),
+                    count_margin=(AGE_CELL_COLUMN, "is_female"),
                     description=f"Resident {sex} population aged {group}, July 1.",
                 )
             )
@@ -685,6 +780,7 @@ def _census_actuals(
                 source=capture.source(f"SEX=0, AGE=999, POPESTIMATE{year}"),
                 level_comparable=False,
                 note=_CENSUS_NOTE,
+                series=CENSUS_SERIES,
             )
         )
         for group, low, high in _AGE_GROUPS:
@@ -705,6 +801,7 @@ def _census_actuals(
                         ),
                         level_comparable=False,
                         note=_CENSUS_NOTE,
+                        series=CENSUS_SERIES,
                     )
                 )
     return actuals
@@ -731,6 +828,7 @@ def _snapshot_actuals(year: int, captures: Mapping[str, Capture]) -> list[Actual
                 ),
                 level_comparable=False,
                 note=_SNAPSHOT_NOTE,
+                series=SSA_SNAPSHOT_SERIES,
             )
         )
     actuals.append(
@@ -742,6 +840,7 @@ def _snapshot_actuals(year: int, captures: Mapping[str, Capture]) -> list[Actual
             source=capture.source("Table 2, row Total: number (thousands)"),
             level_comparable=False,
             note=_SNAPSHOT_NOTE,
+            series=SSA_SNAPSHOT_SERIES,
         )
     )
     return actuals
@@ -766,6 +865,7 @@ def _payment_actuals(
             ),
             level_comparable=False,
             note=_PAYMENTS_NOTE,
+            series=SSA_PAYMENTS_SERIES,
         )
         for year in years
         if year in payments
@@ -786,6 +886,7 @@ def _cbo_actuals(years: Iterable[int], captures: Mapping[str, Capture]) -> list[
             ),
             level_comparable=False,
             note=_CBO_NOTE,
+            series=CBO_OUTLAYS_SERIES,
         )
         for year in years
         if year in outlays
@@ -808,6 +909,7 @@ def _snap_actuals(year: int, captures: Mapping[str, Capture]) -> list[Actual]:
             source=source,
             level_comparable=False,
             note=_SNAP_NOTE,
+            series=FNS_SNAP_SERIES,
         ),
         Actual(
             quantity="fns_snap_persons",
@@ -817,6 +919,7 @@ def _snap_actuals(year: int, captures: Mapping[str, Capture]) -> list[Actual]:
             source=source,
             level_comparable=False,
             note=_SNAP_NOTE,
+            series=FNS_SNAP_SERIES,
         ),
     ]
 
@@ -923,6 +1026,7 @@ def chronicle_soi_actuals(
                     "Returns with wages and total wages (Publication 1304 Table "
                     "1.4); CPS tax units include non-filers."
                 ),
+                series=SOI_WAGES_SERIES,
             )
         )
     if not actuals:
@@ -993,12 +1097,40 @@ def us_actuals(
 # --------------------------------------------------------------------------
 
 
+def with_age_cells(frame: Frame) -> Frame:
+    """``frame`` with each person's SSA age cell in :data:`AGE_CELL_COLUMN`.
+
+    The raw ``age`` column is kept. Any US frame scored with the Census
+    quantities or reweighted to Census or SSA cells needs this column: a
+    survey frame for a survey-to-survey backcast as much as a release.
+    """
+    person = frame.person.copy()
+    try:
+        person[AGE_CELL_COLUMN] = age_cells(person["age"])
+    except (KeyError, ValueError) as error:
+        raise BackcastInputError(
+            f"Cannot place persons in age cells: {error}"
+        ) from error
+    tables = {entity: frame.table(entity) for entity in frame.entities}
+    tables[frame.schema.person_entity] = person
+    tables.update({link: frame.link(link) for link in frame.links})
+    return Frame(
+        tables,
+        frame.schema,
+        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
+        frame.strata,
+        mass_log=frame.mass_log,
+        metadata=frame.metadata,
+    )
+
+
 def read_us_base_frame(path: str | Path, base_year: int) -> Frame:
     """A national Microcosm US release H5 as a frame, without the engine.
 
     The file must carry a table-format ``_time_period`` equal to
     ``base_year`` and store only household weights, as the annual builder
-    requires of its base.
+    requires of its base. The frame gains :data:`AGE_CELL_COLUMN`
+    (:func:`with_age_cells`).
     """
     with pd.HDFStore(str(path), "r") as store:
         if "/_time_period" not in store.keys():
@@ -1027,11 +1159,13 @@ def read_us_base_frame(path: str | Path, base_year: int) -> Frame:
     )
     if stray:
         raise BackcastInputError(f"{path} must store only household weights: {stray}.")
-    return Frame(
-        tables,
-        US_SCHEMA,
-        {"household": Weights(weights, WeightKind.CALIBRATED)},
-        metadata={"time_period": int(base_year)},
+    return with_age_cells(
+        Frame(
+            tables,
+            US_SCHEMA,
+            {"household": Weights(weights, WeightKind.CALIBRATED)},
+            metadata={"time_period": int(base_year)},
+        )
     )
 
 
@@ -1047,18 +1181,40 @@ def _year_map(values: Mapping[str, Any], what: str) -> dict[int, float]:
     return result
 
 
-def read_series(
-    path: str | Path,
-) -> tuple[SeriesProjection, dict[str, str], dict[int, float] | None, str]:
-    """A series file: ``totals``, ``indices``, ``column_series``, optional
-    ``population`` (total population by year) and ``source``.
+@dataclass(frozen=True)
+class SeriesInputs:
+    """National series for a backcast, and the series identifier of each."""
 
-    Returns ``(series, column_series, population or None, source)``.
+    series: SeriesProjection
+    column_series: Mapping[str, str]
+    series_ids: Mapping[str, str]
+    source: str
+    population: Mapping[int, float] | None = None
+    population_series: str | None = None
+
+
+_SERIES_KEYS = {
+    "totals",
+    "indices",
+    "column_series",
+    "series_ids",
+    "population",
+    "population_series",
+    "source",
+}
+
+
+def read_series(path: str | Path) -> SeriesInputs:
+    """A series file.
+
+    Keys: ``totals`` and ``indices`` (``name -> {year: value}``),
+    ``column_series`` (``column -> name``), ``series_ids`` (``total name ->
+    series identifier``, one for every total), an optional ``population``
+    (total population by year) with its ``population_series``, and
+    ``source``.
     """
     payload = json.loads(Path(path).read_text())
-    unknown = sorted(
-        set(payload) - {"totals", "indices", "column_series", "population", "source"}
-    )
+    unknown = sorted(set(payload) - _SERIES_KEYS)
     if unknown:
         raise BackcastInputError(f"Series file {path} has unknown keys {unknown}.")
     if not payload.get("source"):
@@ -1071,12 +1227,31 @@ def read_series(
         name: _year_map(values, f"index {name!r}")
         for name, values in payload.get("indices", {}).items()
     }
+    series_ids = {str(n): str(i) for n, i in payload.get("series_ids", {}).items()}
+    unnamed = sorted(set(totals) - set(series_ids))
+    if unnamed:
+        raise BackcastInputError(
+            f"Series file {path} gives totals {unnamed} no series_ids entry; "
+            f"name each total's statistical series (for example "
+            f"{SSA_PAYMENTS_SERIES!r})."
+        )
     population = payload.get("population")
-    return (
-        SeriesProjection(totals=totals, indices=indices),
-        {str(c): str(s) for c, s in payload.get("column_series", {}).items()},
-        _year_map(population, "population") if population is not None else None,
-        str(payload["source"]),
+    population_series = payload.get("population_series")
+    if population is not None and not population_series:
+        raise BackcastInputError(
+            f"Series file {path} gives a population and no population_series."
+        )
+    return SeriesInputs(
+        series=SeriesProjection(totals=totals, indices=indices),
+        column_series={
+            str(c): str(s) for c, s in payload.get("column_series", {}).items()
+        },
+        series_ids=series_ids,
+        source=str(payload["source"]),
+        population=_year_map(population, "population")
+        if population is not None
+        else None,
+        population_series=str(population_series) if population is not None else None,
     )
 
 
@@ -1086,21 +1261,51 @@ def read_series(
 ENGINE_SOCIAL_SECURITY_BREAK = 2024
 
 
-def _engine_series(
-    frame: Frame, years: Sequence[int]
-) -> tuple[SeriesProjection, dict[str, str], str]:
-    """The series policyengine-us uprates the frame's columns by (needs the engine).
+def _engine_parameters(
+    columns: Sequence[str], years: Sequence[int], *, system: Any | None = None
+) -> tuple[
+    dict[str, dict[int, float]],
+    dict[str, dict[int, float]],
+    dict[str, str],
+    tuple[str, dict[int, float]],
+]:
+    """policyengine-us's uprating series for ``columns`` and its population.
+
+    The population is the parameter the engine grows every weight by, read
+    at each year's January 1 as the engine reads it; it is not the Census
+    estimate (needs the engine). ``system`` is a ``CountryTaxBenefitSystem``,
+    built when ``None``.
+    """
+    from policyengine_core.parameters.operations.get_parameter import get_parameter
+
+    from microcosm.frame.adapters.policyengine_us import (
+        _POPULATION_SERIES,
+        uprating_series,
+    )
+
+    if system is None:
+        from policyengine_us import CountryTaxBenefitSystem
+
+        system = CountryTaxBenefitSystem()
+    totals, indices, mapping = uprating_series(columns, years, system=system)
+    parameter = get_parameter(system.parameters, _POPULATION_SERIES)
+    population = {int(year): float(parameter(f"{year}-01-01")) for year in years}
+    return totals, indices, mapping, (_POPULATION_SERIES, population)
+
+
+def _engine_series(frame: Frame, years: Sequence[int]) -> SeriesInputs:
+    """The series and population policyengine-us projects with (needs the engine).
 
     Refuses a year pair that crosses the Social Security basis break
     (:data:`ENGINE_SOCIAL_SECURITY_BREAK`) for any column whose series is a
     Social Security total; pass ``--series`` with calendar-year totals
     instead.
     """
-    from microcosm.frame.adapters.policyengine_us import uprating_series
-
     base_year, target_year = years
     columns = [c for entity in frame.entities for c in frame.table(entity).columns]
-    totals, indices, mapping = uprating_series(columns, years)
+    totals, indices, mapping, (population_path, population) = _engine_parameters(
+        columns, years
+    )
     crossing = base_year < ENGINE_SOCIAL_SECURITY_BREAK <= target_year
     spliced = sorted(
         column
@@ -1115,10 +1320,16 @@ def _engine_series(
             f"from {base_year} to {target_year} is not a clean rate. Pass --series "
             "with calendar-year totals (SSA OACT Table 4.A3)."
         )
-    return (
-        SeriesProjection(totals=totals, indices=indices),
-        mapping,
-        "policyengine-us uprating parameters (uprating_series)",
+    return SeriesInputs(
+        series=SeriesProjection(totals=totals, indices=indices),
+        column_series=mapping,
+        series_ids={name: ENGINE_SERIES_PREFIX + name for name in totals},
+        source=(
+            "policyengine-us uprating parameters (uprating_series) and its "
+            f"population parameter {population_path}"
+        ),
+        population=population,
+        population_series=ENGINE_SERIES_PREFIX + population_path,
     )
 
 
@@ -1249,19 +1460,21 @@ def command_parser() -> argparse.ArgumentParser:
     parser.add_argument("--target-year", type=int, required=True)
     parser.add_argument(
         "--vintage",
-        choices=(REALIZED, FORECAST),
+        choices=VINTAGES,
         required=True,
         help=(
-            "realized: every target-year input is an outturn; forecast: some "
-            "are projections. policyengine-us series mix the two, so call them "
-            "realized only after checking each target-year value."
+            "realized: every target-year input is an outturn; forecast: every "
+            "input is a projection made by the base year; mixed: some of each, "
+            "or projections made later. Census demographics are outturns, so "
+            "they refuse forecast; policyengine-us series mix CBO projections "
+            "with outturns, so they require mixed."
         ),
     )
     parser.add_argument(
         "--demographics",
         default="census",
         help=(
-            "'census' for the committed Census estimates (realized), or the "
+            "'census' for the committed Census estimates (outturns), or the "
             "path of an SSA Trustees population file (SSPopJul_TR<year>.csv)."
         ),
     )
@@ -1269,14 +1482,17 @@ def command_parser() -> argparse.ArgumentParser:
     series.add_argument(
         "--series",
         help=(
-            "JSON with totals, indices, column_series, source and optional "
-            "population by year."
+            "JSON with totals, indices, column_series, series_ids, source and "
+            "an optional population by year with its population_series."
         ),
     )
     series.add_argument(
         "--series-from-engine",
         action="store_true",
-        help="Read the series from policyengine-us parameters (needs the engine).",
+        help=(
+            "Read the series and the population from policyengine-us "
+            "parameters, as the engine projects (needs the engine)."
+        ),
     )
     series.add_argument(
         "--no-series",
@@ -1310,6 +1526,27 @@ def command_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _check_vintage(args: argparse.Namespace) -> None:
+    """Refuse a vintage the inputs cannot have.
+
+    Census estimates are outturns published after the target year, so they
+    are never a forecast made from the base year. policyengine-us parameters
+    mix outturns with CBO projections made after the base year, so they are
+    neither realized nor a real-time forecast.
+    """
+    if args.demographics == "census" and args.vintage == FORECAST:
+        raise BackcastInputError(
+            "Census demographics are outturns, not a forecast made from the base "
+            "year; pass an SSA Trustees file published by the base year, or "
+            f"--vintage {REALIZED} or {MIXED}."
+        )
+    if args.series_from_engine and args.vintage != MIXED:
+        raise BackcastInputError(
+            "policyengine-us series and population mix outturns with projections "
+            f"made after the base year; pass --vintage {MIXED}."
+        )
+
+
 def _sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
@@ -1325,40 +1562,54 @@ def main(argv: list[str] | None = None) -> int:
     if output.exists() and any(output.iterdir()):
         raise BackcastInputError(f"Output directory {output} is not empty.")
     years = (args.base_year, args.target_year)
+    _check_vintage(args)
     frame = read_us_base_frame(base, args.base_year)
     captures = load_captures()
     if args.demographics == "census":
         population = census_population(read_capture(CENSUS_CAPTURE, captures))
         demographics = census_demographics(population)
+        demographics_series = CENSUS_SERIES
         population_totals = census_population_totals(population)
     else:
         from microcosm.calibrate.static_aging import ssa_population_projection
 
         demographics = ssa_population_projection(
-            args.demographics, age_top=AGE_TOP, age_bands=dict(AGE_BANDS)
+            args.demographics,
+            age_top=AGE_TOP,
+            age_bands=dict(AGE_BANDS),
+            age_column=AGE_CELL_COLUMN,
         )
+        demographics_series = SSA_TRUSTEES_SERIES_PREFIX + Path(args.demographics).name
         counts = demographics.counts
         population_totals = {
             int(year): float(total)
             for year, total in counts.groupby(YEAR)[CELL_COUNT].sum().items()
         }
+    population_series = demographics_series
     if args.series:
-        series, column_series, population_override, series_source = read_series(
-            args.series
-        )
-        if population_override is not None:
-            population_totals = population_override
+        chosen = read_series(args.series)
     elif args.series_from_engine:
-        series, column_series, series_source = _engine_series(frame, years)
+        # The engine grows weights by its own population parameter, not by
+        # the demographics' total: the comparator must use the same one.
+        chosen = _engine_series(frame, years)
     else:
-        series, column_series, series_source = SeriesProjection(), {}, "none"
+        chosen = SeriesInputs(SeriesProjection(), {}, {}, "none")
+    if chosen.population is not None:
+        population_totals = dict(chosen.population)
+        population_series = str(chosen.population_series)
     inputs = ProjectionInputs(
         demographics=demographics,
         population=population_totals,
-        series=series,
-        column_series=column_series,
+        series=chosen.series,
+        column_series=dict(chosen.column_series),
         vintage=args.vintage,
-        source=f"demographics: {demographics.source}; series: {series_source}",
+        source=(
+            f"demographics: {demographics.source}; population: "
+            f"{population_series}; series: {chosen.source}"
+        ),
+        demographics_series=demographics_series,
+        population_series=population_series,
+        series_ids=dict(chosen.series_ids),
     )
     methods = us_methods(
         [m.strip() for m in args.methods.split(",") if m.strip()],

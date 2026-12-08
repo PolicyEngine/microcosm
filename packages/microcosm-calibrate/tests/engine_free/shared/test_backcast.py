@@ -7,8 +7,12 @@ so the scorecard's verdict can be checked against arithmetic:
 * recipient growth within demographic cells, which a demographics-only
   reweight leaves to the amount factor (right total, low count, high
   average), and which an added recipient margin recovers;
-* fail-closed refusals: a missing actual, a year mismatch, a period-type
-  mismatch, a method that does not stamp its year.
+* targeting tied to the series a method fits, so a benchmark from another
+  series stays evidence;
+* a survey-to-survey backcast, where a known-wrong method must lose;
+* fail-closed refusals: a missing or non-positive actual, a year mismatch, a
+  period-type or series mismatch, a method that does not stamp its year, a
+  person outside every fitted cell, a filter column with missing values.
 """
 
 from __future__ import annotations
@@ -25,6 +29,7 @@ from microcosm.calibrate.backcast import (
     AVERAGE,
     COUNT,
     HELD_OUT,
+    MIXED,
     REALIZED,
     TARGETED,
     Actual,
@@ -36,6 +41,7 @@ from microcosm.calibrate.backcast import (
     ProjectionMethod,
     Quantity,
     Source,
+    actuals_from_frame,
     backcast,
     backcast_markdown,
     backcast_report,
@@ -56,6 +62,9 @@ SOURCE = Source(
     publisher="synthetic",
 )
 BENEFIT = 12_000.0
+#: The one series every synthetic actual and input comes from, unless a test
+#: sets another to check that targeting follows the series.
+SYNTHETIC = "synthetic.series"
 
 
 def _frame(seed: int = 3, metadata: dict | None = None) -> Frame:
@@ -143,6 +152,9 @@ def _inputs(
         column_series={"benefit": "benefit_total"},
         vintage=REALIZED,
         source="synthetic",
+        demographics_series=SYNTHETIC,
+        population_series=SYNTHETIC,
+        series_ids={"benefit_total": SYNTHETIC},
     )
 
 
@@ -170,6 +182,7 @@ def _actuals(
     *,
     level: float = 1.1,
     period: str = "calendar_year",
+    series: str = SYNTHETIC,
 ):
     """Base actuals at ``level`` times the frame's own values (a base error),
     target actuals at base actuals times the true growth per metric."""
@@ -180,8 +193,12 @@ def _actuals(
         target_values = {
             m: base_values[m] * growth[(quantity.name, m)] for m in quantity.metrics
         }
-        records.append(Actual(quantity.name, BASE, period, base_values, SOURCE))
-        records.append(Actual(quantity.name, TARGET, period, target_values, SOURCE))
+        records.append(
+            Actual(quantity.name, BASE, period, base_values, SOURCE, series=series)
+        )
+        records.append(
+            Actual(quantity.name, TARGET, period, target_values, SOURCE, series=series)
+        )
     return ActualSet(records)
 
 
@@ -337,6 +354,9 @@ def test_a_shared_series_targets_only_the_sum_of_its_columns():
         series=SeriesProjection(totals={"all": {BASE: total, TARGET: total * 1.1}}),
         column_series={"benefit": "all", "benefit_b": "all"},
         vintage=REALIZED,
+        demographics_series=SYNTHETIC,
+        population_series=SYNTHETIC,
+        series_ids={"all": SYNTHETIC},
     )
     type_a = Quantity("type_a", "synthetic", "person", (AMOUNT,), ("benefit",))
     both = Quantity("both", "synthetic", "person", (AMOUNT,), ("benefit", "benefit_b"))
@@ -368,13 +388,16 @@ def test_factor_absorbs_recipient_growth_within_cells():
         ("benefit_recipients", COUNT): 1.20,
         ("benefit_recipients", AMOUNT): 1.26,
         ("benefit_recipients", AVERAGE): 1.05,
+        ("recipient_cells", COUNT): 1.20,
     }
-    recipients = Quantity(
-        name="benefit_recipients",
+    recipients = RECIPIENTS
+    # The recipient count as a sum of cells, which the margin decides.
+    recipient_cells = Quantity(
+        name="recipient_cells",
         family="synthetic",
         entity="person",
-        metrics=(COUNT, AMOUNT, AVERAGE),
-        amount_columns=("benefit",),
+        metrics=(COUNT,),
+        filters=(Filter("receives_benefit", values=(True,)),),
         count_margin=("receives_benefit",),
     )
     margin = _demographics(
@@ -385,6 +408,7 @@ def test_factor_absorbs_recipient_growth_within_cells():
     with_margin = static_aging_method(
         "static_aging_recipient_margin",
         demographics=margin,
+        demographics_series=SYNTHETIC,
         epochs=600,
         max_weight_ratio=3.0,
     )
@@ -394,8 +418,8 @@ def test_factor_absorbs_recipient_growth_within_cells():
         target_year=TARGET,
         methods=(STATIC, with_margin),
         inputs=inputs,
-        quantities=(recipients,),
-        actuals=_actuals(frame, (recipients,), growth),
+        quantities=(recipients, recipient_cells),
+        actuals=_actuals(frame, (recipients, recipient_cells), growth),
     )
     amount = _row(result, "static_aging", "benefit_recipients", AMOUNT)
     count = _row(result, "static_aging", "benefit_recipients", COUNT)
@@ -405,15 +429,19 @@ def test_factor_absorbs_recipient_growth_within_cells():
     assert average["growth_ratio"] == pytest.approx(1.20, abs=0.01)
     assert count["role"] == average["role"] == HELD_OUT
 
-    # The margin set passed in recovers both, and the count it fitted is
-    # tagged as targeted rather than counted as evidence.
+    # The margin set passed in recovers both. The cell count it fitted is
+    # tagged as targeted rather than counted as evidence; the count of
+    # positive benefits is held out, since no cell decides "amount > 0".
     count = _row(result, "static_aging_recipient_margin", "benefit_recipients", COUNT)
     average = _row(
         result, "static_aging_recipient_margin", "benefit_recipients", AVERAGE
     )
     assert abs(count["log_growth_error"]) < 0.01
     assert abs(average["log_growth_error"]) < 0.01
-    assert count["role"] == TARGETED
+    assert count["role"] == HELD_OUT
+    cells = _row(result, "static_aging_recipient_margin", "recipient_cells", COUNT)
+    assert cells["role"] == TARGETED
+    assert _row(result, "static_aging", "recipient_cells", COUNT)["role"] == HELD_OUT
 
 
 def test_group_quantities_sum_person_amounts():
@@ -445,9 +473,36 @@ def test_report_is_strict_json_and_markdown(demographic_shift):
     }
     assert "weight_ratio_quantiles" in report["diagnostics"]["static_aging"]
     assert report["actuals"][0]["source"]["sha256"] == "0" * 64
+    assert report["actuals"][0]["series"] == SYNTHETIC
+    assert report["schema_version"] == 2
+    assert report["input_series"]["totals"] == {"benefit_total": SYNTHETIC}
+    assert {row["method"] for row in report["common_summary"]} == {
+        "uniform_per_capita",
+        "uniform_aggregate",
+        "static_aging",
+    }
+    assert {row["series"] for row in report["rows"]} == {SYNTHETIC}
     markdown = backcast_markdown(result)
     assert "## Summary (held-out rows)" in markdown
+    assert "## Common summary (rows every method holds out)" in markdown
     assert "| static_aging | count |" in markdown
+
+
+def test_common_summary_compares_methods_on_the_same_rows(demographic_shift):
+    """Static aging fits the 65+ count, so its own summary drops that row
+    while the uniform methods keep it. The common summary drops it for all."""
+    result, _ = demographic_shift
+    own = result.summary().set_index(["method", "metric"])
+    common = result.common_summary().set_index(["method", "metric"])
+    assert own.loc[("uniform_per_capita", COUNT), "n_held_out"] == 2
+    assert own.loc[("static_aging", COUNT), "n_held_out"] == 1
+    for method in ("uniform_per_capita", "uniform_aggregate", "static_aging"):
+        assert common.loc[(method, COUNT), "n_held_out"] == 1
+        assert bool(common.loc[(method, COUNT), "complete"])
+    uniform_count = _row(result, "uniform_per_capita", "benefit_recipients", COUNT)
+    assert common.loc[
+        ("uniform_per_capita", COUNT), "mean_abs_log_growth_error"
+    ] == pytest.approx(abs(uniform_count["log_growth_error"]))
 
 
 # --------------------------------------------------------------------------
@@ -495,7 +550,14 @@ def test_refuses_a_missing_base_year_actual():
 def test_refuses_an_actual_missing_a_scored_metric():
     frame, inputs, _ = _small_case()
     actuals = [
-        Actual(RECIPIENTS.name, year, "calendar_year", {COUNT: 1.0}, SOURCE)
+        Actual(
+            RECIPIENTS.name,
+            year,
+            "calendar_year",
+            {COUNT: 1.0},
+            SOURCE,
+            series=SYNTHETIC,
+        )
         for year in (BASE, TARGET)
     ]
     with pytest.raises(BackcastInputError, match="lacks"):
@@ -507,7 +569,9 @@ def test_refuses_a_period_type_that_changes_between_years():
     mixed = [
         a
         if a.year == BASE
-        else Actual(a.quantity, a.year, "fiscal_year", a.values, a.source)
+        else Actual(
+            a.quantity, a.year, "fiscal_year", a.values, a.source, series=a.series
+        )
         for a in actuals
     ]
     with pytest.raises(BackcastInputError, match="mix period types"):
@@ -535,6 +599,9 @@ def test_refuses_inputs_without_the_target_year():
         series=inputs.series,
         column_series=inputs.column_series,
         vintage=REALIZED,
+        demographics_series=SYNTHETIC,
+        population_series=SYNTHETIC,
+        series_ids=inputs.series_ids,
     )
     with pytest.raises(BackcastInputError, match="population series has no year 2024"):
         _run(frame, short, actuals)
@@ -579,7 +646,9 @@ def test_refuses_a_quantity_column_the_frame_lacks():
 
 
 def test_refuses_duplicate_actuals_and_bad_provenance():
-    actual = Actual(OLD.name, BASE, "calendar_year", {COUNT: 1.0}, SOURCE)
+    actual = Actual(
+        OLD.name, BASE, "calendar_year", {COUNT: 1.0}, SOURCE, series=SYNTHETIC
+    )
     with pytest.raises(BackcastInputError, match="Two actuals"):
         ActualSet([actual, actual])
     with pytest.raises(BackcastInputError, match="sha256"):
@@ -589,11 +658,17 @@ def test_refuses_duplicate_actuals_and_bad_provenance():
     with pytest.raises(BackcastInputError, match="ISO date"):
         Source(url=SOURCE.url, retrieved="Dec 7", sha256="0" * 64, locator="t")
     with pytest.raises(BackcastInputError, match="non-finite"):
-        Actual(OLD.name, BASE, "calendar_year", {COUNT: math.nan}, SOURCE)
+        Actual(
+            OLD.name, BASE, "calendar_year", {COUNT: math.nan}, SOURCE, series=SYNTHETIC
+        )
+    with pytest.raises(BackcastInputError, match="no series identifier"):
+        Actual(OLD.name, BASE, "calendar_year", {COUNT: 1.0}, SOURCE, series=" ")
 
 
 def test_actual_derives_an_average_from_amount_and_count():
-    actual = Actual("q", BASE, "calendar_year", {COUNT: 4.0, AMOUNT: 10.0}, SOURCE)
+    actual = Actual(
+        "q", BASE, "calendar_year", {COUNT: 4.0, AMOUNT: 10.0}, SOURCE, series=SYNTHETIC
+    )
     assert actual.values[AVERAGE] == pytest.approx(2.5)
 
 
@@ -607,3 +682,440 @@ def test_static_aging_method_passes_settings_and_refuses_reserved_ones():
     result = _run(frame, inputs, actuals, methods=(chi_square,))
     assert set(result.table["method"]) == {"static_aging_chi_square"}
     assert "l2_basis=chi_square" in result.methods["static_aging_chi_square"]
+
+
+# --------------------------------------------------------------------------
+# Targeting follows the series a method fits
+# --------------------------------------------------------------------------
+
+EVERYONE = Quantity(
+    name="people", family="synthetic", entity="person", metrics=(COUNT,)
+)
+
+
+def test_targeting_follows_the_series_a_method_fits():
+    """A method fits the statistics it is given, not every statistic of the
+    same quantity. Scored against another series (Census estimates against
+    a projection's cells, fiscal-year outlays against calendar-year
+    payments), the same rows are evidence."""
+    frame, inputs, _ = _small_case()
+    quantities = (EVERYONE, OLD, RECIPIENTS)
+    growth = {
+        (EVERYONE.name, COUNT): 1.04,
+        (OLD.name, COUNT): 1.1,
+        (RECIPIENTS.name, COUNT): 1.1,
+        (RECIPIENTS.name, AMOUNT): 1.1,
+        (RECIPIENTS.name, AVERAGE): 1.0,
+    }
+    fitted = [
+        ("uniform_per_capita", EVERYONE.name, COUNT),
+        ("uniform_per_capita", RECIPIENTS.name, AMOUNT),
+        ("static_aging", OLD.name, COUNT),
+        ("static_aging", RECIPIENTS.name, AMOUNT),
+    ]
+    methods = (uniform_growth(), STATIC)
+    same = _run(
+        frame,
+        inputs,
+        _actuals(frame, quantities, growth),
+        methods=methods,
+        quantities=quantities,
+    )
+    other = _run(
+        frame,
+        inputs,
+        _actuals(frame, quantities, growth, series="another.series"),
+        methods=methods,
+        quantities=quantities,
+    )
+    for method, quantity, metric in fitted:
+        assert _row(same, method, quantity, metric)["role"] == TARGETED
+        assert _row(other, method, quantity, metric)["role"] == HELD_OUT
+    assert set(other.table["role"]) == {HELD_OUT}
+
+
+def test_two_benchmarks_of_one_column_split_by_series():
+    """Calendar-year payments are the series the method uprates with; fiscal-
+    year outlays of the same benefit are another series, so they stay held
+    out and score the growth the method imposed."""
+    frame, inputs, _ = _small_case()
+    payments = Quantity("payments", "synthetic", "person", (AMOUNT,), ("benefit",))
+    outlays = Quantity("outlays", "synthetic", "person", (AMOUNT,), ("benefit",))
+    actuals = ActualSet(
+        [
+            *_actuals(frame, (payments,), {("payments", AMOUNT): 1.1}),
+            *_actuals(
+                frame,
+                (outlays,),
+                {("outlays", AMOUNT): 1.07},
+                period="fiscal_year",
+                series="synthetic.outlays",
+            ),
+        ]
+    )
+    result = _run(frame, inputs, actuals, quantities=(payments, outlays))
+    assert _row(result, "uniform_per_capita", "payments", AMOUNT)["role"] == TARGETED
+    held = _row(result, "uniform_per_capita", "outlays", AMOUNT)
+    assert held["role"] == HELD_OUT
+    assert held["series"] == "synthetic.outlays"
+    assert held["growth_ratio"] == pytest.approx(1.1 / 1.07)
+
+
+def test_a_group_total_broadcast_to_persons_is_fitted_only_by_uniform_weights():
+    """Static aging preserves a household column's total over household
+    weights. The same amount broadcast to persons sums over person weights,
+    which reweighting moves differently, so it is not fitted. Uniform growth
+    scales every weight by one factor and preserves both."""
+    frame = _frame()
+    household = frame.table("household").copy()
+    household["household_benefit"] = frame.person["benefit"].to_numpy()
+    frame = Frame(
+        {"person": frame.person, "household": household},
+        SCHEMA,
+        {"household": frame.weights_for("household")},
+    )
+    total = float(
+        (frame.weights_for("household").values * household["household_benefit"]).sum()
+    )
+    inputs = ProjectionInputs(
+        demographics=_demographics(frame, {lambda r: r["age"] == 70: 1.1}),
+        population={BASE: 1_000.0, TARGET: 1_040.0},
+        series=SeriesProjection(totals={"hh": {BASE: total, TARGET: total * 1.1}}),
+        column_series={"household_benefit": "hh"},
+        vintage=REALIZED,
+        demographics_series=SYNTHETIC,
+        population_series=SYNTHETIC,
+        series_ids={"hh": SYNTHETIC},
+    )
+    per_person = Quantity(
+        "per_person", "synthetic", "person", (AMOUNT,), ("household_benefit",)
+    )
+    per_household = Quantity(
+        "per_household", "synthetic", "household", (AMOUNT,), ("household_benefit",)
+    )
+    actuals = _actuals(
+        frame,
+        (per_person, per_household),
+        {("per_person", AMOUNT): 1.1, ("per_household", AMOUNT): 1.1},
+    )
+    result = _run(
+        frame,
+        inputs,
+        actuals,
+        methods=(uniform_growth(), static_aging_method()),
+        quantities=(per_person, per_household),
+    )
+    assert _row(result, "static_aging", "per_household", AMOUNT)["role"] == TARGETED
+    assert _row(result, "static_aging", "per_person", AMOUNT)["role"] == HELD_OUT
+    for name in ("per_person", "per_household"):
+        assert _row(result, "uniform_per_capita", name, AMOUNT)["role"] == TARGETED
+
+
+def test_inputs_and_methods_must_name_their_series():
+    frame, inputs, _ = _small_case()
+    with pytest.raises(BackcastInputError, match="name no series identifier"):
+        ProjectionInputs(
+            demographics=inputs.demographics,
+            population=inputs.population,
+            series=inputs.series,
+            column_series=inputs.column_series,
+            vintage=REALIZED,
+            demographics_series=SYNTHETIC,
+            population_series=SYNTHETIC,
+        )
+    with pytest.raises(BackcastInputError, match="population_series is empty"):
+        ProjectionInputs(
+            demographics=inputs.demographics,
+            population=inputs.population,
+            vintage=REALIZED,
+            demographics_series=SYNTHETIC,
+            population_series="",
+        )
+    with pytest.raises(ValueError, match="together, or neither"):
+        static_aging_method("margin", demographics=inputs.demographics)
+    with pytest.raises(ValueError, match="name their series in cell_series"):
+        ProjectionMethod(name="own", project=lambda *a: a[0], reweights_to=("age",))
+
+
+# --------------------------------------------------------------------------
+# Survey-to-survey backcast
+# --------------------------------------------------------------------------
+
+
+def _carry_forward(frame, base_year, target_year, inputs):  # noqa: ARG001
+    """A known-wrong method: the base frame, relabelled as the target year."""
+    return Frame(
+        {entity: frame.table(entity) for entity in frame.entities},
+        frame.schema,
+        {"household": frame.weights_for("household")},
+        metadata={**frame.metadata, "projection_year": target_year},
+    )
+
+
+def _later_survey(base: Frame) -> Frame:
+    """The next survey year: old households 30% more numerous, every benefit
+    2% higher."""
+    person = base.person.copy()
+    person["benefit"] = person["benefit"] * 1.02
+    weights = base.weights_for("household").values * np.where(
+        base.person["age"].to_numpy() == 70, 1.30, 1.0
+    )
+    return Frame(
+        {"person": person, "household": base.table("household")},
+        SCHEMA,
+        {"household": Weights(values=weights, kind=WeightKind.CALIBRATED)},
+        metadata={"time_period": TARGET},
+    )
+
+
+def test_survey_to_survey_backcast_scores_a_known_wrong_method_worst():
+    """Project one survey year and score it against the next year of the
+    same survey, measured with :func:`actuals_from_frame`. Static aging to
+    the later survey's cells recovers the shift; uniform growth misses part
+    of it; carrying the base forward unchanged misses all of it and must
+    score worst on counts."""
+    survey = "synthetic.survey"
+    base = _frame(metadata={"time_period": BASE})
+    later = _later_survey(base)
+    columns = ("age", "is_female")
+    cells = pd.concat(
+        [
+            _cells(base, columns).assign(year=BASE),
+            _cells(later, columns).assign(year=TARGET),
+        ]
+    )
+
+    def benefit_total(frame):
+        return float(
+            (frame.resolve_weights("person").values * frame.person["benefit"]).sum()
+        )
+
+    inputs = ProjectionInputs(
+        demographics=DemographicProjection(counts=cells, cells=columns),
+        population={
+            year: float(frame.resolve_weights("person").values.sum())
+            for year, frame in ((BASE, base), (TARGET, later))
+        },
+        series=SeriesProjection(
+            totals={
+                "benefit_total": {
+                    BASE: benefit_total(base),
+                    TARGET: benefit_total(later),
+                }
+            }
+        ),
+        column_series={"benefit": "benefit_total"},
+        vintage=REALIZED,
+        demographics_series=survey,
+        population_series=survey,
+        series_ids={"benefit_total": survey},
+    )
+    quantities = (RECIPIENTS, OLD)
+    actuals = [
+        *actuals_from_frame(
+            base,
+            quantities,
+            year=BASE,
+            period="calendar_year",
+            series=survey,
+            source=SOURCE,
+        ),
+        *actuals_from_frame(
+            later,
+            quantities,
+            year=TARGET,
+            period="calendar_year",
+            series=survey,
+            source=SOURCE,
+        ),
+    ]
+    result = backcast(
+        base,
+        base_year=BASE,
+        target_year=TARGET,
+        methods=(
+            uniform_growth(),
+            STATIC,
+            ProjectionMethod(name="carry_forward", project=_carry_forward),
+        ),
+        inputs=inputs,
+        quantities=quantities,
+        actuals=actuals,
+    )
+    actual = _row(result, "carry_forward", RECIPIENTS.name, COUNT)
+    assert actual["actual_growth"] == pytest.approx(1.30)
+    assert actual["level_ratio_base"] == pytest.approx(1.0)
+    common = result.common_summary().set_index(["method", "metric"])
+    error = common["mean_abs_log_growth_error"]
+    assert (
+        error[("static_aging", COUNT)]
+        < error[("uniform_per_capita", COUNT)]
+        < error[("carry_forward", COUNT)]
+    )
+    assert error[("carry_forward", COUNT)] == pytest.approx(math.log(1.30))
+    assert error[("static_aging", COUNT)] < 0.01
+    # The cells came from the same survey, so static aging fitted the 65+
+    # count: it is targeted, never evidence.
+    assert _row(result, "static_aging", OLD.name, COUNT)["role"] == TARGETED
+
+
+def test_actuals_from_frame_refuses_a_frame_for_another_year():
+    frame = _frame(metadata={"time_period": BASE})
+    with pytest.raises(BackcastInputError, match="describes 2023, not 2024"):
+        actuals_from_frame(
+            frame,
+            (OLD,),
+            year=TARGET,
+            period="calendar_year",
+            series=SYNTHETIC,
+            source=SOURCE,
+        )
+
+
+def test_mixed_vintage_inputs_are_labelled():
+    frame, inputs, actuals = _small_case()
+    mixed = ProjectionInputs(
+        demographics=inputs.demographics,
+        population=inputs.population,
+        series=inputs.series,
+        column_series=inputs.column_series,
+        vintage=MIXED,
+        demographics_series=SYNTHETIC,
+        population_series=SYNTHETIC,
+        series_ids=inputs.series_ids,
+    )
+    result = _run(frame, mixed, actuals)
+    assert result.vintage == MIXED
+    assert "neither the method alone nor a real-time forecast" in backcast_markdown(
+        result
+    )
+
+
+# --------------------------------------------------------------------------
+# More fail-closed checks
+# --------------------------------------------------------------------------
+
+
+def test_refuses_actuals_from_two_series_across_years():
+    frame, inputs, actuals = _small_case()
+    switched = [
+        a
+        if a.year == BASE
+        else Actual(a.quantity, a.year, a.period, a.values, a.source, series="other")
+        for a in actuals
+    ]
+    with pytest.raises(BackcastInputError, match="different series"):
+        _run(frame, inputs, switched)
+
+
+def test_refuses_a_non_positive_actual():
+    frame, inputs, actuals = _small_case()
+    zero = [
+        a
+        if a.year == BASE
+        else Actual(
+            a.quantity, a.year, a.period, {COUNT: 0.0}, a.source, series=a.series
+        )
+        for a in actuals
+    ]
+    with pytest.raises(BackcastInputError, match="non-positive"):
+        _run(frame, inputs, zero)
+
+
+def test_a_zero_prediction_leaves_the_summary_incomplete():
+    """A method that predicts no 65+ people has an undefined growth error
+    for that row. Its mean must not fall back to its other rows."""
+    frame, inputs, _ = _small_case()
+
+    def vanish(base, base_year, target_year, projection_inputs):  # noqa: ARG001
+        projected = _carry_forward(base, base_year, target_year, projection_inputs)
+        person = projected.person.copy()
+        person["age"] = 30
+        return Frame(
+            {"person": person, "household": projected.table("household")},
+            projected.schema,
+            {"household": projected.weights_for("household")},
+            metadata=projected.metadata,
+        )
+
+    actuals = _actuals(
+        frame, (EVERYONE, OLD), {(EVERYONE.name, COUNT): 1.04, (OLD.name, COUNT): 1.1}
+    )
+    result = _run(
+        frame,
+        inputs,
+        actuals,
+        methods=(uniform_growth(), ProjectionMethod(name="vanish", project=vanish)),
+        quantities=(EVERYONE, OLD),
+    )
+    assert _row(result, "vanish", OLD.name, COUNT)["predicted"] == 0.0
+    summary = result.summary().set_index(["method", "metric"])
+    failed = summary.loc[("vanish", COUNT)]
+    assert failed["n_unscorable"] == 1
+    assert not bool(failed["complete"])
+    assert math.isnan(failed["mean_abs_log_growth_error"])
+    assert math.isnan(failed["max_abs_log_growth_error"])
+    assert bool(summary.loc[("uniform_per_capita", COUNT), "complete"])
+    assert "incomplete" in backcast_markdown(result)
+    common = result.common_summary().set_index(["method", "metric"])
+    assert not bool(common.loc[("vanish", COUNT), "complete"])
+
+
+def test_refuses_a_filter_column_with_missing_values():
+    frame = _frame()
+    person = frame.person.copy()
+    person["age"] = person["age"].astype(float)
+    person.loc[0, "age"] = np.nan
+    frame = Frame(
+        {"person": person, "household": frame.table("household")},
+        SCHEMA,
+        {"household": frame.weights_for("household")},
+    )
+    with pytest.raises(BackcastInputError, match="missing for 1 rows"):
+        measure_quantity(frame, OLD)
+
+
+def test_a_count_margin_must_decide_the_count():
+    with pytest.raises(ValueError, match="count margin and amount"):
+        Quantity("q", "s", "person", (COUNT,), ("benefit",), count_margin=("age",))
+    with pytest.raises(ValueError, match="outside its count margin"):
+        Quantity(
+            "q",
+            "s",
+            "person",
+            (COUNT,),
+            filters=(Filter("receives_benefit", values=(True,)),),
+            count_margin=("age",),
+        )
+    frame, inputs, actuals = _small_case()
+    households = Quantity(OLD.name, "s", "household", (COUNT,), count_margin=("age",))
+    with pytest.raises(BackcastInputError, match="person cells do not decide"):
+        _run(frame, inputs, actuals, quantities=(households,))
+
+
+def test_static_aging_refuses_a_person_outside_every_cell():
+    """Cells banded at one coding leave a person coded another way out of
+    every fitted cell; a cell with no base-year count has no growth. Both
+    are refused before fitting."""
+    frame = _frame()
+    demographics = _demographics(frame, {lambda r: r["age"] == 70: 1.1})
+    person = frame.person.copy()
+    person.loc[0, "age"] = 82
+    unbanded = Frame(
+        {"person": person, "household": frame.table("household")},
+        SCHEMA,
+        {"household": frame.weights_for("household")},
+    )
+    inputs = _inputs(unbanded, demographics, population_growth=1.04, benefit_growth=1.1)
+    actuals = _actuals(unbanded, (OLD,), {(OLD.name, COUNT): 1.1})
+    with pytest.raises(BackcastInputError, match="no cell with a positive 2023 count"):
+        _run(unbanded, inputs, actuals, methods=(STATIC,))
+
+    counts = demographics.counts.copy()
+    empty = (counts["year"] == BASE) & (counts["age"] == 70) & counts["is_female"]
+    counts.loc[empty, "count"] = 0.0
+    zero_base = DemographicProjection(counts=counts, cells=demographics.cells)
+    inputs = _inputs(frame, zero_base, population_growth=1.04, benefit_growth=1.1)
+    actuals = _actuals(frame, (OLD,), {(OLD.name, COUNT): 1.1})
+    with pytest.raises(BackcastInputError, match="is_female': True"):
+        _run(frame, inputs, actuals, methods=(STATIC,))

@@ -1,12 +1,12 @@
 # Static aging backcast
 
 A backcast picks a future-year projection method by testing it on years whose
-outturns are already published. Project an older base frame to a later year
-with each method, then score each projection against that year's actuals.
-`microcosm.calibrate.backcast` runs the comparison;
-`microcosm.build.us_runtime.static_aging_backcast` and
-`tools/report_us_static_aging_backcast.py` supply the US quantities, the
-actuals and a command line.
+outturns are already known. Project an older base frame to a later year with
+each method, then score each projection against that year's actuals.
+`microcosm.calibrate.backcast` runs the comparison on any frame: a Microcosm
+release or a survey year. `microcosm.build.us_runtime.static_aging_backcast`
+and `tools/report_us_static_aging_backcast.py` supply the US quantities, the
+published actuals and a command line.
 
 ## Methods
 
@@ -34,25 +34,45 @@ such as bounded raking or added margins, plug in the same way.
   spreads that growth over every recipient, so the total is right, the count is
   low and the average is high (PWBM 2020 p.8; Immervoll et al. 2005). Every
   program quantity is scored as count, amount and average.
-- **Fitted rows are not evidence.** A row is `targeted` when the method fits
-  it by construction:
-  - a count whose demographic margin the method reweights to;
-  - an unfiltered amount over every frame column that follows a national
-    total, under a method that preserves that total;
-  - the total person count under uniform growth.
+- **Fitted rows are not evidence.** Every actual names its statistical series
+  (`Actual.series`, a stable identifier, never a URL), and so does every
+  input: the demographic cells, the population and each national total. A row
+  is `targeted` when the method fits it by construction and fits the series
+  the row scores:
+  - a person count whose cells decide it (its `count_margin`), under a method
+    that reweights to cells from the same series;
+  - an unfiltered amount over every frame column that follows one national
+    total, on the entity whose weights preserve it, under a method that
+    preserves that total, scored against that total's series;
+  - the total person count under uniform growth, scored against the
+    population's series.
 
-  The summary counts only `held_out` rows. When several columns follow one
-  total, as the four Social Security columns do, only their sum is targeted.
-  Each column's amount then grows at the total's rate by construction rather
-  than by a fit to its own actual, so each type is held out and shows how far
-  the shared factor misses it.
+  The same quantity from another series is evidence. Social Security uprated
+  by SSA's calendar-year payments fits those payments; CBO's fiscal-year
+  outlays of the same benefits stay held out and show how far the fit carries.
+  Census estimates scored under SSA Trustees projections, or under the
+  engine's own population, are held out the same way. When several columns
+  follow one total, as the four Social Security columns do, only their sum can
+  be targeted; each type's amount grows at the total's rate by construction,
+  not by a fit to its own actual, so each type is held out.
+- **Equal evidence.** Methods fit different rows, so their own summaries can
+  cover different quantities. `common_summary()` scores every method on the
+  rows all of them hold out.
+- **Failures count.** A method that predicts zero for a held-out row has no
+  growth error there. Its summary is then `complete: false`, with no mean or
+  maximum, rather than a mean over the rows it got right.
 - **Vintage.** `realized` inputs (the target year's actual demographics and
-  series) score the method alone. `forecast` inputs (projections made from the
-  base year) score the method and the forecast together.
+  series) score the method alone. `forecast` inputs (projections made by the
+  base year) score the method and the forecast together. `mixed` inputs
+  (outturns beside projections made later) do neither cleanly; the engine's
+  parameters are mixed.
 
-The harness fails closed. It refuses a missing actual, a period type that
-changes between the two years, a frame for the wrong year, inputs that do not
-cover both years and a quantity whose column the frame lacks.
+The harness fails closed. It refuses a missing or non-positive actual, a
+period type or series that changes between the two years, a frame for the
+wrong year, inputs that do not cover both years or leave a total's series
+unnamed, a quantity whose column the frame lacks, a filter column with
+missing values, a count margin that does not decide its count, and a person a
+reweighting method cannot place in a cell with a positive base-year count.
 
 ## US actuals
 
@@ -74,6 +94,11 @@ from the publications.
 
 Notes:
 
+- Census quantities and cells use the annual builder's SSA age cells (80 to
+  84 at 80, 85 and over at 85) in a cell column beside the raw `age`, so a
+  person aged 82 or 90 falls in a fitted cell. The Census parser refuses a
+  file that lacks a year, sex or single age, or whose ages and sexes do not
+  sum to its totals.
 - SSA types follow the release's payment components, as in
   `population_structure_holdout`. Snapshot amounts are December monthly
   benefits × 12, so their levels are not comparable with annual amounts; their
@@ -82,15 +107,17 @@ Notes:
   output. A frame of survey inputs alone lacks it, and the default run then
   lists the SNAP quantities as skipped. Carrying a base-year `snap` column
   through a projection measures only the weight change. Eligibility response
-  needs policyengine-us on the projected frame.
+  needs policyengine-us on the projected frame. The FNS files exclude P-EBT
+  and other non-SNAP issuance ("P-EBT/Other Excluded" in each title).
 - SOI wages need `--chronicle-facts` with the feed's `consumer_facts.jsonl`.
   Its sha256 must equal `facts_sha256` in `us/chronicle_feed.json`, and a file
   with no Table 1.4 wage rows for the two years is refused. The pinned feed
   carries Table 1.4 for tax years 2020 to 2023, so no SOI row scores a
   2024-to-2025 backcast.
-- CBO outlays are a fiscal-year quantity of their own. The frame's years are
-  calendar years, so their growth is compared three months apart. They are
-  never mixed into SSA's calendar-year or December figures.
+- CBO outlays are a fiscal-year quantity and a series of their own. The
+  frame's years are calendar years, so their growth is compared three months
+  apart. They are never mixed into SSA's calendar-year or December figures,
+  and a method that uprates by SSA's payments does not fit them.
 - policyengine-us `calibration/gov/cbo/social_security.yaml` holds SSA's
   calendar-year 2023 payments (1,379,268M) but not SSA's 2024 figure: it has
   1,454,424M for 2024, against 1,471,373M in Table 4.A3. Its 2023 to 2024
@@ -105,52 +132,88 @@ Notes:
   the same December counts and benefits by type as the snapshot, so the
   snapshot stands in for it. SOI covers wages only; another Table 1.4 measure
   needs a quantity and a frame column for it.
+- The Chronicle SOI facts are not committed captures: the run reads the
+  pinned feed file and checks its digest.
 
 ## Running it
 
 ```bash
-uv run python tools/report_us_static_aging_backcast.py --base-h5 BASE.h5 --base-year 2024 --target-year 2025 --vintage forecast --series-from-engine --output-dir backcast-2024-2025
+uv run python tools/report_us_static_aging_backcast.py --base-h5 BASE.h5 --base-year 2024 --target-year 2025 --vintage mixed --series-from-engine --output-dir backcast-2024-2025
 ```
 
 - `--demographics census` (the default) uses the committed Census estimates;
   a path uses an SSA Trustees population file instead.
-- `--series FILE` reads `totals`, `indices`, `column_series`, `source` and an
-  optional `population` by year from JSON. `--series-from-engine` reads them
-  from policyengine-us, and `--no-series` moves weights only.
-- `--vintage` is a declaration the tool cannot check. policyengine-us series
-  mix outturns and projections, so call a run `realized` only after checking
-  that every target-year value is an outturn.
+- `--series FILE` reads `totals`, `indices`, `column_series`, `series_ids`
+  (one series identifier per total), `source`, and an optional `population`
+  by year with its `population_series`, from JSON. `--series-from-engine`
+  reads the series and the population from policyengine-us, so the uniform
+  methods grow weights by the engine's own population parameter (CBO's
+  Demographic Outlook in policyengine-us 2.145.3), not by the Census
+  estimates they are scored against. `--no-series` moves weights only.
+- `--vintage` is checked where the inputs settle it: Census demographics are
+  outturns and refuse `forecast`, and engine series require `mixed`. Other
+  declarations are the caller's.
 - With no `--quantities`, every scorable quantity is scored, and the rest are
   listed in the report with the reason. Named quantities must all score.
-- The tool writes `backcast.json` (rows, summary, actuals with provenance, base
-  digest, captures) and `backcast.md`.
+- The tool writes `backcast.json` (rows, both summaries, input series,
+  actuals with provenance, base digest, captures) and `backcast.md`.
 
 Projecting a full release H5 is a heavy run. It goes through the heavy-run
 wrapper with a filed authorization, not as an ad hoc local job.
 
-## Older base
+## Choosing the method: a survey-to-survey backcast
 
-No Microcosm US base exists for a year before 2024 (checked 2026-12-07).
-The `policyengine/populace-us` release index lists only 2024 builds, and the
-release tool fixes `PERIOD = 2024`
+Choosing the projection method needs no Microcosm base before 2024. Project
+one CPS ASEC year to a later CPS ASEC year with each method, and score each
+projection against the later year measured the same way. The harness takes
+any frame:
+
+- `actuals_from_frame(frame, quantities, year=..., period=..., series=...,
+  source=...)` measures the quantities on an observed frame. Measure the base
+  year and the later year with one `series` identifier, so growth compares
+  like with like.
+- `with_age_cells(frame)` adds the SSA age cells the Census quantities and
+  static aging read.
+- Cells, population and series totals measured on the later survey are
+  realized inputs from the same series as the actuals, so the rows they fit
+  are tagged `targeted`, as they should be.
+
+The planned gate:
+
+- Social Security rows on income years 2018 to 2023, which needs one new CPS
+  ASEC pin (income year 2018). That span avoids the Social Security Fairness
+  Act and the engine's 2023-to-2024 series break, provided totals use SSA's
+  calendar-year payments. Other rows also run on 2022 to 2025 with existing
+  pins, where Social Security rows are labelled as affected by the Act.
+- A method known to be wrong for these rows must fail: today's per-capita
+  uniform growth, which ignores the shift in age structure. If it passes, the
+  test cannot tell methods apart. The synthetic tests show the pattern.
+- Cells, statistic, pass rule and tolerances are registered and reviewed
+  before the first scored run. Tolerances come from the survey's own sampling
+  error.
+
+Not built yet: a CPS ASEC frame reader for those years, a rate metric, and
+the registered statistic, tolerances and negative-control check. The harness
+reports mean and maximum absolute log growth error by metric, per method and
+on common rows; the registration chooses among them before any run.
+
+## Older Microcosm bases
+
+The full pipeline (PUF channel, engine programs, certified weights) needs a
+Microcosm base for an older year to be backcast end to end. Published
+Microcosm US releases describe 2024: the release tool fixes `PERIOD = 2024`
 (`tools/build_us_fiscal_refresh_release.py`). The archived us-data files for
 2023 come from a different pipeline, so they would score the methods on a
-different frame. Two ways to run a backcast:
+different frame.
 
-- **2024 to 2025 on an existing base.** This needs one authorized heavy run.
-  The 2025 actuals above are already captured. Use a base whose CPS ASEC pool
-  leaves out income year 2025: new builds pool income years 2023 to 2025, and
-  the 2025 file was pinned on 2026-09-27 (`docs/us-asec-source-pins.md`).
-  On a release H5 the held-out evidence is thin:
-  - SNAP rows skip, because the file has no `snap` column and the tool runs
-    no engine step.
-  - SOI rows cannot score, because the feed ends at tax year 2023.
-  - Census cells are targeted under static aging.
-
-  What is left is SSA counts and averages by type, Census cells under uniform
-  growth, and CBO and SSA totals under aggregate growth, over one year. One
-  year of growth separates the methods only weakly (inferred).
-- **2022 or 2023 to 2024 on a new base.** This needs these changes:
+- **2024 to 2025 on an existing release** is an unscored smoke run of the
+  command line, never a gate. On a release H5 the held-out evidence is thin:
+  SNAP rows skip (no `snap` column, no engine step), SOI rows cannot score
+  (the feed ends at tax year 2023), and Census cells are targeted under static
+  aging. One year of growth separates the methods only weakly (inferred).
+  Use a base whose CPS ASEC pool leaves out income year 2025; the 2025 file was
+  pinned on 2026-09-27 (`docs/us-asec-source-pins.md`).
+- **2022 or 2023 to 2024 on a new base** needs these changes:
   - make `PERIOD` a release-tool parameter;
   - compile the target registry at that period;
   - repin the Chronicle feed with 2022 and 2023 SSA, SNAP and Census record

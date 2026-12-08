@@ -14,10 +14,14 @@ the table for Microcosm's future years:
 * any variant of static aging: another distance, another margin set.
 
 A backcast chooses among them by projecting an older base to a year whose
-actuals are published, then scoring each method's predictions against those
-actuals. This module runs that comparison. It builds each method's frame for
-the target year once, measures every scored quantity on it, and returns one
-tidy row per method, quantity and metric.
+actuals are known, then scoring each method's predictions against those
+actuals. The base can be any frame: a Microcosm release, or a survey year such
+as a CPS ASEC file. The actuals can be published aggregates, or the same
+quantities measured on an observed frame for the target year
+(:func:`actuals_from_frame`), which makes a survey-to-survey backcast. This
+module runs that comparison. It builds each method's frame for the target year
+once, measures every scored quantity on it, and returns one tidy row per
+method, quantity and metric.
 
 Three rules shape the scorecard:
 
@@ -35,17 +39,28 @@ Three rules shape the scorecard:
   the same series and period type. Levels are reported beside it.
 * **What a method targets is not evidence.** A reweighting method fits the
   demographic cells, and every method that preserves series totals hits a
-  column's national total by construction. Rows a method fitted are tagged
-  ``targeted`` and left out of its summary. Only ``held_out`` rows count.
+  column's national total by construction. A row is tagged ``targeted`` when
+  the method fits it by construction *and* the statistic it fits is the one
+  the row scores: every actual and every input names its concept, and a
+  method that fits one concept (a CBO population projection, SSA's
+  calendar-year payments) predicts another (Census estimates, CBO's
+  fiscal-year outlays). Targeted rows are left out of the summary. Only
+  ``held_out`` rows count.
 
 The inputs carry a vintage. ``realized`` inputs (the target year's actual
 demographics and series) isolate the method. ``forecast`` inputs (as
 projected from the base year) score the method and the forecast together.
+``mixed`` inputs (outturns for some values, projections from a later vintage
+for others, as an engine's parameters hold them) do neither cleanly.
 
-Everything here fails closed. It refuses a missing actual, an actual whose
-period type differs between the two years, a frame or method output for the
-wrong year, inputs that do not cover both years, and a quantity whose column
-the frame lacks.
+Everything here fails closed. It refuses a missing or non-positive actual,
+actuals whose concept or period type differs between the two years, a frame
+or method output for the wrong year, inputs that do not cover both years or
+leave a total's concept undeclared, a quantity whose column the frame lacks
+or whose filter column has missing values, and a person a reweighting method
+cannot place in a cell with a positive base-year count. A method that cannot
+predict a held-out row (a zero prediction) leaves its summary incomplete: it
+is never ranked on fewer rows than the others.
 """
 
 from __future__ import annotations
@@ -61,6 +76,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from microcosm.calibrate.static_aging import COUNT as CELL_COUNT
 from microcosm.calibrate.static_aging import (
     DemographicProjection,
     SeriesProjection,
@@ -76,8 +92,10 @@ __all__ = [
     "FORECAST",
     "HELD_OUT",
     "METRICS",
+    "MIXED",
     "REALIZED",
     "TARGETED",
+    "VINTAGES",
     "Actual",
     "ActualSet",
     "BackcastInputError",
@@ -88,10 +106,12 @@ __all__ = [
     "ProjectionMethod",
     "Quantity",
     "Source",
+    "actuals_from_frame",
     "backcast",
     "backcast_markdown",
     "backcast_report",
     "measure_quantity",
+    "require_cell_coverage",
     "static_aging_method",
     "uniform_growth",
 ]
@@ -103,7 +123,8 @@ METRICS = (COUNT, AMOUNT, AVERAGE)
 
 REALIZED = "realized"
 FORECAST = "forecast"
-VINTAGES = (REALIZED, FORECAST)
+MIXED = "mixed"
+VINTAGES = (REALIZED, FORECAST, MIXED)
 
 TARGETED = "targeted"
 HELD_OUT = "held_out"
@@ -138,6 +159,7 @@ TABLE_COLUMNS = (
     "log_growth_error",
     "level_comparable",
     "period",
+    "series",
     "vintage",
     "source_url",
 )
@@ -216,7 +238,10 @@ class Quantity:
         filters: Conditions on the entity's own columns.
         count_margin: Person columns whose joint cells decide the count. A
             reweighting method whose cells include all of them targets this
-            quantity's count. Empty when no demographic margin decides it.
+            quantity's count, when its cells come from the statistic the
+            actual reports. Empty when no demographic margin decides it. Only
+            a person count with no amount columns, whose filters read only
+            these columns, can name one: anything else is not a sum of cells.
         description: Free text for the report.
     """
 
@@ -247,6 +272,19 @@ class Quantity:
         object.__setattr__(self, "amount_columns", tuple(self.amount_columns))
         object.__setattr__(self, "filters", tuple(self.filters))
         object.__setattr__(self, "count_margin", tuple(self.count_margin))
+        if self.count_margin:
+            if self.amount_columns:
+                raise ValueError(
+                    f"Quantity {self.name!r} names a count margin and amount "
+                    "columns; its count (units with a positive amount) is not a "
+                    "sum of cells. Score the cell count as its own quantity."
+                )
+            outside = sorted({f.column for f in self.filters} - set(self.count_margin))
+            if outside:
+                raise ValueError(
+                    f"Quantity {self.name!r} filters on {outside}, outside its "
+                    f"count margin {list(self.count_margin)}."
+                )
 
     def columns(self) -> tuple[str, ...]:
         """Every frame column the quantity reads."""
@@ -301,7 +339,14 @@ def measure_quantity(frame: Frame, quantity: Quantity) -> dict[str, float]:
                 f"Quantity {quantity.name!r} filters on {condition.column!r}, "
                 f"which lives on {owner!r}, not {quantity.entity!r}."
             )
-        keep &= condition.mask(frame.table(owner)[condition.column].to_numpy())
+        column = frame.table(owner)[condition.column]
+        if column.isna().any():
+            raise BackcastInputError(
+                f"Quantity {quantity.name!r} filters on {condition.column!r}, "
+                f"which is missing for {int(column.isna().sum())} rows; a filter "
+                "would silently drop them."
+            )
+        keep &= condition.mask(column.to_numpy())
     if not quantity.amount_columns:
         return {COUNT: float(weights[keep].sum())}
     amount = np.zeros(len(weights))
@@ -371,6 +416,11 @@ class Actual:
         values: ``metric -> value``. An ``average`` missing here is derived
             from ``amount / count`` when both are present.
         source: Provenance.
+        series: Keyword only. A stable identifier of the statistical series
+            the value belongs to (``"cbo.historical_budget.social_security"``),
+            the same in every edition and year, never a URL. The base-year and
+            target-year actuals of a quantity must share it, and a row is
+            targeted only when the method fits this same series.
         level_comparable: False when the published concept differs from the
             frame's in level (a December count against an annual one, a
             monthly benefit against an annual one). Growth still compares.
@@ -384,8 +434,13 @@ class Actual:
     source: Source
     level_comparable: bool = True
     note: str = ""
+    series: str = field(kw_only=True)
 
     def __post_init__(self) -> None:
+        if not isinstance(self.series, str) or not self.series.strip():
+            raise BackcastInputError(
+                f"Actual for {self.quantity!r} names no series identifier."
+            )
         if isinstance(self.year, bool) or not isinstance(self.year, (int, np.integer)):
             raise BackcastInputError(
                 f"Actual for {self.quantity!r} has a non-integer year {self.year!r}."
@@ -447,6 +502,54 @@ class ActualSet:
         return tuple(sorted(y for q, y in self._table if q == quantity))
 
 
+def actuals_from_frame(
+    frame: Frame,
+    quantities: Sequence[Quantity],
+    *,
+    year: int,
+    period: str,
+    series: str,
+    source: Source,
+    level_comparable: bool = True,
+    note: str = "",
+) -> list[Actual]:
+    """Each quantity measured on an observed frame, as that year's actuals.
+
+    This makes a survey-to-survey backcast: project one survey year, then
+    score it against the same quantities measured on a later year of the
+    same survey. Pass the result for both years: the base frame measured as
+    the base-year actuals, the later frame as the target-year ones. Growth
+    then compares like with like, and the levels match by construction in
+    the base year.
+
+    ``series`` names the observed frames' series (one survey on one
+    processing) and must be the same for both years. A frame whose metadata
+    declares a year must declare ``year``.
+    """
+    year = int(year)
+    declared = _frame_year(frame, BASE_YEAR_KEYS)
+    if declared is not None and declared != year:
+        raise BackcastInputError(
+            f"The observed frame describes {declared}, not {year}."
+        )
+    actuals = []
+    for quantity in quantities:
+        measured = measure_quantity(frame, quantity)
+        actuals.append(
+            Actual(
+                quantity.name,
+                year,
+                period,
+                {metric: measured[metric] for metric in quantity.metrics},
+                source,
+                level_comparable,
+                note,
+                series=series,
+            )
+        )
+    return actuals
+
+
 # --------------------------------------------------------------------------
 # Inputs and methods
 # --------------------------------------------------------------------------
@@ -456,18 +559,31 @@ class ActualSet:
 class ProjectionInputs:
     """What every method projects with.
 
+    Every input names the statistical series it comes from, in the same
+    identifiers :attr:`Actual.series` uses. A method that fits an input fits
+    that series and no other: a row scored against another series is held
+    out, however close the two are.
+
     Attributes:
         demographics: Person counts by cell and year (for reweighting).
         population: Total population by year. Uniform growth multiplies every
             weight by its growth; per-capita uprating divides series growth by
-            it. Pass the series the engine uses (Census total population for
-            policyengine-us), not the demographic cells' sum, unless they are
-            the same series.
+            it. Pass the series the comparator uses (for policyengine-us, its
+            own population parameter), not the demographic cells' sum, unless
+            they are the same series.
+        vintage: ``"realized"`` when the target year's inputs are outturns,
+            ``"forecast"`` when they are projections made from the base year,
+            ``"mixed"`` when they mix outturns with projections made later
+            than the base year.
         series: National totals and indices by year.
         column_series: ``column -> series`` for the columns that follow one.
-        vintage: ``"realized"`` when the target year's inputs are outturns,
-            ``"forecast"`` when they are projections made from the base year.
         source: Free-text provenance of the inputs.
+        demographics_series: Keyword only. The series the demographic cells
+            come from.
+        population_series: Keyword only. The series the population comes from.
+        series_ids: Keyword only. ``total name -> series identifier`` for
+            every national total in ``series``. Indices need none: no method
+            fits a quantity to an index.
     """
 
     demographics: DemographicProjection
@@ -476,21 +592,48 @@ class ProjectionInputs:
     series: SeriesProjection = field(default_factory=SeriesProjection)
     column_series: Mapping[str, str] = field(default_factory=dict)
     source: str = ""
+    demographics_series: str = field(kw_only=True)
+    population_series: str = field(kw_only=True)
+    series_ids: Mapping[str, str] = field(default_factory=dict, kw_only=True)
 
     def __post_init__(self) -> None:
         if self.vintage not in VINTAGES:
             raise BackcastInputError(
                 f"vintage must be one of {VINTAGES}, got {self.vintage!r}."
             )
+        for label, value in (
+            ("demographics_series", self.demographics_series),
+            ("population_series", self.population_series),
+        ):
+            if not isinstance(value, str) or not value.strip():
+                raise BackcastInputError(f"ProjectionInputs.{label} is empty.")
         population = {
             int(year): float(value) for year, value in self.population.items()
         }
         if any(not math.isfinite(v) or v <= 0 for v in population.values()):
             raise BackcastInputError("Population totals must be finite and positive.")
+        series_ids = {str(name): str(value) for name, value in self.series_ids.items()}
+        unnamed = sorted(set(self.series.totals) - set(series_ids))
+        if unnamed:
+            raise BackcastInputError(
+                f"Series totals {unnamed} name no series identifier in series_ids."
+            )
+        if any(not value.strip() for value in series_ids.values()):
+            raise BackcastInputError("series_ids holds an empty identifier.")
         object.__setattr__(self, "population", MappingProxyType(population))
+        object.__setattr__(self, "series_ids", MappingProxyType(series_ids))
         object.__setattr__(
             self, "column_series", MappingProxyType(dict(self.column_series))
         )
+
+    def described(self) -> dict[str, Any]:
+        """The series identifiers of every input, for the report."""
+        return {
+            "demographics": self.demographics_series,
+            "population": self.population_series,
+            "totals": dict(self.series_ids),
+            "indices": sorted(self.series.indices),
+        }
 
     def require_years(self, base_year: int, target_year: int) -> None:
         for year in (base_year, target_year):
@@ -540,16 +683,24 @@ class ProjectionMethod:
             ``static_aging_year``.
         reweights_to: Person cell columns the method fits weights to; it
             targets the count of any quantity whose ``count_margin`` they
-            cover. ``None`` means the inputs' demographic cells.
+            cover, scored against the series the cells come from. ``None``
+            means the inputs' demographic cells.
         preserves_series_totals: True when the columns mapped to a total
-            series together grow by exactly the series' growth. An unfiltered
-            amount over every frame column mapped to that series is then
-            targeted. One over only some of them is not: its growth is the
-            series' by construction, not fitted to the quantity's own actual.
+            series together grow by exactly the series' growth, summed over
+            their own entity's weights. An unfiltered amount over every frame
+            column mapped to that series, on that entity, scored against that
+            series, is then targeted. One over only some of the columns is
+            not: its growth is the series' by construction, not fitted to the
+            quantity's own actual.
         targets_population: True when the weighted person count grows by
             exactly the inputs' population growth, so the unfiltered person
-            count is targeted.
+            count scored against the population's series is targeted.
         description: Free text for the report.
+        cell_series: The series identifier of the cells in ``reweights_to``,
+            required when they are not the inputs' cells.
+        scales_weights_uniformly: True when every weight grows by one factor.
+            A preserved total then stays preserved under any aggregation (a
+            household amount broadcast to persons), not only its own entity's.
     """
 
     name: str
@@ -558,11 +709,26 @@ class ProjectionMethod:
     preserves_series_totals: bool = False
     targets_population: bool = False
     description: str = ""
+    cell_series: str | None = None
+    scales_weights_uniformly: bool = False
+
+    def __post_init__(self) -> None:
+        if self.reweights_to and not self.cell_series:
+            raise ValueError(
+                f"Method {self.name!r} reweights to its own cells "
+                f"{list(self.reweights_to)}; name their series in cell_series."
+            )
 
     def cells(self, inputs: ProjectionInputs) -> tuple[str, ...]:
         if self.reweights_to is None:
             return tuple(inputs.demographics.cells)
         return tuple(self.reweights_to)
+
+    def fitted_cell_series(self, inputs: ProjectionInputs) -> str | None:
+        """The series the fitted cells come from, or ``None`` for no cells."""
+        if self.reweights_to is None:
+            return inputs.demographics_series
+        return self.cell_series if self.reweights_to else None
 
 
 def _rebuilt(frame: Frame, tables: Mapping[str, pd.DataFrame], year: int) -> Frame:
@@ -629,6 +795,7 @@ def uniform_growth(
         reweights_to=(),
         preserves_series_totals=per_capita,
         targets_population=True,
+        scales_weights_uniformly=True,
         description=(
             "Weights times total population growth; amounts times series growth"
             + (" per person." if per_capita else " (full aggregate growth).")
@@ -636,19 +803,65 @@ def uniform_growth(
     )
 
 
+def require_cell_coverage(
+    frame: Frame, projection: DemographicProjection, base_year: int, method: str
+) -> None:
+    """Refuse a weighted person a reweighting method cannot place.
+
+    Static aging matches cells by equality, so a person whose cell values
+    the projection does not carry (an age of 82 against cells banded at 80)
+    is left out of every fitted cell, and one in a cell whose base-year count
+    is zero has an undefined cell growth. Both are refused, naming examples.
+    """
+    person = frame.person
+    columns = list(projection.cells)
+    missing = [column for column in columns if column not in person.columns]
+    if missing:
+        raise BackcastInputError(
+            f"Method {method!r} reweights to cells {columns}; the frame has no "
+            f"person columns {missing}."
+        )
+    weights = frame.resolve_weights(frame.schema.person_entity).values
+    occupied = person.loc[weights > 0, columns].reset_index(drop=True)
+    if occupied.isna().any().any():
+        raise BackcastInputError(
+            f"Method {method!r}: weighted persons have missing cell values in "
+            f"{columns}."
+        )
+    base = projection.for_year(base_year)
+    positive = base.loc[base[CELL_COUNT] > 0, columns]
+    unmatched = ~pd.MultiIndex.from_frame(occupied).isin(
+        pd.MultiIndex.from_frame(positive.reset_index(drop=True))
+    )
+    if unmatched.any():
+        examples = (
+            occupied[unmatched].drop_duplicates().head(5).to_dict(orient="records")
+        )
+        raise BackcastInputError(
+            f"Method {method!r}: {int(unmatched.sum())} weighted persons fall in "
+            f"no cell with a positive {base_year} count (for example {examples}). "
+            "Code the frame's cell columns as the projection codes them."
+        )
+
+
 def static_aging_method(
     name: str = "static_aging",
     *,
     demographics: DemographicProjection | None = None,
+    demographics_series: str | None = None,
     description: str = "",
     **static_aging_kwargs: Any,
 ) -> ProjectionMethod:
     """Static aging with the given settings, as a backcast method.
 
     ``demographics`` replaces the inputs' projection, for a different margin
-    set (marital status, a recipient indicator). Every other keyword passes
-    to :func:`~microcosm.calibrate.static_aging.static_aging` unchanged, so a
+    set (marital status, a recipient indicator); ``demographics_series`` then
+    names the series its cells come from. Every other keyword passes to
+    :func:`~microcosm.calibrate.static_aging.static_aging` unchanged, so a
     distance or bound added there needs no change here.
+
+    Before fitting, every weighted person must fall in a projection cell with
+    a positive base-year count (:func:`require_cell_coverage`).
     """
     reserved = {"base_year", "years", "demographics", "series", "column_series"}
     clash = sorted(reserved & set(static_aging_kwargs))
@@ -656,6 +869,11 @@ def static_aging_method(
         raise ValueError(
             f"static_aging_method sets {clash} itself; pass them through the "
             "inputs or the demographics argument."
+        )
+    if (demographics is None) != (demographics_series is None):
+        raise ValueError(
+            "static_aging_method takes demographics and demographics_series "
+            "together, or neither."
         )
 
     def project(
@@ -667,6 +885,7 @@ def static_aging_method(
                 raise BackcastInputError(
                     f"Method {name!r} demographics have no year {year}."
                 )
+        require_cell_coverage(frame, projection, base_year, name)
         result = static_aging(
             frame,
             base_year=base_year,
@@ -706,6 +925,7 @@ def static_aging_method(
         name=name,
         project=project,
         reweights_to=None if demographics is None else tuple(demographics.cells),
+        cell_series=demographics_series,
         preserves_series_totals=True,
         description=description
         or (
@@ -759,6 +979,7 @@ class BackcastResult:
         quantities: ``quantity -> description``.
         actuals: The base- and target-year actuals used, as records.
         inputs_source: The inputs' provenance.
+        input_series: The series identifiers of the inputs.
     """
 
     base_year: int
@@ -770,46 +991,78 @@ class BackcastResult:
     quantities: Mapping[str, str]
     actuals: tuple[Mapping[str, Any], ...]
     inputs_source: str = ""
+    input_series: Mapping[str, Any] = field(default_factory=dict)
 
     def summary(self) -> pd.DataFrame:
-        """Mean absolute log growth error of held-out rows by method and metric.
+        """Mean absolute log growth error of each method's held-out rows.
 
-        ``n_unscorable`` counts held-out rows with no growth (a zero base on
-        either side); they are reported, never silently dropped.
+        A held-out row with no growth error (the method predicted zero in
+        either year) is a failure, not a gap: ``n_unscorable`` counts it,
+        ``complete`` turns false and the mean and maximum are NaN, so a
+        method is never ranked on fewer rows than it was asked to predict.
+        Methods target different rows, so these means can cover different
+        quantities; :meth:`common_summary` compares them on the same ones.
         """
-        rows = []
-        for (method, metric), group in self.table.groupby(
-            ["method", "metric"], sort=False
-        ):
-            held = group[group["role"] == HELD_OUT]
-            errors = held["log_growth_error"].dropna()
-            rows.append(
-                {
-                    "method": method,
-                    "metric": metric,
-                    "n_held_out": int(len(held)),
-                    "n_targeted": int((group["role"] == TARGETED).sum()),
-                    "n_unscorable": int(len(held) - len(errors)),
-                    "mean_abs_log_growth_error": float(errors.abs().mean())
-                    if len(errors)
-                    else math.nan,
-                    "max_abs_log_growth_error": float(errors.abs().max())
-                    if len(errors)
-                    else math.nan,
-                }
-            )
-        return pd.DataFrame(
-            rows,
-            columns=[
-                "method",
-                "metric",
-                "n_held_out",
-                "n_targeted",
-                "n_unscorable",
-                "mean_abs_log_growth_error",
-                "max_abs_log_growth_error",
-            ],
+        return _summarize(self.table[self.table["role"] == HELD_OUT], self.table)
+
+    def common_summary(self) -> pd.DataFrame:
+        """The summary over rows every method holds out.
+
+        Each method's mean then covers the same quantities and metrics, so
+        the methods compare on equal evidence. ``n_targeted`` still counts
+        each method's own targeted rows.
+        """
+        table = self.table
+        held = table["role"] == HELD_OUT
+        key = ["quantity", "metric"]
+        everywhere = (
+            table.assign(_held=held)
+            .groupby(key, sort=False)["_held"]
+            .all()
+            .loc[lambda flags: flags]
+            .index
         )
+        common = table[pd.MultiIndex.from_frame(table[key]).isin(everywhere)]
+        return _summarize(common, table)
+
+
+SUMMARY_COLUMNS = (
+    "method",
+    "metric",
+    "n_held_out",
+    "n_targeted",
+    "n_unscorable",
+    "complete",
+    "mean_abs_log_growth_error",
+    "max_abs_log_growth_error",
+)
+
+
+def _summarize(held: pd.DataFrame, table: pd.DataFrame) -> pd.DataFrame:
+    rows = []
+    for (method, metric), group in table.groupby(["method", "metric"], sort=False):
+        rows_held = held[(held["method"] == method) & (held["metric"] == metric)]
+        errors = rows_held["log_growth_error"]
+        unscorable = int(errors.isna().sum())
+        complete = unscorable == 0
+        scored = bool(len(errors)) and complete
+        rows.append(
+            {
+                "method": method,
+                "metric": metric,
+                "n_held_out": int(len(rows_held)),
+                "n_targeted": int((group["role"] == TARGETED).sum()),
+                "n_unscorable": unscorable,
+                "complete": complete,
+                "mean_abs_log_growth_error": float(errors.abs().mean())
+                if scored
+                else math.nan,
+                "max_abs_log_growth_error": float(errors.abs().max())
+                if scored
+                else math.nan,
+            }
+        )
+    return pd.DataFrame(rows, columns=list(SUMMARY_COLUMNS))
 
 
 def _year_value(value: Any) -> int | None:
@@ -860,26 +1113,49 @@ def _role(
     inputs: ProjectionInputs,
     quantity: Quantity,
     metric: str,
-    person_entity: str,
+    actual_series: str,
+    frame: Frame,
     series_members: Mapping[str, frozenset[str]],
 ) -> str:
-    count_targeted = bool(quantity.count_margin) and set(quantity.count_margin) <= set(
-        method.cells(inputs)
+    """Whether ``method`` fits this row by construction.
+
+    It does only when the statistic it fits is the one the row scores, so
+    every branch first requires the fitted input's series identifier to
+    equal the actual's. A count is fitted when the method's cells decide it
+    (its count margin) or when it is the unfiltered person count and the
+    method grows persons by the population input. An amount is fitted when
+    it is the unfiltered sum of every column mapped to one preserved total,
+    on the entity whose weights preserve it.
+    """
+    count_targeted = (
+        bool(quantity.count_margin)
+        and method.fitted_cell_series(inputs) == actual_series
+        and set(quantity.count_margin) <= set(method.cells(inputs))
     )
     if (
         method.targets_population
-        and quantity.entity == person_entity
+        and inputs.population_series == actual_series
+        and quantity.entity == frame.schema.person_entity
         and not quantity.filters
         and not quantity.amount_columns
     ):
         count_targeted = True
-    series = {inputs.column_series.get(column) for column in quantity.amount_columns}
+    names = {inputs.column_series.get(column) for column in quantity.amount_columns}
+    name = next(iter(names)) if len(names) == 1 else None
     amount_targeted = (
         method.preserves_series_totals
         and not quantity.filters
-        and bool(quantity.amount_columns)
-        and all(name in inputs.series.totals for name in series)
-        and all(series_members[name] <= set(quantity.amount_columns) for name in series)
+        and name is not None
+        and name in inputs.series.totals
+        and inputs.series_ids[name] == actual_series
+        and series_members[name] <= set(quantity.amount_columns)
+        and (
+            method.scales_weights_uniformly
+            or all(
+                frame.column_entity(column) == quantity.entity
+                for column in quantity.amount_columns
+            )
+        )
     )
     if metric == COUNT:
         return TARGETED if count_targeted else HELD_OUT
@@ -915,6 +1191,11 @@ def _check_quantities(
                 f"Quantity {quantity.name!r} counts {quantity.entity!r}, which the "
                 "frame does not have."
             )
+        if quantity.count_margin and quantity.entity != frame.schema.person_entity:
+            raise BackcastInputError(
+                f"Quantity {quantity.name!r} counts {quantity.entity!r} but names "
+                "a person count margin; person cells do not decide a group count."
+            )
         for column in quantity.columns():
             try:
                 frame.column_entity(column)
@@ -930,11 +1211,25 @@ def _check_quantities(
                 f"Actuals for {quantity.name!r} mix period types {sorted(periods)} "
                 f"across {list(years)}; growth needs one series."
             )
+        series = {actual.series for actual in found}
+        if len(series) != 1:
+            raise BackcastInputError(
+                f"Actuals for {quantity.name!r} come from different series "
+                f"{sorted(series)} across {list(years)}; growth needs one series."
+            )
         for actual in found:
             missing = sorted(set(quantity.metrics) - set(actual.values))
             if missing:
                 raise BackcastInputError(
                     f"Actual for {quantity.name!r} in {actual.year} lacks {missing}."
+                )
+            non_positive = sorted(
+                metric for metric in quantity.metrics if actual.values[metric] <= 0
+            )
+            if non_positive:
+                raise BackcastInputError(
+                    f"Actual for {quantity.name!r} in {actual.year} has non-positive "
+                    f"{non_positive}; growth from or to zero is undefined."
                 )
         comparable = {actual.level_comparable for actual in found}
         if len(comparable) != 1:
@@ -969,9 +1264,10 @@ def backcast(
         A :class:`BackcastResult`.
 
     Raises:
-        BackcastInputError: On a missing actual, a period-type mismatch, a
-            frame or projection for the wrong year, inputs that miss a year,
-            or a quantity column the frame lacks.
+        BackcastInputError: On a missing or non-positive actual, a period-type
+            or series mismatch between the years, a frame or projection for
+            the wrong year, inputs that miss a year, a quantity column the
+            frame lacks, or a filter column with missing values.
     """
     base_year, target_year = int(base_year), int(target_year)
     if target_year <= base_year:
@@ -1060,7 +1356,8 @@ def backcast(
                             inputs,
                             quantity,
                             metric,
-                            frame.schema.person_entity,
+                            target_actual.series,
+                            frame,
                             series_members,
                         ),
                         "base_year": base_year,
@@ -1079,6 +1376,7 @@ def backcast(
                         else math.nan,
                         "level_comparable": target_actual.level_comparable,
                         "period": target_actual.period,
+                        "series": target_actual.series,
                         "vintage": inputs.vintage,
                         "source_url": target_actual.source.url,
                     }
@@ -1098,6 +1396,7 @@ def backcast(
         quantities={q.name: q.description for q in quantities},
         actuals=tuple(_actual_record(actual) for actual in used),
         inputs_source=inputs.source,
+        input_series=inputs.described(),
     )
 
 
@@ -1107,6 +1406,7 @@ def _actual_record(actual: Actual) -> dict[str, Any]:
         "quantity": actual.quantity,
         "year": actual.year,
         "period": actual.period,
+        "series": actual.series,
         "values": dict(actual.values),
         "level_comparable": actual.level_comparable,
         "note": actual.note,
@@ -1125,7 +1425,7 @@ def _actual_record(actual: Actual) -> dict[str, Any]:
 # Reports
 # --------------------------------------------------------------------------
 
-REPORT_SCHEMA_VERSION = 1
+REPORT_SCHEMA_VERSION = 2
 
 
 def _json_safe(value: Any) -> Any:
@@ -1154,14 +1454,18 @@ def backcast_report(result: BackcastResult) -> dict[str, Any]:
             "target_year": result.target_year,
             "vintage": result.vintage,
             "inputs_source": result.inputs_source,
+            "input_series": dict(result.input_series),
             "scoring": (
                 "growth: (predicted target / predicted base) / (actual target / "
                 "actual base), per quantity and metric; held_out rows only in "
-                "the summary"
+                "the summary; a row is targeted only when the method fits the "
+                "series the actual reports; an unscorable held-out row makes "
+                "the summary incomplete"
             ),
             "methods": dict(result.methods),
             "quantities": dict(result.quantities),
             "summary": result.summary().to_dict(orient="records"),
+            "common_summary": result.common_summary().to_dict(orient="records"),
             "rows": result.table.to_dict(orient="records"),
             "diagnostics": {k: dict(v) for k, v in result.diagnostics.items()},
             "actuals": [dict(record) for record in result.actuals],
@@ -1177,35 +1481,54 @@ def _fmt(value: Any, digits: int = 4) -> str:
     return str(value)
 
 
-def backcast_markdown(result: BackcastResult) -> str:
-    """A short Markdown report: summary by metric, then every held-out row."""
+_VINTAGE_NOTES = {
+    REALIZED: " (target-year outturns: scores the method alone).",
+    FORECAST: " (projected from the base year: scores method and forecast together).",
+    MIXED: (
+        " (outturns mixed with projections made after the base year: neither "
+        "the method alone nor a real-time forecast)."
+    ),
+}
+
+
+def _summary_lines(summary: pd.DataFrame) -> list[str]:
     lines = [
-        f"# Static aging backcast: {result.base_year} to {result.target_year}",
-        "",
-        f"Inputs vintage: **{result.vintage}**"
-        + (
-            " (target-year outturns: scores the method alone)."
-            if result.vintage == REALIZED
-            else " (projected from the base year: scores method and forecast together)."
-        ),
-        "",
-        "Each row compares predicted growth from the base year with actual growth "
-        "from the same series. `growth ratio` above 1 means the method grew the "
-        "quantity faster than it actually grew. Rows a method targets are "
-        "excluded from its summary.",
-        "",
-        "## Summary (held-out rows)",
-        "",
         "| Method | Metric | Held out | Targeted | Unscorable | Mean abs log growth error | Max |",
         "|---|---|---:|---:|---:|---:|---:|",
     ]
-    for row in result.summary().to_dict(orient="records"):
+    for row in summary.to_dict(orient="records"):
+        incomplete = "incomplete" if not row["complete"] else None
         lines.append(
             f"| {row['method']} | {row['metric']} | {row['n_held_out']} | "
             f"{row['n_targeted']} | {row['n_unscorable']} | "
-            f"{_fmt(row['mean_abs_log_growth_error'])} | "
-            f"{_fmt(row['max_abs_log_growth_error'])} |"
+            f"{incomplete or _fmt(row['mean_abs_log_growth_error'])} | "
+            f"{incomplete or _fmt(row['max_abs_log_growth_error'])} |"
         )
+    return lines
+
+
+def backcast_markdown(result: BackcastResult) -> str:
+    """A short Markdown report: summaries by metric, then every held-out row."""
+    lines = [
+        f"# Static aging backcast: {result.base_year} to {result.target_year}",
+        "",
+        f"Inputs vintage: **{result.vintage}**" + _VINTAGE_NOTES[result.vintage],
+        "",
+        "Each row compares predicted growth from the base year with actual growth "
+        "from the same series. `growth ratio` above 1 means the method grew the "
+        "quantity faster than it actually grew. A row is targeted, and excluded "
+        "from the method's summary, when the method fits the series the row "
+        "scores. A method with an unscorable held-out row (a zero prediction) "
+        "has an incomplete summary.",
+        "",
+        "## Summary (held-out rows)",
+        "",
+        *_summary_lines(result.summary()),
+        "",
+        "## Common summary (rows every method holds out)",
+        "",
+        *_summary_lines(result.common_summary()),
+    ]
     lines += [
         "",
         "## Held-out rows",

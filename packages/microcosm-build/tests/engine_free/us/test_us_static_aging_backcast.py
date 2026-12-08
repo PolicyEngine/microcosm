@@ -9,9 +9,9 @@ runs the engine.
 from __future__ import annotations
 
 import hashlib
+import inspect
+import io
 import json
-import sys
-import types
 from datetime import date
 from importlib.resources import files
 from pathlib import Path
@@ -107,9 +107,9 @@ def test_parsed_values_match_the_publications():
     population = us.census_population(us.read_capture(us.CENSUS_CAPTURE))
     assert us.census_population_totals(population)[2024] == 340_003_797
     demographics = us.census_demographics(population)
-    assert demographics.cells == ("age", "is_female")
+    assert demographics.cells == (us.AGE_CELL_COLUMN, "is_female")
     assert demographics.years == (2020, 2021, 2022, 2023, 2024, 2025)
-    ages = set(demographics.counts["age"])
+    ages = set(demographics.counts[us.AGE_CELL_COLUMN])
     assert ages == set(range(80)) | {80, 85}
     by_year = demographics.counts.groupby("year")["count"].sum()
     assert by_year[2024] == 340_003_797
@@ -136,11 +136,18 @@ def test_actuals_carry_provenance_and_leave_out_uncovered_years():
         retirement.source.sha256
         == us.load_captures()["ssa_stat_snapshot_2024-12.html"].sha256
     )
+    assert retirement.series == us.SSA_SNAPSHOT_SERIES
     cbo = actuals.get("cbo_social_security_outlays", 2024)
     assert cbo.period == "fiscal_year"
+    assert cbo.series == us.CBO_OUTLAYS_SERIES
+    assert (
+        actuals.get("ssa_oasdi_benefit_payments", 2024).series == us.SSA_PAYMENTS_SERIES
+    )
+    assert actuals.get("census_population_total", 2024).series == us.CENSUS_SERIES
     assert cbo.values[AMOUNT] == pytest.approx(1_454.382e9)
     households = actuals.get("fns_snap_households", 2024)
     assert households.period == "fiscal_year"
+    assert households.series == us.FNS_SNAP_SERIES
     assert "archive member FY24.xlsx" in households.source.locator
     with pytest.raises(BackcastInputError, match="No actual"):
         actuals.get("ssa_retirement", 2019)
@@ -198,6 +205,7 @@ def test_soi_actuals_come_from_pinned_chronicle_facts(tmp_path):
     latest = actuals[1]
     assert latest.quantity == "soi_wages"
     assert latest.period == "tax_year"
+    assert latest.series == us.SOI_WAGES_SERIES
     assert dict(latest.values)[COUNT] == 1.31e8
     assert dict(latest.values)[AMOUNT] == 1.06e13
     assert latest.source.sha256 == digest
@@ -242,11 +250,13 @@ BASE, TARGET = 2023, 2024
 
 
 def _write_base(path: Path, *, year: int = BASE, extra_weight: bool = False) -> None:
-    """A small US base: one person per unit, ages in CPS coding."""
+    """A small US base: one person per unit. Ages mix CPS coding (80, 85) with
+    single years inside the pooled cells (82, 90), which only the age cells
+    place."""
     rng = np.random.default_rng(0)
     n = 120
     ids = np.arange(n, dtype="int64")
-    age = rng.choice([5, 30, 50, 70, 80, 85], size=n)
+    age = rng.choice([5, 30, 50, 70, 80, 82, 85, 90], size=n)
     old = age >= 65
     person = pd.DataFrame(
         {
@@ -292,6 +302,7 @@ def _write_series(path: Path) -> None:
                 "source": "synthetic: SSA OACT calendar-year payments",
                 "totals": {"oasdi": {"2023": 1.379268e12, "2024": 1.471373e12}},
                 "column_series": {c: "oasdi" for c in us.SOCIAL_SECURITY_COLUMNS},
+                "series_ids": {"oasdi": us.SSA_PAYMENTS_SERIES},
             }
         )
     )
@@ -361,6 +372,12 @@ def test_cli_scores_every_method_and_lists_skipped_quantities(cli_report):
     assert set(report["captures"]) == set(us.load_captures())
     assert "## Quantities not scored" in markdown
     assert "`soi_wages`" in markdown
+    assert report["input_series"] == {
+        "demographics": us.CENSUS_SERIES,
+        "population": us.CENSUS_SERIES,
+        "totals": {"oasdi": us.SSA_PAYMENTS_SERIES},
+        "indices": [],
+    }
 
 
 def test_cli_roles_follow_what_each_method_fits(cli_report):
@@ -379,12 +396,18 @@ def test_cli_roles_follow_what_each_method_fits(cli_report):
     total = _rows(report, "uniform_per_capita", "census_population_total", COUNT)
     assert total["role"] == TARGETED
     assert total["growth_ratio"] == pytest.approx(1.0)
-    # Every Social Security column follows one total series. The sum of all
-    # four is fitted under per-capita growth and static aging; each type's
-    # amount only inherits the total's growth, so it is held out.
+    # Every Social Security column follows SSA's calendar-year payments. The
+    # sum of all four, scored against those payments, is fitted under
+    # per-capita growth and static aging. CBO's fiscal-year outlays of the
+    # same benefits are another series, so they stay held out; each type's
+    # amount only inherits the total's growth, so it is held out too.
     for method in ("uniform_per_capita", "static_aging"):
-        for quantity in ("ssa_oasdi_benefit_payments", "cbo_social_security_outlays"):
-            assert _rows(report, method, quantity, AMOUNT)["role"] == TARGETED
+        payments = _rows(report, method, "ssa_oasdi_benefit_payments", AMOUNT)
+        assert payments["role"] == TARGETED
+        assert payments["series"] == us.SSA_PAYMENTS_SERIES
+        outlays = _rows(report, method, "cbo_social_security_outlays", AMOUNT)
+        assert outlays["role"] == HELD_OUT
+        assert outlays["series"] == us.CBO_OUTLAYS_SERIES
         for metric in (COUNT, AMOUNT):
             assert _rows(report, method, "ssa_retirement", metric)["role"] == HELD_OUT
     assert (
@@ -439,6 +462,44 @@ def test_cli_refuses_explicit_quantities_it_cannot_score(tmp_path):
     assert not (tmp_path / "report").exists()
 
 
+def test_base_reader_adds_age_cells_beside_raw_ages(tmp_path):
+    _write_base(tmp_path / "base.h5")
+    person = us.read_us_base_frame(tmp_path / "base.h5", BASE).person
+    cells = dict(zip(person["age"], person[us.AGE_CELL_COLUMN], strict=True))
+    assert cells == {5: 5, 30: 30, 50: 50, 70: 70, 80: 80, 82: 80, 85: 85, 90: 85}
+
+
+def test_static_aging_places_every_banded_age_in_a_census_cell(cli_report):
+    """Ages 82 and 90 sit inside pooled cells. Static aging refuses a weighted
+    person outside every cell, so its rows exist only because the cells
+    placed them; and the cell filters count the same people as raw ages."""
+    root, report, _ = cli_report
+    row = _rows(report, "static_aging", "census_population_65_plus_female", COUNT)
+    frame = us.read_us_base_frame(root / "base.h5", BASE)
+    person = frame.person
+    weights = frame.resolve_weights("person").values
+    old_women = (person["age"].to_numpy() >= 65) & person["is_female"].to_numpy()
+    assert set(person.loc[old_women, "age"]) >= {82, 90}
+    assert row["predicted_base"] == pytest.approx(float(weights[old_women].sum()))
+    assert report["diagnostics"]["static_aging"]["fraction_within_10pct"] > 0
+
+
+def test_census_parser_refuses_incomplete_or_inconsistent_rows():
+    data = us.read_capture(us.CENSUS_CAPTURE)
+    table = pd.read_csv(io.BytesIO(data))
+    dropped = table[~((table["SEX"] == 1) & (table["AGE"] == 40))]
+    with pytest.raises(BackcastInputError, match="lacks 6 \\(year, sex, age\\) rows"):
+        us.census_population(dropped.to_csv(index=False).encode())
+    shifted = table.copy()
+    shifted.loc[(shifted["SEX"] == 2) & (shifted["AGE"] == 40), "POPESTIMATE2024"] += 5
+    with pytest.raises(BackcastInputError, match="do not sum"):
+        us.census_population(shifted.to_csv(index=False).encode())
+    negative = table.copy()
+    negative.loc[0, "POPESTIMATE2024"] = -1
+    with pytest.raises(BackcastInputError, match="negative count"):
+        us.census_population(negative.to_csv(index=False).encode())
+
+
 def test_base_reader_refuses_the_wrong_year_or_extra_weights(tmp_path):
     _write_base(tmp_path / "base.h5", year=2022)
     with pytest.raises(BackcastInputError, match="not base year 2023"):
@@ -464,7 +525,7 @@ def test_methods_and_variants_are_named_and_checked():
         us.us_methods([], ["tight:max_weight_ratio"])
 
 
-def test_series_files_need_a_source_and_year_keys(tmp_path):
+def test_series_files_need_a_source_year_keys_and_series_ids(tmp_path):
     path = tmp_path / "series.json"
     path.write_text(json.dumps({"totals": {"a": {"2023": 1.0}}}))
     with pytest.raises(BackcastInputError, match="names no source"):
@@ -475,35 +536,122 @@ def test_series_files_need_a_source_and_year_keys(tmp_path):
     path.write_text(json.dumps({"source": "x", "extra": {}}))
     with pytest.raises(BackcastInputError, match="unknown keys"):
         us.read_series(path)
+    path.write_text(json.dumps({"source": "x", "totals": {"a": {"2023": 1.0}}}))
+    with pytest.raises(BackcastInputError, match=r"totals \['a'\] no series_ids"):
+        us.read_series(path)
+    path.write_text(json.dumps({"source": "x", "population": {"2023": 1.0}}))
+    with pytest.raises(BackcastInputError, match="no population_series"):
+        us.read_series(path)
 
 
-def test_engine_series_are_refused_across_the_social_security_break(monkeypatch):
-    calls = []
+SS_PATH = "calibration.gov.irs.soi.social_security"
+POPULATION_PATH = "calibration.gov.census.populations.total"
+#: The pinned policyengine-us 2.145.3 population parameter
+#: (calibration/gov/census/populations/total.yaml, CBO's Demographic Outlook).
+ENGINE_POPULATION = {2023: 342_835_000.0, 2024: 346_588_000.0, 2025: 349_806_000.0}
 
-    def uprating_series(columns, years):
-        calls.append(tuple(years))
+
+def _fake_engine(monkeypatch, calls=None):
+    def engine_parameters(columns, years):
+        if calls is not None:
+            calls.append(tuple(years))
         return (
-            {"calibration.gov.irs.soi.social_security": {2023: 1.0, 2024: 1.05}},
+            {SS_PATH: {year: 1.0e12 * 1.05 ** (year - 2023) for year in years}},
             {},
-            {"social_security_retirement": "calibration.gov.irs.soi.social_security"},
+            {column: SS_PATH for column in us.SOCIAL_SECURITY_COLUMNS},
+            (POPULATION_PATH, {year: ENGINE_POPULATION[year] for year in years}),
         )
 
-    adapter = types.ModuleType("microcosm.frame.adapters.policyengine_us")
-    adapter.uprating_series = uprating_series
-    monkeypatch.setitem(sys.modules, adapter.__name__, adapter)
+    monkeypatch.setattr(us, "_engine_parameters", engine_parameters)
 
-    class _Frame:
-        entities = ("person",)
 
-        @staticmethod
-        def table(entity):
-            return pd.DataFrame({"social_security_retirement": [1.0]})
-
-    frame = _Frame()
+def test_engine_series_are_refused_across_the_social_security_break(
+    monkeypatch, tmp_path
+):
+    calls = []
+    _fake_engine(monkeypatch, calls)
+    _write_base(tmp_path / "base.h5")
+    frame = us.read_us_base_frame(tmp_path / "base.h5", BASE)
     with pytest.raises(BackcastInputError, match="change basis between 2023 and 2024"):
         us._engine_series(frame, (2023, 2024))
-    series, mapping, _ = us._engine_series(frame, (2024, 2025))
-    assert mapping == {
-        "social_security_retirement": "calibration.gov.irs.soi.social_security"
-    }
+    chosen = us._engine_series(frame, (2024, 2025))
+    assert chosen.column_series["social_security_retirement"] == SS_PATH
+    assert chosen.series_ids == {SS_PATH: us.ENGINE_SERIES_PREFIX + SS_PATH}
+    assert chosen.population == {2024: 346_588_000.0, 2025: 349_806_000.0}
+    assert chosen.population_series == us.ENGINE_SERIES_PREFIX + POPULATION_PATH
     assert calls == [(2023, 2024), (2024, 2025)]
+
+
+def test_engine_comparator_grows_weights_by_the_engine_population(
+    monkeypatch, tmp_path
+):
+    """The engine grows every weight by its own population parameter, not by
+    the Census estimates; the comparator must too. The two differ: 2024 to
+    2025 is 349,806,000 / 346,588,000 in the engine and 341,784,857 /
+    340,003,797 in Census Vintage 2025."""
+    _fake_engine(monkeypatch)
+    _write_base(tmp_path / "base.h5", year=2024)
+    arguments = [
+        "--base-h5",
+        str(tmp_path / "base.h5"),
+        "--base-year",
+        "2024",
+        "--target-year",
+        "2025",
+        "--series-from-engine",
+        "--methods",
+        "uniform_per_capita,uniform_aggregate",
+        "--quantities",
+        "census_population_total,ssa_oasdi_benefit_payments",
+    ]
+    with pytest.raises(BackcastInputError, match="pass --vintage mixed"):
+        us.main([*arguments, "--vintage", "realized", "--output-dir", "unused"])
+    us.main([*arguments, "--vintage", "mixed", "--output-dir", str(tmp_path / "out")])
+    report = json.loads((tmp_path / "out" / "backcast.json").read_text())
+    engine_growth = 349_806_000 / 346_588_000
+    census_growth = 341_784_857 / 340_003_797
+    assert abs(engine_growth - census_growth) > 0.003
+    for method in ("uniform_per_capita", "uniform_aggregate"):
+        diagnostics = report["diagnostics"][method]
+        assert diagnostics["population_growth"] == pytest.approx(engine_growth)
+    assert report["input_series"]["population"] == (
+        us.ENGINE_SERIES_PREFIX + POPULATION_PATH
+    )
+    # The engine fits its own population, not Census's estimate of it.
+    total = _rows(report, "uniform_per_capita", "census_population_total", COUNT)
+    assert total["role"] == HELD_OUT
+    assert total["predicted_growth"] == pytest.approx(engine_growth)
+    assert total["actual_growth"] == pytest.approx(census_growth)
+    # Its Social Security series is the engine's, not SSA's payments.
+    payments = _rows(report, "uniform_per_capita", "ssa_oasdi_benefit_payments", AMOUNT)
+    assert payments["role"] == HELD_OUT
+    assert payments["predicted_growth"] == pytest.approx(1.05)
+    assert report["vintage"] == "mixed"
+
+
+def test_census_demographics_are_never_a_forecast(tmp_path):
+    _write_base(tmp_path / "base.h5")
+    with pytest.raises(BackcastInputError, match="Census demographics are outturns"):
+        us.main(
+            [
+                "--base-h5",
+                str(tmp_path / "base.h5"),
+                "--base-year",
+                str(BASE),
+                "--target-year",
+                str(TARGET),
+                "--vintage",
+                "forecast",
+                "--no-series",
+                "--output-dir",
+                str(tmp_path / "report"),
+            ]
+        )
+
+
+def test_static_aging_settings_are_the_annual_builders():
+    from microcosm.build.us_annual_static_aging import build_annual_static_aging
+
+    defaults = inspect.signature(build_annual_static_aging).parameters
+    for key in ("epochs", "seed", "max_weight_ratio"):
+        assert us.STATIC_AGING_SETTINGS[key] == defaults[key].default
