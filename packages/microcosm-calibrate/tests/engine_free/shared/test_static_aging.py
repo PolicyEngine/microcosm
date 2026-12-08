@@ -1496,6 +1496,25 @@ def test_adam_years_report_person_distance_and_no_rung(aged) -> None:
     assert year.person_distance.chi_square_distance > 0.0
 
 
+def test_an_adam_year_with_a_zero_target_has_no_kl_bound() -> None:
+    frame = _frame(n_households=60, seed=11)
+    projection = _projection(frame)
+    counts = projection.counts.copy()
+    cell = (counts["age"] == AGE_TOP) & counts["is_female"] & (counts["year"] == 2025)
+    assert cell.sum() == 1
+    counts.loc[cell, "count"] = 0.0
+    zeroed = DemographicProjection(counts=counts, cells=projection.cells)
+
+    result = static_aging(
+        frame, base_year=BASE_YEAR, years=(2025,), demographics=zeroed, epochs=50
+    )
+
+    # Linear calibration can meet a zero target, so the chi-square bound stays.
+    distance = result.year(2025).person_distance
+    assert distance.kl_lower_bound is None
+    assert distance.chi_square_lower_bound is not None
+
+
 def _without_old_women(frame: Frame) -> Frame:
     keep = ~((frame.person["age_group"] == 75) & frame.person["is_female"])
     return frame.select(keep.to_numpy())
@@ -1744,3 +1763,27 @@ def test_cbo_reader_refuses_malformed_files(tmp_path, mutate, match) -> None:
     mutate(_cbo_csv(path)).to_csv(path, index=False)
     with pytest.raises(ValueError, match=match):
         cbo_population_projection(path)
+
+
+def test_readers_refuse_an_age_cut_above_the_files_open_top_age(tmp_path) -> None:
+    """Both files end in an open top age (100 and over); a cut above it would
+    leave the frame's oldest persons in no cell."""
+    cbo = tmp_path / "ss_area_population_2026-01.csv"
+    _cbo_csv(cbo)
+    ssa = tmp_path / "SSPopJul_TR2024.csv"
+    _ssa_marital_csv(ssa)
+    with pytest.raises(ValueError, match="age_top 101 is above the top age 100"):
+        cbo_population_projection(cbo, age_top=101)
+    with pytest.raises(ValueError, match="age_top 101 is above the top age 100"):
+        ssa_population_projection(ssa, age_top=101)
+    with pytest.raises(ValueError, match="band edge 105 is above the top age 100"):
+        cbo_marital_projection(cbo, age_bands=(15, 65, 105))
+    with pytest.raises(ValueError, match="band edge 105 is above the top age 100"):
+        ssa_marital_projection(ssa, age_bands=(15, 65, 105))
+    # The open top age itself is a valid cut.
+    assert (
+        cbo_population_projection(cbo, age_top=100).for_year(2025)["age"].max() == 100
+    )
+    assert (
+        ssa_population_projection(ssa, age_top=100).for_year(2025)["age"].max() == 100
+    )

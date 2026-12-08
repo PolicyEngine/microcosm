@@ -155,8 +155,10 @@ Under either method, each year reports:
   persons, each person carrying their record's weight, beside the smallest
   distance any person-level weights meeting the same cells could have (from
   unbounded raking and linear calibration over persons). Household weights
-  move every member together, so they cannot reach these bounds; the gap
-  measures what keeping households whole costs.
+  move every member together, so they cannot fall below these bounds, and
+  they reach them only when every member's best ratio agrees; the gap
+  measures what keeping households whole costs. A year with a zero target
+  has no KL bound, since KL weights stay positive.
 - `skipped_cells` and, under the ladder, `bounds`.
 
 ## Nested margins

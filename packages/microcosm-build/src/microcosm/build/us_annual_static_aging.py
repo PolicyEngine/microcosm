@@ -31,8 +31,10 @@ to the base before the year is written; a factor on a geography or protected
 attribute column is refused.
 
 **What the projection changes.** Static aging (:mod:`microcosm.calibrate.static_aging`)
-recalibrates household weights toward a target for each SSA age-by-sex cell:
-the cell's base-year weighted count times SSA's national projected growth
+recalibrates household weights toward a target for each age-by-sex cell of
+the demographic source (SSA's Trustees Report table by default, or CBO's
+Social Security area population): the cell's base-year weighted count times
+the source's national projected growth
 (``anchor="frame"``: the base-year calibration is kept and only growth is
 applied). The target is fitted, not imposed, so a cell's realized count can
 miss it, within the calibration's fit and the ``max_weight_ratio`` cap. It
@@ -1469,7 +1471,9 @@ def build_annual_static_aging(
         person_cells = frame.person[cells]
     observed_cells = pd.MultiIndex.from_frame(person_cells.drop_duplicates())
     if not observed_cells.isin(known_cells).all():
-        raise ValueError("Base demographic cells do not match SSA age/sex coding")
+        raise ValueError(
+            "Base demographic cells do not match the projection's age/sex coding"
+        )
     del person_cells
 
     from policyengine_us import CountryTaxBenefitSystem
@@ -1560,9 +1564,10 @@ def build_annual_static_aging(
                 str(code): status for code, status in CPS_MARITAL_STATUS.items()
             },
             "rule": (
-                "SSA never married, married, widowed and divorced counts by "
-                "age band and sex, each band and sex scaled to its age and sex "
-                "targets; ages under 15 are outside the margin"
+                f"{'CBO' if demographic_source == CBO_SOURCE else 'SSA'} never "
+                "married, married, widowed and divorced counts by age band and "
+                "sex, each band and sex scaled to its age and sex targets; ages "
+                "under 15 are outside the margin"
             ),
         }
     if years is not None or local:

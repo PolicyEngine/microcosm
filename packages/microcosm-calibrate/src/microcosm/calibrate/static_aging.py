@@ -572,7 +572,9 @@ class PersonDistance:
     Attributes:
         kl_distance, chi_square_distance: The year's weights.
         kl_lower_bound, chi_square_lower_bound: The bounds, or ``None`` when
-            no person-level weights meet the cells.
+            no person-level weights meet the cells. The KL bound is also
+            ``None`` when a cell's target is zero, since KL weights stay
+            positive.
     """
 
     kl_distance: float
@@ -1425,11 +1427,14 @@ def _person_distance(
         (np.ones(rows.size), (rows, cols)),
         shape=(base_weights.size, len(problem.person_masks)),
     )
-    try:
-        bound = bounded_raking(matrix, values, base_weights)
-        kl_bound: float | None = kl_distance(bound.weights, base_weights)
-    except RakingError:
-        kl_bound = None
+    kl_bound: float | None = None
+    # Adam may target a cell at zero; raking cannot, so that year has no KL bound.
+    if (values > 0.0).all():
+        try:
+            bound = bounded_raking(matrix, values, base_weights)
+            kl_bound = kl_distance(bound.weights, base_weights)
+        except RakingError:
+            kl_bound = None
     # Linear calibration: r = 1 + x' mu minimizes sum d (r - 1)^2 subject to
     # X'(d r) = T, so (X' D X) mu = T - X' d; lstsq handles nested redundancy.
     gram = (matrix.T @ matrix.multiply(base_weights[:, None])).toarray()
@@ -1888,6 +1893,9 @@ def ssa_population_projection(
     missing = sorted(required - set(table.columns))
     if missing:
         raise ValueError(f"SSA population file is missing columns {missing}.")
+    _check_within_file_ages(
+        age_top, int(table["Age"].max()), "age_top", "the SSA population file"
+    )
     age = _pooled_ages(table["Age"].astype(int), bands, age_top)
     long = pd.concat(
         [
@@ -1936,6 +1944,19 @@ def _pooled_ages(
     for lower, upper in bands:
         age = age.mask(age.between(lower, upper), lower)
     return age
+
+
+def _check_within_file_ages(highest: int, file_top: int, what: str, name: str) -> None:
+    """Refuse an age cut above the file's top age, which is open-ended.
+
+    Above it, the file's top cell would pool persons the frame keeps apart,
+    and the older ones would fall in no cell.
+    """
+    if highest > file_top:
+        raise ValueError(
+            f"{what} {highest} is above the top age {file_top} of {name}, whose "
+            "top age holds everyone that age and over."
+        )
 
 
 #: CBO's SS-area marital codes, mapped to :data:`MARITAL_STATUSES`.
@@ -2010,6 +2031,9 @@ def cbo_population_projection(
     """
     bands = _checked_age_bands(age_bands, age_top)
     table = _read_cbo_ss_area(path)
+    _check_within_file_ages(
+        age_top, int(table["age"].max()), "age_top", "the CBO SS-area file"
+    )
     long = pd.DataFrame(
         {
             YEAR: table[YEAR],
@@ -2041,6 +2065,12 @@ def cbo_marital_projection(
     """
     edges = _checked_band_edges(age_bands)
     table = _read_cbo_ss_area(path)
+    _check_within_file_ages(
+        int(edges[-1]),
+        int(table["age"].max()),
+        "The top band edge",
+        "the CBO SS-area file",
+    )
     band = age_band(table["age"].to_numpy(), edges.tolist())
     keep = band >= 0
     long = pd.DataFrame(
@@ -2127,6 +2157,12 @@ def ssa_marital_projection(
         raise ValueError(
             f"SSA population file is missing marital-status columns {missing}."
         )
+    _check_within_file_ages(
+        int(edges[-1]),
+        int(table["Age"].max()),
+        "The top band edge",
+        "the SSA population file",
+    )
     band = age_band(table["Age"].astype(int), edges.tolist())
     table = table.loc[band >= 0]
     band = band[band >= 0]

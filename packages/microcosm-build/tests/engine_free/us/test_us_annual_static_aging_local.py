@@ -976,6 +976,9 @@ def test_a_cbo_build_takes_its_cells_and_marital_split_from_cbo(tmp_path, monkey
     (margin,) = options["nested"]
     assert margin.projection.source.startswith("CBO")
     assert manifest["settings"]["demographic_source"] == "cbo"
+    assert manifest["settings"]["marital_margin"]["rule"].startswith(
+        "CBO never married, married, widowed and divorced counts"
+    )
     receipt = json.loads((kwargs["output_dir"] / "projection_2026.json").read_text())
     vintages = receipt["vintages"]
     assert vintages["demographic"]["path"] == str(cbo.absolute())
