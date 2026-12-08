@@ -2752,6 +2752,49 @@ def test_a_us_record_must_describe_its_release(
     assert any(expected in failure for failure in failures), failures
 
 
+def test_the_build_checks_record_every_override_the_certification_record_lists(
+    release_dir: Path,
+) -> None:
+    """Certification gives the build checks the overrides it records, and
+    upload, which runs those checks for a build whose certification's checks
+    refused it, records them with its own, so the build manifest's
+    build_checks list every override the build was given. The build checks
+    run the contract before they write their record, so a build manifest
+    without one is not compared."""
+    national = _as_us_build_folder_release(release_dir)
+    write_us_release_certification(
+        national, lambda record: record.update(overrides=["--allow-missing-staging"])
+    )
+    assert _contract_failures(national) == []
+
+    def record_the_build_checks(overrides: list[str]):
+        def update(manifest: dict) -> None:
+            manifest["build_checks"] = {
+                "schema_version": 1,
+                "build": manifest["build"],
+                "command": "microcosm-publish-release-build",
+                "overrides": overrides,
+            }
+
+        return update
+
+    _rewrite_document(national / "build_manifest.json", record_the_build_checks([]))
+    failures = _contract_failures(national)
+    assert len(failures) == 1, failures
+    assert (
+        "build_manifest.json build_checks.overrides lacks --allow-missing-staging, "
+        "which release_certification.json lists"
+    ) in failures[0]
+
+    _rewrite_document(
+        national / "build_manifest.json",
+        record_the_build_checks(
+            ["--allow-incomplete-reform-validation", "--allow-missing-staging"]
+        ),
+    )
+    assert _contract_failures(national) == []
+
+
 def test_a_us_record_must_name_each_check_report_the_release_lists(
     release_dir: Path,
 ) -> None:

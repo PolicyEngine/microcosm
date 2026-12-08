@@ -516,3 +516,199 @@ def test_prepare_build_folder_release_refuses_a_malformed_record_of_the_build_ch
         release_module.prepare_build_folder_release(
             national, artifact_root=_microcosm_named_artifacts(artifact_root)
         )
+
+
+# --- Upload finishes the checks a US certification could not (7b · 6) ---
+#
+# US certification writes release_certification.json before its final build
+# checks run. When they refuse a scored build, both manifests stay without
+# the build checks' record, and upload runs those checks. It records them,
+# with the overrides certification was given and its own, so the published
+# build manifest lists every override the build was given.
+
+PUBLICATION_COMMAND = "microcosm-publish-release-build"
+
+
+@pytest.fixture
+def build_check_contracts(monkeypatch) -> list[tuple[str, Path, dict]]:
+    """Each release contract the build checks run, in place of the real ones."""
+    from microcosm.data import contract as contract_module
+
+    calls: list[tuple[str, Path, dict]] = []
+
+    def certified_contract(path, **kwargs):
+        calls.append(("certified", Path(path), kwargs))
+        return []
+
+    def evidence_contract(path, **kwargs):
+        calls.append(("evidence", Path(path), kwargs))
+
+    monkeypatch.setattr(contract_module, "validate_release_dir", certified_contract)
+    monkeypatch.setattr(
+        contract_module, "validate_evidence_release_dir", evidence_contract
+    )
+    return calls
+
+
+def _a_certified_us_build_without_its_checks(
+    release_dir: Path,
+    *,
+    certification_overrides: list[str] | None = None,
+    reform_validation: dict | None = None,
+    staging: dict | None = None,
+) -> Path:
+    """A US national build whose certification wrote its record and both
+    manifests, and whose final build checks then refused it."""
+    from test_support.microcosm_data.release_certification import (
+        write_us_release_certification,
+    )
+
+    national = _as_us_national_build_folder_release(release_dir)
+    write_us_release_certification(
+        national,
+        lambda record: record.update(overrides=list(certification_overrides or [])),
+    )
+    if reform_validation is not None:
+        (national / "reform_validation.json").write_text(json.dumps(reform_validation))
+    if staging is not None:
+        manifest_path = national / "build_manifest.json"
+        manifest = json.loads(manifest_path.read_text())
+        manifest["staging"] = staging
+        manifest_path.write_text(json.dumps(manifest))
+    return national
+
+
+def test_upload_runs_and_records_the_checks_a_refused_certification_left(
+    release_dir: Path, artifact_root: Path, build_check_contracts, monkeypatch
+) -> None:
+    national = _a_certified_us_build_without_its_checks(release_dir)
+    root = _microcosm_named_artifacts(artifact_root)
+    manifest_path = national / "build_manifest.json"
+    before = manifest_path.read_bytes()
+
+    # A US national calibration build needs its reform validation, complete
+    # unless upload is told to go on.
+    with pytest.raises(ReleaseContractError, match="reform_validation.json is missing"):
+        release_module.complete_build_checks_at_upload(national, artifact_root=root)
+    (national / "reform_validation.json").write_text(
+        json.dumps({"out_of_sample_simulated": False})
+    )
+    with pytest.raises(ReleaseContractError, match="out_of_sample_simulated=false"):
+        release_module.complete_build_checks_at_upload(national, artifact_root=root)
+    assert manifest_path.read_bytes() == before
+    assert build_check_contracts == []
+
+    assert release_module.complete_build_checks_at_upload(
+        national, artifact_root=root, allow_incomplete_reform_validation=True
+    )
+
+    assert build_check_contracts == [("certified", national, {"artifact_root": root})]
+    assert json.loads(manifest_path.read_text())["build_checks"] == {
+        "schema_version": 1,
+        "build": RELEASE_ID,
+        "command": PUBLICATION_COMMAND,
+        "overrides": ["--allow-incomplete-reform-validation"],
+    }
+    # The build now carries the record, so the upload checks alone run when
+    # its files are listed.
+    data_checks_seen = []
+    monkeypatch.setattr(
+        release_module,
+        "validate_release_dir",
+        lambda _path, **kwargs: data_checks_seen.append(kwargs["data_checks"]) or [],
+    )
+    release_module.prepare_build_folder_release(national, artifact_root=root)
+    assert data_checks_seen == [False]
+
+
+def test_upload_records_the_overrides_certification_was_given_with_its_own(
+    release_dir: Path, artifact_root: Path, build_check_contracts
+) -> None:
+    national = _a_certified_us_build_without_its_checks(
+        release_dir,
+        certification_overrides=["--allow-missing-staging"],
+        reform_validation={"out_of_sample_simulated": True},
+        staging={"enabled": True, "run_id": "r", "uploads_succeeded": 3},
+    )
+
+    assert release_module.complete_build_checks_at_upload(
+        national, artifact_root=_microcosm_named_artifacts(artifact_root)
+    )
+
+    record = json.loads((national / "build_manifest.json").read_text())["build_checks"]
+    assert record["command"] == PUBLICATION_COMMAND
+    assert record["overrides"] == ["--allow-missing-staging"]
+
+
+def test_upload_runs_an_evidence_build_s_checks_with_the_evidence_contract(
+    release_dir: Path, build_check_contracts
+) -> None:
+    from test_support.microcosm_data.release_certification import (
+        write_us_release_certification,
+    )
+
+    national = _as_us_national_build_folder_release(release_dir)
+    evidence = national.rename(national.with_name("microcosm-us-2024-evidence"))
+    for name in ("release_manifest.json", "build_manifest.json"):
+        manifest = json.loads((evidence / name).read_text())
+        manifest["release"] = "microcosm-us-2024-evidence"
+        (evidence / name).write_text(json.dumps(manifest))
+    write_us_release_certification(evidence)
+    (evidence / "reform_validation.json").write_text(
+        json.dumps({"out_of_sample_simulated": True})
+    )
+
+    assert release_module.complete_build_checks_at_upload(evidence)
+
+    assert [kind for kind, _path, _kwargs in build_check_contracts] == ["evidence"]
+    record = json.loads((evidence / "build_manifest.json").read_text())["build_checks"]
+    assert record["command"] == PUBLICATION_COMMAND
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        "certified-before-the-record",
+        "record-of-another-build",
+        "record-of-another-kind",
+        "checks-recorded",
+    ],
+)
+def test_upload_leaves_every_other_build_as_it_is(
+    release_dir: Path, artifact_root: Path, build_check_contracts, build
+) -> None:
+    """A build certified before the record existed, one that carries
+    another build's record (an annual build carries its base build's), and
+    one whose checks ran and recorded themselves keep their build manifest
+    byte for byte: upload checks them as before."""
+    from test_support.microcosm_data.release_certification import (
+        write_us_release_certification,
+    )
+
+    national = _as_us_national_build_folder_release(release_dir)
+    (national / "reform_validation.json").write_text(
+        json.dumps({"out_of_sample_simulated": False})
+    )
+    if build == "record-of-another-build":
+        write_us_release_certification(
+            national,
+            lambda record: record.update(build="populace-us-2024-the-base-build"),
+        )
+    elif build == "record-of-another-kind":
+        write_us_release_certification(
+            national, lambda record: record.update(kind="uk_release_certification")
+        )
+    elif build == "checks-recorded":
+        write_us_release_certification(national)
+        _record_the_build_checks(national)
+    manifest_path = national / "build_manifest.json"
+    before = manifest_path.read_bytes()
+
+    assert not release_module.complete_build_checks_at_upload(
+        national,
+        artifact_root=_microcosm_named_artifacts(artifact_root),
+        allow_incomplete_reform_validation=True,
+    )
+
+    assert manifest_path.read_bytes() == before
+    assert build_check_contracts == []
