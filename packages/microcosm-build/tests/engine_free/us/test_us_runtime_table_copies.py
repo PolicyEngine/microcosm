@@ -309,6 +309,21 @@ def _frame_with_retired_inputs() -> Frame:
     return frame.replace_tables(person=person)
 
 
+def _with_other_health_insurance_on_zero_premiums(frame: Frame) -> Frame:
+    """The stage with its PolicyEngine-US engine replaced by the fixture
+    module's zero-premium stand-in, as in the stage's own tests: the engine-free
+    test jobs do not install ``policyengine-us``."""
+
+    with mock.patch.object(
+        other_health_insurance,
+        "PolicyEngineUSEngine",
+        other_health_insurance_fixtures._ZeroPremiumEngine,
+    ):
+        return other_health_insurance.with_us_other_health_insurance_inputs(
+            frame, seed=0, time_period=2024
+        )
+
+
 def _with_live_stored_inputs(frame: Frame) -> Frame:
     return retired_stored_inputs.with_live_stored_inputs(
         frame,
@@ -385,9 +400,7 @@ _STAGE_CASES = {
     ),
     "other_health_insurance": _StageCase(
         other_health_insurance_fixtures._frame,
-        lambda frame: other_health_insurance.with_us_other_health_insurance_inputs(
-            frame, seed=0, time_period=2024
-        ),
+        _with_other_health_insurance_on_zero_premiums,
         written_person_columns=(
             other_health_insurance.US_OTHER_HEALTH_INSURANCE_STAGE_OUTPUT_COLUMNS
         ),
