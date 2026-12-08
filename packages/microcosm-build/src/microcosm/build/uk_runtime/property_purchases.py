@@ -75,9 +75,11 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from microcosm.build.replicate_strata import ReplicateStratum
 from microcosm.build.source_manifest import SourceStageSpec
 from microcosm.build.stochastic_assignment import stable_identity_uniforms
 from microcosm.build.uk_runtime.cgt_structure import _assert_closed_world_operations
+from microcosm.build.uk_runtime.clone_strata import clone_strata
 from microcosm.build.uk_runtime.national_frame import (
     uk_household_weight_kind,
     uk_national_frame,
@@ -787,6 +789,93 @@ def impute_property_purchase_prices(
     return UKPropertyPurchaseImputation(prices=prices, receipt=receipt)
 
 
+def impute_property_purchase_prices_within_clones(
+    *,
+    stock: np.ndarray,
+    weights: np.ndarray,
+    sdlt_mask: np.ndarray,
+    event_uniforms: np.ndarray,
+    price_uniforms: np.ndarray,
+    target: UKPropertyPurchaseTarget,
+    source_ids: np.ndarray,
+    strata: Sequence[ReplicateStratum],
+) -> UKPropertyPurchaseImputation:
+    """:func:`impute_property_purchase_prices`, fitted within each clone.
+
+    ``strata`` are the households of each geographic clone
+    (``clone_strata``). Each clone's purchasers and prices are fitted to the
+    targets on that clone's households alone, at the weights of a one-clone
+    spine (the clone count times the stage's), so every clone meets the
+    targets as a one-clone spine does and clone 0's purchases do not move
+    with the other clones' stocks (microcosm#1815). One fit over every clone
+    set one event threshold and one price scale for all of them.
+
+    With one stratum the fit is the plain one, on the same arrays. With more,
+    the receipt is clone 0's, in one-clone weights, with a ``clones`` block
+    for the stage's check: the largest relative deviation of a clone's fitted
+    transactions from the target, and the largest value shortfall share,
+    over the clones whose figures the receipts give (a clone whose buyers
+    rest on fewer than three sources withholds its own).
+    """
+
+    if len(strata) == 1:
+        return impute_property_purchase_prices(
+            stock=stock,
+            weights=weights,
+            sdlt_mask=sdlt_mask,
+            event_uniforms=event_uniforms,
+            price_uniforms=price_uniforms,
+            target=target,
+            source_ids=source_ids,
+        )
+    stock = np.asarray(stock, dtype=float)
+    weights = np.asarray(weights, dtype=float)
+    sdlt_mask = np.asarray(sdlt_mask, dtype=bool)
+    event_uniforms = np.asarray(event_uniforms, dtype=float)
+    price_uniforms = np.asarray(price_uniforms, dtype=float)
+    ids = np.asarray(source_ids)
+    prices = np.zeros(len(stock), dtype=float)
+    first: dict[str, object] | None = None
+    deviation = 0.0
+    shortfall = 0.0
+    for stratum in strata:
+        rows = stratum.rows
+        part = impute_property_purchase_prices(
+            stock=stock[rows],
+            weights=weights[rows] * stratum.weight_factor,
+            sdlt_mask=sdlt_mask[rows],
+            event_uniforms=event_uniforms[rows],
+            price_uniforms=price_uniforms[rows],
+            target=target,
+            source_ids=ids[rows],
+        )
+        prices[rows] = part.prices
+        fitted = part.receipt["fitted_transactions"]
+        short = part.receipt["value_shortfall_share"]
+        if not isinstance(fitted, str) and not isinstance(short, str):
+            if target.transactions > 0:
+                deviation = max(
+                    deviation, abs(float(fitted) / float(target.transactions) - 1.0)
+                )
+            shortfall = max(shortfall, float(short))
+        if stratum.replicate == 0:
+            first = part.receipt
+    if first is None:
+        raise ValueError("The property purchases stage found no geographic clone 0.")
+    receipt = {
+        **first,
+        "clones": {
+            "fit": (
+                "each geographic clone's purchases fitted on their own at "
+                "one-clone weights; the figures given are clone 0's"
+            ),
+            "largest_transactions_relative_deviation": deviation,
+            "largest_value_shortfall_share": shortfall,
+        },
+    }
+    return UKPropertyPurchaseImputation(prices=prices, receipt=receipt)
+
+
 def property_purchases_operation_parameters() -> tuple[
     tuple[str, dict[str, object]], ...
 ]:
@@ -824,15 +913,17 @@ def property_purchases_operation_parameters() -> tuple[
                 "hazard": "(max(stock, minimum) / weighted mean eligible stock) ** 1",
                 "event_score": "-log1p(-u) / hazard",
                 "threshold": (
-                    "the score threshold whose weighted count of purchasers in the "
-                    "fit regions is closest to the transactions target, applied "
-                    "everywhere"
+                    "within each geographic clone, at the clone count times the "
+                    "weights, the score threshold whose weighted count of the "
+                    "clone's purchasers in the fit regions is closest to the "
+                    "transactions target, applied everywhere in the clone"
                 ),
                 "price": (
                     "min(stock, max(minimum, scale * band mean)), band drawn at "
-                    "the band shares, scale bisected to the value target; where "
-                    "the purchasers' stock cannot carry the value, every "
-                    "purchaser buys at its stock and the shortfall is recorded"
+                    "the band shares, scale bisected to the value target within "
+                    "each geographic clone; where the clone's purchasers' stock "
+                    "cannot carry the value, every purchaser buys at its stock "
+                    "and the shortfall is recorded"
                 ),
                 "minimum_value_share": PURCHASE_MINIMUM_VALUE_SHARE,
                 "weights": "spine_design_weights",
@@ -925,6 +1016,11 @@ def impute_property_purchases(
     sdlt_mask = sdlt_region_mask(regions)
     source_ids = source_household_ids(household, stage="The property purchases stage")
     ids = household["household_id"].to_numpy()
+    # Each geographic clone's purchases are fitted on their own
+    # (microcosm#1815).
+    strata = clone_strata(
+        {"household": household}, "household", stage="The property purchases stage"
+    )
     receipts = []
     for kind in PROPERTY_PURCHASE_KINDS:
         target = targets.for_kind(kind.name)
@@ -936,7 +1032,7 @@ def impute_property_purchases(
             dtype=float
         )
         event_uniforms, price_uniforms = property_purchase_uniforms(ids, kind)
-        imputation = impute_property_purchase_prices(
+        imputation = impute_property_purchase_prices_within_clones(
             stock=stock,
             weights=weight_values,
             sdlt_mask=sdlt_mask,
@@ -944,6 +1040,7 @@ def impute_property_purchases(
             price_uniforms=price_uniforms,
             target=target,
             source_ids=source_ids,
+            strata=strata,
         )
         household[kind.output] = imputation.prices
         receipts.append(imputation.receipt)

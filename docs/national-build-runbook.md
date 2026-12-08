@@ -871,8 +871,11 @@ uv run --no-sync python tools/run_uk_cut.py dense-spine --label k15
 # a pushed commit not on main also takes --allow-off-main '<who agreed and why>'
 ```
 
-It refuses a host with less than 72 GiB of physical memory before it fetches
-anything (`--min-memory-gib` lowers that floor). It fetches every input but
+It refuses a host that may use less than 72 GiB of memory before it fetches
+anything (`--min-memory-gib` lowers that floor). The figure is the machine's
+physical memory, or a container's or control group's limit where that is
+lower, and the check says which. The spine build holds the same floor
+itself. It fetches every input but
 the Chronicle artifact, then checks the checkout, the environment, the
 registers' expiry dates, the memory floor again and 400 GB of free disk
 (`--min-free-gb` changes it). It needs no emitter, comparison build or upload

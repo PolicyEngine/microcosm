@@ -92,7 +92,10 @@ def _compile(
     cache_dir=None,
     reform_unit_batches=2,
     batch_size=BATCH_SIZE,
+    with_rows=False,
 ):
+    """``_materialize_target_frame``'s result, or with ``with_rows``
+    ``_materialize_target_frame_and_rows``'s, which adds the sparse rows."""
     monkeypatch.setenv(FAKE_OPTIONS, json.dumps(options or {}))
     _install_fake_engine(
         builder, monkeypatch, reform_specs=POOLED_REFORMS, **fake_options()
@@ -111,7 +114,12 @@ def _compile(
             },
         }
     )
-    return builder._materialize_target_frame(
+    materialize = (
+        builder._materialize_target_frame_and_rows
+        if with_rows
+        else builder._materialize_target_frame
+    )
+    return materialize(
         _nested_frame(),
         targets,
         maximum_microsim_batch_size=batch_size,
@@ -218,6 +226,31 @@ def test_pooled_compilation_matches_the_serial_loop_at_one_and_two_workers(
         assert pool["workers_stopped_over_cap"] == 0
         # The plan reached telemetry before any unit ran.
         assert reports[workers] == [plan]
+
+
+def test_pooled_compilation_builds_the_serial_loop_s_sparse_rows(
+    builder, monkeypatch, tmp_path
+) -> None:
+    """Every household column written, base batch by base batch and then one
+    per JCT reform, is a sparse row, and the rows are the serial loop's byte
+    for byte also when the units run in the pool."""
+    _, serial_rows, _, _ = _compile(builder, monkeypatch, with_rows=True)
+    _, pooled_rows, _, compilation = _compile(
+        builder,
+        monkeypatch,
+        pooling=_pooling(builder, tmp_path / "out", "2"),
+        with_rows=True,
+    )
+    assert compilation["target_compilation_workers"]["plan"]["mode"] == "pooled"
+    assert serial_rows.matrix.nnz > 0
+    assert {reform.measure for reform in POOLED_REFORMS} <= set(serial_rows.names)
+    assert pooled_rows.names == serial_rows.names
+    np.testing.assert_array_equal(pooled_rows.household_ids, serial_rows.household_ids)
+    for part in ("data", "indices", "indptr"):
+        serial_part = getattr(serial_rows.matrix, part)
+        pooled_part = getattr(pooled_rows.matrix, part)
+        assert pooled_part.dtype == serial_part.dtype
+        assert pooled_part.tobytes() == serial_part.tobytes()
 
 
 @pytest.mark.parametrize(

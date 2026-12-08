@@ -1302,6 +1302,45 @@ def _require_release_candidate_spine(
         )
 
 
+def _require_bound_spine_local_support(
+    frame,
+    *,
+    local_rows: bool,
+    sample_fraction: float,
+    geography_levels: tuple[str, ...] | None,
+    households_only: bool,
+) -> dict[str, object] | None:
+    """The early support check on a bound spine's frame (microcosm#1815).
+
+    A full-sample build with local target rows counts, from the spine's
+    stored household columns, the households that support each active local
+    cell whose support is a plain fact of the frame (council tax bands and
+    tenures by local authority, household counts by area), and refuses a
+    cell without any (``local_support_preflight``). The dense problem
+    refuses the same rows, but after the target surface is compiled and the
+    engine has computed the measures. Returns what was checked, or ``None``
+    where nothing is: a role without local rows, a build whose levels and
+    families hold no such cell, and a spine below the full sample, whose
+    unreachable cells the dense problem drops and receipts.
+    """
+
+    from .local_support_preflight import (
+        require_uk_spine_supports_plain_fact_cells,
+        uk_build_plain_fact_scope,
+    )
+
+    if not local_rows or sample_fraction != 1.0:
+        return None
+    grains, metrics = uk_build_plain_fact_scope(
+        geography_levels, households_only=households_only
+    )
+    if not grains:
+        return None
+    return require_uk_spine_supports_plain_fact_cells(
+        frame.table("household"), grains=grains, metrics=metrics
+    )
+
+
 def prepare_full_build(
     args: argparse.Namespace, *, telemetry=None, attempt: dict | None = None
 ) -> PreparedUKFullBuild:
@@ -1335,6 +1374,7 @@ def prepare_full_build(
     sources = {"uk_ladder": args.ladder, "uk_ledger_facts": args.ledger_facts}
     provenance = None
     bound_sidecar = None
+    bound_frame = None
     if args.input_h5 is not None:
         pins["dataset"] = _pin(args.input_h5, args.input_sha256)
         inputs["dataset"] = _input_record(
@@ -1342,6 +1382,7 @@ def prepare_full_build(
         )
         frame, _ = load_uk_national_frame(args.input_h5)
         require_uk_producer_isa_income_contract(frame, label="--input-h5")
+        bound_frame = frame
         sidecar_path = args.input_sidecar or args.input_h5.with_suffix(".build.json")
         gates_path = args.input_spine_gates or args.input_h5.with_suffix(
             ".spine_gates.json"
@@ -1501,6 +1542,16 @@ def prepare_full_build(
             raise ValueError(
                 "Requested Chronicle pin differs from the committed full-build feed."
             )
+    # The early support check, after the refusals that read no frame and
+    # before any graph is composed or any engine runs (microcosm#1815).
+    if bound_frame is not None:
+        _require_bound_spine_local_support(
+            bound_frame,
+            local_rows=posture.local_rows,
+            sample_fraction=config.effective_sample_fraction,
+            geography_levels=config.geography_levels,
+            households_only=bool(args.households_only),
+        )
     optional = []
     for name, path in (
         ("uk_measure_exclusions", args.measure_exclusions),

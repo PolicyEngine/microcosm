@@ -117,6 +117,12 @@ from microcosm.build.uk_runtime.national_frame import (
     uk_time_period,
     validate_uk_national_frame,
 )
+from microcosm.build.uk_runtime.receipt_counts import (
+    UK_COUNTED_AMONG_CLONE_ZERO,
+    ReceiptCells,
+    distinct_count,
+    support_band,
+)
 from microcosm.build.uk_runtime.spi_support import (
     BASE_FRS_SUPPORT_CHANNEL,
     SPI_SYNTHETIC_SUPPORT_CHANNEL,
@@ -784,8 +790,12 @@ def redraw_spi_child_benefit_reports(
         twin_reporter=twin_reporter,
         new_report=new_report,
         unpayable=unpayable,
-        weights=weights,
-        source_households=source_households,
+        printed=ReceiptCells.of(
+            {"person": person, "benunit": benunit, "household": household},
+            "benunit",
+            weights,
+            stage=CHILD_BENEFIT_TAKE_UP_STAGE_NAME,
+        ),
         thresholds=thresholds,
         minimum_source_households=minimum_source_households,
     )
@@ -1041,12 +1051,6 @@ def _landing_rows(
     return landing
 
 
-def _floored(value: int) -> int | None:
-    """A count, withheld when it rests on one or two cases."""
-
-    return None if 0 < value < CHILD_BENEFIT_RECEIPT_FLOOR else int(value)
-
-
 def _copy_report_receipt(
     *,
     cells: list[dict[str, object]],
@@ -1060,42 +1064,50 @@ def _copy_report_receipt(
     twin_reporter: np.ndarray,
     new_report: np.ndarray,
     unpayable: np.ndarray,
-    weights: np.ndarray,
-    source_households: np.ndarray,
+    printed: ReceiptCells,
     thresholds: UKChildBenefitChargeThresholds,
     minimum_source_households: int,
 ) -> dict[str, object]:
-    """The copies' report audit; figures on one or two households are withheld."""
+    """The copies' report audit.
+
+    ``printed`` holds each benefit unit's source household, whether it is
+    geographic clone 0's, and its weight. Every count of units is of distinct
+    source households among clone 0's units, printed rounded or as a band, so
+    it does not grow with the clone count (``ReceiptCells.count``;
+    microcosm#1815). A cell's support prints as a band, and a rate that one or
+    two source households carry is withheld.
+    """
+
+    weights = printed.weights
 
     def share(mask: np.ndarray, numerator: np.ndarray) -> float | None:
         mass = float(weights[mask].sum())
-        return float(weights[mask & numerator].sum()) / mass if mass > 0.0 else None
+        if mass <= 0.0 or printed.support(mask) < CHILD_BENEFIT_RECEIPT_FLOOR:
+            return None
+        return float(weights[mask & numerator].sum()) / mass
 
     rows = []
     for index, definition in enumerate(cells):
         frs = base & family & (cell == index)
         copies = copy & family & (cell == index)
-        frs_support = int(np.unique(source_households[frs]).size)
-        copy_support = int(np.unique(source_households[copies]).size)
+        frs_support = distinct_count(printed.sources, frs)
         frs_shown = frs_support >= CHILD_BENEFIT_RECEIPT_FLOOR
-        copy_shown = copy_support >= CHILD_BENEFIT_RECEIPT_FLOOR
         rows.append(
             {
                 **definition,
-                "frs_source_households": frs_support if frs_shown else None,
+                "frs_source_households": support_band(frs_support),
                 "frs_rate": float(rates[index]) if frs_shown else None,
-                "copy_family_units": _floored(int(copies.sum())),
-                "copy_source_households": _floored(copy_support),
-                "copy_rate_before": (
-                    share(copies, reporter_before) if copy_shown else None
+                "copy_family_units": printed.count(copies),
+                "copy_source_households": support_band(
+                    distinct_count(printed.sources, copies)
                 ),
-                "copy_rate_after": share(copies, reporter_after)
-                if copy_shown
-                else None,
+                "copy_rate_before": share(copies, reporter_before),
+                "copy_rate_after": share(copies, reporter_after),
             }
         )
     copy_family = copy & family
     copy_mass = float(weights[copy_family].sum())
+    copy_shown = printed.support(copy_family) >= CHILD_BENEFIT_RECEIPT_FLOOR
     expected = (
         float(
             (weights * np.where(cell >= 0, rates[np.maximum(cell, 0)], 0.0))[
@@ -1103,7 +1115,7 @@ def _copy_report_receipt(
             ].sum()
         )
         / copy_mass
-        if copy_mass > 0.0
+        if copy_mass > 0.0 and copy_shown
         else None
     )
     childless = copy & ~family
@@ -1115,37 +1127,32 @@ def _copy_report_receipt(
         "phase_out_start": thresholds.phase_out_start,
         "phase_out_end": thresholds.phase_out_end,
         "weights": "household weights at the stage, before calibration",
+        "counted_among": UK_COUNTED_AMONG_CLONE_ZERO,
         "cells": rows,
-        "copy_family_units": _floored(int(copy_family.sum())),
-        "copy_families": copy_mass,
+        "copy_family_units": printed.count(copy_family),
+        "copy_families": printed.weighted(copy_mass, copy_family),
         "copy_rate_before": share(copy_family, reporter_before),
         "copy_rate_expected": expected,
         "copy_rate_after": share(copy_family, reporter_after),
         "transitions": {
-            "promoted": _floored(
-                int((copy_family & ~reporter_before & reporter_after).sum())
+            "promoted": printed.count(copy_family & ~reporter_before & reporter_after),
+            "demoted": printed.count(copy_family & reporter_before & ~reporter_after),
+            "held_reporter": printed.count(
+                copy_family & reporter_before & reporter_after
             ),
-            "demoted": _floored(
-                int((copy_family & reporter_before & ~reporter_after).sum())
-            ),
-            "held_reporter": _floored(
-                int((copy_family & reporter_before & reporter_after).sum())
-            ),
-            "held_nonreporter": _floored(
-                int((copy_family & ~reporter_before & ~reporter_after).sum())
+            "held_nonreporter": printed.count(
+                copy_family & ~reporter_before & ~reporter_after
             ),
         },
         "landing": {
-            "twin_amounts": _floored(
-                int((copy_family & reporter_after & twin_reporter).sum())
-            ),
-            "entitlement_amounts": _floored(int((new_report & ~unpayable).sum())),
-            "no_entitlement": _floored(int(unpayable.sum())),
+            "twin_amounts": printed.count(copy_family & reporter_after & twin_reporter),
+            "entitlement_amounts": printed.count(new_report & ~unpayable),
+            "no_entitlement": printed.count(unpayable),
         },
         "copies_without_eligible_child": {
-            "units": _floored(int(childless.sum())),
-            "reporting_before": _floored(int((childless & reporter_before).sum())),
-            "reporting_after": _floored(int((childless & reporter_after).sum())),
+            "units": printed.count(childless),
+            "reporting_before": printed.count(childless & reporter_before),
+            "reporting_after": printed.count(childless & reporter_after),
         },
         "frs_rows_unchanged": True,
     }
