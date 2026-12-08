@@ -42,7 +42,7 @@ toward the pass rule. `survey_backcast.REGISTERED_PAIRS` holds these pairs.
 
 | Quantity | Metrics | Role |
 | --- | --- | --- |
-| Population total and six age-by-sex groups | count | fitted by any method that reweights to the later year's cells; not evidence |
+| Population total and six age-by-sex groups | count | the total is fitted under uniform growth. Under static aging each sums several fitted cells, so it is held out with `constituents_fitted` set: its error measures how the base frame's composition differs from the later year's. Whether these rows enter the score is for the registration review |
 | Social Security payments, all types | amount | fitted by any method that factors Social Security to the later total; not evidence |
 | Retirement, disability, survivors and dependents | count, amount, average | **held out under every method: the test** |
 | Beneficiaries, all types | count | held out |
@@ -50,7 +50,8 @@ toward the pass rule. `survey_backcast.REGISTERED_PAIRS` holds these pairs.
 Counts are persons with receipt in the income year, amounts are annual
 dollars, and averages are amount per recipient. The harness tags each row
 `targeted` or `held_out` from the series identities; only held-out rows
-enter a method's score.
+enter a method's score, and each summary counts the held-out rows whose
+cells the method fits (`n_constituents_fitted`).
 
 ## Candidates
 

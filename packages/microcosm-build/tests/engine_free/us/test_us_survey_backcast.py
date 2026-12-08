@@ -183,10 +183,13 @@ def test_the_known_wrong_method_fails_where_static_aging_does_not(frames):
             assert row(method, "ssa_retirement", metric)["role"] == HELD_OUT
         # Both fit the later year's Social Security total by construction.
         assert row(method, "ssa_oasdi_benefit_payments", AMOUNT)["role"] == TARGETED
-    # Static aging fits the later year's cells; uniform growth fits only the total.
-    assert row("static_aging", "census_population_65_plus_female", COUNT)["role"] == (
-        TARGETED
-    )
+    # Static aging fits the later year's cells. Women 65 and over span
+    # several cells, so the group is held out with its constituents fitted:
+    # its growth also follows the base frame's composition. Uniform growth
+    # fits only the total.
+    old_women = row("static_aging", "census_population_65_plus_female", COUNT)
+    assert old_women["role"] == HELD_OUT
+    assert old_women["constituents_fitted"]
     assert (
         row(sb.KNOWN_WRONG_METHOD, "census_population_65_plus_female", COUNT)["role"]
         == HELD_OUT

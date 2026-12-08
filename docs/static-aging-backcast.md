@@ -559,10 +559,12 @@ Notes:
   2025 figures is inferred, not measured.
 - What is not covered: SSA's Annual Statistical Supplement (Table 5.A1,
   [2025 edition](https://www.ssa.gov/policy/docs/statcomps/supplement/2025/5a.html))
-  publishes December beneficiaries and average benefits by type. It is not
-  captured here, and the snapshot stands in for it; that the two agree is
-  inferred, not checked. SOI covers wages only; another Table 1.4 measure
-  needs a quantity and a frame column for it.
+  publishes December beneficiaries and average benefits by type. Its Table
+  5.A1.1 (retired workers by single age) is captured for the engine-free G
+  test (`docs/static-aging-social-security-rows.md`); no backcast row reads
+  the supplement, and the snapshot stands in for its by-type totals. That
+  the two agree is inferred, not checked. SOI covers wages only; another
+  Table 1.4 measure needs a quantity and a frame column for it.
 - The Chronicle SOI facts are not committed captures: the run reads the
   pinned feed file and checks its digest.
 
