@@ -591,6 +591,14 @@ def loci(ref: pd.DataFrame, step: pd.DataFrame) -> dict[str, Any]:
         "firm_rateable_value": ref["firm_in_england"].to_numpy(bool),
     }
     outside = {c: int((d[c] & ~allowed[c]).sum()) for c in LISTED}
+    outside_change = {}
+    for c in LISTED:
+        rows = d[c] & ~allowed[c]
+        if rows.any() and pd.api.types.is_numeric_dtype(ref[c]):
+            outside_change[c] = float(
+                step[c].to_numpy()[rows].astype(float).sum()
+                - ref[c].to_numpy()[rows].astype(float).sum()
+            )
     outside["firm_paybill equal to firm_employees rows"] = int(
         (d["firm_paybill"] != d["firm_employees"]).sum()
     )
@@ -602,6 +610,7 @@ def loci(ref: pd.DataFrame, step: pd.DataFrame) -> dict[str, Any]:
     return {
         "holds": all(v == 0 for v in outside.values()),
         "outside": outside,
+        "outside unweighted change": outside_change,
         "rows differing": {c: int(d[c].sum()) for c in LISTED},
         "locus rows": {c: int(allowed[c].sum()) for c in LISTED},
         "decision 8 rows moved": int((small & d["ons_employment"]).sum()),
@@ -1087,6 +1096,8 @@ def seed_figures(seed, ref, step, tax_ref, tax_step, record, t12, lc) -> dict:
         "levy step / ref": tax_step["components"]["levy"]["total"]
         / tax_ref["components"]["levy"]["total"],
         "levy / cash": _ratio(tax_step, "apprenticeship_levy", "cash"),
+        "NIC step / ref": tax_step["totals"]["firm_employer_ni"]["value"]
+        / tax_ref["totals"]["firm_employer_ni"]["value"],
         "public-body levy, step / ref": (
             tax_step["components"]["levy"]["public_body_levy"]
             / tax_ref["components"]["levy"]["public_body_levy"]
@@ -1370,7 +1381,102 @@ def unexpected_items(seed, f, t, sizes, record) -> list[str]:
         items.append(f"seed {seed}: weight diagnostics differ")
     if f["T6 readiness"]:
         items.append(f"seed {seed}: T6 readiness 'yes' (expected 'no')")
+    # Further section 13 directions (pre-build fix, OS32).
+    net = sizes["ons_legal_status"]["net weighted by status (in frame)"]
+    if net[6] <= 0:
+        items.append(f"seed {seed}: status 6 did not rise")
+    if net[7] >= 0:
+        items.append(f"seed {seed}: status 7 did not fall")
+    if f["paybill step / ref"] >= 1:
+        items.append(f"seed {seed}: weighted paybill did not fall")
+    if f["NIC step / ref"] >= 1:
+        items.append(f"seed {seed}: employer NIC did not fall")
+    if f["levy step / ref"] >= 1:
+        items.append(f"seed {seed}: the levy did not fall")
+    for column in (
+        "firm_employees_below_secondary_threshold",
+        "firm_paybill_below_secondary_threshold",
+    ):
+        if sizes[column]["weighted"] >= 1:
+            items.append(f"seed {seed}: weighted {column} did not fall")
+    if f["charitable relief step - ref (£bn)"] >= 0:
+        items.append(f"seed {seed}: charitable relief did not fall")
     return items
+
+
+# --- P11 (after the hand-off) ------------------------------------------------------
+
+
+def _column_diff(check: Path) -> list[str] | None:
+    """The check's own step-against-ref column diff, if the check wrote one."""
+
+    files = sorted(check.glob("*columns_changed*.json"))
+    if not files:
+        return None
+    value = json.loads(files[0].read_text())
+    if isinstance(value, dict):
+        value = value.get("columns", value.get("changed", list(value)))
+    return sorted(str(c) for c in value)
+
+
+def _official(record: dict, total: str, basis: str) -> float | None:
+    for e in record["against_official"].get(total, []):
+        if e["basis"] == basis:
+            return e["official"]
+    return None
+
+
+def p11(builds: Path, out: dict) -> dict[str, Any]:
+    """The doubles against the check, its column diff, and section 6 item 3."""
+
+    results = [
+        {
+            "seed": s,
+            "step": {"receipt": {"uk_firm_tax_totals": out["taxes"][s]["step"]}},
+        }
+        for s in out["taxes"]
+    ]
+    doubles = peuk_check(results, builds)
+    per_seed: dict[int, dict[str, Any]] = {}
+    for seed in out["taxes"]:
+        check = builds / f"seed{seed}" / "step" / "check"
+        entry: dict[str, Any] = {"doubles": doubles.get(seed)}
+        if not check.exists() or "missing" in (doubles.get(seed) or {}):
+            entry["missing"] = True
+            per_seed[seed] = entry
+            continue
+        diff = _column_diff(check)
+        entry["column diff"] = (
+            "by hand (parent): the check wrote no *columns_changed*.json"
+            if diff is None
+            else {"columns": diff, "unlisted": [c for c in diff if c not in LISTED]}
+        )
+        baseline = json.loads((check / "results.json").read_text())["baseline"]
+        step_record = out["taxes"][seed]["step"]
+        same = {}
+        for line, total, basis in (
+            ("T2 CT / liabilities", "corporation_tax", "hmrc_liabilities_fy"),
+            (
+                "T3 EA claimants / HMRC",
+                "employment_allowance_claimants",
+                "hmrc_claimants",
+            ),
+        ):
+            ratio = float(baseline[total]) / _official(step_record, total, basis)
+            same[line] = {
+                "check ratio": ratio,
+                "check passes": 0.98 <= ratio <= 1.02,
+                "tool passes": out["T"][seed][line]["passes"],
+            }
+        entry["section 6 item 3"] = same
+        entry["holds"] = (
+            bool(doubles[seed]["holds"])
+            and (diff is None or not entry["column diff"]["unlisted"])
+            and all(v["check passes"] == v["tool passes"] for v in same.values())
+        )
+        entry["column diff by hand"] = diff is None
+        per_seed[seed] = entry
+    return per_seed
 
 
 # --- output -------------------------------------------------------------------------
@@ -1573,7 +1679,16 @@ def main(argv: list[str] | None = None) -> int:
 
     t12 = _table12()
     t2 = json.loads(args.t2_records.read_text())
-    loaded: dict[int, dict[str, Any]] = {}
+    tables: dict[int, dict[str, Any]] = {}
+
+    def stop(message: str) -> int:
+        out["stops"].append(message)
+        out["status"] = "not run: an R or P condition fails or a stop fired"
+        out["exit"] = 2
+        print(_write(out_dir, out))
+        return 2
+
+    # P1-P4 and P6 on every seed before anything else is computed on step.
     for seed in args.seeds:
         p: dict[str, Any] = {}
         out["P"][seed] = p
@@ -1581,8 +1696,7 @@ def main(argv: list[str] | None = None) -> int:
             r_table, r_receipt, r_sha = load(args.builds / f"seed{seed}" / "ref")
             s_table, s_receipt, s_sha = load(args.builds / f"seed{seed}" / "step")
         except FileNotFoundError as error:
-            out["stops"].append(f"seed {seed}: missing build: {error}")
-            continue
+            return stop(f"seed {seed}: missing build: {error}")
         for name, sha in (("ref", r_sha), ("step", s_sha)):
             known = provenance["builds"].get(f"{seed}/{name}", {}).get("sha256")
             if known != sha:
@@ -1591,9 +1705,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
         p["P1"] = {"holds": r_sha == REF_SHA256[seed], "detail": r_sha}
         if not p["P1"]["holds"]:  # F3: equal by column?
-            t2_table = pd.read_parquet(
-                args.t2_ref / f"seed{seed}" / "ref" / "uk_firms.parquet"
-            )
+            t2_table = pd.read_parquet(args.t2_ref / f"seed{seed}" / "uk_firms.parquet")
             p["P1"]["detail"] = {
                 "sha256": r_sha,
                 "F3: every column equal to T2's ref": bool(
@@ -1609,25 +1721,38 @@ def main(argv: list[str] | None = None) -> int:
             ),
             "detail": {k: base[k] for k in CELL_A[seed]},
         }
-        # P3, P4, P6 first; a P4 or P6 failure stops everything else.
         p["P3"] = p3(r_table, s_table, r_receipt, s_receipt)
         p["P4"] = p4(r_table, s_table)
-        if not (p["P3"]["holds"] and p["P4"]["holds"]):
-            out["stops"].append(f"seed {seed}: S2/S3 (P3 or P4)")
-            continue
+        if not p["P3"]["holds"]:
+            return stop(f"seed {seed}: S2 (P3)")
+        if not p["P4"]["holds"]:
+            return stop(f"seed {seed}: S3 (P4)")
         lc = loci(r_table, s_table)
         p["P6"] = {
             "holds": lc["holds"],
-            "detail": {k: v for k, v in lc["outside"].items() if v},
+            "detail": {
+                "rows outside the locus": {k: v for k, v in lc["outside"].items() if v},
+                "unweighted change on those rows": lc["outside unweighted change"],
+            },
         }
         if not lc["holds"]:
-            out["stops"].append(f"seed {seed}: S4 (P6)")
-            continue
+            return stop(f"seed {seed}: S4 (P6)")
+        tables[seed] = {
+            "ref": (r_table, r_receipt),
+            "step": (s_table, s_receipt),
+            "loci": lc,
+        }
+
+    # P5, P7-P10.
+    loaded: dict[int, dict[str, Any]] = {}
+    for seed, run in tables.items():
+        p = out["P"][seed]
+        (r_table, r_receipt), (s_table, s_receipt) = run["ref"], run["step"]
         if KEY not in s_receipt:
             p["P5"] = {"holds": False, "detail": "no record on step"}
             continue
         record = s_receipt[KEY]
-        p5_out = p5(r_table, s_table, record, lc)
+        p5_out = p5(r_table, s_table, record, run["loci"])
         matrix = p5_out.pop("matrix")
         p["P5"] = p5_out
         p["P7"] = p7(r_table, s_table, record, t12)
@@ -1635,14 +1760,7 @@ def main(argv: list[str] | None = None) -> int:
         p["P9"] = p9(r_receipt, s_receipt)
         tax_ref = tax_record(r_table)
         p["P10"] = p10(tax_ref, t2[str(seed)]["uk_firm_tax_totals"])
-        loaded[seed] = {
-            "ref": (r_table, r_receipt),
-            "step": (s_table, s_receipt),
-            "tax_ref": tax_ref,
-            "record": record,
-            "loci": lc,
-            "matrix": matrix,
-        }
+        loaded[seed] = {**run, "tax_ref": tax_ref, "record": record, "matrix": matrix}
 
     all_hold = (
         not out["stops"]
@@ -1702,14 +1820,23 @@ def main(argv: list[str] | None = None) -> int:
     out["exit"] = 0 if passed else 3
 
     if args.peuk_check:
-        results = [
-            {
-                "seed": s,
-                "step": {"receipt": {"uk_firm_tax_totals": out["taxes"][s]["step"]}},
-            }
-            for s in loaded
-        ]
-        out["P11"] = peuk_check(results, args.builds)
+        out["P11"] = p11(args.builds, out)
+        entries = out["P11"].values()
+        if any(e.get("missing") for e in entries):
+            out["status"] = (
+                "T3 judged on the doubles; not verified by policyengine-uk on step "
+                f"(F2); class T: {'passes' if passed else 'fails'}"
+            )
+        elif not all(e["holds"] for e in entries):
+            out["status"] = "P11 fails"
+            out["exit"] = 2
+        elif passed:
+            by_hand = any(e["column diff by hand"] for e in entries)
+            out["status"] = "T3 passes" + (
+                " (P11 column diff by hand, parent)" if by_hand else ""
+            )
+        else:
+            out["status"] = "T3 fails a class T line (P11 holds)"
 
     print(_write(out_dir, out))
     return out["exit"]

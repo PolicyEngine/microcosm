@@ -224,7 +224,7 @@ def test_r3_identities_on_the_hand_table() -> None:
 
 
 def test_r3_the_identity_case() -> None:
-    # Every cell within half a row's weight of its targets: nothing moves.
+    # Every cell exactly at its targets: nothing moves.
     shares = {
         ("01-03", "0-4"): {1: 50, 2: 50},
         ("01-03", "5+"): {1: 30, 2: 30, 3: 10, 4: 10, 5: 20},
