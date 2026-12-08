@@ -73,6 +73,7 @@ from __future__ import annotations
 import hashlib
 import os
 import pickle
+import tempfile
 import warnings
 import zipfile
 from collections.abc import Iterator, Mapping, Sequence
@@ -127,8 +128,10 @@ ASEC_PROCESSED_TABLE_KEYS: tuple[str, ...] = (
     "spm_unit",
 )
 
-#: The constructor mode of loader commit 40314a75, which wrote the 2024 and
-#: 2025 pins. The 2022 and 2023 pins keep Census's own tax units.
+#: The constructor mode the 2024 and 2025 pins were built with: loader commit
+#: 40314a75's construction (the 2025 file through the 9f177ddd patch, which
+#: leaves the construction unchanged). The 2022 and 2023 pins keep Census's
+#: own tax units.
 TAX_UNIT_CONSTRUCTION_MODE = "policyengine"
 
 #: Census publishes the SPM unit's broadband subsidy, ``SPM_BBSUBVAL``, only
@@ -613,6 +616,14 @@ TAX_UNIT_NUMERIC_COLUMNS: tuple[str, ...] = (
 )
 
 
+def _holds_finite_numbers(values: pd.Series) -> bool:
+    if not pd.api.types.is_numeric_dtype(values):
+        return False
+    if values.dtype.kind in "iub":
+        return True
+    return bool(np.isfinite(values.to_numpy(dtype=float)).all())
+
+
 def _holds_integers(values: pd.Series) -> bool:
     if values.dtype.kind in "iu":
         return True
@@ -628,10 +639,15 @@ def audit_tax_unit_inputs(person: pd.DataFrame) -> dict[str, Any]:
     The construction (microunit's ``policyengine`` mode, as in the loader)
     assumes, without checking:
 
-    * The columns it reads are numbers, and :data:`TAX_UNIT_STRUCTURE_COLUMNS`
-      hold integers. It truncates them with ``int()``, so lines 1.1 and 1.2
-      would become one line. It reads text flags differently from the loader's
-      construction (``"1"`` counts as 1 in one and not in the other).
+    * The columns it reads are finite numbers, and
+      :data:`TAX_UNIT_STRUCTURE_COLUMNS` hold integers. It truncates structure
+      columns with ``int()``, so lines 1.1 and 1.2 would become one line.
+      Outside this domain microunit and the loader's construction read the
+      same record differently: microunit turns a text flag ``"1"`` into 1
+      where the loader's ``.eq(1)`` does not, and it turns an infinite income
+      into the largest finite one where the loader's keeps it infinite.
+      Within it, the two read every value alike; their code differs
+      elsewhere only in how unit ids are attached to rows (below).
     * Line numbers are unique within a household.
     * No person is in two married pairs. A person is married spouse-present
       when ``A_MARITL`` is 1 or 2 and ``A_SPOUSE`` is positive, and is paired
@@ -673,8 +689,17 @@ def audit_tax_unit_inputs(person: pd.DataFrame) -> dict[str, Any]:
     non_numeric = [
         column
         for column in TAX_UNIT_NUMERIC_COLUMNS
-        if column in person and not pd.api.types.is_numeric_dtype(person[column])
+        if column in person and not _holds_finite_numbers(person[column])
     ]
+    if non_integral:
+        # The structural counts below compare these columns as numbers, so
+        # they cannot be computed; the refusal names the columns instead.
+        return {
+            **dict.fromkeys(_STRUCTURAL_COUNTS),
+            "non_integral_structure_columns": non_integral,
+            "non_numeric_input_columns": non_numeric,
+            "refused_households": [],
+        }
     frame = person[["PH_SEQ", "A_LINENO", "A_MARITL", "A_SPOUSE", "PEPAR1", "PEPAR2"]]
     duplicated = frame.duplicated(["PH_SEQ", "A_LINENO"], keep=False)
     lines = frame[["PH_SEQ", "A_LINENO"]].drop_duplicates()
@@ -767,9 +792,24 @@ def audit_tax_unit_inputs(person: pd.DataFrame) -> dict[str, Any]:
     }
 
 
+_STRUCTURAL_COUNTS = (
+    "married_spouse_present_with_pointer",
+    "pairs",
+    "spouse_line_absent",
+    "self_spouse_pointer",
+    "spouse_not_married_spouse_present",
+    "one_sided_spouse_pointer",
+    "parent_line_absent",
+    "households_not_contiguous",
+    "households_without_one_reference_person",
+    "persons_in_several_pairs",
+    "self_parent_pointer",
+    "duplicate_person_lines",
+)
+
 _REFUSED_STRUCTURES = {
     "non_integral_structure_columns": "column(s) that must hold integers but do not",
-    "non_numeric_input_columns": "input column(s) that are not numeric",
+    "non_numeric_input_columns": "input column(s) that are not finite numbers",
     "persons_in_several_pairs": "person(s) in several married pairs",
     "self_parent_pointer": "self parent pointer(s)",
     "duplicate_person_lines": "row(s) repeating a household line number",
@@ -985,8 +1025,13 @@ def write_asec_processed_store(
             )
         refuse_overwriting_pinned_input(output)
     output.parent.mkdir(parents=True, exist_ok=True)
-    temporary = output.with_name(output.name + ".part")
-    temporary.unlink(missing_ok=True)
+    # A fresh temporary file this call creates, so no existing file (an
+    # input at "<output>.part", say) is ever replaced or removed.
+    handle, name = tempfile.mkstemp(
+        prefix=f".{output.name}.", suffix=".part", dir=output.parent
+    )
+    os.close(handle)
+    temporary = Path(name)
     try:
         with warnings.catch_warnings():
             # The loader stored text columns the same way: pickled object
@@ -1067,7 +1112,8 @@ def _stored_table(file: Any, key: str) -> dict[str, Any]:
     columns: dict[str, Any] = {}
     layout: list[list[Any]] = []
     for index in range(int(group._v_attrs.nblocks)):
-        items = _labels(file.get_node(f"/{key}/block{index}_items").read())
+        items_node = file.get_node(f"/{key}/block{index}_items")
+        items = _labels(items_node.read())
         node = file.get_node(f"/{key}/block{index}_values")
         values = node.read()
         if isinstance(node, tables.VLArray):
@@ -1087,6 +1133,10 @@ def _stored_table(file: Any, key: str) -> dict[str, Any]:
             columns[name] = {
                 "atom": repr(node.atom),
                 "attrs": _attributes(node),
+                # The block's label dataset: its atom width depends on the
+                # longest label grouped with this column, so only its user
+                # attributes are compared.
+                "label_attrs": _attributes(items_node),
                 "block_dimensions": len(stored_shape),
                 "bits": _column_bits(values[:, position]),
             }
@@ -1107,8 +1157,8 @@ def _compare_hdf5_storage(
 ) -> dict[str, Any]:
     """Compare two stores' HDF5 storage of one frame, column by column.
 
-    Every column must be stored with the same atom, the same dataset user
-    attributes and bit-identical values: numeric data byte for byte, and
+    Every column must be stored with the same atom, the same user attributes
+    on its values and on its block's label dataset, and bit-identical values: numeric data byte for byte, and
     each value of an object column with its type and every bit (a float's
     sign and NaN included). The two axes (column labels and index) and the
     frame's group user attributes must be identical. User attributes are the

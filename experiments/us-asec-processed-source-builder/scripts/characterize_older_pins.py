@@ -17,10 +17,12 @@ records, that the difference is confined to that:
 * the pinned ``tax_unit`` table equals the pre-#824 loader's rule, applied to
   the pinned person table: ``person[TAX_UNIT_COLUMNS].groupby(TAX_ID).sum()``
   with the ``TAX_ID`` index copied into a column;
-* the rebuild's own tax units are sound: re-running the construction on the
-  rebuilt person table reproduces its ``TAX_ID``, the rebuilt ``tax_unit``
-  table lists exactly those ids (1 to K, ascending), and each unit lies in
-  one household.
+* the rebuild has the pin's five tables and no other, and its person
+  columns are all builder columns;
+* the rebuild's own tax units are sound. Re-running the construction on the
+  rebuilt person table, with Census's ``TAX_ID`` restored, reproduces its
+  ``TAX_ID`` and its whole ``tax_unit`` table. That table lists exactly
+  those ids (1 to K, ascending), and each unit lies in one household.
 """
 
 from __future__ import annotations
@@ -33,10 +35,13 @@ from pathlib import Path
 import pandas as pd
 
 from microcosm.build.us_runtime.asec_processed_source import (
+    ASEC_PROCESSED_TABLE_KEYS,
+    PERSON_COLUMNS,
     TAX_UNIT_COLUMNS,
     compare_asec_processed_stores,
     construct_asec_tax_units,
     read_asec_processed_store,
+    spm_unit_columns_for_year,
 )
 
 
@@ -83,12 +88,33 @@ def main(argv: list[str] | None = None) -> int:
     except AssertionError:
         legacy_rule_holds = False
 
-    reconstructed, _, _ = construct_asec_tax_units(new.copy(), args.year)
+    reconstructed, reconstructed_table, _ = construct_asec_tax_units(
+        new.drop(columns=["TAX_ID"]).assign(TAX_ID=new["CENSUS_TAX_ID"]), args.year
+    )
     rebuilt_ids = new["TAX_ID"].to_numpy()
+    try:
+        pd.testing.assert_frame_equal(
+            rebuilt["tax_unit"], reconstructed_table, check_exact=True
+        )
+        tax_unit_table_reconstructs = True
+    except AssertionError:
+        tax_unit_table_reconstructs = False
+    allowed_person_columns = {
+        *PERSON_COLUMNS,
+        *spm_unit_columns_for_year(args.year),
+        *TAX_UNIT_COLUMNS,
+        "CENSUS_TAX_ID",
+    }
     rebuilt_units = {
+        "store_keys_are_the_five_tables": sorted(rebuilt)
+        == sorted(pinned)
+        == sorted(ASEC_PROCESSED_TABLE_KEYS),
+        "person_columns_are_builder_columns": set(new.columns)
+        <= allowed_person_columns,
         "reconstruction_equals_rebuilt_tax_id": bool(
             (reconstructed == rebuilt_ids).all()
         ),
+        "tax_unit_table_equals_reconstruction": tax_unit_table_reconstructs,
         "tax_unit_table_lists_person_ids": rebuilt["tax_unit"]["TAX_ID"].tolist()
         == list(range(1, int(rebuilt_ids.max()) + 1))
         == sorted(set(rebuilt_ids.tolist())),

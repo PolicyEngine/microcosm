@@ -325,11 +325,15 @@ published.
 
 The construction assumes four things it does not check:
 
-1. **Integer structure columns.** The columns it reads are numbers, and the
-   structure columns (household, line, age, marital status, spouse, parents,
-   relationship) hold integers. It truncates them with `int()`, so lines 1.1
-   and 1.2 would become one line. A text flag reads differently from the
-   loader's construction: `"1"` counts as disabled in one and not the other.
+1. **Finite numbers and integer structure columns.** The columns it reads
+   are finite numbers, and the structure columns (household, line, age,
+   marital status, spouse, parents, relationship) hold integers. It
+   truncates structure columns with `int()`, so lines 1.1 and 1.2 would
+   become one line. Outside this domain microunit and the loader's
+   construction read a record differently. microunit counts a text flag
+   `"1"` as disabled where the loader's construction does not, and it reads
+   an infinite income as the largest finite one where the loader's keeps it
+   infinite.
 2. **Unique lines.** Line numbers are unique within a household.
 3. **One pair per person.** No person is in two married pairs. A married
    spouse-present person is paired with the member their `A_SPOUSE` names if
@@ -348,8 +352,10 @@ The audit also counts two things it does not refuse:
 
 - **Interleaved households.** Households whose rows are not contiguous. There
   the loader's construction attached unit ids to the wrong rows, while
-  microunit gives each row its own unit; this is the one place their results
-  differ on accepted input.
+  microunit gives each row its own unit. A line-by-line comparison of the
+  two implementations finds two kinds of difference:
+  - how they coerce values, which the domain rule above excludes;
+  - how they attach unit ids to rows, which matters only here.
 - **Reference persons.** Households without exactly one reference person. With
   two, both constructions depend on row order.
 
@@ -381,7 +387,8 @@ SHA-256. `compare_asec_processed_stores` (and `--compare-to` or
 1. **As frames.** `assert_frame_equal(check_exact=True)`, plus per-column
    dtype and value checks.
 2. **As HDF5 storage, column by column.** Each column must have the same
-   atom, dataset attributes, block dimensions and bit-identical values.
+   atom, user attributes (on its values and on its block's label dataset),
+   block dimensions and bit-identical values.
    Numeric data compares byte for byte. Each value in an object column
    compares by its type and every bit, so a float's sign counts and a NaN
    equals itself. The column labels, the index and the frame attributes must
@@ -396,8 +403,8 @@ columns in a different order from pandas 2.3.
 
 The tool exits with status 1 when the stores differ. It refuses:
 - to overwrite a file that holds a pinned input's bytes;
-- an output that is the archive or the comparison reference (it would
-  replace the reference, then compare it with itself);
+- an output that is the archive (a cached one included) or the comparison
+  reference (it would replace the reference, then compare it with itself);
 - a receipt that is the output, the archive, the reference or a pinned
   input.
 

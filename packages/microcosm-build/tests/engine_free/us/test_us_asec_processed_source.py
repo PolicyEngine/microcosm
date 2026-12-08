@@ -928,6 +928,29 @@ def test_text_inputs_are_refused() -> None:
         construct_asec_tax_units(frame, 2024)
 
 
+def test_infinite_inputs_are_refused() -> None:
+    """microunit reads an infinite income as the largest finite one, the
+    loader's construction as infinite, so the two can assign different units."""
+
+    frame = _cases().astype({"WSAL_VAL": float})
+    frame.loc[frame.index[0], "WSAL_VAL"] = np.inf
+    assert aps.audit_tax_unit_inputs(frame)["non_numeric_input_columns"] == ["WSAL_VAL"]
+    with pytest.raises(ValueError, match=r"not finite numbers \['WSAL_VAL'\]"):
+        construct_asec_tax_units(frame, 2024)
+
+
+def test_a_text_structure_column_is_refused_by_name() -> None:
+    frame = _cases().astype({"A_SPOUSE": object})
+    frame["A_SPOUSE"] = ["x"] + ["0"] * (len(frame) - 1)
+    audit = aps.audit_tax_unit_inputs(frame)
+    assert audit["non_integral_structure_columns"] == ["A_SPOUSE"]
+    assert audit["pairs"] is None
+    with pytest.raises(
+        ValueError, match=r"must hold integers but do not \['A_SPOUSE'\]"
+    ):
+        construct_asec_tax_units(frame, 2024)
+
+
 def test_interleaved_households_are_counted_and_keep_their_own_units() -> None:
     """The loader's construction attached unit ids to the wrong rows when
     households interleave; microunit keeps each row's own unit."""
@@ -1070,6 +1093,22 @@ def test_write_never_replaces_a_pinned_inputs_bytes(
     with pytest.raises(FileExistsError, match="pinned bytes"):
         write_asec_processed_store(tables, pinned, overwrite=True)
     assert pinned.read_bytes() == b"pinned bytes"
+
+
+def test_write_leaves_a_file_at_the_old_temporary_path_alone(
+    archive_2024, tmp_path
+) -> None:
+    path, pins, _ = archive_2024
+    tables = build_asec_processed_tables(path, 2024, pins=pins)
+    bystander = tmp_path / "out.h5.part"
+    bystander.write_bytes(b"someone else's file")
+    write_asec_processed_store(tables, tmp_path / "out.h5")
+    assert bystander.read_bytes() == b"someone else's file"
+    assert sorted(item.name for item in tmp_path.iterdir()) == [
+        "asecpub25csv.zip",
+        "out.h5",
+        "out.h5.part",
+    ]
 
 
 def _store_pair(tmp_path: Path, archive_2024) -> tuple[dict[str, pd.DataFrame], Path]:
@@ -1233,6 +1272,28 @@ def test_comparator_compares_attribute_arrays_in_full(
     with pytables.open_file(retitled, mode="a") as handle:
         handle.get_node("/person")._v_attrs.TITLE = "right"
     assert compare_asec_processed_stores(retitled, reference)["equal"]
+
+
+def test_comparator_compares_block_label_attributes(
+    tmp_path: Path, archive_2024
+) -> None:
+    """pandas reads a block label dataset's attributes but rebuilds columns
+    from axis0, so only the storage view can see a change there."""
+
+    import shutil
+
+    import tables as pytables
+
+    _, reference = _store_pair(tmp_path, archive_2024)
+    candidate = tmp_path / "candidate.h5"
+    shutil.copyfile(reference, candidate)
+    with pytables.open_file(candidate, mode="a") as handle:
+        handle.get_node("/person/block0_items")._v_attrs.name = "renamed"
+    report = compare_asec_processed_stores(candidate, reference)
+    person = report["tables"]["person"]
+    assert not report["equal"]
+    assert person["frame_equal_exact"]
+    assert person["hdf5"]["mismatched_columns"]
 
 
 # ---------------------------------------------------------------------------
@@ -1435,3 +1496,66 @@ def test_tool_refuses_paths_that_alias_its_inputs(
         with pytest.raises(SystemExit, match=message):
             tool.main(["--income-year=2024", f"--archive={path}", *extra])
     assert {item: item.read_bytes() for item in before} == before
+
+
+def test_tool_refuses_writing_over_a_cached_archive(
+    archive_2024, tmp_path: Path, monkeypatch
+) -> None:
+    """With --cache-dir and no --archive, the archive is resolved before the
+    alias checks, so neither the receipt nor the output can replace it."""
+
+    path, pins, _ = archive_2024
+    monkeypatch.setitem(ASEC_EDUCATION_ASSISTANCE_ARCHIVES, 2024, pins)
+    monkeypatch.setattr(
+        aps,
+        "fetch_asec_education_assistance_source",
+        lambda income_year, cache_dir=None: path.parent / pins.member,
+    )
+    tool = _load_tool()
+    before = path.read_bytes()
+    for extra, message in (
+        (
+            [f"--output={tmp_path / 'out.h5'}", f"--receipt={path}"],
+            "--receipt .* is the archive",
+        ),
+        ([f"--output={path}", "--overwrite"], "--output .* is the archive"),
+    ):
+        with pytest.raises(SystemExit, match=message):
+            tool.main(["--income-year=2024", f"--cache-dir={tmp_path}", *extra])
+    assert path.read_bytes() == before
+
+
+def test_tool_expands_paths_once_so_checks_and_writes_agree(
+    archive_2024, tmp_path: Path, monkeypatch
+) -> None:
+    path, pins, _ = archive_2024
+    monkeypatch.setitem(ASEC_EDUCATION_ASSISTANCE_ARCHIVES, 2024, pins)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    tool = _load_tool()
+    with pytest.raises(SystemExit, match="is the output"):
+        tool.main(
+            [
+                "--income-year=2024",
+                f"--archive={path}",
+                "--output=~/candidate.h5",
+                "--receipt=~/candidate.h5",
+            ]
+        )
+    receipt = tmp_path / "receipt.json"
+    assert (
+        tool.main(
+            [
+                "--income-year=2024",
+                f"--archive={path}",
+                "--output=~/candidate.h5",
+                "--receipt=~/receipt.json",
+            ]
+        )
+        == 0
+    )
+    assert (tmp_path / "candidate.h5").is_file()
+    assert set(json.loads(receipt.read_text())["elapsed_seconds"]) == {
+        "inputs",
+        "build",
+        "total",
+    }

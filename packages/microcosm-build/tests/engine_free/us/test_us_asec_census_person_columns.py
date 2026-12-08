@@ -535,9 +535,15 @@ _PRODUCER_ROSTERS = {
 
 
 def _without_rosters(text: str, rosters: frozenset[str]) -> str:
-    """Blank the source lines of module-level assignments to ``rosters``."""
+    """Blank the exact source span of each module-level assignment to
+    ``rosters``. Code sharing a line with an assignment (after a ``;``)
+    stays visible to the scan."""
 
     lines = text.splitlines(keepends=True)
+    offsets = [0]
+    for line in lines:
+        offsets.append(offsets[-1] + len(line))
+    blanked = list(text)
     for node in ast.parse(text).body:
         targets = (
             node.targets
@@ -549,9 +555,13 @@ def _without_rosters(text: str, rosters: frozenset[str]) -> str:
         if any(
             isinstance(target, ast.Name) and target.id in rosters for target in targets
         ):
-            for index in range(node.lineno - 1, node.end_lineno):
-                lines[index] = "\n"
-    return "".join(lines)
+            # Column offsets are in UTF-8 bytes; the rosters are ASCII.
+            start = offsets[node.lineno - 1] + node.col_offset
+            end = offsets[node.end_lineno - 1] + node.end_col_offset
+            for index in range(start, end):
+                if blanked[index] != "\n":
+                    blanked[index] = " "
+    return "".join(blanked)
 
 
 def _scanned_text(path: Path) -> str:
@@ -570,6 +580,15 @@ def test_producer_rosters_are_the_only_exemption():
         assert "NOW_CAID" not in _scanned_text(path)
         planted = text + "\n\ndef _reads(person):\n    return person['NOW_CAID']\n"
         assert "NOW_CAID" in _without_rosters(planted, rosters)
+        # A reader on a roster's own closing line, after a semicolon.
+        roster_end = text.index("\n)\n", text.index("OPTIONAL_PERSON_COLUMNS: tuple"))
+        same_line = (
+            text[: roster_end + 2]
+            + "; _read = lambda person: person['NOW_CAID']"
+            + text[roster_end + 2 :]
+        )
+        compile(same_line, relative, "exec")
+        assert "NOW_CAID" in _without_rosters(same_line, rosters)
 
 
 def test_columns_left_unrestored_for_want_of_a_reader_still_have_none():

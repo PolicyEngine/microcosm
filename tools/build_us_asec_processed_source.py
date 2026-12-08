@@ -21,8 +21,8 @@ with status 1, after the receipt is written.
 Rebuilds reproduce tables, not bytes: HDF5 files are not byte-deterministic.
 Write rebuilds to a new path. The tool refuses to replace a file holding a
 pinned input's bytes, even with ``--overwrite``. It also refuses an output
-that is the archive or the comparison reference, and a receipt that is the
-output, the archive, the reference or a pinned input.
+that is the archive (a cached one included) or the comparison reference, and
+a receipt that is the output, the archive, the reference or a pinned input.
 """
 
 from __future__ import annotations
@@ -44,6 +44,7 @@ from microcosm.build.us_runtime.asec_processed_source import (
     build_asec_processed_source,
     compare_asec_processed_stores,
     refuse_overwriting_pinned_input,
+    resolve_asec_archive,
 )
 from microcosm.build.us_runtime.asec_sources import (
     asec_source_artifact,
@@ -194,16 +195,20 @@ def _same_file(first: Path, second: Path) -> bool:
     return first.resolve() == second.resolve()
 
 
-def _refuse_aliased_paths(args: argparse.Namespace, reference: Path | None) -> None:
+def _refuse_aliased_paths(
+    args: argparse.Namespace, archive: Path, reference: Path | None
+) -> None:
     """Refuse paths that would make the build overwrite its own inputs.
 
-    The output must not be the archive or the comparison reference (a build
-    would replace the reference, then compare it with itself). The receipt
-    must be none of the output, the archive and the reference, and must not
-    hold a pinned input's bytes.
+    ``archive`` is the resolved archive, a cached one included. The output
+    must not be the archive or the comparison reference (a build would
+    replace the reference, then compare it with itself). The receipt must be
+    none of the output, the archive and the reference, and must not hold a
+    pinned input's bytes. Every path was expanded once, at parse time, so the
+    checks and the writes see the same files.
     """
 
-    inputs = {"archive": args.archive, "comparison reference": reference}
+    inputs = {"archive": archive, "comparison reference": reference}
     for label, path in inputs.items():
         if path is not None and _same_file(args.output, path):
             raise SystemExit(f"error: --output {args.output} is the {label}.")
@@ -220,22 +225,28 @@ def _refuse_aliased_paths(args: argparse.Namespace, reference: Path | None) -> N
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
+    for name in ("output", "archive", "cache_dir", "compare_to", "receipt"):
+        if getattr(args, name) is not None:
+            setattr(args, name, getattr(args, name).expanduser())
     started = time.monotonic()
     reference_path: Path | None = args.compare_to
     reference_pin: str | None = None
-    if args.compare_to_pinned:
-        try:
+    try:
+        archive_path = resolve_asec_archive(
+            args.income_year, args.archive, cache_dir=args.cache_dir
+        )
+        if args.compare_to_pinned:
             reference_path = fetch_asec_source(args.income_year)
-        except ValueError as error:
-            raise SystemExit(f"error: {error}") from error
-        reference_pin = asec_source_artifact(args.income_year).sha256
-    _refuse_aliased_paths(args, reference_path)
+            reference_pin = asec_source_artifact(args.income_year).sha256
+    except (FileNotFoundError, ValueError) as error:
+        raise SystemExit(f"error: {error}") from error
+    _refuse_aliased_paths(args, archive_path, reference_path)
+    resolved = time.monotonic()
     try:
         summary = build_asec_processed_source(
             args.income_year,
             args.output,
-            archive=args.archive,
-            cache_dir=args.cache_dir,
+            archive=archive_path,
             overwrite=args.overwrite,
         )
     except (FileExistsError, FileNotFoundError, KeyError, ValueError) as error:
@@ -258,7 +269,8 @@ def main(argv: list[str] | None = None) -> int:
             **_comparison_summary(report),
         }
     receipt["elapsed_seconds"] = {
-        "build": round(built - started, 1),
+        "inputs": round(resolved - started, 1),
+        "build": round(built - resolved, 1),
         "total": round(time.monotonic() - started, 1),
     }
     receipt["environment"] = _environment()
