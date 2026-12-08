@@ -16,10 +16,12 @@ The archived pipeline used two primary sources for this family:
 Microcosm preserves those source semantics and uses its shared design-weighted
 QRF.  Weighting the ACS fit deliberately strengthens the retired
 implementation: the archived fit loaded ``household_weight`` but did not pass
-it through to microimpute.  Microcosm also sets rent to zero for heads outside
-renter households, because the shared QRF's zero-or-positive classifier gives
-each of them a small chance of positive rent.  No housing values are
-manufactured from defaults or from the retired eCPS output.
+it through to microimpute.  Microcosm also conditions the ACS rent fit and
+prediction strictly on renter households (``tenure_type == "RENTED"``) and sets
+rent to zero for owner and no-cash-rent heads without calling the model, so
+homeowners cannot dilute the renter training sample or leak positive rent
+draws.  No housing values are manufactured from defaults or from the retired
+eCPS output.
 """
 
 from __future__ import annotations
@@ -138,6 +140,8 @@ US_HOUSING_REQUIRED_PERSON_SOURCE_COLUMNS: tuple[str, ...] = (
     "social_security_dependents",
     "taxable_private_pension_income",
     "tax_exempt_private_pension_income",
+    "taxable_public_pension_income",
+    "tax_exempt_public_pension_income",
 )
 US_HOUSING_REQUIRED_HOUSEHOLD_SOURCE_COLUMNS: tuple[str, ...] = (
     "H_TENURE",
@@ -156,7 +160,6 @@ ACS_RENT_PREDICTORS: tuple[str, ...] = (
     "is_household_head",
     "age",
     "is_male",
-    "tenure_type",
     "employment_income",
     "self_employment_income",
     "social_security",
@@ -164,6 +167,7 @@ ACS_RENT_PREDICTORS: tuple[str, ...] = (
     "state_code_str",
     "household_size",
 )
+_ACS_RENT_TENURE_FILTER = "RENTED"
 _DONOR_WEIGHT_COLUMN = "household_weight"
 _DONOR_ALLOCATION_COLUMN = "rent_is_allocated"
 _DONOR_REAL_ESTATE_TAX_COLUMN = "real_estate_taxes"
@@ -187,7 +191,7 @@ _HOUSEHOLD_TENURE_CODES = {
     "OWNED_OUTRIGHT": 1.0,
     "RENTED": 2.0,
 }
-_ACS_CATEGORICAL_PREDICTORS = ("tenure_type", "state_code_str")
+_ACS_CATEGORICAL_PREDICTORS = ("state_code_str",)
 _SPM_TENURE_MAP = {
     1: "OWNER_WITH_MORTGAGE",
     2: "OWNER_WITHOUT_MORTGAGE",
@@ -256,10 +260,10 @@ def load_acs_2022_rent_donor(
     """Load the archived processed ACS 2022 household-head rent donor.
 
     The loader reads entity arrays directly, aligns household variables through
-    ``person_household_id``, collapses ACS owned-outright tenure exactly as the
-    retired rent stage did, and retains only household heads.  Both archived
-    target-allocation flags remain attached so the exact joint target sample
-    can be replayed before the rent-specific fit.
+    ``person_household_id``, collapses ACS owned-outright tenure to the CPS
+    tenure enum, and retains only household heads.  The archived allocation
+    flags remain attached so the renter-only rent QRF trains exclusively on
+    unallocated renter households.
     """
 
     import h5py
@@ -595,7 +599,9 @@ def _strict_boolean_signal(
     return normalized, missing, invalid
 
 
-def _recipient_head_features(frame: Frame) -> tuple[pd.DataFrame, np.ndarray]:
+def _recipient_head_features(
+    frame: Frame,
+) -> tuple[pd.DataFrame, np.ndarray, np.ndarray]:
     person = frame.table("person")
     household = frame.table("household")
     _required_columns(
@@ -687,6 +693,9 @@ def _recipient_head_features(frame: Frame) -> tuple[pd.DataFrame, np.ndarray]:
     all_features["household_size"] = pd.Series(head_ids).map(size_by_id).to_numpy()
     all_features.index = head_ids
     aligned = all_features.reindex(household_ids)
+    renter_mask = (
+        aligned["tenure_type"].astype(str).eq(_ACS_RENT_TENURE_FILTER).to_numpy()
+    )
     for column in set(ACS_RENT_PREDICTORS) - set(_ACS_CATEGORICAL_PREDICTORS):
         numeric = pd.to_numeric(aligned[column], errors="coerce").to_numpy(
             dtype=np.float64
@@ -696,7 +705,7 @@ def _recipient_head_features(frame: Frame) -> tuple[pd.DataFrame, np.ndarray]:
                 f"US housing recipient predictor {column!r} contains nonfinite values."
             )
         aligned[column] = numeric
-    return aligned.loc[:, list(ACS_RENT_PREDICTORS)], head_mask
+    return aligned.loc[:, list(ACS_RENT_PREDICTORS)], renter_mask, head_mask
 
 
 def _encode_acs_predictors(
@@ -723,9 +732,9 @@ def _encode_acs_predictors(
                 f"ACS rent recipient {column!r} has donor-unsupported value(s): "
                 f"{unknown}."
             )
-        if len(levels) < 2:
+        if not levels:
             raise ValueError(
-                f"ACS rent donor categorical predictor {column!r} is constant."
+                f"ACS rent donor categorical predictor {column!r} is empty."
             )
         for level in levels[1:]:
             dummy = f"{column}__{level}"
@@ -758,70 +767,27 @@ def _archived_training_rng(*, salt: str | None = None) -> np.random.Generator:
     return np.random.default_rng(int(_stable_string_hash(key)) % (2**63))
 
 
-def _archived_joint_training_sample(
-    donor: pd.DataFrame,
-) -> tuple[pd.DataFrame, dict[str, np.ndarray]]:
-    """Replay the retired rent/real-estate-tax target-filtered sample cap."""
+def _sample_renter_training_rows(donor: pd.DataFrame) -> pd.DataFrame:
+    """Select up to ``_MAX_TRAIN_SAMPLES`` unallocated ACS renter rows."""
 
-    target_masks = {
-        "rent": (
-            np.isfinite(donor["rent"].to_numpy(dtype=np.float64))
-            & ~donor[_DONOR_ALLOCATION_COLUMN].astype(bool).to_numpy()
-        ),
-        _DONOR_REAL_ESTATE_TAX_COLUMN: (
-            np.isfinite(donor[_DONOR_REAL_ESTATE_TAX_COLUMN].to_numpy(dtype=np.float64))
-            & ~donor[_DONOR_REAL_ESTATE_TAX_ALLOCATION_COLUMN].astype(bool).to_numpy()
-        ),
-    }
-    for target, mask in target_masks.items():
-        if not mask.any():
-            raise ValueError(f"ACS rent donor has no observed rows for {target}.")
-
-    union_mask = np.logical_or.reduce(tuple(target_masks.values()))
-    union_positions = np.flatnonzero(union_mask)
-    if len(union_positions) <= _MAX_TRAIN_SAMPLES:
-        sample_positions = union_positions
-    else:
-        selected: list[int] = []
-        selected_set: set[int] = set()
-        per_target_cap = _MAX_TRAIN_SAMPLES // len(target_masks)
-        for target, mask in target_masks.items():
-            target_positions = np.flatnonzero(mask)
-            target_sample = _archived_training_rng(salt=target).choice(
-                target_positions,
-                size=min(per_target_cap, len(target_positions)),
+    renter_mask = (
+        donor["tenure_type"].astype(str).eq(_ACS_RENT_TENURE_FILTER).to_numpy()
+        & np.isfinite(donor["rent"].to_numpy(dtype=np.float64))
+        & ~donor[_DONOR_ALLOCATION_COLUMN].astype(bool).to_numpy()
+    )
+    positions = np.flatnonzero(renter_mask)
+    if not len(positions):
+        raise ValueError("ACS rent donor has no unallocated renter training rows.")
+    if len(positions) > _MAX_TRAIN_SAMPLES:
+        positions = np.asarray(
+            _archived_training_rng(salt="rent").choice(
+                positions,
+                size=_MAX_TRAIN_SAMPLES,
                 replace=False,
-            )
-            for position in target_sample:
-                integer_position = int(position)
-                if integer_position not in selected_set:
-                    selected.append(integer_position)
-                    selected_set.add(integer_position)
-
-        remaining_n = _MAX_TRAIN_SAMPLES - len(selected)
-        if remaining_n > 0:
-            remaining_positions = np.asarray(
-                [
-                    position
-                    for position in union_positions
-                    if int(position) not in selected_set
-                ],
-                dtype=np.int64,
-            )
-            if len(remaining_positions):
-                fill_sample = _archived_training_rng(salt="fill").choice(
-                    remaining_positions,
-                    size=min(remaining_n, len(remaining_positions)),
-                    replace=False,
-                )
-                selected.extend(int(position) for position in fill_sample)
-        sample_positions = np.asarray(selected, dtype=np.int64)
-
-    sampled = donor.iloc[sample_positions].copy().reset_index(drop=True)
-    sampled_masks = {
-        target: mask[sample_positions] for target, mask in target_masks.items()
-    }
-    return sampled, sampled_masks
+            ),
+            dtype=np.int64,
+        )
+    return donor.iloc[positions].copy().reset_index(drop=True)
 
 
 def impute_us_pre_subsidy_rent(
@@ -831,80 +797,74 @@ def impute_us_pre_subsidy_rent(
     seed: int,
     n_estimators: int = _DEFAULT_N_ESTIMATORS,
 ) -> np.ndarray:
-    """Draw annual ACS rent once per CPS household and place it on the head.
+    """Draw annual ACS rent once per CPS renter household and place it on the head.
 
-    Heads of owner and no-cash-rent households get zero rent. The QRF's
-    zero-or-positive classifier gives each of them a small chance of a positive
-    draw, and the signal gate fails rent outside renter households.
+    Both training and prediction are conditioned strictly on renter households
+    (``tenure_type == "RENTED"``). Owner and no-cash-rent heads receive exact
+    zero rent without entering the QRF.
     """
 
     required = (
         *ACS_RENT_PREDICTORS,
+        "tenure_type",
         "rent",
         _DONOR_ALLOCATION_COLUMN,
-        _DONOR_REAL_ESTATE_TAX_COLUMN,
-        _DONOR_REAL_ESTATE_TAX_ALLOCATION_COLUMN,
         _DONOR_WEIGHT_COLUMN,
     )
     missing = [column for column in required if column not in donor.columns]
     if missing:
         raise ValueError(f"ACS rent donor table missing column(s): {missing}.")
-    training_sample, target_masks = _archived_joint_training_sample(
-        donor.loc[:, required].copy()
-    )
-    fit_frame = training_sample.loc[target_masks["rent"]].copy()
-    if fit_frame.empty:
-        raise ValueError("ACS rent donor has no observed training rows after sampling.")
-    for column in (
-        *(
-            predictor
-            for predictor in ACS_RENT_PREDICTORS
-            if predictor not in _ACS_CATEGORICAL_PREDICTORS
-        ),
-        "rent",
-        _DONOR_WEIGHT_COLUMN,
-    ):
-        fit_frame[column] = pd.to_numeric(fit_frame[column], errors="coerce")
-        if not np.isfinite(fit_frame[column].to_numpy(dtype=np.float64)).all():
-            raise ValueError(
-                f"ACS rent donor column {column!r} contains nonfinite values."
-            )
-    if (fit_frame["rent"] < 0.0).any():
-        raise ValueError("ACS rent donor contains negative rent values.")
-    if (fit_frame[_DONOR_WEIGHT_COLUMN] < 0.0).any():
-        raise ValueError("ACS rent donor weights must be nonnegative.")
-    if float(fit_frame[_DONOR_WEIGHT_COLUMN].sum()) <= 0.0:
-        raise ValueError("ACS rent donor sampled weights sum to zero.")
+    features, renter, head_mask = _recipient_head_features(frame)
+    predicted = np.zeros(len(features), dtype=np.float64)
+    if renter.any():
+        fit_frame = _sample_renter_training_rows(donor.loc[:, required].copy())
+        for column in (
+            *(
+                predictor
+                for predictor in ACS_RENT_PREDICTORS
+                if predictor not in _ACS_CATEGORICAL_PREDICTORS
+            ),
+            "rent",
+            _DONOR_WEIGHT_COLUMN,
+        ):
+            fit_frame[column] = pd.to_numeric(fit_frame[column], errors="coerce")
+            if not np.isfinite(fit_frame[column].to_numpy(dtype=np.float64)).all():
+                raise ValueError(
+                    f"ACS rent donor column {column!r} contains nonfinite values."
+                )
+        if (fit_frame["rent"] < 0.0).any():
+            raise ValueError("ACS rent donor contains negative rent values.")
+        if (fit_frame[_DONOR_WEIGHT_COLUMN] < 0.0).any():
+            raise ValueError("ACS rent donor weights must be nonnegative.")
+        if float(fit_frame[_DONOR_WEIGHT_COLUMN].sum()) <= 0.0:
+            raise ValueError("ACS rent donor sampled weights sum to zero.")
 
-    global QRF
-    if QRF is None:
-        from importlib import import_module
+        global QRF
+        if QRF is None:
+            from importlib import import_module
 
-        QRF = import_module("microcosm.fit").QRF
-    features, head_mask = _recipient_head_features(frame)
-    renter = features["tenure_type"].astype(str).eq("RENTED").to_numpy()
-    encoded_training, encoded_features, encoded_predictors = _encode_acs_predictors(
-        fit_frame,
-        features,
-    )
-    encoded_training["rent"] = fit_frame["rent"].to_numpy(dtype=np.float64)
-    encoded_training[_DONOR_WEIGHT_COLUMN] = fit_frame[_DONOR_WEIGHT_COLUMN].to_numpy(
-        dtype=np.float64
-    )
-    fitted = QRF(n_estimators=int(n_estimators), seed=int(seed)).fit(
-        encoded_training,
-        predictors=list(encoded_predictors),
-        targets=["rent"],
-        weights=_DONOR_WEIGHT_COLUMN,
-    )
-    predicted = pd.to_numeric(
-        fitted.predict(encoded_features)["rent"], errors="coerce"
-    ).to_numpy(dtype=np.float64)
-    if not np.isfinite(predicted).all():
-        raise ValueError("ACS rent QRF produced nonfinite predictions.")
-    predicted = np.maximum(predicted, 0.0)
-    # Every head draws, so zeroing afterwards leaves renters' draws unchanged.
-    predicted = np.where(renter, predicted, 0.0)
+            QRF = import_module("microcosm.fit").QRF
+        renter_features = features.loc[renter]
+        encoded_training, encoded_features, encoded_predictors = _encode_acs_predictors(
+            fit_frame,
+            renter_features,
+        )
+        encoded_training["rent"] = fit_frame["rent"].to_numpy(dtype=np.float64)
+        encoded_training[_DONOR_WEIGHT_COLUMN] = fit_frame[
+            _DONOR_WEIGHT_COLUMN
+        ].to_numpy(dtype=np.float64)
+        fitted = QRF(n_estimators=int(n_estimators), seed=int(seed)).fit(
+            encoded_training,
+            predictors=list(encoded_predictors),
+            targets=["rent"],
+            weights=_DONOR_WEIGHT_COLUMN,
+        )
+        renter_predicted = pd.to_numeric(
+            fitted.predict(encoded_features)["rent"], errors="coerce"
+        ).to_numpy(dtype=np.float64)
+        if not np.isfinite(renter_predicted).all():
+            raise ValueError("ACS rent QRF produced nonfinite predictions.")
+        predicted[renter] = np.maximum(renter_predicted, 0.0)
     # ``features`` follows the household table, and the person table need not
     # list heads in that order, so match each draw to its head by household id.
     rent_by_household = pd.Series(predicted, index=features.index)

@@ -32,6 +32,7 @@ from importlib.resources import files
 
 import pytest
 
+from microcosm.build.ledger_cells import LedgerCellConflictError
 from microcosm.build.us_runtime import fiscal_targets, release_target_parity
 from microcosm.build.us_runtime.congressional_district_geography import (
     SOI_CONGRESSIONAL_DISTRICT_RECORD_SET_ID,
@@ -52,6 +53,7 @@ from microcosm.build.us_runtime.source_coverage import hard_target_package_alias
 from test_support.microcosm_build.us_fiscal_targets import (
     _dynamic_ledger_fact,
     _soi_taxable_interest_fact,
+    _with_feed_universe,
     compile_us_fiscal_target_registry,
     packaged_reference_facts,
 )
@@ -404,13 +406,21 @@ def test_district_taxable_interest_never_controls_the_rebase(
     )
     band = "irs_soi.ty2022.historic_table_2.us.200k_to_500k.taxable_interest_amount"
 
+    # With no control the district US aggregate and the Historic Table 2 US
+    # row would both stay as national levels of one quantity, with two
+    # values, so the compile refuses (one value for each calibration cell).
+    with pytest.raises(LedgerCellConflictError, match="taxable_interest_amount"):
+        compile_us_fiscal_target_registry(
+            [*packaged_reference_facts(), *ht2, cd_us],
+            target_period=2024,
+            allow_unaged_dollar_targets=True,
+        )
     registry = compile_us_fiscal_target_registry(
-        [*packaged_reference_facts(), *ht2, cd_us],
+        [*packaged_reference_facts(), *ht2],
         target_period=2024,
         allow_unaged_dollar_targets=True,
     )
     specs = {spec.name: spec for spec in registry.specs}
-    assert cd_us["lineage"]["source_record_id"] in specs
     assert specs[band].value == 20_000_000_000
     assert "uprating_factor" not in specs[band].metadata
 
@@ -419,11 +429,13 @@ def test_district_taxable_interest_never_controls_the_rebase(
             *packaged_reference_facts(),
             *ht2,
             cd_us,
-            _soi_taxable_interest_fact(
-                2023,
-                source_record_id=f"{_TABLE_4_3}.all.taxable_interest_amount",
-                value=235_000_000_000,
-                layout_record_set_id=_TABLE_4_3,
+            _with_feed_universe(
+                _soi_taxable_interest_fact(
+                    2023,
+                    source_record_id=f"{_TABLE_4_3}.all.taxable_interest_amount",
+                    value=235_000_000_000,
+                    layout_record_set_id=_TABLE_4_3,
+                )
             ),
         ],
         target_period=2024,
@@ -728,8 +740,10 @@ def test_pinned_feed_district_match_is_unchanged_fact_by_fact() -> None:
     ``.congressional_district_2022.`` literal it replaced, fact by fact, so
     neither guard moves a target. It also agrees with the release tools'
     vintage-free spec prefix on every SOI fact's record-set spec id. The
-    column register drops district facts only, and every district PTC
-    amount (microcosm#1038)."""
+    column register drops district facts only (microcosm#1038). Since the
+    feed re-pin to Chronicle 13294b93 the district file reads the PTC from
+    its own column, and the deferred district measures drop every district
+    PTC amount instead (microcosm#1760)."""
     tool = _load_tool("build_us_target_parity_manifest")
     feed_path = tool.DEFAULT_FEED_PATH
     if not feed_path.exists():
@@ -753,7 +767,11 @@ def test_pinned_feed_district_match_is_unchanged_fact_by_fact() -> None:
         excluded = fiscal_targets._is_source_column_concept_exclusion(fact)
         assert is_cd or not excluded, record_set_id
         if is_cd and measure_id == "premium_tax_credit_amount":
-            assert excluded, fiscal_targets._source_record_id(fact)
+            assert (
+                excluded
+                or measure_id
+                in fiscal_targets.US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES
+            ), fiscal_targets._source_record_id(fact)
         spec_id = fiscal_targets._str_at(fact, "layout", "record_set_spec_id")
         if fiscal_targets._source_name(fact) == "irs_soi" and spec_id:
             assert spec_id.startswith("irs_soi.congressional_district_") is is_cd

@@ -98,7 +98,7 @@ def test_imputation_projector_matches_live_plans_and_graph_receipts(
     for key, expected in live.items():
         assert canonical_json_bytes(projected[key]) == canonical_json_bytes(expected)
     assert projected["late_producer_schedule_receipt"]["schedule_sha256"] == (
-        "c9225891a5ce3522460d805ea047b96082f3befb704e4b8e886d27a4b73ea889"
+        '6f390fdda44eeb529d7b7069fbc7aa000649e435cbf28752c0acb7521b6c8f1d'
     )
     assert projected["overlap_ownership"]["sha256"] == (
         "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356"
@@ -119,7 +119,7 @@ def test_imputation_projector_matches_live_primary_chain(
         "checkpoint_schema_version": PRIMARY_QRF_CHECKPOINT_SCHEMA_VERSION,
     }
     tuples = derive_primary_effective_predictor_tuples(us_domains["imputation"])
-    assert len(tuples) == 64
+    assert len(tuples) == 65
     preceding: list[str] = []
     for row, target in zip(tuples, PRIMARY_QRF_TARGET_ORDER, strict=True):
         assert row["target"] == target

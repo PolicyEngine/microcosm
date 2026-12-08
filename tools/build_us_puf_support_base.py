@@ -86,6 +86,7 @@ from microcosm.build.frame_checkpoint import write_frame_checkpoint
 from microcosm.build.gate_battery import EvidenceContext
 from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
 from microcosm.build.outer_stage_runtime import (
+    OUTER_STAGE_CONTEXT_FILENAME,
     FrameIdentity,
     LoadedStageCheckpoint,
     Stage,
@@ -99,6 +100,7 @@ from microcosm.build.program_telemetry import (
     program_telemetry,
     telemetry_recorded_by_parent,
 )
+from microcosm.build.resource_plan import InvocationPlans, resource_plan
 from microcosm.build.source_manifest import (
     SupportSpineSpec,
     load_support_spine_manifest,
@@ -147,6 +149,7 @@ from microcosm.build.us_runtime import (
     fetch_asec_2023_weeks_unemployed_source,
     fill_asec_2022_weeks_unemployed_source,
     fill_asec_education_assistance_source,
+    fill_asec_pension_source,
     fill_asec_public_assistance_type_source,
     finalize_puf_e01000_reconciliation,
     impute_us_housing_assistance_to_puf_support,
@@ -154,6 +157,7 @@ from microcosm.build.us_runtime import (
     load_acs_2022_rent_donor,
     load_asec_2023_weeks_unemployed_source,
     load_asec_education_assistance_sources,
+    load_asec_pension_sources,
     load_asec_public_assistance_type_sources,
     load_asec_raw_stage_checkpoint,
     load_congressional_district_vintage_crosswalk,
@@ -986,6 +990,9 @@ def _verify_asec_source_digests(args: argparse.Namespace) -> dict[str, str]:
 
 #: The telemetry pipeline this builder reports under.
 TELEMETRY_PIPELINE = "us_puf_support_base"
+#: The run's resource plan, beside the summary (tracker task 1.8 · 4): one
+#: entry per invocation, with the steps it finished.
+RESOURCE_PLAN_FILENAME = "resource_plan.json"
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -996,12 +1003,76 @@ def main(argv: list[str] | None = None) -> None:
     """
 
     args = _parse_args() if argv is None else _parse_args(argv)
-    host_resources.report_resource_budget(args)
+    budget = host_resources.report_resource_budget(args)
     if telemetry_recorded_by_parent():
         _dispatch(args, None)
         return
-    with program_telemetry(pipeline=TELEMETRY_PIPELINE) as telemetry:
-        _dispatch(args, telemetry)
+    # This invocation's resource plan (tracker task 1.8 · 4): its telemetry
+    # run's first event carries it, and --out keeps it, with the steps this
+    # invocation finished, beside the summary, which the resume check hashes
+    # and so must not hold it. A child stage leaves it to its parent.
+    plan = resource_plan(budget, options=args)
+    with program_telemetry(
+        pipeline=TELEMETRY_PIPELINE, resource_plan=plan
+    ) as telemetry:
+        finished_before = _finished_steps(args)
+        # A run with nothing finished yet starts a new build, whose outputs
+        # replace the earlier build's in --out when it finishes: once it
+        # finishes a step, the file describes the new build alone.
+        invocation = InvocationPlans(
+            Path(args.out) / RESOURCE_PLAN_FILENAME,
+            plan,
+            telemetry_run_id=telemetry.run.run_id,
+            replaces_earlier=not finished_before,
+        )
+        returned = False
+        try:
+            _dispatch(args, telemetry)
+            returned = True
+        finally:
+            invocation.add(
+                _steps_finished_since(args, finished_before, returned=returned)
+            )
+
+
+def _finished_steps(args: argparse.Namespace) -> tuple[str, ...]:
+    """The steps the checkpoint run context lists as finished: none without a
+    checkpoint directory, or when the context is absent or cannot be read."""
+
+    checkpoint_dir = getattr(args, "checkpoint_dir", None)
+    if checkpoint_dir is None:
+        return ()
+    try:
+        document = json.loads(
+            (Path(checkpoint_dir) / OUTER_STAGE_CONTEXT_FILENAME).read_text(
+                encoding="utf-8"
+            )
+        )
+    except (OSError, ValueError):
+        return ()
+    completed = document.get("completed") if isinstance(document, dict) else None
+    if not isinstance(completed, list) or not all(
+        isinstance(step, str) for step in completed
+    ):
+        return ()
+    return tuple(completed)
+
+
+def _steps_finished_since(
+    args: argparse.Namespace, finished_before: Sequence[str], *, returned: bool
+) -> list[str]:
+    """The steps this invocation finished, for its resource plan's entry.
+
+    With a checkpoint directory, the steps it added to the run context: a
+    resumed ``--stage all`` run skips the steps an earlier run finished, and
+    a failed run keeps the ones it finished. Without one (the compatibility
+    path), the stage it was asked to run, if it returned.
+    """
+
+    if getattr(args, "checkpoint_dir", None) is None:
+        return [getattr(args, "stage", "all")] if returned else []
+    earlier = set(finished_before)
+    return [step for step in _finished_steps(args) if step not in earlier]
 
 
 def _dispatch(
@@ -1045,9 +1116,10 @@ def _dispatch(
     if checkpoint_dir is None:
         # This is intentionally a direct call with no profiler, checkpoint
         # directory creation, or other side effect, except telemetry (the
-        # emitter started in main() and the one stage change below) and the
-        # gate battery's shadow files beside the outputs, none of which
-        # changes an output byte. It is the pre-refactor pipeline and remains
+        # emitter started in main() and the one stage change below), the
+        # gate battery's shadow files beside the outputs and, once it returns,
+        # main()'s resource_plan.json in --out, none of which changes an
+        # output byte. It is the pre-refactor pipeline and remains
         # the byte-for-byte compatibility path.
         if telemetry is not None:
             telemetry.transition_stage("all")
@@ -2533,9 +2605,14 @@ def _run_all(
         _asec_education_source_paths(args),
         income_years=_pooled_income_years(args),
     )
+    pension_source = load_asec_pension_sources(
+        _asec_education_source_paths(args),
+        income_years=_pooled_income_years(args),
+    )
     base = derive_us_cps_carried_inputs(
         raw_base,
         public_assistance_type_source=public_assistance_type_source,
+        pension_source=pension_source,
     )
     base = with_us_prior_year_income_inputs(
         base,
@@ -3289,6 +3366,10 @@ def _run_all(
             "income_years": [int(year) for year in _pooled_income_years(args)],
             "audit": dict(public_assistance_type_source.attrs.get("source_audit", {})),
         },
+        "pension_source": {
+            "income_years": [int(year) for year in _pooled_income_years(args)],
+            "audit": dict(pension_source.attrs.get("source_audit", {})),
+        },
         "output_h5": str(output_h5),
         "output_sha256": _sha256(output_h5),
         "seed": args.seed,
@@ -3962,6 +4043,14 @@ def _asec_raw_source_mapping_frame(
         person,
         public_assistance_type_source,
     )
+    pension_source = load_asec_pension_sources(
+        _asec_education_source_paths(args),
+        income_years=_pooled_income_years(args),
+    )
+    person = fill_asec_pension_source(
+        person,
+        pension_source,
+    )
     tables["person"] = person
     raw_frame = Frame(
         tables,
@@ -4028,6 +4117,24 @@ def _asec_raw_source_mapping_frame(
             "operation": "exact_source_join",
             "source_pins": education_pins,
         },
+        # PEN_VAL1 and PEN_VAL2 live in the same pinned survey-year person
+        # members as ED_VAL (microcosm#1068).
+        "PEN_VAL1": {
+            "audit": dict(pension_source.attrs.get("source_audit", {})),
+            "column": "PEN_VAL1",
+            "entity": "person",
+            "join_keys": ["source_year", "PERIDNUM"],
+            "operation": "exact_source_join",
+            "source_pins": education_pins,
+        },
+        "PEN_VAL2": {
+            "audit": dict(pension_source.attrs.get("source_audit", {})),
+            "column": "PEN_VAL2",
+            "entity": "person",
+            "join_keys": ["source_year", "PERIDNUM"],
+            "operation": "exact_source_join",
+            "source_pins": education_pins,
+        },
     }
 
 
@@ -4042,9 +4149,14 @@ def _pre_clone_enrichment_stage(
         _asec_education_source_paths(args),
         income_years=_pooled_income_years(args),
     )
+    pension_source = load_asec_pension_sources(
+        _asec_education_source_paths(args),
+        income_years=_pooled_income_years(args),
+    )
     base = derive_us_cps_carried_inputs(
         raw_base,
         public_assistance_type_source=public_assistance_type_source,
+        pension_source=pension_source,
     )
     base = with_us_prior_year_income_inputs(
         base,

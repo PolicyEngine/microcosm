@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import hashlib
-import hmac
 import json
 from datetime import UTC
 from pathlib import Path
@@ -18,9 +17,6 @@ from microcosm.build.chronicle_epoch import (
     PUBLISHED_CONSUMER_ARTIFACT_SCHEMA_VERSION,
 )
 from microcosm.build.country_spec import load_country_spec
-from microcosm.build.gate_battery import (
-    _canonical_json_bytes as canonical_json_bytes,
-)
 from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
 from microcosm.build.staging_v2 import StagingReadBackError
 from microcosm.build.uk_runtime import calibration_run
@@ -52,13 +48,6 @@ from microcosm.frame import WeightKind
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
-
-SIGNING_KEY = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
-
-
-@pytest.fixture(autouse=True)
-def _signing_key(monkeypatch):
-    monkeypatch.setenv("MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY", SIGNING_KEY)
 
 
 def _fake_cgt_projection(base_year: int = 2023, horizon_year: int = 2030):

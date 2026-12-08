@@ -1543,6 +1543,27 @@ def test_the_row_map_counts_each_entitys_rows_once(probe_tool) -> None:
     assert CountedBatches.reads == 3
 
 
+def test_the_report_records_the_probe_s_resource_plan(
+    probe_tool, builder, chain, tmp_path
+) -> None:
+    """Tracker task 1.8 · 4: the report holds the plan the probe ran under,
+    the post-export workers among it."""
+    _, path, receipt, _ = chain
+    plan = {"schema_version": 1, "post_export_workers": {"mode": "serial"}}
+    probe, _ = fixture_export_probe(
+        probe_tool,
+        builder,
+        path,
+        tmp_path / "probe",
+        receipt=receipt,
+        resource_plan=plan,
+    )
+    assert probe.report.get("resource_plan") == plan
+    probe._write_report()
+    written = json.loads((tmp_path / "probe" / probe_tool.REPORT_FILENAME).read_text())
+    assert written.get("resource_plan") == plan
+
+
 def test_engine_options_and_pool_settings_are_not_given_together(
     probe_tool, builder, chain, tmp_path
 ) -> None:

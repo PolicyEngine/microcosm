@@ -117,6 +117,8 @@ from microcosm.build.household_pass_reuse import (
     reuse_household_pass,
 )
 from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
+from microcosm.build.resource_plan import BatchSize
+from microcosm.build.resource_plan import resource_plan as run_resource_plan
 from microcosm.build.run_outcome import classify_failure
 from microcosm.build.source_runtime import SourceRuntimeConfig, run_source_stage
 from microcosm.build.stage_resource_use import stage_resource_use_block
@@ -187,8 +189,12 @@ from microcosm.build.us_runtime import (
     load_scf_2025_education_debt_donor,
     load_sipp_2023_tip_donor,
     read_sipp_december_person_rows,
+    reported_subsidized_marketplace_coverage_at_interview,
     ssi_take_up_prior_basis_from_artifact,
     ssi_take_up_prior_basis_from_diagnostics,
+    us_aca_fpl_fill_propensity,
+    us_aca_source_operation_handlers,
+    us_aca_take_up_diagnostics,
     us_alimony_signal_gate,
     us_capital_gain_details_signal_gate,
     us_casualty_loss_signal_gate,
@@ -239,7 +245,6 @@ from microcosm.build.us_runtime import (
     us_snap_state_take_up_gate,
     us_snap_take_up_signal_gate,
     us_source_coverage_diagnostics,
-    us_source_operation_handlers,
     us_spm_independence_role_signal_gate,
     us_ssi_disability_criteria_signal_gate,
     us_ssi_take_up_delivery_gate,
@@ -284,6 +289,7 @@ from microcosm.build.us_runtime import (
     with_us_voluntary_filing_input,
     with_us_weeks_unemployed,
     with_us_wic_claim_input,
+    write_us_aca_take_up_diagnostics,
     write_us_medicaid_take_up_diagnostics,
     write_us_snap_state_take_up_diagnostics,
     write_us_source_coverage_diagnostics,
@@ -454,6 +460,7 @@ from microcosm.build.us_runtime.post_export_pool import (
     PostExportUnit,
     PostExportUnitFailure,
     PostExportUnitResult,
+    PostExportWorkerPlan,
     PostExportWorkersError,
     plan_post_export_workers,
     score_post_export_unit,
@@ -573,6 +580,13 @@ from microcosm.calibrate.diagnostics import (
     write_calibration_diagnostics,
 )
 from microcosm.data import compatibility_recertification as recert
+from microcosm.data.build_checks import (
+    ALLOW_INCOMPLETE_REFORM_VALIDATION,
+    ALLOW_MISSING_STAGING,
+    complete_build_checks,
+    recorded_build_checks,
+    staging_block_undelivered,
+)
 from microcosm.data.build_folder_manifests import (
     publication_commands,
     rewrite_release_dir,
@@ -586,6 +600,7 @@ from microcosm.data.contract import (
     US_RELEASES,
     US_STORED_INPUTS_EVIDENCE_KEY,
     US_STORED_INPUTS_EVIDENCE_SCHEMA_VERSION,
+    ReleaseContractError,
     stored_input_evidence_manifest_block,
 )
 from microcosm.data.stored_inputs import (
@@ -1099,8 +1114,6 @@ US_ACA_TARGET_ROLE_TABLES = {
     "aca_bronze_aptc_consumers": "cms_aca_bronze_aptc_consumers_by_state",
     "aca_bronze_ptc_consumers": "cms_aca_bronze_aptc_consumers_by_state",
     "aca_below_benchmark_ptc_consumers": "cms_aca_bronze_aptc_consumers_by_state",
-    "aca_spending": "irs_soi_premium_tax_credit_amount_by_state",
-    "aca_ptc_returns": "irs_soi_premium_tax_credit_returns_by_state",
 }
 US_ACA_PERSON_COUNT_TARGET_TABLES = frozenset(
     {
@@ -1358,10 +1371,19 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
-        "--frozen-target-surface-sha256",
+        "--frozen-target-names-sha256",
         help=(
-            "Expected target-surface SHA-256 embedded in the pinned "
-            "incumbent diagnostics. Required for an exact-k ladder release."
+            "Expected target_surface.names_sha256 (the target names, in "
+            "order) of the pinned incumbent diagnostics and of this build. "
+            "Required for an exact-k ladder release."
+        ),
+    )
+    parser.add_argument(
+        "--frozen-target-values-sha256",
+        help=(
+            "Expected target_surface.values_sha256 (each target name with its "
+            "value) of the pinned incumbent diagnostics and of this build. "
+            "Required for an exact-k ladder release."
         ),
     )
     parser.add_argument(
@@ -2182,15 +2204,15 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
                 args.incumbent_diagnostics_sha256,
             ),
             (
-                "--frozen-target-surface-sha256",
-                args.frozen_target_surface_sha256,
+                "--frozen-target-names-sha256",
+                args.frozen_target_names_sha256,
+            ),
+            (
+                "--frozen-target-values-sha256",
+                args.frozen_target_values_sha256,
             ),
         ):
-            if (
-                value is None
-                or len(value) != 64
-                or any(character not in "0123456789abcdef" for character in value)
-            ):
+            if value is None or _LOWERCASE_SHA256.fullmatch(value) is None:
                 parser.error(
                     f"{flag} must be exactly 64 lowercase hexadecimal characters."
                 )
@@ -2661,6 +2683,20 @@ def _refuse_certified_release_dir_reuse(release_dir: Path) -> None:
     """
 
     if _finished_release_manifest(release_dir) is not None:
+        if _certification_checks_failed(release_dir):
+            raise RuntimeError(
+                f"Release directory {release_dir} holds a certification whose "
+                "final checks refused the build once it was scored, or "
+                "stopped while they ran; both manifests stay, without the "
+                "record that the checks ran. Publish the build with "
+                "microcosm-publish-release-build, which runs those checks "
+                "again, once the file or the release contract at fault is "
+                f"fixed (with {ALLOW_INCOMPLETE_REFORM_VALIDATION} or "
+                f"{ALLOW_MISSING_STAGING} for those refusals), or remove both "
+                "manifests deliberately to certify the build again at the "
+                "same tier, which scores it again. Choose a new --out for a "
+                "new build."
+            )
         raise RuntimeError(
             f"Release directory {release_dir} already carries a certified "
             "release (its release and build manifests name the build). Choose "
@@ -2742,13 +2778,13 @@ def _build_certified_as_evidence(release_root: Path) -> bool:
     mistake, not an edit, until certification signs (PR 4b).
     """
 
-    manifest = _finished_release_manifest(
-        _certification_release_dir(release_root, evidence_release=True)
-    )
+    release_dir = _certification_release_dir(release_root, evidence_release=True)
+    manifest = _finished_release_manifest(release_dir)
     return (
         manifest is not None
         and manifest.get("tier") == "evidence"
         and bool(manifest.get("known_failures"))
+        and not _certification_checks_failed(release_dir)
     )
 
 
@@ -2821,6 +2857,12 @@ US_BUILD_INCOMPLETE_KIND = "microcosm_us_national_build_incomplete"
 #: (:func:`_failed_build_holding`, review of #1681).
 US_CERTIFICATION_FAILURES_FILENAME = "certification_failures.json"
 US_CERTIFICATION_FAILURES_KIND = "microcosm_us_certification_failures"
+#: The ``step`` of an attempt certification's final checks recorded: they
+#: refused the build once both manifests were written, or stopped before they
+#: finished. The manifests stay (review of #1882), so this attempt, with no
+#: record of the checks in the build manifest, says no certification shipped
+#: the build (:func:`_certification_checks_failed`).
+US_BUILD_CHECKS_STEP = "build_checks"
 
 
 def _recorded_certification_failures(
@@ -2889,10 +2931,53 @@ def _mark_build_incomplete(release_root: Path, *, build: str) -> Path:
 def _build_certified_at_the_certified_tier(release_root: Path) -> bool:
     """Whether a certification finished the build into the national release."""
 
-    manifest = _finished_release_manifest(
-        _certification_release_dir(release_root, evidence_release=False)
+    release_dir = _certification_release_dir(release_root, evidence_release=False)
+    manifest = _finished_release_manifest(release_dir)
+    return (
+        manifest is not None
+        and manifest.get("tier") != "evidence"
+        and not _certification_checks_failed(release_dir)
     )
-    return manifest is not None and manifest.get("tier") != "evidence"
+
+
+def _certification_checks_failed(release_dir: Path) -> bool:
+    """Whether the manifests in ``release_dir`` are a certification its final
+    checks refused, or that stopped while they ran.
+
+    That certification keeps both manifests (review of #1882), without the
+    record that the checks ran, and adds a :data:`US_BUILD_CHECKS_STEP`
+    attempt to :data:`US_CERTIFICATION_FAILURES_FILENAME` beside the build's
+    record. A build certified before certification ran these checks has
+    neither and counts as certified, as before. A record of the checks that
+    does not read counts as failed, and so does a failure register that does
+    not read, as :func:`_recorded_certification_failures` counts it.
+    """
+
+    release_dir = Path(release_dir)
+    try:
+        if recorded_build_checks(release_dir) is not None:
+            return False
+    except ValueError:
+        return True
+    release_root = release_dir.parent.parent
+    path = release_root / US_CERTIFICATION_FAILURES_FILENAME
+    if not path.exists():
+        return False
+    try:
+        record_sha256 = json.loads(
+            (release_root / US_BUILD_RECORD_FILENAME).read_text(encoding="utf-8")
+        ).get("record_sha256")
+    except (OSError, ValueError, AttributeError):
+        record_sha256 = None
+    try:
+        attempts = json.loads(path.read_text(encoding="utf-8"))["attempts"]
+        return any(
+            attempt.get("step") == US_BUILD_CHECKS_STEP
+            and attempt.get("record_sha256") in (None, record_sha256)
+            for attempt in attempts
+        )
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return True
 
 
 def _failed_build_holding(path: Path) -> str | None:
@@ -2911,7 +2996,9 @@ def _failed_build_holding(path: Path) -> str | None:
     (:func:`_build_failed`), if a certification of it found gates failing
     (:data:`US_CERTIFICATION_FAILURES_FILENAME`) and none has certified it,
     or if its own directory holds the #568 weight evidence, unless an
-    evidence-tier certification has made it an evidence release. A record
+    evidence-tier certification has made it an evidence release. Manifests a
+    certification kept when its final checks refused the build certify
+    nothing (:func:`_certification_checks_failed`). A record
     that does not read cannot be certified, so its build counts as failed,
     as the --out refusal counts it
     (:func:`_refuse_overwriting_a_build_awaiting_certification`), and so
@@ -4858,34 +4945,112 @@ def _load_incumbent_diagnostics(
     )
 
 
+#: The ``target_surface`` hashes that checks comparing two builds compare: the
+#: target names in order, and each name with its target value. The full
+#: ``sha256`` also covers each target's period, entity, selectors, source,
+#: metadata and compiled value, which may change while names and values stay
+#: equal (decision 1.1 · 1, as amended on 2026-11-17), so no check compares it.
+_COMPARED_TARGET_SET_HASHES = ("names_sha256", "values_sha256")
+_LOWERCASE_SHA256 = re.compile(r"[0-9a-f]{64}")
+
+
+def _compared_target_set_hashes(
+    target_surface: Mapping[str, object], *, owner: str
+) -> dict[str, str]:
+    """A ``target_surface`` block's name and value hashes, refused if absent."""
+    hashes: dict[str, str] = {}
+    for field in _COMPARED_TARGET_SET_HASHES:
+        value = target_surface.get(field)
+        if not isinstance(value, str) or _LOWERCASE_SHA256.fullmatch(value) is None:
+            raise ValueError(
+                f"{owner}: target_surface.{field} must be 64 lowercase "
+                f"hexadecimal characters, got {value!r}."
+            )
+        hashes[field] = value
+    return hashes
+
+
+def _target_set_hash_differences(
+    first: Mapping[str, str],
+    second: Mapping[str, str],
+    *,
+    first_label: str,
+    second_label: str,
+) -> list[str]:
+    """One ``"<hash> differs: <first_label> <value>, <second_label> <value>"``
+    entry for each compared hash whose two values differ."""
+    return [
+        f"{field} differs: {first_label} {first[field]}, {second_label} {second[field]}"
+        for field in _COMPARED_TARGET_SET_HASHES
+        if first[field] != second[field]
+    ]
+
+
 def _assert_incumbent_target_surface_matches(
     current_target_surface: Mapping[str, object],
     incumbent_payload: Mapping[str, object],
     *,
     path: Path,
 ) -> None:
+    """Refuse incumbent diagnostics whose target names or values differ."""
     incumbent_surface = incumbent_payload.get("target_surface")
     if not isinstance(incumbent_surface, Mapping):
         raise ValueError(
             f"{path} cannot be used as incumbent diagnostics because it has no "
-            "target_surface fingerprint."
+            "target_surface block."
         )
-    current_sha = current_target_surface.get("sha256")
-    incumbent_sha = incumbent_surface.get("sha256")
-    if not isinstance(current_sha, str) or not isinstance(incumbent_sha, str):
-        raise ValueError(
-            f"{path} cannot be used as incumbent diagnostics because its "
-            "target_surface SHA is missing or invalid."
-        )
-    if current_sha != incumbent_sha:
+    incumbent_hashes = _compared_target_set_hashes(
+        incumbent_surface,
+        owner=f"{path} cannot be used as incumbent diagnostics",
+    )
+    current_hashes = _compared_target_set_hashes(
+        current_target_surface, owner="The current build's target set"
+    )
+    differences = _target_set_hash_differences(
+        current_hashes,
+        incumbent_hashes,
+        first_label="current",
+        second_label="incumbent",
+    )
+    if differences:
         raise RuntimeError(
-            "Incumbent diagnostics target surface mismatch: "
-            f"current sha256={current_sha} "
-            f"n_targets={current_target_surface.get('n_targets')}; "
-            f"incumbent sha256={incumbent_sha} "
-            f"n_targets={incumbent_surface.get('n_targets')} "
-            f"path={path}. Score the incumbent on the current target surface "
-            "before using it for release gates."
+            "Incumbent diagnostics target names or values differ from the "
+            f"current build's: {'; '.join(differences)}; "
+            f"n_targets current {current_target_surface.get('n_targets')}, "
+            f"incumbent {incumbent_surface.get('n_targets')}; path={path}. "
+            "Score the incumbent on the current targets before using it for "
+            "release gates."
+        )
+
+
+def _assert_exact_k_target_names_and_values_match(
+    current_target_surface: Mapping[str, object],
+    *,
+    recorded_names_sha256: str,
+    recorded_values_sha256: str,
+) -> None:
+    """Refuse an exact-k build whose target names or values differ from the
+    fingerprint its run recorded (--frozen-target-names-sha256 and
+    --frozen-target-values-sha256)."""
+    current_hashes = _compared_target_set_hashes(
+        current_target_surface, owner="The exact-k build's target set"
+    )
+    differences = _target_set_hash_differences(
+        current_hashes,
+        {
+            "names_sha256": recorded_names_sha256,
+            "values_sha256": recorded_values_sha256,
+        },
+        first_label="current",
+        second_label="recorded",
+    )
+    if differences:
+        raise ValueError(
+            "Exact-k target names or values do not match the recorded "
+            "fingerprint (--frozen-target-names-sha256, "
+            f"--frozen-target-values-sha256): {'; '.join(differences)}. Build "
+            "from the target ledger the fingerprint was recorded from, or record "
+            "it again from incumbent diagnostics scored on the current targets."
         )
 
 
@@ -4929,6 +5094,7 @@ def _integer_geography_codes(values: Iterable[object], *, column: str) -> np.nda
 
 def _aca_source_target_tables(target_specs: tuple) -> dict[str, pd.DataFrame]:
     rows_by_table: dict[str, list[dict[str, object]]] = {}
+    seen_state_keys: dict[tuple[str, str], str] = {}
     for spec in target_specs:
         if spec.metadata.get("ledger_geography_level") != "state":
             continue
@@ -4944,9 +5110,18 @@ def _aca_source_target_tables(target_specs: tuple) -> dict[str, pd.DataFrame]:
         table_name = US_ACA_TARGET_ROLE_TABLES.get(spec.metadata.get("target_role"))
         if table_name is None:
             continue
+        norm_state = str(state_fips).zfill(2)
+        state_key = (table_name, norm_state)
+        if state_key in seen_state_keys:
+            raise RuntimeError(
+                f"ACA source target table {table_name!r} received duplicate state "
+                f"target for state_fips={norm_state!r}: "
+                f"{seen_state_keys[state_key]!r} vs {spec.name!r}."
+            )
+        seen_state_keys[state_key] = spec.name
         rows_by_table.setdefault(table_name, []).append(
             {
-                "state_fips": str(state_fips).zfill(2),
+                "state_fips": norm_state,
                 "target": float(spec.value),
                 "source_record_id": spec.name,
             }
@@ -5048,10 +5223,14 @@ def _aca_source_person_table(frame: Frame) -> pd.DataFrame:
 
     person["tax_unit_id"] = person["person_tax_unit_id"]
     if US_ACA_REPORTED_SUBSIDIZED_ANCHOR not in person:
-        # Observed Marketplace coverage is broader than subsidized coverage.
-        # When the narrower anchor is unavailable, leave no preserved APTC
-        # anchor rather than freezing unsubsidized observations as recipients.
-        person[US_ACA_REPORTED_SUBSIDIZED_ANCHOR] = False
+        # Census ASEC NOW_MRKS == 1 identifies subsidized Marketplace coverage
+        # at interview, distinct from broader NOW_MRK (which also includes
+        # unsubsidized Marketplace enrollees with NOW_MRKS == 2). When NOW_MRKS
+        # is absent, leave no preserved APTC anchor rather than freezing
+        # unsubsidized Marketplace observations as recipients (microcosm#74).
+        person[US_ACA_REPORTED_SUBSIDIZED_ANCHOR] = (
+            reported_subsidized_marketplace_coverage_at_interview(person)
+        )
     return person
 
 
@@ -5080,13 +5259,18 @@ def _aca_source_tax_unit_table_from_simulation(
         > 0
     )
     # Source-runtime support must ignore pre-refresh take-up flags:
-    # assigned_aca_ptc is aca_ptc multiplied by takes_up_aca_if_eligible.
-    potential_aca_ptc = _calculate_array(
+    # assigned_aca_ptc multiplies by takes_up_aca_if_eligible, and aca_ptc's
+    # filing gate (files_return_for_aca_ptc) also depends on takes_up_aca_if_eligible
+    # for nonfilers. Use aca_ptc_before_filing_gate for candidate support and
+    # potential PTC dollars so eligible NOW_MRKS == 1 anchors and the FPL
+    # propensity denominator stay invariant to prior take-up values.
+    raw_potential_aca_ptc = _calculate_array(
         simulation,
-        "aca_ptc",
+        "aca_ptc_before_filing_gate",
         map_to="tax_unit",
     )
-    has_potential_ptc = potential_aca_ptc > 0
+    has_potential_ptc = np.isfinite(raw_potential_aca_ptc) & (raw_potential_aca_ptc > 0)
+    potential_aca_ptc = np.where(has_potential_ptc, raw_potential_aca_ptc, 0.0)
     if has_person_count_targets:
         eligible_people = (
             _calculate_array(
@@ -5115,6 +5299,11 @@ def _aca_source_tax_unit_table_from_simulation(
     tax_unit["assigned_aca_ptc"] = potential_aca_ptc
     tax_unit["weighted_assigned_aca_ptc"] = potential_aca_ptc * household_weights
     tax_unit["slcsp"] = _calculate_array(simulation, "slcsp", map_to="tax_unit")
+    tax_unit["aca_magi_fraction"] = _calculate_array(
+        simulation,
+        "aca_magi_fraction",
+        map_to="tax_unit",
+    )
     return _with_state_take_up_rates(tax_unit, target_tables)
 
 
@@ -5155,6 +5344,7 @@ def _aca_source_tax_unit_table_batched(
         "assigned_aca_ptc",
         "weighted_assigned_aca_ptc",
         "slcsp",
+        "aca_magi_fraction",
     )
     tax_unit["tax_unit_weight"] = 0.0
     tax_unit["household_weight"] = frame.weights_for("household").values[positions]
@@ -5163,6 +5353,7 @@ def _aca_source_tax_unit_table_batched(
     tax_unit["assigned_aca_ptc"] = 0.0
     tax_unit["weighted_assigned_aca_ptc"] = 0.0
     tax_unit["slcsp"] = 0.0
+    tax_unit["aca_magi_fraction"] = np.nan
 
     tax_unit_positions = pd.Series(
         np.arange(len(tax_unit), dtype=np.int64),
@@ -5262,6 +5453,7 @@ def _with_aca_marketplace_source_outputs(
     seed: int,
     simulation=None,
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
+    diagnostics_out: dict[str, object] | None = None,
 ) -> Frame:
     target_tables = _aca_source_target_tables(target_specs)
     if US_ACA_APTC_TARGET_TABLE not in target_tables:
@@ -5276,20 +5468,21 @@ def _with_aca_marketplace_source_outputs(
         if "cms_aca_bronze_aptc_consumers_by_state" in target_tables
         else "support_clip"
     )
+    aca_tax_unit = _aca_source_tax_unit_table(
+        frame,
+        target_tables,
+        simulation=simulation,
+        maximum_microsim_batch_size=maximum_microsim_batch_size,
+    )
     tables = {
         "cps_person": _aca_source_person_table(frame),
-        "tax_unit": _aca_source_tax_unit_table(
-            frame,
-            target_tables,
-            simulation=simulation,
-            maximum_microsim_batch_size=maximum_microsim_batch_size,
-        ),
+        "tax_unit": aca_tax_unit,
         **target_tables,
     }
     source_output = run_source_stage(
         stage,
         tables=tables,
-        operation_handlers=us_source_operation_handlers(),
+        operation_handlers=us_aca_source_operation_handlers(),
         config=SourceRuntimeConfig(seed=seed, target_year=PERIOD),
         stop_after=stop_after,
     )
@@ -5306,6 +5499,35 @@ def _with_aca_marketplace_source_outputs(
             "ACA source runtime output is missing declared column(s): "
             f"{missing_outputs}."
         )
+
+    if diagnostics_out is not None:
+        required_diag_cols = {
+            "state_fips",
+            "is_aca_ptc_eligible",
+            "takes_up_aca_if_eligible",
+            "tax_unit_weight",
+            "household_weight",
+            "assigned_aca_ptc",
+        }
+        if required_diag_cols.issubset(source_output.columns):
+            state_aptc_targets = target_tables.get(US_ACA_APTC_TARGET_TABLE)
+            diagnostics = us_aca_take_up_diagnostics(
+                source_output,
+                state_targets=state_aptc_targets,
+            )
+            if "aca_fpl_band" in source_output.columns:
+                _, propensity_record = us_aca_fpl_fill_propensity(
+                    source_output,
+                    anchor_column=(
+                        US_ACA_REPORTED_SUBSIDIZED_ANCHOR
+                        if US_ACA_REPORTED_SUBSIDIZED_ANCHOR in source_output.columns
+                        else None
+                    ),
+                    state_targets=state_aptc_targets,
+                )
+                diagnostics["fpl_propensity"] = propensity_record
+            diagnostics_out.clear()
+            diagnostics_out.update(diagnostics)
 
     tax_unit = frame.table("tax_unit").copy()
     output_by_id = source_output.set_index("tax_unit_id")
@@ -5550,6 +5772,97 @@ def _ssi_person_uncapped_amount(
     return uncapped
 
 
+def _state_population_target_table(target_specs: tuple) -> pd.DataFrame:
+    """State Census PEP resident populations summed over disjoint age bands.
+
+    Each compiled state ``population_age`` family partitions ``[0, inf)`` into
+    half-open age bands (for example, 18 five-year bands ``[0, 5)`` through
+    ``[85, inf)``). This verifies that every state's bands form an exact
+    non-overlapping partition of ``[0, inf)`` before summing so an overlapping
+    or incomplete age feed fails loudly instead of mis-scaling Medicaid take-up
+    weights (microcosm#1656). Returns an empty DataFrame when ``target_specs``
+    carries no state ``population_age`` targets.
+    """
+    bands_by_state: dict[str, list[tuple[float, float, float, str]]] = {}
+    for spec in target_specs:
+        metadata = getattr(spec, "metadata", None)
+        if not isinstance(metadata, Mapping):
+            continue
+        if metadata.get("target_role") != "population_age":
+            continue
+        if metadata.get("geography_scope") != "state":
+            continue
+        if metadata.get("congressional_district_geoid"):
+            continue
+        groupby_dimension = metadata.get("ledger_layout_groupby_dimension")
+        if (
+            isinstance(groupby_dimension, str)
+            and "congressional_district" in groupby_dimension
+        ):
+            continue
+        state_fips = metadata.get("state_fips")
+        if not state_fips:
+            continue
+        lower = _as_bound(metadata.get("age_lower_bound", "-inf"))
+        upper = _as_bound(metadata.get("age_upper_bound", "inf"))
+        value = float(spec.value)
+        bands_by_state.setdefault(str(state_fips).zfill(2), []).append(
+            (lower, upper, value, str(getattr(spec, "name", "")))
+        )
+
+    if not bands_by_state:
+        return pd.DataFrame(columns=["state_fips", "population"])
+
+    rows: list[dict[str, object]] = []
+    for state_fips, bands in sorted(bands_by_state.items()):
+        ordered = sorted(bands, key=lambda item: (item[0], item[1]))
+        first_lower = ordered[0][0]
+        if math.isnan(first_lower) or first_lower != 0.0:
+            raise RuntimeError(
+                f"State population_age targets for state_fips {state_fips!r} "
+                f"must start at age 0 (lowest lower bound: {first_lower!r})."
+            )
+        prev_upper: float | None = None
+        total = 0.0
+        for lower, upper, value, name in ordered:
+            if (
+                math.isnan(lower)
+                or math.isnan(upper)
+                or not math.isfinite(value)
+                or value < 0.0
+                or upper <= lower
+            ):
+                raise RuntimeError(
+                    f"State population_age target {name!r} for state_fips "
+                    f"{state_fips!r} has invalid bounds/value "
+                    f"([{lower!r}, {upper!r}), value={value!r})."
+                )
+            if prev_upper is not None:
+                if lower != prev_upper:
+                    kind = "overlap" if lower < prev_upper else "gap"
+                    raise RuntimeError(
+                        f"State population_age targets for state_fips "
+                        f"{state_fips!r} have an age-band {kind} between "
+                        f"{prev_upper!r} and {lower!r} (target {name!r}); "
+                        "cannot derive a total state population without a "
+                        "disjoint exhaustive partition of [0, inf)."
+                    )
+            prev_upper = upper
+            total += value
+        if prev_upper is None or not (math.isinf(prev_upper) and prev_upper > 0):
+            raise RuntimeError(
+                f"State population_age targets for state_fips {state_fips!r} "
+                f"do not extend to +inf (highest upper bound: {prev_upper!r})."
+            )
+        if total <= 0.0:
+            raise RuntimeError(
+                f"State population_age targets for state_fips {state_fips!r} "
+                f"sum to non-positive population {total!r}."
+            )
+        rows.append({"state_fips": state_fips, "population": total})
+    return pd.DataFrame(rows, columns=["state_fips", "population"])
+
+
 def _with_medicaid_take_up_outputs(
     frame: Frame,
     target_specs: tuple,
@@ -5577,6 +5890,7 @@ def _with_medicaid_take_up_outputs(
             f"({US_MEDICAID_ENROLLMENT_TARGET_TABLE}); none were compiled from "
             "the ledger facts."
         )
+    state_population_targets = _state_population_target_table(target_specs)
     eligibility = _medicaid_person_eligibility(
         frame,
         simulation=simulation,
@@ -5591,6 +5905,9 @@ def _with_medicaid_take_up_outputs(
         state_targets=target_table,
         seed=seed,
         substitutions=substitutions,
+        state_population_targets=(
+            None if state_population_targets.empty else state_population_targets
+        ),
     )
 
 
@@ -8227,12 +8544,10 @@ class _PostExportPooling:
     replace, in every worker and for the scorer's own checks, the engine, the
     batch dataset and the reform builder; each must be importable by name in a
     spawned worker. ``None`` keeps policyengine-us's ``Microsimulation``,
-    :func:`_post_export_dataset` and ``build_post_export_reform``.
-    ``resources`` is the record of the plan the settings came from (the
-    machine's memory and cores, the batch size and each worker's planned
-    peak for it, the budget and the planned peak), which the execution
-    record carries. (A plain class, for the reason
-    :class:`_PostExportScoringPlan` gives.)
+    :func:`_post_export_dataset` and ``build_post_export_reform``. The plan
+    the settings came from is the run's resource plan's
+    (``post_export_workers``, tracker task 1.8 · 4), not this class's. (A
+    plain class, for the reason :class:`_PostExportScoringPlan` gives.)
     """
 
     def __init__(
@@ -8243,7 +8558,6 @@ class _PostExportPooling:
         microsimulation_cls=None,
         dataset_from_frame=None,
         reform_builder=None,
-        resources: Mapping[str, object] | None = None,
     ) -> None:
         if not isinstance(settings, WorkerPoolSettings):
             raise TypeError("Pooled post-export scoring needs WorkerPoolSettings.")
@@ -8254,28 +8568,28 @@ class _PostExportPooling:
         self.microsimulation_cls = microsimulation_cls
         self.dataset_from_frame = dataset_from_frame
         self.reform_builder = reform_builder
-        self.resources = None if resources is None else dict(resources)
 
 
-def _post_export_pooling_from_environment(
+def _post_export_worker_plan_from_environment(
     environment: Mapping[str, str] = os.environ,
     *,
     total_memory_bytes: int | None = None,
     usable_cores: int | None = None,
     maximum_batch_size: int | None = None,
-) -> _PostExportPooling | None:
-    """The post-export pool for this machine and ``MICROCOSM_POST_EXPORT_WORKERS``.
+) -> PostExportWorkerPlan:
+    """The post-export worker plan for this machine and
+    ``MICROCOSM_POST_EXPORT_WORKERS``.
 
     Pooled scoring is the default, with the worker count and limits of
     ``plan_post_export_workers`` (tracker decision 1.4 · 6, with the memory
     figures Anthony set), each worker planned for batches of up to
-    ``maximum_batch_size`` households; ``serial`` returns ``None``, which
-    scores in this process. Prints the plan: the workers, the planned peak
-    beside the memory budget, each worker's cap. A value that is not a
-    setting, or a machine too small for one worker, stops the command, which
-    certification and the export probe do before they load the H5.
-    ``total_memory_bytes`` and ``usable_cores`` replace the machine's
-    readings, for tests.
+    ``maximum_batch_size`` households; ``serial`` scores in this process
+    (:func:`_post_export_pooling` starts no pool for it). Prints the plan:
+    the workers, the planned peak beside the memory budget, each worker's
+    cap. A value that is not a setting, or a machine too small for one
+    worker, stops the command, which certification and the export probe do
+    before they load the H5. ``total_memory_bytes`` and ``usable_cores``
+    replace the machine's readings, for tests.
     """
     try:
         plan = plan_post_export_workers(
@@ -8287,10 +8601,37 @@ def _post_export_pooling_from_environment(
     except PostExportWorkersError as error:
         raise SystemExit(str(error)) from None
     print(plan.describe(), flush=True)
+    return plan
+
+
+def _post_export_pooling(plan: PostExportWorkerPlan) -> _PostExportPooling | None:
+    """The post-export pool ``plan`` starts; ``None`` when it scores serially."""
     if plan.serial:
         return None
-    return _PostExportPooling(
-        plan.pool_settings(), chosen_by=plan.chosen_by, resources=plan.record()
+    return _PostExportPooling(plan.pool_settings(), chosen_by=plan.chosen_by)
+
+
+def _release_resource_plan(
+    budget: host_resources.ResourceBudget,
+    *,
+    options: object | None,
+    maximum_microsim_batch_size: int | None,
+    post_export_workers: PostExportWorkerPlan | None = None,
+) -> dict[str, object]:
+    """One run's resource plan (tracker task 1.8 · 4): the build run's, which
+    its telemetry and its record carry, or certification's, with the
+    post-export workers it chose. ``options`` are the run's parsed arguments,
+    which tell ``--memory-budget`` and ``--max-cores`` from their variables;
+    certification takes neither option."""
+    return run_resource_plan(
+        budget,
+        options=options,
+        batch_size=BatchSize(
+            "--maximum-microsim-batch-size", maximum_microsim_batch_size
+        ),
+        post_export_workers=(
+            None if post_export_workers is None else post_export_workers.record()
+        ),
     )
 
 
@@ -8962,7 +9303,6 @@ class _PooledPostExportScorer(_HouseholdBatchedPostExportScorer):
             "certifying_process_footprint_bytes_at_pool_start": (
                 self._footprint_at_pool_start
             ),
-            "resources": self._pooling.resources,
             # Why the merged baseline pass fell back to each consumer's own
             # pass, if it did.
             "merged_baseline_fallback": self._merged_fallback_reason,
@@ -12465,6 +12805,22 @@ def _load_ssi_take_up_prior_weight_basis(
         ) from error
 
 
+def _attach_medicaid_stage_time_diagnostics(
+    final_diagnostics: dict[str, object],
+    stage_diagnostics: Mapping[str, object],
+) -> dict[str, object]:
+    """Attach stage-time Medicaid diagnostics onto a non-quarantined final payload.
+
+    Preserves the empty ``{}`` quarantine contract when final evaluation was
+    skipped or quarantined under microcosm#547, while ensuring every normal
+    release persists the stage-time saturation, rate-clipping, and population-
+    scaling surface inside ``us_medicaid_take_up.json`` (microcosm#1656).
+    """
+    if not final_diagnostics:
+        return final_diagnostics
+    return {**final_diagnostics, "stage_time": dict(stage_diagnostics)}
+
+
 def _final_medicaid_diagnostics_or_quarantine(
     *,
     ssi_law_degraded: bool,
@@ -12692,13 +13048,20 @@ def _select_target_surface(
     drops every spec ``is_congressional_district_target`` classifies as
     congressional-district (CD geography rows and rows sourced from the SOI
     CD file, whatever their geography), which leaves the country and state
-    rows of every family. The target-parity and profile-coverage gates run on
-    the full compiled surface before this selection, so a dropped family is
-    still proven compiled.
+    rows of every family. It also drops the rows that a known gap of
+    ``us/cross_grain_declarations.json`` holds out of the national solve
+    (microcosm#1760); the receipt counts them apart, and only when there are
+    any. The target-parity and profile-coverage gates run on the full compiled
+    surface before this selection, so a dropped family is still proven
+    compiled.
     """
 
+    from microcosm.build.us_runtime.fiscal_targets import (
+        us_target_is_held_out_known_gap,
+    )
     from microcosm.build.us_runtime.target_sets import (
         CONGRESSIONAL_DISTRICT_PREDICATE,
+        HELD_OUT_KNOWN_GAP_PREDICATE,
         NATIONAL_PRODUCT,
         us_target_set_declaration,
     )
@@ -12713,16 +13076,38 @@ def _select_target_surface(
         us_target_set_declaration(NATIONAL_PRODUCT, mode),
         specs,
         predicates={
-            CONGRESSIONAL_DISTRICT_PREDICATE: _target_is_congressional_district
+            CONGRESSIONAL_DISTRICT_PREDICATE: _target_is_congressional_district,
+            HELD_OUT_KNOWN_GAP_PREDICATE: us_target_is_held_out_known_gap,
         },
     ).specs
     if not kept:
         raise ValueError(f"Target surface {mode!r} keeps no targets.")
+    kept_ids = {id(spec) for spec in kept}
+    dropped = [spec for spec in specs if id(spec) not in kept_ids]
+    # Each dropped row is counted by the exclusion that names it, a district
+    # row first. A dropped row that neither names is refused, so the receipt
+    # stays exact if the mode gains a clause that drops other rows.
+    districts = [spec for spec in dropped if _target_is_congressional_district(spec)]
+    held_out = [
+        spec
+        for spec in dropped
+        if not _target_is_congressional_district(spec)
+        and us_target_is_held_out_known_gap(spec)
+    ]
+    unnamed = len(dropped) - len(districts) - len(held_out)
+    if unnamed:
+        raise ValueError(
+            f"Target surface {mode!r} dropped {unnamed} target(s) that neither "
+            "of its exclusions names."
+        )
     return kept, {
         "mode": mode,
         "compiled_targets": len(specs),
         "calibrated_targets": len(kept),
-        "dropped_congressional_district_targets": len(specs) - len(kept),
+        "dropped_congressional_district_targets": len(districts),
+        # Present only when a known gap holds rows out, so the receipt of a
+        # surface with none is unchanged.
+        **({"held_out_known_gap_targets": len(held_out)} if held_out else {}),
     }
 
 
@@ -13214,7 +13599,8 @@ def _exact_k_frozen_register_fit_gate(
 
     The comparison re-scores both artifacts from their per-target rows with
     the same capped, concept-budget-weighted loss used by the release solve.
-    Target-surface fingerprint equality is checked before this gate is called;
+    The target names and values hashes are compared with the recorded
+    fingerprint and the incumbent's before this gate is called;
     exact row-set, value, and loss-vector checks here make that binding
     executable rather than trusting summary scalars from the incumbent file.
     """
@@ -14311,6 +14697,7 @@ def _build_manifests(
     built_at: str | None = None,
     runtime_versions: Mapping[str, str] | None = None,
     certification: Mapping[str, object] | None = None,
+    resource_plan: Mapping[str, object] | None = None,
     stage_resource_use: Mapping[str, object] | None = None,
 ) -> None:
     dataset_path = artifact_root / dataset_filename
@@ -14458,6 +14845,9 @@ def _build_manifests(
         **({"certification": dict(certification)} if certification is not None else {}),
         "runtime": runtime,
         "timing": timing_payload,
+        # The build run's and certification's resource plans, run metadata
+        # (tracker task 1.8 · 4).
+        **({"resource_plan": dict(resource_plan)} if resource_plan is not None else {}),
         # Each stage's memory footprint and CPU time: run metadata, like
         # timing (microcosm.build.stage_resource_use).
         **(
@@ -14727,6 +15117,11 @@ def _build_manifests(
             },
             "timing": timing_payload,
             **(
+                {"resource_plan": dict(resource_plan)}
+                if resource_plan is not None
+                else {}
+            ),
+            **(
                 {"stage_resource_use": dict(stage_resource_use)}
                 if stage_resource_use is not None
                 else {}
@@ -14899,6 +15294,18 @@ def _build_manifests(
                 _sha256(release_dir / "us_ssi_take_up.json"),
                 kind="diagnostics",
                 revision=release_id,
+            ),
+            **(
+                {
+                    "us_aca_take_up": _artifact_entry(
+                        "us_aca_take_up.json",
+                        _sha256(release_dir / "us_aca_take_up.json"),
+                        kind="diagnostics",
+                        revision=release_id,
+                    )
+                }
+                if (release_dir / "us_aca_take_up.json").exists()
+                else {}
             ),
             **(
                 {
@@ -15420,10 +15827,11 @@ def _finish_build_folder_release(
     names the release (the directory's name) and the build (``build``, the
     build ID) in both, moves the build's details to the release manifest's
     top level and drops each artifact's ``revision`` (microcosm#1570). The
-    release contract is left to ``microcosm-publish-release-build``, whose
-    preflight runs it (the evidence contract for an evidence-tier build), as
-    the tagged path left it to its publisher: a diagnostic run's output is
-    written, not refused at its end.
+    release contract runs next, in the build checks certification runs
+    (:func:`~microcosm.data.build_checks.complete_build_checks`, the
+    evidence contract for an evidence-tier build); the release-contract
+    golden fixtures freeze this function's output, before those checks add
+    their record.
 
     Returns:
         The commands that publish the build into its own folder of the
@@ -15533,6 +15941,12 @@ def _exact_k_ladder_manifest_payload(
         pool_receipt["worker_execution_authentication"] = dict(
             worker_execution_authentication
         )
+    # The exact-k fingerprint: the target names and values, which stay equal
+    # while the full target-set hash may change. A target set without them is
+    # refused rather than recorded as null.
+    target_set_fingerprint = _compared_target_set_hashes(
+        target_surface, owner="The exact-k build's target set"
+    )
     payload = exact_k_ladder_manifest_payload(
         outcome,
         k=int(args.exact_k),
@@ -15546,7 +15960,8 @@ def _exact_k_ladder_manifest_payload(
         },
         frozen_target_register={
             "ledger_artifact": dict(ledger_artifact),
-            "target_surface_sha256": target_surface.get("sha256"),
+            "target_names_sha256": target_set_fingerprint["names_sha256"],
+            "target_values_sha256": target_set_fingerprint["values_sha256"],
             "target_loss_basis": dict(target_loss_basis),
             "incumbent_diagnostics_sha256": incumbent_diagnostics_sha256,
             "incumbent_fit": {
@@ -15728,6 +16143,9 @@ US_STAGING_RESULT_FILES: Mapping[str, _StagedResultFile] = {
         "build_metadata", "non_row_level", _AGGREGATE_ROWS
     ),
     US_STORED_INPUTS_EVIDENCE_KEY: _StagedResultFile("validation_summary"),
+    "us_aca_take_up": _StagedResultFile(
+        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
+    ),
     "us_medicaid_take_up": _StagedResultFile(
         "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
     ),
@@ -17039,9 +17457,10 @@ US_BUILD_RECORD_KIND = "microcosm_us_national_build_record"
 #: dropped the tier: a build has no release, no ``evidence_release`` setting
 #: and no owner patterns, and its own directory is ``layout.build_dir``; it
 #: lists the failures of the written H5's own checks apart, as
-#: ``artifact_integrity_failures`` (microcosm#1585 item 11). A record of
-#: another schema is certified with the code that built it.
-US_BUILD_RECORD_SCHEMA_VERSION = 3
+#: ``artifact_integrity_failures`` (microcosm#1585 item 11). Schema 4 added
+#: the build run's resource plan (``resource_plan``, tracker task 1.8 · 4).
+#: A record of another schema is certified with the code that built it.
+US_BUILD_RECORD_SCHEMA_VERSION = 4
 #: The options of the build that its post-export checks read. Certification
 #: takes them from the record, never from its own command line, so a build is
 #: certified exactly as it was configured. The tier is certification's own
@@ -17226,10 +17645,12 @@ def _us_build_record(
     medicaid_take_up_diagnostics: Mapping[str, object],
     snap_state_take_up_diagnostics: Mapping[str, object],
     timing: Mapping[str, object],
+    resource_plan: Mapping[str, object],
     staging: Mapping[str, object],
     staging_settings: Mapping[str, object],
     stage_resource_use: Sequence[Mapping[str, object]] = (),
     sample: Mapping[str, object] | None = None,
+    aca_take_up_diagnostics: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """What certification needs of a finished build, as strict JSON.
 
@@ -17361,8 +17782,12 @@ def _us_build_record(
             "participation": take_up_participation,
             "medicaid": medicaid_take_up_diagnostics,
             "snap_state": snap_state_take_up_diagnostics,
+            **({"aca": aca_take_up_diagnostics} if aca_take_up_diagnostics else {}),
         },
         "timing": dict(timing),
+        # The build run's resource plan: run metadata, which certification
+        # writes into the manifests beside its own (tracker task 1.8 · 4).
+        "resource_plan": dict(resource_plan),
         # Each stage the build run ended: its memory footprint and CPU time
         # (microcosm.build.stage_resource_use), for the manifests.
         "stage_resource_use": [dict(entry) for entry in stage_resource_use],
@@ -17443,6 +17868,7 @@ class _USBuildRecord:
         )
         self.n_households = int(payload["n_households"])
         self.timing = dict(payload["timing"])
+        self.resource_plan = dict(payload["resource_plan"])
         # A record written before stages' resource use was recorded has none.
         self.stage_resource_use = [
             dict(entry) for entry in payload.get("stage_resource_use", [])
@@ -17587,6 +18013,7 @@ US_CERTIFICATION_OUTPUT_FILES = (
     "us_population_structure_holdout.json",
     "us_source_coverage.json",
     "us_take_up_participation.json",
+    "us_aca_take_up.json",
     "us_medicaid_take_up.json",
     "us_snap_state_take_up.json",
     "build_manifest.json",
@@ -17669,6 +18096,28 @@ def _certify_parser() -> argparse.ArgumentParser:
         help=(
             "Local root for the certification's version 2 staging run files, "
             "which go to <dir>/runs/<run id>/. Defaults to <build_dir>/staging."
+        ),
+    )
+    parser.add_argument(
+        ALLOW_INCOMPLETE_REFORM_VALIDATION,
+        action="store_true",
+        help=(
+            "Certify a build made with --skip-reform-validation or "
+            "--skip-out-of-sample-reforms, which certification otherwise "
+            "refuses before it scores anything: the dashboard would show no "
+            "reform rows, or blank out-of-sample ones, for it. The build "
+            "manifest records the override."
+        ),
+    )
+    parser.add_argument(
+        ALLOW_MISSING_STAGING,
+        action="store_true",
+        help=(
+            "Certify a build whose progress uploads, or whose certification's, "
+            "never reached the staging repository, which certification "
+            "otherwise refuses: the build was never on the staging dashboard. "
+            "The build manifest records the override. A build or a "
+            "certification that declared --no-staging needs no override."
         ),
     )
     return parser
@@ -17893,9 +18342,10 @@ class _Certification:
     """What certification chose and where it runs (microcosm#1585 item 11).
 
     The tier and its owner patterns; the release directory it places the
-    build in and the ID it publishes the build under; and the commit it
-    certifies at, with the paths changed since the build's. (A plain class,
-    for the reason :class:`_RecordedCalibrationResult` gives.)
+    build in and the ID it publishes the build under; the commit it
+    certifies at, with the paths changed since the build's; and the
+    overrides of the build checks it was given. (A plain class, for the
+    reason :class:`_RecordedCalibrationResult` gives.)
     """
 
     def __init__(
@@ -17909,6 +18359,8 @@ class _Certification:
         build: str,
         commit: str,
         changed_since_build: Sequence[str],
+        allow_incomplete_reform_validation: bool = False,
+        allow_missing_staging: bool = False,
     ) -> None:
         self.evidence_release = bool(evidence_release)
         self.owner_patterns = tuple(owner_patterns)
@@ -17918,6 +18370,10 @@ class _Certification:
         self.build = build
         self.commit = commit
         self.changed_since_build = tuple(changed_since_build)
+        self.allow_incomplete_reform_validation = bool(
+            allow_incomplete_reform_validation
+        )
+        self.allow_missing_staging = bool(allow_missing_staging)
 
     def manifest_block(self, record: _USBuildRecord) -> dict[str, object]:
         """Both manifests' ``certification`` block, beside the build's ``code``.
@@ -18023,6 +18479,13 @@ def certify_main(argv: Sequence[str] | None = None) -> None:
     built with, so the checks and the manifests are the build's own code and
     score the H5 on the versions its manifests name. A build certified at
     either tier is refused: a certified build is never changed.
+    A build whose progress uploads never reached the staging repository is
+    refused before it is placed, and one made with ``--skip-reform-validation``
+    or ``--skip-out-of-sample-reforms`` before it is scored, unless
+    ``--allow-missing-staging`` or ``--allow-incomplete-reform-validation``
+    says to go on; once the manifests are written the build checks run
+    (:func:`~microcosm.data.build_checks.complete_build_checks`) and the
+    build manifest records them, with the overrides given.
     Certification opens its own staging run where the build staged
     (:func:`_certify_progress`) and marks it failed if it does not finish.
     A SIGTERM is recorded as a termination, as in :func:`main`, and the
@@ -18054,6 +18517,14 @@ def _certify_main_with_close_out(argv: Sequence[str] | None) -> None:
             "Build on the full base to certify a release."
         )
     _refuse_reopening_the_builds_staging_run(args, record)
+    if not args.allow_missing_staging and staging_block_undelivered(record.staging):
+        raise SystemExit(
+            f"Build {record.build}: its record's staging block shows its "
+            "progress uploads never reached the staging repository, so the "
+            "build never appeared on the staging dashboard. Build it again "
+            f"with staging reaching its repository, or certify it with "
+            f"{ALLOW_MISSING_STAGING}, which the build manifest records."
+        )
     failures = _recorded_release_gate_failures(record.payload)
     owner_patterns: tuple[tuple[str, str], ...] = ()
     owners_file_sha256: str | None = None
@@ -18129,9 +18600,22 @@ def _certify_main_with_close_out(argv: Sequence[str] | None) -> None:
     _refuse_reusing_a_certified_build(record.release_root)
     # Pooled post-export scoring is the default; a bad setting, or a machine
     # too small for one worker, stops here, before the build is placed.
-    post_export_pooling = _post_export_pooling_from_environment(
+    post_export_workers = _post_export_worker_plan_from_environment(
         maximum_batch_size=_recorded_maximum_batch_size(record)
     )
+    post_export_pooling = _post_export_pooling(post_export_workers)
+    # Certification's own resource plan, with the workers it chose, beside the
+    # build run's (tracker task 1.8 · 4). It reads the budget the worker plan
+    # read, and the batch size the build recorded.
+    resource_plans = {
+        "build": record.resource_plan,
+        "certification": _release_resource_plan(
+            post_export_workers.budget,
+            options=None,
+            maximum_microsim_batch_size=record.settings["maximum_microsim_batch_size"],
+            post_export_workers=post_export_workers,
+        ),
+    }
     certification = _Certification(
         evidence_release=args.evidence_release,
         owner_patterns=owner_patterns,
@@ -18145,6 +18629,8 @@ def _certify_main_with_close_out(argv: Sequence[str] | None) -> None:
         ),
         commit=head,
         changed_since_build=changed_since_build,
+        allow_incomplete_reform_validation=args.allow_incomplete_reform_validation,
+        allow_missing_staging=args.allow_missing_staging,
     )
     _place_build_for_certification(record, certification.release_dir)
     run_id = args.staging_run_id or (
@@ -18157,6 +18643,7 @@ def _certify_main_with_close_out(argv: Sequence[str] | None) -> None:
         candidate_id=record.build,
         release_id=certification.build,
         run_kind="certification",
+        resource_plan=resource_plans["certification"],
         record_stage_resources=True,
     )
     telemetry: _BuildProgress | None = None
@@ -18173,6 +18660,7 @@ def _certify_main_with_close_out(argv: Sequence[str] | None) -> None:
             certification=certification,
             telemetry=telemetry,
             post_export_pooling=post_export_pooling,
+            resource_plan=resource_plans,
         )
     except BaseException as error:
         try:
@@ -18190,6 +18678,11 @@ def _certify_main_with_close_out(argv: Sequence[str] | None) -> None:
         raise
 
 
+#: The certification command, as the build manifest's record of the build
+#: checks names it.
+US_CERTIFY_COMMAND = "tools/certify_us_national_build.py"
+
+
 def _certify_command(release_root: Path, *, evidence_release: bool = False) -> str:
     """The command that certifies the build in ``release_root``.
 
@@ -18203,7 +18696,7 @@ def _certify_command(release_root: Path, *, evidence_release: bool = False) -> s
             "run",
             "--no-sync",
             "python",
-            "tools/certify_us_national_build.py",
+            US_CERTIFY_COMMAND,
             str(release_root),
             *(["--evidence-release"] if evidence_release else []),
         ]
@@ -18823,7 +19316,13 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     _ACTIVE_EMITTER = None
     _ACTIVE_PROGRESS = None
     args = _parse_args(argv)
-    host_resources.report_resource_budget(args)
+    # The build run's resource plan (tracker task 1.8 · 4): its telemetry
+    # run's first event carries it, and its record hands it to certification.
+    build_resource_plan = _release_resource_plan(
+        host_resources.report_resource_budget(args),
+        options=args,
+        maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+    )
     build_started = time.perf_counter()
     attempt_started_at = datetime.now(UTC)
     run_id = _telemetry_run_id(args, timestamp=attempt_started_at)
@@ -18835,6 +19334,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         candidate_id=args.release_id,
         release_id=args.release_id if not is_dry_run else None,
         run_kind="dry_run" if is_dry_run else "release",
+        resource_plan=build_resource_plan,
         record_stage_resources=True,
     )
     _ACTIVE_EMITTER.transition_stage(
@@ -19975,7 +20475,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     if telemetry is not None:
         telemetry.stage(
             "relationship_inputs",
-            message=("Deriving household-head and marital-status inputs from ASEC."),
+            message=(
+                "Deriving household-head, marital-status and partner inputs from ASEC."
+            ),
         )
     if pool_frame is None:
         base_frame = with_us_relationship_inputs(
@@ -20845,11 +21347,13 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             "source_inputs",
             message="Materializing ACA marketplace source outputs.",
         )
+    aca_take_up_diagnostics: dict[str, object] = {}
     base_frame = _with_aca_marketplace_source_outputs(
         base_frame,
         target_specs,
         seed=args.seed,
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+        diagnostics_out=aca_take_up_diagnostics,
     )
     health_input_gate = _shadow_frame_gate(
         "us_national_health_input",
@@ -20903,6 +21407,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             )
         ),
     )
+    medicaid_stage_take_up_diagnostics = medicaid_take_up_diagnostics
     medicaid_pass_record = medicaid_pass_records[0] if medicaid_pass_records else None
     del medicaid_pass_records
     medicaid_take_up_gate = shadow_gate(
@@ -21813,6 +22318,10 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         )
     )
     del medicaid_pass_record
+    medicaid_take_up_diagnostics = _attach_medicaid_stage_time_diagnostics(
+        medicaid_take_up_diagnostics,
+        medicaid_stage_take_up_diagnostics,
+    )
     # The quarantine line follows the SSI law check, which a sample build
     # records as information; a crashed evaluation still fails it.
     early_terminal_gate_failures.extend(
@@ -21966,15 +22475,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         )
         if args.incumbent_diagnostics is not None:
             current_target_surface = target_surface_payload(result)
-            if (
-                args.exact_k is not None
-                and current_target_surface.get("sha256")
-                != args.frozen_target_surface_sha256
-            ):
-                raise ValueError(
-                    "Exact-k target surface does not match the frozen register: "
-                    f"got {current_target_surface.get('sha256')}, expected "
-                    f"{args.frozen_target_surface_sha256}."
+            if args.exact_k is not None:
+                _assert_exact_k_target_names_and_values_match(
+                    current_target_surface,
+                    recorded_names_sha256=args.frozen_target_names_sha256,
+                    recorded_values_sha256=args.frozen_target_values_sha256,
                 )
             _assert_incumbent_target_surface_matches(
                 current_target_surface,
@@ -22837,7 +23342,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             take_up_participation=us_take_up_participation_diagnostics(export_frame),
             medicaid_take_up_diagnostics=medicaid_take_up_diagnostics,
             snap_state_take_up_diagnostics=snap_state_take_up_diagnostics,
+            aca_take_up_diagnostics=aca_take_up_diagnostics or None,
             timing=timing,
+            resource_plan=build_resource_plan,
             staging=_staging_manifest_block(telemetry),
             staging_settings={
                 "no_staging": bool(args.no_staging),
@@ -22881,6 +23388,8 @@ def _record_certification_failures(
     record: _USBuildRecord,
     certification: _Certification,
     failures: Sequence[str],
+    *,
+    step: str | None = None,
 ) -> Path:
     """Add the gate failures one certification found to the build's register.
 
@@ -22893,7 +23402,8 @@ def _record_certification_failures(
     attempts and any that name no record (review of #1676). Written before
     the certified tier refuses, or the evidence tier checks owners, so the
     build is no reference while no certification has shipped it
-    (:func:`_failed_build_holding`).
+    (:func:`_failed_build_holding`). ``step`` names the step that found the
+    failures when it is not a gate (:data:`US_BUILD_CHECKS_STEP`).
     """
 
     path = Path(record.release_root) / US_CERTIFICATION_FAILURES_FILENAME
@@ -22917,6 +23427,7 @@ def _record_certification_failures(
             "tier": "evidence" if certification.evidence_release else "certified",
             "commit": certification.commit,
             "recorded_at": datetime.now(UTC).isoformat(),
+            **({"step": step} if step is not None else {}),
             "failures": [str(failure) for failure in failures],
         }
     )
@@ -22960,6 +23471,7 @@ def _certify_us_build(
     certification: _Certification,
     telemetry: _BuildProgress | None = None,
     post_export_pooling: _PostExportPooling | None = None,
+    resource_plan: Mapping[str, object] | None = None,
 ) -> None:
     """Run a finished build's post-export checks and write its manifests.
 
@@ -22979,11 +23491,35 @@ def _certify_us_build(
     ``post_export_pooling`` the post-export stages' baseline passes run in
     this process and their reform passes in the shared worker pool
     (``_PooledPostExportScorer``); without it, every pass runs in this
-    process.
+    process. ``resource_plan`` holds the build run's and certification's
+    resource plans, which both manifests record as run metadata (tracker
+    task 1.8 · 4).
+
+    A build made with ``--skip-reform-validation`` or
+    ``--skip-out-of-sample-reforms`` is refused before anything is scored,
+    unless ``certification`` was told to go on. Once both manifests are
+    written, the build checks run on the release directory
+    (:func:`~microcosm.data.build_checks.complete_build_checks`): the
+    reform-validation and staging refusals, the release contract of the
+    tier, data checks included, and the record in the build manifest that
+    they ran, with the overrides given. If they refuse the build, or stop
+    before they finish, both manifests stay without that record, so the
+    scored build is kept: ``microcosm-publish-release-build`` runs the checks
+    again for it, after a fix to the file or the contract at fault, and takes
+    the reform-validation and staging overrides. The attempt joins the
+    build's ``certification_failures.json``, so its files are no reference
+    for a later build; if that file cannot be written, the release manifest
+    is removed instead, so the certification is unfinished and may run
+    again.
     """
 
     certify_started = time.perf_counter()
     args = record.certify_args(evidence_release=certification.evidence_release)
+    _refuse_an_incomplete_reform_validation(
+        record.build,
+        args,
+        allowed=certification.allow_incomplete_reform_validation,
+    )
     release_id = certification.build
     release_dir = certification.release_dir
     artifact_root = record.artifact_root
@@ -23043,6 +23579,7 @@ def _certify_us_build(
     fsa_target_receipt = source_coverage["fsa_student_loan_target_receipt"]
     medicaid_take_up_diagnostics = record.take_up["medicaid"]
     snap_state_take_up_diagnostics = record.take_up["snap_state"]
+    aca_take_up_diagnostics = record.take_up.get("aca")
     # Route A remediation (microcosm#956): every post-export stage below (the
     # smoke, reform validation, demographics) scores THIS file through one
     # household-batched scorer instead of one whole-pool Microsimulation each.
@@ -23351,6 +23888,11 @@ def _certify_us_build(
         medicaid_take_up_diagnostics,
         release_dir / "us_medicaid_take_up.json",
     )
+    if aca_take_up_diagnostics:
+        write_us_aca_take_up_diagnostics(
+            aca_take_up_diagnostics,
+            release_dir / "us_aca_take_up.json",
+        )
     # us_ssi_take_up.json was already written the moment the final
     # measurement existed, ahead of the integrity and delivery gates
     # (microcosm#507/#508) — nothing mutates the dict in between.
@@ -23396,6 +23938,11 @@ def _certify_us_build(
             "us_medicaid_take_up",
             release_dir / "us_medicaid_take_up.json",
         )
+        if aca_take_up_diagnostics:
+            telemetry.attach_artifact(
+                "us_aca_take_up",
+                release_dir / "us_aca_take_up.json",
+            )
         telemetry.attach_artifact(
             "us_ssi_take_up",
             release_dir / "us_ssi_take_up.json",
@@ -23477,6 +24024,7 @@ def _certify_us_build(
         built_at=record.built_at,
         runtime_versions=record.runtime,
         certification=certification.manifest_block(record),
+        resource_plan=resource_plan,
         stage_resource_use=_certified_stage_resource_use(record, telemetry),
     )
     # Both manifests name the release and this build, in the build-folder
@@ -23488,6 +24036,80 @@ def _certify_us_build(
         artifact_root=artifact_root,
         evidence_release=args.evidence_release,
     )
+    try:
+        contract_warnings = complete_build_checks(
+            release_dir,
+            command=US_CERTIFY_COMMAND,
+            artifact_root=artifact_root,
+            evidence_release=args.evidence_release,
+            require_reform_validation=True,
+            allow_incomplete_reform_validation=(
+                certification.allow_incomplete_reform_validation
+            ),
+            allow_missing_staging=certification.allow_missing_staging,
+        )
+    except BaseException as stopped:
+        # The scored build keeps its manifests, without the record that its
+        # checks ran: upload runs them again for it (review of #1882), so a
+        # fix or an override needs no new scoring. The attempt joins the
+        # build's certification failures, so the kept manifests make its
+        # files no reference (_certification_checks_failed).
+        failures = (
+            list(stopped.failures)
+            if isinstance(stopped, ReleaseContractError)
+            else [
+                "its build checks stopped before they finished: "
+                f"{type(stopped).__name__}: {stopped}"
+            ]
+        )
+        try:
+            _record_certification_failures(
+                record, certification, failures, step=US_BUILD_CHECKS_STEP
+            )
+        except Exception as record_error:
+            # Without that attempt the kept manifests would read as a finished
+            # certification (review round 5 of #1882). Without the release
+            # manifest the certification is unfinished: it certifies nothing,
+            # and a rerun replaces both manifests.
+            try:
+                (release_dir / "release_manifest.json").unlink(missing_ok=True)
+                left = (
+                    "so release_manifest.json was removed: this certification "
+                    "is unfinished and may run again."
+                )
+            except OSError as unlink_error:
+                left = (
+                    "and release_manifest.json could not be removed either "
+                    f"({type(unlink_error).__name__}: {unlink_error}): remove "
+                    "it by hand, or the kept manifests read as a finished "
+                    "certification."
+                )
+            print(
+                "warning: could not add the refused build checks to "
+                f"{US_CERTIFICATION_FAILURES_FILENAME} "
+                f"({type(record_error).__name__}: {record_error}), {left}",
+                file=sys.stderr,
+            )
+            raise stopped from record_error
+        if not isinstance(stopped, ReleaseContractError):
+            raise
+        refused = stopped
+        raise SystemExit(
+            f"Build {release_id}: its checks refused it once it was scored. "
+            f"{refused} Both manifests stay, without the record that its "
+            "checks ran (build_checks in build_manifest.json), so the build "
+            "needs no new certification or scoring: "
+            "microcosm-publish-release-build runs these checks again when it "
+            "publishes the build, once the file or the release contract at "
+            f"fault is fixed, and takes {ALLOW_INCOMPLETE_REFORM_VALIDATION} "
+            f"and {ALLOW_MISSING_STAGING} for its reform-validation and "
+            f"staging refusals: {publication['publish_command']}. To certify "
+            "the build again instead, at the same tier (the other tier "
+            "refuses it), remove both manifests deliberately; that scores it "
+            "again."
+        ) from refused
+    for contract_warning in contract_warnings:
+        print(f"warning: release contract: {contract_warning}", file=sys.stderr)
     if telemetry is not None:
         telemetry.attach_artifact("build_manifest", release_dir / "build_manifest.json")
         telemetry.attach_artifact(
@@ -23502,6 +24124,34 @@ def _certify_us_build(
         artifact_root=artifact_root,
         publication=publication,
     )
+
+
+def _refuse_an_incomplete_reform_validation(
+    build: str, args: argparse.Namespace, *, allowed: bool
+) -> None:
+    """Refuse, before scoring, a build whose reform validation would be
+    missing (``--skip-reform-validation``) or would skip its out-of-sample
+    reforms (``--skip-out-of-sample-reforms``), unless ``allowed``."""
+
+    if allowed:
+        return
+    if args.skip_reform_validation:
+        raise SystemExit(
+            f"Build {build} was built with --skip-reform-validation, so its "
+            "release would carry no reform_validation.json and the dashboard "
+            "no reform rows. Build it again without the skip, or certify it "
+            f"with {ALLOW_INCOMPLETE_REFORM_VALIDATION}, which the build "
+            "manifest records."
+        )
+    if args.skip_out_of_sample_reforms:
+        raise SystemExit(
+            f"Build {build} was built with --skip-out-of-sample-reforms, so its "
+            "reform_validation.json would record out_of_sample_simulated=false "
+            "and the dashboard would show blank out-of-sample reforms. Build it "
+            "again without the skip, or certify it with "
+            f"{ALLOW_INCOMPLETE_REFORM_VALIDATION}, which the build manifest "
+            "records."
+        )
 
 
 def _run_as_script() -> None:

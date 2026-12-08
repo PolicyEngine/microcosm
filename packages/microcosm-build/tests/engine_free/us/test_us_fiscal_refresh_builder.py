@@ -44,6 +44,10 @@ from microcosm.frame import (
     WeightKind,
     Weights,
 )
+from test_support.microcosm_build.published_target_surfaces import (
+    published_national_build_ids,
+    published_national_target_surfaces,
+)
 from test_support.microcosm_diagnostics.json_schema import (
     load_strict_json,
     published_json_schema_errors,
@@ -254,6 +258,7 @@ def test_us_emitter_starts_before_dirty_worktree_refusal(monkeypatch) -> None:
             staging_run_id="observed-run",
             release_id="release-id",
             dry_run_gates_report=None,
+            maximum_microsim_batch_size=None,
         ),
     )
     monkeypatch.setattr(builder._ReleaseDryRun, "start", lambda args, argv: None)
@@ -2604,8 +2609,10 @@ def _exact_k_builder_argv(k: str, *, seed: int | None = 17) -> list[str]:
         "incumbent.json",
         "--incumbent-diagnostics-sha256",
         "d" * 64,
-        "--frozen-target-surface-sha256",
+        "--frozen-target-names-sha256",
         "e" * 64,
+        "--frozen-target-values-sha256",
+        "f" * 64,
         "--out",
         "out",
         "--release-id",
@@ -2632,6 +2639,52 @@ def test_builder_exact_k_parser_enforces_charter_and_explicit_seed(capsys) -> No
     assert parsed.exact_k == "N"
     assert parsed.seed == 17
     assert parsed.no_staging is True
+
+
+def test_builder_exact_k_parser_takes_the_recorded_target_name_and_value_hashes(
+    capsys,
+) -> None:
+    builder = _load_builder_module()
+
+    try:
+        parsed = builder._parse_args(_exact_k_builder_argv("20000"))
+    except SystemExit:
+        pytest.fail(
+            "the parser refused the recorded target name and value hashes: "
+            f"{capsys.readouterr().err}"
+        )
+
+    assert parsed.frozen_target_names_sha256 == "e" * 64
+    assert parsed.frozen_target_values_sha256 == "f" * 64
+
+
+@pytest.mark.parametrize(
+    ("flag", "replacement"),
+    (
+        ("--frozen-target-names-sha256", None),
+        ("--frozen-target-values-sha256", None),
+        ("--frozen-target-names-sha256", "E" * 64),
+        ("--frozen-target-values-sha256", "f" * 63),
+    ),
+)
+def test_builder_exact_k_parser_refuses_a_missing_or_malformed_target_hash(
+    capsys, flag: str, replacement: str | None
+) -> None:
+    builder = _load_builder_module()
+    argv = _exact_k_builder_argv("20000")
+    flag_position = argv.index(flag)
+    if replacement is None:
+        del argv[flag_position : flag_position + 2]
+    else:
+        argv[flag_position + 1] = replacement
+
+    with pytest.raises(SystemExit):
+        builder._parse_args(argv)
+
+    assert (
+        f"{flag} must be exactly 64 lowercase hexadecimal characters"
+        in capsys.readouterr().err
+    )
 
 
 def test_scf_education_debt_stage_is_opt_in_and_follows_auto_loans() -> None:
@@ -6972,7 +7025,9 @@ def _certify_a_failed_build_as_evidence(
         builder.certify_main([str(out)])
     assert "scorer_opened_on" not in captured
     assert not (out / "releases").exists()
-    builder.certify_main([str(out), "--evidence-release"])
+    builder.certify_main(
+        [str(out), "--evidence-release", "--allow-incomplete-reform-validation"]
+    )
 
     release_dir = out / "releases" / builder.US_EVIDENCE_RELEASE_ID
     evidence_build = builder._evidence_build_id(release_id)
@@ -7160,6 +7215,118 @@ def _run_dry_run_release(
         assert degenerate.passed is True
 
 
+def _assert_a_refused_certification_keeps_its_manifests(
+    builder, monkeypatch, *, captured, out: Path, release_dir: Path
+) -> None:
+    """Certification's final checks refuse the build it scored: here its
+    release contract does. Both manifests stay, without the record that the
+    build's checks ran, so upload runs those checks again for it and takes
+    the overrides: a fix to a file or to the contract, or an override, then
+    publishes the build without certifying or scoring it again (review of
+    #1882). A second certification is refused, as for any certified build.
+    """
+    from microcosm.data import contract
+
+    def refusing_contract(directory, *, artifact_root=None):
+        raise contract.ReleaseContractError(
+            Path(directory), ["a critical target missed its tolerance"]
+        )
+
+    monkeypatch.setattr(contract, "validate_release_dir", refusing_contract)
+
+    with pytest.raises(SystemExit) as refused:
+        builder.certify_main([str(out), "--allow-incomplete-reform-validation"])
+
+    message = str(refused.value)
+    assert "a critical target missed its tolerance" in message
+    assert "microcosm-publish-release-build" in message
+    assert "--allow-missing-staging" in message
+    assert "--allow-incomplete-reform-validation" in message
+    # The build was scored before its final checks ran.
+    assert captured["scorer_opened_on"] == captured["written_dataset"]
+    assert (release_dir / "release_manifest.json").is_file()
+    build_manifest = json.loads((release_dir / "build_manifest.json").read_text())
+    assert "build_checks" not in build_manifest
+    # The refusal joins the build's certification failures, so its files are
+    # no reference for a later build.
+    failures_path = out / builder.US_CERTIFICATION_FAILURES_FILENAME
+    assert failures_path.is_file()
+    last_attempt = json.loads(failures_path.read_text())["attempts"][-1]
+    assert last_attempt["step"] == "build_checks"
+    assert last_attempt["failures"] == ["a critical target missed its tolerance"]
+    assert builder._failed_build_holding(captured["written_dataset"]) is not None
+    # A second certification is refused, and says how the build goes on.
+    with pytest.raises(RuntimeError) as again:
+        builder.certify_main([str(out), "--allow-incomplete-reform-validation"])
+    assert "microcosm-publish-release-build" in str(again.value)
+
+    # Checks that stop before they finish are recorded the same way, once
+    # both manifests are removed by hand to certify the build again.
+    for name in ("release_manifest.json", "build_manifest.json"):
+        (release_dir / name).unlink()
+
+    def stopping_contract(directory, *, artifact_root=None):
+        raise RuntimeError("the disk filled while the checks ran")
+
+    monkeypatch.setattr(contract, "validate_release_dir", stopping_contract)
+    with pytest.raises(RuntimeError, match="the disk filled"):
+        builder.certify_main([str(out), "--allow-incomplete-reform-validation"])
+    assert (release_dir / "release_manifest.json").is_file()
+    last_attempt = json.loads(failures_path.read_text())["attempts"][-1]
+    assert last_attempt["step"] == "build_checks"
+    assert "the disk filled" in " ".join(last_attempt["failures"])
+
+    # A SIGTERM while they run is recorded too, and the command still exits
+    # 143, as for a SIGTERM anywhere else.
+    from microcosm.build.termination import BuildTerminatedError
+
+    for name in ("release_manifest.json", "build_manifest.json"):
+        (release_dir / name).unlink()
+
+    def terminated_contract(directory, *, artifact_root=None):
+        raise BuildTerminatedError()
+
+    monkeypatch.setattr(contract, "validate_release_dir", terminated_contract)
+    with pytest.raises(SystemExit) as terminated:
+        builder.certify_main([str(out), "--allow-incomplete-reform-validation"])
+    assert terminated.value.code == BuildTerminatedError.exit_code
+    last_attempt = json.loads(failures_path.read_text())["attempts"][-1]
+    assert last_attempt["step"] == "build_checks"
+    assert "BuildTerminatedError" in " ".join(last_attempt["failures"])
+
+    # Kept manifests without that attempt would read as a finished
+    # certification, so when the attempt cannot be written the release
+    # manifest goes: the certification is unfinished, certifies nothing, and
+    # may run again (review round 5 of #1882).
+    for name in ("release_manifest.json", "build_manifest.json"):
+        (release_dir / name).unlink()
+
+    def unwritable_register(*args, **kwargs):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(contract, "validate_release_dir", refusing_contract)
+    monkeypatch.setattr(builder, "_record_certification_failures", unwritable_register)
+    with pytest.raises(contract.ReleaseContractError):
+        builder.certify_main([str(out), "--allow-incomplete-reform-validation"])
+    assert not (release_dir / "release_manifest.json").exists()
+    assert builder._finished_release_manifest(release_dir) is None
+
+    # A filesystem remounted read-only refuses that removal too. The refusal
+    # still surfaces, rather than the removal's error, and the warning says
+    # to remove the release manifest by hand (review round 6 of #1882).
+    unlink = Path.unlink
+
+    def read_only_unlink(self, *args, **kwargs):
+        if self.name == "release_manifest.json" and self.exists():
+            raise OSError(30, "Read-only file system", str(self))
+        return unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", read_only_unlink)
+    with pytest.raises(contract.ReleaseContractError):
+        builder.certify_main([str(out), "--allow-incomplete-reform-validation"])
+    assert (release_dir / "release_manifest.json").is_file()
+
+
 def _run_green_register_release(
     builder,
     monkeypatch,
@@ -7172,6 +7339,7 @@ def _run_green_register_release(
     skipped_smoke: bool,
     stored_input_mode: str | None = None,
     evidence_failure: str | None = None,
+    checks_refused: bool = False,
 ) -> None:
     """Drive the harness's green register run through main() and check that
     both manifests bind the run's gate evidence (route A remediation PR-3).
@@ -7180,7 +7348,9 @@ def _run_green_register_release(
     into that otherwise green run; see :func:`_assert_stored_input_abort`.
     ``evidence_failure`` is the run's one release-gate failure, which an
     evidence-tier certification ships; see
-    :func:`_certify_a_failed_build_as_evidence`.
+    :func:`_certify_a_failed_build_as_evidence`. ``checks_refused`` has
+    certification's final checks refuse the scored build; see
+    :func:`_assert_a_refused_certification_keeps_its_manifests`.
     """
     from microcosm.data.contract import (
         _check_build_manifest,
@@ -7366,10 +7536,11 @@ def _run_green_register_release(
         )
         return
 
-    # The run leaves the release contract to the publication command's
-    # preflight, as before the build-folder layout: a diagnostic run's output
-    # is written, not refused at its end. Any call would be recorded here.
+    # The build leaves the release contract to its certification, which runs
+    # its tier's contract once the manifests are written and records that it
+    # did; each call is recorded here.
     validated: list[tuple[Path, Path | None]] = []
+    evidence_validated: list[Path] = []
 
     def record_certified_contract(directory, *, artifact_root=None):
         validated.append((Path(directory), artifact_root))
@@ -7378,6 +7549,11 @@ def _run_green_register_release(
     from microcosm.data import contract
 
     monkeypatch.setattr(contract, "validate_release_dir", record_certified_contract)
+    monkeypatch.setattr(
+        contract,
+        "validate_evidence_release_dir",
+        lambda directory: evidence_validated.append(Path(directory)),
+    )
 
     if evidence_failure is not None:
         _certify_a_failed_build_as_evidence(
@@ -7388,6 +7564,16 @@ def _run_green_register_release(
             failure=evidence_failure,
         )
         assert validated == []
+        evidence_dir = out / "releases" / builder.US_EVIDENCE_RELEASE_ID
+        assert evidence_validated == [evidence_dir]
+        assert json.loads((evidence_dir / "build_manifest.json").read_text())[
+            "build_checks"
+        ] == {
+            "schema_version": 1,
+            "build": builder._evidence_build_id(release_id),
+            "command": "tools/certify_us_national_build.py",
+            "overrides": ["--allow-incomplete-reform-validation"],
+        }
         return
 
     builder.main()
@@ -7403,9 +7589,28 @@ def _run_green_register_release(
     assert not (out / "releases").exists()
     assert not list(build_dir.glob("*manifest*"))
     assert (build_dir / "stored_inputs.json").is_file()
-    builder.certify_main([str(out)])
+    # The harness build skipped its reform validation, which certification
+    # refuses before it scores anything unless told to go on.
+    with pytest.raises(SystemExit, match="--allow-incomplete-reform-validation"):
+        builder.certify_main([str(out)])
+    assert "scorer_opened_on" not in captured
+    if checks_refused:
+        _assert_a_refused_certification_keeps_its_manifests(
+            builder, monkeypatch, captured=captured, out=out, release_dir=release_dir
+        )
+        return
+    builder.certify_main([str(out), "--allow-incomplete-reform-validation"])
 
-    assert validated == []
+    assert validated == [(release_dir, out / "artifacts")]
+    assert evidence_validated == []
+    assert json.loads((release_dir / "build_manifest.json").read_text())[
+        "build_checks"
+    ] == {
+        "schema_version": 1,
+        "build": release_id,
+        "command": "tools/certify_us_national_build.py",
+        "overrides": ["--allow-incomplete-reform-validation"],
+    }
     assert captured["terminal_gate_events"] == [
         "input_coverage",
         "input_mass_parity",
@@ -7734,6 +7939,7 @@ def _run_green_register_release(
         "qrf_tail_register_green",
         "qrf_tail_register_green_skipped_smoke",
         "evidence_certification",
+        "certification_checks_refused",
         "stored_input_refused",
         "stored_input_premise",
         "dry_run",
@@ -7832,6 +8038,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "qrf_tail_register_green",
         "qrf_tail_register_green_skipped_smoke",
         "evidence_certification",
+        "certification_checks_refused",
         *stored_input_modes,
     }
     qrf_tail_register_modes = {
@@ -7840,6 +8047,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "qrf_tail_register_green",
         "qrf_tail_register_green_skipped_smoke",
         "evidence_certification",
+        "certification_checks_refused",
         *stored_input_modes,
     }
     clean_run = terminal_mode == "qrf_tail_register_clean" or green_run
@@ -7979,7 +8187,14 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         incumbent.write_text(
             json.dumps(
                 {
-                    "target_surface": {"sha256": "e" * 64, "n_targets": 0},
+                    # The earlier release's full hash differs from this
+                    # build's: only target names and values are compared.
+                    "target_surface": {
+                        "sha256": "0" * 64,
+                        "names_sha256": "e" * 64,
+                        "values_sha256": "f" * 64,
+                        "n_targets": 0,
+                    },
                     "build": {"target_loss_basis": loss_basis},
                     "targets": [],
                 }
@@ -8013,8 +8228,10 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             str(incumbent),
             "--incumbent-diagnostics-sha256",
             incumbent_sha256,
-            "--frozen-target-surface-sha256",
+            "--frozen-target-names-sha256",
             "e" * 64,
+            "--frozen-target-values-sha256",
+            "f" * 64,
             "--out",
             str(out),
             "--release-id",
@@ -8211,6 +8428,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         "qrf_tail_register_green",
         "qrf_tail_register_green_skipped_smoke",
         "evidence_certification",
+        "certification_checks_refused",
         *stored_input_modes,
     }:
 
@@ -9561,6 +9779,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         *,
         seed,
         maximum_microsim_batch_size=None,
+        diagnostics_out=None,
     ):
         captured["health_stage_events"].append("aca")
         return frame
@@ -9854,7 +10073,11 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         builder,
         "target_surface_payload",
         lambda result: {
-            "sha256": "e" * 64,
+            # A full hash unlike both the incumbent's and the recorded names
+            # and values hashes, so only the names and values can match.
+            "sha256": "d" * 64,
+            "names_sha256": "e" * 64,
+            "values_sha256": "f" * 64,
             "n_targets": 0 if prepared_pool else 1,
         },
     )
@@ -9958,6 +10181,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             "qrf_tail_register_green",
             "qrf_tail_register_green_skipped_smoke",
             "evidence_certification",
+            "certification_checks_refused",
             *stored_input_modes,
         }
         return builder.GateResult(
@@ -10083,6 +10307,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
                 if terminal_mode == "evidence_certification"
                 else None
             ),
+            checks_refused=terminal_mode == "certification_checks_refused",
         )
         return
 
@@ -10430,6 +10655,13 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
                 "failures": ["fixture PUF own-tail donor missing"],
                 "details": {"status": "failed"},
             }
+            # The run accepted the recorded target names and values and
+            # records them as the exact-k fingerprint.
+            frozen_register = captured["diagnostics"]["exact_k_ladder"][
+                "frozen_target_register"
+            ]
+            assert frozen_register["target_names_sha256"] == "e" * 64
+            assert frozen_register["target_values_sha256"] == "f" * 64
             return
     else:
         # Corridor order: SSI delivery + basis note, health-input crash
@@ -10931,24 +11163,168 @@ def test_critical_gate_allows_bounded_improvement_over_incumbent() -> None:
     )
 
 
-def test_incumbent_diagnostics_must_match_current_target_surface(tmp_path) -> None:
-    builder = _load_builder_module()
-    incumbent_path = tmp_path / "calibration_diagnostics.json"
-    current_surface = {"sha256": "a" * 64, "n_targets": 33_127}
-    incumbent_payload = {
-        "target_surface": {"sha256": "b" * 64, "n_targets": 6_877},
-        "targets": [],
+def _target_set_block(
+    *, full_sha256: str, names_sha256: str, values_sha256: str
+) -> dict[str, object]:
+    """A diagnostics file's ``target_surface`` block with its three hashes."""
+
+    return {
+        "sha256": full_sha256,
+        "names_sha256": names_sha256,
+        "values_sha256": values_sha256,
+        "n_targets": 3,
     }
 
-    with pytest.raises(
-        RuntimeError,
-        match="Score the incumbent on the current target surface",
-    ):
+
+def test_incumbent_comparison_accepts_equal_target_names_and_values_under_a_new_full_hash(
+    tmp_path,
+) -> None:
+    """The full hash may change while target names and values stay equal
+    (decision 1.1 · 1 as amended on 2026-11-17)."""
+    builder = _load_builder_module()
+    current_surface = _target_set_block(
+        full_sha256="a" * 64, names_sha256="c" * 64, values_sha256="d" * 64
+    )
+    incumbent_surface = _target_set_block(
+        full_sha256="b" * 64, names_sha256="c" * 64, values_sha256="d" * 64
+    )
+
+    try:
         builder._assert_incumbent_target_surface_matches(
             current_surface,
+            {"target_surface": incumbent_surface, "targets": []},
+            path=tmp_path / "calibration_diagnostics.json",
+        )
+    except RuntimeError as refusal:
+        pytest.fail(f"refused equal target names and values: {refusal}")
+
+
+@pytest.mark.parametrize("differing_hash", ("names_sha256", "values_sha256"))
+def test_incumbent_comparison_refuses_different_target_names_or_values(
+    tmp_path, differing_hash: str
+) -> None:
+    builder = _load_builder_module()
+    current_surface = _target_set_block(
+        full_sha256="a" * 64, names_sha256="c" * 64, values_sha256="d" * 64
+    )
+    incumbent_surface = {**current_surface, differing_hash: "e" * 64}
+
+    with pytest.raises(RuntimeError) as refusal:
+        builder._assert_incumbent_target_surface_matches(
+            current_surface,
+            {"target_surface": incumbent_surface, "targets": []},
+            path=tmp_path / "calibration_diagnostics.json",
+        )
+
+    message = str(refusal.value)
+    assert f"{differing_hash} differs" in message
+    assert f"current {current_surface[differing_hash]}" in message
+    assert f"incumbent {'e' * 64}" in message
+    assert "Score the incumbent on the current targets" in message
+
+
+@pytest.mark.parametrize(
+    ("hash_field", "stored_value"),
+    (
+        ("names_sha256", None),
+        ("values_sha256", None),
+        ("values_sha256", "D" * 64),
+    ),
+)
+def test_incumbent_comparison_refuses_diagnostics_without_name_and_value_hashes(
+    tmp_path, hash_field: str, stored_value: str | None
+) -> None:
+    builder = _load_builder_module()
+    incumbent_path = tmp_path / "calibration_diagnostics.json"
+    current_surface = _target_set_block(
+        full_sha256="a" * 64, names_sha256="c" * 64, values_sha256="d" * 64
+    )
+    incumbent_surface = dict(current_surface)
+    if stored_value is None:
+        del incumbent_surface[hash_field]
+    else:
+        incumbent_surface[hash_field] = stored_value
+
+    with pytest.raises(ValueError) as refusal:
+        builder._assert_incumbent_target_surface_matches(
+            current_surface,
+            {"target_surface": incumbent_surface, "targets": []},
+            path=incumbent_path,
+        )
+
+    message = str(refusal.value)
+    assert str(incumbent_path) in message
+    assert f"target_surface.{hash_field}" in message
+
+
+@pytest.mark.parametrize("build", published_national_build_ids())
+def test_published_national_diagnostics_compare_by_target_names_and_values(
+    tmp_path, build: str
+) -> None:
+    """Every published national diagnostics file can still be an earlier
+    release: a build with its target names and values passes whatever its
+    full hash, and a build with other target values is refused."""
+    builder = _load_builder_module()
+    published_surface = published_national_target_surfaces()[build]
+    incumbent_payload = {"target_surface": dict(published_surface), "targets": []}
+    incumbent_path = tmp_path / "calibration_diagnostics.json"
+    current_surface = {**published_surface, "sha256": "0" * 64}
+
+    try:
+        builder._assert_incumbent_target_surface_matches(
+            current_surface, incumbent_payload, path=incumbent_path
+        )
+    except (RuntimeError, ValueError) as refusal:
+        pytest.fail(f"refused published build {build}: {refusal}")
+
+    with pytest.raises(RuntimeError, match="values_sha256 differs"):
+        builder._assert_incumbent_target_surface_matches(
+            {**published_surface, "values_sha256": "0" * 64},
             incumbent_payload,
             path=incumbent_path,
         )
+
+
+def test_exact_k_check_accepts_the_recorded_names_and_values_under_a_new_full_hash() -> (
+    None
+):
+    builder = _load_builder_module()
+    current_surface = _target_set_block(
+        full_sha256="a" * 64, names_sha256="c" * 64, values_sha256="d" * 64
+    )
+
+    builder._assert_exact_k_target_names_and_values_match(
+        current_surface,
+        recorded_names_sha256="c" * 64,
+        recorded_values_sha256="d" * 64,
+    )
+
+
+@pytest.mark.parametrize("differing_hash", ("names_sha256", "values_sha256"))
+def test_exact_k_check_refuses_target_names_or_values_other_than_the_recorded(
+    differing_hash: str,
+) -> None:
+    builder = _load_builder_module()
+    current_surface = _target_set_block(
+        full_sha256="a" * 64, names_sha256="c" * 64, values_sha256="d" * 64
+    )
+    recorded = {"names_sha256": "c" * 64, "values_sha256": "d" * 64}
+    recorded[differing_hash] = "e" * 64
+
+    with pytest.raises(ValueError) as refusal:
+        builder._assert_exact_k_target_names_and_values_match(
+            current_surface,
+            recorded_names_sha256=recorded["names_sha256"],
+            recorded_values_sha256=recorded["values_sha256"],
+        )
+
+    message = str(refusal.value)
+    assert f"{differing_hash} differs" in message
+    assert f"current {current_surface[differing_hash]}" in message
+    assert f"recorded {'e' * 64}" in message
+    # The refusal names the flags that hold the recorded fingerprint.
+    assert "--frozen-target-names-sha256" in message
+    assert "--frozen-target-values-sha256" in message
 
 
 def test_exact_k_gate_requires_strict_weighted_loss_improvement() -> None:
@@ -11587,7 +11963,8 @@ def test_aca_source_runtime_refreshes_degenerate_release_inputs(monkeypatch) -> 
             [400.0, 1200.0]
         ),
         "assigned_aca_ptc": np.asarray([0.0, 0.0]),
-        "aca_ptc": np.asarray([100.0, 0.0]),
+        "aca_ptc_before_filing_gate": np.asarray([100.0, 0.0]),
+        "aca_magi_fraction": np.asarray([1.25, 2.0]),
         "slcsp": np.asarray([1000.0, 1000.0]),
     }
 
@@ -11624,6 +12001,399 @@ def test_aca_source_runtime_refreshes_degenerate_release_inputs(monkeypatch) -> 
         frame.table("tax_unit")["selected_marketplace_plan_benchmark_ratio"].nunique()
         == 1
     )
+
+
+def test_aca_source_person_table_derives_subsidized_anchor_from_now_mrks() -> None:
+    builder = _load_builder_module()
+    person = pd.DataFrame(
+        {
+            "person_id": np.asarray([1, 2, 3, 4], dtype="int64"),
+            "person_household_id": np.asarray([1, 2, 3, 4], dtype="int64"),
+            "person_tax_unit_id": np.asarray([10, 20, 30, 40], dtype="int64"),
+            "person_spm_unit_id": np.asarray([100, 200, 300, 400], dtype="int64"),
+            "person_family_id": np.asarray([1000, 2000, 3000, 4000], dtype="int64"),
+            "person_marital_unit_id": np.asarray(
+                [10000, 20000, 30000, 40000], dtype="int64"
+            ),
+            # 1: subsidized Marketplace (NOW_MRK=1, NOW_MRKS=1) -> True
+            # 2: unsubsidized Marketplace (NOW_MRK=1, NOW_MRKS=2) -> False
+            # 3: no Marketplace (NOW_MRK=2, NOW_MRKS=2) -> False
+            # 4: missing NOW_MRKS (e.g. non-ASEC arm) -> False
+            "has_marketplace_health_coverage_at_interview": [
+                True,
+                True,
+                False,
+                False,
+            ],
+            "NOW_MRKS": [1.0, 2.0, 2.0, np.nan],
+        }
+    )
+    frame = Frame(
+        {
+            "person": person,
+            "household": pd.DataFrame(
+                {
+                    "household_id": np.asarray([1, 2, 3, 4], dtype="int64"),
+                    "state_fips": np.asarray([1, 1, 1, 1]),
+                }
+            ),
+            "tax_unit": pd.DataFrame({"tax_unit_id": [10, 20, 30, 40]}),
+            "spm_unit": pd.DataFrame({"spm_unit_id": [100, 200, 300, 400]}),
+            "family": pd.DataFrame({"family_id": [1000, 2000, 3000, 4000]}),
+            "marital_unit": pd.DataFrame(
+                {"marital_unit_id": [10000, 20000, 30000, 40000]}
+            ),
+        },
+        builder.US_SCHEMA,
+        {
+            "household": builder.Weights(
+                values=np.asarray([1.0, 1.0, 1.0, 1.0]),
+                kind=WeightKind.DESIGN,
+            )
+        },
+    )
+
+    aca_person = builder._aca_source_person_table(frame)
+    anchor = aca_person[builder.US_ACA_REPORTED_SUBSIDIZED_ANCHOR].tolist()
+    assert anchor == [True, False, False, False]
+
+    # Pre-existing explicit anchor column takes precedence over NOW_MRKS.
+    person_with_explicit = person.assign(
+        **{
+            builder.US_ACA_REPORTED_SUBSIDIZED_ANCHOR: [
+                False,
+                True,
+                False,
+                False,
+            ]
+        }
+    )
+    explicit_frame = Frame(
+        {**{e: frame.table(e) for e in frame.entities}, "person": person_with_explicit},
+        builder.US_SCHEMA,
+        {"household": frame.weights_for("household")},
+    )
+    assert builder._aca_source_person_table(explicit_frame)[
+        builder.US_ACA_REPORTED_SUBSIDIZED_ANCHOR
+    ].tolist() == [False, True, False, False]
+
+
+def test_aca_source_runtime_preserves_now_mrks_subsidized_anchor(
+    monkeypatch,
+) -> None:
+    builder = _load_builder_module()
+    # Four eligible/ineligible single-person tax units in AL (weight 1 each),
+    # target = 2 APTC recipients:
+    # - unit 10: unsubsidized Marketplace (NOW_MRK=1, NOW_MRKS=2), high draw 0.90 -> NOT anchored, False
+    # - unit 20: no Marketplace (NOW_MRK=2, NOW_MRKS=2), low draw 0.05 -> filled by draw, True
+    # - unit 30: subsidized Marketplace (NOW_MRK=1, NOW_MRKS=1), high draw 0.95 -> anchored, True!
+    # - unit 40: subsidized Marketplace (NOW_MRK=1, NOW_MRKS=1), ineligible (aca_ptc_before_filing_gate=0) -> stays False!
+    person = pd.DataFrame(
+        {
+            "person_id": np.asarray([1, 2, 3, 4], dtype="int64"),
+            "person_household_id": np.asarray([1, 2, 3, 4], dtype="int64"),
+            "person_tax_unit_id": np.asarray([10, 20, 30, 40], dtype="int64"),
+            "person_spm_unit_id": np.asarray([100, 200, 300, 400], dtype="int64"),
+            "person_family_id": np.asarray([1000, 2000, 3000, 4000], dtype="int64"),
+            "person_marital_unit_id": np.asarray(
+                [10000, 20000, 30000, 40000], dtype="int64"
+            ),
+            "has_marketplace_health_coverage_at_interview": [
+                True,
+                False,
+                True,
+                True,
+            ],
+            "NOW_MRKS": np.asarray([2, 2, 1, 1], dtype="int64"),
+        }
+    )
+    frame = Frame(
+        {
+            "person": person,
+            "household": pd.DataFrame(
+                {
+                    "household_id": np.asarray([1, 2, 3, 4], dtype="int64"),
+                    "state_fips": np.asarray([1, 1, 1, 1]),
+                }
+            ),
+            "tax_unit": pd.DataFrame(
+                {
+                    "tax_unit_id": np.asarray([10, 20, 30, 40], dtype="int64"),
+                    "stable_tax_unit_draw": [0.90, 0.05, 0.95, 0.01],
+                    "takes_up_aca_if_eligible": [False, False, False, False],
+                    "selected_marketplace_plan_benchmark_ratio": [1.0, 1.0, 1.0, 1.0],
+                }
+            ),
+            "spm_unit": pd.DataFrame({"spm_unit_id": [100, 200, 300, 400]}),
+            "family": pd.DataFrame({"family_id": [1000, 2000, 3000, 4000]}),
+            "marital_unit": pd.DataFrame(
+                {"marital_unit_id": [10000, 20000, 30000, 40000]}
+            ),
+        },
+        builder.US_SCHEMA,
+        {
+            "household": builder.Weights(
+                values=np.asarray([1.0, 1.0, 1.0, 1.0]),
+                kind=WeightKind.DESIGN,
+            )
+        },
+    )
+    specs = (
+        TargetSpec(
+            name="cms_aca.oep2024.state_marketplace.al.aptc_recipients",
+            entity="household",
+            measure="takes_up_aca_if_eligible",
+            value=2.0,
+            source="CMS Marketplace OEP",
+            family="cms_aca",
+            metadata={
+                "target_role": "aca_ptc_recipients",
+                "state_fips": "01",
+                "ledger_geography_level": "state",
+            },
+        ),
+    )
+    values = {
+        "is_aca_ptc_eligible": np.asarray([1.0, 1.0, 1.0, 0.0]),
+        "is_aca_ptc_eligible:person": np.asarray([1.0, 1.0, 1.0, 0.0]),
+        "health_insurance_premiums_without_medicare_part_b": np.asarray(
+            [400.0, 500.0, 600.0, 700.0]
+        ),
+        "aca_ptc_before_filing_gate": np.asarray([100.0, 150.0, 200.0, 0.0]),
+        "aca_magi_fraction": np.asarray([1.5, 1.5, 1.5, 1.5]),
+        "slcsp": np.asarray([1000.0, 1000.0, 1000.0, 1000.0]),
+    }
+
+    def fake_calculate_array(simulation, variable, *, map_to=None):
+        assert map_to in {"tax_unit", "person"}
+        if map_to == "person":
+            return values[f"{variable}:person"]
+        return values[variable]
+
+    monkeypatch.setattr(builder, "_calculate_array", fake_calculate_array)
+
+    refreshed = builder._with_aca_marketplace_source_outputs(
+        frame,
+        specs,
+        seed=42,
+        simulation=object(),
+    )
+    assigned = refreshed.table("tax_unit").set_index("tax_unit_id")[
+        "takes_up_aca_if_eligible"
+    ]
+    assert bool(assigned.loc[10]) is False
+    assert bool(assigned.loc[20]) is True
+    assert bool(assigned.loc[30]) is True
+    assert bool(assigned.loc[40]) is False
+
+    # Also verify stale IRS SOI PTC specs (returns + amount targets) do NOT
+    # override CMS 2024 OEP APTC recipient calibration or alter the NOW_MRKS
+    # anchor / propensity-adjusted fill order (decision d3800, #168/#232).
+    joint_specs = (
+        *specs,
+        TargetSpec(
+            name="irs_soi.ty2022.historic_table_2.al.all.premium_tax_credit_returns",
+            entity="household",
+            measure="assigned_aca_ptc",
+            value=1.0,
+            source="IRS SOI",
+            family="irs_soi",
+            metadata={
+                "target_role": "aca_ptc_returns",
+                "state_fips": "01",
+                "ledger_geography_level": "state",
+            },
+        ),
+        TargetSpec(
+            name="irs_soi.ty2022.historic_table_2.al.all.premium_tax_credit_amount",
+            entity="household",
+            measure="assigned_aca_ptc",
+            value=100.0,
+            source="IRS SOI",
+            family="irs_soi",
+            metadata={
+                "target_role": "aca_spending",
+                "state_fips": "01",
+                "ledger_geography_level": "state",
+            },
+        ),
+    )
+    joint_values = {
+        **values,
+        "aca_ptc_before_filing_gate": np.asarray([100.0, 500.0, 200.0, 0.0]),
+    }
+
+    def fake_joint_calculate_array(simulation, variable, *, map_to=None):
+        assert map_to in {"tax_unit", "person"}
+        if map_to == "person":
+            return joint_values[f"{variable}:person"]
+        return joint_values[variable]
+
+    monkeypatch.setattr(builder, "_calculate_array", fake_joint_calculate_array)
+    joint_refreshed = builder._with_aca_marketplace_source_outputs(
+        frame,
+        joint_specs,
+        seed=42,
+        simulation=object(),
+    )
+    joint_assigned = joint_refreshed.table("tax_unit").set_index("tax_unit_id")[
+        "takes_up_aca_if_eligible"
+    ]
+    assert bool(joint_assigned.loc[10]) is False
+    assert bool(joint_assigned.loc[20]) is True
+    assert bool(joint_assigned.loc[30]) is True
+    assert bool(joint_assigned.loc[40]) is False
+
+
+def test_aca_source_runtime_applies_cms_fpl_propensity_and_diagnostics(
+    monkeypatch,
+) -> None:
+    """CMS 2024 OEP FPL-band propensity concentrates fill in 100-150% FPL over
+    >400% FPL, stays identical across microsim batch sizes, and populates
+    us_aca_take_up diagnostics (microcosm#168/#232, decision d3800)."""
+    builder = _load_builder_module()
+    # Two eligible unanchored single-person units in AL (FIPS 01):
+    # - unit 10: 125% FPL (100_150 band; AL CMS OEP share ~61%), draw = 0.50
+    # - unit 20: 450% FPL (400_plus band; AL CMS OEP share ~1.5%), draw = 0.15
+    # With equal eligible mass (0.5 each), propensities are ~1.22 vs ~0.03,
+    # so aca_fill_draw = u / propensity is ~0.41 for unit 10 vs ~5.0 for unit 20:
+    # unit 10 wins the single CMS APTC recipient slot despite higher raw draw.
+    person = pd.DataFrame(
+        {
+            "person_id": np.asarray([1, 2], dtype="int64"),
+            "person_household_id": np.asarray([1, 2], dtype="int64"),
+            "person_tax_unit_id": np.asarray([10, 20], dtype="int64"),
+            "person_spm_unit_id": np.asarray([100, 200], dtype="int64"),
+            "person_family_id": np.asarray([1000, 2000], dtype="int64"),
+            "person_marital_unit_id": np.asarray([10000, 20000], dtype="int64"),
+            "has_marketplace_health_coverage_at_interview": [False, False],
+            "NOW_MRKS": np.asarray([2, 2], dtype="int64"),
+        }
+    )
+    frame = Frame(
+        {
+            "person": person,
+            "household": pd.DataFrame(
+                {
+                    "household_id": np.asarray([1, 2], dtype="int64"),
+                    "state_fips": np.asarray([1, 1]),
+                }
+            ),
+            "tax_unit": pd.DataFrame(
+                {
+                    "tax_unit_id": np.asarray([10, 20], dtype="int64"),
+                    "stable_tax_unit_draw": [0.50, 0.15],
+                    "takes_up_aca_if_eligible": [False, False],
+                    "selected_marketplace_plan_benchmark_ratio": [1.0, 1.0],
+                }
+            ),
+            "spm_unit": pd.DataFrame({"spm_unit_id": [100, 200]}),
+            "family": pd.DataFrame({"family_id": [1000, 2000]}),
+            "marital_unit": pd.DataFrame({"marital_unit_id": [10000, 20000]}),
+        },
+        builder.US_SCHEMA,
+        {
+            "household": builder.Weights(
+                values=np.asarray([1.0, 1.0]),
+                kind=WeightKind.DESIGN,
+            )
+        },
+    )
+    specs = (
+        TargetSpec(
+            name="cms_aca.oep2024.state_marketplace.al.aptc_recipients",
+            entity="household",
+            measure="takes_up_aca_if_eligible",
+            value=1.0,
+            source="CMS Marketplace OEP",
+            family="cms_aca",
+            metadata={
+                "target_role": "aca_ptc_recipients",
+                "state_fips": "01",
+                "ledger_geography_level": "state",
+            },
+        ),
+    )
+    tax_values = {
+        10: {
+            "is_aca_ptc_eligible": 1.0,
+            "aca_ptc_before_filing_gate": 6000.0,
+            "aca_magi_fraction": 1.25,
+            "health_insurance_premiums_without_medicare_part_b": 100.0,
+            "slcsp": 6000.0,
+        },
+        20: {
+            "is_aca_ptc_eligible": 1.0,
+            "aca_ptc_before_filing_gate": 1500.0,
+            "aca_magi_fraction": 4.50,
+            "health_insurance_premiums_without_medicare_part_b": 4000.0,
+            "slcsp": 6000.0,
+        },
+    }
+
+    class FakeMicrosimulation:
+        def __init__(self, *, dataset):
+            self.dataset = dataset
+
+        def _invalidate_all_caches(self):
+            pass
+
+        def get_holder(self, variable):
+            return SimpleNamespace(get_known_periods=lambda: [])
+
+    def fake_calculate_array(simulation, variable, *, map_to=None):
+        if map_to == "person":
+            n = len(simulation.dataset.table("person"))
+            return np.ones(n, dtype=np.float64)
+        return np.asarray(
+            [
+                tax_values[int(tax_unit_id)][variable]
+                for tax_unit_id in simulation.dataset.table("tax_unit")["tax_unit_id"]
+            ],
+            dtype=np.float64,
+        )
+
+    monkeypatch.setattr(builder, "_assert_no_formula_owned_columns", lambda _f: None)
+    monkeypatch.setattr(builder, "_dataset_from_frame", lambda f, **kw: f)
+    monkeypatch.setattr(builder, "_calculate_array", fake_calculate_array)
+
+    diagnostics: dict[str, object] = {}
+    single_pass = builder._with_aca_marketplace_source_outputs(
+        frame,
+        specs,
+        seed=42,
+        simulation=FakeMicrosimulation(dataset=frame),
+        diagnostics_out=diagnostics,
+    )
+    batched_diagnostics: dict[str, object] = {}
+    monkeypatch.setitem(
+        sys.modules,
+        "policyengine_us",
+        SimpleNamespace(Microsimulation=FakeMicrosimulation),
+    )
+    batched = builder._with_aca_marketplace_source_outputs(
+        frame,
+        specs,
+        seed=42,
+        simulation=None,
+        maximum_microsim_batch_size=1,
+        diagnostics_out=batched_diagnostics,
+    )
+
+    single_assigned = single_pass.table("tax_unit").set_index("tax_unit_id")[
+        "takes_up_aca_if_eligible"
+    ]
+    batched_assigned = batched.table("tax_unit").set_index("tax_unit_id")[
+        "takes_up_aca_if_eligible"
+    ]
+    assert single_assigned.to_dict() == {10: True, 20: False}
+    assert batched_assigned.to_dict() == single_assigned.to_dict()
+    assert diagnostics == batched_diagnostics
+    assert "fpl_propensity" in diagnostics
+    assert diagnostics["national"]["taker_people"] == 1.0
+    assert diagnostics["national"]["assigned_aca_ptc_total"] == 6000.0
+    assert diagnostics["national"]["fpl_bands"]["100_150"]["taker_people"] == 1.0
+    assert diagnostics["national"]["fpl_bands"]["400_500"]["taker_people"] == 0.0
 
 
 def test_aca_source_tax_unit_table_batches_policyengine_inputs(monkeypatch) -> None:
@@ -11678,19 +12448,22 @@ def test_aca_source_tax_unit_table_batches_policyengine_inputs(monkeypatch) -> N
     tax_values = {
         10: {
             "is_aca_ptc_eligible": 1.0,
-            "aca_ptc": 100.0,
+            "aca_ptc_before_filing_gate": 100.0,
+            "aca_magi_fraction": 1.25,
             "health_insurance_premiums_without_medicare_part_b": 400.0,
             "slcsp": 1000.0,
         },
         20: {
             "is_aca_ptc_eligible": 0.0,
-            "aca_ptc": 200.0,
+            "aca_ptc_before_filing_gate": 200.0,
+            "aca_magi_fraction": 2.25,
             "health_insurance_premiums_without_medicare_part_b": 500.0,
             "slcsp": 1100.0,
         },
         30: {
             "is_aca_ptc_eligible": 1.0,
-            "aca_ptc": 300.0,
+            "aca_ptc_before_filing_gate": 300.0,
+            "aca_magi_fraction": 3.25,
             "health_insurance_premiums_without_medicare_part_b": 600.0,
             "slcsp": 1200.0,
         },
@@ -11917,13 +12690,37 @@ def test_aca_source_target_tables_ignore_congressional_district_targets() -> Non
 
     specs = (
         TargetSpec(
-            name="irs_soi.ty2022.historic_table_2.state_broad.ca.all."
-            "premium_tax_credit_amount",
+            name="cms_aca.oep2024.state_marketplace.ca.aptc_recipients",
             entity="household",
             measure="assigned_aca_ptc",
             value=100.0,
-            source="SOI",
-            family="irs_soi",
+            source="CMS Marketplace OEP",
+            family="cms_aca",
+            metadata={
+                "target_role": "aca_ptc_recipients",
+                "state_fips": "06",
+                "ledger_geography_level": "state",
+            },
+        ),
+        TargetSpec(
+            name="cms_aca.oep2024.state_marketplace.us.aptc_recipients",
+            entity="household",
+            measure="assigned_aca_ptc",
+            value=19_743_689.0,
+            source="CMS Marketplace OEP",
+            family="cms_aca",
+            metadata={
+                "target_role": "aca_ptc_recipients",
+                "ledger_geography_level": "country",
+            },
+        ),
+        TargetSpec(
+            name="cms_aca.oep2024.state_marketplace.ca.annualized_aptc_outlays",
+            entity="household",
+            measure="assigned_aca_ptc",
+            value=9_000_000_000.0,
+            source="CMS Marketplace OEP",
+            family="cms_aca",
             metadata={
                 "target_role": "aca_spending",
                 "state_fips": "06",
@@ -11931,15 +12728,14 @@ def test_aca_source_target_tables_ignore_congressional_district_targets() -> Non
             },
         ),
         TargetSpec(
-            name="irs_soi.ty2023.congressional_district_2022.all_returns."
-            "ca_01.premium_tax_credit_amount",
+            name="cms_aca.oep2024.congressional_district.ca_01.aptc_recipients",
             entity="household",
             measure="assigned_aca_ptc",
             value=75.0,
-            source="SOI",
-            family="irs_soi",
+            source="CMS Marketplace OEP",
+            family="cms_aca",
             metadata={
-                "target_role": "aca_spending",
+                "target_role": "aca_ptc_recipients",
                 "state_fips": "06",
                 "ledger_geography_level": "congressional_district",
                 "congressional_district_geoid": "0601",
@@ -11947,14 +12743,14 @@ def test_aca_source_target_tables_ignore_congressional_district_targets() -> Non
         ),
         TargetSpec(
             name="irs_soi.ty2023.congressional_district_2022.all_returns."
-            "ca_total.premium_tax_credit_amount",
+            "ca_total.aptc_recipients",
             entity="household",
             measure="assigned_aca_ptc",
             value=125.0,
             source="SOI",
             family="irs_soi",
             metadata={
-                "target_role": "aca_spending",
+                "target_role": "aca_ptc_recipients",
                 "state_fips": "06",
                 "ledger_geography_level": "state",
                 "ledger_layout_groupby_dimension": ("irs_soi.congressional_district"),
@@ -11965,17 +12761,51 @@ def test_aca_source_target_tables_ignore_congressional_district_targets() -> Non
 
     tables = builder._aca_source_target_tables(specs)
 
-    amount_table = tables["irs_soi_premium_tax_credit_amount_by_state"]
-    assert amount_table.to_dict("records") == [
+    assert set(tables) == {builder.US_ACA_APTC_TARGET_TABLE}
+    aptc_table = tables[builder.US_ACA_APTC_TARGET_TABLE]
+    assert aptc_table.to_dict("records") == [
         {
             "state_fips": "06",
             "target": 100.0,
-            "source_record_id": (
-                "irs_soi.ty2022.historic_table_2.state_broad.ca.all."
-                "premium_tax_credit_amount"
-            ),
+            "source_record_id": "cms_aca.oep2024.state_marketplace.ca.aptc_recipients",
         }
     ]
+
+
+def test_aca_source_target_tables_refuse_duplicate_state_targets() -> None:
+    builder = _load_builder_module()
+
+    specs = (
+        TargetSpec(
+            name="cms_aca.oep2023.state_marketplace.ca.aptc_recipients",
+            entity="household",
+            measure="takes_up_aca_if_eligible",
+            value=90.0,
+            source="CMS Marketplace OEP",
+            family="cms_aca",
+            metadata={
+                "target_role": "aca_ptc_recipients",
+                "state_fips": "06",
+                "ledger_geography_level": "state",
+            },
+        ),
+        TargetSpec(
+            name="cms_aca.oep2024.state_marketplace.ca.aptc_recipients",
+            entity="household",
+            measure="takes_up_aca_if_eligible",
+            value=100.0,
+            source="CMS Marketplace OEP",
+            family="cms_aca",
+            metadata={
+                "target_role": "aca_ptc_recipients",
+                "state_fips": "06",
+                "ledger_geography_level": "state",
+            },
+        ),
+    )
+
+    with pytest.raises(RuntimeError, match="received duplicate state target"):
+        builder._aca_source_target_tables(specs)
 
 
 def test_jct_materialization_collapses_reform_tax_units_and_clears_caches(
@@ -13342,6 +14172,25 @@ def _finish_with_recorded_contract(
     return commands, validated
 
 
+#: A build run's resource plan as its record carries it (tracker task 1.8 · 4).
+BUILD_RESOURCE_PLAN = {
+    "schema_version": 1,
+    "cores": 6,
+    "batch_size": {"option": "--maximum-microsim-batch-size", "value": 2},
+}
+
+
+#: The two runs' resource plans certification hands the manifests.
+RELEASE_RESOURCE_PLANS = {
+    "build": BUILD_RESOURCE_PLAN,
+    "certification": {
+        "schema_version": 1,
+        "cores": 4,
+        "post_export_workers": {"mode": "serial"},
+    },
+}
+
+
 def test_build_manifests_emits_policyengine_certifiable_release_manifest(
     monkeypatch, tmp_path
 ) -> None:
@@ -13471,6 +14320,7 @@ def test_build_manifests_emits_policyengine_certifiable_release_manifest(
             "crosswalk": {"sha256": "c" * 64},
             "join": {"acs_source_people": 856_626},
         },
+        resource_plan=RELEASE_RESOURCE_PLANS,
     )
     commands, validated = _finish_with_recorded_contract(
         builder,
@@ -13560,6 +14410,11 @@ def test_build_manifests_emits_policyengine_certifiable_release_manifest(
         "total_build_seconds": 7.0,
     }
     assert manifest["default_dataset"] == build_manifest["dataset"]["default"]
+    # Both runs' resource plans are run metadata beside the timing (tracker
+    # task 1.8 · 4); the release manifest's build details, the plan among
+    # them, move to its top level in the build-folder layout.
+    assert build_manifest.get("resource_plan") == RELEASE_RESOURCE_PLANS
+    assert manifest.get("resource_plan") == RELEASE_RESOURCE_PLANS
     assert manifest["base_population_scale"]["details"]["mass_repair"]["factor"] == 5.87
     assert manifest["compatible_core_packages"] == [
         {"name": "policyengine-core", "specifier": "==3.26.11"}
@@ -13739,7 +14594,11 @@ def _gate_failed_exact_k_inputs(builder):
         "pool_manifest": pool_manifest,
         "authenticated_pool_h5": authenticated_pool_h5,
         "ledger_artifact": {"facts_sha256": "3" * 64},
-        "target_surface": {"sha256": "4" * 64},
+        "target_surface": {
+            "sha256": "4" * 64,
+            "names_sha256": "6" * 64,
+            "values_sha256": "7" * 64,
+        },
         "target_loss_basis": {"method": "fixture"},
         "incumbent_diagnostics_sha256": "5" * 64,
         "incumbent_fit_gate": builder.GateResult("incumbent_fit", True),
@@ -13782,6 +14641,28 @@ def test_exact_k_receipt_carries_current_worker_authentication() -> None:
     receipt = builder._exact_k_ladder_manifest_payload(**inputs)
 
     assert receipt["pool"]["worker_execution_authentication"] == (worker_authentication)
+
+
+@pytest.mark.parametrize("missing_hash", ("names_sha256", "values_sha256"))
+def test_exact_k_record_refuses_a_target_set_without_name_and_value_hashes(
+    missing_hash: str,
+) -> None:
+    """The exact-k record never writes a missing fingerprint hash as null."""
+    builder = _load_builder_module()
+    inputs = _gate_failed_exact_k_inputs(builder)
+    inputs["pool_manifest"] = {
+        **inputs["pool_manifest"],
+        "agreement_gate": {"passed": True},
+    }
+    target_surface = dict(inputs["target_surface"])
+    del target_surface[missing_hash]
+    inputs["target_surface"] = target_surface
+
+    with pytest.raises(
+        ValueError,
+        match=rf"target_surface\.{missing_hash} must be 64 lowercase hexadecimal",
+    ):
+        builder._exact_k_ladder_manifest_payload(**inputs)
 
 
 def _gate_failed_base_pool_receipt() -> dict[str, object]:
@@ -13945,7 +14826,8 @@ def test_build_manifests_uses_loadable_paths_and_round_trips_exact_count_receipt
             "diagnostics_sha256": "e" * 64,
         },
         "frozen_target_register": {
-            "target_surface_sha256": "b" * 64,
+            "target_names_sha256": "b" * 64,
+            "target_values_sha256": "a" * 64,
             "incumbent_diagnostics_sha256": "f" * 64,
             "incumbent_fit": {
                 "passed": True,
@@ -14179,6 +15061,56 @@ def test_build_manifests_selects_ssi_social_security_holdout_for_publication(
     failures: list[str] = []
     _check_release_manifest(manifest, release_id, failures)
     _check_local_artifact_hashes(release_dir, manifest, failures)
+    assert failures == []
+
+
+def test_build_manifests_and_staging_wire_us_aca_take_up_artifact(
+    monkeypatch, tmp_path
+) -> None:
+    from microcosm.data.contract import (
+        _check_local_artifact_hashes,
+        _check_release_manifest,
+    )
+
+    builder = _load_builder_module()
+    assert "us_aca_take_up" in builder.US_STAGING_RESULT_FILES
+    assert "us_aca_take_up.json" in builder.US_CERTIFICATION_OUTPUT_FILES
+
+    # When us_aca_take_up.json is absent (e.g. legacy build record without
+    # take_up.aca), _build_manifests succeeds and omits the artifact cleanly.
+    release_id, release_dir, artifact_root = _gate_evidence_release_dir(
+        builder, monkeypatch, tmp_path / "without_aca", coverage={}
+    )
+    builder._build_manifests(
+        **_minimal_manifest_kwargs(builder, release_id, release_dir, artifact_root)
+    )
+    manifest_without = json.loads((release_dir / "release_manifest.json").read_text())
+    assert "us_aca_take_up" not in manifest_without["artifacts"]
+
+    # When us_aca_take_up.json is written during certification, _build_manifests
+    # pins its SHA-256 and contract/publication helpers recognize it.
+    release_id2, release_dir2, artifact_root2 = _gate_evidence_release_dir(
+        builder, monkeypatch, tmp_path / "with_aca", coverage={}
+    )
+    aca_path = release_dir2 / "us_aca_take_up.json"
+    aca_path.write_text(
+        '{"schema_version": 1, "variable": "takes_up_aca_if_eligible"}\n'
+    )
+    builder._build_manifests(
+        **_minimal_manifest_kwargs(builder, release_id2, release_dir2, artifact_root2)
+    )
+    manifest_with = json.loads((release_dir2 / "release_manifest.json").read_text())
+    assert manifest_with["artifacts"]["us_aca_take_up"] == {
+        "kind": "diagnostics",
+        "path": "us_aca_take_up.json",
+        "repo_id": builder.REPO_ID,
+        "revision": release_id2,
+        "sha256": hashlib.sha256(aca_path.read_bytes()).hexdigest(),
+    }
+    assert "us_aca_take_up.json" in _declared_artifacts_in_build_directory(release_dir2)
+    failures: list[str] = []
+    _check_release_manifest(manifest_with, release_id2, failures)
+    _check_local_artifact_hashes(release_dir2, manifest_with, failures)
     assert failures == []
 
 
@@ -19948,7 +20880,7 @@ def test_committed_feed_pin_is_waived_only_by_the_flag() -> None:
     ("facts_sha256", "rows", "message"),
     [
         ("a" * 64, ("chronicle.consumer_fact.v6",), "['chronicle.consumer_fact.v6']"),
-        ("a" * 64, ("chronicle.consumer_fact.v5",), "consumer_fact_schema_versions"),
+        ("a" * 64, ("chronicle.consumer_fact.v3",), "consumer_fact_schema_versions"),
         ("a" * 64, (), "consumer_fact_schema_versions"),
         ("f" * 64, ("chronicle.consumer_fact.v6",), "['chronicle.consumer_fact.v6']"),
     ],
@@ -19967,9 +20899,10 @@ def test_feed_row_contract_check_refuses_rows_the_pin_or_epoch_lacks(
     check = getattr(builder, "_check_us_ledger_feed_row_contracts", None)
     assert callable(check)
     bare = _feed_pin(bare=True)
-    assert bare.consumer_fact_schema_versions == ("chronicle.consumer_fact.v3",)
-    check(("chronicle.consumer_fact.v3",), facts_sha256="a" * 64, pin=bare)
-    check(("chronicle.consumer_fact.v5",), facts_sha256="f" * 64, pin=bare)
+    # The pin is on v5 since the re-pin to Chronicle 13294b93 (microcosm#1760).
+    assert bare.consumer_fact_schema_versions == ("chronicle.consumer_fact.v5",)
+    check(("chronicle.consumer_fact.v5",), facts_sha256="a" * 64, pin=bare)
+    check(("chronicle.consumer_fact.v3",), facts_sha256="f" * 64, pin=bare)
 
     with pytest.raises(ValueError) as refusal:
         check(rows, facts_sha256=facts_sha256, pin=bare)
@@ -20774,6 +21707,107 @@ def test_national_state_surface_drops_every_cd_classified_target() -> None:
     }
 
 
+def test_national_state_surface_holds_out_the_rows_of_a_known_gap() -> None:
+    """A row that a known gap of us/cross_grain_declarations.json holds out of
+    the national solve leaves ``national_state``, and the receipt counts it
+    apart from the district rows. ``full`` keeps it."""
+
+    builder = _load_builder_module()
+
+    def soi_total(name: str, record_set: str, measure: str, **metadata):
+        spec = _surface_spec(
+            name,
+            ledger_layout_record_set_id=record_set,
+            source_measure_id=measure,
+            filing_status="All",
+            agi_lower_bound="-inf",
+            agi_upper_bound="inf",
+            **metadata,
+        )
+        return replace(spec, family="irs_soi")
+
+    state_broad = "irs_soi.ty2022.historic_table_2.state_broad.ca"
+    held = soi_total(
+        "ca_charitable",
+        state_broad,
+        "charitable_amount",
+        ledger_geography_level="state",
+        state_fips="06",
+    )
+    specs = (
+        _surface_spec("us_income_tax", ledger_geography_level="us"),
+        held,
+        # Another measure of the same file, and the national row of the same
+        # measure in another table: both bind.
+        soi_total(
+            "ca_agi",
+            state_broad,
+            "adjusted_gross_income",
+            ledger_geography_level="state",
+            state_fips="06",
+        ),
+        soi_total(
+            "us_charitable",
+            "irs_soi.ty2023.table_2_1.itemized_all_returns",
+            "charitable_amount",
+            ledger_geography_level="country",
+        ),
+        _surface_spec(
+            "cd_0601_agi",
+            ledger_geography_level="congressional_district",
+            congressional_district_geoid="0601",
+        ),
+    )
+
+    kept, receipt = builder._select_target_surface(specs, "national_state")
+
+    assert [spec.name for spec in kept] == ["us_income_tax", "ca_agi", "us_charitable"]
+    assert receipt == {
+        "mode": "national_state",
+        "compiled_targets": 5,
+        "calibrated_targets": 3,
+        "dropped_congressional_district_targets": 1,
+        "held_out_known_gap_targets": 1,
+    }
+    full, full_receipt = builder._select_target_surface(specs, "full")
+    assert full == specs and "held_out_known_gap_targets" not in full_receipt
+
+
+def test_national_state_surface_refuses_a_drop_that_no_exclusion_names(
+    monkeypatch,
+) -> None:
+    """The receipt counts each dropped row under the exclusion that names it.
+    A selection that drops a row that neither exclusion names, as a clause
+    added to the mode later could, is refused instead of being counted as a
+    held-out row."""
+
+    from types import SimpleNamespace
+
+    from microcosm.calibrate import target_sets
+
+    builder = _load_builder_module()
+    specs = (
+        _surface_spec("us_income_tax", ledger_geography_level="us"),
+        _surface_spec("ca_agi", ledger_geography_level="state", state_fips="06"),
+        _surface_spec(
+            "cd_0601_agi",
+            ledger_geography_level="congressional_district",
+            congressional_district_geoid="0601",
+        ),
+    )
+    real = target_sets.select_target_set
+
+    def drops_the_state_row_too(*args, **kwargs):
+        selection = real(*args, **kwargs)
+        return SimpleNamespace(
+            specs=tuple(spec for spec in selection.specs if spec.name != "ca_agi")
+        )
+
+    monkeypatch.setattr(target_sets, "select_target_set", drops_the_state_row_too)
+    with pytest.raises(ValueError, match="dropped 1 target.s. that neither"):
+        builder._select_target_surface(specs, "national_state")
+
+
 def test_full_surface_keeps_every_target() -> None:
     builder = _load_builder_module()
     specs = (
@@ -21011,6 +22045,7 @@ def test_a_build_that_must_send_telemetry_stops_before_any_input_without_an_emit
             release_id="release-id",
             dry_run_gates_report=None,
             out=output,
+            maximum_microsim_batch_size=None,
         ),
     )
 
@@ -21167,6 +22202,7 @@ def _build_record_fixture(
         medicaid_take_up_diagnostics={"states": []},
         snap_state_take_up_diagnostics={"states": []},
         timing={"calibration_seconds": 1.0, "build_seconds": 3.0},
+        resource_plan=BUILD_RESOURCE_PLAN,
         staging=staging or disabled_staging_delivery("--no-staging"),
         staging_settings=staging_settings
         or {
@@ -21262,7 +22298,11 @@ def test_the_build_record_carries_what_certification_reads(tmp_path: Path) -> No
     # A build has no tier (microcosm#1585 item 11): the record names no
     # release, no evidence_release setting and no owner patterns, and its
     # own directory is build_dir.
-    assert payload["schema_version"] == 3
+    assert payload["schema_version"] == 4
+    # Schema 4 carries the build run's resource plan (tracker task 1.8 · 4),
+    # which certification puts in the manifests beside its own.
+    assert payload.get("resource_plan") == BUILD_RESOURCE_PLAN
+    assert getattr(record, "resource_plan", None) == BUILD_RESOURCE_PLAN
     assert "release" not in payload
     assert "evidence_failure_owner_patterns" not in payload
     assert "evidence_release" not in payload["settings"]
@@ -21350,6 +22390,25 @@ def test_certification_refuses_a_record_it_cannot_read(tmp_path: Path) -> None:
         builder._read_us_build_record(path)
 
 
+def test_certification_refuses_a_record_without_a_resource_plan(
+    tmp_path: Path,
+) -> None:
+    """Schema 3 records carry no resource plan: certification refuses them
+    and names the code that built them (tracker task 1.8 · 4)."""
+    builder = _load_builder_module()
+    path, payload = _build_record_fixture(builder, tmp_path)
+    older = {
+        key: value
+        for key, value in payload.items()
+        if key not in ("resource_plan", "record_sha256")
+    }
+    older["schema_version"] = 3
+    older["record_sha256"] = builder._us_build_record_digest(older)
+    path.write_text(json.dumps(older))
+    with pytest.raises(RuntimeError, match=r"schema 3.*built with \(c{40}\)"):
+        builder._read_us_build_record(path)
+
+
 def test_certification_refuses_a_changed_scoring_plan(tmp_path: Path) -> None:
     builder = _load_builder_module()
     path, payload = _build_record_fixture(builder, tmp_path)
@@ -21359,6 +22418,62 @@ def test_certification_refuses_a_changed_scoring_plan(tmp_path: Path) -> None:
 
     with pytest.raises(RuntimeError, match="differs from the one the build recorded"):
         record.post_export_scoring_plan(args, result=record.calibration_result())
+
+
+def test_the_build_run_sends_and_records_its_resource_plan() -> None:
+    """Tracker task 1.8 · 4: the build run makes one plan from the budget it
+    reports, sends it in its telemetry run's first event and records it for
+    certification."""
+    import ast
+    import inspect
+    import textwrap
+
+    builder = _load_builder_module()
+    tree = ast.parse(textwrap.dedent(inspect.getsource(builder._main)))
+
+    def keyword(function_name: str, name: str) -> list[str]:
+        return [
+            ast.unparse(item.value)
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            and getattr(node.func, "id", None) == function_name
+            for item in node.keywords
+            if item.arg == name
+        ]
+
+    assert keyword("start_local_telemetry_emitter_service", "resource_plan") == [
+        "build_resource_plan"
+    ]
+    assert keyword("_us_build_record", "resource_plan") == ["build_resource_plan"]
+    (assignment,) = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign)
+        and [ast.unparse(target) for target in node.targets] == ["build_resource_plan"]
+    ]
+    assert ast.unparse(assignment.value) == (
+        "_release_resource_plan(host_resources.report_resource_budget(args), "
+        "options=args, "
+        "maximum_microsim_batch_size=args.maximum_microsim_batch_size)"
+    )
+
+
+def test_a_release_resource_plan_names_the_microsimulation_batch_size(
+    monkeypatch,
+) -> None:
+    builder = _load_builder_module()
+    budget = builder.host_resources.resource_budget(
+        {}, total_memory_bytes=32 * 2**30, usable_cores=6
+    )
+    plan = builder._release_resource_plan(
+        budget, options=None, maximum_microsim_batch_size=2_000
+    )
+    assert plan.get("batch_size") == {
+        "option": "--maximum-microsim-batch-size",
+        "value": 2_000,
+    }
+    assert plan["cores"] == 6
+    assert "post_export_workers" not in plan
 
 
 def test_certify_main_refuses_another_commit_and_a_certified_build(
@@ -21439,7 +22554,11 @@ def test_certify_main_refuses_another_commit_and_a_certified_build(
     assert certification.changed_since_build == ()
     # Certification runs in a telemetry run of its own, named after the
     # build's, and hands its progress handle to the post-export stages.
-    assert seen_telemetry["emitter_run"] == {
+    assert {
+        name: value
+        for name, value in seen_telemetry["emitter_run"].items()
+        if name != "resource_plan"
+    } == {
         "run_id": "populace-us-2024-test-build-certify",
         "country_code": "US",
         "pipeline": "us_fiscal_refresh",
@@ -21452,6 +22571,50 @@ def test_certify_main_refuses_another_commit_and_a_certified_build(
     assert seen_telemetry["progress_run_id"] == "populace-us-2024-test-build-certify"
     assert seen_telemetry["progress_build"] == "populace-us-2024-test-build"
     assert telemetry is seen_telemetry["telemetry"]
+
+
+def test_certification_records_its_resource_plan_beside_the_build_s(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Tracker task 1.8 · 4: certification sends its own resource plan in its
+    telemetry run's first event, and hands the manifests both runs' plans:
+    the build's, from its record, and its own, with the post-export workers
+    it chose."""
+    builder = _load_builder_module()
+    path, _ = _build_record_fixture(builder, tmp_path)
+    monkeypatch.setattr(builder, "_git_dirty_paths", lambda **_: [])
+    monkeypatch.setattr(builder, "_git_output", lambda *args: "c" * 40)
+    monkeypatch.setenv("MICROCOSM_POST_EXPORT_WORKERS", "serial")
+    seen_telemetry = _stub_certify_telemetry(builder, monkeypatch)
+    handed: list[dict] = []
+    monkeypatch.setattr(
+        builder,
+        "_certify_us_build",
+        lambda record, **options: handed.append(options),
+    )
+    builder.certify_main([str(path.parent)])
+    (options,) = handed
+    plans = options.get("resource_plan")
+    assert isinstance(plans, dict)
+    assert set(plans) == {"build", "certification"}
+    assert plans["build"] == BUILD_RESOURCE_PLAN
+    certification_plan = plans["certification"]
+    assert seen_telemetry["emitter_run"].get("resource_plan") == certification_plan
+    # The batch size the build recorded, which certification scores with.
+    assert certification_plan["batch_size"] == {
+        "option": "--maximum-microsim-batch-size",
+        "value": 2,
+    }
+    assert certification_plan["machine"]["total_memory_bytes"] > 0
+    assert certification_plan["memory_budget"]["source"] == "default"
+    # The workers' figures alone; the machine and budget are recorded once.
+    workers = certification_plan["post_export_workers"]
+    assert (workers["mode"], workers["chosen_by"]) == (
+        "serial",
+        "MICROCOSM_POST_EXPORT_WORKERS=serial",
+    )
+    assert "total_memory_bytes" not in workers
+    assert "budget_bytes" not in workers
 
 
 def test_certification_chooses_the_tier_of_a_failed_build(
@@ -21920,6 +23083,110 @@ def test_certification_never_reopens_the_builds_staging_run(tmp_path: Path) -> N
     assert earlier.read_text() == '{"an earlier attempt": true}'
 
 
+class _ScoringStartedError(Exception):
+    """Raised where certification would open its scorer on the written H5."""
+
+
+def _certify_until_scoring(builder, monkeypatch) -> list[Path]:
+    """Let certify_main run at the build's commit, from a clean worktree, with
+    a recording progress handle, and stop it where it would start scoring.
+    Returns the H5 each attempt would have scored."""
+    monkeypatch.setattr(builder, "_git_dirty_paths", lambda **_: [])
+    monkeypatch.setattr(builder, "_git_output", lambda *args: "c" * 40)
+    _stub_certify_telemetry(builder, monkeypatch)
+    opened: list[Path] = []
+
+    def open_scorer(plan, dataset_path, **_options):
+        opened.append(Path(dataset_path))
+        raise _ScoringStartedError(dataset_path)
+
+    monkeypatch.setattr(builder, "_open_post_export_scorer", open_scorer)
+    return opened
+
+
+@pytest.mark.parametrize(
+    ("settings", "refusal"),
+    [
+        ({"skip_reform_validation": True}, "--skip-reform-validation"),
+        (
+            {"skip_reform_validation": False, "skip_out_of_sample_reforms": True},
+            "out_of_sample_simulated=false",
+        ),
+    ],
+    ids=["reform-validation-skipped", "out-of-sample-reforms-skipped"],
+)
+def test_certification_refuses_an_incomplete_reform_validation_before_scoring(
+    tmp_path: Path, monkeypatch, settings, refusal
+) -> None:
+    """A build that skipped its reform validation, or its out-of-sample
+    reforms, would publish blank reform rows on the dashboard; certification
+    refuses it before it scores anything, unless told to go on."""
+    builder = _load_builder_module()
+    path, payload = _build_record_fixture(builder, tmp_path)
+    payload["settings"] = {**payload["settings"], **settings}
+    builder._write_us_build_record(path.parent, payload)
+    opened = _certify_until_scoring(builder, monkeypatch)
+
+    with pytest.raises(SystemExit) as refused:
+        builder.certify_main([str(path.parent)])
+
+    assert refusal in str(refused.value)
+    assert "--allow-incomplete-reform-validation" in str(refused.value)
+    assert opened == []
+
+
+def test_certification_goes_on_with_an_incomplete_reform_validation_when_told_to(
+    tmp_path: Path, monkeypatch
+) -> None:
+    builder = _load_builder_module()
+    path, _ = _build_record_fixture(builder, tmp_path)
+    opened = _certify_until_scoring(builder, monkeypatch)
+
+    with pytest.raises(_ScoringStartedError):
+        builder.certify_main([str(path.parent), "--allow-incomplete-reform-validation"])
+
+    assert [dataset.name for dataset in opened] == [builder.DATASET_FILENAME]
+
+
+def test_certification_refuses_a_build_whose_progress_uploads_never_arrived(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A build that staged but whose uploads never arrived was never on the
+    staging dashboard; certification refuses it before it places the build,
+    unless told to go on, and records that it was told."""
+    builder = _load_builder_module()
+    path, _ = _build_record_fixture(
+        builder,
+        tmp_path,
+        staging={
+            "enabled": True,
+            "run_id": "build-run",
+            "repo_id": "policyengine/populace-us-staging",
+            "uploads_succeeded": 0,
+        },
+        staging_settings={
+            "no_staging": False,
+            "repo_id": "policyengine/populace-us-staging",
+            "prefix": "builds",
+            "upload_interval_seconds": 12.0,
+        },
+    )
+    opened = _certify_until_scoring(builder, monkeypatch)
+    certify = [str(path.parent), "--allow-incomplete-reform-validation"]
+
+    with pytest.raises(SystemExit) as refused:
+        builder.certify_main(certify)
+
+    assert "staging" in str(refused.value)
+    assert "--allow-missing-staging" in str(refused.value)
+    assert not (path.parent / "releases").exists()
+    assert opened == []
+
+    with pytest.raises(_ScoringStartedError):
+        builder.certify_main([*certify, "--allow-missing-staging"])
+    assert len(opened) == 1
+
+
 def test_the_build_record_digests_what_certification_reads_back(
     tmp_path: Path,
 ) -> None:
@@ -22032,6 +23299,71 @@ def test_a_failed_build_holds_every_file_under_its_out(tmp_path: Path) -> None:
         "holds the weight evidence a build writes when its release gates fail "
         f"({builder.FINAL_HOUSEHOLD_WEIGHTS_FILENAME}; microcosm#568)"
     )
+
+
+@pytest.mark.parametrize("evidence", [False, True], ids=["certified", "evidence"])
+def test_a_build_its_certification_checks_refused_is_no_reference(
+    tmp_path: Path, evidence: bool
+) -> None:
+    """A certification whose final checks refuse the build, or stop before
+    they finish, keeps both manifests without the record that the checks ran
+    and adds that attempt to the build's certification failures (review of
+    #1882). The build's files are then no reference at either tier until a
+    certification records its checks. A build certified before certification
+    recorded its checks has neither and counts as certified, as before."""
+    builder = _load_builder_module()
+    path, payload = _build_record_fixture(
+        builder,
+        tmp_path,
+        terminal_gate_failures=["Input coverage failed: x"] if evidence else (),
+    )
+    h5 = path.parent / payload["files"]["dataset"]["path"]
+    release_dir = (
+        path.parent
+        / "releases"
+        / (
+            builder.US_EVIDENCE_RELEASE_ID
+            if evidence
+            else builder.US_NATIONAL_RELEASE_ID
+        )
+    )
+    _finished_release_manifest(release_dir, evidence=evidence)
+    assert builder._failed_build_holding(h5) is None
+
+    (path.parent / builder.US_CERTIFICATION_FAILURES_FILENAME).write_text(
+        json.dumps(
+            {
+                "kind": builder.US_CERTIFICATION_FAILURES_KIND,
+                "schema_version": 1,
+                "build": payload["build"],
+                "attempts": [
+                    {
+                        "build": payload["build"],
+                        "record_sha256": json.loads(path.read_text())["record_sha256"],
+                        "tier": "evidence" if evidence else "certified",
+                        "step": "build_checks",
+                        "failures": ["a critical target missed its tolerance"],
+                    }
+                ],
+            }
+        )
+    )
+
+    held = builder._failed_build_holding(h5)
+    assert held is not None
+    assert payload["build"] in held
+
+    # A certification that records its checks certifies the build.
+    manifest_path = release_dir / "build_manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["build_checks"] = {
+        "schema_version": 1,
+        "build": manifest["build"],
+        "command": "tools/certify_us_national_build.py",
+        "overrides": [],
+    }
+    manifest_path.write_text(json.dumps(manifest))
+    assert builder._failed_build_holding(h5) is None
 
 
 @pytest.mark.parametrize(
