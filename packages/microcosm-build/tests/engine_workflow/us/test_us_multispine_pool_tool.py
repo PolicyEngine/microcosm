@@ -382,10 +382,12 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # microcosm#1728's three declared US resources (target sets, local
             # target construction and compile registers) move it again.
             # microcosm#1883's two exact-k target-set inputs move it again.
+            # microcosm#1943's per-batch premium function in
+            # other_health_insurance moves it again through the seed protocol.
             # microcosm#1893's lock move to scikit-learn 1.9.1 moves it again
             # through the seed protocol: each QRF seed site's rng_version names
             # the installed scikit-learn.
-            "spec_sha256": "d52775a6472e5f92a4ca45064057d7d63433e78d977aff3b78ecb397028ca41a",
+            "spec_sha256": "5ad04db52a4374631704de77570306ab27d785944ea9a245351580d24bee1158",
         },
     }
 
