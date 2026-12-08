@@ -40,12 +40,14 @@ def inputs(tmp_path, monkeypatch):
             )
         store.put("_time_period", pd.Series([2024]), format="table")
     ssa = tmp_path / "ssa.csv"
+    # The file's top age holds everyone that age and over, so it must reach
+    # the builder's age_top (85). Nobody in the frame or the file is that old.
     pd.DataFrame(
         {
-            "Year": [2024, 2025, 2026],
-            "Age": [40] * 3,
-            "M Tot": [4, 5, 6],
-            "F Tot": [2, 3, 4],
+            "Year": [2024, 2025, 2026] * 2,
+            "Age": [40] * 3 + [85] * 3,
+            "M Tot": [4, 5, 6] + [0] * 3,
+            "F Tot": [2, 3, 4] + [0] * 3,
         }
     ).to_csv(ssa, index=False)
     monkeypatch.setattr(
@@ -442,10 +444,12 @@ def test_a_national_raking_build_with_the_marital_margin(inputs):
             )
         store.put("_time_period", pd.Series([2024]), format="table")
     ssa = pd.read_csv(inputs["ssa_csv"])
-    # Married men grow from 2 to 4 while never-married men stay at 2; every
-    # woman is married.
-    ssa["M Mar"] = [2, 3, 4]
-    ssa["M Sin"] = [2, 2, 2]
+    # Married men aged 40 grow from 2 to 4 while never-married men stay at 2;
+    # every woman is married. The fixture's age-85 rows stay zero.
+    at_40 = ssa["Age"] == 40
+    for column, values in (("M Mar", [2, 3, 4]), ("M Sin", [2, 2, 2])):
+        ssa[column] = 0
+        ssa.loc[at_40, column] = values
     ssa["F Mar"] = ssa["F Tot"]
     ssa["F Sin"] = 0
     for column in ("M Wid", "M Div", "F Wid", "F Div"):
