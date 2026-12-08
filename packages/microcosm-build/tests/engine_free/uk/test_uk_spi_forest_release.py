@@ -131,16 +131,18 @@ from test_support.microcosm_build.uk_spi_forest_release import (
 #: (microcosm#1691), with
 #: ``python -m test_support.microcosm_build.uk_spi_forest_release``. Under
 #: quantile-forest 1.5.0 the in-sample scenario's digests changed and the
-#: cross-fitted scenario's did not. Linux x86_64 is not recorded.
+#: cross-fitted scenario's person digest did not. The receipts' digests also
+#: carry the gift anchor's basis text, which says that its factors are clone
+#: 0's (microcosm#1815). Linux x86_64 is not recorded.
 _RECORDED_DIGESTS: dict[tuple[str, str], dict[str, dict[str, str]]] = {
     ("Darwin", "arm64"): {
         "in_sample": {
             "person": "c0b2e89071615ff012d0c63ca00a996eb0a718cb47a64d3b04f700aecf868260",
-            "receipts": "83aad251b064ad4a2df9deff509838607e545d9b6fcd13ae3949cab6f77e23f7",
+            "receipts": "896941a9a422434557113308118a97245558a7adbba5b732dcf2121870d24fd9",
         },
         "cross_fitted_levels": {
             "person": "cf62d8a754218d47a76226eb1dda4bff1399054ce74bcd3dc3d034a0d21a7135",
-            "receipts": "cc9a617cbedd6af38f403a19da7b4727f486ab04ebad97a8bc5a27c8460f3eb9",
+            "receipts": "2080867d12d3ca20223b43689cbce0d60c593f9abd2943bb4203b85cd0ccb863",
         },
     },
 }

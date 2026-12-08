@@ -9,6 +9,7 @@ import pandas as pd
 import pytest
 
 from microcosm.build import load_country_spec
+from microcosm.build.replicate_strata import replicate_strata
 from microcosm.build.source_manifest import SourceOperationSpec
 from microcosm.build.stochastic_assignment import (
     binomial_share_tolerance,
@@ -33,6 +34,7 @@ from microcosm.build.uk_runtime.property_components import (
     ReceiptsAllocationSpec,
     _incidence_edges,
     allocate_property_rental_income,
+    allocate_property_rental_income_within_clones,
     frs_concept_rental_profit,
     impute_frs_property_finance_costs,
     spi_tape_finance_cost_donor,
@@ -641,6 +643,100 @@ class TestReceiptsWalk:
             np.bincount(keyed[landlord], minlength=bands)
             != np.bincount(by_id[landlord], minlength=bands)
         ).any()
+
+
+class TestReceiptsWalkWithinEachClone:
+    """Each geographic clone's landlords are walked on their own, at the
+    weights of a one-clone spine (microcosm#1815). Invented landlords."""
+
+    def _inputs(self):
+        ids, profit, weights = _landlords()
+        landlords = float(weights[profit > 0].sum())
+        total_profit = float((profit * weights)[profit > 0].sum())
+        facts = _facts(
+            landlords=landlords, receipts=2.0 * total_profit, counts=list(_BAND_COUNTS)
+        )
+        spec = ReceiptsAllocationSpec.from_parameters(
+            _parameters(ALLOCATE_PROPERTY_RENTAL_INCOME_KIND)
+        )
+        return ids, profit, weights, facts, spec
+
+    @pytest.mark.parametrize("clones", (2, 4))
+    def test_clone_zero_is_walked_as_one_clone(self, clones: int) -> None:
+        ids, profit, weights, facts, spec = self._inputs()
+        alone = allocate_property_rental_income(
+            person_ids=ids, profit=profit, weights=weights, facts=facts, spec=spec
+        )
+        rng = np.random.default_rng(3)
+        n = len(ids)
+        # A later clone's landlords hold other profits, as a stage run per
+        # area leaves them; every clone carries 1 / clones of the weight.
+        pool_ids = np.concatenate([ids + 10_000_000 * k for k in range(clones)])
+        pool_profit = np.concatenate(
+            [profit, *(profit * rng.lognormal(0.0, 0.5, n) for _ in range(1, clones))]
+        )
+        pool_weights = np.tile(weights, clones) / clones
+        strata = replicate_strata(np.repeat(np.arange(clones), n), rows=n * clones)
+        arguments = {
+            "person_ids": pool_ids,
+            "profit": pool_profit,
+            "weights": pool_weights,
+            "facts": facts,
+            "spec": spec,
+        }
+
+        within = allocate_property_rental_income_within_clones(
+            **arguments, strata=strata
+        )
+
+        # Clone 0's receipts and bands are the one-clone walk's, bit for bit.
+        assert within.receipts[:n].tobytes() == alone.receipts.tobytes()
+        assert within.receipt["bands_top_down"] == alone.receipt["bands_top_down"]
+        assert within.receipt["landlord_weight"] == alone.receipt["landlord_weight"]
+        # The two row counts add every clone's rows.
+        for key in ("rows_floored_at_profit", "rows_with_profit_above_their_band"):
+            assert within.receipt[key] >= alone.receipt[key]
+        block = within.receipt["clones"]
+        assert 0.0 <= block["largest_band_error_in_boundary_weights"] <= 1.0
+        assert block["bands_with_an_error_and_no_allowance"] == 0
+        assert block["largest_top_band_profit_multiplier"] >= 1.0
+        # Every later clone's landlords are placed too.
+        assert ((within.receipts > 0.0) == (pool_profit > 0.0)).all()
+        # One walk over every clone's landlords moves clone 0's receipts.
+        pooled = allocate_property_rental_income(**arguments)
+        assert pooled.receipts[:n].tobytes() != alone.receipts.tobytes()
+
+    def test_one_stratum_is_the_plain_walk(self) -> None:
+        ids, profit, weights, facts, spec = self._inputs()
+        alone = allocate_property_rental_income(
+            person_ids=ids, profit=profit, weights=weights, facts=facts, spec=spec
+        )
+        for labels in (None, np.zeros(len(ids), dtype=np.int64)):
+            within = allocate_property_rental_income_within_clones(
+                person_ids=ids,
+                profit=profit,
+                weights=weights,
+                facts=facts,
+                spec=spec,
+                strata=replicate_strata(labels, rows=len(ids)),
+            )
+            assert within.receipts.tobytes() == alone.receipts.tobytes()
+            assert within.receipt == alone.receipt
+            assert "clones" not in within.receipt
+
+    def test_a_later_clone_without_a_landlord_takes_no_receipts(self) -> None:
+        ids, profit, weights, facts, spec = self._inputs()
+        n = len(ids)
+        within = allocate_property_rental_income_within_clones(
+            person_ids=np.concatenate([ids, ids + 10_000_000]),
+            profit=np.concatenate([profit, np.zeros(n)]),
+            weights=np.tile(weights, 2) / 2,
+            facts=facts,
+            spec=spec,
+            strata=replicate_strata(np.repeat([0, 1], n), rows=2 * n),
+        )
+        assert (within.receipts[n:] == 0.0).all()
+        assert (within.receipts[:n] > 0.0).any()
 
 
 class TestStageTransform:
