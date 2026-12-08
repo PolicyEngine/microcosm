@@ -439,7 +439,15 @@ def fns_snap_summary(data: bytes, fiscal_year: int) -> dict[str, float]:
     Returns average monthly ``households`` and ``persons`` and annual
     ``benefits`` in dollars.
     """
-    import openpyxl
+    try:
+        import openpyxl
+    except ImportError as error:  # pragma: no cover - present in the workspace
+        raise BackcastInputError(
+            "Reading the FNS SNAP workbooks needs openpyxl. It comes with the "
+            "workspace's dev group (`uv sync`) and microcosm-build's uk extra; "
+            "it is not in the us extra, so the uv.lock digest the primary-QRF "
+            "worker identity pins stays unchanged."
+        ) from error
 
     workbook = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
     try:
