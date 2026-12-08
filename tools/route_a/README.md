@@ -13,6 +13,9 @@ household sample with certification's own post-export checks, in about 10
 hours where certification takes about 48, and certifies nothing.
 `route_a.sh --rebuild` sets an accepted build aside, keeping it on disk, and
 builds the release again on the accepted base.
+`route_a.sh --sample` builds no base: it draws a household sample of an
+existing base H5 and builds the release on it, as a diagnostic that is never
+certified (see "Sample mode").
 
 `route_a.sh --certify` (or `ROUTE_A_CERTIFY=1`) on the same `RUN_ROOT` skips
 the accepted stages and certifies that build with
@@ -110,6 +113,63 @@ the build commit; with gate preflights enabled it must be on a remote branch.
 The static release flag check
 reads `add_argument` declarations without importing the release tool, including
 flags in `RELEASE_EXTRA_ARGS`.
+
+## Sample mode
+
+`route_a.sh --sample` builds the release on a household sample of an existing
+base H5, within a 32 GB machine's memory, so the release can be compared
+between commits on the same sample. It builds no base and certifies nothing.
+Its settings:
+
+| Setting | Purpose |
+| --- | --- |
+| `SAMPLE_BASE_H5`, `SAMPLE_BASE_SHA` | The base H5 to sample and its sha256, both required. The input check hashes it before any stage. |
+| `SAMPLE_FRACTION`, `SAMPLE_SEED` | The fraction of source households drawn (default `0.05`) and the draw's seed (default `0`). |
+| `SAMPLE_RAM_GIB` | The free memory the sampler, the dry run and the release wait for, in GiB: 8 by default, from 1 to 28. It replaces `RELEASE_RAM_GIB`, which the example sets for full builds. The prefetch waits for the smaller of 12 GiB and this. |
+
+The run:
+
+- hashes only the base H5 it samples and the release's own inputs (the
+  Ledger feed, the SSI prior basis, the SCF extract, and the QRF tail register
+  and export-mass reference when set), not the base stage's raw inputs;
+- needs, at the build commit, `tools/sample_us_base_households.py` declaring
+  `--base`, `--fraction`, `--seed` and `--out`, and a release parser that
+  declares `--sample-receipt`;
+- runs the prefetch, then the `sample` stage, which draws whole source
+  households of `SAMPLE_BASE_H5` into `<run>/sample/` beside the sampler's
+  `sample_receipt.json`, then the release-gate dry run on the sample (with
+  `ROUTE_A_DRY_RUN=1`, the default), then the release with `--base-h5` naming
+  the sample and `--sample-receipt` naming its receipt;
+- gives the build an ID of the form
+  `populace-us-2024-sample-<7 characters of the sample's sha256>-<12-character commit>-<UTC time>`:
+  the release requires `-sample-` in a sample build's ID and refuses it in any
+  other build's, and the dry run reads the release's own ID;
+- runs no base preflight, never stages (it sets `ROUTE_A_STAGING=0`, whatever
+  the settings say) and refuses `ROUTE_A_CERTIFY=1`;
+- stops every stage whose processes' resident memory passes 28 GiB;
+- keeps its stages in `sample-<12-character-commit>` beside the full build's
+  `run-<12-character-commit>`, so the two never share an accepted stage;
+- stops at the build record with `ROUTE_A_SAMPLED.json`, which names the
+  sampled base and its sha256, the fraction and seed, the sample and its
+  receipt with their sha256, the build directory and record, whether the
+  build failed its release gates, the result of the dry run that checked the
+  build, as recorded in `<run>/release-dry-run.result` when its release
+  started (or that none did, with `ROUTE_A_DRY_RUN=0`), and the memory
+  settings. It exits 0, or 3 when the build failed its release gates.
+
+The release records the sample in its build record, and certification refuses
+a build whose record names a sample, so a sample build is never published. A
+rerun keeps a sample already drawn (accepted by a driver, or finished by the
+supervisor of a driver that was stopped) only for the sampler command and base
+sha256 it was drawn with, and an accepted build only for the release command
+and inputs it was built with; with other settings it stops and says to move the
+sample run directory aside, since `--rebuild` is a mode of its own. A fresh
+draw first moves an earlier attempt's sample directory aside.
+
+```bash
+# In route_a.env: SAMPLE_BASE_H5=<path to the base H5>, SAMPLE_BASE_SHA=<its sha256>
+bash tools/route_a/route_a.sh --sample
+```
 
 ## ASEC pool
 
@@ -281,9 +341,10 @@ overnight chain is alive, unless `EARLY_START_AFTER_HEAVY=1` and its log records
 | Stage | Command and acceptance |
 | --- | --- |
 | `prefetch` | Fetches the ASEC unemployment archive, SCF summary/full extracts, SIPP financial-assets/tips donors and ORG donor through the release's fetch helpers. Exit 0 is required before release. An initial failure lets the base proceed; release retries it. |
+| `sample` | With `--sample` only, in place of `base` and `preflight-base`: runs `tools/sample_us_base_households.py --base <SAMPLE_BASE_H5> --fraction <SAMPLE_FRACTION> --seed <SAMPLE_SEED> --out <run>/sample` without the HF credential variables. Requires exit 0 and `<run>/sample/sample_receipt.json`; the sample, named as the base H5 is, is then hashed as the base is. Kept on a rerun only for the same command and `SAMPLE_BASE_SHA` (`<run>/sample-base.sha256`). |
 | `base` | Runs `build_us_puf_support_base.py --stage all` on the pinned raw inputs, with seed 0, 32 estimators, target year 2024, district assignment/crosswalk and block ladder. Requires exit 0 and the expected H5, then hashes it. |
 | `preflight-base` | Runs `preflight_us_release_gates.py` on that H5 and the pinned feed, with the configured new-lineage mode and optional export-mass reference. Accepts 0 (clean) or 2 (AT-RISK); `RELEASE_DESPITE_PREFLIGHT_FAIL=1` also accepts 1 here. |
-| `release-dry-run` | With `ROUTE_A_DRY_RUN=1`, the default, and before the release starts: runs `tools/dry_run_us_release_gates.py --release-config <run>/release-config.json`, which replays the release's base load, input stages and pre-solve gates and grades every data-dependent register at base weights, with the release stage's launcher. Accepts 0 (clean) or 2 (AT-RISK only); 1, a certain failure, stops the run before the release. It holds for the release settings it checked: `<run>/release-dry-run.key` is their digest without the build ID, and other settings dry-run again. |
+| `release-dry-run` | With `ROUTE_A_DRY_RUN=1`, the default, and before the release starts: runs `tools/dry_run_us_release_gates.py --release-config <run>/release-config.json`, which replays the release's base load, input stages and pre-solve gates and grades every data-dependent register at base weights, with the release stage's launcher. Accepts 0 (clean) or 2 (AT-RISK only); 1, a certain failure, stops the run before the release. It holds for the release settings it checked: `<run>/release-dry-run.key` is their digest without the build ID, recorded as the dry run starts, and other settings dry-run again, also when the dry run was finished by the supervisor of an earlier, stopped driver. |
 | `release` | Runs `build_us_fiscal_refresh_release.py --base-h5` with the feed, SSI basis, SCF extract and configured release arguments; its `--release-id` is the build ID. Accepts exit 0, or 3 for a build that failed its release gates once its H5 and record were written, and requires `<release-out>/build_record.json`. Staging telemetry is enabled for this stage. Without `--certify` the run ends here with `ROUTE_A_BUILT.json`. |
 | `certify` | With `--certify` only: runs `tools/certify_us_national_build.py <release-out>`, with `--evidence-release` (and `--evidence-failure-owners`) when `ROUTE_A_CERTIFY_TIER=evidence`; the commit check, before any stage and on every run, since each build is certified at its commit later, requires `tools/certify_us_national_build.py` and the certification parser at the build commit, declaring them. Certification stages where its build staged, in a run of its own, so with `ROUTE_A_STAGING=1` it gets the release stage's staging credential; with `ROUTE_A_STAGING=0` it runs as the release stage does, online without the HF credential variables, and with `--no-staging`. Requires exit 0 and `<release-out>/releases/<release>/release_manifest.json`, `<release>` being `microcosm-us-2024-national` or, at the evidence tier, `microcosm-us-2024-evidence`. |
 | `probe-sample`, `probe` | With `--probe` only, on an accepted build: `tools/sample_us_export_households.py` draws a 5% household sample of the written H5 into `<run>/probe/subsample`, and `tools/probe_us_post_export.py` runs certification's post-export checks on it into `<run>/probe/report`, without the QRF tail and stored-input stages. A build that passed its gates is the probe's reference (its build directory). A failed build is none, nor is one whose certification found gates failing (`certification_failures.json`, counting only attempts on its own record), so their fit and target surface come from the record. Both require exit 0, and the run then stops. |
@@ -302,11 +363,12 @@ Every stage runs through the supervisor's admission check and limits:
 
 | Stage | RSS cap (GiB) | RAM admission (GiB) | Disk admission (GiB) | Wall limit (seconds) | CPU limit (seconds) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| prefetch | 16 | 12 | 26 | 10800 | 20000 |
+| prefetch | 16 | 12 (with `--sample`, at most `SAMPLE_RAM_GIB`) | 26 | 10800 | 20000 |
 | base | 100 | 80 | max(26, 70 − checkpoint GiB) | 21600 | 64800 |
+| sample | 28 | `SAMPLE_RAM_GIB` (default: 8) | 10 | 7200 | 14400 |
 | gate preflights | 24 | 16 | 22 | 3600 | 7200 |
-| release-dry-run | 110 | `RELEASE_RAM_GIB` (example: 50) | 22 | 14400 | 50000 |
-| release | 110 | `RELEASE_RAM_GIB` (example: 50) | 45 | `RELEASE_WALL_SECONDS` (example: 345600) | 2000000 |
+| release-dry-run | 110 (28 with `--sample`) | `RELEASE_RAM_GIB` (example: 50; `SAMPLE_RAM_GIB` with `--sample`) | 22 | 14400 | 50000 |
+| release | 110 (28 with `--sample`) | `RELEASE_RAM_GIB` (example: 50; `SAMPLE_RAM_GIB` with `--sample`) | 45 | `RELEASE_WALL_SECONDS` (example: 345600) | 2000000 |
 | probe-sample | 16 | 8 | 10 | 7200 | 14400 |
 | probe | 64 | 32 | 10 | 172800 | 800000 |
 | certify | 110 | `RELEASE_RAM_GIB` (example: 50) | 45 | `CERTIFY_WALL_SECONDS` (default: 345600) | 2000000 |

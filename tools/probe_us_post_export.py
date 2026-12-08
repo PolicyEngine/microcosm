@@ -3507,12 +3507,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     # its directories nor any of its files given as one (review of #1681).
     # --calibration-diagnostics is the scored build's own fit, so a failed
     # build's goes with its export.
+    # A sample build (--sample-receipt) ran on a sample of its base's
+    # households, so it is no reference either (tracker task 1.9 · 2).
     for flag, reference in (
         ("--reference-release-dir", args.reference_release_dir),
         ("--reference-smoke", args.reference_smoke),
         ("--reference-validation", args.reference_validation),
         ("--reference-build-manifest", args.reference_build_manifest),
     ):
+        sample_build = (
+            None
+            if reference is None
+            else load_builder()._sample_build_holding(reference)
+        )
+        if sample_build is not None:
+            parser.error(
+                f"{flag} {reference} belongs to {sample_build}. A sample build "
+                "can be scored as --export, but not taken as the reference."
+            )
         failed = (
             None
             if reference is None

@@ -147,7 +147,7 @@ Canonical artifact keys:
 | `tail_concentration_values`, `tail_concentration_weights` | data-only builds | `tail_concentration` (shared binding) |
 | `coverage_engine`, `coverage_manifest` (optional override) | the UK national build | `release_input_coverage`, both phases |
 | `build_stage_names` | the UK national build preflight | `source_coverage` |
-| `parity_evidence` | the UK national build | `export_surface`, `target_surface`, `target_fit` |
+| `parity_evidence` | the UK national build and the UK local-area (dense) build | `export_surface`, `target_surface`, `target_fit`, `named_target_fit` (UK binding; the named targets' rows, with no reviewed exclusion, microcosm#1876) |
 | `reference_surface` | the UK release cut (`--reference-surface`), and the dense build when given one | `export_surface` (the reference's exported columns), `release_input_coverage` (the inputs it carries), microcosm#1095 |
 | `input_mass_reference` | the UK release cut and the dense build: the current build's totals and carriers, from the cut's reference step | `input_mass_parity` (UK override) |
 | `reviewed_input_mass_exclusions` (optional override) | the UK national build | `input_mass_parity` (UK override) |
