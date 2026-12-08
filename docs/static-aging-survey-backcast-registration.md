@@ -47,6 +47,13 @@ toward the pass rule. `survey_backcast.REGISTERED_PAIRS` holds these pairs.
 | Retirement, disability, survivors and dependents | count, amount, average | **held out under every method: the test** |
 | Beneficiaries, all types | count | held out |
 
+Every type column follows the one Social Security total, so uniform growth
+per capita and static aging both predict each type's amount at the total's
+growth: the amounts by type are the same under the two, and only the counts
+and averages by type tell them apart. No registered quantity is a single age
+cell, so no row is targeted through the cells; a quantity that is one cell
+would need a tolerance on targeted rows before it is registered.
+
 Counts are persons with receipt in the income year, amounts are annual
 dollars, and averages are amount per recipient. The harness tags each row
 `targeted` or `held_out` from the series identities; only held-out rows

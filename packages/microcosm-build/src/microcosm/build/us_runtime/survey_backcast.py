@@ -19,10 +19,15 @@ module supplies the pieces the run needs:
 * :func:`survey_backcast_actuals` measures the registered quantities on both
   frames, as the base-year and target-year actuals of the same series.
 
-So a method that reweights to the later year's cells fits the cell counts,
-and one that factors Social Security to the later year's total fits that
-total; the harness tags those rows ``targeted``. The Social Security counts
-and averages by type are held out under every method: they are the test.
+A method that reweights to the later year's cells fits each cell, but every
+registered age-by-sex group spans several cells, so its row is held out with
+``constituents_fitted`` set; the population total is targeted under uniform
+growth. A method that factors Social Security to the later year's total fits
+that total, and the harness tags it ``targeted``. The Social Security rows by
+type are held out under every method: they are the test. Every type column
+follows the one total, so uniform growth per capita and static aging both
+predict each type's amount at the total's growth: the amounts by type are
+the same under the two, and only the counts and averages tell them apart.
 """
 
 from __future__ import annotations
@@ -101,10 +106,12 @@ REGISTERED_PAIRS: dict[str, tuple[int, int]] = {
 #: recipient counts grow with the population and averages absorb the rest.
 KNOWN_WRONG_METHOD = "uniform_per_capita"
 
-#: Quantities scored on both frames. The Census quantities are age-by-sex
-#: cell counts (fitted by any method that reweights to the later year's
-#: cells); the SSA quantities are Social Security receipt by type, measured
-#: as persons with receipt in the income year and their annual amounts.
+#: Quantities scored on both frames. The Census quantities are the population
+#: and age-by-sex groups, each spanning several SSA age cells (held out, with
+#: their constituent cells fitted, under a method that reweights to the later
+#: year's cells); the SSA quantities are Social Security receipt by type,
+#: measured as persons with receipt in the income year and their annual
+#: amounts.
 SURVEY_BACKCAST_QUANTITIES: tuple[str, ...] = (
     "census_population_total",
     "census_population_under_18_male",
