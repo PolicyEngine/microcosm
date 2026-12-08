@@ -702,6 +702,11 @@ def test_methods_and_variants_are_named_and_checked():
         us.us_methods([], ['tight:anchor="frame",anchor="projection"'])
     with pytest.raises(BackcastInputError, match="not key=value"):
         us.us_methods([], ["tight: =2"])
+    # One string would read as its characters.
+    with pytest.raises(BackcastInputError, match="names is a sequence of strings"):
+        us.us_methods("static_aging")
+    with pytest.raises(BackcastInputError, match="variants is a sequence of strings"):
+        us.us_methods([], "tight:max_weight_ratio=2")
 
 
 def test_an_engine_outturn_names_each_column_once():
@@ -717,6 +722,7 @@ def test_an_engine_outturn_names_each_column_once():
     }
     for columns, message in (
         ("social_security_retirement", "not one string"),
+        ({"social_security_retirement": True}, "or a mapping"),
         (
             ("social_security_retirement", "social_security_retirement"),
             "more than once",
@@ -1138,6 +1144,26 @@ def test_engine_identities_come_from_the_versioned_registry(monkeypatch, tmp_pat
     )
     with pytest.raises(BackcastInputError, match="more than one outturn series"):
         us.engine_outturn_identities(chosen, actuals, years)
+    # Two entries of one series over the pair that sum different columns
+    # would leave the statistic to the registry's order.
+    registry = tuple(
+        outturn for outturn in us.ENGINE_OUTTURNS[ENGINE_VERSION] if outturn is not twin
+    )
+    (entry, *_) = [
+        outturn
+        for outturn in registry
+        if outturn.parameter == SS_PATH and outturn.holds(*years)
+    ]
+    other = replace(entry, columns=(*entry.columns, "synthetic_column"))
+    monkeypatch.setattr(us, "ENGINE_OUTTURNS", {ENGINE_VERSION: (*registry, other)})
+    with pytest.raises(BackcastInputError, match="two statistics of one series"):
+        us.engine_outturn_identities(chosen, actuals, years)
+    # A statistic is a set: the same columns in another order are one.
+    assert len(entry.columns) > 1
+    permuted = replace(entry, columns=tuple(reversed(entry.columns)))
+    monkeypatch.setattr(us, "ENGINE_OUTTURNS", {ENGINE_VERSION: (*registry, permuted)})
+    named = us.engine_outturn_identities(chosen, actuals, years)
+    assert named.series_ids == {SS_PATH: us.SSA_PAYMENTS_SERIES}
 
 
 def test_soi_wages_name_the_one_column_they_measure():

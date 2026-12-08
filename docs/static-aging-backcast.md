@@ -31,8 +31,11 @@ such as bounded raking or added margins, plug in the same way.
   published concept differs from the frame's.
 - **Counts and averages separately.** A method that reweights only to
   demographics leaves recipient growth to the amount factor. The factor
-  spreads that growth over every recipient, so the total is right, the count is
-  low and the average is high (PWBM 2020 p.8; Immervoll et al. 2005). A
+  spreads that growth over every recipient, so the total is right and the
+  split between count and average is wrong: where recipients grow faster
+  than the demographic cells imply, the count is low and the average is high
+  (PWBM 2020 p.8; Immervoll et al. 2005), and where they grow slower, the
+  reverse. A
   program quantity is scored as count, amount and average where its source
   publishes both a count and an amount; the table below lists each
   quantity's metrics.
@@ -53,12 +56,14 @@ such as bounded raking or added margins, plug in the same way.
   when the method fits it by construction, and fits the series and kind the
   row scores:
   - a person count that a single cell of the fitted projection decides (its
-    filters select exactly one cell of its `count_margin`), under a method
-    that reweights to cells from the same series;
+    filters select exactly one cell of its `count_margin`, and every person
+    it counts, in both frames, is in that cell), under a method that
+    reweights to cells from the same series;
   - an unfiltered amount over exactly the columns one national total
     measures, on the entity whose weights preserve it, under a method that
     preserves that total, scored against that total's series. When other
-    columns follow the total too (in 2.145.3, 24 variables, from tips to
+    columns follow the total too, in the base frame or the projected one
+    (in 2.145.3, 24 variables, from tips to
     retirement contributions, follow SOI's wage total: 22 by their own
     uprating and two by the engine's dataset overrides; it measures
     `employment_income_before_lsr` alone), the method must also grow each
@@ -76,6 +81,19 @@ such as bounded raking or added margins, plug in the same way.
     the quantity's columns;
   - the total person count under uniform growth, scored against the
     population's series.
+
+  The frames show the population's and a total's identities only
+  approximately: weights that nest or scale to a relative 1e-9, amounts of
+  both signs that cancel, a column the method creates, a column whose own
+  total is zero. No check of the frames bounds the aggregated sum in every
+  such case, so a population or amount row is targeted only when, further,
+  the method's own predicted growth for it is the input's growth (within a
+  relative 1e-9). Otherwise it is held out and its error scored. The check
+  compares the prediction with the input, never with the actual, and a
+  prediction that matches never targets a row by itself. A single cell
+  needs no such check: the count is exactly the cell's count in both
+  frames, and a cell fit's optimiser residual (5e-6 to 7e-5 relative under
+  static aging on the synthetic tests) is not evidence about the method.
 
   A count summed over several fitted cells is held out, with
   `constituents_fitted` set on its row. Static aging fits each cell to the

@@ -1871,7 +1871,9 @@ class EngineOutturn:
     ``employment_income_last_year`` by the engine's dataset overrides), and
     SOI's Social Security total measures the four types, though the engine
     also uprates ``social_security`` by it. Empty means every column that
-    follows the parameter.
+    follows the parameter, whichever those are on the frame, so no frame
+    falls short of it: the total always takes the series' identifier (CBO's
+    total OASDI payments are such a series).
     """
 
     parameter: str
@@ -1882,9 +1884,10 @@ class EngineOutturn:
     columns: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        if isinstance(self.columns, str):
+        if isinstance(self.columns, (str, Mapping)):
             raise ValueError(
-                f"EngineOutturn {self.parameter} columns is a sequence, not one string."
+                f"EngineOutturn {self.parameter} columns is a sequence, not one "
+                "string or a mapping."
             )
         columns = tuple(self.columns)
         if not all(isinstance(column, str) and column for column in columns):
@@ -2033,6 +2036,14 @@ def engine_outturn_identities(
             if outturn.parameter == parameter and outturn.holds(base_year, target_year)
         ]
         series = sorted({outturn.series for outturn in held})
+        # A statistic is a set of columns: two orders of one set are one.
+        statistics = {frozenset(outturn.columns) for outturn in held}
+        if len(series) == 1 and len(statistics) > 1:
+            raise BackcastInputError(
+                f"ENGINE_OUTTURNS gives {parameter} two statistics of one series "
+                f"{series[0]!r} over {base_year} to {target_year}: "
+                f"{sorted(sorted(columns) for columns in statistics)}."
+            )
         if len(series) > 1:
             raise BackcastInputError(
                 f"ENGINE_OUTTURNS maps {parameter} to more than one outturn series "
@@ -2162,6 +2173,11 @@ def us_methods(
             **STATIC_AGING_SETTINGS,
         ),
     }
+    for label, given in (("names", names), ("variants", variants)):
+        if isinstance(given, str):
+            raise BackcastInputError(
+                f"us_methods {label} is a sequence of strings, not one string."
+            )
     methods = []
     for name in names:
         if name not in builders:
