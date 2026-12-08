@@ -2785,3 +2785,210 @@ def test_local_memoization_preserves_sequence_order_and_subset_break_and_isinsta
         },
     )
     assert "fallback_leaf" in omitted_index.consumers
+
+
+def test_joined_callables_module_plus_local_helper_subset_returns_and_set_isinstance(
+    tmp_path: Path,
+) -> None:
+    """Round 2 review regressions: joined source+local callable returns,
+    joined module+local helper review across >8 flows, subset-loop return
+    preservation, set isinstance, True==1 membership, and *args omitted reads."""
+    # 1. Joined source helper + local function across >8 flows preserves BOTH returns.
+    joined_ret = _index(
+        tmp_path / "joined_ret",
+        {
+            "helper.py": _clean(
+                """
+                def source_name():
+                    return "leaf_a"
+                """
+            ),
+            "caller.py": _clean(
+                """
+                from policyengine_us.variables.helper import source_name
+
+                class caller(Variable):
+                    value_type = float
+                    entity = Person
+                    definition_period = YEAR
+
+                    def formula(person, period, parameters):
+                        def local_name():
+                            return "leaf_b"
+
+                        x = 0
+                        if person("f0", period).any():
+                            x = 1
+                        if person("f1", period).any():
+                            x = x + 2
+                        if person("f2", period).any():
+                            x = x + 4
+                        if person("f3", period).any():
+                            fn = source_name
+                        else:
+                            fn = local_name
+                        target = fn()
+                        return person(target, period)
+                """
+            ),
+            "leaves.py": _variables("f0", "f1", "f2", "f3", "leaf_a", "leaf_b"),
+        },
+    )
+    assert {"leaf_a", "leaf_b"} <= _receipt_targets(joined_ret)
+
+    # 2. Joined module-level + local package helper across >8 flows still fails closed.
+    two_helpers = _clean(
+        """
+        def first_helper(person, period):
+            return person("first_leaf", period)
+
+        def second_helper(person, period):
+            return person("second_leaf", period)
+        """
+    )
+    first_digest = _helper_digest_error_free_digest_for(
+        tmp_path / "mod_local_digest",
+        {
+            "caller.py": _clean(
+                """
+                from policyengine_us.tools.general import first_helper
+
+                class caller(Variable):
+                    value_type = float
+                    entity = Person
+                    definition_period = YEAR
+
+                    def formula(person, period, parameters):
+                        return first_helper(person, period)
+                """
+            ),
+            "leaves.py": _HELPER_LEAVES,
+        },
+        package={"model_api.py": _MODEL_API, "tools/general.py": two_helpers},
+    )
+    with pytest.raises(
+        RuntimeError, match="Unreviewed PolicyEngine-US helper.*second_helper"
+    ):
+        _index(
+            tmp_path / "mod_local_joined",
+            {
+                "caller.py": _clean(
+                    """
+                    from policyengine_us.tools.general import first_helper
+
+                    class caller(Variable):
+                        value_type = float
+                        entity = Person
+                        definition_period = YEAR
+
+                        def formula(person, period, parameters):
+                            x = 0
+                            if person("first_leaf", period).any():
+                                x = 1
+                            if person("second_leaf", period).any():
+                                x = x + 2
+                            if person("first_leaf", period).any():
+                                x = x + 4
+                            if person("second_leaf", period).any():
+                                from policyengine_us.tools.general import (
+                                    second_helper as fn,
+                                )
+                            else:
+                                fn = first_helper
+                            return fn(person, period)
+                    """
+                ),
+                "leaves.py": _HELPER_LEAVES,
+            },
+            package={"model_api.py": _MODEL_API, "tools/general.py": two_helpers},
+            helper_reviews={
+                "policyengine_us.tools.general.first_helper": HelperReview(
+                    digest=first_digest,
+                    reads=("first_leaf",),
+                )
+            },
+        )
+
+    # 3. Subset loop returning early inside helper preserves every returned candidate.
+    leaves = tuple(f"item_{i}" for i in range(10))
+    leaves_literal = ", ".join(repr(name) for name in leaves)
+    subset_ret = _index(
+        tmp_path / "subset_ret",
+        {
+            "caller.py": _person_variable(
+                "caller",
+                f"""
+                def formula(person, period, parameters):
+                    def pick_first(names):
+                        for name in names:
+                            return name
+                        return "fallback"
+
+                    chosen = []
+                    for name in [{leaves_literal}]:
+                        if person("flag", period).any():
+                            chosen.append(name)
+                    target = pick_first(chosen)
+                    return person(target, period)
+                """,
+            ),
+            "leaves.py": _variables("flag", "fallback", *leaves),
+        },
+    )
+    assert set(leaves) <= _receipt_targets(subset_ret)
+
+    # 4. isinstance({"x"}, (list, tuple)) is False; True in [1] is True.
+    set_bool = _index(
+        tmp_path / "set_bool",
+        {
+            "caller.py": _person_variable(
+                "caller",
+                """
+                def formula(person, period, parameters):
+                    total = 0
+                    if isinstance({"x"}, (list, tuple)):
+                        total = total + person("wrong_set_branch", period)
+                    else:
+                        total = total + person("right_set_branch", period)
+                    if True in [1]:
+                        total = total + person("true_in_one", period)
+                    return total
+                """,
+            ),
+            "leaves.py": _variables(
+                "wrong_set_branch", "right_set_branch", "true_in_one"
+            ),
+        },
+    )
+    assert _receipt_targets(set_bool) == {"right_set_branch", "true_in_one"}
+
+    # 5. reads_when_omitted stays conservative under *args unpacking.
+    omitted_helper = _clean(
+        """
+        def optional_read(person, period, child_count=None):
+            if child_count is None:
+                return person("fallback_leaf", period)
+            return child_count
+        """
+    )
+    starred_index = _reviewed_index(
+        tmp_path / "starred_omitted",
+        {
+            "caller.py": _person_variable(
+                "caller",
+                """
+                def formula(person, period, parameters):
+                    args = (person, period)
+                    return optional_read(*args)
+                """,
+            ),
+            "leaves.py": _variables("fallback_leaf"),
+        },
+        package={"model_api.py": _MODEL_API, "tools/general.py": omitted_helper},
+        specs={
+            "policyengine_us.tools.general.optional_read": {
+                "reads_when_omitted": ((2, "child_count", ("fallback_leaf",)),),
+            }
+        },
+    )
+    assert "fallback_leaf" in starred_index.consumers

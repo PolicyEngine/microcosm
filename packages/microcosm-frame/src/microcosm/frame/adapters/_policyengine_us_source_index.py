@@ -1015,6 +1015,21 @@ class _EvaluationFrame:
     # The formula-module helper call this frame interprets from the queue;
     # None for a variable's own formula and for a helper's value-only pass.
     context: _FunctionContext | None = None
+    helper_bindings: Mapping[str, _FunctionID] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
+    source_bindings: Mapping[str, _FunctionID] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
+
+
+def _is_callable_or_module_binding(value: _ExactValue) -> bool:
+    return isinstance(
+        value,
+        (_PackageHelperValue, _SourceFunctionValue, _LocalFunctionValue),
+    ) or (
+        isinstance(value, _OpaqueValue) and value.label.startswith("imported-module:")
+    )
 
 
 def _make_alternative(values: tuple[_ExactValue, ...]) -> _ExactValue:
@@ -1030,6 +1045,11 @@ def _make_alternative(values: tuple[_ExactValue, ...]) -> _ExactValue:
     if len(unique) == 1:
         return unique[0]
     if any(_contains_unknown(value) for value in unique):
+        if any(_is_callable_or_module_binding(value) for value in unique):
+            # Preserve callable/module alternatives alongside unknown branches
+            # so helper-review and callable-return dispatch never drop them;
+            # _contains_unknown still returns True for _AlternativeValue.
+            return _AlternativeValue(unique)
         origins = tuple(
             origin
             for value in unique
@@ -1105,9 +1125,9 @@ def _value_identity(value: _ExactValue) -> object:
             tuple((key, _value_identity(item)) for key, item in value.items),
         )
     if isinstance(value, _BoolValue):
-        return ("bool", value.value)
+        return ("num", int(value.value))
     if isinstance(value, _IntValue):
-        return ("int", value.value)
+        return ("num", value.value)
     return value
 
 
@@ -1261,10 +1281,15 @@ class _ExactEvaluator:
                 return _NONE_VALUE
             return _GENERIC_OPAQUE
         if isinstance(node, ast.Name):
-            return local_env.get(
-                node.id,
-                frame.module_env.get(node.id, _unknown(f"name:{node.id}")),
-            )
+            if node.id in local_env:
+                return local_env[node.id]
+            if node.id in frame.module_env:
+                return frame.module_env[node.id]
+            if node.id in frame.source_bindings:
+                return _SourceFunctionValue(frame.source_bindings[node.id])
+            if node.id in frame.helper_bindings:
+                return _PackageHelperValue(frame.helper_bindings[node.id])
+            return _unknown(f"name:{node.id}")
         if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
             return _sequence_display(
                 node,
@@ -1583,7 +1608,7 @@ class _ExactEvaluator:
             type_names = None
         if type_names is None or _contains_unknown(target):
             return _GENERIC_OPAQUE
-        known_types = {"str", "list", "tuple", "dict", "bool", "int"}
+        known_types = {"str", "list", "tuple", "set", "dict", "bool", "int"}
         if not set(type_names) <= known_types:
             return _GENERIC_OPAQUE
         results: list[_ExactValue] = []
@@ -1591,7 +1616,9 @@ class _ExactEvaluator:
             if isinstance(item, _StringValue):
                 results.append(_BoolValue("str" in type_names))
             elif isinstance(item, _SequenceValue):
-                if {"list", "tuple"} <= set(type_names):
+                if item.set_like:
+                    results.append(_BoolValue("set" in type_names))
+                elif {"list", "tuple"} <= set(type_names):
                     results.append(_BoolValue(True))
                 elif not (set(type_names) & {"list", "tuple"}):
                     results.append(_BoolValue(False))
@@ -2792,6 +2819,8 @@ class _ConsumerInterpreter:
             module_env=self._module_envs[module.module_name],
             resolver=self._resolver,
             consumer=consumer,
+            helper_bindings=self._helper_bindings.get(module.module_name, {}),
+            source_bindings=self._bindings.get(module.module_name, {}),
         )
 
     def _class_list_value(
@@ -2963,6 +2992,8 @@ class _ConsumerInterpreter:
             enqueue_helpers=enqueue_helpers,
             called_local_functions=_directly_called_local_functions(function),
             context=context,
+            helper_bindings=self._helper_bindings.get(module.module_name, {}),
+            source_bindings=self._bindings.get(module.module_name, {}),
         )
         env: dict[str, _ExactValue] = {}
         parameters = _function_parameters(function)
@@ -3132,17 +3163,9 @@ class _ConsumerInterpreter:
             self._scan_expression(expression, env, frame, owner_name)
             value = self._evaluator.evaluate(expression, env, frame)
             if isinstance(expression, ast.Call) and isinstance(value, _OpaqueValue):
-                callee = self._evaluator.evaluate(expression.func, env, frame)
-                if isinstance(callee, _LocalFunctionValue):
-                    local_ret = self._local_return_value(
-                        callee, expression, env, frame, owner_name
-                    )
-                    if local_ret is not None:
-                        value = local_ret
-                else:
-                    returned = self._helper_return_value(expression, env, frame)
-                    if returned is not None:
-                        value = returned
+                returned = self._call_return_value(expression, env, frame, owner_name)
+                if returned is not None:
+                    value = returned
             updated = dict(env)
             targets = (
                 statement.targets
@@ -3346,6 +3369,8 @@ class _ConsumerInterpreter:
                             stopped.append(_Flow(body_flow.env))
                         elif body_flow.signal == "continue":
                             iteration.append(_Flow(body_flow.env))
+                        elif body_flow.signal == "return":
+                            stopped.append(body_flow)
                         else:
                             iteration.append(body_flow)
                 active = self._dedupe_flows(iteration, frame)
@@ -3644,17 +3669,30 @@ class _ConsumerInterpreter:
             if value.subset:
                 return (
                     "seq-subset",
+                    value.set_like,
                     frozenset(cls._local_call_value_key(item) for item in value.items),
                 )
             return (
                 "seq",
+                value.set_like,
                 tuple(cls._local_call_value_key(item) for item in value.items),
+            )
+        if isinstance(value, _MapValue):
+            return (
+                "map",
+                tuple(
+                    (key, cls._local_call_value_key(item)) for key, item in value.items
+                ),
             )
         if isinstance(value, _AlternativeValue):
             return (
                 "alt",
                 frozenset(cls._local_call_value_key(item) for item in value.values),
             )
+        if isinstance(value, _BoolValue):
+            return ("bool", value.value)
+        if isinstance(value, _IntValue):
+            return ("int", value.value)
         return _value_identity(value)
 
     def _analyze_local_function(
@@ -4022,6 +4060,11 @@ class _ConsumerInterpreter:
                     self._raise_unresolved(argument, frame)
                 reads.extend(reads_for[value.value])
         for position, keyword, names in review.reads_when_omitted:
+            if any(isinstance(arg, ast.Starred) for arg in call.args[: position + 1]):
+                # Starred positional arguments can shift effective positions or
+                # leave this parameter omitted/None at runtime.
+                reads.extend(names)
+                continue
             argument = (
                 call.args[position]
                 if position < len(call.args)
@@ -4093,6 +4136,107 @@ class _ConsumerInterpreter:
                 self._seen_contexts.add(context)
                 self._queue.append(context)
 
+    def _call_return_value(
+        self,
+        call: ast.Call,
+        env: Mapping[str, _ExactValue],
+        frame: _EvaluationFrame,
+        owner_name: str | None,
+    ) -> _ExactValue | None:
+        """Return value of a call across all branches of a possibly-joined callee."""
+
+        callee = self._evaluator.evaluate(call.func, env, frame)
+        callee_alts = _alternatives(callee)
+        has_local_or_source = any(
+            isinstance(alt, (_LocalFunctionValue, _SourceFunctionValue))
+            for alt in callee_alts
+        )
+        if not has_local_or_source:
+            return self._helper_return_value(call, env, frame)
+
+        returns: list[_ExactValue] = []
+        for alt in callee_alts:
+            if isinstance(alt, _LocalFunctionValue):
+                local_ret = self._local_return_value(alt, call, env, frame, owner_name)
+                returns.append(
+                    local_ret
+                    if local_ret is not None
+                    else _unknown(f"local-call:{call.lineno}")
+                )
+            elif isinstance(alt, _SourceFunctionValue):
+                source_ret = self._helper_return_value_for(
+                    alt.identifier, call, env, frame
+                )
+                returns.append(
+                    source_ret
+                    if source_ret is not None
+                    else _unknown(f"helper-call:{call.lineno}")
+                )
+            else:
+                returns.append(_unknown(f"joined-callee:{call.lineno}"))
+        return _make_alternative(tuple(returns))
+
+    def _helper_return_value_for(
+        self,
+        identifier: _FunctionID,
+        call: ast.Call,
+        env: Mapping[str, _ExactValue],
+        frame: _EvaluationFrame,
+    ) -> _ExactValue | None:
+        if identifier not in self._functions:
+            return None
+        if any(isinstance(argument, ast.Starred) for argument in call.args) or any(
+            keyword.arg is None for keyword in call.keywords
+        ):
+            return _unknown(f"helper-unpack:{call.lineno}")
+        context = _FunctionContext(
+            identifier=identifier,
+            args=tuple(
+                self._argument_value(argument, env, frame) for argument in call.args
+            ),
+            keywords=tuple(
+                sorted(
+                    (keyword.arg, self._argument_value(keyword.value, env, frame))
+                    for keyword in call.keywords
+                    if keyword.arg is not None
+                )
+            ),
+        )
+        if context in self._return_values:
+            return self._return_values[context]
+        if context in self._returning:
+            return _unknown(f"helper-recursion:{identifier.function_name}")
+        self._returning.add(context)
+        try:
+            function = self._functions[identifier]
+            flows = self._analyze_function(
+                module=function.module,
+                function=function.node,
+                consumer=function.node.name,
+                owner_name=None,
+                args=context.args,
+                keywords=context.keywords,
+                defer_unresolved_sinks=True,
+                enqueue_helpers=False,
+                apply_defaults=context.apply_defaults,
+            )
+        finally:
+            self._returning.discard(context)
+        values = [
+            flow.value
+            for flow in flows
+            if flow.signal == "return" and flow.value is not None
+        ]
+        if any(flow.signal == "normal" for flow in flows):
+            values.append(_NONE_VALUE)
+        result = (
+            _make_alternative(tuple(values))
+            if values
+            else _unknown(f"helper-no-return:{identifier.function_name}")
+        )
+        self._return_values[context] = result
+        return result
+
     def _helper_return_value(
         self,
         call: ast.Call,
@@ -4117,70 +4261,12 @@ class _ConsumerInterpreter:
         )
         if not identifiers:
             return None
-        if any(isinstance(argument, ast.Starred) for argument in call.args) or any(
-            keyword.arg is None for keyword in call.keywords
-        ):
-            return _unknown(f"helper-unpack:{call.lineno}")
-        args = tuple(
-            self._argument_value(argument, env, frame) for argument in call.args
-        )
-        keywords = tuple(
-            sorted(
-                (keyword.arg, self._argument_value(keyword.value, env, frame))
-                for keyword in call.keywords
-                if keyword.arg is not None
-            )
-        )
         combined: list[_ExactValue] = []
         for identifier in identifiers:
-            context = _FunctionContext(
-                identifier=identifier,
-                args=args,
-                keywords=keywords,
-            )
-            if context in self._return_values:
-                combined.append(self._return_values[context])
-                continue
-            if context in self._returning:
-                combined.append(
-                    _unknown(f"helper-recursion:{identifier.function_name}")
-                )
-                continue
-            self._returning.add(context)
-            try:
-                function = self._functions[identifier]
-                # Only the value is wanted here. The helper's own receipts and
-                # its strict sink checks belong to the context the call enqueues
-                # (when its frame enqueues helpers), so this pass defers
-                # unresolved sinks and enqueues nothing.
-                flows = self._analyze_function(
-                    module=function.module,
-                    function=function.node,
-                    consumer=function.node.name,
-                    owner_name=None,
-                    args=context.args,
-                    keywords=context.keywords,
-                    defer_unresolved_sinks=True,
-                    enqueue_helpers=False,
-                    apply_defaults=context.apply_defaults,
-                )
-            finally:
-                self._returning.discard(context)
-            values = [
-                flow.value
-                for flow in flows
-                if flow.signal == "return" and flow.value is not None
-            ]
-            if any(flow.signal == "normal" for flow in flows):
-                values.append(_NONE_VALUE)
-            result = (
-                _make_alternative(tuple(values))
-                if values
-                else _unknown(f"helper-no-return:{identifier.function_name}")
-            )
-            self._return_values[context] = result
-            combined.append(result)
-        return _make_alternative(tuple(combined))
+            result = self._helper_return_value_for(identifier, call, env, frame)
+            if result is not None:
+                combined.append(result)
+        return _make_alternative(tuple(combined)) if combined else None
 
     def _argument_value(
         self,
@@ -4633,8 +4719,13 @@ class _ConsumerInterpreter:
                     values.append(flow.env[key])
                 else:
                     absent = True
-            if absent and key in frame.module_env:
-                values.append(frame.module_env[key])
+            if absent:
+                if key in frame.module_env:
+                    values.append(frame.module_env[key])
+                elif key in frame.source_bindings:
+                    values.append(_SourceFunctionValue(frame.source_bindings[key]))
+                elif key in frame.helper_bindings:
+                    values.append(_PackageHelperValue(frame.helper_bindings[key]))
             joined[key] = cls._join_values(values, key)
         return _Flow(joined)
 

@@ -167,6 +167,7 @@ __all__ = [
     "PoolSsiDependencyContract",
     "PoolStageOutput",
     "SourceOperatorContract",
+    "assert_no_model_simulated_take_up_columns",
     "complete_multispine_source_inputs",
     "derive_multispine_pool_inputs",
     "finalize_multispine_source_inputs",
@@ -3080,7 +3081,7 @@ def _complete_schedule_d_input(frame: Frame) -> PoolStageOutput:
     )
 
 
-def _assert_no_model_simulated_take_up_columns(
+def assert_no_model_simulated_take_up_columns(
     frame: Frame,
     *,
     boundary: str,
@@ -3098,6 +3099,9 @@ def _assert_no_model_simulated_take_up_columns(
                     f"{program.variable!r} must not be present on the "
                     f"{program.entity!r} pool table."
                 )
+
+
+_assert_no_model_simulated_take_up_columns = assert_no_model_simulated_take_up_columns
 
 
 def seed_multispine_pool_inputs(
