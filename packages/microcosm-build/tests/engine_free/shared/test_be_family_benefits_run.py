@@ -18,6 +18,7 @@ import gzip
 import json
 import tarfile
 from copy import deepcopy
+from functools import partial
 from hashlib import sha256
 from types import SimpleNamespace
 
@@ -335,61 +336,197 @@ def test_family_benefits_closure_run(fixture_inputs, monkeypatch, mutant):
             )
 
 
-def test_real_engine_family_benefits_eligibility(tmp_path):
-    """Check January entitlement locally. CI skips because it installs no engine."""
-    engine = pytest.importorskip("axiom_rules_engine")
-    rulespec = _extract_rulespec(tmp_path)
-    resources = load_transport_spec("be")["resources"]
-    closure = InputClosure.from_dict(resources["axiom_input_closure"])
-    mapping = ConceptMapping.from_dict(resources["concept_mapping"])
-    expected = {(age, band): 1 for age in (5, 17) for band in ENROLLMENT_DOMAIN}
-    expected.update(
-        {
-            (age, band): entitlement
-            for age in range(18, 25)
-            for band, entitlement in (
-                ("not_enrolled", 0),
-                ("upper_secondary", 1),
-                ("tertiary", 1),
-            )
-        }
-    )
-    expected.update({(25, band): 0 for band in ENROLLMENT_DOMAIN})
-    ages, enrolment = zip(*expected, strict=True)
+_ADULT_BANDS = ("not_enrolled", "upper_secondary", "tertiary")
+
+
+def _real_engine_rows(mapping, keys):
+    """Encode one person row per (age, enrolment) key, as the closure node does."""
+    ages, enrolment = zip(*keys, strict=True)
     person = pd.DataFrame(
         {
-            "person_id": np.arange(1, len(expected) + 1, dtype=np.int64),
+            "person_id": np.arange(1, len(keys) + 1, dtype=np.int64),
             "person_household_id": 1,
             "age": ages,
             "education_enrollment": enrolment,
         }
     )
     household = pd.DataFrame({"household_id": [1]})
-    encoded = mapping.encode({"person": person, "household": household}).tables[
-        "person"
-    ]
-    for region, output in (
-        ("be-bru", "brussels_family_benefits_child_entitlement"),
+    return mapping.encode({"person": person, "household": household}).tables["person"]
+
+
+def _real_engine_run(engine, rulespec, closure, encoded, path, output, staged=()):
+    """One bound module's January 2026 output on encoded rows plus closure defaults.
+
+    ``staged`` names defaulted roots the graph produces itself; the rows carry
+    them, so their defaults are left out.
+    """
+    program = engine.CompiledDenseProgram.from_file(
+        rulespec / path, rulespec_roots=(rulespec,), entity="Child"
+    )
+    defaults = closure.defaults(path, "Child")
+    assert set(staged) <= set(defaults), path
+    defaults = {name: value for name, value in defaults.items() if name not in staged}
+    inputs = _batch_from_table(apply_defaults(encoded, defaults), program.root_inputs)
+    assert set(inputs) == set(program.root_inputs), path
+    result = program.execute(
+        start="2026-01-01",
+        end="2026-01-31",
+        period_kind="calendar_month",
+        inputs=inputs,
+        outputs=[output],
+    )
+    return np.asarray(result["outputs"][output])
+
+
+@pytest.fixture
+def real_engine(tmp_path):
+    """The pinned engine, the committed RuleSpec modules and the BE resources.
+
+    Local only: CI skips these tests because it installs no engine.
+    """
+    engine = pytest.importorskip("axiom_rules_engine")
+    resources = load_transport_spec("be")["resources"]
+    return SimpleNamespace(
+        engine=engine,
+        rulespec=_extract_rulespec(tmp_path),
+        closure=InputClosure.from_dict(resources["axiom_input_closure"]),
+        mapping=ConceptMapping.from_dict(resources["concept_mapping"]),
+    )
+
+
+@pytest.mark.parametrize(
+    ("path", "output"),
+    [
         (
-            "be-dg",
+            "be-bru/statutes/family_benefits/eligibility.yaml",
+            "brussels_family_benefits_child_entitlement",
+        ),
+        (
+            "be-dg/statutes/family_benefits/eligibility.yaml",
             "german_speaking_community_family_benefits_statutory_base_entitlement",
         ),
-    ):
-        path = f"{region}/statutes/family_benefits/eligibility.yaml"
-        program = engine.CompiledDenseProgram.from_file(
-            rulespec / path, rulespec_roots=(rulespec,), entity="Child"
-        )
-        inputs = _batch_from_table(
-            apply_defaults(encoded, closure.defaults(path, "Child")),
-            program.root_inputs,
-        )
-        assert set(inputs) == set(program.root_inputs), path
-        result = program.execute(
-            start="2026-01-01",
-            end="2026-01-31",
-            period_kind="calendar_month",
-            inputs=inputs,
-            outputs=[output],
-        )
-        actual = dict(zip(expected, result["outputs"][output], strict=True))
-        assert actual == expected, output
+    ],
+)
+def test_real_engine_family_benefits_eligibility(real_engine, path, output):
+    """Brussels and German-speaking entitlement in January 2026, locally."""
+    expected = {(age, band): 1 for age in (5, 17) for band in ENROLLMENT_DOMAIN}
+    expected.update(
+        {
+            (age, band): int(band != "not_enrolled")
+            for age in range(18, 25)
+            for band in _ADULT_BANDS
+        }
+    )
+    expected.update({(25, band): 0 for band in ENROLLMENT_DOMAIN})
+    encoded = _real_engine_rows(real_engine.mapping, list(expected))
+    actual = _real_engine_run(
+        real_engine.engine,
+        real_engine.rulespec,
+        real_engine.closure,
+        encoded,
+        path,
+        output,
+    )
+    assert dict(zip(expected, actual.tolist(), strict=True)) == expected
+
+
+@pytest.mark.parametrize(
+    ("path", "output", "any_enrolment_below"),
+    [
+        # Article 8 section 2: every child under 18, then to 25 only as a
+        # pupil, student, intern or school leaver (the enrolment binding). The
+        # closure keeps the support-need and birth-month routes closed.
+        (
+            "be-vlg/statutes/family_benefits/eligibility.yaml",
+            "flanders_family_benefits_child_entitlement",
+            18,
+        ),
+        # Article 5: every child whose age on 31 August is under 18, then to 21
+        # while no government obstacle applies (closed as true), then to 25 only
+        # in qualifying courses (the enrolment binding).
+        (
+            "be-wal/statutes/family_benefits/eligibility.yaml",
+            "wallonia_family_benefits_child_entitlement",
+            21,
+        ),
+    ],
+)
+def test_real_engine_flanders_and_wallonia_eligibility(
+    real_engine, path, output, any_enrolment_below
+):
+    """Flemish and Walloon entitlement in January 2026, locally.
+
+    The graph selects Flemish children under 7 and Walloon children under 6 on
+    1 January 2026 (BE-MC10). The modules have no cohort cut, so ages 6 and 7
+    sit inside their windows. The older ages pin the age and enrolment windows,
+    so a flipped closure default changes a cell.
+    """
+    expected = {}
+    for age in (0, 3, 5, 6, 7, 17, 18, 20, 21, 24, 25):
+        bands = _ADULT_BANDS if 18 <= age < 25 else ENROLLMENT_DOMAIN
+        for band in bands:
+            if age < any_enrolment_below:
+                expected[(age, band)] = 1
+            else:
+                expected[(age, band)] = int(age < 25 and band != "not_enrolled")
+    encoded = _real_engine_rows(real_engine.mapping, list(expected))
+    actual = _real_engine_run(
+        real_engine.engine,
+        real_engine.rulespec,
+        real_engine.closure,
+        encoded,
+        path,
+        output,
+    )
+    assert dict(zip(expected, actual.tolist(), strict=True)) == expected
+
+
+def test_real_engine_regional_bridge_routes_by_region_code(real_engine):
+    """The bridge returns the chosen scheme's eligible amount, and 0 for code 99.
+
+    The graph's region node gives each staged person a code from 0 to 3, which
+    replaces the closure's default of 99.
+    """
+    schemes = {
+        0: (
+            "be-vlg/statutes/family_benefits/eligibility.yaml",
+            "flanders_family_benefits_eligible_monthly_amount",
+        ),
+        1: (
+            "be-bru/statutes/family_benefits/eligibility.yaml",
+            "brussels_family_benefits_eligible_monthly_amount",
+        ),
+        2: (
+            "be-wal/statutes/family_benefits/eligibility.yaml",
+            "wallonia_family_benefits_eligible_monthly_amount",
+        ),
+        3: (
+            "be-dg/statutes/family_benefits/eligibility.yaml",
+            "german_speaking_community_family_benefits_eligible_monthly_amount",
+        ),
+    }
+    keys = [(age, "primary") for age in (0, 3, 5, 10)]
+    keys += [(age, band) for age in (17, 20, 24) for band in _ADULT_BANDS]
+    codes = np.array([0, 1, 2, 3, 99], dtype=np.int64)
+    encoded = _real_engine_rows(
+        real_engine.mapping, [key for key in keys for _ in codes]
+    )
+    region = np.tile(codes, len(keys))
+    run = partial(
+        _real_engine_run,
+        real_engine.engine,
+        real_engine.rulespec,
+        real_engine.closure,
+    )
+    bridge = run(
+        encoded.assign(belgium_family_benefits_region=region),
+        "be/statutes/family_benefits/regional_routing.yaml",
+        "belgium_family_benefits_eligibility_gated_monthly_amount",
+        staged=("belgium_family_benefits_region",),
+    )
+    for code, (path, output) in schemes.items():
+        chosen = region == code
+        scheme = run(encoded, path, output)[chosen]
+        np.testing.assert_allclose(bridge[chosen], scheme, err_msg=output)
+        assert (scheme > 0).any(), output
+    assert not bridge[region == 99].any()
