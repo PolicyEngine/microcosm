@@ -609,10 +609,11 @@ worker processes of the shared pool (tracker task 2.5 · 2):
 - **Batch files.** The materialize process prepares each view as a serial run
   does (the input projection and the reviewed-null fill), then writes each
   household batch to its own file in
-  `<checkpoint>/ssi_medicaid_take_up_batches/`, with its SHA-256. Each view is
-  written once: the Medicaid run reuses the files its view's SSI run wrote,
-  and each of its jobs carries the batch's SSI take-up cells as the view holds
-  them when the Medicaid run starts. The files are removed when the step ends,
+  `<checkpoint>/ssi_medicaid_take_up_batches/`, with its SHA-256. When both of
+  a view's runs use the pool, the view is written once: the Medicaid run
+  reuses the files its view's SSI run wrote, and each of its jobs carries the
+  batch's SSI take-up cells as the view holds them when the Medicaid run
+  starts. The files are removed when the step ends,
   also when it fails, and the step first removes files an earlier run left.
 - **Workers.** Each worker loads policyengine-us and the release tools itself
   (refusing a local-area release tool whose bytes differ), reads only its
@@ -650,11 +651,13 @@ worker processes of the shared pool (tracker task 2.5 · 2):
   is within the budget or above it (an operator's count of workers can plan
   above it). The receipt's `engine_prepass` (`run_identity.json` →
   `acs_local_ssi_medicaid_take_up`) records, under `engine_runs`, each run's
-  plan, its batch count, whether it wrote or reused the batch files, the
-  pool's report, each batch's worker process, its footprint when the batch
-  ended and the largest footprint it reached while the batch ran (read every
-  half second), and under `worker_peak_gb` each worker's peak, the largest
-  over its batches: run metadata, from which a full-size run measures W. A
+  variable, household and person counts, plan and wall time. For a run that
+  uses the pool it also records the batch count, whether the run wrote or
+  reused the batch files, the pool's report, each batch's worker process,
+  its footprint when the batch ended and the largest footprint it reached
+  while the batch ran (read every half second), and under `worker_peak_gb`
+  each worker's peak, the largest over its batches: run metadata, from which
+  a full-size run measures W. A
   worker that hands no batch back (one stopped over its memory cap) has no
   entry there; the pool's report counts it (`workers_stopped_over_cap`),
   holds its reading in `failed_attempts` and includes it in

@@ -3363,7 +3363,8 @@ class _TakeUpEngineRuns:
 
     - with no ``workers`` plan (as in tests of the step), the national release
       tool's batch loop runs in this process (:func:`_acs_engine_values`);
-    - otherwise each run plans its own workers when it starts
+    - otherwise each run plans its own workers once its view is prepared,
+      before any batch file is written
       (:func:`~microcosm.build.us_runtime.local_take_up_pool.plan_local_take_up_workers`,
       from materialize's plan, this process's footprint at that moment and
       ``hh_chunk``). A serial plan runs the batch loop here. A pooled plan
@@ -3377,8 +3378,10 @@ class _TakeUpEngineRuns:
 
     A context manager: entering it removes batch files an earlier run left in
     ``batch_directory``, and leaving it removes this run's, also when the step
-    fails. ``records`` holds each run's plan, batches and pool report, as run
-    metadata.
+    fails. ``records`` holds, as run metadata, each run's variable, households,
+    persons, plan and wall time, and for a pooled run its batch count, whether
+    it wrote or reused the batch files, the pool's report, each batch's
+    figures and each worker's peak.
     """
 
     def __init__(
