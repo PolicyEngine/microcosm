@@ -19197,10 +19197,11 @@ class _Certification:
         check report in the release directory
         (:data:`US_CERTIFICATION_CHECK_FILES`) and reform validation, when
         written; the build of the national release it was compared with and
-        the comparison's scorecard, once scored; and the overrides of the
-        build checks certification was given. The build manifest's ``build_checks`` record lists the same
-        once those checks pass; when they refuse the build, this record still
-        lists them. The manifests' ``code`` stays the build's commit, as the
+        the comparison's scorecard, once scored, with the comparison's
+        summary in the US part; and the overrides of the build checks
+        certification was given. The build manifest's ``build_checks`` record
+        lists the same once those checks pass; when they refuse the build,
+        this record still lists them. The manifests' ``code`` stays the build's commit, as the
         release contract reads it.
         """
 
@@ -19260,7 +19261,15 @@ class _Certification:
                 )
                 if given
             ],
-            us={"evidence_failure_owners": self.evidence_failure_owners()},
+            us={
+                "evidence_failure_owners": self.evidence_failure_owners(),
+                # Each build's weighted loss and how many targets each fits
+                # more closely, as both manifests' certification block
+                # recorded them before this record.
+                "comparison_summary": (
+                    None if self.comparison is None else self.comparison["summary"]
+                ),
+            },
         )
 
     def write_release_certification(

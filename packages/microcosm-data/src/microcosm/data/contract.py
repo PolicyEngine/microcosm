@@ -4242,6 +4242,11 @@ def _artifact_key_by_path(release_manifest: Mapping, path: str) -> str | None:
 #: The reform validation a US record names in its own ``reform_validation``
 #: field, never in ``checks``.
 _US_REFORM_VALIDATION_FILE = "reform_validation.json"
+#: The scorecard of US certification's comparison with a build of the
+#: national release (microcosm#1889), which a US record names in its
+#: ``comparison.report``: ``US_CERTIFICATION_COMPARISON_FILE`` in
+#: ``microcosm.build.us_runtime.certification_comparison``.
+_US_COMPARISON_SCORECARD_FILE = "us_certification_comparison.json"
 
 
 def _check_us_part_of_release_certification(
@@ -4250,10 +4255,11 @@ def _check_us_part_of_release_certification(
     """A US record keys each check report by its release-manifest artifact
     key, and names each check report of the US check set
     (:data:`microcosm.data.release_certification.RELEASE_CERTIFICATION_US_CHECK_FILES`)
-    and the reform validation that the release manifest lists. The listing
-    check in :func:`_check_release_certification` holds each named file to
-    the manifest's SHA-256. The shape check holds the evidence failure
-    owners to the tier."""
+    the reform validation and the comparison's scorecard that the release
+    manifest lists. The listing check in :func:`_check_release_certification`
+    holds each named file to the manifest's SHA-256. The shape check holds
+    the evidence failure owners to the tier, and the comparison's summary to
+    the comparison."""
 
     file = RELEASE_CERTIFICATION_FILENAME
     artifacts = release_manifest.get("artifacts")
@@ -4284,6 +4290,15 @@ def _check_us_part_of_release_certification(
             failures.append(
                 f"{file} reform_validation must name "
                 f"{_US_REFORM_VALIDATION_FILE!r}, which release_manifest.json "
+                f"lists; got {named_file!r}."
+            )
+    if _artifact_by_path(release_manifest, _US_COMPARISON_SCORECARD_FILE) is not None:
+        comparison = record["comparison"]
+        named_file = None if comparison is None else comparison["report"]["filename"]
+        if named_file != _US_COMPARISON_SCORECARD_FILE:
+            failures.append(
+                f"{file} comparison.report must name "
+                f"{_US_COMPARISON_SCORECARD_FILE!r}, which release_manifest.json "
                 f"lists; got {named_file!r}."
             )
     for name, entry in checks.items():

@@ -120,9 +120,11 @@ RELEASE_CERTIFICATION_US_CHECK_FILES: Mapping[str, str] = {
 }
 #: Each country's part, the record's last field, and that part's fields.
 RELEASE_CERTIFICATION_COUNTRY_PART_FIELDS: Mapping[str, tuple[str, ...]] = {
-    # The owners of each recorded failure at the evidence tier; null at the
-    # certified tier.
-    "us": ("evidence_failure_owners",),
+    # The owners of each recorded failure at the evidence tier, null at the
+    # certified tier; and the summary of the comparison the record names,
+    # each build's weighted loss and how many targets each fits more
+    # closely, null when it names none (microcosm#1889).
+    "us": ("evidence_failure_owners", "comparison_summary"),
     "uk": (
         "candidate_name",
         "parent_spine",
@@ -196,13 +198,31 @@ def _file_reference_failures(value: object, field: str) -> list[str]:
     ]
 
 
-def _us_part_failures(part: object, *, tier: object) -> list[str]:
+def _us_part_failures(part: object, *, tier: object, comparison: object) -> list[str]:
     if not _has_fields(part, RELEASE_CERTIFICATION_COUNTRY_PART_FIELDS["us"]):
         return [
             f"{_FILE} us must carry exactly "
             f"{list(RELEASE_CERTIFICATION_COUNTRY_PART_FIELDS['us'])}."
         ]
-    owners = part["evidence_failure_owners"]  # type: ignore[index]
+    failures = _evidence_failure_owners_failures(
+        part["evidence_failure_owners"],  # type: ignore[index]
+        tier=tier,
+    )
+    summary = part["comparison_summary"]  # type: ignore[index]
+    if comparison is None and summary is not None:
+        failures.append(
+            f"{_FILE} us.comparison_summary must be null when the record names "
+            "no comparison."
+        )
+    elif comparison is not None and not isinstance(summary, Mapping):
+        failures.append(
+            f"{_FILE} us.comparison_summary must be the comparison's summary, an "
+            "object, when the record names a comparison."
+        )
+    return failures
+
+
+def _evidence_failure_owners_failures(owners: object, *, tier: object) -> list[str]:
     if owners is None:
         if tier == "evidence":
             return [
@@ -268,8 +288,9 @@ def release_certification_shape_failures(record: object) -> list[str]:
     """What is malformed in ``record``, each a sentence naming the field.
 
     This checks the record by itself: its fields and their types, the tier's
-    agreement with the country and with the US part, and that the build was
-    certified from a clean checkout. Whether the record describes a given
+    agreement with the country and with the US part, the US part's
+    comparison summary's agreement with the comparison, and that the build
+    was certified from a clean checkout. Whether the record describes a given
     release folder is the release contract's check.
     """
 
@@ -422,7 +443,9 @@ def release_certification_shape_failures(record: object) -> list[str]:
             f"was given, each once, from {list(allowed)} in that order."
         )
     if country == "us":
-        failures += _us_part_failures(record["us"], tier=tier)
+        failures += _us_part_failures(
+            record["us"], tier=tier, comparison=record["comparison"]
+        )
     elif country == "uk":
         failures += _uk_part_failures(record["uk"])
     return failures

@@ -369,9 +369,13 @@ release manifest records the dataset's size, and no release ships the build
 record.
 A US record must also name, under its artifact key, every check report of the
 US check set (`RELEASE_CERTIFICATION_US_CHECK_FILES`) that the release
-manifest lists, and name `reform_validation.json` in `reform_validation`
-whenever the manifest lists it; the listing check holds each to the
-manifest's SHA-256. A UK record must always name `reform_validation.json` in
+manifest lists, name `reform_validation.json` in `reform_validation`
+whenever the manifest lists it, and name the scorecard of its comparison
+with a build of the national release, `us_certification_comparison.json`,
+in `comparison.report` whenever the manifest lists it; the listing check
+holds each to the manifest's SHA-256. The shape check requires a US
+record's `us.comparison_summary`, each build's weighted loss and how many
+targets each fits more closely, exactly when the record names a comparison. A UK record must always name `reform_validation.json` in
 `reform_validation`: HMRC's ready-reckoner changes, each simulated on the
 candidate beside HMRC's figure, in the US file's schema 1 (tracker task
 7b · 4). The UK certification refuses a candidate whose reform validation is

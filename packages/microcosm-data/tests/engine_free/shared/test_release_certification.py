@@ -111,7 +111,7 @@ def _us_inputs(**overrides: object) -> dict:
         },
         "reform_validation": {"filename": "reform_validation.json", "sha256": "6" * 64},
         "comparison": None,
-        "us": {"evidence_failure_owners": None},
+        "us": {"evidence_failure_owners": None, "comparison_summary": None},
     }
     inputs.update(overrides)
     return inputs
@@ -176,7 +176,10 @@ def test_a_us_record_carries_the_common_fields_in_order_then_the_us_part() -> No
     assert record["overrides"] == []
     assert list(record["dataset"]) == ["filename", "sha256", "size_bytes"]
     assert record["changed_since_build"] == ["tools/build_us_fiscal_refresh_release.py"]
-    assert record["us"] == {"evidence_failure_owners": None}
+    assert record["us"] == {
+        "evidence_failure_owners": None,
+        "comparison_summary": None,
+    }
     assert release_certification_shape_failures(record) == []
 
 
@@ -193,7 +196,10 @@ def test_an_evidence_tier_us_record_names_the_failure_owners() -> None:
         **_us_inputs(
             release="microcosm-us-2024-evidence",
             tier="evidence",
-            us={"evidence_failure_owners": EVIDENCE_FAILURE_OWNERS},
+            us={
+                "evidence_failure_owners": EVIDENCE_FAILURE_OWNERS,
+                "comparison_summary": None,
+            },
         )
     )
 
@@ -347,7 +353,12 @@ def test_the_shape_check_refuses_overrides_out_of_order() -> None:
         ({"comparison": {"report": None}}, "comparison must"),
         ({"overrides": ["--x", "--x"]}, "overrides must be"),
         (
-            {"us": {"evidence_failure_owners": EVIDENCE_FAILURE_OWNERS}},
+            {
+                "us": {
+                    "evidence_failure_owners": EVIDENCE_FAILURE_OWNERS,
+                    "comparison_summary": None,
+                }
+            },
             "us.evidence_failure_owners must be null at the certified tier",
         ),
         (

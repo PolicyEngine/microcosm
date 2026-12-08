@@ -31,10 +31,38 @@ US_EVIDENCE_FAILURE_OWNERS = {
     },
     "per_run_file_sha256": None,
 }
+#: The build of the national release certification compared a build with
+#: (microcosm#1889).
+US_COMPARISON_BUILD = {
+    "release": "microcosm-us-2024-national",
+    "build": "populace-us-2024-spm-20260915",
+    "selection": "current",
+}
+#: The comparison's summary: each build's weighted loss and how many targets
+#: each fits more closely.
+US_COMPARISON_SUMMARY = {
+    "decision": "owner_decides_flip",
+    "no_threshold_applied": True,
+    "fiscal_weighted_loss": {
+        "incumbent": 0.25,
+        "candidate": 0.2,
+        "candidate_minus_incumbent": -0.05,
+    },
+    "target_count": 4,
+    "candidate_lower_count": 2,
+    "equal_count": 1,
+    "incumbent_lower_count": 1,
+}
 #: Diagnostics artifacts that are not check reports of the build. The
-#: record names reform validation in its own ``reform_validation`` field.
+#: record names reform validation in its own ``reform_validation`` field and
+#: the comparison's scorecard in ``comparison``.
 _NOT_CHECKS = frozenset(
-    {"calibration_diagnostics", "release_certification", "reform_validation"}
+    {
+        "calibration_diagnostics",
+        "release_certification",
+        "reform_validation",
+        "us_certification_comparison",
+    }
 )
 
 
@@ -47,10 +75,11 @@ def us_release_certification(release_dir: Path) -> dict[str, Any]:
 
     It names the release and the build the release manifest names,
     certifies its national dataset, lists each diagnostics artifact but the
-    calibration diagnostics and reform validation as a check, under its
-    artifact key, and names reform validation when the manifest lists it. A
-    build of the evidence release sits at the evidence tier and names its
-    failure owners.
+    calibration diagnostics, reform validation and the comparison's
+    scorecard as a check, under its artifact key, and names reform
+    validation, and the comparison with its summary, when the manifest lists
+    them. A build of the evidence release sits at the evidence tier and
+    names its failure owners.
     """
 
     manifest = json.loads((release_dir / "release_manifest.json").read_text())
@@ -62,6 +91,7 @@ def us_release_certification(release_dir: Path) -> dict[str, Any]:
         if entry.get("kind") == "diagnostics" and key not in _NOT_CHECKS
     }
     reform_validation = manifest["artifacts"].get("reform_validation")
+    scorecard = manifest["artifacts"].get("us_certification_comparison")
     return {
         "schema_version": 1,
         "kind": RELEASE_CERTIFICATION_KIND,
@@ -92,12 +122,25 @@ def us_release_certification(release_dir: Path) -> dict[str, Any]:
                 "sha256": reform_validation["sha256"],
             }
         ),
-        "comparison": None,
+        "comparison": (
+            None
+            if scorecard is None
+            else {
+                "reference": dict(US_COMPARISON_BUILD),
+                "report": {
+                    "filename": scorecard["path"],
+                    "sha256": scorecard["sha256"],
+                },
+            }
+        ),
         "overrides": [],
         "us": {
             "evidence_failure_owners": (
                 dict(US_EVIDENCE_FAILURE_OWNERS) if evidence else None
-            )
+            ),
+            "comparison_summary": (
+                None if scorecard is None else dict(US_COMPARISON_SUMMARY)
+            ),
         },
     }
 

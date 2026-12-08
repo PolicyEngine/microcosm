@@ -136,7 +136,10 @@ A US national build and its certification are two steps (microcosm#1585 item
     `comparison`: the build compared with and how it was chosen
     (`reference`), and the scorecard (`report`), which is
     `us_certification_comparison.json` in the release directory, with its
-    SHA-256. The release manifest declares the scorecard. The scorecard is kept in
+    SHA-256. Its US part's `comparison_summary` keeps each build's weighted
+    loss and how many targets each fits more closely. The release manifest
+    declares the scorecard, and the release contract then requires the
+    record to name it. The scorecard is kept in
     `<out>/certification_comparison/`, and a rerun reuses it when it scored
     the same two builds, feed, crosswalk and target options at the same
     commit.

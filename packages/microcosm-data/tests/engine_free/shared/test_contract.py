@@ -2687,7 +2687,10 @@ def _write_an_unlisted_check(directory: Path, record: dict) -> None:
         (
             lambda directory, record: record.update(
                 tier="evidence",
-                us={"evidence_failure_owners": US_EVIDENCE_FAILURE_OWNERS},
+                us={
+                    **record["us"],
+                    "evidence_failure_owners": US_EVIDENCE_FAILURE_OWNERS,
+                },
             ),
             f"tier 'evidence' is not the tier of {US_NATIONAL_RELEASE!r} ('certified')",
         ),
@@ -6356,7 +6359,7 @@ def test_an_evidence_record_sits_at_the_evidence_tier(
     write_us_release_certification(
         evidence,
         lambda record: record.update(
-            tier="certified", us={"evidence_failure_owners": None}
+            tier="certified", us={**record["us"], "evidence_failure_owners": None}
         ),
     )
 
