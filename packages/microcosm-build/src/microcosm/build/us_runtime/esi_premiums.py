@@ -1390,18 +1390,7 @@ def with_us_esi_premium_pool_anchor(frame: Frame) -> tuple[Frame, dict[str, obje
             f"US ESI premium pool anchor: the pool totals ${total / 1e9:,.6f}B "
             f"after scaling, not ${pool_target / 1e9:,.6f}B."
         )
-    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    tables.update({name: frame.link(name) for name in frame.links})
-    for column, values in outputs.items():
-        tables["person"][column] = values
-    result = Frame(
-        tables,
-        frame.schema,
-        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
-        frame.strata,
-        mass_log=frame.mass_log,
-        metadata=frame.metadata,
-    )
+    result = frame.with_columns("person", **outputs)
     return result, receipt | {"status": "scaled", "employer_premium_total": total}
 
 

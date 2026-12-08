@@ -246,15 +246,8 @@ def test_the_scan_finds_each_form_of_table_copy() -> None:
     assert not _copies_every_table(shallow)
 
 
-#: Functions that may still pass every table of a frame to the ``Frame``
-#: constructor: the US ESI premium pool anchor, which main added after tracker
-#: task 2.2 · 2's branch was made. Converting it is that task's work (the US
-#: runtime stage functions); remove it here once it is converted.
-_ALLOWED_TABLE_REBUILDS = {"esi_premiums.with_us_esi_premium_pool_anchor"}
-
-
 def test_us_runtime_rebuilds_no_frame_from_every_table() -> None:
-    assert _functions_rebuilding_every_table() == _ALLOWED_TABLE_REBUILDS
+    assert _functions_rebuilding_every_table() == set()
 
 
 def test_the_scan_finds_each_form_of_frame_rebuild() -> None:
@@ -316,21 +309,6 @@ def _frame_with_retired_inputs() -> Frame:
     return frame.replace_tables(person=person)
 
 
-def _with_other_health_insurance_on_zero_premiums(frame: Frame) -> Frame:
-    """The stage with its PolicyEngine-US engine replaced by the fixture
-    module's zero-premium stand-in, as in the stage's own tests: the engine-free
-    test jobs do not install ``policyengine-us``."""
-
-    with mock.patch.object(
-        other_health_insurance,
-        "PolicyEngineUSEngine",
-        other_health_insurance_fixtures._ZeroPremiumEngine,
-    ):
-        return other_health_insurance.with_us_other_health_insurance_inputs(
-            frame, seed=0, time_period=2024
-        )
-
-
 def _with_live_stored_inputs(frame: Frame) -> Frame:
     return retired_stored_inputs.with_live_stored_inputs(
         frame,
@@ -348,6 +326,20 @@ def _frame_with_clone_two_rows() -> Frame:
     person[support_clone_index_column("person")] = [0, 1, 2]
     person["schedule_d_capital_gain_distributions"] = [100.0, 200.0, 300.0]
     return frame.replace_tables(person=person)
+
+
+def _with_other_health_insurance_inputs(frame: Frame) -> Frame:
+    """The stage with the fixture module's zero-premium engine in place of
+    policyengine-us, which the engine-free test jobs do not install."""
+
+    with mock.patch.object(
+        other_health_insurance,
+        "PolicyEngineUSEngine",
+        other_health_insurance_fixtures._ZeroPremiumEngine,
+    ):
+        return other_health_insurance.with_us_other_health_insurance_inputs(
+            frame, seed=0, time_period=2024
+        )
 
 
 def _prepare_stacked_tail_derivation(frame: Frame) -> Frame:
@@ -407,7 +399,7 @@ _STAGE_CASES = {
     ),
     "other_health_insurance": _StageCase(
         other_health_insurance_fixtures._frame,
-        _with_other_health_insurance_on_zero_premiums,
+        _with_other_health_insurance_inputs,
         written_person_columns=(
             other_health_insurance.US_OTHER_HEALTH_INSURANCE_STAGE_OUTPUT_COLUMNS
         ),

@@ -437,12 +437,12 @@ EXPECTED_HASHES = {
     # Pinning the SCF 2022 reissue and caching SCF members by digest move both
     # again: scf_wealth's and scf_auto_loans' attested bytes change; no draw
     # does.
-    # The QRF draw filling its grid from a forest trained on a single value, in
-    # place of querying it, moves both again: the draws are byte-identical.
     # The US runtime stage functions building their results with
     # Frame.with_columns and Frame.replace_tables, in place of copying every
     # table, move both again: the attested us_runtime modules' bytes change; no
     # draw, RNG rule or QRF target does, and the stage outputs are unchanged.
+    # The QRF draw filling its grid from a forest trained on a single value, in
+    # place of querying it, moves both again: the draws are byte-identical.
     "seed_map": '09a2efe5a7e3ca60ee1d1cc751c56ff7185de2308e5fd57bd50ac8034c011573',
     "seed_protocol": '4105c3aef3712fe208c7866fae9343892d90a888a53f07b49708b48a7420034e',
     "source_manifest": 'e37a05791d20a03a337f55a967da9ffbe85b283ee4da282b1f010f4c7f553b47',

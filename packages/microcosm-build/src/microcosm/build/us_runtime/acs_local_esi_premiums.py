@@ -487,8 +487,6 @@ def with_acs_local_esi_premium_anchor(frame: Frame) -> tuple[Frame, dict[str, ob
         raise SourceRuntimeError(
             "Local ESI premium anchor: the kernel reordered the person table."
         )
-    # Only the anchored columns change; every other column and table stays in
-    # the input frame's memory.
     result = frame.with_columns(
         _PERSON,
         **{
