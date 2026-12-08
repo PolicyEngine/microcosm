@@ -201,6 +201,16 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--abs-check-dir",
+        type=Path,
+        help=(
+            "directory holding the pinned ABS 2024 table "
+            "(tests/fixtures/uk/firm_vat_composition_2024); records the solved "
+            "frame against it in the receipt (tier 2 step 4; a check, no "
+            "weight or column changes)"
+        ),
+    )
+    parser.add_argument(
         "--vat-mix-dir",
         type=Path,
         help=(
@@ -325,6 +335,7 @@ def main(argv: list[str] | None = None) -> int:
         vat_bands_exclude_o=args.vat_bands_exclude_o,
         bpe_block_turnover_targets=args.bpe_block_turnover_targets,
         turnover_first=args.turnover_first,
+        abs_check_dir=args.abs_check_dir,
     )
     receipt = built["receipt"]
     print(
