@@ -107,6 +107,7 @@ from multiprocessing.reduction import ForkingPickler
 
 __all__ = [
     "FailedAttempt",
+    "MemoryHold",
     "WorkerPool",
     "WorkerPoolError",
     "WorkerPoolReport",
@@ -178,6 +179,7 @@ class WorkerPoolSettings:
     max_units_ahead: int | None = None
     memory_poll_seconds: float = 0.5
     worker_environment: Mapping[str, str] | None = None
+    planned_worker_peak_bytes: int | None = None
 
     def __post_init__(self) -> None:
         _require_positive_integer("workers", self.workers)
@@ -250,6 +252,22 @@ class WorkerPoolReport:
     max_live_workers: int
     peak_worker_memory_bytes: int | None
     workers_stopped_over_cap: int
+    holds: int = 0
+    held_seconds: float = 0.0
+    lowest_free_memory_bytes: int | None = None
+    units_sent_while_held: int = 0
+
+
+@dataclass(frozen=True)
+class MemoryHold:
+    """The pool started or stopped holding new work for lack of free memory."""
+
+    holding: bool
+    free_memory_bytes: int
+    growth_bytes: int
+    planned_worker_peak_bytes: int
+    held_seconds: float | None = None
+    run_ended: bool = False
 
 
 class WorkerPoolError(RuntimeError):
@@ -705,6 +723,13 @@ def _gibibytes(count: int) -> str:
     return f"{count / 1024**3:.2f} GiB"
 
 
+def _free_memory_bytes() -> int:
+    """The machine's free memory now."""
+    from microcosm.build.host_resources import available_memory_bytes
+
+    return available_memory_bytes()
+
+
 class WorkerPool:
     """Spawned worker processes that run units and return results in order.
 
@@ -736,6 +761,7 @@ class WorkerPool:
         initializer: Callable[..., object] | None = None,
         initargs: Sequence[object] = (),
         describe_unit: Callable[[int, object], str] | None = None,
+        report_hold: Callable[[MemoryHold], None] | None = None,
     ) -> None:
         if not isinstance(settings, WorkerPoolSettings):
             raise TypeError("settings must be a WorkerPoolSettings.")
@@ -752,6 +778,7 @@ class WorkerPool:
         self._initializer = initializer
         self._initargs = tuple(initargs)
         self._describe_unit = describe_unit
+        self._report_hold = report_hold
         self._context = multiprocessing.get_context("spawn")
         self._shared = _PoolState()
         self._closed = False
