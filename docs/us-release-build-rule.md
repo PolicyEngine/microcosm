@@ -773,7 +773,11 @@ one Microsimulation over the whole file.
     process's footprint when the workers start, so a run shows how it
     compares with the 6 GiB. Once a certification reports pooled scoring and
     the cost model is refreshed, P is that process's largest peak over the
-    post-export stages, its baseline passes included, plus 25%.
+    post-export stages, its baseline passes included, plus 25%. That can be
+    above its footprint while the workers run, so the planner may plan fewer
+    workers than fit, never more; Anthony kept that figure on 8 December
+    2026, and the printed plan and a refusal say what it covers. Reporting
+    the process's peak while the workers run is microcosm#1968.
 - Each batch engine keeps policyengine-us's projection of the release year to
   its last CPI-U year (2035), because the plans request keys in later years
   (reform validation reaches past 2025). The build's own simulations hold

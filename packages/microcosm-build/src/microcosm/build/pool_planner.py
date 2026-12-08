@@ -177,6 +177,10 @@ class PooledStage:
             measured it, for each batch band (``up_to_2000`` and
             ``over_2000``).
         interim_source: Where the interim figures come from.
+        measured_parent_peak: What the cost model's measured parent peak
+            covers, when it covers more than the parent's footprint while the
+            workers run; the printed plan and a refusal say so beside a
+            measured figure. ``None`` when it covers only that.
     """
 
     name: str
@@ -188,6 +192,7 @@ class PooledStage:
     interim_parent_peak_bytes: int
     interim_worker_peak_bytes: Mapping[str, int]
     interim_source: str
+    measured_parent_peak: str | None = None
 
     def __post_init__(self) -> None:
         for name in (
@@ -201,6 +206,12 @@ class PooledStage:
             value = getattr(self, name)
             if not isinstance(value, str) or not value:
                 raise ValueError(f"A pooled stage's {name} must be text.")
+        covers = self.measured_parent_peak
+        if covers is not None and (not isinstance(covers, str) or not covers):
+            raise ValueError(
+                f"Pooled stage {self.name!r}: measured_parent_peak must be text "
+                f"or None, got {covers!r}."
+            )
         interim = dict(self.interim_worker_peak_bytes)
         if set(interim) != set(_BATCH_BANDS):
             raise ValueError(
@@ -235,7 +246,13 @@ class PooledStage:
 #: when the workers started and one reform pass reached 5.93 GiB in a worker;
 #: at 2,000-household batches, which Route A's builds use, a worker reached up
 #: to 4.7 GiB. A worker is replaced after two units, each one reformed
-#: simulation's passes.
+#: simulation's passes. The interim 6 GiB for the certifying process is its
+#: footprint while the workers run. The cost model's measured figure for it
+#: (``main_process_peak``) is its largest peak over the post-export stages,
+#: its baseline passes included, which run before the workers start; the
+#: planner adds that larger figure to the workers' peaks (Anthony, 8 December
+#: 2026), which can plan fewer workers than fit but never more. Reporting its
+#: peak while the workers run is microcosm#1968.
 POST_EXPORT_SCORING: Final = PooledStage(
     name="post_export_scoring",
     pipeline="us_fiscal_refresh",
@@ -248,6 +265,11 @@ POST_EXPORT_SCORING: Final = PooledStage(
     interim_source=(
         "tracker decision 1.4 · 6, as Anthony amended it on 30 November and "
         "1 December 2026"
+    ),
+    measured_parent_peak=(
+        "its largest peak over the post-export stages, baseline passes "
+        "included, which run before the workers start, so it can be above "
+        "this process's footprint while they run"
     ),
 )
 
@@ -557,7 +579,8 @@ class PooledStagePlan:
             f"Planned peak {_gib(planned)} ({_gib(self.parent_peak.bytes)} for "
             f"this process, {_gib(self.worker_peak.bytes)} per worker for "
             f"{batch_size}; {self._figures()}), {against} the budget of "
-            f"{_gib(budget)} ({self.budget.memory_budget.describe()}). Each "
+            f"{_gib(budget)} ({self.budget.memory_budget.describe()})."
+            f"{_parent_note(self.stage, self.parent_peak)} Each "
             f"worker is capped at {_gib(self.memory_cap_bytes or 0)}, runs with "
             "this process's thread settings"
             + (
@@ -578,6 +601,14 @@ def _peak_text(peak: PlannedPeak) -> str:
     return f"{_gib(peak.bytes)}, {peak.source}"
 
 
+def _parent_note(stage: PooledStage, parent: PlannedPeak) -> str:
+    """A sentence on what a measured parent peak covers, with a leading
+    space; empty for an interim figure or a stage with nothing to say."""
+    if parent.source != MEASURED or stage.measured_parent_peak is None:
+        return ""
+    return f" This process's measured figure is {stage.measured_parent_peak}."
+
+
 def _refusal(
     stage: PooledStage, budget: ResourceBudget, parent: PlannedPeak, worker: PlannedPeak
 ) -> str:
@@ -588,7 +619,8 @@ def _refusal(
         f"{_gib(parent.bytes + worker.bytes)} within the memory budget of "
         f"{_gib(budget.memory_budget_bytes)} "
         f"({budget.memory_budget.describe()}, of "
-        f"{_gib(budget.total_memory_bytes)}). Set {stage.workers_setting} to a "
+        f"{_gib(budget.total_memory_bytes)}).{_parent_note(stage, parent)} "
+        f"Set {stage.workers_setting} to a "
         f"number of workers, or to {SERIAL} to run it in this process alone, to "
         f"run it anyway, or set a larger {_MEMORY_BUDGET_VARIABLE}."
     )
