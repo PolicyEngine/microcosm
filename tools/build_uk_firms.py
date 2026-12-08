@@ -201,6 +201,15 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--headcount-coverage",
+        action="store_true",
+        help=(
+            "BPE 2025 employee bands for private in-frame firms: turns the mid "
+            "and large headcount remaps on and records the bands in the "
+            "receipt (tier 2 step 5; needs --bpe-dir; runs after the solve)"
+        ),
+    )
+    parser.add_argument(
         "--abs-check-dir",
         type=Path,
         help=(
@@ -336,6 +345,7 @@ def main(argv: list[str] | None = None) -> int:
         bpe_block_turnover_targets=args.bpe_block_turnover_targets,
         turnover_first=args.turnover_first,
         abs_check_dir=args.abs_check_dir,
+        headcount_coverage=args.headcount_coverage,
     )
     receipt = built["receipt"]
     print(
