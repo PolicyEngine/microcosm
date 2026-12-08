@@ -383,6 +383,20 @@ def _frame_with_clone_two_rows() -> Frame:
     return frame.replace_tables(person=person)
 
 
+def _with_other_health_insurance_inputs(frame: Frame) -> Frame:
+    """The stage with the fixture module's zero-premium engine in place of
+    policyengine-us, which the engine-free test jobs do not install."""
+
+    with mock.patch.object(
+        other_health_insurance,
+        "PolicyEngineUSEngine",
+        other_health_insurance_fixtures._ZeroPremiumEngine,
+    ):
+        return other_health_insurance.with_us_other_health_insurance_inputs(
+            frame, seed=0, time_period=2024
+        )
+
+
 def _prepare_stacked_tail_derivation(frame: Frame) -> Frame:
     """The stage with its stacked-spine manifest check replaced by a stub: the
     fixture frame carries no stacked-spine manifest."""
@@ -440,9 +454,7 @@ _STAGE_CASES = {
     ),
     "other_health_insurance": _StageCase(
         other_health_insurance_fixtures._frame,
-        lambda frame: other_health_insurance.with_us_other_health_insurance_inputs(
-            frame, seed=0, time_period=2024
-        ),
+        _with_other_health_insurance_inputs,
         written_person_columns=(
             other_health_insurance.US_OTHER_HEALTH_INSURANCE_STAGE_OUTPUT_COLUMNS
         ),
