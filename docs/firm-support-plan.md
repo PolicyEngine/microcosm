@@ -223,11 +223,11 @@ remaps after the solve and compares in-frame private (ONS legal statuses 1-4)
 employees with DBT BPE 2025 Table 1. It fails. On step 1 alone with the
 paper targets (thinned builds, seeds 42-44), every weight, score and
 turnover is unchanged and every row keeps its ONS band. The 1000+ and
-500-999 bands match BPE by construction (1.000-1.008), and the bands below
+500-999 bands match BPE by construction (0.998-1.009), and the bands below
 250 sit at 0.99-1.10 of BPE. But 250-499 is 1.24-1.27 times BPE, against a
 pre-registered limit of 1.10. The solved weights hold 9,345-9,486 private
 in-frame firms at 250+ (ONS 8,365; BPE 8,335), and the remap puts the excess
-in 250-499. Paybill is 1.01 times ASHE in A and 1.12-1.14 in H. Headcount is
+in 250-499. Paybill is 1.01-1.02 times ASHE in A and 1.12-1.14 in H. Headcount is
 assigned by headcount rank, while turnover is the paper's, capped at £50m and
 drawn independently, so no per-firm ratio of pay or headcount to turnover is
 meaningful with the flag on. The BPE bands were seen before the build, so
