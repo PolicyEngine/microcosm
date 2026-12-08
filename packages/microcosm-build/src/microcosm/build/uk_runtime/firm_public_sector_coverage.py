@@ -761,8 +761,12 @@ def predictions(
     places: Mapping[str, Mapping[str, Any]],
     splits: Mapping[str, Mapping[str, Any]],
     pin_residuals: Mapping[str, float],
+    c2_ref_nic_outside_public_bodies: float,
 ) -> dict[str, dict[str, Any]]:
     """Section 5.4 items 1-7 and the placement directions, per seed.
+
+    ``c2_ref_nic_outside_public_bodies`` is C2's ``ref`` NIC on rows that were
+    not public bodies on ``ref`` (item 6's numerator, amendment A4).
 
     Each item has ``holds``; dagger items have ``dagger`` True and an
     ``unexpected`` flag (item 2: below 0.50; items 1 and 3: any miss).
@@ -843,18 +847,25 @@ def predictions(
         and abs(d_c4) <= p["5 |delta C4| at most"],
     }
 
+    # Item 6 (amendment A4, pre-run): the GBP 1.2-2.8bn clause is on all of
+    # C2; the >= 0.6 clause's numerator is C2's ref NIC on rows that were not
+    # public bodies on ref (a C2 row of status 4 on ref was a public body, so
+    # its NIC is not part of the fall outside public bodies). The all-C2 ratio
+    # is kept as a memo.
     c2_ref_nic = nat_c2["ref"]["nic"]
     fall = (
         splits["ref"]["figures"]["excluding_public_bodies"]["nic"]
         - splits["step"]["figures"]["excluding_public_bodies"]["nic"]
     )
-    ratio = c2_ref_nic / fall if fall > 0 else None
+    ratio = c2_ref_nic_outside_public_bodies / fall if fall > 0 else None
     out["6"] = {
         "dagger": False,
         "value": {
             "C2 ref NIC": c2_ref_nic,
+            "C2 ref NIC outside public bodies on ref": c2_ref_nic_outside_public_bodies,
             "NIC fall outside public bodies (ref - step)": fall,
-            "C2 ref NIC / fall": ratio,
+            "C2 ref NIC outside public bodies / fall": ratio,
+            "memo: all C2 ref NIC / fall": c2_ref_nic / fall if fall > 0 else None,
         },
         "holds": _in(c2_ref_nic, p["6 C2 ref NIC"])
         and ratio is not None
@@ -1155,6 +1166,17 @@ def identities(result: Mapping[str, Any]) -> dict[str, float]:
             )
             parts = [result["placement"][build][k] for k in ("O", "P", "Q", "other")]
             out[f"{build}: placement O + P + Q + other = 1"] = _rel(sum(parts), 1.0)
+    # Section 5.4 item 5's identity ("by identity (P6)"), at the level's scale.
+    if "predictions" in result:
+        five = result["predictions"]["5"]["value"]
+        nat = result["classes"]["national"]
+        out["item 5: national change = -C2(ref) + C3(step) + delta C4 + residuals"] = (
+            _rel(
+                five["-C2(ref) + C3(step) + delta C4 + residuals"],
+                five["national change"],
+                max(abs(nat["ref"]["employees"]), abs(nat["step"]["employees"])),
+            )
+        )
     for scope, entry in result["classes"].items():
         for k in _CLASS_FIGURES:
             scale = max(abs(entry["ref"][k]), abs(entry["step"][k]))
@@ -1235,7 +1257,16 @@ def uk_firm_public_sector_coverage(
         },
         "section14": {"ref": section14_checks(vr), "step": section14_checks(vs)},
     }
-    result["predictions"] = predictions(dec, ft, sections, places, split, pin_residuals)
+    c2_outside = (row_classes(vr["status"], vs["status"]) == "C2") & ~vr["public_body"]
+    result["predictions"] = predictions(
+        dec,
+        ft,
+        sections,
+        places,
+        split,
+        pin_residuals,
+        float(vr["w_nic"][c2_outside].sum()),
+    )
     result["evidence"] = os14_evidence(
         sections["ref"]["focus"], sections["step"]["focus"]
     )

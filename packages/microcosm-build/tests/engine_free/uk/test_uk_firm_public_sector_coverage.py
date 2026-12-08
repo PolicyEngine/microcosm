@@ -25,14 +25,17 @@ from tools import report_uk_firm_public_sector_coverage as tool
 SRC = Path(coverage.__file__).resolve().parent
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "uk"
 BANDS = ("0-4", "5-9", "10-19", "20-49", "50-99", "100-249", "250+")
-PAY = 30_000.0  # every hand row's pay per head
+PAY = 30_000.0  # pay per head of every hand row but 9 and 11
+PAY_ROW = {9: 40_000.0, 11: 40_000.0}  # so a paybill/employees swap shows
 NIC_PER_HEAD = 0.138 * (PAY - 9_100)  # 2,884.2: no row is below the threshold
+NIC_PER_HEAD_40K = 0.138 * (40_000.0 - 9_100)  # 4,264.2 (rows 9 and 11)
 
 # --- R2: the hand table ------------------------------------------------------------
 #
 # id: (section, in_frame, weight, status ref, status step, ons_employment ref,
 #      ons_employment step, firm_employees ref, firm_employees step, claims EA)
-# Paybill = 30,000 x firm_employees; public body = status 4-6; statuses 1-3
+# Paybill = pay x firm_employees (pay 30,000, but 40,000 on rows 9 and 11);
+# public body = status 4-6; statuses 1-3
 # carry one assumed proprietor (firm_employees = ons_employment - 1).
 #   C1a in frame: 1 (5), 2 (6), 10 (5); C1a out of frame: 8 (5, one employee);
 #   C1b: 3 (5 -> 6); C2: 4 (1 -> 5), 13 (7 -> 5); C3: 5 (6 -> 7);
@@ -76,23 +79,37 @@ def _fe(build, i):
     return HAND[i][7] if build == "ref" else HAND[i][8]
 
 
-def _sum(build, ids, per_head=1.0):
-    """Hand sum of weight x firm_employees x per_head over ``ids``."""
+def _pay(i):
+    return PAY_ROW.get(i, PAY)
 
-    return sum(_w(i) * _fe(build, i) * per_head for i in ids)
+
+def _sum(build, ids):
+    """Hand sum of weight x firm_employees over ``ids``."""
+
+    return sum(_w(i) * _fe(build, i) for i in ids)
+
+
+def _paybill(build, ids):
+    """Hand sum of weight x firm_employees x the row's pay over ``ids``."""
+
+    return sum(_w(i) * _fe(build, i) * _pay(i) for i in ids)
 
 
 def _nic(build, i):
-    before = NIC_PER_HEAD * _fe(build, i)
+    before = 0.138 * (_pay(i) - 9_100) * _fe(build, i)
     return before - (min(5_000.0, before) if HAND[i][9] else 0.0)
 
 
 def _levy(build, i):
-    return max(0.005 * PAY * _fe(build, i) - 15_000.0, 0.0)
+    return max(0.005 * _pay(i) * _fe(build, i) - 15_000.0, 0.0)
 
 
-def _hand_tables(overrides=None):
+def _hand_tables(overrides=None, statuses=None):
+    """The hand pair. ``overrides`` maps (build, id) to (ons_employment,
+    firm_employees); ``statuses`` maps (build, id) to a status."""
+
     overrides = overrides or {}
+    statuses = statuses or {}
     out = {}
     for build in ("ref", "step"):
         rows = []
@@ -100,6 +117,7 @@ def _hand_tables(overrides=None):
             section, frame, w, sr, ss, oer, oes, fer, fes, ea = spec
             status, oe, fe = (sr, oer, fer) if build == "ref" else (ss, oes, fes)
             oe, fe = overrides.get((build, i), (oe, fe))
+            status = statuses.get((build, i), status)
             rows.append(
                 {
                     "firm_id": 1000 + i,
@@ -109,7 +127,7 @@ def _hand_tables(overrides=None):
                     "firm_sic_section": section,
                     "firm_employees": fe,
                     "ons_employment": oe,
-                    "firm_paybill": PAY * fe,
+                    "firm_paybill": _pay(i) * fe,
                     "firm_is_public_body": status in (4, 5, 6),
                     "firm_claims_employment_allowance": ea,
                 }
@@ -188,8 +206,11 @@ def _rti(stub):
     )
 
 
-def _hand_result(stub=RTI):
-    ref, step = _hand_tables()
+def _hand_result(stub=RTI, overrides=None, statuses=None):
+    """The module on the hand pair, or on a variant of it (receipts are built
+    from the variant's own tables)."""
+
+    ref, step = _hand_tables(overrides, statuses)
     return coverage.uk_firm_public_sector_coverage(
         ref,
         step,
@@ -231,7 +252,7 @@ def test_r2_four_way_split_and_public_bodies() -> None:
         fig = result["split"][build]["figures"]
         for group, ids in groups.items():
             assert fig[group]["employees"] == _sum(build, ids)
-            assert fig[group]["paybill"] == _sum(build, ids, PAY)
+            assert fig[group]["paybill"] == _paybill(build, ids)
             assert fig[group]["firms"] == sum(_w(i) for i in ids)
             assert fig[group]["rows"] == len(ids)
             assert close(fig[group]["nic"], sum(_w(i) * _nic(build, i) for i in ids))
@@ -250,7 +271,15 @@ def test_r2_four_way_split_and_public_bodies() -> None:
     assert step["public_6"]["employees"] == 150 + 280
     assert step["all"]["employees"] == 10_184.0
     mean = result["split"]["step"]["mean_pay"]
-    assert all(close(v, PAY) for v in mean.values())
+    for name in ("public", "public_5", "public_6", "in_frame_4", "public_bodies"):
+        assert close(mean[name], PAY)
+    assert close(mean["non_profit"], (50 * PAY + 400 * 40_000) / 450)
+    assert close(
+        mean["private"],
+        _paybill("step", STEP_GROUPS["private"]) / _sum("step", STEP_GROUPS["private"]),
+    )
+    assert close(mean["excluding_public_bodies"], (94 * PAY + 438 * 40_000) / 532)
+    assert close(mean["all"], _paybill("step", HAND) / 10_184)
     shares = result["split"]["step"]["shares"]
     nic_bodies = sum(_w(i) * _nic("step", i) for i in STEP_PUBLIC_BODIES)
     nic_all = sum(_w(i) * _nic("step", i) for i in HAND)
@@ -271,16 +300,20 @@ def test_r2_section_table_and_ratios() -> None:
     focus = result["sections"]["step"]["focus"]
     # P on step: 280 + 1,800 + 400 + 6,000 + 38 = 8,518 employees.
     assert focus["P"]["frame_employees"] == 8_518
-    assert close(focus["P"]["paybill_over_rti"], 8_518 * PAY / 50e6)
+    p_paybill = 8_080 * PAY + 438 * 40_000  # rows 9 and 11 at 40,000
+    assert close(focus["P"]["frame_paybill"], p_paybill)
+    assert close(focus["P"]["paybill_over_rti"], p_paybill / 50e6)
     assert close(focus["P"]["employees_over_rti"], 8_518 / 2_000)
-    assert close(focus["P"]["pay_per_head_over_rti"], PAY / 25_000)
+    assert close(focus["P"]["pay_per_head_over_rti"], p_paybill / 8_518 / 25_000)
     assert close(focus["Q"]["paybill_over_rti"], 150 * PAY / 600e6)
     assert close(focus["O"]["paybill_over_rti"], 272 * PAY / 40e6)
     assert focus["O+P+Q"]["frame_employees"] == 272 + 8_518 + 150
     assert focus["O+P+Q"]["rti_employees"] == 23_000
     ref_focus = result["sections"]["ref"]["focus"]
     assert close(ref_focus["O"]["paybill_over_rti"], 402 * PAY / 40e6)
-    assert close(ref_focus["P"]["paybill_over_rti"], 3_855 * PAY / 50e6)
+    assert close(
+        ref_focus["P"]["paybill_over_rti"], (3_417 * PAY + 438 * 40_000) / 50e6
+    )
 
 
 def test_r2_double_count_and_placement() -> None:
@@ -360,12 +393,13 @@ def test_r2_status_band_tie_as_t3() -> None:
     assert ties["central government factor"] == 5.0
     assert close(
         ties["taxes by section"]["step"]["P"]["firm_employer_ni"],
-        NIC_PER_HEAD * 8_518,
+        NIC_PER_HEAD * 8_080 + NIC_PER_HEAD_40K * 438,
     )
     payers = ties["levy payers"]["step"]
     assert payers["payers"] == 1 + 1 + 3 + 1 + 1 + 1  # rows 2, 3, 4, 7, 9, 10
-    assert payers["paybill_of_payers"] == PAY * (
-        150 + 280 + 1_800 + 1_200 + 400 + 6_000
+    assert (
+        payers["paybill_of_payers"]
+        == PAY * (150 + 280 + 1_800 + 1_200 + 6_000) + 40_000 * 400
     )
 
 
@@ -447,11 +481,53 @@ def test_r2_factor_test_and_predictions() -> None:
     assert close(six["C2 ref NIC"], c2_ref_nic)
     fall = NIC_PER_HEAD * (3 * 39 + 30 - 50)
     assert close(six["NIC fall outside public bodies (ref - step)"], fall)
-    assert close(six["C2 ref NIC / fall"], c2_ref_nic / fall)
+    # Rows 4 and 13 were not public bodies on ref: the numerator is all of C2.
+    assert close(six["C2 ref NIC outside public bodies on ref"], c2_ref_nic)
+    assert close(six["C2 ref NIC outside public bodies / fall"], c2_ref_nic / fall)
+    assert close(six["memo: all C2 ref NIC / fall"], c2_ref_nic / fall)
     assert pred["6"]["holds"] is False
     assert pred["7"]["holds"] is True
     assert pred["O share falls"]["holds"] is True
     assert pred["P share rises"]["holds"] is True
+
+
+def test_r2_item_6_numerator_leaves_out_public_bodies_on_ref() -> None:
+    # Variant (amendment A4): row 4 is status 4 (a public body) on ref with 40
+    # employees, so it is C2 but its ref NIC is not part of the fall outside
+    # public bodies; row 5 has 10 employees on step so the fall is positive.
+    result = _hand_result(
+        overrides={("ref", 4): (40, 40), ("step", 5): (10, 10)},
+        statuses={("ref", 4): 4},
+    )
+    six = result["predictions"]["6"]["value"]
+    assert close(six["C2 ref NIC"], NIC_PER_HEAD * (3 * 40 + 30))
+    # Outside public bodies on ref, C2 is row 13 alone.
+    assert close(six["C2 ref NIC outside public bodies on ref"], NIC_PER_HEAD * 30)
+    fall = NIC_PER_HEAD * (30 - 10)
+    assert close(six["NIC fall outside public bodies (ref - step)"], fall)
+    assert close(six["C2 ref NIC outside public bodies / fall"], 1.5)
+    assert close(six["memo: all C2 ref NIC / fall"], 7.5)
+    assert result["predictions"]["6"]["holds"] is False  # GBP range: hand sizes
+
+
+def test_r2_items_2_3_7_and_o_share_can_fail() -> None:
+    # Item 2 below 0.50: out-of-frame row 12 (O, C4) gains 1,000 employees on
+    # step, so C1's share of O's NIC change is -130 / 870.
+    two = _hand_result(overrides={("step", 12): (1_000, 1_000)})["predictions"]["2"]
+    assert close(two["value"], -130 / 870)
+    assert two["holds"] is False and two["unexpected"] is True
+    # Item 3 and O's share: row 1 (O, status 5) grows to 2,000 on step.
+    pred = _hand_result(overrides={("step", 1): (2_000, 2_000)})["predictions"]
+    assert pred["3"]["value"] == {"ref": 400, "step": 4_150}
+    assert pred["3"]["holds"] is False and pred["3"]["unexpected"] is True
+    assert close(pred["O share falls"]["value"][0], 400 / 3_750)
+    assert close(pred["O share falls"]["value"][1], 4_150 / 12_330)
+    assert pred["O share falls"]["holds"] is False
+    assert pred["O share falls"]["unexpected"] is True
+    # Item 7: C3 (row 5) has 40,000 employees on step, above 30,000.
+    seven = _hand_result(overrides={("step", 5): (40_000, 40_000)})["predictions"]
+    assert seven["7"]["value"]["C3 step employees"] == 40_000
+    assert seven["7"]["holds"] is False
 
 
 def test_r2_evidence_and_triggers() -> None:
@@ -464,7 +540,7 @@ def test_r2_evidence_and_triggers() -> None:
     assert fire["PR1"]["fires"] is True
     assert fire["PR2"]["fires"] is True
     quiet = _hand_result(RTI_QUIET)["triggers"]
-    assert close(quiet["PR1"]["P paybill / RTI"], 8_518 * PAY / 3e9)
+    assert close(quiet["PR1"]["P paybill / RTI"], (8_080 * PAY + 438 * 40_000) / 3e9)
     assert quiet["PR1"]["fires"] is False
     assert quiet["PR2"]["fires"] is False
     assert coverage.seeds_outcome({42: True, 43: True}) == "yes"
@@ -535,7 +611,11 @@ def _assert_identities(result) -> None:
 
 
 def test_r3_identities_on_the_hand_table() -> None:
-    _assert_identities(_hand_result())
+    result = _hand_result()
+    _assert_identities(result)
+    # Item 5's identity is one of P6's identities (section 5.4, at 1e-9).
+    key = "item 5: national change = -C2(ref) + C3(step) + delta C4 + residuals"
+    assert result["identities"][key] == 0.0
 
 
 def _random_pair(seed: int):
@@ -784,13 +864,17 @@ def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _write_builds(tmp_path: Path, monkeypatch, corrupt_t3: bool = False):
+def _write_builds(
+    tmp_path: Path, monkeypatch, corrupt_t3: bool = False, step_record=None
+):
     ref, step = _hand_tables(PIN_OVERRIDES)
     builds = tmp_path / "builds"
     receipts = {
         "ref": _receipt(ref, FACTORS["ref"]),
         "step": _receipt(step, FACTORS["step"], _record()),
     }
+    if step_record is not None:
+        receipts["step"]["uk_firm_legal_status_counts"] = step_record
     pins: dict = {42: {}}
     checks: dict = {42: {}}
     for name, table in (("ref", ref), ("step", step)):
@@ -822,11 +906,12 @@ def _write_builds(tmp_path: Path, monkeypatch, corrupt_t3: bool = False):
     table12 = pd.read_csv(
         tool.TABLE12, dtype={"industry_group": str, "employment_band": str}
     )
+    good = {**receipts["step"], "uk_firm_legal_status_counts": _record()}
     ties = coverage.t3_ties(
         coverage.coverage_values(ref),
         coverage.coverage_values(step),
         receipts["ref"],
-        receipts["step"],
+        good,
         table12,
     )
     if corrupt_t3:
@@ -908,6 +993,7 @@ def test_r6_with_its_own_pins_the_tool_runs(tmp_path, monkeypatch, capsys) -> No
     assert tool.main(_argv(builds, t3_path, out)) == 0
     printed = capsys.readouterr().out
     assert "- status: **runs" in printed
+    assert "(not the pre-registered seed set: seeds [42])" in printed
     assert {p.name for p in out.iterdir()} == {
         "public_sector_coverage_report.md",
         "public_sector_coverage_results.json",
@@ -933,3 +1019,83 @@ def test_r6_a_section_9_2_range_row_and_twice() -> None:
     assert row["in_range"] is False and row["unexpected"] is False  # twice: 0.325-1.025
     row = tool._row(42, "S4", "O", "step", 1.03, (0.99, 1.01), rule="direct")
     assert row["unexpected"] is True
+
+
+def _scale_numbers(value, factor):
+    if isinstance(value, dict):
+        return {k: _scale_numbers(v, factor) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_scale_numbers(v, factor) for v in value]
+    if isinstance(value, float) and not isinstance(value, bool):
+        return value * factor
+    return value
+
+
+def test_r6_p5_fails_on_one_build_when_the_other_is_gone(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    # Amendment A5: ref's public_split.json is gone (no notes copy in tmp), and
+    # step's is off by 0.1%: the step file is still tied, so P5 stops (S4).
+    builds, t3_path, pins, checks = _write_builds(tmp_path, monkeypatch)
+    check = builds / "seed42"
+    (check / "ref" / "check" / "public_split.json").unlink()
+    split = check / "step" / "check" / "public_split.json"
+    split.write_text(json.dumps(_scale_numbers(json.loads(split.read_text()), 1.001)))
+    checks[42]["step"] = tuple(
+        _sha(check / "step" / "check" / f) for f in tool.CHECK_FILES
+    )
+    _swap_pins(monkeypatch, t3_path, pins, checks)
+    out = tmp_path / "out"
+    assert tool.main(_argv(builds, t3_path, out)) == 2
+    printed = capsys.readouterr().out.strip().splitlines()
+    assert printed
+    assert all(
+        line.startswith("stop S4 (P5): seed 42: step/public_split") for line in printed
+    )
+    assert not out.exists()
+
+
+def test_r6_p5_f2_only_when_nothing_present_fails(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    builds, t3_path, pins, checks = _write_builds(tmp_path, monkeypatch)
+    (builds / "seed42" / "ref" / "check" / "public_split.json").unlink()
+    _swap_pins(monkeypatch, t3_path, pins, checks)
+    out = tmp_path / "out"
+    assert tool.main(_argv(builds, t3_path, out)) == 0
+    assert "(F2: judged on the doubles" in capsys.readouterr().out
+    results = json.loads((out / "public_sector_coverage_results.json").read_text())
+    p5 = results["P"]["42"]["P5"]
+    assert p5["holds"] is None
+    assert p5["missing"] == ["ref/public_split.json"]
+    assert p5["failing"] == []
+
+
+def test_r6_p5_f2_with_every_check_file_gone(tmp_path, monkeypatch, capsys) -> None:
+    builds, t3_path, pins, checks = _write_builds(tmp_path, monkeypatch)
+    for build in ("ref", "step"):
+        for name in tool.CHECK_FILES:
+            (builds / "seed42" / build / "check" / name).unlink()
+    _swap_pins(monkeypatch, t3_path, pins, checks)
+    out = tmp_path / "out"
+    assert tool.main(_argv(builds, t3_path, out)) == 0
+    assert "(F2: judged on the doubles" in capsys.readouterr().out
+    results = json.loads((out / "public_sector_coverage_results.json").read_text())
+    p5 = results["P"]["42"]["P5"]
+    assert p5["holds"] is None and p5["largest"] is None
+    assert len(p5["missing"]) == 4
+
+
+def test_r6_any_other_error_exits_2_with_one_stop_line(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    builds, t3_path, pins, checks = _write_builds(
+        tmp_path, monkeypatch, step_record={"cells_missing": True}
+    )
+    _swap_pins(monkeypatch, t3_path, pins, checks)
+    out = tmp_path / "out"
+    assert tool.main(_argv(builds, t3_path, out)) == 2
+    printed = capsys.readouterr().out.strip().splitlines()
+    assert len(printed) == 1
+    assert printed[0].startswith("stop (error): KeyError at ")
+    assert not out.exists()

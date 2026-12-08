@@ -409,6 +409,14 @@ def p4(result: dict, pins: dict) -> dict[str, Any]:
 
 
 def p5(result: dict, builds: Path, notes: Path, seed: int) -> dict[str, Any]:
+    """P5 per check file (amendment A5, pre-run).
+
+    Every check file present (build folder or F1's notes copy) is tied, and a
+    miss above 1e-4 on any of them fails P5 (stop S4). F2 applies only to a
+    file gone in both places: if nothing failed and a file is gone, P5 is
+    recorded as not evaluable on that build (``holds`` None).
+    """
+
     residuals: list[tuple[str, float]] = []
     missing = []
     for build in BUILDS:
@@ -416,13 +424,19 @@ def p5(result: dict, builds: Path, notes: Path, seed: int) -> dict[str, Any]:
         section_path = _check_path(
             builds, notes, seed, build, "baseline_by_section.csv"
         )
-        if split_path is None or section_path is None:
-            missing.append(build)
+        if split_path is None:
+            missing.append(f"{build}/public_split.json")
+        else:
+            theirs = json.loads(split_path.read_text())
+            _compare(
+                result["public_split"][build],
+                theirs,
+                f"{build}/public_split",
+                residuals,
+            )
+        if section_path is None:
+            missing.append(f"{build}/baseline_by_section.csv")
             continue
-        theirs = json.loads(split_path.read_text())
-        _compare(
-            result["public_split"][build], theirs, f"{build}/public_split", residuals
-        )
         table = pd.read_csv(section_path, dtype={"section": str})
         ni = dict(
             zip(table["section"].str.strip(), table["ni_w"].astype(float), strict=True)
@@ -437,22 +451,21 @@ def p5(result: dict, builds: Path, notes: Path, seed: int) -> dict[str, Any]:
             residuals.append(
                 (f"{build}/baseline_by_section/{s}/ni_w", _rel(mine[s], ni[s]))
             )
-    if missing:
-        return {
-            "holds": None,
-            "F2": f"check files gone on {missing}: judged on the doubles; "
-            "not tied to policyengine-uk on these builds",
-            "largest": None,
-            "failing": [],
-            "residuals": residuals,
-        }
     failing = [(p, r) for p, r in residuals if not r <= P5_TOL]
-    return {
+    out: dict[str, Any] = {
         "holds": not failing,
-        "largest": max((r for _, r in residuals), default=0.0),
+        "largest": max((r for _, r in residuals), default=None),
         "failing": failing,
         "residuals": residuals,
+        "missing": missing,
     }
+    if missing and not failing:
+        out["holds"] = None
+        out["F2"] = (
+            f"check files gone on {missing}: judged on the doubles there; "
+            "not tied to policyengine-uk on those files"
+        )
+    return out
 
 
 def p6(result: dict) -> dict[str, Any]:
@@ -929,16 +942,29 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--seeds", type=int, nargs="+", default=list(SEEDS))
     parser.add_argument("--out", type=Path, default=None)
     args = parser.parse_args(argv)
+    # OS47: exit 0 or 2 only. Any exception other than the stops below prints
+    # one line naming its type and the step, writes nothing, and exits 2.
+    where = ["arguments"]
+    try:
+        return _run(args, where)
+    except Exception as error:  # noqa: BLE001
+        print(f"stop (error): {type(error).__name__} at {where[0]}")
+        return 2
+
+
+def _run(args: argparse.Namespace, where: list[str]) -> int:
     builds = args.builds.resolve()
     notes = args.t3_results.resolve().parent
     started = time.time()
 
+    where[0] = "P7"
     # P7: never write inside the builds. Tested against --builds (the T3
     # builds folder in the real run), resolved.
     if args.out is not None and args.out.resolve().is_relative_to(builds):
         return _stop([f"stop P7: --out {args.out} is inside --builds {builds}"])
 
     # 1. R7 and the clean tree.
+    where[0] = "R7"
     clean, dirty, commit = clean_tree()
     if not clean:
         return _stop(
@@ -949,12 +975,14 @@ def main(argv: list[str] | None = None) -> int:
         return _stop([f"stop R7: {json.dumps(r7_out)}"])
 
     # 2. P1 at the start.
+    where[0] = "P1 (start)"
     start = snapshot(builds, notes, args.t3_results, args.seeds)
     bad = p1_failures(start, builds, args.seeds)
     if bad:
         return _stop([f"stop S1 (P1, start): {b}" for b in bad])
 
     # 3. P2-P7 per seed, on figures held in memory.
+    where[0] = "reading the T3 results and fixtures"
     t3 = json.loads(args.t3_results.read_text())
     table12 = pd.read_csv(
         TABLE12, dtype={"industry_group": str, "employment_band": str}
@@ -964,12 +992,15 @@ def main(argv: list[str] | None = None) -> int:
     conditions: dict[int, dict[str, Any]] = {}
     figures: dict[int, dict[str, Any]] = {}
     for seed in args.seeds:
+        where[0] = f"seed {seed}: loading the builds"
         r_table, r_receipt = _load(builds / f"seed{seed}" / "ref")
         s_table, s_receipt = _load(builds / f"seed{seed}" / "step")
         p: dict[str, Any] = {"P1 start": True, "P7": True}
+        where[0] = f"seed {seed}: P2"
         p["P2"] = coverage.pair_conditions(r_table, s_table)
         if not p["P2"]["holds"]:
             return _stop([f"stop S2 (P2): seed {seed}: {p['P2']['detail']}"])
+        where[0] = f"seed {seed}: computing the figures"
         try:
             result = coverage.uk_firm_public_sector_coverage(
                 r_table, s_table, r_receipt, s_receipt, rti, table12, pins
@@ -980,6 +1011,7 @@ def main(argv: list[str] | None = None) -> int:
         t3_figures = t3.get("figures", {}).get(str(seed))
         if t3_figures is None:
             return _stop([f"stop S3 (P3): seed {seed}: no figures in the T3 results"])
+        where[0] = f"seed {seed}: P3"
         p["P3"] = p3(result, t3_figures, table12)
         if not p["P3"]["holds"]:
             return _stop(
@@ -988,11 +1020,13 @@ def main(argv: list[str] | None = None) -> int:
                     for path, r in p["P3"]["failing"]
                 ]
             )
+        where[0] = f"seed {seed}: P4"
         p["P4"] = p4(result, pins)
         if not p["P4"]["holds"]:
             return _stop(
                 [f"stop S3 (P4): seed {seed}: {x}" for x in p["P4"]["failing"]]
             )
+        where[0] = f"seed {seed}: P5"
         p["P5"] = p5(result, builds, notes, seed)
         if p["P5"]["holds"] is False:
             return _stop(
@@ -1001,6 +1035,7 @@ def main(argv: list[str] | None = None) -> int:
                     for path, r in p["P5"]["failing"]
                 ]
             )
+        where[0] = f"seed {seed}: P6"
         p["P6"] = p6(result)
         if not p["P6"]["holds"]:
             return _stop(
@@ -1013,6 +1048,7 @@ def main(argv: list[str] | None = None) -> int:
         figures[seed] = result
 
     # 4. Figures, ranges, surprises, unexpected (in memory).
+    where[0] = "ranges and items"
     ranges: list[dict[str, Any]] = []
     surprises: list[str] = []
     unexpected: list[str] = []
@@ -1046,18 +1082,22 @@ def main(argv: list[str] | None = None) -> int:
     across["T4 proposes T4a"] = proposal
 
     # 5. P1 at the end; only then print or write.
+    where[0] = "P1 (end)"
     end = snapshot(builds, notes, args.t3_results, args.seeds)
     changed = p1_changed(start, end) + p1_failures(end, builds, args.seeds)
     if changed:
         return _stop([f"stop S1 (P1, end): {c}" for c in changed])
     ended = time.time()
 
+    where[0] = "rendering"
     f2 = any(p["P5"]["holds"] is None for p in conditions.values())
     status = "runs, unexpected" if unexpected else "runs"
     if f2:
         status += (
             " (F2: judged on the doubles; not tied to policyengine-uk on these builds)"
         )
+    if sorted(args.seeds) != sorted(SEEDS):
+        status += f" (not the pre-registered seed set: seeds {sorted(args.seeds)})"
     out = {
         "commit": commit,
         "status": status,
@@ -1071,27 +1111,28 @@ def main(argv: list[str] | None = None) -> int:
         "surprises": surprises,
         "unexpected": unexpected,
     }
+    # Everything is rendered and serialised before the first write, so an
+    # error leaves nothing behind.
     report = render(out)
+    results = json.dumps(_jsonable(out), indent=2, default=str) + "\n"
+    provenance = {
+        "commit": commit,
+        "base_commit": BASE_COMMIT,
+        "start": started,
+        "end": ended,
+        "start_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started)),
+        "end_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ended)),
+        "sha256_at_start": start["files"],
+        "sha256_at_end": end["files"],
+    }
+    provenance_text = json.dumps(_jsonable(provenance), indent=2) + "\n"
+    where[0] = "writing"
     print(report)
     if args.out is not None:
         args.out.mkdir(parents=True, exist_ok=True)
         (args.out / "public_sector_coverage_report.md").write_text(report)
-        (args.out / "public_sector_coverage_results.json").write_text(
-            json.dumps(_jsonable(out), indent=2, default=str) + "\n"
-        )
-        provenance = {
-            "commit": commit,
-            "base_commit": BASE_COMMIT,
-            "start": started,
-            "end": ended,
-            "start_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started)),
-            "end_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ended)),
-            "sha256_at_start": start["files"],
-            "sha256_at_end": end["files"],
-        }
-        (args.out / "provenance.json").write_text(
-            json.dumps(_jsonable(provenance), indent=2) + "\n"
-        )
+        (args.out / "public_sector_coverage_results.json").write_text(results)
+        (args.out / "provenance.json").write_text(provenance_text)
     return 0
 
 
