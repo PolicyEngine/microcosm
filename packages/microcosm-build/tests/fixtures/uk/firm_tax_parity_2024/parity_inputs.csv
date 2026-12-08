@@ -1,0 +1,280 @@
+row_id,family,role,edge,note,firm_employees,firm_employees_below_secondary_threshold,firm_paybill,firm_paybill_below_secondary_threshold,firm_claims_employment_allowance,firm_is_public_body,firm_is_charity,firm_is_single_director_company,firm_legal_form,firm_region,firm_in_england,firm_rateable_value,firm_is_rhl_property,firm_taxable_trading_profit,firm_qualifying_rd_expenditure,firm_is_sme,firm_is_bank,firm_standard_rated_supplies,firm_reduced_rated_supplies,firm_zero_rated_supplies,firm_exempt_supplies,firm_input_vat,firm_vat_voluntarily_registered
+N001,N,condition,,"no employees, no pay",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N002,N,condition,,"10 heads, pay per head kink, paybill 90999.0",10,0,90999.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N003,N,condition,,"10 heads, pay per head kink, paybill 91000.0",10,0,91000.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N004,N,condition,,"10 heads, pay per head kink, paybill 91001.0",10,0,91001.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N005,N,condition,,"NIC before EA below 5,000",4,0,72624.64,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N006,N,ulp,,"NIC before EA at 5,000",4,0,72631.88,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N007,N,condition,,"NIC before EA above 5,000",4,0,72639.13,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N008,N,condition,,"NIC before EA below 100,000",10,0,815492.75,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N009,N,ulp,,"NIC before EA at 100,000",10,0,815637.68,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N010,N,condition,,"NIC before EA above 100,000",10,0,815782.61,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N011,N,condition,,"levy kink, paybill 2999999.0",80,0,2999999.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N012,N,condition,,"levy kink, paybill 3000000.0",80,0,3000000.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N013,N,condition,,"levy kink, paybill 3000001.0",80,0,3000001.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N014,N,condition,,paybill range 12000.0,1,0,12000.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N015,N,condition,,paybill range 40000.0,2,0,40000.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N016,N,condition,,paybill range 150000.0,5,0,150000.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N017,N,condition,,paybill range 800000.0,25,0,800000.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N018,N,condition,,paybill range 4500000.0,120,0,4500000.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N019,N,condition,,paybill range 30000000.0,900,0,30000000.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N020,N,condition,,paybill range 210000000.0,6000,0,210000000.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N021,N,condition,,paybill range 1500000000.0,30000,0,1500000000.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N022,N,condition,,some heads below the threshold,10,3,300000.0,15000.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N023,N,condition,,more heads below than heads,10,14,300000.0,15000.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N024,N,condition,,pay below above heads-below cap,10,3,300000.0,40000.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N025,N,condition,,pay below above paybill,3,3,20000.0,25000.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N026,N,condition,,negative heads below,10,-2,300000.0,5000.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N027,N,condition,,negative pay below,10,2,300000.0,-5000.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N028,N,condition,,all heads below,6,6,30000.0,30000.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N029,N,condition,,"claims flag off, paybill 150000.0",5,0,150000.0,0.0,False,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N030,N,condition,,"claims flag off, paybill 40000.0",2,0,40000.0,0.0,False,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N031,N,condition,,"public body, paybill 150000.0",5,0,150000.0,0.0,True,True,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N032,N,condition,,"public body, paybill 40000.0",2,0,40000.0,0.0,True,True,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N033,N,condition,,"public body and charity, paybill 150000.0",5,0,150000.0,0.0,True,True,True,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N034,N,condition,,"public body and charity, paybill 40000.0",2,0,40000.0,0.0,True,True,True,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N035,N,condition,,"charity, paybill 150000.0",5,0,150000.0,0.0,True,False,True,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N036,N,condition,,"charity, paybill 40000.0",2,0,40000.0,0.0,True,False,True,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N037,N,condition,,"single-director company, paybill 150000.0",5,0,150000.0,0.0,True,False,False,True,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N038,N,condition,,"single-director company, paybill 40000.0",2,0,40000.0,0.0,True,False,False,True,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N039,N,condition,,legal form SOLE_TRADER,5,0,150000.0,0.0,True,False,False,False,SOLE_TRADER,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N040,N,condition,,legal form PARTNERSHIP,5,0,150000.0,0.0,True,False,False,False,PARTNERSHIP,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N041,N,condition,,legal form OTHER,5,0,150000.0,0.0,True,False,False,False,OTHER,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N042,N,condition,,single-director sole trader,1,0,50000.0,0.0,True,False,False,True,SOLE_TRADER,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N043,N,condition,,"public body, large",2000,0,70000000.0,0.0,True,True,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N044,N,condition,,"235,000 heads: the int32 head-count product just under its bound",235000,0,9400000000.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N045,N,condition,,"partial EA: NIC before EA under 5,000",4,0,56400.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N046,N,condition,,"no heads, positive paybill",0,0,50000.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N047,N,condition,,"no heads, heads below set",0,3,10000.0,10000.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N048,N,condition,,"claims flag off, large",500,0,20000000.0,0.0,False,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N049,N,condition,,"charity, NIC before EA above 100,000",40,0,1400000.0,0.0,True,False,True,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N050,N,condition,,"public body, below levy kink",30,0,1000000.0,0.0,True,True,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R051,R,condition,,"RV 0.0, charity False, RHL False",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R052,R,condition,,"RV 0.0, charity False, RHL True",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R053,R,condition,,"RV 0.0, charity True, RHL False",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R054,R,condition,,"RV 0.0, charity True, RHL True",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,0.0,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R055,R,condition,,"RV 1.0, charity False, RHL False",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,1.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R056,R,condition,,"RV 1.0, charity False, RHL True",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,1.0,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R057,R,condition,,"RV 1.0, charity True, RHL False",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,1.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R058,R,condition,,"RV 1.0, charity True, RHL True",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,1.0,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R059,R,condition,,"RV 11999.0, charity False, RHL False",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,11999.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R060,R,condition,,"RV 11999.0, charity False, RHL True",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,11999.0,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R061,R,condition,,"RV 11999.0, charity True, RHL False",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,11999.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R062,R,condition,,"RV 11999.0, charity True, RHL True",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,11999.0,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R063,R,condition,,"RV 12000.0, charity False, RHL False",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,12000.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R064,R,condition,,"RV 12000.0, charity False, RHL True",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,12000.0,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R065,R,condition,,"RV 12000.0, charity True, RHL False",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,12000.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R066,R,condition,,"RV 12000.0, charity True, RHL True",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,12000.0,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R067,R,condition,,"RV 12001.0, charity False, RHL False",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,12001.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R068,R,condition,,"RV 12001.0, charity False, RHL True",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,12001.0,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R069,R,condition,,"RV 12001.0, charity True, RHL False",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,12001.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R070,R,condition,,"RV 12001.0, charity True, RHL True",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,12001.0,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R071,R,condition,,"RV 12007.0, charity False, RHL False",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,12007.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R072,R,condition,,"RV 12007.0, charity False, RHL True",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,12007.0,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R073,R,condition,,"RV 12007.0, charity True, RHL False",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,12007.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R074,R,condition,,"RV 12007.0, charity True, RHL True",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,12007.0,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R075,R,condition,,"RV 13333.0, charity False, RHL False",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,13333.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R076,R,condition,,"RV 13333.0, charity False, RHL True",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,13333.0,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R077,R,condition,,"RV 13333.0, charity True, RHL False",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,13333.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R078,R,condition,,"RV 13333.0, charity True, RHL True",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,13333.0,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R079,R,condition,,"RV 13500.0, charity False, RHL False",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,13500.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R080,R,condition,,"RV 13500.0, charity False, RHL True",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,13500.0,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R081,R,condition,,"RV 13500.0, charity True, RHL False",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,13500.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R082,R,condition,,"RV 13500.0, charity True, RHL True",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,13500.0,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R083,R,condition,,"RV 14100.0, charity False, RHL False",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,14100.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R084,R,condition,,"RV 14100.0, charity False, RHL True",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,14100.0,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R085,R,condition,,"RV 14100.0, charity True, RHL False",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,14100.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R086,R,condition,,"RV 14100.0, charity True, RHL True",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,14100.0,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R087,R,condition,,"RV 14999.0, charity False, RHL False",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,14999.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R088,R,condition,,"RV 14999.0, charity False, RHL True",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,14999.0,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R089,R,condition,,"RV 14999.0, charity True, RHL False",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,14999.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R090,R,condition,,"RV 14999.0, charity True, RHL True",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,14999.0,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R091,R,condition,,"RV 15000.0, charity False, RHL False",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,15000.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R092,R,condition,,"RV 15000.0, charity False, RHL True",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,15000.0,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R093,R,condition,,"RV 15000.0, charity True, RHL False",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,15000.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R094,R,condition,,"RV 15000.0, charity True, RHL True",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,15000.0,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R095,R,condition,,"RV 15001.0, charity False, RHL False",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,15001.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R096,R,condition,,"RV 15001.0, charity False, RHL True",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,15001.0,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R097,R,condition,,"RV 15001.0, charity True, RHL False",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,15001.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R098,R,condition,,"RV 15001.0, charity True, RHL True",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,15001.0,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R099,R,condition,,"RV 50999.0, charity False, RHL False",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,50999.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R100,R,condition,,"RV 50999.0, charity False, RHL True",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,50999.0,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R101,R,condition,,"RV 50999.0, charity True, RHL False",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,50999.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R102,R,condition,,"RV 50999.0, charity True, RHL True",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,50999.0,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R103,R,condition,,"RV 50999.99609375, charity False, RHL False",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,50999.99609375,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R104,R,condition,,"RV 50999.99609375, charity False, RHL True",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,50999.99609375,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R105,R,condition,,"RV 50999.99609375, charity True, RHL False",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,50999.99609375,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R106,R,condition,,"RV 50999.99609375, charity True, RHL True",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,50999.99609375,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R107,R,condition,,"RV 51000.0, charity False, RHL False",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,51000.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R108,R,condition,,"RV 51000.0, charity False, RHL True",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,51000.0,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R109,R,condition,,"RV 51000.0, charity True, RHL False",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,51000.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R110,R,condition,,"RV 51000.0, charity True, RHL True",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,51000.0,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R111,R,condition,,"RV 51000.00390625, charity False, RHL False",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,51000.00390625,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R112,R,condition,,"RV 51000.00390625, charity False, RHL True",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,51000.00390625,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R113,R,condition,,"RV 51000.00390625, charity True, RHL False",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,51000.00390625,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R114,R,condition,,"RV 51000.00390625, charity True, RHL True",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,51000.00390625,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R115,R,condition,,"RV 51001.0, charity False, RHL False",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,51001.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R116,R,condition,,"RV 51001.0, charity False, RHL True",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,51001.0,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R117,R,condition,,"RV 51001.0, charity True, RHL False",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,51001.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R118,R,condition,,"RV 51001.0, charity True, RHL True",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,51001.0,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R119,R,condition,,"RV 499999.0, charity False, RHL False",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,499999.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R120,R,condition,,"RV 499999.0, charity False, RHL True",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,499999.0,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R121,R,condition,,"RV 499999.0, charity True, RHL False",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,499999.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R122,R,condition,,"RV 499999.0, charity True, RHL True",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,499999.0,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R123,R,condition,,"RV 500000.0, charity False, RHL False",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,500000.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R124,R,condition,,"RV 500000.0, charity False, RHL True",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,500000.0,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R125,R,condition,,"RV 500000.0, charity True, RHL False",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,500000.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R126,R,condition,,"RV 500000.0, charity True, RHL True",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,500000.0,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R127,R,condition,,"RV 2000000.0, charity False, RHL False",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,2000000.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R128,R,condition,,"RV 2000000.0, charity False, RHL True",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,2000000.0,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R129,R,condition,,"RV 2000000.0, charity True, RHL False",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,2000000.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R130,R,condition,,"RV 2000000.0, charity True, RHL True",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,2000000.0,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R131,R,condition,rv_51000_float32_flip,"RV just below 51,000 in float64, 51,000 in float32, RHL False",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,50999.999,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R132,R,condition,rv_51000_float32_flip,"RV just below 51,000 in float64, 51,000 in float32, RHL True",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,50999.999,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R133,R,condition,,firm_in_england false,0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,False,30000.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R134,R,condition,,"firm_in_england false, charity",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,False,30000.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R135,R,condition,,"Wales, RV 0",0,0,0.0,0.0,True,False,False,False,COMPANY,WALES,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R136,R,condition,,"Scotland, RV 0",0,0,0.0,0.0,True,False,False,False,COMPANY,SCOTLAND,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R137,R,condition,,"North East, RV 13,500",0,0,0.0,0.0,True,False,False,False,COMPANY,NORTH_EAST,True,13500.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R138,R,condition,,"large RV, RHL cap binds",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,900000.0,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R139,R,condition,,"RV 100000.0, charity False, RHL False",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,100000.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R140,R,condition,,"RV 100000.0, charity False, RHL True",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,100000.0,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R141,R,condition,,"RV 100000.0, charity True, RHL False",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,100000.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R142,R,condition,,"RV 100000.0, charity True, RHL True",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,100000.0,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R143,R,condition,,"RV 250000.0, charity False, RHL False",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,250000.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R144,R,condition,,"RV 250000.0, charity False, RHL True",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,250000.0,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R145,R,condition,,"RV 250000.0, charity True, RHL False",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,250000.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+R146,R,condition,,"RV 250000.0, charity True, RHL True",0,0,0.0,0.0,True,False,True,False,COMPANY,LONDON,True,250000.0,True,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C147,C,condition,,"profit 0.0, no R&D",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C148,C,condition,,"profit 0.0, small R&D",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,1000.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C149,C,condition,,"profit 0.0, credit exceeds tax",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,2000000.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C150,C,condition,,"profit 1.0, no R&D",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,1.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C151,C,condition,,"profit 1.0, small R&D",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,1.0,1000.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C152,C,condition,,"profit 1.0, credit exceeds tax",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,1.0,2000000.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C153,C,condition,,"profit 49999.0, no R&D",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,49999.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C154,C,condition,,"profit 49999.0, small R&D",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,49999.0,1000.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C155,C,condition,,"profit 49999.0, credit exceeds tax",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,49999.0,2000000.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C156,C,condition,,"profit 50000.0, no R&D",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,50000.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C157,C,condition,,"profit 50000.0, small R&D",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,50000.0,1000.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C158,C,condition,,"profit 50000.0, credit exceeds tax",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,50000.0,2000000.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C159,C,condition,,"profit 50001.0, no R&D",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,50001.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C160,C,condition,,"profit 50001.0, small R&D",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,50001.0,1000.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C161,C,condition,,"profit 50001.0, credit exceeds tax",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,50001.0,2000000.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C162,C,condition,,"profit 150000.0, no R&D",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,150000.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C163,C,condition,,"profit 150000.0, small R&D",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,150000.0,1000.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C164,C,condition,,"profit 150000.0, credit exceeds tax",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,150000.0,2000000.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C165,C,condition,,"profit 249999.0, no R&D",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,249999.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C166,C,condition,,"profit 249999.0, small R&D",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,249999.0,1000.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C167,C,condition,,"profit 249999.0, credit exceeds tax",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,249999.0,2499990.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C168,C,condition,,"profit 250000.0, no R&D",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,250000.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C169,C,condition,,"profit 250000.0, small R&D",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,250000.0,1000.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C170,C,condition,,"profit 250000.0, credit exceeds tax",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,250000.0,2500000.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C171,C,condition,,"profit 250001.0, no R&D",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,250001.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C172,C,condition,,"profit 250001.0, small R&D",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,250001.0,1000.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C173,C,condition,,"profit 250001.0, credit exceeds tax",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,250001.0,2500010.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C174,C,condition,,"profit 1000000.0, no R&D",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,1000000.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C175,C,condition,,"profit 1000000.0, small R&D",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,1000000.0,1000.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C176,C,condition,,"profit 1000000.0, credit exceeds tax",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,1000000.0,10000000.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C177,C,condition,,"profit 100000000.0, no R&D",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,100000000.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C178,C,condition,,"profit 100000000.0, small R&D",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,100000000.0,1000.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C179,C,condition,,"profit 100000000.0, credit exceeds tax",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,100000000.0,1000000000.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C180,C,condition,,"profit 2500000000.0, no R&D",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,2500000000.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C181,C,condition,,"profit 2500000000.0, small R&D",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,2500000000.0,1000.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C182,C,condition,,"profit 2500000000.0, credit exceeds tax",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,2500000000.0,25000000000.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C183,C,condition,,"profit -100000.0, no R&D",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,-100000.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C184,C,condition,,"profit -100000.0, small R&D",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,-100000.0,1000.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C185,C,condition,,"profit -100000.0, credit exceeds tax",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,-100000.0,2000000.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C186,C,condition,,"credit carries taxable across 50,000",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,45000.0,30000.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C187,C,condition,,"credit carries taxable across 250,000",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,245000.0,30000.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C188,C,condition,,"taxable incl credit below 50,000",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,29990.0,100000.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C189,C,condition,,"taxable incl credit above 50,000",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,30010.0,100000.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C190,C,ulp,,"taxable incl credit at 50,000 (credit 2,469.2, not whole)",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,47530.8,12346.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C191,C,condition,,"taxable incl credit below 250,000",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,229950.0,100000.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C192,C,condition,,"taxable incl credit above 250,000",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,230050.0,100000.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C193,C,ulp,,"taxable incl credit at 250,000 (credit 2,469.2, not whole)",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,247530.8,12346.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C194,C,condition,,"firm_is_sme, profit 30000.0, R&D 0.0",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,30000.0,0.0,True,False,0.0,0.0,0.0,0.0,0.0,False
+C195,C,condition,,"firm_is_sme, profit 30000.0, R&D 50000.0",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,30000.0,50000.0,True,False,0.0,0.0,0.0,0.0,0.0,False
+C196,C,condition,,"firm_is_sme, profit 400000.0, R&D 200000.0",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,400000.0,200000.0,True,False,0.0,0.0,0.0,0.0,0.0,False
+C197,C,condition,,"firm_is_sme, profit -20000.0, R&D 300000.0",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,-20000.0,300000.0,True,False,0.0,0.0,0.0,0.0,0.0,False
+C198,C,condition,,SOLE_TRADER with profit and R&D,0,0,0.0,0.0,True,False,False,False,SOLE_TRADER,LONDON,True,0.0,False,300000.0,100000.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C199,C,condition,,SOLE_TRADER with profit,0,0,0.0,0.0,True,False,False,False,SOLE_TRADER,LONDON,True,0.0,False,60000.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C200,C,condition,,PARTNERSHIP with profit and R&D,0,0,0.0,0.0,True,False,False,False,PARTNERSHIP,LONDON,True,0.0,False,300000.0,100000.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C201,C,condition,,PARTNERSHIP with profit,0,0,0.0,0.0,True,False,False,False,PARTNERSHIP,LONDON,True,0.0,False,60000.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C202,C,condition,,OTHER with profit and R&D,0,0,0.0,0.0,True,False,False,False,OTHER,LONDON,True,0.0,False,300000.0,100000.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C203,C,condition,,OTHER with profit,0,0,0.0,0.0,True,False,False,False,OTHER,LONDON,True,0.0,False,60000.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+B204,B,condition,,"bank, profit 99999992.0, no R&D",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,99999992.0,0.0,False,True,0.0,0.0,0.0,0.0,0.0,False
+B205,B,condition,profit_collapses_in_float32,"bank, profit 99999999.0, no R&D (stores as 100,000,000)",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,99999999.0,0.0,False,True,0.0,0.0,0.0,0.0,0.0,False
+B206,B,condition,,"bank, profit 100000000.0, no R&D",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,100000000.0,0.0,False,True,0.0,0.0,0.0,0.0,0.0,False
+B207,B,condition,profit_collapses_in_float32,"bank, profit 100000001.0, no R&D (stores as 100,000,000)",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,100000001.0,0.0,False,True,0.0,0.0,0.0,0.0,0.0,False
+B208,B,condition,,"bank, profit 100000008.0, no R&D",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,100000008.0,0.0,False,True,0.0,0.0,0.0,0.0,0.0,False
+B209,B,condition,,"bank, profit 500000000.0, no R&D",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,500000000.0,0.0,False,True,0.0,0.0,0.0,0.0,0.0,False
+B210,B,ulp,,"bank, profit 99999992.0, R&D: surcharge profits near 100m",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,99999992.0,123457.0,False,True,0.0,0.0,0.0,0.0,0.0,False
+B211,B,ulp,,"bank, profit 100000000.0, R&D: surcharge profits near 100m",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,100000000.0,123457.0,False,True,0.0,0.0,0.0,0.0,0.0,False
+B212,B,ulp,,"bank, profit 100000008.0, R&D: surcharge profits near 100m",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,100000008.0,123457.0,False,True,0.0,0.0,0.0,0.0,0.0,False
+B213,B,condition,,"bank, surcharge profits below 100m, R&D",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,99980000.0,123457.0,False,True,0.0,0.0,0.0,0.0,0.0,False
+B214,B,condition,float32_cancellation,"bank, surcharge profits above 100m, R&D",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,100020000.0,123457.0,False,True,0.0,0.0,0.0,0.0,0.0,False
+B215,B,condition,,"bank, profit 500m, R&D",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,500000000.0,123457.0,False,True,0.0,0.0,0.0,0.0,0.0,False
+B216,B,condition,,"bank flag, sole trader",0,0,0.0,0.0,True,False,False,False,SOLE_TRADER,LONDON,True,0.0,False,300000000.0,0.0,False,True,0.0,0.0,0.0,0.0,0.0,False
+B217,B,condition,,"bank flag, low profit",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,40000.0,0.0,False,True,0.0,0.0,0.0,0.0,0.0,False
+C218,C,condition,,"profit 75000.0, no R&D (extra)",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,75000.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C219,C,condition,,"profit 75000.0, R&D 40,000 (extra)",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,75000.0,40000.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C220,C,condition,,"profit 125000.0, no R&D (extra)",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,125000.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C221,C,condition,,"profit 125000.0, R&D 40,000 (extra)",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,125000.0,40000.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C222,C,condition,,"profit 200000.0, no R&D (extra)",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,200000.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C223,C,condition,,"profit 200000.0, R&D 40,000 (extra)",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,200000.0,40000.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C224,C,condition,,"profit 500000.0, no R&D (extra)",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,500000.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C225,C,condition,,"profit 500000.0, R&D 40,000 (extra)",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,500000.0,40000.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C226,C,condition,,"profit 10000000.0, no R&D (extra)",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,10000000.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+C227,C,condition,,"profit 10000000.0, R&D 40,000 (extra)",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,10000000.0,40000.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+V228,V,condition,,"standard only, taxable 89999.0",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,89999.0,0.0,0.0,0.0,4000.0,False
+V229,V,condition,,"standard only, taxable 90000.0",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,90000.0,0.0,0.0,0.0,4000.0,False
+V230,V,condition,,"standard only, taxable 90001.0",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,90001.0,0.0,0.0,0.0,4000.0,False
+V231,V,condition,,"voluntary, below threshold",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,40000.0,0.0,0.0,0.0,3000.0,True
+V232,V,condition,,"voluntary, no supplies, input VAT",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,2000.0,True
+V233,V,condition,,exempt only,0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,500000.0,20000.0,False
+V234,V,condition,,"exempt only, voluntary",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,500000.0,20000.0,True
+V235,V,condition,,no supplies,0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+V236,V,condition,,"no supplies, voluntary, no input",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,True
+V237,V,condition,,"share exactly 30%, small input VAT",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,300000.0,0.0,0.0,700000.0,25000.0,False
+V238,V,condition,,"share just above 30%, small input VAT",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,300001.0,0.0,0.0,699999.0,25000.0,False
+V239,V,condition,,"share near 0, small input VAT",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,1.0,0.0,0.0,999999.0,25000.0,False
+V240,V,condition,,"share near 1, small input VAT",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,999999.0,0.0,0.0,1.0,25000.0,False
+V241,V,condition,,"share 12.3456%, small input VAT",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,123456.0,0.0,0.0,876544.0,25000.0,False
+V242,V,condition,,"share exactly 30%, input VAT above monthly rounding threshold",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,300000000.0,0.0,0.0,700000000.0,6000000.0,False
+V243,V,condition,,"share just above 30%, input VAT above monthly rounding threshold",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,300001000.0,0.0,0.0,699999000.0,6000000.0,False
+V244,V,condition,,"share near 0, input VAT above monthly rounding threshold",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,1000.0,0.0,0.0,999999000.0,6000000.0,False
+V245,V,condition,,"share near 1, input VAT above monthly rounding threshold",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,999999000.0,0.0,0.0,1000.0,6000000.0,False
+V246,V,condition,,"share 12.3456%, input VAT above monthly rounding threshold",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,123456000.0,0.0,0.0,876544000.0,6000000.0,False
+V247,V,condition,,input VAT 4800000.0 at the monthly rounding threshold,0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,60000000.0,0.0,0.0,40000001.0,4800000.0,False
+V248,V,condition,,input VAT 4800001.0 at the monthly rounding threshold,0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,60000000.0,0.0,0.0,40000001.0,4800001.0,False
+V249,V,condition,,zero-rated only,0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,400000.0,0.0,30000.0,False
+V250,V,condition,,reduced-rated only,0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,400000.0,0.0,0.0,5000.0,False
+V251,V,condition,,"standard, reduced and zero",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,200000.0,150000.0,100000.0,0.0,25000.0,False
+V252,V,condition,,repayment: input above output,0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,120000.0,0.0,800000.0,0.0,90000.0,False
+V253,V,condition,,"repayment, zero-rated and exempt",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,900000.0,100000.0,70000.0,False
+V254,V,condition,,"reduced and exempt, share 50%",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,500000.0,0.0,500000.0,30000.0,False
+V255,V,condition,,"reduced and exempt, share 50%, large input",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,500000000.0,0.0,500000000.0,7000000.0,False
+V256,V,condition,,"zero and exempt, share 25%",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,250000.0,750000.0,40000.0,False
+V257,V,condition,,"standard only, very large",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,1000000000.0,0.0,0.0,0.0,120000000.0,False
+V258,V,condition,,standard and exempt below threshold,0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,60000.0,0.0,0.0,200000.0,10000.0,False
+V259,V,condition,,"standard and exempt below threshold, voluntary",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,60000.0,0.0,0.0,200000.0,10000.0,True
+V260,V,condition,,"summed supplies below 90,000, fractional parts",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,45000.3,0.0,44981.7,0.0,1500.0,False
+V261,V,ulp,,"summed supplies at 90,000, fractional parts",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,45000.3,0.0,44999.7,0.0,1500.0,False
+V262,V,condition,,"summed supplies above 90,000, fractional parts",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,45000.3,0.0,45017.7,0.0,1500.0,False
+V263,V,condition,large_mixed_supply,"large mixed supplies, standard 20000001.0, exempt 30000003.0",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,20000001.0,0.0,0.0,30000003.0,1000000.0,False
+V264,V,condition,large_mixed_supply,"large mixed supplies, standard 33554433.0, exempt 66108867.0",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,33554433.0,0.0,0.0,66108867.0,2000000.0,False
+V265,V,condition,large_mixed_supply,"large mixed supplies, standard 250000001.0, exempt 750000003.0",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,250000001.0,0.0,0.0,750000003.0,9000000.0,False
+V266,V,condition,large_mixed_supply,"large mixed supplies, standard 1000000007.0, exempt 3.0",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,1000000007.0,0.0,0.0,3.0,60000000.0,False
+V267,V,condition,large_mixed_supply,"large mixed supplies, standard 16777217.0, exempt 0.0",0,0,0.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,16777217.0,0.0,0.0,0.0,500000.0,False
+X268,X,condition,,whole firm 1,3,0,60000.0,0.0,True,False,False,False,COMPANY,LONDON,True,9000.0,False,8000.0,40000.0,False,False,150000.0,0.0,0.0,0.0,9000.0,False
+X269,X,condition,,whole firm 2,12,2,380000.0,12000.0,True,False,False,False,COMPANY,LONDON,True,28000.0,False,95000.0,120000.0,False,False,700000.0,20000.0,50000.0,30000.0,80000.0,False
+X270,X,condition,,whole firm 3,45,6,1600000.0,40000.0,True,False,False,False,COMPANY,LONDON,True,52000.0,True,420000.0,380000.0,False,False,2400000.0,0.0,300000.0,600000.0,260000.0,False
+X271,X,condition,,whole firm 4,150,10,6200000.0,60000.0,True,False,False,False,COMPANY,LONDON,True,140000.0,False,1100000.0,900000.0,False,False,9000000.0,250000.0,0.0,3500000.0,1250000.0,False
+X272,X,condition,,whole firm 5,700,40,31000000.0,300000.0,True,False,False,False,COMPANY,LONDON,True,640000.0,True,4800000.0,6500000.0,False,False,45000000.0,1200000.0,3000000.0,15000000.0,6600000.0,False
+X273,X,condition,,whole firm 6,5200,300,240000000.0,2000000.0,True,False,False,False,COMPANY,LONDON,True,2600000.0,False,61000000.0,34000000.0,False,True,600000000.0,9000000.0,20000000.0,130000000.0,90000000.0,False
+X274,X,condition,,whole firm 7,1,0,22000.0,0.0,True,False,False,False,SOLE_TRADER,LONDON,True,6500.0,False,18000.0,30000.0,False,False,85000.0,0.0,0.0,0.0,4000.0,False
+X275,X,condition,,whole firm 8,8,8,52000.0,52000.0,True,False,True,False,COMPANY,LONDON,True,11000.0,True,12000.0,8000.0,False,False,110000.0,0.0,0.0,30000.0,7000.0,False
+X276,X,condition,,whole firm 9,60,4,2100000.0,20000.0,True,False,False,False,COMPANY,LONDON,True,75000.0,False,-150000.0,0.0,True,False,1800000.0,400000.0,0.0,600000.0,200000.0,False
+X277,X,condition,,whole firm 10,300,25,9000000.0,100000.0,True,True,False,False,COMPANY,LONDON,True,260000.0,True,3200000.0,2400000.0,False,False,0.0,0.0,0.0,30000000.0,900000.0,False
+X278,X,condition,,whole firm 11,20,1,700000.0,5000.0,True,False,False,False,PARTNERSHIP,NORTH_WEST,True,14000.0,False,230000.0,260000.0,False,False,1000000.0,60000.0,200000.0,800000.0,120000.0,False
+X279,X,condition,,whole firm 12,12000,900,600000000.0,6000000.0,True,False,False,False,COMPANY,LONDON,True,3500000.0,False,140000000.0,52000000.0,False,True,1400000000.0,0.0,60000000.0,300000000.0,230000000.0,False
