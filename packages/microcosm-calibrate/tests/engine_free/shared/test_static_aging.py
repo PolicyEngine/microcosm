@@ -1624,6 +1624,35 @@ def test_projection_anchor_needs_calibrated_marital_levels() -> None:
     static_aging(flagged, anchor="projection", **common)
 
 
+@pytest.mark.parametrize("flag", ["false", "true", "1", 1, False])
+def test_projection_anchor_needs_the_boolean_true_flag(flag) -> None:
+    """Only the Boolean ``True`` attests the #1212 fix. A string such as
+    ``"false"`` is truthy, so a truthiness check would let it through."""
+    frame, projection = _banded()
+    frame = _with_marital(frame)
+    margin = dataclasses.replace(
+        _marital_margin(frame), projection_anchor_requires=MARITAL_LEVELS_CALIBRATED
+    )
+    flagged = Frame(
+        {"person": frame.person, "household": frame.table("household")},
+        SCHEMA,
+        {"household": frame.weights_for("household")},
+        metadata={MARITAL_LEVELS_CALIBRATED: flag},
+    )
+    with pytest.raises(ValueError, match="'marital_levels_calibrated'") as raised:
+        static_aging(
+            flagged,
+            anchor="projection",
+            base_year=BASE_YEAR,
+            years=(2025,),
+            demographics=projection,
+            nested=(margin,),
+            method=RAKING,
+            max_weight_ratio=None,
+        )
+    assert f"it is {flag!r}" in str(raised.value)
+
+
 def test_distance_and_ladder_options_are_checked() -> None:
     frame, projection = _banded()
     common = {"base_year": BASE_YEAR, "years": (2025,), "demographics": projection}
@@ -1756,13 +1785,65 @@ def test_cbo_marital_projection_maps_single_to_never_married(tmp_path) -> None:
         (lambda t: t.assign(sex="other"), "unknown sex codes"),
         (lambda t: t.assign(age="old"), "unreadable ages"),
         (lambda t: t.assign(number_of_people=-1.0), "negative or non-finite"),
+        # A repeated row would add its persons to the cell twice. Row 10 is
+        # 2024, age 1, female, married.
+        (
+            lambda t: pd.concat([t, t.iloc[[10]]]),
+            r"more than one row for \(year, age, sex, marital\) "
+            r"\[\(2024, '1', 'female', 'married'\)\]",
+        ),
+        # "1.0" is age 1 again, so it repeats the key too.
+        (
+            lambda t: pd.concat([t, t.iloc[[10]].assign(age="1.0")]),
+            r"\[\(2024, '1', 'female', 'married'\)\]",
+        ),
+        # 15.5 must not truncate into age 15.
+        (
+            lambda t: t.assign(age=t["age"].replace("15", "15.5")),
+            r"non-integer ages \['15.5'\]",
+        ),
+        (
+            lambda t: t.assign(year=np.where(t.index == 0, 2024.5, t["year"])),
+            r"non-integer years \['2024.5'\]",
+        ),
+        # The open 100+ already holds everyone 100 and over.
+        (
+            lambda t: pd.concat([t, t[t["age"] == "100+"].assign(age="101")]),
+            r"numeric ages \['101'\] at or above its open top age '100\+'",
+        ),
+        (lambda t: t[t["age"] != "100+"], r"one open top age .* it has \[\]"),
+        (
+            lambda t: t.assign(age=t["age"].replace("99", "99+")),
+            r"one open top age .* it has \['99\+', '100\+'\]",
+        ),
+        (
+            lambda t: t.assign(sex=np.where(t.index == 3, "Male", t["sex"])),
+            r"unknown sex codes \['Male'\]",
+        ),
+        (
+            lambda t: t.assign(sex=np.where(t.index == 3, None, t["sex"])),
+            r"unknown sex codes \['nan'\]",
+        ),
     ],
 )
-def test_cbo_reader_refuses_malformed_files(tmp_path, mutate, match) -> None:
+@pytest.mark.parametrize("reader", [cbo_population_projection, cbo_marital_projection])
+def test_cbo_reader_refuses_malformed_files(tmp_path, mutate, match, reader) -> None:
     path = tmp_path / "cbo.csv"
     mutate(_cbo_csv(path)).to_csv(path, index=False)
     with pytest.raises(ValueError, match=match):
-        cbo_population_projection(path)
+        reader(path)
+
+
+def test_cbo_reader_accepts_whole_number_keys_written_as_decimals(tmp_path) -> None:
+    """A year or age written as ``2025.0`` or ``15.0`` is that whole number."""
+    path = tmp_path / "cbo.csv"
+    table = _cbo_csv(path)
+    expected = cbo_population_projection(path).counts
+    table.assign(
+        year=table["year"].astype(float),
+        age=table["age"].replace("15", "15.0"),
+    ).to_csv(path, index=False)
+    pd.testing.assert_frame_equal(cbo_population_projection(path).counts, expected)
 
 
 def test_readers_refuse_an_age_cut_above_the_files_open_top_age(tmp_path) -> None:

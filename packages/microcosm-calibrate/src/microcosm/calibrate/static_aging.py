@@ -181,8 +181,9 @@ RATIO_BOUNDS = (FIXED_BOUNDS, BOUNDS_LADDER)
 LADDER_BOX_MULTIPLIERS = (0.8, 1.25)
 #: The ladder's wide rung, widened further if the box already reaches past it.
 LADDER_WIDE_BOUNDS = (1.0 / 3.0, 3.0)
-#: The frame metadata key a base sets once its marital levels are calibrated
-#: (microcosm#1212). A projection-anchored marital margin needs it.
+#: The frame metadata key a base sets to the Boolean ``True`` once its marital
+#: levels are calibrated (microcosm#1212). A projection-anchored marital margin
+#: needs it; any other value, the string ``"true"`` included, is refused.
 MARITAL_LEVELS_CALIBRATED = "marital_levels_calibrated"
 
 #: A weight whose ratio to its base value moves by more than this counts as
@@ -286,8 +287,9 @@ class NestedMargin:
     split is kept and only the projected change in it is applied.
 
     ``projection_anchor_requires`` names a frame metadata key that must be
-    true before the margin may run with ``anchor="projection"``, which would
-    impose the projection's level on the frame's split. The marital readers
+    the Boolean ``True`` (not a truthy string or number) before the margin may
+    run with ``anchor="projection"``, which would impose the projection's
+    level on the frame's split. The marital readers
     set it to :data:`MARITAL_LEVELS_CALIBRATED`: the base's marital levels are
     wrong until microcosm#1212 is fixed.
     """
@@ -910,13 +912,19 @@ def static_aging(
     if anchor == "projection":
         for margin in nested:
             flag = margin.projection_anchor_requires
-            if flag is not None and not frame.metadata.get(flag):
+            if flag is None:
+                continue
+            # Only the Boolean True attests it: a string such as "false" is
+            # truthy, and an int or float 1 is no attestation either.
+            attested = frame.metadata.get(flag)
+            if attested is not True:
                 raise ValueError(
                     f"anchor='projection' would impose {margin.projection.source or 'the nested projection'}'s "
                     f"levels on the frame's split, which needs frame metadata "
-                    f"{flag!r} to be true (the base's marital levels are not "
-                    "calibrated until microcosm#1212 is fixed). Use "
-                    "anchor='frame', which applies only the projected growth."
+                    f"{flag!r} to be the Boolean True; it is {attested!r} (the "
+                    "base's marital levels are not calibrated until "
+                    "microcosm#1212 is fixed). Use anchor='frame', which "
+                    "applies only the projected growth."
                 )
     if anchor == "frame":
         for projection in (demographics, *(margin.projection for margin in nested)):
@@ -1969,48 +1977,108 @@ _CBO_MARITAL = {
 _CBO_SEX = {"female": True, "male": False}
 
 
-def _read_cbo_ss_area(path: str | Path) -> pd.DataFrame:
+def _read_cbo_ss_area(path: str | Path) -> tuple[pd.DataFrame, int]:
     """CBO's Social Security area population file in long form.
 
     The file (``ss_area_population_<vintage>.csv`` in US-CBO/cbo-data) has
     ``year``, ``age`` (``"0"`` to ``"99"`` and ``"100+"``), ``marital``,
     ``sex`` and ``number_of_people`` (persons). Returns ``year``, ``age``
     (100 for ``"100+"``), ``female``, ``marital`` (a
-    :data:`MARITAL_STATUSES` value) and ``count``.
+    :data:`MARITAL_STATUSES` value) and ``count``, with the open top age (the
+    number of the one age label ending in ``"+"``).
+
+    Every row is checked before any caller sums rows into cells, since a bad
+    row would change a cell's count without failing: years and ages must be
+    whole numbers (``15.5`` is refused, never truncated to 15), the file must
+    have one open top age and no numeric age at or above it, sex and marital
+    codes must be CBO's, and each (year, age, sex, marital) key must appear
+    once.
     """
-    table = pd.read_csv(path, dtype={"age": str, "marital": str, "sex": str})
+    table = pd.read_csv(
+        path, dtype={"year": str, "age": str, "marital": str, "sex": str}
+    )
     required = {"year", "age", "marital", "sex", "number_of_people"}
     missing = sorted(required - set(table.columns))
     if missing:
         raise ValueError(f"CBO SS-area population file is missing columns {missing}.")
-    ages = table["age"].str.strip()
-    top = ages.str.endswith("+")
-    numeric = pd.to_numeric(ages.str.rstrip("+"), errors="coerce")
-    if numeric.isna().any() or (numeric < 0).any():
-        bad = sorted(set(ages[numeric.isna() | (numeric < 0)]))[:10]
+    labels = table["age"].str.strip()
+    top = labels.str.endswith("+", na=False)
+    numbers = pd.to_numeric(labels.mask(top, labels.str[:-1]), errors="coerce")
+    unreadable = ~np.isfinite(numbers) | (numbers < 0)
+    if unreadable.any():
+        bad = sorted({str(label) for label in labels[unreadable]})[:10]
         raise ValueError(f"CBO SS-area population file has unreadable ages {bad}.")
-    if top.sum() and numeric[top].nunique() != 1:
-        raise ValueError("CBO SS-area population file has more than one top age.")
+    fractional = numbers != np.floor(numbers)
+    if fractional.any():
+        bad = sorted(set(labels[fractional]))[:10]
+        raise ValueError(f"CBO SS-area population file has non-integer ages {bad}.")
+    ages = numbers.astype(np.int64)
+    open_ages = sorted(set(ages[top].tolist()))
+    if len(open_ages) != 1:
+        raise ValueError(
+            "CBO SS-area population file must have one open top age (a label "
+            "ending in '+', such as '100+'); it has "
+            f"{[f'{age}+' for age in open_ages]}."
+        )
+    open_age = open_ages[0]
+    above = ~top & (ages >= open_age)
+    if above.any():
+        bad = sorted(set(labels[above]))[:10]
+        raise ValueError(
+            f"CBO SS-area population file has numeric ages {bad} at or above "
+            f"its open top age '{open_age}+', which holds everyone that age "
+            "and over."
+        )
+    year_labels = table["year"].str.strip()
+    years = pd.to_numeric(year_labels, errors="coerce")
+    not_whole = ~np.isfinite(years) | (years != np.floor(years))
+    if not_whole.any():
+        bad = sorted({str(label) for label in year_labels[not_whole]})[:10]
+        raise ValueError(f"CBO SS-area population file has non-integer years {bad}.")
+    years = years.astype(np.int64)
     for column, codes in (("marital", _CBO_MARITAL), ("sex", _CBO_SEX)):
-        unknown = sorted(set(table[column]) - set(codes))
+        unknown = sorted({str(code) for code in set(table[column]) - set(codes)})
         if unknown:
             raise ValueError(
                 f"CBO SS-area population file has unknown {column} codes {unknown}."
             )
+    keys = pd.DataFrame(
+        {
+            YEAR: years,
+            "age": ages,
+            "sex": table["sex"],
+            "marital": table["marital"],
+        }
+    )
+    repeated = keys.duplicated(keep=False)
+    if repeated.any():
+        named = [
+            (int(year), f"{age}+" if age == open_age else str(age), sex, marital)
+            for year, age, sex, marital in keys[repeated]
+            .drop_duplicates()
+            .head(10)
+            .itertuples(index=False)
+        ]
+        raise ValueError(
+            "CBO SS-area population file has more than one row for (year, age, "
+            f"sex, marital) {named}; summing them would count those persons "
+            "twice."
+        )
     counts = table["number_of_people"].astype(float)
     if not np.isfinite(counts).all() or (counts < 0).any():
         raise ValueError(
             "CBO SS-area population file has negative or non-finite counts."
         )
-    return pd.DataFrame(
+    long = pd.DataFrame(
         {
-            YEAR: table["year"].astype(int),
-            "age": numeric.astype(int),
+            YEAR: years,
+            "age": ages,
             "female": table["sex"].map(_CBO_SEX).astype(bool),
             "marital": table["marital"].map(_CBO_MARITAL),
             COUNT: counts,
         }
     )
+    return long, open_age
 
 
 def cbo_population_projection(
@@ -2030,10 +2098,8 @@ def cbo_population_projection(
     :func:`ssa_population_projection`, so the cells match the SSA reader's.
     """
     bands = _checked_age_bands(age_bands, age_top)
-    table = _read_cbo_ss_area(path)
-    _check_within_file_ages(
-        age_top, int(table["age"].max()), "age_top", "the CBO SS-area file"
-    )
+    table, open_age = _read_cbo_ss_area(path)
+    _check_within_file_ages(age_top, open_age, "age_top", "the CBO SS-area file")
     long = pd.DataFrame(
         {
             YEAR: table[YEAR],
@@ -2064,12 +2130,9 @@ def cbo_marital_projection(
     (:func:`_read_cbo_ss_area`); CBO's ``single`` is never married.
     """
     edges = _checked_band_edges(age_bands)
-    table = _read_cbo_ss_area(path)
+    table, open_age = _read_cbo_ss_area(path)
     _check_within_file_ages(
-        int(edges[-1]),
-        int(table["age"].max()),
-        "The top band edge",
-        "the CBO SS-area file",
+        int(edges[-1]), open_age, "The top band edge", "the CBO SS-area file"
     )
     band = age_band(table["age"].to_numpy(), edges.tolist())
     keep = band >= 0
