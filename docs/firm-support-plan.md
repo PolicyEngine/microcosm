@@ -326,6 +326,30 @@ gives a p99 weight ratio of 3.17-3.22, against limits of 2.66-2.70, and the
 maximum ratio also fails on seeds 43 and 44. T9b is not run, and payers by
 section become a named residual at T11.
 
+VAT mix level check. Tier 2 step T9 (`uk_runtime/firm_vat_mix_level.py`, a
+check on held results) adds no build, flag or receipt record. Its tool writes
+HMRC's net VAT liability over all eight turnover bands, with section O taken
+out (£188.8bn), as the mix's liability on step 3c's saved cell Tm (the mix on
+BPE-anchored turnover) plus named terms plus an unexplained residual. Its
+status is "runs under fallback F3; P6 fails": a pre-registered check (P6)
+failed because its own exclusion rule left no band to check, so gross output
+and input tax come from fixtures under the pre-registered fallback. On seeds
+42-44:
+
+- The mix is 1.14-1.16 times HMRC.
+- The terms at their central values are import VAT on goods (+£46bn, a range
+  of £23-70bn between two methods), the services reverse charge (+£17bn),
+  input VAT on capital spending (-£51bn, the widest range) and the VAT gap
+  (-£9bn, a bracket). That leaves £30-33bn unexplained, against a limit of
+  £9.4bn, and the interval is about £129bn wide. The 8 December bar is not
+  met, so VAT as a check stays opt-in.
+- Moving retail and wholesale toward ABS turnover shares moves mix VAT by
+  £2.0bn, under the £4.7bn limit, so the tilt does not drive the level.
+- The mix's taxable share by industry group ranks with HMRC's net registered
+  share (rank correlation 0.79), and the four groups furthest below ONS counts
+  are among the least taxable. This permits proposing VAT registration by
+  sector (T9a). T9b stays not run, gate shut.
+
 The other policyengine-uk firm inputs (capital expenditure, the other
 pay-distribution inputs and several flags) wait for sources.
 

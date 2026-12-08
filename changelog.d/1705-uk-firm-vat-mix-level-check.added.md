@@ -1,0 +1,6 @@
+`tools/report_uk_firm_vat_mix_level.py` writes HMRC's net VAT liability as an account of step 2's VAT mix level on step 3c's saved results: the mix's liability plus named terms plus an unexplained residual. This is tier 2 step T9, a check in `uk_runtime/firm_vat_mix_level.py` (microcosm#1705); it adds no build option, flag or receipt record, and the default build is unchanged. Its status is "runs under fallback F3; P6 fails". A pre-registered check (P6) failed because its own exclusion rule left no band to check, so gross output and input tax come from fixtures under the pre-registered fallback. On thinned builds of seeds 42-44:
+
+- The mix is 1.14-1.16 times HMRC's liability over all eight turnover bands with section O taken out.
+- After import VAT, the services reverse charge, capital spending and the VAT gap at their central values, £30-33bn is unexplained. The 8 December bar is not met.
+- Moving retail and wholesale toward ABS turnover shares moves mix VAT by £2.0bn, under the £4.7bn that would make it drive the level.
+- The mix's taxable share by industry group ranks with HMRC's net registered share (rank correlation 0.79), which permits proposing VAT registration by sector (T9a).
