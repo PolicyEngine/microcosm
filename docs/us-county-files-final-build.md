@@ -13,19 +13,13 @@ Before that, the same commands run files-only as a rehearsal (section 5).
 
 ## 1. Host and checkout
 
-- Memory: 128 GiB. Peaks on the 17 November proof of concept: R1 48.0 GiB,
-  the AGI check 40.7 GiB, R2 materialize 59.7 GiB, calibrate 47.7 GiB. Earlier
-  full materialize runs peaked at 75.6 to 93.9 GB ([the rung doc](us-acs-local-county-rung.md)).
-  Run nothing heavy beside it. The proof of concept's donor had 57,240
-  households; the national built at `12693b9db` is dense, with 345,942, so
-  the pooled file has about 18% more households and every stage runs longer
-  and peaks higher. R1's memory most of all: its QRF fits train on about six
-  times as many donor households, and the QRF keeps full leaves for continuous
-  targets, so the proof of concept's 48 GiB does not bound it.
-- Time: about 8 hours for R1, the checks and R2, with 8 or more cores to use.
-  R1's 2 hours are an estimate from timed parts: no run on the dense donor has
-  finished yet. The proof of concept's R1 took 4 hours on a donor six times
-  smaller, before the draw stopped querying forests trained on a single value.
+- Memory: 128 GiB. Peaks on the 5 December build, on the national built at
+  `12693b9db` (345,942 households): R1 35.3 GiB, the AGI check 42.7 GiB, R2
+  materialize 43.5 GiB, calibrate 44.3 GiB, qa 31.4 GiB. Earlier full
+  materialize runs peaked at 75.6 to 93.9 GB ([the rung doc](us-acs-local-county-rung.md)).
+  Run nothing heavy beside it.
+- Time: 13 h 35 min on the 5 December build, with 8 or more cores to use:
+  R1 2 h 3 min, the two checks 5 min, R2 11 h 28 min (step 3).
 - CPU: start every step from a Terminal, on mains power with the lid open, and
   under `caffeinate -ims` so that the machine stays awake. `ps -o pri,%cpu -p
   <pid>` shows a PRI of about 31 and several hundred percent while R1 draws. A
@@ -49,8 +43,8 @@ export ACS_INPUTS=/abs/path/acs-pums-archives              # outside the checkou
 export DONOR_H5=/abs/path/microcosm_us_2024.h5              # the national build's H5
 export DONOR_MANIFEST=/abs/path/release_manifest.json       # its certified release manifest
 export LADDER=/abs/path/us_puma_ladder_2020.npz             # SHA-256 39a2ab2abeab07a88362af7ab2940e0e1d50a297c919e4bbc6fb65bab51147d8
-export FEED=/abs/path/consumer_facts_us_41b2fb2.jsonl
-export FEED_SHA256=1d45a89c28177a95371b4cc4068d3657c7bf12bd8edad7c82fe25bf453f9ea07
+export FEED=/abs/path/us-chronicle-feed-13294b93/consumer_facts.jsonl
+export FEED_SHA256=2e880fd33d8c6d0d96785552ccb92d4413ec6b0271ebe4bd01363a425c27720c
 export COUNTY_FACTS=/abs/path/consumer_facts_us_county_3e9d3a0.jsonl
 export COUNTY_FACTS_SHA256=67b0998aa2ee1aeed6637dab6a846f405246706508074b1c1b5bab7bd98c8bea
 export PYTHONUNBUFFERED=1
@@ -63,7 +57,16 @@ export PYTHONUNBUFFERED=1
 - The ladder is the one the proof of concept used. A copy is in the private
   `policyengine/populace-us-staging` dataset at
   `inputs/us-puma-ladder/39a2ab2a/`.
-- The feed is the national build's feed: the same pin.
+- The feed is the pin in `us/chronicle_feed.json`: Chronicle
+  `13294b93baf9f18d347312827de2f95e8c14a62d`, 62,268 rows. Build it with
+  `uv run --no-sync python tools/build_us_chronicle_feed.py --chronicle-root
+  <a clean Chronicle checkout at 13294b93> --out <dir> --skip-artifact`
+  ([the re-pin guide](us-chronicle-feed-repin.md)). `$FEED` is the
+  `consumer_facts.jsonl` it writes, and materialize checks its bytes against
+  `$FEED_SHA256`, the pin's `facts_sha256`. It is not the national build's
+  feed: the national built at `12693b9db` was calibrated on the feed at
+  Chronicle `41b2fb2`, which this commit's compile refuses
+  (`UnreviewedRestampError`).
 - Build the county facts at Chronicle
   `3e9d3a0694e8ca7e31ed5319c3ceb1bde92b12e0` (about 8 minutes), or copy them
   from the staging dataset's `inputs/`. Either way the loader checks the
@@ -174,7 +177,7 @@ uv run --no-sync python tools/check_us_acs_county_agi_support.py \
   moves, its SOI support included. Exit 2 or 3 names the counties R2 would
   refuse. Stop and send both reports.
 
-### Step 3: R2, the 2024 county release (about 5 hours or more)
+### Step 3: R2, the 2024 county release (11 h 28 min on 5 December)
 
 ```bash
 r2() {
@@ -183,7 +186,7 @@ r2() {
     --staging-summary "$RUN/acs_multispine_staging.summary.json" \
     --checkpoint-dir "$RUN/checkpoints" --ladder "$LADDER" \
     --out-h5 "$RUN/populace_us_2024_acs_local.h5" \
-    --families snap,medicaid,soi --geographies state,cd,county --soi-mode state_county \
+    --families snap,medicaid,soi,ssa --geographies state,cd,county --soi-mode state_county \
     --county-column county_fips_2023 --county-holdout-fraction 0.1 \
     --county-holdout-salt acs-local-county-v1 --county-min-support 3 \
     --county-target-loss-cap 10 --county-max-weight-ratio 5 --hh-chunk 20000 --seed 0
@@ -199,8 +202,15 @@ clean && r2 --stage package --out "$RUN/release"
 
 - Materialize refuses a staging made on another engine in its first
   minutes. It then computes each household's AGI (minutes) and runs minimum
-  support, SOI support included (`county_support.json`). The engine pass
-  takes about 3 hours.
+  support, SOI support included (`county_support.json`). On 5 December the
+  SSI and Medicaid take-up pre-pass took 3 h 17 min and the engine pass
+  4 h 57 min: materialize 8 h 19 min in all, then calibrate 48 min, qa
+  2 h 14 min, finalize 3 min and package 2 min. That build had no SSA rows.
+- `ssa` in `--families` adds SSA's state SSI rows to the targets: 51
+  recipient counts and 51 payment totals, without the age bands
+  (microcosm#1973; [the target sets](us-target-sets.md)). qa records SSI
+  recipients and payments against SSA by state, nationally and by age band
+  in `spine_qa.json` (`ssa_ssi_comparison`). It records and never refuses.
 - If the register or the donor's lineage entry is not in the checkout yet,
   commit it after materialize and before calibrate (section 3). The `clean`
   check before calibrate then holds, and calibrate refuses a donor without
@@ -231,6 +241,45 @@ identity, year, demographics, input aggregates and runtime), and their
 criteria are not set yet, a tolerance for county and state share drift among
 them. Until they are, the 2024 county release can be published without the
 projected years.
+
+### R2 alone, on an existing staging
+
+R2 can run again on a staging R1 has already written, as microcosm#1973 does
+on the 5 December staging:
+
+1. Keep that run's folder as it is. Make a new `$RUN` and hard-link or copy
+   the staging into it: `acs_multispine_staging.h5` and
+   `acs_multispine_staging.summary.json`. R2 reads the staging and never
+   writes it.
+2. Run the two checks (step 2) at this commit. The AGI check applies this
+   commit's county rows.
+3. Run step 3 from materialize. The later stages refuse checkpoints from a
+   materialize before microcosm#1760, such as the 5 December one.
+4. To weight the SSA rows differently afterwards, run calibrate again with
+   `--target-family-loss-multiplier ssa=<value>`, then qa, finalize and
+   package: about 3 hours, with no new materialize.
+
+A build made this way on the 5 December staging has these known limits
+(microcosm#1973):
+
+- R1 ran at `5e8944bfa` and R2 at this commit; the staging summary records
+  no commit.
+- R2 reads the feed at Chronicle `13294b93`; the donor national was
+  calibrated on the feed at `41b2fb2`.
+- Public pensions sit in the private-pension columns: the donor national
+  `12693b9db` predates microcosm#1068.
+- The staging has no unmarried-partner flag (microcosm#1844), and the release
+  does not say so: R2 reads that limitation from a staging field the
+  5 December R1 did not write.
+- SSA's state totals are about 10% above the SSI recipients the take-up
+  stage assigns, because it assigns 0.38M recipients under 18 against SSA's
+  1.00M. Without SSA's age rows, calibration raises recipients of every age
+  to meet the state totals, so adults should end above SSA's counts for
+  their bands. qa's `ssa_ssi_comparison` records by how much.
+- 1,946 children under 15 in group quarters are left out: keeping them needs
+  a policyengine-us release that defines `spm_unit_spm_universe_status`.
+- Strike benefits are zero: no respondent in the pinned ASEC files reports
+  them.
 
 ## 5. The rehearsal, before certification ends (files only)
 

@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import os
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -101,6 +102,14 @@ PINNED_LOCAL_LEVELS_LEFT_OUT = {
     "state_cd": _COUNTRY_ROWS_LEFT_OUT,
     "state_county": _STATE_ROWS_LEFT_OUT,
 }
+#: What the ``ssa`` clause adds on the pinned feed when ``--families`` turns
+#: it on (microcosm#1973): SSA's state SSI rows, 51 recipient counts and 51
+#: payment totals, and, left out by level in every local mode, the SSA
+#: country rows (six OASDI and SSI payment totals and three age bands). These
+#: are the SSA cells of ``PINNED_NATIONAL_STATE_CENSUS``; no local surface
+#: with the clause on has been measured on the feed.
+PINNED_LOCAL_SSA_STATE_ROWS = {"ssi_recipients": 51, "ssi_state_payments": 51}
+PINNED_LOCAL_SSA_LEVELS_LEFT_OUT = {("ssa", "country"): 9}
 #: The national_state surface by family and level: every compiled family's
 #: country and state rows; every district row is out, and so are the rows
 #: that a known gap holds out (102 IRS SOI state rows).
@@ -192,7 +201,8 @@ def test_the_products_and_modes_are_the_tools_options(
 def test_every_local_mode_declares_the_families_option_clauses(
     local_tool, tmp_path: Path
 ) -> None:
-    """``--families`` turns the local clauses on by id; its default names all."""
+    """``--families`` turns the local clauses on by id. Its default names all
+    but ``ssa``, SSA's state SSI rows, which a run asks for (microcosm#1973)."""
 
     args = local_tool._parse_args(
         [
@@ -210,7 +220,7 @@ def test_every_local_mode_declares_the_families_option_clauses(
     assert args.geographies == "state,cd"
     for mode in local_tool.SOI_MODES:
         declaration = us_target_set_declaration(LOCAL_PRODUCT, mode)
-        assert declaration.clause_ids == tuple(args.families.split(",")), mode
+        assert declaration.clause_ids == (*args.families.split(","), "ssa"), mode
         population = declaration.built_rows("population")
         assert population.option == "--geographies"
         assert set(args.geographies.split(",")) <= set(population.levels), mode
@@ -373,14 +383,20 @@ def test_the_level_check_of_the_compile_takes_the_four_us_levels() -> None:
     assert "family 'irs_soi', its level keys disagree (county, state)" in message
 
 
-FAMILY_CLAUSE = {"usda_snap": "snap", "cms_medicaid": "medicaid", "irs_soi": "soi"}
+FAMILY_CLAUSE = {
+    "usda_snap": "snap",
+    "cms_medicaid": "medicaid",
+    "irs_soi": "soi",
+    "ssa": "ssa",
+}
 
 
 def test_each_local_mode_leaves_out_on_purpose_what_the_pinned_feed_leaves_out() -> (
     None
 ):
     """The declared ``left_out_levels`` are the levels that each local mode
-    leaves out on the pinned feed (``PINNED_LOCAL_LEVELS_LEFT_OUT``), and no
+    leaves out on the pinned feed (``PINNED_LOCAL_LEVELS_LEFT_OUT``, and
+    ``PINNED_LOCAL_SSA_LEVELS_LEFT_OUT`` with the ``ssa`` clause on), and no
     other. So the selection, which refuses a level that no clause keeps or
     leaves out, does not refuse the pinned feed, and a new level in a later
     feed is a refusal until the declaration states it."""
@@ -392,7 +408,9 @@ def test_each_local_mode_leaves_out_on_purpose_what_the_pinned_feed_leaves_out()
             for family, clause_id in FAMILY_CLAUSE.items()
             for level in declaration.clause(clause_id).left_out_levels
         }
-        assert declared == set(left_out_on_the_feed), mode
+        assert declared == set(left_out_on_the_feed) | set(
+            PINNED_LOCAL_SSA_LEVELS_LEFT_OUT
+        ), mode
         for clause in declaration.compiled:
             assert all(clause.left_out_levels.values()), (mode, clause.clause_id)
     # The national modes keep every level, so they leave none out.
@@ -449,6 +467,77 @@ def test_a_local_mode_refuses_a_row_at_a_level_it_does_not_state(mode) -> None:
     select_target_set(
         declaration, [*state_rows, county], clause_ids=["medicaid"], rules=rules
     )
+
+
+@pytest.mark.parametrize("mode", sorted(PINNED_LOCAL_LEVELS_LEFT_OUT))
+def test_the_ssa_clause_keeps_the_state_ssi_rows_and_no_age_band(mode) -> None:
+    """microcosm#1973: ``ssa`` keeps SSA's state SSI recipient and payment
+    rows, leaves its country rows out by level (the OASDI and SSI payment
+    totals and the age bands), and keeps an age-band row out at any level.
+    The default families leave the clause off: no SSA row is kept or
+    counted."""
+
+    def ssa(name, level, role, **metadata):
+        return _row(
+            name, "ssa", ledger_geography_level=level, target_role=role, **metadata
+        )
+
+    snap = _row("ca_snap", "usda_snap", ledger_geography_level="state", state_fips="06")
+    rows = [
+        snap,
+        ssa("us_ssi_total", "country", "ssi_total"),
+        ssa("ca_recipients", "state", "ssi_recipients", state_fips="06"),
+        ssa("us_under_18", "country", "ssa_ssi_age_band_recipients"),
+        ssa("ny_payments", "state", "ssi_state_payments", state_fips="36"),
+        # No feed has a state age band; the role test keeps one out.
+        ssa("ca_under_18", "state", "ssa_ssi_age_band_recipients", state_fips="06"),
+    ]
+    rules = {STATE_CD_RULE: lambda specs: (specs, {})}
+    declaration = us_target_set_declaration(LOCAL_PRODUCT, mode)
+    clause = declaration.clause("ssa")
+    assert clause.families == frozenset({"ssa"})
+    assert clause.levels == frozenset({"state"})
+    assert set(clause.left_out_levels) == {"country"}
+
+    selection = select_target_set(
+        declaration, rows, clause_ids=["snap", "ssa"], rules=rules
+    )
+    assert [spec.name for spec in selection.specs] == [
+        "ca_snap",
+        "ca_recipients",
+        "ny_payments",
+    ]
+    assert dict(selection.clause_counts) == {"snap": 1, "ssa": 2}
+    assert dict(selection.left_out_by_level) == {("ssa", "country"): 2}
+
+    default = select_target_set(
+        declaration, rows, clause_ids=["snap", "medicaid", "soi"], rules=rules
+    )
+    assert [spec.name for spec in default.specs] == ["ca_snap"]
+    assert dict(default.left_out_by_level) == {}
+
+
+@pytest.mark.parametrize("mode", sorted(PINNED_LOCAL_LEVELS_LEFT_OUT))
+def test_the_local_tool_refuses_a_families_id_its_mode_lacks(
+    local_tool, monkeypatch, mode
+) -> None:
+    """microcosm#1973: an id that no clause has would turn nothing on, and
+    the run would calibrate without the family it names. The tool refuses it
+    before it compiles; the four declared ids reach the compile."""
+
+    class CompileReachedError(Exception):
+        pass
+
+    def compiled(*_args, **_kwargs):
+        raise CompileReachedError
+
+    monkeypatch.setattr(local_tool, "_compiled_fiscal_registry", compiled)
+    with pytest.raises(ValueError, match=r"--families names \['ssi'\], which no"):
+        local_tool.state_admin_surface("facts.jsonl", ["snap", "ssi"], soi_mode=mode)
+    with pytest.raises(CompileReachedError):
+        local_tool.state_admin_surface(
+            "facts.jsonl", ["snap", "medicaid", "soi", "ssa"], soi_mode=mode
+        )
 
 
 def test_the_soi_predicate_is_the_declared_clause(local_tool) -> None:
@@ -659,10 +748,42 @@ def test_pinned_feed_local_surfaces_are_unchanged(pinned_compile, local_tool) ->
     # The shared selector, run directly on the compile (after the Medicaid
     # substitution), gives the same state surface as the tool.
     declaration = us_target_set_declaration(LOCAL_PRODUCT, "state")
-    direct = select_target_set(declaration, registry.specs).specs
+    direct = select_target_set(declaration, registry.specs, clause_ids=families).specs
     assert (
         TargetRegistry(list(direct), country="us").version == PINNED_LOCAL["state"][1]
     )
+
+
+def test_pinned_feed_ssa_clause_adds_the_state_ssi_rows(
+    pinned_compile, local_tool
+) -> None:
+    """microcosm#1973: with ``ssa`` on, a local surface is the default one
+    followed by SSA's 102 state SSI rows, and the SSA country rows are left
+    out by level. Written without the feed at hand: the counts are the SSA
+    cells of the national census, not a measurement of these surfaces."""
+
+    feed, registry = pinned_compile
+    families = ["snap", "medicaid", "soi", "ssa"]
+    selected = {}
+    for mode in ("state", "state_county"):
+        count, version = PINNED_LOCAL[mode]
+        declaration = us_target_set_declaration(LOCAL_PRODUCT, mode)
+        selection = select_target_set(declaration, registry.specs, clause_ids=families)
+        specs = selection.specs
+        assert TargetRegistry(list(specs[:count]), country="us").version == version
+        added = specs[count:]
+        assert {spec.family for spec in added} == {"ssa"}, mode
+        roles = Counter(spec.metadata["target_role"] for spec in added)
+        assert dict(roles) == PINNED_LOCAL_SSA_STATE_ROWS, mode
+        assert len({spec.metadata["state_fips"] for spec in added}) == 51, mode
+        assert dict(selection.left_out_by_level) == {
+            **PINNED_LOCAL_LEVELS_LEFT_OUT[mode],
+            **PINNED_LOCAL_SSA_LEVELS_LEFT_OUT,
+        }, mode
+        selected[mode] = [spec.name for spec in specs]
+    # The tool keeps the same rows: the County Files' mode, as the runbook runs it.
+    surface = local_tool.state_admin_surface(feed, families, soi_mode="state_county")
+    assert [spec.name for spec in surface.registry.specs] == selected["state_county"]
 
 
 def test_pinned_feed_local_default_with_ladder_population_is_pinned(

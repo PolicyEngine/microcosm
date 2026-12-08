@@ -363,7 +363,8 @@ def _run_snap_qa(module, frame, tmp_path, monkeypatch, *, hh_chunk, engine_frame
 
     qa reads the file one household chunk at a time; the whole-frame load
     fails the test. ``engine_frames``, when given, receives each frame the
-    engine was handed.
+    engine was handed. The fake engine's ``ssi`` is the person column
+    ``_ssi`` where the frame has one, else zero.
     """
 
     from microcosm.frame.adapters import policyengine_us as adapter_module
@@ -376,8 +377,13 @@ def _run_snap_qa(module, frame, tmp_path, monkeypatch, *, hh_chunk, engine_frame
             if engine_frames is not None:
                 engine_frames.append(sub_frame)
             spm = sub_frame.table("spm_unit")
+            person = sub_frame.table("person")
             return {
-                "ssi": np.zeros(sub_frame.n("person")),
+                "ssi": (
+                    person["_ssi"].to_numpy(dtype=np.float64)
+                    if "_ssi" in person
+                    else np.zeros(sub_frame.n("person"))
+                ),
                 "is_snap_eligible": spm["_eligible"].to_numpy(),
                 "takes_up_snap_if_eligible": spm[
                     "takes_up_snap_if_eligible"
@@ -641,6 +647,169 @@ def test_do_qa_snap_snapshot_weights_people_by_unit_size(tmp_path, monkeypatch) 
     assert overall["person_take_up_rate"] == pytest.approx(0.8)
     assert overall["unit_receiving_rate"] == pytest.approx(0.5)
     assert overall["person_receiving_rate"] == pytest.approx(0.8)
+
+
+@requires_pytables
+def test_do_qa_records_ssi_against_ssa_by_state_and_age_band(
+    tmp_path, monkeypatch
+) -> None:
+    """microcosm#1973: qa records SSI against the run's SSA state rows
+    (``target_roles.json``), nationally, and by the take-up stage's age bands
+    (``run_identity.json``), summed over chunks. California's households fall
+    in both chunks; Texas has no SSA row here.
+
+    Five people in four households (weights 10, 20, 5, 4): ages 70 and 10 in
+    California with SSI 9,000 and 6,000; 40 in New York with 8,000; 30 in
+    California with none; 17 in Texas with 5,000.
+    """
+
+    from microcosm.build.us_runtime.base_pool import spine_column
+    from microcosm.frame import Frame
+
+    module = _load_tool_module()
+    base = _snap_qa_frame(
+        households={
+            1: (10.0, "CA", 2),
+            2: (20.0, "NY", 1),
+            3: (5.0, "CA", 1),
+            4: (4.0, "TX", 1),
+        },
+        spm_unit_columns={
+            spine_column("spm_unit"): ["acs_2024_1yr"] * 4,
+            "takes_up_snap_if_eligible": [False] * 4,
+            "_eligible": [False] * 4,
+            "_snap": [0.0] * 4,
+            "_elderly_or_disabled": [False] * 4,
+            "_children": [0] * 4,
+            "_earned": [0.0] * 4,
+        },
+    )
+    frame = Frame(
+        {
+            **{entity: base.table(entity) for entity in base.entities},
+            "person": base.table("person").assign(
+                age=[70, 10, 40, 30, 17],
+                _ssi=[9_000.0, 6_000.0, 8_000.0, 0.0, 5_000.0],
+            ),
+        },
+        base.schema,
+        {"household": base.weights_for("household")},
+    )
+
+    def role(name, family, state, measure, value):
+        return {
+            "name": name,
+            "family": family,
+            "state_fips": state,
+            "source_measure_id": measure,
+            "value": value,
+            "role": "train",
+        }
+
+    (tmp_path / module.TARGET_ROLES_FILENAME).write_text(
+        json.dumps(
+            [
+                role("snap.ca", "usda_snap", "06", "total_benefits", 1.0e9),
+                role("ssa.ca.r", "ssa", "06", "recipient_count", 25.0),
+                role("ssa.ca.p", "ssa", "06", "payment_amount", 200_000.0),
+                role("ssa.ny.r", "ssa", "36", "recipient_count", 16.0),
+                role("ssa.ny.p", "ssa", "36", "payment_amount", 160_000.0),
+            ]
+        )
+    )
+    bands = [
+        {"age_band": "under_18", "label": "Under 18", "national_target": 20.0},
+        {"age_band": "18_64", "label": "Ages 18–64", "national_target": 25.0},
+        {"age_band": "65_plus", "label": "Ages 65+", "national_target": 8.0},
+    ]
+    (tmp_path / "run_identity.json").write_text(
+        json.dumps({"acs_local_ssi_medicaid_take_up": {"ssi": {"bands": bands}}})
+    )
+
+    calls, payload = _run_snap_qa(module, frame, tmp_path, monkeypatch, hh_chunk=2)
+
+    # The engine call is unchanged: ages come from the file, not the engine.
+    assert len(calls) == 2
+    assert set(calls[0]) == {"ssi", "state_code_str", *module._QA_SNAP_VARIABLES}
+    record = payload["ssa_ssi_comparison"]
+    assert record["graded"] is False
+    assert record["issue"] == "microcosm#1973"
+    assert record["definition"] == module.SSA_SSI_COMPARISON_DEFINITION
+    assert record["ssa_state_rows"] == 4
+
+    def cell(model, ssa):
+        return {
+            "model": pytest.approx(model),
+            "ssa": None if ssa is None else pytest.approx(ssa),
+            "ratio": None if ssa is None else pytest.approx(model / ssa),
+        }
+
+    assert record["by_state"] == {
+        "CA": {"recipients": cell(20.0, 25.0), "payments": cell(150_000.0, 200_000.0)},
+        "NY": {"recipients": cell(20.0, 16.0), "payments": cell(160_000.0, 160_000.0)},
+        "TX": {"recipients": cell(4.0, None), "payments": cell(20_000.0, None)},
+    }
+    assert record["national"] == {
+        "recipients": cell(44.0, 41.0),
+        "payments": cell(330_000.0, 360_000.0),
+    }
+    assert record["by_age_band"] == {
+        "under_18": {"label": "Under 18", **cell(14.0, 20.0)},
+        "18_64": {"label": "Ages 18–64", **cell(20.0, 25.0)},
+        "65_plus": {"label": "Ages 65+", **cell(10.0, 8.0)},
+    }
+    assert record["recipients_outside_age_bands"] == pytest.approx(0.0)
+    # The per-spine record is the same SSI.
+    acs = payload["per_spine"]["acs_2024_1yr"]
+    assert acs["ssi_recipient_weight"] == pytest.approx(44.0)
+    assert acs["ssi_dollars"] == pytest.approx(330_000.0)
+
+
+def test_ssa_ssi_comparison_records_what_it_lacks_and_never_refuses() -> None:
+    """No SSA rows (``--families`` without ``ssa``), rows qa cannot read, no
+    take-up bands, or a file without ages: the record says so with ``None``
+    and QA goes on (microcosm#1973)."""
+
+    module = _load_tool_module()
+    totals = {
+        "by_state": {"CA": {"recipients": 3.0, "payments": 30.0}},
+        "by_age_band": {"under_18": 1.0, "18_64": 1.0, "65_plus": 0.5},
+    }
+    unread = [
+        {"family": "ssa", "state_fips": "06", "source_measure_id": "recipient_count", "value": "n/a"},
+        {"family": "ssa", "state_fips": "99", "source_measure_id": "payment_amount", "value": 1.0},
+        {"family": "ssa", "state_fips": "06", "source_measure_id": "other", "value": 1.0},
+    ]  # fmt: skip
+    for rows in ([], unread):
+        record = module.ssa_ssi_comparison(totals, ssa_rows=rows, bands=[])
+        assert record["ssa_state_rows"] == len(rows)
+        assert record["by_state"]["CA"]["recipients"] == {
+            "model": 3.0,
+            "ssa": None,
+            "ratio": None,
+        }
+        assert record["national"]["payments"] == {
+            "model": 30.0,
+            "ssa": None,
+            "ratio": None,
+        }
+        assert record["by_age_band"]["65_plus"] == {
+            "label": None,
+            "model": 0.5,
+            "ssa": None,
+            "ratio": None,
+        }
+        assert record["recipients_outside_age_bands"] == pytest.approx(0.5)
+    no_ages = module.ssa_ssi_comparison(
+        {**totals, "age_missing": True},
+        ssa_rows=[],
+        bands=[{"age_band": "under_18", "national_target": None}],
+    )
+    assert no_ages["by_age_band"] is None
+    assert no_ages["by_age_band_note"] == "The calibrated file has no person age."
+    empty = module.ssa_ssi_comparison({}, ssa_rows=[], bands=[])
+    assert empty["by_state"] == {}
+    assert empty["national"]["recipients"] == {"model": 0, "ssa": None, "ratio": None}
 
 
 def test_snap_december_snapshot_handles_no_eligible_units() -> None:

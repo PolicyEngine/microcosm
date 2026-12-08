@@ -51,7 +51,9 @@ Each mode states three things:
 
    The selection is each clause's targets in declaration order, and the
    compile order inside a clause. The local `--families` option turns
-   clauses on by id (`snap`, `medicaid`, `soi`).
+   clauses on by id: `snap`, `medicaid` and `soi` by default, and `ssa` when
+   asked for. The tool refuses an id that no clause of the mode has, before
+   it compiles.
 2. **Built rows.** The rows a tool makes outside the compile: the population
    totals from the PUMA ladder (`--geographies`), and in `state_county` the
    county SOI shares and the ACS household rows from the county facts. The
@@ -146,8 +148,10 @@ that Table 1.1 and Table 1.2 both give with one value: the TY2023 return
 count and adjusted gross income. That takes `full` from 28,101 to 28,099
 and `national_state` from 6,199 to 6,197.
 
-The 487 population rows are 51 state and 436 district totals from the
-ladder with SHA256 `39a2ab2a…` (`--geographies state,cd`).
+The local counts are with the default `--families`; `ssa` adds SSA's 102
+state SSI rows to each local mode (see "SSA's state SSI rows" below). The 487
+population rows are 51 state and 436 district totals from the ladder with
+SHA256 `39a2ab2a…` (`--geographies state,cd`).
 `packages/microcosm-build/tests/engine_free/us/test_us_target_sets.py` pins
 all of these. The pinned-feed tests run when `MICROCOSM_US_CHRONICLE_FACTS`
 names the feed, and the population test also needs
@@ -165,7 +169,7 @@ builds use `state`. Their state rows, by family:
 | `cms_medicaid` | 132 | 51 (enrollment only) |
 | `census_population` | 918 (51 states × 18 age bands) | 51 (ladder totals, built) |
 | `cms_aca` | 102 | — |
-| `ssa` | 102 | — |
+| `ssa` | 102 | — (102 with `--families ssa`) |
 | `state_income_tax` | 44 | — |
 | `hhs_acf_tanf` | 29 | — |
 | **State rows** | **5,758** | **4,635** |
@@ -175,6 +179,23 @@ charitable deduction, which a known gap holds out of the national solve.
 `national_state` also has 441 country rows. `local` `state` has none, and it
 has 436 district population rows. Whether the local build fits the national
 rows and the full state set is decision 1 of microcosm#1728.
+
+### SSA's state SSI rows
+
+Each local mode has an `ssa` clause, off by default. `--families` with `ssa`
+turns it on, as the County Files runbook does (microcosm#1973). It keeps
+SSA's state SSI rows, the ones the national build calibrates to: 51
+recipient counts (role `ssi_recipients`) and 51 federal payment totals
+(role `ssi_state_payments`). It leaves out the country rows: the six OASDI
+and SSI payment totals, and SSI recipients in three December age bands
+(role `ssa_ssi_age_band_recipients`). Its `target_role` test keeps the age
+bands out at any level. The ACS take-up stage assigns SSI receipt by those
+bands before calibration, and the national build, which binds them, ends
+ages 18 to 64 above SSA and under 18 well short of it, because it has too
+few candidates under 18. The clause is in every local mode because
+`--families` is one option for all of them. The local loss weights classify
+the rows as the national ones are: recipients as counts, payments as
+amounts, each state row its own concept budget.
 
 ## A typed resource of the spec bundle
 
@@ -248,9 +269,9 @@ it:
   compiled target. `national_state` keeps every compiled target that the
   congressional-district classifier does not drop and that no known gap
   holds out.
-- The local clauses name their families and levels. The SNAP and Medicaid
-  clauses keep state rows. The SOI clause keeps state rows in `state` and
-  `state_county`, and state and district rows in `totals`, `full` and
+- The local clauses name their families and levels. The SNAP, Medicaid and
+  SSA clauses keep state rows. The SOI clause keeps state rows in `state`
+  and `state_county`, and state and district rows in `totals`, `full` and
   `state_cd`.
 
 Before the declarations, the local SNAP, Medicaid, `totals`, `full` and
@@ -301,13 +322,15 @@ On the pinned feed:
 | `cms_medicaid` | `country` | 3 | every local mode |
 | `irs_soi` | `country` | 387 | every local mode |
 | `irs_soi` | `congressional_district` | 21,800 | `state` and `state_county` |
+| `ssa` | `country` | 9 | every local mode, with `--families ssa` |
 
 The district rows are the district file's 50 bound measures x 436 districts.
+The SSA rows are counted only when `--families` turns the `ssa` clause on.
 On the previous pin, `41b2fb2`, the two SOI counts were 441 and 22,996, and at the re-pin the country count was 402.
 
 `test_us_target_sets.py` pins these counts for each mode with the pinned
 feed. It also holds, with no feed, that the declared `left_out_levels` are
-these levels and no other. After a feed re-pin, a row of one of the three
+these levels and no other. After a feed re-pin, a row of one of the local
 families at a new level (for example a county SNAP row) stops the local
 build at the selection, with its family and level in the error. The answer is
 a reviewed edit of the file: add the level to the clause's `levels`, or to
