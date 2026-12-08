@@ -1,1 +1,1 @@
-Add a backcast harness that scores future-year projection methods (uniform growth, static aging and its variants) against published actuals, with counts and averages scored separately.
+Add a backcast harness that scores future-year projection methods (uniform growth, static aging and its variants) against published actuals, with counts and averages scored separately, plus a US scorecard (Census, SSA, FNS and SOI actuals from committed source captures) and `tools/report_us_static_aging_backcast.py`.

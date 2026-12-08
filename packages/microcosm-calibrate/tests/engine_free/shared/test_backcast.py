@@ -295,6 +295,23 @@ def test_rows_a_method_fits_are_tagged_targeted(demographic_shift):
     assert summary.loc[("static_aging", COUNT), "n_held_out"] == 1
 
 
+def test_uniform_growth_targets_the_unfiltered_person_count():
+    """Uniform growth scales every weight by the population input, so the
+    total person count is fitted, not predicted; filtered counts are not."""
+    frame, inputs, _ = _small_case()
+    everyone = Quantity(
+        name="people", family="synthetic", entity="person", metrics=(COUNT,)
+    )
+    actuals = _actuals(
+        frame, (everyone, OLD), {(everyone.name, COUNT): 1.04, (OLD.name, COUNT): 1.1}
+    )
+    result = _run(frame, inputs, actuals, quantities=(everyone, OLD))
+    row = _row(result, "uniform_per_capita", "people", COUNT)
+    assert row["role"] == TARGETED
+    assert row["growth_ratio"] == pytest.approx(1.0)
+    assert _row(result, "uniform_per_capita", OLD.name, COUNT)["role"] == HELD_OUT
+
+
 def test_factor_absorbs_recipient_growth_within_cells():
     """No demographic change; recipients grow 20% by take-up and the average
     benefit grows 5%. A demographics-only reweight hits the total, but its

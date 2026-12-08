@@ -544,6 +544,9 @@ class ProjectionMethod:
         preserves_series_totals: True when every column mapped to a total
             series has its weighted national total grow by exactly the
             series' growth, so unfiltered amounts are targeted.
+        targets_population: True when the weighted person count grows by
+            exactly the inputs' population growth, so the unfiltered person
+            count is targeted.
         description: Free text for the report.
     """
 
@@ -551,6 +554,7 @@ class ProjectionMethod:
     project: ProjectFunction
     reweights_to: tuple[str, ...] | None = ()
     preserves_series_totals: bool = False
+    targets_population: bool = False
     description: str = ""
 
     def cells(self, inputs: ProjectionInputs) -> tuple[str, ...]:
@@ -622,6 +626,7 @@ def uniform_growth(
         project=project,
         reweights_to=(),
         preserves_series_totals=per_capita,
+        targets_population=True,
         description=(
             "Weights times total population growth; amounts times series growth"
             + (" per person." if per_capita else " (full aggregate growth).")
@@ -853,10 +858,18 @@ def _role(
     inputs: ProjectionInputs,
     quantity: Quantity,
     metric: str,
+    person_entity: str,
 ) -> str:
     count_targeted = bool(quantity.count_margin) and set(quantity.count_margin) <= set(
         method.cells(inputs)
     )
+    if (
+        method.targets_population
+        and quantity.entity == person_entity
+        and not quantity.filters
+        and not quantity.amount_columns
+    ):
+        count_targeted = True
     amount_targeted = (
         method.preserves_series_totals
         and not quantity.filters
@@ -1033,7 +1046,9 @@ def backcast(
                         "family": quantity.family,
                         "entity": quantity.entity,
                         "metric": metric,
-                        "role": _role(method, inputs, quantity, metric),
+                        "role": _role(
+                            method, inputs, quantity, metric, frame.schema.person_entity
+                        ),
                         "base_year": base_year,
                         "target_year": target_year,
                         "predicted_base": predicted_base,

@@ -1,0 +1,140 @@
+# Static aging backcast
+
+A backcast picks a future-year projection method by testing it on years whose
+outturns are already published. Project an older base frame to a later year
+with each method, then score each projection against that year's actuals.
+`microcosm.calibrate.backcast` runs the comparison;
+`microcosm.build.us_runtime.static_aging_backcast` and
+`tools/report_us_static_aging_backcast.py` supply the US quantities, the
+actuals and a command line.
+
+## Methods
+
+| Name | What moves | Source |
+|---|---|---|
+| `uniform_per_capita` | Every weight × total population growth; a column on a national total × (total growth ÷ population growth); a column on an index × the index ratio | policyengine-us `data/economic_assumptions.py`, `tools/per_capita_uprating.py` |
+| `uniform_aggregate` | As above, but a column on a total × the total's full growth | policyengine-us before per-capita uprating |
+| `static_aging` | Weights recalibrated to demographic cells, then one factor per column against the reweighted total | `microcosm.calibrate.static_aging`, with the annual builder's settings |
+| variants | Static aging with other settings or another margin set | `static_aging_method(name, **settings)`; on the command line `--static-aging-variant NAME:key=value,...` |
+
+A method is a `ProjectionMethod`: a name, a `project(frame, base_year,
+target_year, inputs)` function and a declaration of what it fits. New methods,
+such as bounded raking or added margins, plug in the same way.
+
+## Scoring rules
+
+- **Growth, not levels.** Each row compares predicted growth from the base
+  year to the target year with actual growth over the same years, from the same
+  series and period type. The base frame misses some actuals before any
+  projection runs (microcosm#1213), and a level comparison would mostly score
+  that. Level ratios appear beside the growth, or "not comparable" when the
+  published concept differs from the frame's.
+- **Counts and averages separately.** A method that reweights only to
+  demographics leaves recipient growth to the amount factor. The factor
+  spreads that growth over every recipient, so the total is right, the count is
+  low and the average is high (PWBM 2020 p.8; Immervoll et al. 2005). Every
+  program quantity is scored as count, amount and average.
+- **Fitted rows are not evidence.** A row is `targeted` when the method fits
+  it by construction:
+  - a count whose demographic margin the method reweights to;
+  - an unfiltered amount whose columns follow national totals, under a method
+    that preserves them;
+  - the total person count under uniform growth.
+
+  The summary counts only `held_out` rows.
+- **Vintage.** `realized` inputs (the target year's actual demographics and
+  series) score the method alone. `forecast` inputs (projections made from the
+  base year) score the method and the forecast together.
+
+The harness fails closed. It refuses a missing actual, a period type that
+changes between the two years, a frame for the wrong year, inputs that do not
+cover both years and a quantity whose column the frame lacks.
+
+## US actuals
+
+Actuals come from unmodified captures of public US government publications,
+committed in `us_runtime/data/static_aging_backcast/` with URL, retrieval date
+and sha256 in `captures.json`. Values are parsed from the bytes at run time,
+after a digest check; tests re-parse them and compare with figures transcribed
+from the publications.
+
+| Quantities | Source | Period | Years |
+|---|---|---|---|
+| `census_population_*`: total, and under 18, 18 to 64, 65 and over by sex | Census Vintage 2025 national estimates by age and sex | July 1 | 2020 to 2025 |
+| `ssa_retirement`, `ssa_disability`, `ssa_survivors`, `ssa_dependents`: count, amount, average | SSA Monthly Statistical Snapshot, Table 2 | December | 2022 to 2025 |
+| `ssa_beneficiaries`: count | Same table, total row | December | 2022 to 2025 |
+| `ssa_oasdi_benefit_payments`: amount | SSA OACT Table 4.A3 | Calendar year | 1957 to 2025 |
+| `fns_snap_households`: count, amount, average; `fns_snap_persons`: count | FNS SNAP national summary, fiscal-year files | Fiscal year | 2022 to 2025 |
+| `soi_wages`: count, amount, average | IRS SOI Table 1.4, from the pinned Chronicle feed | Tax year | 2022, 2023 |
+
+Notes:
+
+- SSA types follow the release's payment components, as in
+  `population_structure_holdout`. Snapshot amounts are December monthly
+  benefits × 12, so their levels are not comparable with annual amounts; their
+  growth is.
+- SNAP quantities read the frame's spm_unit `snap` column, which is an engine
+  output. A frame of survey inputs alone lacks it, and the default run then
+  lists the SNAP quantities as skipped. Carrying a base-year `snap` column
+  through a projection measures only the weight change. Eligibility response
+  needs policyengine-us on the projected frame.
+- SOI wages need `--chronicle-facts` with the feed's `consumer_facts.jsonl`.
+  Its sha256 must equal `facts_sha256` in `us/chronicle_feed.json`. The pinned
+  feed carries Table 1.4 for tax years 2020 to 2023.
+- Social Security is scored on SSA's calendar-year and December figures only.
+  policyengine-us `calibration/gov/cbo/social_security.yaml` holds SSA's
+  calendar-year 2023 payments (1,379,268M) but not SSA's 2024 figure: it has
+  1,454,424M for 2024, against 1,471,373M in Table 4.A3. Its 2023 to 2024
+  growth is 1.0545 (1,454,424 / 1,379,268), against 1.0668 on the calendar
+  year (1,471,373 / 1,379,268), a gap of about 1.2% (inferred from those two
+  ratios). Do not read a growth rate across that break, and do not mix CBO's
+  fiscal-year outlays into a calendar-year score.
+- 2025 Social Security payments include Social Security Fairness Act
+  retroactive payments, so 2025 amount growth is above its trend.
+
+## Running it
+
+```bash
+uv run python tools/report_us_static_aging_backcast.py --base-h5 BASE.h5 --base-year 2024 --target-year 2025 --vintage realized --series-from-engine --output-dir backcast-2024-2025
+```
+
+- `--demographics census` (the default) uses the committed Census estimates;
+  a path uses an SSA Trustees population file instead.
+- `--series FILE` reads `totals`, `indices`, `column_series`, `source` and an
+  optional `population` by year from JSON. `--series-from-engine` reads them
+  from policyengine-us, and `--no-series` moves weights only.
+- With no `--quantities`, every scorable quantity is scored, and the rest are
+  listed in the report with the reason. Named quantities must all score.
+- The tool writes `backcast.json` (rows, summary, actuals with provenance, base
+  digest, captures) and `backcast.md`.
+
+Projecting a full release H5 is a heavy run. It goes through the heavy-run
+wrapper with a filed authorization, not as an ad hoc local job.
+
+## Older base
+
+No Microcosm US base exists for a year before 2024 (checked 2026-12-07).
+The `policyengine/populace-us` release index lists only 2024 builds, and the
+release tool fixes `PERIOD = 2024`
+(`tools/build_us_fiscal_refresh_release.py`). The archived us-data files for
+2023 come from a different pipeline, so they would score the methods on a
+different frame. Two ways to run a backcast:
+
+- **2024 to 2025 on an existing base.** This needs one authorized heavy run.
+  The 2025 actuals above are already captured. Use a base whose CPS ASEC pool
+  leaves out income year 2025: new builds pool income years 2023 to 2025, and
+  the 2025 file was pinned on 2026-09-27 (`docs/us-asec-source-pins.md`).
+  One year of growth separates the methods only weakly (inferred).
+- **2022 or 2023 to 2024 on a new base.** This needs these changes:
+  - make `PERIOD` a release-tool parameter;
+  - compile the target registry at that period;
+  - repin the Chronicle feed with 2022 and 2023 SSA, SNAP and Census record
+    sets (the pinned feed has SSA and SNAP for 2024 only);
+  - pass explicit ASEC pool years with no look-ahead;
+  - run the full base build.
+
+  Per-stage list prices in `docs/us-modal-stage-runbook.md` sum to about
+  $2.73 at locally measured wall time (materialize 1.71, calibrate 0.14, qa
+  to package 0.04, PUF-support base 0.84). At the runbook's 3.3 to 7.6 times
+  Modal slowdown, that is about $9 to $21 (2.73 × 3.3 to 7.6; inferred). The
+  engineering costs more than the compute.

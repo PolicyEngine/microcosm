@@ -1,0 +1,1297 @@
+"""The US scorecard for the static-aging backcast harness.
+
+:mod:`microcosm.calibrate.backcast` projects a base frame to a later year with
+several methods and scores each against published actuals. This module
+supplies the US side: the quantities a Microcosm US frame predicts, the
+actuals they are scored against, a reader for a base release H5 and the
+command-line entry point behind ``tools/report_us_static_aging_backcast.py``.
+
+Actuals come from unmodified captures of public US government publications,
+committed under ``us_runtime/data/static_aging_backcast/`` with their URL,
+retrieval date and sha256 (``captures.json``). Every value is parsed from those
+bytes at run time, after the digest check:
+
+* Census Vintage 2025 national population by single year of age and sex
+  (July 1, 2020 to 2025), which also supplies realized demographics;
+* the SSA Monthly Statistical Snapshot, Table 2, for December 2022 to 2025:
+  beneficiaries and monthly benefits by type of beneficiary;
+* SSA OACT Table 4.A3: calendar-year OASDI benefit payments;
+* USDA FNS SNAP national summaries for fiscal years 2022 to 2025: average
+  monthly households and persons, and annual benefits.
+
+IRS SOI wage aggregates come from the pinned Chronicle feed instead of a new
+capture: pass the feed's ``consumer_facts.jsonl`` and its digest must equal the
+pin in ``us/chronicle_feed.json``.
+
+Social Security is scored on SSA's calendar-year and December figures only.
+CBO reports Social Security outlays by fiscal year, and the
+``calibration/gov/cbo/social_security.yaml`` series in policyengine-us switches
+from calendar-year to fiscal-year values between 2023 and 2024, so a growth
+rate read across that break is off by 1.2% to 2.3% before any method error.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import html
+import io
+import json
+import math
+import re
+import sys
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from importlib.resources import files
+from numbers import Integral
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+
+from microcosm.calibrate.backcast import (
+    AMOUNT,
+    AVERAGE,
+    COUNT,
+    FORECAST,
+    REALIZED,
+    Actual,
+    ActualSet,
+    BackcastInputError,
+    BackcastResult,
+    Filter,
+    ProjectionInputs,
+    ProjectionMethod,
+    Quantity,
+    Source,
+    backcast,
+    backcast_markdown,
+    backcast_report,
+    static_aging_method,
+    uniform_growth,
+)
+from microcosm.calibrate.static_aging import (
+    COUNT as CELL_COUNT,
+)
+from microcosm.calibrate.static_aging import (
+    YEAR,
+    DemographicProjection,
+    SeriesProjection,
+)
+from microcosm.frame import Frame, WeightKind, Weights
+from microcosm.frame.materialize import read_frame_table
+from microcosm.frame.units import US_SCHEMA
+
+__all__ = [
+    "CAPTURE_DIRECTORY",
+    "CAPTURE_MANIFEST",
+    "SOCIAL_SECURITY_COLUMNS",
+    "STATIC_AGING_SETTINGS",
+    "US_QUANTITIES",
+    "Capture",
+    "census_demographics",
+    "census_population",
+    "census_population_totals",
+    "chronicle_soi_actuals",
+    "command_parser",
+    "fns_snap_summary",
+    "load_captures",
+    "main",
+    "read_capture",
+    "read_series",
+    "read_us_base_frame",
+    "run_us_backcast",
+    "ssa_benefit_payments",
+    "ssa_snapshot_table_2",
+    "us_actuals",
+    "us_methods",
+    "us_quantity",
+]
+
+CAPTURE_PACKAGE = "microcosm.build.us_runtime.data"
+CAPTURE_DIRECTORY = "static_aging_backcast"
+CAPTURE_MANIFEST = "captures.json"
+
+CENSUS_CAPTURE = "nc-est2025-agesex-res.csv"
+SSA_BENEFIT_PAYMENTS_CAPTURE = "ssa_oact_table4a3.html"
+
+
+def _snapshot_capture(year: int) -> str:
+    return f"ssa_stat_snapshot_{year}-12.html"
+
+
+def _snap_capture(fiscal_year: int) -> str:
+    return f"fns_snap_FY{fiscal_year % 100:02d}.xlsx"
+
+
+#: Ages at or above this pool into one cell, and 80 to 84 pool at 80, as CPS
+#: ASEC codes them and as the annual builder bands SSA's projection.
+AGE_TOP = 85
+AGE_BANDS: Mapping[int, int] = {80: 84}
+
+#: The annual builder's static-aging settings
+#: (``microcosm.build.us_annual_static_aging``); the CLI's ``static_aging``
+#: method uses them.
+STATIC_AGING_SETTINGS: Mapping[str, Any] = {
+    "anchor": "frame",
+    "epochs": 300,
+    "learning_rate": 0.02,
+    "l2_lambda": 0.0,
+    "max_weight_ratio": 5.0,
+    "seed": 0,
+}
+
+SOCIAL_SECURITY_COLUMNS = (
+    "social_security_retirement",
+    "social_security_disability",
+    "social_security_survivors",
+    "social_security_dependents",
+)
+
+#: SSA snapshot Table 2 rows, grouped as the release's SSA payment targets
+#: group them (as in ``population_structure_holdout``).
+SSA_TABLE_2_ROWS: Mapping[str, str] = {
+    "Total": "total",
+    "Retired workers": "retired_workers",
+    "Spouses of retired workers": "spouses_of_retired_workers",
+    "Children of retired workers": "children_of_retired_workers",
+    "Children of deceased workers": "children_of_deceased_workers",
+    "Widowed mothers and fathers": "widowed_mothers_and_fathers",
+    "Nondisabled widow(er)s": "nondisabled_widowers",
+    "Disabled widow(er)s": "disabled_widowers",
+    "Parents of deceased workers": "parents_of_deceased_workers",
+    "Disabled workers": "disabled_workers",
+    "Spouses of disabled workers": "spouses_of_disabled_workers",
+    "Children of disabled workers": "children_of_disabled_workers",
+}
+SSA_COMPONENT_ROWS: Mapping[str, tuple[str, ...]] = {
+    "social_security_retirement": ("retired_workers",),
+    "social_security_disability": ("disabled_workers",),
+    "social_security_survivors": (
+        "children_of_deceased_workers",
+        "widowed_mothers_and_fathers",
+        "nondisabled_widowers",
+        "disabled_widowers",
+        "parents_of_deceased_workers",
+    ),
+    "social_security_dependents": (
+        "spouses_of_retired_workers",
+        "children_of_retired_workers",
+        "spouses_of_disabled_workers",
+        "children_of_disabled_workers",
+    ),
+}
+
+_SHA256 = re.compile(r"[0-9a-f]{64}\Z")
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2}\Z")
+
+
+# --------------------------------------------------------------------------
+# Captures
+# --------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Capture:
+    """One committed source file and where its bytes came from."""
+
+    name: str
+    publisher: str
+    title: str
+    url: str
+    retrieved: str
+    sha256: str
+    archive_member: str = ""
+    archive_sha256: str = ""
+
+    def source(self, locator: str) -> Source:
+        if self.archive_member:
+            locator = (
+                f"{locator}; archive member {self.archive_member} "
+                f"(archive sha256 {self.archive_sha256})"
+            )
+        return Source(
+            url=self.url,
+            retrieved=self.retrieved,
+            sha256=self.sha256,
+            locator=locator,
+            publisher=self.publisher,
+        )
+
+
+def _capture_root():
+    return files(CAPTURE_PACKAGE).joinpath(CAPTURE_DIRECTORY)
+
+
+def load_captures() -> dict[str, Capture]:
+    """The capture manifest, checked for complete provenance on every entry."""
+    payload = json.loads(_capture_root().joinpath(CAPTURE_MANIFEST).read_text())
+    if payload.get("kind") != "static_aging_backcast_source_captures":
+        raise BackcastInputError(f"{CAPTURE_MANIFEST} has the wrong kind.")
+    captures = {}
+    for name, entry in payload["captures"].items():
+        capture = Capture(name=name, **entry)
+        if not capture.url.startswith("https://"):
+            raise BackcastInputError(f"Capture {name!r} has a non-https URL.")
+        if not _DATE.match(capture.retrieved):
+            raise BackcastInputError(f"Capture {name!r} has no ISO retrieval date.")
+        if not _SHA256.match(capture.sha256):
+            raise BackcastInputError(f"Capture {name!r} has a malformed sha256.")
+        if bool(capture.archive_member) != bool(capture.archive_sha256):
+            raise BackcastInputError(
+                f"Capture {name!r} names an archive member without the archive "
+                "digest, or the reverse."
+            )
+        captures[name] = capture
+    return captures
+
+
+def read_capture(name: str, captures: Mapping[str, Capture] | None = None) -> bytes:
+    """A capture's bytes, refused unless they match the manifest digest."""
+    captures = load_captures() if captures is None else captures
+    if name not in captures:
+        raise BackcastInputError(
+            f"No committed capture {name!r}; the manifest lists {sorted(captures)}."
+        )
+    data = _capture_root().joinpath(name).read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    if digest != captures[name].sha256:
+        raise BackcastInputError(
+            f"Capture {name!r} has sha256 {digest}, not the manifest's "
+            f"{captures[name].sha256}."
+        )
+    return data
+
+
+# --------------------------------------------------------------------------
+# Parsers
+# --------------------------------------------------------------------------
+
+
+def census_population(data: bytes) -> pd.DataFrame:
+    """Census national estimates as ``year, sex, age, count`` rows.
+
+    ``sex`` is the file's code (0 both, 1 male, 2 female) and ``age`` its
+    single year (100 is 100 and over; 999 is all ages).
+    """
+    table = pd.read_csv(io.BytesIO(data))
+    columns = [c for c in table.columns if re.fullmatch(r"POPESTIMATE\d{4}", c)]
+    if not {"SEX", "AGE"} <= set(table.columns) or not columns:
+        raise BackcastInputError(
+            "The Census file lacks SEX, AGE or POPESTIMATE<year> columns."
+        )
+    long = table.melt(
+        id_vars=["SEX", "AGE"], value_vars=columns, var_name="column", value_name="n"
+    )
+    result = pd.DataFrame(
+        {
+            "year": long["column"].str.removeprefix("POPESTIMATE").astype(int),
+            "sex": long["SEX"].astype(int),
+            "age": long["AGE"].astype(int),
+            "count": long["n"].astype(float),
+        }
+    )
+    if result.duplicated(["year", "sex", "age"]).any():
+        raise BackcastInputError("The Census file repeats a (sex, age) row.")
+    return result
+
+
+def census_population_totals(population: pd.DataFrame) -> dict[int, float]:
+    """Total resident population by year (both sexes, all ages)."""
+    total = population[(population["sex"] == 0) & (population["age"] == 999)]
+    return {int(row.year): float(row.count) for row in total.itertuples()}
+
+
+def census_demographics(
+    population: pd.DataFrame, *, source: str = ""
+) -> DemographicProjection:
+    """Realized person counts by ``(age, is_female)`` cell, coded as CPS codes them.
+
+    Ages at or above :data:`AGE_TOP` pool at :data:`AGE_TOP`; 80 to 84 pool at
+    80. The cells match the base frame's ``age`` and ``is_female`` columns.
+    """
+    people = population[population["sex"].isin((1, 2)) & (population["age"] < 999)]
+    age = people["age"].clip(upper=AGE_TOP)
+    for lower, upper in AGE_BANDS.items():
+        age = age.mask(age.between(lower, upper), lower)
+    cells = pd.DataFrame(
+        {
+            YEAR: people["year"].to_numpy(),
+            "age": age.to_numpy(),
+            "is_female": (people["sex"] == 2).to_numpy(),
+            CELL_COUNT: people["count"].to_numpy(),
+        }
+    )
+    counts = cells.groupby([YEAR, "age", "is_female"], as_index=False)[CELL_COUNT].sum()
+    return DemographicProjection(
+        counts=counts,
+        cells=("age", "is_female"),
+        source=source or "Census Vintage 2025 national population estimates",
+    )
+
+
+def _cell_text(fragment: str) -> str:
+    text = re.sub(r"<[^>]+>", "", fragment)
+    return re.sub(r"\s+", " ", html.unescape(text)).strip()
+
+
+def _whole_number(text: str, what: str) -> int:
+    cleaned = text.replace(",", "").replace("$", "").strip()
+    if not re.fullmatch(r"-?\d+", cleaned):
+        raise BackcastInputError(f"{what} is {text!r}, not a whole number.")
+    return int(cleaned)
+
+
+def ssa_snapshot_table_2(data: bytes, year: int) -> dict[str, tuple[int, int]]:
+    """Snapshot Table 2 for December ``year``.
+
+    Returns ``row -> (beneficiaries in thousands, monthly benefits in millions
+    of dollars)`` for every row in :data:`SSA_TABLE_2_ROWS`.
+    """
+    page = data.decode("utf-8")
+    match = re.search(r'id="table2">(.*?)</table>', page, flags=re.S)
+    if match is None:
+        raise BackcastInputError("The snapshot has no Table 2.")
+    table = match.group(1)
+    caption = re.search(r"<caption>(.*?)</caption>", table, flags=re.S)
+    if caption is None or f"December {year}" not in _cell_text(caption.group(1)):
+        raise BackcastInputError(
+            f"Snapshot Table 2 does not describe December {year}: "
+            f"{_cell_text(caption.group(1)) if caption else 'no caption'}."
+        )
+    rows: dict[str, tuple[int, int]] = {}
+    for body in re.findall(r"<tr>(.*?)</tr>", table, flags=re.S):
+        stub = re.search(r"<th[^>]*>(.*?)</th>", body, flags=re.S)
+        if stub is None:
+            continue
+        key = SSA_TABLE_2_ROWS.get(_cell_text(stub.group(1)))
+        if key is None:
+            continue
+        cells = dict(
+            (headers.split()[-1], _cell_text(value))
+            for headers, value in re.findall(
+                r'<td headers="([^"]+)">(.*?)</td>', body, flags=re.S
+            )
+        )
+        if "c5" not in cells or "c3" not in cells:
+            raise BackcastInputError(f"Snapshot Table 2 row {key!r} lacks a value.")
+        if key in rows:
+            raise BackcastInputError(f"Snapshot Table 2 repeats row {key!r}.")
+        rows[key] = (
+            _whole_number(cells["c5"], f"Table 2 {key} beneficiaries"),
+            _whole_number(cells["c3"], f"Table 2 {key} monthly benefits"),
+        )
+    missing = sorted(set(SSA_TABLE_2_ROWS.values()) - set(rows))
+    if missing:
+        raise BackcastInputError(f"Snapshot Table 2 lacks rows {missing}.")
+    # Each row is rounded to the thousand on its own, so the eleven types may
+    # miss the published total by up to half a thousand each.
+    detail = sum(value[0] for key, value in rows.items() if key != "total")
+    if abs(detail - rows["total"][0]) > (len(rows) - 1) / 2:
+        raise BackcastInputError(
+            f"Snapshot Table 2 types sum to {detail} thousand, not the total "
+            f"{rows['total'][0]} thousand."
+        )
+    return rows
+
+
+def ssa_benefit_payments(data: bytes) -> dict[int, int]:
+    """OACT Table 4.A3 calendar-year OASDI benefit payments (millions of dollars).
+
+    Read from the table captioned "... Trust Funds Cost" (columns: calendar
+    year, total cost, benefit payments, administrative expenses, Railroad
+    Retirement transfers).
+    """
+    page = data.decode("utf-8", errors="replace")
+    tables = re.findall(r"<table.*?</table>", page, flags=re.S)
+    cost = [
+        t
+        for t in tables
+        if re.search(r"Trust Funds Cost\s*</span>", t)
+        and "Benefit<br>payments" in t.replace(" ", "")
+    ]
+    if len(cost) != 1:
+        raise BackcastInputError(
+            f"Table 4.A3 should hold one cost table; found {len(cost)}."
+        )
+    payments: dict[int, int] = {}
+    for body in re.findall(r"<tr[^>]*>(.*?)</tr>", cost[0], flags=re.S):
+        cells = [_cell_text(c) for c in re.findall(r"<td[^>]*>(.*?)</td>", body, re.S)]
+        if len(cells) < 3 or not re.fullmatch(r"\d{4}", cells[0]):
+            continue
+        year = int(cells[0])
+        if year in payments:
+            raise BackcastInputError(f"Table 4.A3 repeats calendar year {year}.")
+        payments[year] = _whole_number(cells[2], f"Table 4.A3 {year} benefits")
+    if not payments:
+        raise BackcastInputError("Table 4.A3 has no calendar-year rows.")
+    return payments
+
+
+def fns_snap_summary(data: bytes, fiscal_year: int) -> dict[str, float]:
+    """FNS ``US Summary`` fiscal-year total row.
+
+    Returns average monthly ``households`` and ``persons`` and annual
+    ``benefits`` in dollars.
+    """
+    import openpyxl
+
+    workbook = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    try:
+        if "US Summary" not in workbook.sheetnames:
+            raise BackcastInputError("The FNS workbook has no US Summary sheet.")
+        rows = list(workbook["US Summary"].iter_rows(values_only=True))
+    finally:
+        workbook.close()
+    title = " ".join(str(c) for row in rows[:3] for c in row if c is not None)
+    if f"Fiscal Year {fiscal_year}" not in title:
+        raise BackcastInputError(
+            f"The FNS workbook does not describe fiscal year {fiscal_year}."
+        )
+    header = [str(c).strip() if c is not None else "" for c in rows[6]]
+    if header[1:3] != ["Household", "Persons"]:
+        raise BackcastInputError(
+            f"The FNS US Summary header is {header[:4]}, not Household, Persons."
+        )
+    totals = [row for row in rows if row and str(row[0]).strip() == "Total"]
+    if len(totals) != 1:
+        raise BackcastInputError(
+            f"The FNS US Summary should have one Total row; found {len(totals)}."
+        )
+    households, persons, benefits = (float(v) for v in totals[0][1:4])
+    return {"households": households, "persons": persons, "benefits": benefits}
+
+
+# --------------------------------------------------------------------------
+# Quantities
+# --------------------------------------------------------------------------
+
+_SEXES = (("male", False), ("female", True))
+_AGE_GROUPS = (("under_18", 0, 17), ("18_to_64", 18, 64), ("65_plus", 65, None))
+
+
+def _population_quantities() -> tuple[Quantity, ...]:
+    quantities = [
+        Quantity(
+            name="census_population_total",
+            family="census",
+            entity="person",
+            metrics=(COUNT,),
+            count_margin=("age", "is_female"),
+            description="Resident population, July 1.",
+        )
+    ]
+    for group, low, high in _AGE_GROUPS:
+        for sex, female in _SEXES:
+            quantities.append(
+                Quantity(
+                    name=f"census_population_{group}_{sex}",
+                    family="census",
+                    entity="person",
+                    metrics=(COUNT,),
+                    filters=(
+                        Filter("age", low=low, high=high),
+                        Filter("is_female", values=(female,)),
+                    ),
+                    count_margin=("age", "is_female"),
+                    description=f"Resident {sex} population aged {group}, July 1.",
+                )
+            )
+    return tuple(quantities)
+
+
+def _social_security_quantities() -> tuple[Quantity, ...]:
+    by_type = tuple(
+        Quantity(
+            name=f"ssa_{column.removeprefix('social_security_')}",
+            family="ssa",
+            entity="person",
+            metrics=(COUNT, AMOUNT, AVERAGE),
+            amount_columns=(column,),
+            description=(
+                f"People with {column} > 0 and its sum, against SSA's December "
+                "beneficiaries and monthly benefits of the matching types."
+            ),
+        )
+        for column in SOCIAL_SECURITY_COLUMNS
+    )
+    return (
+        *by_type,
+        Quantity(
+            name="ssa_beneficiaries",
+            family="ssa",
+            entity="person",
+            metrics=(COUNT,),
+            amount_columns=SOCIAL_SECURITY_COLUMNS,
+            description="People with any Social Security benefit.",
+        ),
+        Quantity(
+            name="ssa_oasdi_benefit_payments",
+            family="ssa",
+            entity="person",
+            metrics=(AMOUNT,),
+            amount_columns=SOCIAL_SECURITY_COLUMNS,
+            description="Calendar-year OASDI benefit payments.",
+        ),
+    )
+
+
+def _snap_quantities() -> tuple[Quantity, ...]:
+    note = (
+        " Reads the frame's spm_unit `snap` column, an engine output: a frame "
+        "of survey inputs alone lacks it."
+    )
+    return (
+        Quantity(
+            name="fns_snap_households",
+            family="fns",
+            entity="spm_unit",
+            metrics=(COUNT, AMOUNT, AVERAGE),
+            amount_columns=("snap",),
+            description="SPM units receiving SNAP and their benefits." + note,
+        ),
+        Quantity(
+            name="fns_snap_persons",
+            family="fns",
+            entity="person",
+            metrics=(COUNT,),
+            amount_columns=("snap",),
+            description="People in SPM units receiving SNAP." + note,
+        ),
+    )
+
+
+def _soi_quantities() -> tuple[Quantity, ...]:
+    return (
+        Quantity(
+            name="soi_wages",
+            family="soi",
+            entity="tax_unit",
+            metrics=(COUNT, AMOUNT, AVERAGE),
+            amount_columns=("employment_income_before_lsr",),
+            description=(
+                "Tax units with wages and their total, against SOI Table 1.4 "
+                "returns with wages and total wages."
+            ),
+        ),
+    )
+
+
+US_QUANTITIES: tuple[Quantity, ...] = (
+    *_population_quantities(),
+    *_social_security_quantities(),
+    *_snap_quantities(),
+    *_soi_quantities(),
+)
+
+
+def us_quantity(name: str) -> Quantity:
+    for quantity in US_QUANTITIES:
+        if quantity.name == name:
+            return quantity
+    raise BackcastInputError(
+        f"No US quantity {name!r}; known: {[q.name for q in US_QUANTITIES]}."
+    )
+
+
+# --------------------------------------------------------------------------
+# Actuals
+# --------------------------------------------------------------------------
+
+_CENSUS_NOTE = (
+    "July 1 resident population, which includes people in institutions; the "
+    "CPS ASEC universe leaves most of them out."
+)
+_SNAPSHOT_NOTE = (
+    "December current-pay beneficiaries, and December monthly benefits times "
+    "12; the frame holds people who received a benefit during the year and "
+    "the year's amounts."
+)
+_PAYMENTS_NOTE = (
+    "Calendar-year payments, including benefits paid abroad and retroactive "
+    "lump sums. 2025 includes Social Security Fairness Act retroactive "
+    "payments."
+)
+_SNAP_NOTE = (
+    "Fiscal-year average monthly households and persons and annual benefits; "
+    "FNS households are SNAP cases, not SPM units."
+)
+
+
+def _census_actuals(
+    population: pd.DataFrame, capture: Capture, years: Iterable[int]
+) -> list[Actual]:
+    actuals = []
+    available = set(population["year"])
+    for year in years:
+        if year not in available:
+            continue
+        rows = population[population["year"] == year]
+        total = rows[(rows["sex"] == 0) & (rows["age"] == 999)]["count"].sum()
+        actuals.append(
+            Actual(
+                quantity="census_population_total",
+                year=year,
+                period="july_1",
+                values={COUNT: total},
+                source=capture.source(f"SEX=0, AGE=999, POPESTIMATE{year}"),
+                level_comparable=False,
+                note=_CENSUS_NOTE,
+            )
+        )
+        for group, low, high in _AGE_GROUPS:
+            top = 100 if high is None else high
+            for sex, female in _SEXES:
+                code = 2 if female else 1
+                count = rows[(rows["sex"] == code) & rows["age"].between(low, top)][
+                    "count"
+                ].sum()
+                actuals.append(
+                    Actual(
+                        quantity=f"census_population_{group}_{sex}",
+                        year=year,
+                        period="july_1",
+                        values={COUNT: count},
+                        source=capture.source(
+                            f"SEX={code}, AGE {low}-{top} summed, POPESTIMATE{year}"
+                        ),
+                        level_comparable=False,
+                        note=_CENSUS_NOTE,
+                    )
+                )
+    return actuals
+
+
+def _snapshot_actuals(year: int, captures: Mapping[str, Capture]) -> list[Actual]:
+    name = _snapshot_capture(year)
+    rows = ssa_snapshot_table_2(read_capture(name, captures), year)
+    capture = captures[name]
+    actuals = []
+    for column, labels in SSA_COMPONENT_ROWS.items():
+        actuals.append(
+            Actual(
+                quantity=f"ssa_{column.removeprefix('social_security_')}",
+                year=year,
+                period="december",
+                values={
+                    COUNT: 1_000.0 * sum(rows[label][0] for label in labels),
+                    AMOUNT: 12e6 * sum(rows[label][1] for label in labels),
+                },
+                source=capture.source(
+                    "Table 2, rows " + ", ".join(labels) + ": number (thousands) "
+                    "and total monthly benefits (millions of dollars)"
+                ),
+                level_comparable=False,
+                note=_SNAPSHOT_NOTE,
+            )
+        )
+    actuals.append(
+        Actual(
+            quantity="ssa_beneficiaries",
+            year=year,
+            period="december",
+            values={COUNT: 1_000.0 * rows["total"][0]},
+            source=capture.source("Table 2, row Total: number (thousands)"),
+            level_comparable=False,
+            note=_SNAPSHOT_NOTE,
+        )
+    )
+    return actuals
+
+
+def _payment_actuals(
+    years: Iterable[int], captures: Mapping[str, Capture]
+) -> list[Actual]:
+    payments = ssa_benefit_payments(
+        read_capture(SSA_BENEFIT_PAYMENTS_CAPTURE, captures)
+    )
+    capture = captures[SSA_BENEFIT_PAYMENTS_CAPTURE]
+    return [
+        Actual(
+            quantity="ssa_oasdi_benefit_payments",
+            year=year,
+            period="calendar_year",
+            values={AMOUNT: 1e6 * payments[year]},
+            source=capture.source(
+                f"Trust Funds Cost table, calendar year {year}, benefit payments "
+                "(millions of dollars)"
+            ),
+            level_comparable=False,
+            note=_PAYMENTS_NOTE,
+        )
+        for year in years
+        if year in payments
+    ]
+
+
+def _snap_actuals(year: int, captures: Mapping[str, Capture]) -> list[Actual]:
+    name = _snap_capture(year)
+    summary = fns_snap_summary(read_capture(name, captures), year)
+    source = captures[name].source(
+        "US Summary sheet, Total row: Participation Household and Persons "
+        "(average monthly), Cost (annual dollars)"
+    )
+    return [
+        Actual(
+            quantity="fns_snap_households",
+            year=year,
+            period="fiscal_year",
+            values={COUNT: summary["households"], AMOUNT: summary["benefits"]},
+            source=source,
+            level_comparable=False,
+            note=_SNAP_NOTE,
+        ),
+        Actual(
+            quantity="fns_snap_persons",
+            year=year,
+            period="fiscal_year",
+            values={COUNT: summary["persons"]},
+            source=source,
+            level_comparable=False,
+            note=_SNAP_NOTE,
+        ),
+    ]
+
+
+#: SOI Table 1.4 wage measures in the Chronicle feed.
+SOI_WAGE_MEASURES: Mapping[str, str] = {
+    "wages_salaries_returns": COUNT,
+    "wages_salaries_amount": AMOUNT,
+}
+
+
+def chronicle_soi_actuals(
+    facts_path: str | Path,
+    *,
+    years: Iterable[int],
+    expected_sha256: str | None = None,
+) -> list[Actual]:
+    """SOI wage actuals from a Chronicle ``consumer_facts.jsonl``.
+
+    The file's sha256 must equal ``expected_sha256``, by default the pinned
+    feed's ``facts_sha256`` (``us/chronicle_feed.json``). Each year needs
+    exactly one all-returns row per measure in :data:`SOI_WAGE_MEASURES` from
+    record set ``irs_soi.ty<year>.table_1_4``; years the feed lacks are
+    skipped and the scorecard then reports the quantity as unscorable.
+    """
+    from microcosm.build.us_runtime.chronicle_feed import load_us_chronicle_feed
+
+    pin = load_us_chronicle_feed()
+    expected = expected_sha256 or pin.facts_sha256
+    path = Path(facts_path)
+    data = path.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    if digest != expected:
+        raise BackcastInputError(
+            f"Chronicle facts {path} have sha256 {digest}, not the pinned {expected}."
+        )
+    wanted = {int(year) for year in years}
+    found: dict[tuple[int, str], dict[str, Any]] = {}
+    for line in data.decode("utf-8").splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        layout = row.get("layout") or {}
+        period = row.get("period") or {}
+        measure = layout.get("measure_id")
+        year = period.get("value")
+        if (
+            measure not in SOI_WAGE_MEASURES
+            or period.get("type") != "tax_year"
+            or not isinstance(year, Integral)
+            or year not in wanted
+            or layout.get("record_set_id") != f"irs_soi.ty{year}.table_1_4"
+            or layout.get("source_row_id") != "all"
+        ):
+            continue
+        key = (int(year), measure)
+        if key in found:
+            raise BackcastInputError(
+                f"Chronicle facts hold two SOI Table 1.4 {measure} rows for {year}."
+            )
+        found[key] = row
+    actuals = []
+    url = (
+        f"https://github.com/{pin.source_repo}/tree/{pin.source_commit}/"
+        "packages/irs_soi/table_1_4"
+    )
+    for year in sorted(wanted):
+        rows = {m: found.get((year, m)) for m in SOI_WAGE_MEASURES}
+        if all(row is None for row in rows.values()):
+            continue
+        missing = sorted(m for m, row in rows.items() if row is None)
+        if missing:
+            raise BackcastInputError(
+                f"Chronicle facts for SOI {year} lack Table 1.4 measures {missing}."
+            )
+        keys = ", ".join(rows[m]["aggregate_fact_key"] for m in SOI_WAGE_MEASURES)
+        actuals.append(
+            Actual(
+                quantity="soi_wages",
+                year=year,
+                period="tax_year",
+                values={
+                    metric: float(rows[measure]["value"])
+                    for measure, metric in SOI_WAGE_MEASURES.items()
+                },
+                source=Source(
+                    url=url,
+                    retrieved=_chronicle_pin_date(pin.build),
+                    sha256=digest,
+                    locator=f"Chronicle consumer facts {keys}",
+                    publisher="IRS Statistics of Income, via Chronicle",
+                ),
+                level_comparable=False,
+                note=(
+                    "Returns with wages and total wages (Publication 1304 Table "
+                    "1.4); CPS tax units include non-filers."
+                ),
+            )
+        )
+    return actuals
+
+
+def _chronicle_pin_date(build: str) -> str:
+    """The pinned Chronicle commit's merge date, as the pin's build note states it."""
+    match = re.search(r"\((?:the merge of [^,]+, )?(\d{1,2}) (\w+) (\d{4})\)", build)
+    months = {
+        "Jan": 1,
+        "Feb": 2,
+        "Mar": 3,
+        "Apr": 4,
+        "May": 5,
+        "Jun": 6,
+        "Jul": 7,
+        "Aug": 8,
+        "Sep": 9,
+        "Oct": 10,
+        "Nov": 11,
+        "Dec": 12,
+    }
+    if match is None or match.group(2)[:3] not in months:
+        raise BackcastInputError(
+            "The Chronicle pin's build note does not state its commit date."
+        )
+    day, month, year = int(match.group(1)), months[match.group(2)[:3]], match.group(3)
+    return f"{year}-{month:02d}-{day:02d}"
+
+
+def us_actuals(
+    years: Iterable[int],
+    *,
+    chronicle_facts: str | Path | None = None,
+    chronicle_sha256: str | None = None,
+    captures: Mapping[str, Capture] | None = None,
+) -> ActualSet:
+    """Every US actual available for ``years``, parsed from the captures.
+
+    A year a source does not cover is left out; the harness then refuses a
+    quantity that lacks it, and :func:`run_us_backcast` reports it skipped.
+    """
+    captures = load_captures() if captures is None else captures
+    years = sorted({int(year) for year in years})
+    population = census_population(read_capture(CENSUS_CAPTURE, captures))
+    actuals = _census_actuals(population, captures[CENSUS_CAPTURE], years)
+    for year in years:
+        if _snapshot_capture(year) in captures:
+            actuals += _snapshot_actuals(year, captures)
+        if _snap_capture(year) in captures:
+            actuals += _snap_actuals(year, captures)
+    actuals += _payment_actuals(years, captures)
+    if chronicle_facts is not None:
+        actuals += chronicle_soi_actuals(
+            chronicle_facts, years=years, expected_sha256=chronicle_sha256
+        )
+    return ActualSet(actuals)
+
+
+# --------------------------------------------------------------------------
+# Base frame, inputs and methods
+# --------------------------------------------------------------------------
+
+
+def read_us_base_frame(path: str | Path, base_year: int) -> Frame:
+    """A national Microcosm US release H5 as a frame, without the engine.
+
+    The file must carry a table-format ``_time_period`` equal to
+    ``base_year`` and store only household weights, as the annual builder
+    requires of its base.
+    """
+    with pd.HDFStore(str(path), "r") as store:
+        if "/_time_period" not in store.keys():
+            raise BackcastInputError(f"{path} has no _time_period metadata.")
+        period = store["_time_period"]
+        if (
+            len(period) != 1
+            or not isinstance(period.iloc[0], Integral)
+            or int(period.iloc[0]) != int(base_year)
+        ):
+            raise BackcastInputError(
+                f"{path} describes {list(period)}, not base year {base_year}."
+            )
+        tables = {
+            entity: read_frame_table(store, entity) for entity in US_SCHEMA.entities
+        }
+    if "household_weight" not in tables["household"]:
+        raise BackcastInputError(f"{path} stores no household_weight.")
+    weights = tables["household"].pop("household_weight").to_numpy(dtype=float)
+    stray = sorted(
+        f"{entity}.{column}"
+        for entity, table in tables.items()
+        for column in table.columns
+        if column.endswith("_weight")
+        and column.removesuffix("_weight") in US_SCHEMA.entities
+    )
+    if stray:
+        raise BackcastInputError(f"{path} must store only household weights: {stray}.")
+    return Frame(
+        tables,
+        US_SCHEMA,
+        {"household": Weights(weights, WeightKind.CALIBRATED)},
+        metadata={"time_period": int(base_year)},
+    )
+
+
+def _year_map(values: Mapping[str, Any], what: str) -> dict[int, float]:
+    result = {}
+    for year, value in values.items():
+        if not re.fullmatch(r"\d{4}", str(year)):
+            raise BackcastInputError(f"{what} has a non-year key {year!r}.")
+        number = float(value)
+        if not math.isfinite(number):
+            raise BackcastInputError(f"{what} {year} is not finite.")
+        result[int(year)] = number
+    return result
+
+
+def read_series(
+    path: str | Path,
+) -> tuple[SeriesProjection, dict[str, str], dict[int, float] | None, str]:
+    """A series file: ``totals``, ``indices``, ``column_series``, optional
+    ``population`` (total population by year) and ``source``.
+
+    Returns ``(series, column_series, population or None, source)``.
+    """
+    payload = json.loads(Path(path).read_text())
+    unknown = sorted(
+        set(payload) - {"totals", "indices", "column_series", "population", "source"}
+    )
+    if unknown:
+        raise BackcastInputError(f"Series file {path} has unknown keys {unknown}.")
+    if not payload.get("source"):
+        raise BackcastInputError(f"Series file {path} names no source.")
+    totals = {
+        name: _year_map(values, f"total {name!r}")
+        for name, values in payload.get("totals", {}).items()
+    }
+    indices = {
+        name: _year_map(values, f"index {name!r}")
+        for name, values in payload.get("indices", {}).items()
+    }
+    population = payload.get("population")
+    return (
+        SeriesProjection(totals=totals, indices=indices),
+        {str(c): str(s) for c, s in payload.get("column_series", {}).items()},
+        _year_map(population, "population") if population is not None else None,
+        str(payload["source"]),
+    )
+
+
+def _engine_series(
+    frame: Frame, years: Sequence[int]
+) -> tuple[SeriesProjection, dict[str, str], str]:
+    """The series policyengine-us uprates the frame's columns by (needs the engine)."""
+    from microcosm.frame.adapters.policyengine_us import uprating_series
+
+    columns = [c for entity in frame.entities for c in frame.table(entity).columns]
+    totals, indices, mapping = uprating_series(columns, years)
+    return (
+        SeriesProjection(totals=totals, indices=indices),
+        mapping,
+        "policyengine-us uprating parameters (uprating_series)",
+    )
+
+
+def _option_value(text: str) -> Any:
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        return text
+
+
+def us_methods(
+    names: Sequence[str], variants: Sequence[str] = ()
+) -> list[ProjectionMethod]:
+    """Methods by name, plus static-aging variants as ``NAME:key=value,...``.
+
+    Names: ``uniform_per_capita``, ``uniform_aggregate``, ``static_aging``
+    (the annual builder's settings, :data:`STATIC_AGING_SETTINGS`). A
+    variant starts from those settings and overrides the given keys, for
+    example ``chi_square:l2_basis=\"chi_square\",l2_lambda=0.01``.
+    """
+    builders = {
+        "uniform_per_capita": lambda: uniform_growth(per_capita=True),
+        "uniform_aggregate": lambda: uniform_growth(per_capita=False),
+        "static_aging": lambda: static_aging_method(
+            "static_aging",
+            description="the annual builder's settings",
+            **STATIC_AGING_SETTINGS,
+        ),
+    }
+    methods = []
+    for name in names:
+        if name not in builders:
+            raise BackcastInputError(
+                f"Unknown method {name!r}; choose from {sorted(builders)} or "
+                "pass a --static-aging-variant."
+            )
+        methods.append(builders[name]())
+    for spec in variants:
+        name, _, options = spec.partition(":")
+        if not name or not options:
+            raise BackcastInputError(
+                f"Variant {spec!r} must read NAME:key=value[,key=value]."
+            )
+        settings = dict(STATIC_AGING_SETTINGS)
+        for option in options.split(","):
+            key, equals, value = option.partition("=")
+            if not equals or not key:
+                raise BackcastInputError(f"Variant option {option!r} is not key=value.")
+            settings[key.strip()] = _option_value(value.strip())
+        methods.append(static_aging_method(name, **settings))
+    return methods
+
+
+def _skip_reason(
+    frame: Frame, quantity: Quantity, actuals: ActualSet, years: Sequence[int]
+) -> str | None:
+    for column in quantity.columns():
+        try:
+            frame.column_entity(column)
+        except (KeyError, ValueError):
+            return f"the base frame has no column {column!r}"
+    missing = [year for year in years if year not in actuals.years(quantity.name)]
+    if missing:
+        return f"no actual for {missing}"
+    return None
+
+
+def run_us_backcast(
+    frame: Frame,
+    *,
+    base_year: int,
+    target_year: int,
+    methods: Sequence[ProjectionMethod],
+    inputs: ProjectionInputs,
+    actuals: ActualSet,
+    quantities: Sequence[str] | None = None,
+) -> tuple[BackcastResult, list[dict[str, str]]]:
+    """Score ``methods``; returns the result and the quantities left out.
+
+    With ``quantities`` named, every one must be scorable (the harness fails
+    closed). With ``quantities=None``, every US quantity whose columns the
+    frame carries and whose actuals cover both years is scored, and each one
+    left out is returned with its reason.
+    """
+    years = (base_year, target_year)
+    skipped: list[dict[str, str]] = []
+    if quantities is None:
+        chosen = []
+        for quantity in US_QUANTITIES:
+            reason = _skip_reason(frame, quantity, actuals, years)
+            if reason is None:
+                chosen.append(quantity)
+            else:
+                skipped.append({"quantity": quantity.name, "reason": reason})
+        if not chosen:
+            raise BackcastInputError(
+                "No US quantity is scorable: "
+                + "; ".join(f"{s['quantity']}: {s['reason']}" for s in skipped)
+            )
+    else:
+        chosen = [us_quantity(name) for name in quantities]
+    result = backcast(
+        frame,
+        base_year=base_year,
+        target_year=target_year,
+        methods=methods,
+        inputs=inputs,
+        quantities=chosen,
+        actuals=actuals,
+    )
+    return result, skipped
+
+
+# --------------------------------------------------------------------------
+# Command line
+# --------------------------------------------------------------------------
+
+
+def command_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Project a Microcosm US base H5 to a later year with each method and "
+            "score the projections against published actuals."
+        )
+    )
+    parser.add_argument("--base-h5", required=True, help="National release H5.")
+    parser.add_argument("--base-year", type=int, required=True)
+    parser.add_argument("--target-year", type=int, required=True)
+    parser.add_argument(
+        "--vintage",
+        choices=(REALIZED, FORECAST),
+        required=True,
+        help=(
+            "realized: the target year's inputs are outturns; forecast: they "
+            "are projections made from the base year."
+        ),
+    )
+    parser.add_argument(
+        "--demographics",
+        default="census",
+        help=(
+            "'census' for the committed Census estimates (realized), or the "
+            "path of an SSA Trustees population file (SSPopJul_TR<year>.csv)."
+        ),
+    )
+    series = parser.add_mutually_exclusive_group(required=True)
+    series.add_argument(
+        "--series",
+        help=(
+            "JSON with totals, indices, column_series, source and optional "
+            "population by year."
+        ),
+    )
+    series.add_argument(
+        "--series-from-engine",
+        action="store_true",
+        help="Read the series from policyengine-us parameters (needs the engine).",
+    )
+    series.add_argument(
+        "--no-series",
+        action="store_true",
+        help="Move weights only; amounts stay at base-year values.",
+    )
+    parser.add_argument(
+        "--methods",
+        default="uniform_per_capita,uniform_aggregate,static_aging",
+        help="Comma-separated method names.",
+    )
+    parser.add_argument(
+        "--static-aging-variant",
+        action="append",
+        default=[],
+        metavar="NAME:key=value,...",
+        help="A static-aging variant over the builder's settings; repeatable.",
+    )
+    parser.add_argument(
+        "--quantities",
+        help=(
+            "Comma-separated quantities, every one required to score. Default: "
+            "every scorable quantity, with the rest listed as skipped."
+        ),
+    )
+    parser.add_argument(
+        "--chronicle-facts",
+        help="The pinned Chronicle consumer_facts.jsonl, for SOI quantities.",
+    )
+    parser.add_argument("--output-dir", required=True)
+    return parser
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = command_parser().parse_args(argv)
+    base = Path(args.base_h5)
+    output = Path(args.output_dir)
+    if output.exists() and any(output.iterdir()):
+        raise BackcastInputError(f"Output directory {output} is not empty.")
+    years = (args.base_year, args.target_year)
+    frame = read_us_base_frame(base, args.base_year)
+    captures = load_captures()
+    if args.demographics == "census":
+        population = census_population(read_capture(CENSUS_CAPTURE, captures))
+        demographics = census_demographics(population)
+        population_totals = census_population_totals(population)
+    else:
+        from microcosm.calibrate.static_aging import ssa_population_projection
+
+        demographics = ssa_population_projection(
+            args.demographics, age_top=AGE_TOP, age_bands=dict(AGE_BANDS)
+        )
+        counts = demographics.counts
+        population_totals = {
+            int(year): float(total)
+            for year, total in counts.groupby(YEAR)[CELL_COUNT].sum().items()
+        }
+    if args.series:
+        series, column_series, population_override, series_source = read_series(
+            args.series
+        )
+        if population_override is not None:
+            population_totals = population_override
+    elif args.series_from_engine:
+        series, column_series, series_source = _engine_series(frame, years)
+    else:
+        series, column_series, series_source = SeriesProjection(), {}, "none"
+    inputs = ProjectionInputs(
+        demographics=demographics,
+        population=population_totals,
+        series=series,
+        column_series=column_series,
+        vintage=args.vintage,
+        source=f"demographics: {demographics.source}; series: {series_source}",
+    )
+    methods = us_methods(
+        [m.strip() for m in args.methods.split(",") if m.strip()],
+        args.static_aging_variant,
+    )
+    actuals = us_actuals(years, chronicle_facts=args.chronicle_facts, captures=captures)
+    quantities = (
+        [q.strip() for q in args.quantities.split(",") if q.strip()]
+        if args.quantities
+        else None
+    )
+    result, skipped = run_us_backcast(
+        frame,
+        base_year=args.base_year,
+        target_year=args.target_year,
+        methods=methods,
+        inputs=inputs,
+        actuals=actuals,
+        quantities=quantities,
+    )
+    report = backcast_report(result)
+    report["base"] = {
+        "path": str(base),
+        "sha256": _sha256(base),
+        "year": args.base_year,
+    }
+    report["skipped_quantities"] = skipped
+    report["captures"] = {
+        name: {"url": c.url, "retrieved": c.retrieved, "sha256": c.sha256}
+        for name, c in sorted(captures.items())
+    }
+    markdown = backcast_markdown(result)
+    if skipped:
+        markdown += "\n## Quantities not scored\n\n" + "".join(
+            f"- `{s['quantity']}`: {s['reason']}\n" for s in skipped
+        )
+    output.mkdir(parents=True, exist_ok=True)
+    (output / "backcast.json").write_text(
+        json.dumps(report, indent=2, sort_keys=True, allow_nan=False) + "\n"
+    )
+    (output / "backcast.md").write_text(markdown)
+    print(f"Wrote {output / 'backcast.json'} and {output / 'backcast.md'}")
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    sys.exit(main())
