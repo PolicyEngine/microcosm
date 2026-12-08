@@ -301,24 +301,32 @@ each registry has one entry per pooled year pinning that year's digest. A
 digest left in a comment, under another year or outside the registry does not
 pass. The checker reads a registry only in the shapes those modules use (a
 dict of keyword `ENTRY(...)` calls keyed by literal years, or a comprehension
-keyed by each entry's `income_year`, optionally in `MappingProxyType`), and
+keyed by each entry's `income_year`, optionally in `MappingProxyType` or
+`types.MappingProxyType`), and
 it trusts `ENTRY(income_year=Y, FIELD=X)` to store Y and X. It also refuses
 the statements it recognizes as able to change the registry: a module-level
 statement that rebinds it, a statement that reaches the module's name
 (`global`, `:=`, a star import), and anywhere a store or `del` into an
 expression that names the registry, or a call whose callee names it, other
-than the five read methods on the registry's bare name. A decorator and a
-class's `metaclass=` are callees too, since Python calls them, and an
+than the five read methods on the registry's bare name or on the new dict
+`REGISTRY.copy()` returns. A decorator, a class's `metaclass=` (written out or
+in a `**` unpacking) and a raised exception or cause are callees too, since
+Python calls them; a raise of a call whose callee does not name the registry
+(`raise ValueError(f"... {sorted(REGISTRY)}")`) counts only as that call. An
 attribute with the registry's name (`sys.modules[__name__].REGISTRY`) names
-it. It does not work out which expressions yield the registry, so a
+it, and `len(REGISTRY)` does not, unless the module rebinds `len`. The index
+of the item stored into goes to the target's `__setitem__` as an argument, so
+the checker trusts it as any call's argument (`seen[REGISTRY[2025]] = 1`
+passes). It does not work out which expressions yield the registry, so a
 conditional, a view or an iterator built from it counts as the registry, and
 a method call on anything reached through it counts even when it only reads,
 such as `REGISTRY[2025].sha256.upper()`. A name a function, class or
 comprehension binds for itself is another variable, but these stores and calls
-count in every scope. It trusts an entry's class: reading an entry, or
-entering it in a `with` statement, runs that class's methods, which the
-checker does not read (the pin modules' entry classes are frozen
-dataclasses). Its docstring lists the forms it reads and what it does not
+count in every scope. It trusts an entry's class: any use of an entry other
+than calling it (reading, iterating, comparing, formatting, an operator, a
+`with` statement, a class base, or assigning it in a class body, which runs
+`__set_name__`) runs that class's methods, which the checker does not read
+(the pin modules' entry classes are frozen dataclasses). Its docstring lists the forms it reads and what it does not
 follow: an alias, the arguments of a call whose callee does not name the
 registry, a name given as a string (`globals()`, `getattr`, `setattr`),
 `exec` and another module. A change made that way reaches
@@ -326,9 +334,10 @@ the base, which compares each ASEC CLI digest with the registry's entry for its
 year when there is one and refuses an education-archive year its registry does
 not pin. It reads the
 blob's bytes as Python compiles them, so a byte-order mark and a coding line
-count. A registry problem exits 3. A source the running Python will not compile
-exits 4: a broken file, newer syntax, a NUL byte or an unknown encoding. That
-and any other failure block as "the check ... failed (exit N)" rather than as
+count. A registry problem exits 3. A syntax or encoding error under the
+running Python exits 4: a broken file, newer syntax, a NUL byte or an unknown
+encoding. A resource failure while compiling, such as a parser stack overflow,
+is a checker failure (exit 1). Those and any other failure block as "the check ... failed (exit N)" rather than as
 the commit's problem.
 It runs under `PYTHON`, so it keeps to Python 3.9; a `PYTHON` at least as new
 as the pin modules' syntax tells a broken file from newer syntax.

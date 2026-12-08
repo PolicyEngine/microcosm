@@ -367,8 +367,9 @@ COMMIT_NOTES=()
 # statement it recognizes as changing the registry (its docstring lists them).
 # It parses the registry, so a digest left in a comment, under another year or
 # outside the registry does not pass (round-1 review of #1559). It exits 3 for
-# a registry problem; other nonzero exits are the check failing (a source
-# Python would not compile exits 4), not the commit. git streams the blob's bytes straight to
+# a registry problem; other nonzero exits are the check failing (a syntax or
+# encoding error exits 4, a resource failure such as a parser stack overflow
+# exits 1), not the commit. git streams the blob's bytes straight to
 # the checker, because $(...) would drop a NUL byte, and each one's stderr goes
 # to its own file, so neither is read as a registry problem (review of #1953).
 check_registry_pins() {  # $1 = commit, $2 = file, $3 = registry, $4 = entry class, $5 = digest field, $6 = why the base needs the pin, then YEAR=SHA256...

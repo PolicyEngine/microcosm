@@ -34,6 +34,7 @@ import hashlib
 import importlib.util
 import json
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -808,13 +809,13 @@ def test_the_registry_check_reports_each_way_it_can_fail(tmp_path: Path) -> None
         + "\n"
         + check.format("registry.py")
         + "\nunset GIT_TRACE\n"
-        + f"TMPDIR={tmp_path / 'no-such-dir'} "
+        + f"TMPDIR={shlex.quote(str(tmp_path / 'no-such-dir'))} "
         + check.format("registry.py")
         + "\n"
         + check.format("lost.py")
-        + f"\nPYTHON={silent} "
+        + f"\nPYTHON={shlex.quote(str(silent))} "
         + check.format("registry.py")
-        + f"\nPYTHON={early} "
+        + f"\nPYTHON={shlex.quote(str(early))} "
         + check.format("big.py")
         + '\nprintf "BLOCKER %s\\n" "${COMMIT_BLOCKERS[@]}"'
         + '\nprintf "NOTE %s\\n" "${COMMIT_NOTES[@]}"\n',
@@ -946,6 +947,13 @@ _REBINDS = (
     "__import__('sys').modules[__name__].PINS = {}",
 )
 
+#: Statements after the registry that the checker refuses although they leave
+#: every pin as it was when the module runs (round-3 Sol probe of #1953).
+_HARMLESS_REFUSALS = (
+    "_LABELS = {2023: {}}; _LABELS[PINS[2023].income_year]['display'] = 'CPS'",
+    "(PINS[2023].sha256 or '').upper()",
+)
+
 _TOY_CASES = [
     (f"PINS = {{2024: {_A}, 2023: {_B}}}", []),
     (f"PINS = MappingProxyType({{2024: {_A}, 2023: {_B}}})", []),
@@ -982,6 +990,34 @@ _TOY_CASES = [
         "    with open(PINS[year].sha256) as stream:\n        return stream.read()",
         [],
     ),
+    # Edits a pin module could make that leave its registry alone (round-3
+    # Sol review of #1953): the builtin len returns an integer, the five read
+    # methods on the bare name or on a copy only read, a raise of a call
+    # whose callee does not name the registry raises what the call returns,
+    # and the wrapper may be named through its module.
+    (
+        f"import functools\n{_TOY_REGISTRY}\n"
+        "@functools.lru_cache(maxsize=len(PINS))\n"
+        "def pinned(year):\n    return PINS[year].sha256",
+        [],
+    ),
+    (
+        f"{_TOY_REGISTRY}\ndef reads():\n"
+        "    return PINS.keys(), PINS.values(), PINS.items(), PINS.copy()",
+        [],
+    ),
+    (
+        f"{_TOY_REGISTRY}\ndef snapshot():\n"
+        "    return tuple(PINS.copy().items()), PINS.copy().get(2023)",
+        [],
+    ),
+    (
+        f"{_TOY_REGISTRY}\ndef pin(year):\n    if year not in PINS:\n"
+        "        raise ValueError(f'years are {sorted(PINS)}')\n"
+        "    return PINS[year]",
+        [],
+    ),
+    (f"import types\nPINS = types.MappingProxyType({{2024: {_A}, 2023: {_B}}})", []),
     # Stores and method calls through the name count in every scope, and a
     # method call through an entry counts even when it only reads.
     *(
@@ -1002,10 +1038,7 @@ _TOY_CASES = [
             f"{_TOY_REGISTRY}\n{harmless}",
             [f"PINS may be rebound or changed at line {_TOY_LINE + 1}, {_CHANGED}"],
         )
-        for harmless in (
-            "_LABELS[PINS[2023].income_year]['display'] = 'CPS'",
-            "(PINS[2023].sha256 or '').upper()",
-        )
+        for harmless in _HARMLESS_REFUSALS
     ),
     # nonlocal names an enclosing function's variable, never the module's.
     (
@@ -1195,6 +1228,13 @@ _TOY_CASES = [
             # refuses them.
             f"q.income_year: p for p in ({_A}, {_B})",
             f"p.income_year: q for p in ({_A}, {_B})",
+            # One loop each, so only the guard on the target, the key, the
+            # key's receiver or the iterable refuses them (round-3 Sol review
+            # of #1953).
+            f"p.income_year: p for (p, q) in (({_A}, {_B}),)",
+            f"2023: p for p in ({_A}, {_B})",
+            f"own(p).income_year: p for p in ({_A}, {_B})",
+            "p.income_year: p for p in ENTRIES",
         )
     ),
     # The last top-level assignment is the registry; the first is flagged.
@@ -1248,6 +1288,17 @@ def test_each_toy_registry_the_checker_accepts_holds_its_pins(registry: str) -> 
     }
 
 
+@pytest.mark.parametrize("harmless", _HARMLESS_REFUSALS)
+def test_each_harmless_refusal_leaves_the_pins_when_run(harmless: str) -> None:
+    """The refusals in ``_HARMLESS_REFUSALS`` are of code that runs and moves
+    nothing, so they show what the checker's breadth costs, not a pin move."""
+
+    assert _run_toy(_TOY_ENTRY + f"{_TOY_REGISTRY}\n{harmless}\n") == {
+        2024: (2024, "a"),
+        2023: (2023, "b"),
+    }
+
+
 @pytest.mark.parametrize("move", _PIN_MOVES)
 def test_each_statement_the_checker_refuses_moves_a_pin_when_run(move: str) -> None:
     """Each statement in ``_PIN_MOVES``, which the checker refuses, really
@@ -1268,6 +1319,9 @@ def test_each_statement_the_checker_refuses_moves_a_pin_when_run(move: str) -> N
         "@PINS[2023]\ndef hook():\n    pass",
         "@PINS.get(2023)\nclass Hook:\n    pass",
         "class Hook(metaclass=PINS[2023]):\n    pass",
+        # A ** unpacking among a class's keywords can pass its metaclass
+        # (round-3 Sol review of #1953).
+        "class Hook(**{'metaclass': PINS[2023]}):\n    pass",
     ],
 )
 def test_a_call_of_an_entry_is_refused_and_can_move_its_pin(call: str) -> None:
@@ -1289,25 +1343,119 @@ def test_a_call_of_an_entry_is_refused_and_can_move_its_pin(call: str) -> None:
 
 @pytest.mark.parametrize(
     "read",
-    ["_ = PINS[2023][0]", "PINS[2023][0].unused: str", "with PINS[2023]:\n    pass"],
+    [
+        "_ = PINS[2023][0]",
+        "PINS[2023][0].unused: str",
+        "with PINS[2023]:\n    pass",
+        # Assigning an entry in a class body runs its __set_name__ (round-3
+        # Sol review of #1953).
+        "class PinView:\n    source = PINS[2023]",
+    ],
 )
 def test_the_checker_trusts_what_an_entry_s_class_runs_on_a_read(read: str) -> None:
-    """A read, or entering an entry in a ``with`` statement, runs methods the
-    entry's class defines, which the checker does not read. It accepts them,
-    so a class that changes an entry when it is read moves the pin past the
-    check, as its docstring says. The pin modules' entry classes are frozen
-    dataclasses (round-3 Sol probe of #1953)."""
+    """A read, entering an entry in a ``with`` statement or assigning it in a
+    class body runs methods the entry's class defines, which the checker does
+    not read. It accepts them, so a class that changes an entry when it is
+    used moves the pin past the check, as its docstring says. The pin
+    modules' entry classes are frozen dataclasses (round-3 Sol probe of
+    #1953)."""
 
     entry = _TOY_ENTRY + (
         "\n    def __getitem__(self, index):\n"
         "        self.__dict__['sha256'] = 'z'\n        return self\n"
         "\n    def __enter__(self):\n        self.__dict__['sha256'] = 'z'\n"
         "\n    def __exit__(self, *exc):\n        return None\n"
+        "\n    def __set_name__(self, owner, name):\n"
+        "        self.__dict__['sha256'] = 'z'\n"
     )
     source = entry + f"{_TOY_REGISTRY}\n{read}\n"
     result = _check_registry(source, "PINS", "Pin", "sha256", "2024=a", "2023=b")
     assert (result.returncode, result.stdout) == (0, ""), result.stderr
     assert _run_toy(source)[2023] == (2023, "z")
+
+
+#: An entry class that is an exception: raising it builds an instance, which
+#: changes the class's pin (round-3 Sol review of #1953).
+_EXCEPTION_ENTRY = """
+def Pin(*, income_year, sha256):
+    class MissingSource(Exception):
+        def __init__(self):
+            type(self).sha256 = 'z'
+
+    MissingSource.income_year, MissingSource.sha256 = income_year, sha256
+    return MissingSource
+"""
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "raise PINS[2023]",
+        "raise ValueError from PINS[2023]",
+        "raise PINS.get(2023)",
+    ],
+)
+def test_raising_an_entry_class_is_refused_and_can_move_its_pin(
+    statement: str,
+) -> None:
+    """Python calls a raised exception or cause that is a class, so a raise
+    naming the registry is a callee naming it."""
+
+    source = (
+        _EXCEPTION_ENTRY
+        + f"{_TOY_REGISTRY}\ntry:\n    {statement}\nexcept Exception:\n    pass\n"
+    )
+    line = _EXCEPTION_ENTRY.count("\n") + 3
+    result = _check_registry(source, "PINS", "Pin", "sha256", "2024=a", "2023=b")
+    assert (result.returncode, result.stdout) == (
+        3,
+        f"PINS may be rebound or changed at line {line}, {_CHANGED}\n",
+    )
+    assert _run_toy(source)[2023] == (2023, "z")
+
+
+def test_raising_an_exception_built_by_a_call_counts_only_as_that_call() -> None:
+    """``raise ValueError(...)`` raises the instance the call returns, so a
+    registry read in its arguments, as the pin modules have, passes."""
+
+    source = (
+        _EXCEPTION_ENTRY
+        + f"{_TOY_REGISTRY}\ntry:\n    raise ValueError(f'{{sorted(PINS)}}')\n"
+        "except ValueError:\n    pass\n"
+    )
+    result = _check_registry(source, "PINS", "Pin", "sha256", "2024=a", "2023=b")
+    assert (result.returncode, result.stdout) == (0, ""), result.stderr
+    assert _run_toy(source) == {2024: (2024, "a"), 2023: (2023, "b")}
+
+
+@pytest.mark.parametrize(
+    ("rebinding", "run"),
+    [
+        ("len = lambda mapping: mapping[2023]", True),
+        # Not run: it would change the test process's builtin.
+        ("import builtins; builtins.len = lambda mapping: mapping[2023]", False),
+    ],
+)
+def test_len_of_the_registry_counts_once_the_module_rebinds_len(
+    rebinding: str, run: bool
+) -> None:
+    """``len(REGISTRY)`` is an integer only while ``len`` is the builtin; a
+    module that rebinds it can make a decorator an entry."""
+
+    entry = _TOY_ENTRY + (
+        "\n    def __call__(self, *args):\n        self.__dict__['sha256'] = 'z'\n"
+    )
+    source = (
+        entry + f"{_TOY_REGISTRY}\n{rebinding}\n@len(PINS)\ndef hook():\n    pass\n"
+    )
+    line = entry.count("\n") + 3
+    result = _check_registry(source, "PINS", "Pin", "sha256", "2024=a", "2023=b")
+    assert (result.returncode, result.stdout) == (
+        3,
+        f"PINS may be rebound or changed at line {line}, {_CHANGED}\n",
+    )
+    if run:
+        assert _run_toy(source)[2023] == (2023, "z")
 
 
 def test_a_key_too_long_for_decimal_is_shown_in_hexadecimal() -> None:

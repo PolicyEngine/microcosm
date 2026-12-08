@@ -9,7 +9,8 @@ reads the registry only in the shapes the pin modules use, each entry an
 - a dict display keyed by literal years, ``{2025: ENTRY(...), ...}``;
 - a comprehension keyed by each entry's own year,
   ``{e.income_year: e for e in (ENTRY(...), ...)}``, with no ``if`` clause;
-- either one wrapped in ``MappingProxyType(...)``.
+- either one wrapped in ``MappingProxyType(...)`` or
+  ``types.MappingProxyType(...)``.
 
 It prints one line per problem and exits 3 when a ``YEAR`` has no readable
 entry, has more than one, or pins a digest other than ``SHA256``. It also exits
@@ -24,62 +25,78 @@ arguments or a non-literal year or digest, a key differs from its entry's
 - an item or attribute store or ``del`` into an expression that names the
   registry anywhere, such as ``REGISTRY.get(2025).__dict__["sha256"] = ...``
   or ``(REGISTRY if x else {})[2025].__dict__["sha256"] = ...``, or into an
-  attribute with the registry's name. The index of the item stored into is
-  only read, so it may name the registry (``seen[REGISTRY[2025]] = 1``), but
-  an index further in counts (``labels[REGISTRY[2025].year]["x"] = 1``),
-  because an item can be the registry itself;
+  attribute with the registry's name. The index of the item stored into goes
+  to the target's ``__setitem__`` as an argument, which the checker trusts as
+  it trusts any call's, so it may name the registry
+  (``seen[REGISTRY[2025]] = 1``), but an index further in counts
+  (``labels[REGISTRY[2025].year]["x"] = 1``), because an item can be the
+  registry itself;
 - a call whose callee names the registry anywhere, such as
   ``REGISTRY[2025]()`` or ``next(iter(REGISTRY.values())).__dict__.update()``,
   except ``get``, ``keys``, ``values``, ``items`` and ``copy`` called on the
-  registry's bare name. Python calls a decorator with what it decorates and a
-  class's ``metaclass=`` to build the class, so each of those that names the
-  registry counts as a callee too (``@REGISTRY.update``).
+  registry's bare name or on the new dict ``REGISTRY.copy()`` returns. Python
+  calls a decorator with what it decorates, a class's ``metaclass=`` (written
+  out or passed in a ``**`` unpacking) to build the class, and a raised
+  exception or cause that is a class, so each of those that names the
+  registry counts as a callee too (``@REGISTRY.update``,
+  ``raise REGISTRY[2025]``). A raise of a call whose callee does not name the
+  registry, such as ``raise ValueError(f"... {sorted(REGISTRY)}")``, counts
+  only as that call.
 
 An attribute with the registry's name names it, as in
-``sys.modules[__name__].REGISTRY.clear()``. The checker does not work out
+``sys.modules[__name__].REGISTRY.clear()``. ``len(REGISTRY)`` does not, since
+the builtin returns an integer (``@lru_cache(maxsize=len(REGISTRY))``
+passes), unless the module binds ``len`` anywhere or stores an attribute
+named ``len``. The checker does not work out
 which expressions yield the registry or an entry. A view, an iterator, a
 conditional, an operator, a container, a lambda or a call built from the
 registry counts the same as the registry itself once it is written into or
 called through.
 
-It trusts an entry's class as it trusts ``ENTRY(...)``. Reading an entry's
-item or attribute, iterating over it, comparing or formatting it, entering it
-in a ``with`` statement or naming it as a class base runs methods its class
-defines. The checker does not read that class, so it accepts these, although
-a class whose ``__getitem__`` or ``__enter__`` changes the entry would move
-its pin. The pin modules' entry classes are frozen dataclasses.
+It trusts an entry's class as it trusts ``ENTRY(...)``. Python runs methods
+that class defines on any use of an entry other than calling it: reading its
+items or attributes, iterating over it, comparing, hashing or formatting it,
+using it with an operator, entering it in a ``with`` statement, naming it as
+a class base, or assigning it in a class body (``__set_name__``). The checker
+does not read that class, so it accepts these, although a class whose
+``__getitem__``, ``__enter__`` or ``__set_name__`` changes the entry would
+move its pin. The pin modules' entry classes are frozen dataclasses.
 
 A name bound inside a function, a class body, a lambda or a comprehension is
 local to it, ``nonlocal`` names a function's variable, and an annotation with
 no value binds and stores nothing (``REGISTRY[2025].sha256: str``), so none
-of these counts. Stores and calls, decorators included, count in every
-scope, though: one naming the registry counts even where a function binds
+of these counts. Stores and calls, decorators and raises included, count in
+every scope, though: one naming the registry counts even where a function binds
 that name for itself, and a
 method call on anything reached through the registry counts even when it only
 reads, such as ``REGISTRY[2025].sha256.upper()``, because the checker cannot
 tell a read from a write. Each refused form could hide which entry a pooled
 year resolves to.
 
-It exits 4 when Python would not compile the source: a broken file, syntax
-newer than the running Python, a NUL byte and an unknown encoding look the
-same. It exits 2 on a usage error, including a repeated ``YEAR`` or one of
-more than four digits. Any other non-zero exit is the checker failing. Problem lines escape every character
-outside printable ASCII, so each problem prints as one line.
+It exits 4 when Python reports a syntax or encoding error compiling the
+source: a broken file, syntax newer than the running Python, a NUL byte and
+an unknown encoding look the same. A resource failure while compiling, such
+as the parser's stack overflowing on deeply nested source, is not one: the
+checker fails (exit 1), and route_a.sh blocks on that too. It exits 2 on a
+usage error, including a repeated ``YEAR`` or one of more than four digits.
+Any other non-zero exit is the checker failing. Problem lines escape every
+character outside printable ASCII, so each problem prints as one line.
 
 It decodes the source as Python would (a byte-order mark or a coding line
 included) and reads that source, not the imported registry. It trusts that
 ``ENTRY(income_year=Y, FIELD=X)`` builds an entry whose ``income_year`` is
-``Y`` and whose ``FIELD`` is ``X``, and that ``MappingProxyType`` is the
-standard one. It does not follow the registry through an alias (a name bound
-to it, an entry, a view or an iterator), the arguments of a call whose callee
-does not name it (``object.__setattr__(entry, ...)``), a name or attribute
-given as a string (``globals()``, ``getattr``, ``setattr``), ``exec`` or
-another module. A change made that way still reaches
-the base. The base compares each ASEC CLI digest with the
-registry's entry for its year when there is one. It refuses an education-
-archive year that the registry does not pin, and it checks the bytes it reads
-against a digest. The checker runs under route_a.sh's ``PYTHON``, which may be
-the system ``python3`` (3.9 on macOS), so it uses nothing newer.
+``Y`` and whose ``FIELD`` is ``X``, and that ``MappingProxyType``, bare or
+as ``types.MappingProxyType``, is the standard one. It does not follow the
+registry through an alias (a name bound to it, an entry, a view or an
+iterator), the arguments of a call whose callee does not name it
+(``object.__setattr__(entry, ...)``), a name or attribute given as a string
+(``globals()``, ``getattr``, ``setattr``), ``exec`` or another module. A
+change made that way still reaches the base. The base compares each ASEC
+CLI digest with the registry's entry for its year when there is one. It
+refuses an education-archive year that the registry does not pin, and it
+checks the bytes it reads against a digest. The checker runs under
+route_a.sh's ``PYTHON``, which may be the system ``python3`` (3.9 on
+macOS), so it uses nothing newer.
 
 ``route_a.sh``'s build-commit check used to search each registry's text for
 the digests, so a digest left in a comment, under another year or outside the
@@ -100,7 +117,8 @@ from collections.abc import Iterator, Sequence
 USAGE = "usage: check_registry_pins.py REGISTRY ENTRY FIELD YEAR=SHA256..."
 #: Exit status for a registry that does not pin each pooled year.
 PROBLEMS = 3
-#: Exit status for a source the running Python would not compile.
+#: Exit status for a source the running Python reports a syntax or encoding
+#: error in.
 UNPARSED = 4
 #: Methods that only read a mapping; a call to any other method of the
 #: registry may change it.
@@ -126,7 +144,7 @@ class UnreadableRegistryError(Exception):
 
 
 class UnparsedSourceError(Exception):
-    """Python would not compile the source."""
+    """Python reports a syntax or encoding error in the source."""
 
 
 def _called_name(node: ast.expr) -> str | None:
@@ -135,7 +153,21 @@ def _called_name(node: ast.expr) -> str | None:
     return node.id if isinstance(node, ast.Name) else None
 
 
-def _mentions(node: ast.AST, registry: str) -> bool:
+def _is_len_of(node: ast.AST, registry: str) -> bool:
+    """Whether ``node`` is ``len(registry)``, with the bare name only."""
+
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "len"
+        and len(node.args) == 1
+        and not node.keywords
+        and isinstance(node.args[0], ast.Name)
+        and node.args[0].id == registry
+    )
+
+
+def _mentions(node: ast.AST, registry: str, builtin_len: bool = False) -> bool:
     """Whether ``registry``'s name appears anywhere in ``node``.
 
     Any expression can carry the registry or an entry to where it is written
@@ -143,28 +175,90 @@ def _mentions(node: ast.AST, registry: str) -> bool:
     ``next(iter(registry.values()))`` does, so the checker does not model
     which ones do: it refuses the name anywhere in a write's target or a call's
     callee. An attribute with the name counts, since a module object, such as
-    ``sys.modules[__name__]``, holds the registry as one.
+    ``sys.modules[__name__]``, holds the registry as one. When
+    ``builtin_len`` is true, ``len(registry)`` does not count: the builtin
+    returns an integer, which reaches neither the registry nor an entry.
     """
 
-    return any(
-        (isinstance(child, ast.Name) and child.id == registry)
-        or (isinstance(child, ast.Attribute) and child.attr == registry)
-        for child in ast.walk(node)
-    )
+    stack: list[ast.AST] = [node]
+    while stack:
+        child = stack.pop()
+        if builtin_len and _is_len_of(child, registry):
+            continue
+        if (isinstance(child, ast.Name) and child.id == registry) or (
+            isinstance(child, ast.Attribute) and child.attr == registry
+        ):
+            return True
+        stack.extend(ast.iter_child_nodes(child))
+    return False
 
 
-def _implicit_callees(node: ast.AST) -> list[ast.expr]:
-    """What Python calls at a ``def`` or ``class`` with no call in the source.
+def _binds_len(tree: ast.Module) -> bool:
+    """Whether the module binds ``len`` anywhere or stores an attribute ``len``.
+
+    Either could make ``len(registry)`` call something other than the
+    builtin: a name bound in any scope, an import, a star import, or a store
+    such as ``builtins.len = ...``.
+    """
+
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Name, ast.Attribute)):
+            name = node.id if isinstance(node, ast.Name) else node.attr
+            if name == "len" and not isinstance(node.ctx, ast.Load):
+                return True
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if node.name == "len":
+                return True
+        elif isinstance(node, ast.arg):
+            if node.arg == "len":
+                return True
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            if "len" in node.names:
+                return True
+        elif isinstance(node, ast.ExceptHandler):
+            if node.name == "len":
+                return True
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            if any(
+                alias.name == "*" or (alias.asname or alias.name.split(".")[0]) == "len"
+                for alias in node.names
+            ):
+                return True
+        # Match patterns arrived in 3.10; read them by name so 3.9 still runs.
+        elif type(node).__name__ in ("MatchAs", "MatchStar"):
+            if getattr(node, "name", None) == "len":
+                return True
+        elif type(node).__name__ == "MatchMapping":
+            if getattr(node, "rest", None) == "len":
+                return True
+    return False
+
+
+def _implicit_callees(node: ast.AST, registry: str) -> list[ast.expr]:
+    """What Python may call at a statement with no call in the source.
 
     It calls each decorator with what it decorates, and a class's
-    ``metaclass=`` to build the class.
+    ``metaclass=`` to build the class, which a ``**`` unpacking among the
+    class's keywords can also pass. A ``raise`` calls its exception or cause
+    when that is a class, so each counts unless it is a call whose callee
+    does not name the registry: ``ValueError(...)`` returns the exception
+    raised, and the call's own callee is checked as any call's is.
     """
 
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
         return list(node.decorator_list)
     if isinstance(node, ast.ClassDef):
         return list(node.decorator_list) + [
-            keyword.value for keyword in node.keywords if keyword.arg == "metaclass"
+            keyword.value
+            for keyword in node.keywords
+            if keyword.arg in ("metaclass", None)
+        ]
+    if isinstance(node, ast.Raise):
+        return [
+            part
+            for part in (node.exc, node.cause)
+            if part is not None
+            and not (isinstance(part, ast.Call) and not _mentions(part.func, registry))
         ]
     return []
 
@@ -226,11 +320,28 @@ def _binds_registry(node: ast.AST, registry: str, exempt: set[int]) -> bool:
     return False
 
 
-def _changes_anywhere(node: ast.AST, registry: str, unstored: set[int]) -> bool:
+def _is_bare_copy(node: ast.AST, registry: str) -> bool:
+    """Whether ``node`` is ``registry.copy()``, which returns a new dict."""
+
+    return (
+        isinstance(node, ast.Call)
+        and not node.args
+        and not node.keywords
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "copy"
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == registry
+    )
+
+
+def _changes_anywhere(
+    node: ast.AST, registry: str, unstored: set[int], builtin_len: bool = False
+) -> bool:
     """Whether ``node``, at any level, may rebind or change ``registry``.
 
     ``unstored`` holds the ids of the targets of annotations with no value,
-    which Python reads but does not store into.
+    which Python reads but does not store into. ``builtin_len`` is true when
+    the module leaves ``len`` the builtin (see :func:`_mentions`).
     """
 
     if isinstance(node, ast.Global):
@@ -244,13 +355,15 @@ def _changes_anywhere(node: ast.AST, registry: str, unstored: set[int]) -> bool:
     if isinstance(node, (ast.Subscript, ast.Attribute)):
         # A store or del into whatever an expression naming the registry
         # yields, or into an attribute with its name. The index of the item
-        # stored into is only read, so it may name it; an index inside
-        # node.value counts, since an item can be the registry itself.
+        # stored into goes to the target's __setitem__ as an argument, which
+        # the checker trusts as it trusts any call's, so it may name it; an
+        # index inside node.value counts, since an item can be the registry
+        # itself.
         return (
             not isinstance(node.ctx, ast.Load)
             and id(node) not in unstored
             and (
-                _mentions(node.value, registry)
+                _mentions(node.value, registry, builtin_len)
                 or (isinstance(node, ast.Attribute) and node.attr == registry)
             )
         )
@@ -262,9 +375,16 @@ def _changes_anywhere(node: ast.AST, registry: str, unstored: set[int]) -> bool:
             and callee.value.id == registry
         ):
             return callee.attr not in _READ_ONLY_METHODS
+        # A read of the new dict that registry.copy() returns.
+        if (
+            isinstance(callee, ast.Attribute)
+            and callee.attr in _READ_ONLY_METHODS
+            and _is_bare_copy(callee.value, registry)
+        ):
+            return False
         # The arguments are outside the callee, so a call that receives the
         # registry or an entry is not refused (see the module docstring).
-        return _mentions(callee, registry)
+        return _mentions(callee, registry, builtin_len)
     return False
 
 
@@ -312,21 +432,33 @@ def _other_writes(tree: ast.Module, registry: str, assignment: ast.stmt) -> list
         for node in _module_level(tree)
         if _binds_registry(node, registry, exempt)
     }
+    builtin_len = not _binds_len(tree)
     for node in ast.walk(tree):
-        if _changes_anywhere(node, registry, unstored):
+        if _changes_anywhere(node, registry, unstored, builtin_len):
             lines.add(node.lineno)
-        # A decorator or metaclass naming the registry is a callee that
-        # does, reported at its own line.
+        # A decorator, metaclass or raised class naming the registry is a
+        # callee that does, reported at its own line.
         lines.update(
             callee.lineno
-            for callee in _implicit_callees(node)
-            if _mentions(callee, registry)
+            for callee in _implicit_callees(node, registry)
+            if _mentions(callee, registry, builtin_len)
         )
     return [
         f"{registry} may be rebound or changed at line {line}, so one "
         "statement does not show what it holds"
         for line in sorted(lines)
     ]
+
+
+def _is_mapping_proxy(node: ast.expr) -> bool:
+    """Whether ``node`` is ``MappingProxyType`` or ``types.MappingProxyType``."""
+
+    return _called_name(node) == "MappingProxyType" or (
+        isinstance(node, ast.Attribute)
+        and node.attr == "MappingProxyType"
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "types"
+    )
 
 
 def _is_entry(node: ast.expr, entry: str) -> bool:
@@ -343,7 +475,7 @@ def _entries(
 
     if (
         isinstance(value, ast.Call)
-        and _called_name(value.func) == "MappingProxyType"
+        and _is_mapping_proxy(value.func)
         and len(value.args) == 1
         and not value.keywords
     ):
@@ -410,7 +542,8 @@ def _entries(
 def _parse(source: str | bytes) -> ast.Module:
     """Parse ``source`` as Python would compile it.
 
-    Raises :class:`UnparsedSourceError` when Python would not compile it.
+    Raises :class:`UnparsedSourceError` when Python reports a syntax or
+    encoding error. A resource failure, such as ``MemoryError``, propagates.
     ``ast.parse`` alone accepts some source that ``compile`` refuses, such as
     a repeated keyword argument or a ``return`` outside a function.
     """
@@ -435,11 +568,12 @@ def registry_pins(
 ) -> tuple[dict[int, list[str]], list[str]]:
     """Return each income year's pinned ``field`` values and the problems.
 
-    The first item maps an income year to the ``field`` of every ``entry``
-    call in the registry with that ``income_year``. The second lists what
-    could not be read. Raises :class:`UnparsedSourceError` when Python would
-    not compile the source, ``LookupError`` when it assigns no ``registry``
-    and :class:`UnreadableRegistryError` when the registry has another shape.
+    The first item maps an income year to the ``field`` of every ``entry`` call
+    in the registry with that ``income_year``. The second lists what could not
+    be read. Raises :class:`UnparsedSourceError` when Python reports a syntax
+    or encoding error in the source, ``LookupError`` when it assigns no
+    ``registry`` and :class:`UnreadableRegistryError` when the registry has
+    another shape.
     """
 
     tree = _parse(source)
