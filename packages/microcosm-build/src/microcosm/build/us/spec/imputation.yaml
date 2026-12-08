@@ -5929,6 +5929,15 @@ producer_graph:
       required_scope: asec_source
       tolerated_absence_receipts: []
     - alternatives:
+      - - column: spm_unit_tenure_type
+          entity: spm_unit
+          value_kind: non_null
+      column: '@effective:spm_unit_tenure_type'
+      entity: spm_unit
+      producing_stage: post_clone_input_surface
+      required_scope: asec_source
+      tolerated_absence_receipts: []
+    - alternatives:
       - - column: spm_unit_id
           entity: spm_unit
           value_kind: non_null
