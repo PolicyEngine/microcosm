@@ -147,6 +147,12 @@ _TARGET_SET_DIGEST = (
     "by field"
 )
 
+_TARGET_COMPILATION_WORKERS = (
+    "how many pool workers compiled the targets, their memory limits and "
+    "what the pool did, which depend on the machine and the settings; the "
+    "compiled target values are compared"
+)
+
 #: The fields that are not compared, by file. The first rule that matches
 #: a field names it in the report; key-name rules come after these.
 IGNORED_FIELDS: tuple[IgnoredField, ...] = (
@@ -236,6 +242,18 @@ IGNORED_FIELDS: tuple[IgnoredField, ...] = (
         "calibration_diagnostics.json",
         "build.target_compilation.target_frame_materializer_identity_sha256",
         "a digest of the code that computes target values",
+    ),
+    IgnoredField(
+        "build_record.json",
+        "manifest.dropped.target_compilation_workers",
+        _TARGET_COMPILATION_WORKERS,
+    ),
+    # The diagnostics' build.target_compilation and the build manifest's
+    # gates.target_compilation each hold the same compilation record.
+    IgnoredField(
+        "*",
+        "**.target_compilation.target_compilation_workers",
+        _TARGET_COMPILATION_WORKERS,
     ),
     IgnoredField(
         "final_household_weights.json",

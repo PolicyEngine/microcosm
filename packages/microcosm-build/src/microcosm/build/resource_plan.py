@@ -19,7 +19,13 @@ costs and the plan they ran under:
   would start with them, and how each was found;
 - ``batch_size``: the command's batch or chunk option and its value;
 - ``post_export_workers``: certification's post-export worker plan, when the
-  run scores the written H5.
+  run scores the written H5;
+- ``sample``: the fraction of the households a run on a sample built on, and
+  how many households that is when known (:class:`SampleSize`); a full-size
+  run records none;
+- ``household_limit``: the cap a smoke run put on the households it read,
+  with the option that set it (:class:`HouseholdLimit`); a run without one
+  records none.
 
 The plan is run metadata (decision 1.1 · 1): no output and no output
 comparison depends on it. It goes in the run's first telemetry event
@@ -51,7 +57,9 @@ __all__ = [
     "THREAD_SETTING",
     "THREAD_VARIABLES",
     "BatchSize",
+    "HouseholdLimit",
     "InvocationPlans",
+    "SampleSize",
     "invocation_plans",
     "merged_invocations",
     "read_invocation_plans",
@@ -98,6 +106,78 @@ class BatchSize:
         return {"option": self.option, "value": self.value}
 
 
+@dataclass(frozen=True)
+class SampleSize:
+    """The sample a run built on, for a run on part of its households.
+
+    The per-stage cost model (tracker task 2.6 · 1) keeps a sample run's
+    figures apart from full-size runs'; a run whose plan records no sample is
+    full-size.
+
+    Attributes:
+        fraction: The fraction of the households the run built on, above 0
+            and below 1.
+        households: How many households the sample holds, ``None`` when the
+            run does not know before it loads them.
+    """
+
+    fraction: float
+    households: int | None = None
+
+    def __post_init__(self) -> None:
+        fraction = self.fraction
+        if (
+            isinstance(fraction, bool)
+            or not isinstance(fraction, int | float)
+            or not 0 < fraction < 1
+        ):
+            raise ValueError(
+                f"A sample's fraction is above 0 and below 1, not {fraction!r}."
+            )
+        households = self.households
+        if households is not None and (
+            isinstance(households, bool)
+            or not isinstance(households, int)
+            or households < 0
+        ):
+            raise ValueError(
+                f"A sample's household count is a whole number, not {households!r}."
+            )
+
+    def record(self) -> dict[str, object]:
+        return {"fraction": float(self.fraction), "households": self.households}
+
+
+@dataclass(frozen=True)
+class HouseholdLimit:
+    """A smoke run's cap on the households it reads, as its option sets it.
+
+    The per-stage cost model (tracker task 2.6 · 1) leaves such a run out:
+    its figures are not a full build's, and no fraction says how much
+    smaller it is.
+
+    Attributes:
+        option: The option that set the cap, such as
+            ``--asec-max-households``. A cap an input file was built with
+            names that input first, as in ``staging --max-households``.
+        households: The value it was given. The plan records the value as
+            given, so it never stops a build; the command checks it.
+    """
+
+    option: str
+    households: int
+
+    def __post_init__(self) -> None:
+        households = self.households
+        if isinstance(households, bool) or not isinstance(households, int):
+            raise ValueError(
+                f"A household limit is a whole number, not {households!r}."
+            )
+
+    def record(self) -> dict[str, object]:
+        return {"option": self.option, "households": self.households}
+
+
 def _setting_source(
     options: object | None,
     attribute: str,
@@ -134,6 +214,8 @@ def resource_plan(
     environment: Mapping[str, str] | None = None,
     batch_size: BatchSize | None = None,
     post_export_workers: Mapping[str, object] | None = None,
+    sample: SampleSize | None = None,
+    household_limit: HouseholdLimit | None = None,
 ) -> dict[str, object]:
     """The plan of one run, as JSON-ready run metadata.
 
@@ -149,6 +231,10 @@ def resource_plan(
         post_export_workers: The post-export worker plan
             (``PostExportWorkerPlan.record()``), for a run that scores the
             written H5.
+        sample: The sample a run on part of its households built on; a
+            full-size run records none.
+        household_limit: The cap a smoke run put on the households it read;
+            a run without one records none.
     """
     environment = os.environ if environment is None else environment
     plan: dict[str, object] = {
@@ -189,6 +275,10 @@ def resource_plan(
     }
     if post_export_workers is not None:
         plan["post_export_workers"] = dict(post_export_workers)
+    if sample is not None:
+        plan["sample"] = sample.record()
+    if household_limit is not None:
+        plan["household_limit"] = household_limit.record()
     return plan
 
 

@@ -26,6 +26,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from microcosm.build.us_runtime.household_batch_files import (
+    HouseholdBatchFileError,
+    HouseholdBatchFiles,
+)
 from microcosm.frame import Frame, WeightKind, Weights
 from microcosm.frame.units import US_SCHEMA
 from test_support.microcosm_build.us_post_export_batch_files import assert_same_batch
@@ -225,7 +229,7 @@ def test_a_batch_file_whose_bytes_changed_is_refused(builder, tmp_path) -> None:
     try:
         first_file = sorted(scorer.batch_directory.iterdir())[0]
         first_file.write_bytes(first_file.read_bytes() + b"changed")
-        with pytest.raises(builder.PostExportBatchFileError, match="SHA-256"):
+        with pytest.raises(HouseholdBatchFileError, match="SHA-256"):
             scorer._score([_AGE_KEY], label="age")
     finally:
         scorer.close()
@@ -235,7 +239,7 @@ def test_a_missing_batch_file_is_refused(builder, tmp_path) -> None:
     scorer = _open_scorer(builder, _nested_frame(), tmp_path)
     try:
         sorted(scorer.batch_directory.iterdir())[-1].unlink()
-        with pytest.raises(builder.PostExportBatchFileError, match="cannot be read"):
+        with pytest.raises(HouseholdBatchFileError, match="cannot be read"):
             scorer._score([_AGE_KEY], label="age")
     finally:
         scorer.close()
@@ -269,7 +273,7 @@ def test_a_holdout_raises_a_refused_batch_file_instead_of_reporting_it(
     try:
         first_file = sorted(scorer.batch_directory.iterdir())[0]
         first_file.write_bytes(first_file.read_bytes() + b"changed")
-        with pytest.raises(builder.PostExportBatchFileError):
+        with pytest.raises(HouseholdBatchFileError):
             getattr(builder, writer)(
                 release_dir=release_dir,
                 dataset_path=scorer.dataset_path,
@@ -300,7 +304,7 @@ def test_the_merged_baseline_pass_raises_a_changed_batch_file_without_falling_ba
         first_file = sorted(scorer.batch_directory.iterdir())[0]
         first_file.write_bytes(first_file.read_bytes() + b"changed")
         capsys.readouterr()
-        with pytest.raises(builder.PostExportBatchFileError, match="SHA-256"):
+        with pytest.raises(HouseholdBatchFileError, match="SHA-256"):
             scorer.open_consumer("first_consumer", _MERGED_PLANS["first_consumer"])
         out = capsys.readouterr().out
         assert "merged baseline plan failed" not in out
@@ -332,7 +336,7 @@ def test_the_merged_baseline_pass_raises_a_batch_file_it_could_not_read_once(
             return real_read_bytes(path)
 
         monkeypatch.setattr(Path, "read_bytes", read_bytes_failing_once)
-        with pytest.raises(builder.PostExportBatchFileError, match="cannot be read"):
+        with pytest.raises(HouseholdBatchFileError, match="cannot be read"):
             scorer.open_consumer("first_consumer", _MERGED_PLANS["first_consumer"])
         assert failed_reads == [first_file]
     finally:
@@ -346,7 +350,7 @@ def test_a_pass_frees_each_batch_before_it_reads_the_next(
     batch is freed (the batch engine holds its own copy of the data) before
     the next batch's file is read."""
 
-    batch_files = builder._PostExportBatchFiles
+    batch_files = HouseholdBatchFiles
     read_batch = batch_files.__getitem__
     served: list[weakref.ref] = []
     alive_at_each_read: list[int] = []

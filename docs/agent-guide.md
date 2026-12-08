@@ -431,7 +431,12 @@ overrides, and the build manifest records it); a build that declared
 final checks refused it after scoring, which keeps its manifests).
 `tools/run_uk_cut.py`
 ([uk-cut-anyone.md](uk-cut-anyone.md)) runs a UK national cut's steps in
-order from one checkout, each skipped once its outputs exist and verify. It
+order from one checkout, each skipped once its outputs exist and verify.
+After the comparison with the reference it scores HMRC's ready-reckoner
+changes on the candidate (`tools/validate_uk_reforms.py`, reforms in
+`microcosm/build/uk/hmrc_ready_reckoner_reforms.json`) into
+`reform_validation.json`, which certification schema 4 requires complete and
+the assembled release carries. It
 fetches each input by its pin; the three conditioned atomic-area supports
 come from `policyengine/microcosm-uk-build-inputs`, under the sha256 of their
 `sources.yaml` pins. Its `dense-spine` command builds only the dense line's
@@ -474,7 +479,11 @@ with `tools/compare_us_sample_builds.py`. Running it starts two data builds,
 so it needs the operator's go-ahead; see the runbook's "Comparing two
 commits".
 
-The US fiscal-refresh builder scores its written H5 in household batches,
+The US fiscal-refresh builder compiles its targets, and its export audit
+the export's, in the shared worker pool when the machine has room, unless
+`MICROCOSM_TARGET_COMPILATION_WORKERS=serial` (see [the release build
+rule](us-release-build-rule.md#target-compilation-in-the-worker-pool)).
+It scores its written H5 in household batches,
 with the reform passes in the shared worker pool unless
 `MICROCOSM_POST_EXPORT_WORKERS=serial`
 (see [the release build rule](us-release-build-rule.md#post-export-scoring)).
