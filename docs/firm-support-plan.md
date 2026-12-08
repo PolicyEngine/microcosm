@@ -354,29 +354,34 @@ and input tax come from fixtures under the pre-registered fallback. On seeds
   shut.
 
 VAT registration by sector. Tier 2 step T9a
-(`uk_runtime/firm_registration_by_sector.py`, `firms/registration_by_group.py`)
-is an opt-in flag, `vat_registration_by_sector`; the default build is
-unchanged. Before the solve it sets each frame firm's VAT registration
-propensity by HMRC turnover band and SIC division, raked on base weights so
-that each division's registered traders equal HMRC's count for it. Divisions
-with more HMRC traders than frame firms (retail and seven small ones) are set
-to 1, and the bands carry the traders they cannot hold. After the solve the
-registered flag is drawn by band and division. It adds no target. On thinned
-builds of seeds 42-44 it fails its pre-registered pass line on one line: the
-ONS population score is 0.9963-0.9979, below the 0.9985 floor. On every other
-line it passes:
+(`uk_runtime/firm_registration_by_sector.py`,
+`firms/registration_by_group.py`) is an opt-in flag,
+`vat_registration_by_sector`; the default build is unchanged. Before the solve
+it sets each frame firm's VAT registration propensity by HMRC turnover band
+and SIC division, raked on base weights so that each division's registered
+traders equal HMRC's count for it. Divisions whose HMRC traders, net of
+out-of-frame traders, exceed their frame firms (retail and seven small ones)
+are set to 1, and the bands carry the traders they cannot hold. Six divisions
+with HMRC traders but no frame row (475 traders) cannot be set. After the
+solve the registered flag is drawn by band and division. The other draws made
+after the solve always use the final weights, so they change with them. It
+adds no target. On thinned builds of seeds 42-44 it fails one line of its
+pre-registered pass line: the ONS population score is 0.9963-0.9979, below the
+0.9985 floor. It passes the others:
 
 - the weight budget: p99 of final over base weight 1.93-1.97, against limits
-  of 2.66-2.70;
-- 15 of the 16 industry groups other than retail come within 10% of ONS
-  counts, against 5 on the reference builds;
-- retail falls from 2.02 to 1.42 times ONS, and health rises from 0.15 to
-  0.54-0.57 times ONS;
+  of 2.66-2.70 (the maximum ratio rises, to 9.9-11.5 from 9.4-10.2, inside its
+  limit);
+- industry-group counts: 15 of the 16 groups other than retail come within 10%
+  of ONS counts, against 5 on the reference builds;
 - VAT by band, corporation tax and Employment Allowance claimants stay in
-  band, and no tax total moves by more than about 2%.
+  band.
 
-The flag stays opt-in and unused. The track's baseline stays the reference
-builds, and T9b is not run, gate shut.
+Retail, the named residual, falls from 2.02 to 1.42 times ONS. Health rises
+from 0.15 to 0.54-0.57 times ONS, below its pre-written range. No tax total
+moves by more than about 2% against the reference builds. The flag stays
+opt-in and unused. The track's baseline stays the reference builds, T9b is not
+run, gate shut, and CT payers by section become a named residual at T11.
 
 The other policyengine-uk firm inputs (capital expenditure, the other
 pay-distribution inputs and several flags) wait for sources.
