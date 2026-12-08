@@ -227,6 +227,15 @@ def _make_aca_people() -> pd.DataFrame:
                 False,
                 False,
             ],
+            "reported_has_unsubsidized_marketplace_health_coverage_at_interview": [
+                False,
+                False,
+                False,
+                False,
+                False,
+                False,
+                False,
+            ],
         }
     )
 
@@ -238,10 +247,15 @@ def _make_aca_tax_units() -> pd.DataFrame:
             "state_fips": ["01", "01", "01", "01", "02", "02"],
             "tax_unit_weight": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
             "household_weight": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+            "aca_unsubsidized_person_weight": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
             "stable_tax_unit_draw": [0.90, 0.95, 0.10, 0.20, 0.80, 0.30],
             "aca_magi_fraction": [1.25, 1.25, 1.25, 1.25, 1.25, 1.25],
+            "aca_magi": [20_000.0, 20_000.0, 20_000.0, 20_000.0, 20_000.0, 20_000.0],
+            "aca_fpg": [16_000.0, 16_000.0, 16_000.0, 16_000.0, 16_000.0, 16_000.0],
             "aca_take_up_rate": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            "aca_unsubsidized_take_up_rate": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
             "is_aca_ptc_eligible": [True, True, True, True, True, True],
+            "is_aca_unsubsidized_eligible": [False, False, False, False, False, False],
             "health_insurance_premiums_without_medicare_part_b": [
                 0.0,
                 300.0,
@@ -253,6 +267,7 @@ def _make_aca_tax_units() -> pd.DataFrame:
             "assigned_aca_ptc": [0.0, 200.0, 200.0, 0.0, 0.0, 100.0],
             "weighted_assigned_aca_ptc": [0.0, 200.0, 200.0, 0.0, 0.0, 100.0],
             "slcsp": [0.0, 500.0, 500.0, 500.0, 0.0, 500.0],
+            "aca_ptc_slcsp": [0.0, 500.0, 500.0, 500.0, 0.0, 500.0],
         }
     )
 
@@ -262,6 +277,15 @@ def _make_aca_state_targets() -> pd.DataFrame:
         {
             "state_fips": ["01", "02"],
             "target": [2.0, 1.0],
+        }
+    )
+
+
+def _make_aca_unsub_targets() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "state_fips": ["01", "02"],
+            "target": [0.0, 0.0],
         }
     )
 
@@ -553,6 +577,7 @@ def test_us_aca_selected_plan_ratio_uses_neutral_defaults_and_clips() -> None:
             "cps_person": _make_aca_people(),
             "tax_unit": _make_aca_tax_units(),
             "cms_aca_aptc_recipients_by_state": _make_aca_state_targets(),
+            "cms_aca_unsubsidized_consumers_by_state": _make_aca_unsub_targets(),
         },
         operation_handlers=us_aca_source_operation_handlers(),
         config=SourceRuntimeConfig(seed=42, target_year=2024),
@@ -565,6 +590,7 @@ def test_us_aca_selected_plan_ratio_uses_neutral_defaults_and_clips() -> None:
     assert ratios.loc[10] == 1.0
     assert ratios.loc[20] == 1.0
     assert ratios.loc[30] == 0.8
+    assert ratios.loc[40] == 1.0
     assert ratios.loc[50] == 1.0
     assert ratios.loc[60] == 0.5
     assert ratios.nunique() > 1
@@ -579,6 +605,7 @@ def test_us_aca_marketplace_stage_runs_through_expression_calibration() -> None:
             "cps_person": _make_aca_people(),
             "tax_unit": _make_aca_tax_units(),
             "cms_aca_aptc_recipients_by_state": _make_aca_state_targets(),
+            "cms_aca_unsubsidized_consumers_by_state": _make_aca_unsub_targets(),
             "cms_aca_bronze_aptc_consumers_by_state": _make_aca_bronze_targets(),
         },
         operation_handlers=us_aca_source_operation_handlers(),
@@ -706,6 +733,7 @@ def test_us_aca_take_up_calibration_uses_aca_fill_draw_and_ignores_soi_ptc_table
             "cps_person": people,
             "tax_unit": tax_units,
             "cms_aca_aptc_recipients_by_state": cms_targets,
+            "cms_aca_unsubsidized_consumers_by_state": _make_aca_unsub_targets(),
             "irs_soi_premium_tax_credit_returns_by_state": soi_return_targets,
             "irs_soi_premium_tax_credit_amount_by_state": soi_amount_targets,
         },
@@ -739,6 +767,10 @@ def test_us_aca_bronze_calibration_restricts_domain_to_selected_takers() -> None
                 False,
                 False,
             ],
+            "reported_has_unsubsidized_marketplace_health_coverage_at_interview": [
+                False,
+                False,
+            ],
         }
     )
     tax_units = pd.DataFrame(
@@ -747,17 +779,23 @@ def test_us_aca_bronze_calibration_restricts_domain_to_selected_takers() -> None
             "state_fips": ["01", "01"],
             "tax_unit_weight": [1.0, 1.0],
             "household_weight": [1.0, 1.0],
+            "aca_unsubsidized_person_weight": [0.0, 0.0],
             # Unit 10 (125% FPL, raw draw 0.60) wins ACA take-up;
             # Unit 20 (450% FPL, raw draw 0.10) has lower raw draw AND positive
             # potential PTC, so an unrestricted domain would misassign Bronze to 20.
             "stable_tax_unit_draw": [0.60, 0.10],
             "aca_magi_fraction": [1.25, 4.50],
+            "aca_magi": [20_000.0, 72_000.0],
+            "aca_fpg": [16_000.0, 16_000.0],
             "aca_take_up_rate": [0.0, 0.0],
+            "aca_unsubsidized_take_up_rate": [0.0, 0.0],
             "is_aca_ptc_eligible": [True, True],
+            "is_aca_unsubsidized_eligible": [False, False],
             "health_insurance_premiums_without_medicare_part_b": [500.0, 500.0],
             "assigned_aca_ptc": [500.0, 500.0],
             "weighted_assigned_aca_ptc": [500.0, 500.0],
             "slcsp": [1000.0, 1000.0],
+            "aca_ptc_slcsp": [1000.0, 1000.0],
         }
     )
     result = run_source_stage(
@@ -767,6 +805,9 @@ def test_us_aca_bronze_calibration_restricts_domain_to_selected_takers() -> None
             "tax_unit": tax_units,
             "cms_aca_aptc_recipients_by_state": pd.DataFrame(
                 {"state_fips": ["01"], "target": [1.0]}
+            ),
+            "cms_aca_unsubsidized_consumers_by_state": pd.DataFrame(
+                {"state_fips": ["01"], "target": [0.0]}
             ),
             "cms_aca_bronze_aptc_consumers_by_state": pd.DataFrame(
                 {"state_fips": ["01"], "target": [1.0]}
@@ -780,6 +821,130 @@ def test_us_aca_bronze_calibration_restricts_domain_to_selected_takers() -> None
     assert bool(result.loc[20, "takes_up_aca_if_eligible"]) is False
     assert float(result.loc[10, "selected_marketplace_plan_benchmark_ratio"]) < 1.0
     assert float(result.loc[20, "selected_marketplace_plan_benchmark_ratio"]) == 1.0
+
+
+def test_us_aca_unsubsidized_calibration_op4_guard_and_option_e1_columns() -> None:
+    """PR MC1: unsubsidized NOW_MRKUN anchoring + state calibration, monotonicity
+    takes_up_aca_if_eligible |= takes_up_unsubsidized_aca_marketplace, Op 4 guard
+    preserving benchmark_ratio == 1.0 for off-domain $0-PTC units, and exact
+    float32 Option E1 columns."""
+    stage = US_SOURCE_MANIFEST.stage_map()["aca_marketplace_inputs"]
+    people = pd.DataFrame(
+        {
+            "person_id": [1, 2, 3, 4, 5],
+            "tax_unit_id": [10, 20, 30, 40, 50],
+            "has_marketplace_health_coverage_at_interview": [
+                True,
+                False,
+                True,
+                False,
+                False,
+            ],
+            "reported_has_subsidized_marketplace_health_coverage_at_interview": [
+                True,
+                False,
+                False,
+                False,
+                False,
+            ],
+            "reported_has_unsubsidized_marketplace_health_coverage_at_interview": [
+                False,
+                False,
+                True,
+                False,
+                False,
+            ],
+        }
+    )
+    # 10, 20: on-domain subsidized (target=1 -> anchored 10 wins, 20 non-taker)
+    # 30, 40, 50: off-domain $0-PTC unsubsidized-eligible (target=2 -> anchored 30
+    # + lowest-draw 40 win; 50 non-buyer; ALL THREE have $0 reported premium so
+    # an unguarded Op 4 would corrupt them to 0.50!).
+    tax_units = pd.DataFrame(
+        {
+            "tax_unit_id": [10, 20, 30, 40, 50],
+            "state_fips": ["01", "01", "01", "01", "01"],
+            "tax_unit_weight": [1.0, 1.0, 0.0, 0.0, 0.0],
+            "household_weight": [1.0, 1.0, 1.0, 1.0, 1.0],
+            "aca_unsubsidized_person_weight": [0.0, 0.0, 1.0, 1.0, 1.0],
+            "stable_tax_unit_draw": [0.90, 0.10, 0.95, 0.15, 0.85],
+            "aca_magi_fraction": [1.50, 1.50, 5.00, 5.00, 0.80],
+            "aca_magi": [24_000.0, 24_000.0, 80_000.0, 80_000.0, 12_800.0],
+            "aca_fpg": [16_000.0, 16_000.0, 16_000.0, 16_000.0, 16_000.0],
+            "aca_take_up_rate": [0.0, 0.0, 0.0, 0.0, 0.0],
+            "aca_unsubsidized_take_up_rate": [0.0, 0.0, 0.0, 0.0, 0.0],
+            "is_aca_ptc_eligible": [True, True, False, False, False],
+            "is_aca_unsubsidized_eligible": [False, False, True, True, True],
+            "health_insurance_premiums_without_medicare_part_b": [
+                100.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+            ],
+            "assigned_aca_ptc": [300.0, 300.0, 0.0, 0.0, 0.0],
+            "weighted_assigned_aca_ptc": [300.0, 300.0, 0.0, 0.0, 0.0],
+            "slcsp": [500.0, 500.0, 500.0, 500.0, 500.0],
+            "aca_ptc_slcsp": [500.0, 500.0, 500.0, 500.0, 500.0],
+        }
+    )
+    result = run_source_stage(
+        stage,
+        tables={
+            "cps_person": people,
+            "tax_unit": tax_units,
+            "cms_aca_aptc_recipients_by_state": pd.DataFrame(
+                {"state_fips": ["01"], "target": [1.0]}
+            ),
+            "cms_aca_unsubsidized_consumers_by_state": pd.DataFrame(
+                {"state_fips": ["01"], "target": [2.0]}
+            ),
+        },
+        operation_handlers=us_aca_source_operation_handlers(),
+        config=SourceRuntimeConfig(seed=42, target_year=2024),
+        stop_after="support_clip",
+    ).set_index("tax_unit_id")
+
+    assert result["takes_up_unsubsidized_aca_marketplace"].to_dict() == {
+        10: False,
+        20: False,
+        30: True,
+        40: True,
+        50: False,
+    }
+    assert result["takes_up_aca_if_eligible"].to_dict() == {
+        10: True,
+        20: False,
+        30: True,
+        40: True,
+        50: False,
+    }
+    # Op 4 guard: on-domain taker 10 gets (100+300)/500 = 0.8; ALL non-takers
+    # and ALL off-domain $0-PTC units (including unsubsidized buyers 30 & 40)
+    # keep neutral 1.0 instead of being corrupted to 0.50.
+    assert result.loc[10, "selected_marketplace_plan_benchmark_ratio"] == pytest.approx(
+        0.8
+    )
+    for uid in (20, 30, 40, 50):
+        assert result.loc[uid, "selected_marketplace_plan_benchmark_ratio"] == 1.0
+
+    for col in (
+        "aca_take_up_draw",
+        "aca_take_up_reference_probability",
+        "aca_take_up_reference_net_premium_share",
+        "aca_take_up_reference_coshare",
+    ):
+        assert result[col].dtype == np.float32
+    assert (
+        (result["aca_take_up_draw"] < result["aca_take_up_reference_probability"])
+        == result["takes_up_aca_if_eligible"]
+    ).all()
+    assert result.loc[50, "aca_take_up_reference_probability"] == pytest.approx(
+        0.02, abs=1e-6
+    )
+    assert result.loc[30, "aca_take_up_reference_coshare"] == pytest.approx(
+        1.0, abs=1e-6
+    )
 
 
 def test_us_aca_require_draw_refuses_unprepared_bare_operations() -> None:

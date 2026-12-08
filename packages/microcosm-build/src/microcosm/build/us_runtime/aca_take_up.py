@@ -63,11 +63,19 @@ __all__ = [
     "CMS_ACA_OEP_2024_FPL_BANDS_PACKAGE",
     "CMS_ACA_OEP_2024_FPL_BANDS_RESOURCE",
     "CMS_ACA_OEP_2024_FPL_BANDS_SHA256",
+    "MIN_CELL_ROWS_FOR_STATE_BAND_RATE",
+    "OFF_DOMAIN_BASE_RATE",
+    "OFF_DOMAIN_LT_100_BASE_RATE",
     "US_ACA_ABOVE_400_FPL_BANDS",
     "US_ACA_FPL_BANDS",
     "US_ACA_FPL_UNKNOWN_BAND",
+    "US_ACA_PRICE_RESPONSE_OUTPUT_COLUMNS",
+    "US_ACA_UNSUBSIDIZED_TARGET_TABLE",
     "classify_aca_fpl_band",
+    "derive_us_aca_price_response_inputs",
+    "derive_us_aca_price_response_inputs_from_manifest",
     "load_cms_aca_oep_2024_fpl_bands",
+    "load_cms_aca_oep_2024_unsubsidized_state_targets",
     "prepare_us_aca_fpl_fill_draws_from_manifest",
     "us_aca_fpl_fill_propensity",
     "us_aca_source_operation_handlers",
@@ -98,8 +106,30 @@ US_ACA_FPL_BANDS: tuple[str, ...] = (
 US_ACA_ABOVE_400_FPL_BANDS: tuple[str, ...] = ("400_500", "gt_500")
 US_ACA_FPL_UNKNOWN_BAND = "unknown"
 
+#: Option E1 off-domain baseline reference take-up probability for <100% FPL
+#: (coverage gap) tax units.
+OFF_DOMAIN_LT_100_BASE_RATE = 0.02
+#: Option E1 off-domain baseline reference take-up probability for >=100% FPL
+#: (e.g. >400% FPL $0-PTC) tax units.
+OFF_DOMAIN_BASE_RATE = 0.06
+#: Minimum on-domain tax-unit row count per (state_fips, aca_fpl_band) cell
+#: before falling back to the achieved national FPL-band rate.
+MIN_CELL_ROWS_FOR_STATE_BAND_RATE = 10
+
+US_ACA_PRICE_RESPONSE_OUTPUT_COLUMNS: tuple[str, ...] = (
+    "aca_take_up_draw",
+    "aca_take_up_reference_probability",
+    "aca_take_up_reference_net_premium_share",
+    "aca_take_up_reference_coshare",
+)
+US_ACA_UNSUBSIDIZED_TARGET_TABLE = "cms_aca_unsubsidized_consumers_by_state"
+
 _MIN_POSITIVE_PROPENSITY = 1e-6
 _MAX_POSITIVE_PROPENSITY = 1e12
+_P_REF_BOUNDARY_MARGIN = 1e-5
+_MIN_FEASIBLE_TAKER_P_REF = 1e-4
+_MAX_FEASIBLE_NONTAKER_P_REF = 1.0 - 1e-4
+_FLOAT32_BELOW_ONE = float(np.nextafter(np.float32(1.0), np.float32(0.0)))
 
 
 @lru_cache(maxsize=1)
@@ -121,6 +151,36 @@ def _load_cms_aca_oep_2024_fpl_bands_cached() -> dict[str, Any]:
 def load_cms_aca_oep_2024_fpl_bands() -> dict[str, Any]:
     """Load an isolated copy of the verified CMS 2024 OEP FPL-band table."""
     return copy.deepcopy(_load_cms_aca_oep_2024_fpl_bands_cached())
+
+
+def load_cms_aca_oep_2024_unsubsidized_state_targets(
+    fpl_bands_table: Mapping[str, Any] | None = None,
+) -> pd.DataFrame:
+    """Derive per-state CMS 2024 OEP unsubsidized QHP targets (QHP - APTC)."""
+    table = (
+        _load_cms_aca_oep_2024_fpl_bands_cached()
+        if fpl_bands_table is None
+        else fpl_bands_table
+    )
+    states_data: Mapping[str, Mapping[str, Any]] = table["states"]
+    rows: list[dict[str, object]] = []
+    for raw_state in sorted(states_data):
+        entry = states_data[raw_state]
+        qhp = int(entry["qhp_consumers"])
+        aptc = int(entry["aptc_consumers"])
+        unsubsidized = qhp - aptc
+        if unsubsidized < 0:
+            raise ValueError(
+                f"CMS 2024 OEP state {raw_state!r} has qhp_consumers ({qhp}) "
+                f"< aptc_consumers ({aptc})."
+            )
+        rows.append(
+            {
+                "state_fips": str(raw_state).strip().zfill(2),
+                "target": float(unsubsidized),
+            }
+        )
+    return pd.DataFrame(rows)
 
 
 def classify_aca_fpl_band(aca_magi_fraction: np.ndarray | pd.Series) -> np.ndarray:
@@ -931,6 +991,526 @@ def prepare_us_aca_fpl_fill_draws_from_manifest(
     return result
 
 
+def _safe_below_f32(bound: np.ndarray, floor: np.ndarray) -> np.ndarray:
+    bound_f32 = np.asarray(bound, dtype=np.float32)
+    floor_f32 = np.asarray(floor, dtype=np.float32)
+    span = np.maximum(
+        np.float64(0.0),
+        bound_f32.astype(np.float64) - floor_f32.astype(np.float64),
+    )
+    margin = np.minimum(_P_REF_BOUNDARY_MARGIN, 0.1 * span)
+    candidate = (bound_f32.astype(np.float64) - margin).astype(np.float32)
+    stepped = np.nextafter(bound_f32, np.float32(0.0))
+    out = np.where(candidate < bound_f32, candidate, stepped)
+    return np.maximum(out, floor_f32)
+
+
+def _safe_above_f32(bound: np.ndarray) -> np.ndarray:
+    bound_f32 = np.asarray(bound, dtype=np.float32)
+    span = np.maximum(
+        np.float64(0.0),
+        _FLOAT32_BELOW_ONE - bound_f32.astype(np.float64),
+    )
+    margin = np.minimum(_P_REF_BOUNDARY_MARGIN, 0.1 * span)
+    candidate = (bound_f32.astype(np.float64) + margin).astype(np.float32)
+    stepped = np.nextafter(bound_f32, np.float32(1.0))
+    out = np.where(candidate > bound_f32, candidate, stepped)
+    return np.minimum(out, np.float32(_FLOAT32_BELOW_ONE))
+
+
+def _weighted_midpoint_ranks(
+    indices: np.ndarray,
+    primary_key: np.ndarray,
+    secondary_key: np.ndarray,
+    tie_key: np.ndarray,
+    weights: np.ndarray,
+) -> np.ndarray:
+    """Return weighted midpoint CDF ranks in ``(0, 1)`` for ``indices``."""
+    count = len(indices)
+    if count == 0:
+        return np.empty(0, dtype=np.float64)
+    order = np.lexsort((tie_key[indices], secondary_key[indices], primary_key[indices]))
+    w_sorted = weights[indices[order]]
+    total_w = float(w_sorted.sum())
+    if np.isfinite(total_w) and total_w > 0.0:
+        cum_w = np.cumsum(w_sorted)
+        sorted_ranks = (cum_w - 0.5 * w_sorted) / total_w
+    else:
+        sorted_ranks = (np.arange(count, dtype=np.float64) + 0.5) / float(count)
+    sorted_ranks = np.clip(sorted_ranks, 0.0, 1.0)
+    ranks = np.empty(count, dtype=np.float64)
+    ranks[order] = sorted_ranks
+    return ranks
+
+
+def _finite_float_array(
+    frame: pd.DataFrame, column: str, *, allow_negative: bool = True
+) -> np.ndarray:
+    values = pd.to_numeric(frame[column], errors="coerce").to_numpy(dtype=np.float64)
+    if not np.isfinite(values).all():
+        raise ValueError(
+            f"ACA price-response input {column!r} contains null or non-finite values."
+        )
+    if not allow_negative and (values < 0.0).any():
+        raise ValueError(
+            f"ACA price-response input {column!r} contains negative values."
+        )
+    return values
+
+
+def derive_us_aca_price_response_inputs(
+    tax_unit: pd.DataFrame,
+    *,
+    on_domain_column: str = "is_aca_ptc_eligible",
+    takes_up_subsidized_column: str = "takes_up_aca_if_eligible",
+    takes_up_unsubsidized_column: str = "takes_up_unsubsidized_aca_marketplace",
+    subsidized_anchor_column: str = (
+        "reported_has_subsidized_marketplace_health_coverage_at_interview"
+    ),
+    unsubsidized_anchor_column: str = (
+        "reported_has_unsubsidized_marketplace_health_coverage_at_interview"
+    ),
+    state_column: str = "state_fips",
+    fpl_band_column: str = "aca_fpl_band",
+    weight_column: str = "tax_unit_weight",
+    unsubsidized_weight_column: str = "aca_unsubsidized_person_weight",
+    base_draw_column: str = "stable_tax_unit_draw",
+    fill_draw_column: str = "aca_fill_draw",
+    slcsp_column: str = "aca_ptc_slcsp",
+    ptc_column: str = "assigned_aca_ptc",
+    magi_column: str = "aca_magi",
+    fpg_column: str = "aca_fpg",
+    off_domain_base_rate: float = OFF_DOMAIN_BASE_RATE,
+    off_domain_lt_100_base_rate: float = OFF_DOMAIN_LT_100_BASE_RATE,
+    min_cell_rows: int = MIN_CELL_ROWS_FOR_STATE_BAND_RATE,
+) -> pd.DataFrame:
+    """Enforce subsidized/unsubsidized monotonicity and emit Option E1 columns.
+
+    Enforces ``takes_up_aca_if_eligible |= takes_up_unsubsidized_aca_marketplace``
+    (preserving on-domain 2024 APTC rows bit-for-bit because the unsubsidized
+    domain is strictly disjoint from ``on_domain``) and writes the four
+    ``float32`` Option E1 tax-unit inputs consumed by
+    ``policyengine_us.variables.gov.aca.effective_takes_up_aca``:
+
+    - ``aca_take_up_draw`` in ``[0, 1)``
+    - ``aca_take_up_reference_probability`` in ``[0, 1]``
+    - ``aca_take_up_reference_net_premium_share`` in ``[0, 1]``
+    - ``aca_take_up_reference_coshare`` in ``[0, 1]``
+    """
+    if not (0.0 < off_domain_base_rate < 1.0):
+        raise ValueError(
+            "off_domain_base_rate must lie strictly in (0, 1), got "
+            f"{off_domain_base_rate!r}."
+        )
+    if not (0.0 < off_domain_lt_100_base_rate < 1.0):
+        raise ValueError(
+            "off_domain_lt_100_base_rate must lie strictly in (0, 1), got "
+            f"{off_domain_lt_100_base_rate!r}."
+        )
+    if min_cell_rows < 1:
+        raise ValueError(f"min_cell_rows must be >= 1, got {min_cell_rows!r}.")
+
+    required = [
+        on_domain_column,
+        takes_up_subsidized_column,
+        takes_up_unsubsidized_column,
+        state_column,
+        fpl_band_column,
+        weight_column,
+        base_draw_column,
+        fill_draw_column,
+        slcsp_column,
+        ptc_column,
+        magi_column,
+        fpg_column,
+    ]
+    missing = [column for column in required if column not in tax_unit.columns]
+    if missing:
+        raise ValueError(
+            f"ACA price-response derivation requires tax_unit column(s): {missing}."
+        )
+
+    n = len(tax_unit)
+    result = tax_unit.copy(deep=True)
+    if n == 0:
+        result[takes_up_subsidized_column] = np.empty(0, dtype=bool)
+        for col in US_ACA_PRICE_RESPONSE_OUTPUT_COLUMNS:
+            result[col] = np.empty(0, dtype=np.float32)
+        return result
+
+    states = _normalize_state_fips(result[state_column])
+    bands = _normalize_fpl_bands(result[fpl_band_column])
+    on_domain = result[on_domain_column].fillna(False).to_numpy(dtype=bool)
+    takes_up_sub = result[takes_up_subsidized_column].fillna(False).to_numpy(dtype=bool)
+    takes_up_unsub = (
+        result[takes_up_unsubsidized_column].fillna(False).to_numpy(dtype=bool)
+    )
+    if (on_domain & takes_up_unsub).any():
+        raise ValueError(
+            "takes_up_unsubsidized_aca_marketplace must be False on positive-PTC "
+            "on-domain tax units so 2024 APTC take-up remains invariant."
+        )
+
+    if subsidized_anchor_column in result.columns:
+        anchored_sub = (
+            result[subsidized_anchor_column].fillna(False).to_numpy(dtype=bool)
+        )
+    else:
+        anchored_sub = np.zeros(n, dtype=bool)
+    if unsubsidized_anchor_column in result.columns:
+        anchored_unsub = (
+            result[unsubsidized_anchor_column].fillna(False).to_numpy(dtype=bool)
+        )
+    else:
+        anchored_unsub = np.zeros(n, dtype=bool)
+
+    weights = _finite_float_array(result, weight_column, allow_negative=False)
+    if unsubsidized_weight_column in result.columns:
+        unsub_weights = _finite_float_array(
+            result, unsubsidized_weight_column, allow_negative=False
+        )
+    else:
+        unsub_weights = weights
+    u_base = np.clip(
+        _finite_float_array(result, base_draw_column, allow_negative=False),
+        0.0,
+        1.0,
+    )
+    fill_draw = _finite_float_array(result, fill_draw_column, allow_negative=False)
+    slcsp_raw = _finite_float_array(result, slcsp_column, allow_negative=True)
+    ptc_raw = _finite_float_array(result, ptc_column, allow_negative=True)
+    magi_raw = _finite_float_array(result, magi_column, allow_negative=True)
+    fpg_raw = _finite_float_array(result, fpg_column, allow_negative=True)
+
+    if "tax_unit_id" in result.columns:
+        tie_key = (
+            pd.to_numeric(result["tax_unit_id"], errors="coerce").fillna(0).to_numpy()
+        )
+    else:
+        tie_key = np.arange(n, dtype=np.int64)
+
+    # Exact float32 reference net Silver premium share and co-share matching
+    # policyengine_us.variables.gov.aca.effective_takes_up_aca.
+    slcsp_f32 = np.maximum(np.float32(0.0), slcsp_raw.astype(np.float32))
+    ptc_f32 = np.maximum(np.float32(0.0), ptc_raw.astype(np.float32))
+    net_prem_f32 = np.maximum(np.float32(0.0), slcsp_f32 - ptc_f32)
+    magi_f32 = magi_raw.astype(np.float32)
+    fpg_f32 = fpg_raw.astype(np.float32)
+    magi_floor_f32 = np.maximum(magi_f32, np.maximum(fpg_f32, np.float32(1.0)))
+    s_ref = np.clip(
+        net_prem_f32 / magi_floor_f32,
+        np.float32(0.0),
+        np.float32(1.0),
+    ).astype(np.float32)
+
+    raw_f = np.divide(
+        net_prem_f32,
+        slcsp_f32,
+        out=np.where(ptc_f32 > 0.0, 0.0, 1.0),
+        where=(slcsp_f32 > 0.0) & np.isfinite(slcsp_f32),
+    )
+    f_ref = np.clip(raw_f, 0.0, 1.0).astype(np.float32)
+
+    # Monotonicity: unsubsidized Marketplace buyers also carry subsidized
+    # take-up = True so enrolls_in_aca_marketplace activates cleanly.
+    final_takes_up = takes_up_sub | takes_up_unsub
+
+    # Reference take-up probability p_ref.
+    p_ref = np.where(
+        bands == "lt_100",
+        float(off_domain_lt_100_base_rate),
+        float(off_domain_base_rate),
+    ).astype(np.float64)
+
+    on_idx = np.flatnonzero(on_domain)
+    if on_idx.size > 0:
+        nat_total_w = float(weights[on_idx].sum())
+        if nat_total_w > 0.0:
+            nat_overall = (
+                float(weights[on_idx][takes_up_sub[on_idx]].sum()) / nat_total_w
+            )
+        else:
+            nat_overall = float(takes_up_sub[on_idx].mean())
+
+        nat_band_rate: dict[str, float] = {}
+        for band in (*US_ACA_FPL_BANDS, US_ACA_FPL_UNKNOWN_BAND):
+            b_idx = on_idx[bands[on_idx] == band]
+            if b_idx.size == 0:
+                continue
+            b_w = float(weights[b_idx].sum())
+            if b_w > 0.0:
+                nat_band_rate[band] = (
+                    float(weights[b_idx][takes_up_sub[b_idx]].sum()) / b_w
+                )
+            else:
+                nat_band_rate[band] = float(takes_up_sub[b_idx].mean())
+
+        on_cells = pd.DataFrame(
+            {"state": states[on_idx], "band": bands[on_idx]},
+            index=on_idx,
+        )
+        for (_state, band), group_pos in on_cells.groupby(
+            ["state", "band"], sort=False
+        ).indices.items():
+            cell_idx = on_idx[group_pos]
+            if cell_idx.size >= min_cell_rows:
+                cell_w = float(weights[cell_idx].sum())
+                if cell_w > 0.0:
+                    rate = (
+                        float(weights[cell_idx][takes_up_sub[cell_idx]].sum()) / cell_w
+                    )
+                else:
+                    rate = nat_band_rate.get(str(band), nat_overall)
+            else:
+                rate = nat_band_rate.get(str(band), nat_overall)
+            p_ref[cell_idx] = rate
+
+    p_ref = np.clip(p_ref, 0.0, 1.0)
+    # Feasibility clamp guarantees strictly separated float32 intervals so
+    # (draw < p_ref) == takes_up_aca_if_eligible holds on 100% of tax units.
+    p_ref = np.where(
+        final_takes_up, np.maximum(p_ref, _MIN_FEASIBLE_TAKER_P_REF), p_ref
+    )
+    p_ref = np.where(
+        ~final_takes_up, np.minimum(p_ref, _MAX_FEASIBLE_NONTAKER_P_REF), p_ref
+    )
+    p_ref_f32 = p_ref.astype(np.float32)
+
+    draw = np.empty(n, dtype=np.float32)
+
+    # 1. Anchored on-domain takers -> [0, 0.5 * p_ref)
+    anc_on_mask = on_domain & takes_up_sub & anchored_sub
+    anc_on_idx = np.flatnonzero(anc_on_mask)
+    if anc_on_idx.size > 0:
+        anc_cells = pd.DataFrame(
+            {"state": states[anc_on_idx], "band": bands[anc_on_idx]},
+            index=anc_on_idx,
+        )
+        for _, group_pos in anc_cells.groupby(
+            ["state", "band"], sort=False
+        ).indices.items():
+            idx = anc_on_idx[group_pos]
+            ranks = _weighted_midpoint_ranks(idx, u_base, fill_draw, tie_key, weights)
+            half_p = (np.float32(0.5) * p_ref_f32[idx]).astype(np.float32)
+            hi = np.nextafter(half_p, np.float32(0.0))
+            draw[idx] = np.clip(
+                (ranks * hi.astype(np.float64)).astype(np.float32),
+                np.float32(0.0),
+                hi,
+            )
+
+    # 2. Unanchored on-domain takers -> [0.5 * p_ref, p_ref) in aca_fill_draw rank order
+    unanc_on_mask = on_domain & takes_up_sub & ~anchored_sub
+    unanc_on_idx = np.flatnonzero(unanc_on_mask)
+    if unanc_on_idx.size > 0:
+        unanc_cells = pd.DataFrame(
+            {"state": states[unanc_on_idx], "band": bands[unanc_on_idx]},
+            index=unanc_on_idx,
+        )
+        for _, group_pos in unanc_cells.groupby(
+            ["state", "band"], sort=False
+        ).indices.items():
+            idx = unanc_on_idx[group_pos]
+            ranks = _weighted_midpoint_ranks(idx, fill_draw, u_base, tie_key, weights)
+            lo = (np.float32(0.5) * p_ref_f32[idx]).astype(np.float32)
+            hi = _safe_below_f32(p_ref_f32[idx], lo)
+            vals = (
+                lo.astype(np.float64)
+                + ranks * (hi.astype(np.float64) - lo.astype(np.float64))
+            ).astype(np.float32)
+            draw[idx] = np.clip(vals, lo, hi)
+
+    # 3. Off-domain unsubsidized buyers -> [0, p_ref)
+    #    NOW_MRKUN == 1 anchored buyers sit in [0, 0.5 * p_ref), unanchored
+    #    unsubsidized buyers sit in [0.5 * p_ref, p_ref).
+    unsub_anc_idx = np.flatnonzero(~on_domain & takes_up_unsub & anchored_unsub)
+    if unsub_anc_idx.size > 0:
+        ranks = _weighted_midpoint_ranks(
+            unsub_anc_idx, u_base, fill_draw, tie_key, unsub_weights
+        )
+        half_p = (np.float32(0.5) * p_ref_f32[unsub_anc_idx]).astype(np.float32)
+        hi = np.nextafter(half_p, np.float32(0.0))
+        draw[unsub_anc_idx] = np.clip(
+            (ranks * hi.astype(np.float64)).astype(np.float32),
+            np.float32(0.0),
+            hi,
+        )
+
+    unsub_unanc_idx = np.flatnonzero(~on_domain & takes_up_unsub & ~anchored_unsub)
+    if unsub_unanc_idx.size > 0:
+        ranks = _weighted_midpoint_ranks(
+            unsub_unanc_idx, u_base, fill_draw, tie_key, unsub_weights
+        )
+        lo = (np.float32(0.5) * p_ref_f32[unsub_unanc_idx]).astype(np.float32)
+        hi = _safe_below_f32(p_ref_f32[unsub_unanc_idx], lo)
+        vals = (
+            lo.astype(np.float64)
+            + ranks * (hi.astype(np.float64) - lo.astype(np.float64))
+        ).astype(np.float32)
+        draw[unsub_unanc_idx] = np.clip(vals, lo, hi)
+
+    # 4. Non-takers (both on-domain non-takers and off-domain non-buyers) -> [p_ref, 1)
+    nontaker_idx = np.flatnonzero(~final_takes_up)
+    if nontaker_idx.size > 0:
+        lo = _safe_above_f32(p_ref_f32[nontaker_idx])
+        hi = np.full(
+            nontaker_idx.size, np.float32(_FLOAT32_BELOW_ONE), dtype=np.float32
+        )
+        vals = (
+            lo.astype(np.float64)
+            + u_base[nontaker_idx] * (hi.astype(np.float64) - lo.astype(np.float64))
+        ).astype(np.float32)
+        draw[nontaker_idx] = np.clip(vals, lo, hi)
+
+    if not (
+        np.isfinite(draw).all()
+        and (draw >= np.float32(0.0)).all()
+        and (draw < np.float32(1.0)).all()
+    ):
+        raise RuntimeError(
+            "ACA price-response draw generation produced out-of-range values."
+        )
+    if not np.array_equal(draw < p_ref_f32, final_takes_up):
+        raise RuntimeError(
+            "ACA price-response draw failed float32 baseline identity check: "
+            "(aca_take_up_draw < aca_take_up_reference_probability) != "
+            "takes_up_aca_if_eligible."
+        )
+    if np.any(draw == p_ref_f32):
+        raise RuntimeError(
+            "ACA price-response draw encountered a float32 boundary tie at p_ref."
+        )
+
+    result[takes_up_subsidized_column] = final_takes_up
+    result["aca_take_up_draw"] = draw
+    result["aca_take_up_reference_probability"] = p_ref_f32
+    result["aca_take_up_reference_net_premium_share"] = s_ref
+    result["aca_take_up_reference_coshare"] = f_ref
+    return result
+
+
+_DERIVE_ACA_PRICE_RESPONSE_PARAMETER_KEYS = frozenset(
+    {
+        "on_domain",
+        "takes_up_subsidized",
+        "takes_up_unsubsidized",
+        "subsidized_anchor",
+        "unsubsidized_anchor",
+        "state_column",
+        "fpl_band_column",
+        "weight",
+        "unsubsidized_weight",
+        "base_draw",
+        "fill_draw",
+        "slcsp",
+        "ptc",
+        "magi",
+        "fpg",
+        "off_domain_base_rate",
+        "off_domain_lt_100_base_rate",
+        "min_cell_rows",
+    }
+)
+
+
+def derive_us_aca_price_response_inputs_from_manifest(
+    frame: pd.DataFrame | None,
+    operation: SourceOperationSpec,
+    _context: SourceRuntimeContext,
+) -> pd.DataFrame:
+    """Manifest operation wrapper for :func:`derive_us_aca_price_response_inputs`."""
+    from microcosm.build.us_runtime import source_runtime as us_source_runtime
+
+    label = "US ACA price-response input derivation"
+    if operation.kind != "derive_aca_price_response_inputs":
+        raise SourceRuntimeError(
+            f"{label} received unexpected operation {operation.kind!r}."
+        )
+    if frame is None:
+        raise SourceRuntimeError(f"{label} requires a current frame.")
+    params = operation.parameters
+    us_source_runtime._reject_unexpected_parameters(
+        params,
+        allowed=_DERIVE_ACA_PRICE_RESPONSE_PARAMETER_KEYS,
+        label=label,
+    )
+    kwargs: dict[str, Any] = {
+        "on_domain_column": us_source_runtime._string_param_with_default(
+            params, "on_domain", default="is_aca_ptc_eligible", label=label
+        ),
+        "takes_up_subsidized_column": us_source_runtime._string_param_with_default(
+            params,
+            "takes_up_subsidized",
+            default="takes_up_aca_if_eligible",
+            label=label,
+        ),
+        "takes_up_unsubsidized_column": us_source_runtime._string_param_with_default(
+            params,
+            "takes_up_unsubsidized",
+            default="takes_up_unsubsidized_aca_marketplace",
+            label=label,
+        ),
+        "subsidized_anchor_column": us_source_runtime._string_param_with_default(
+            params,
+            "subsidized_anchor",
+            default="reported_has_subsidized_marketplace_health_coverage_at_interview",
+            label=label,
+        ),
+        "unsubsidized_anchor_column": us_source_runtime._string_param_with_default(
+            params,
+            "unsubsidized_anchor",
+            default="reported_has_unsubsidized_marketplace_health_coverage_at_interview",
+            label=label,
+        ),
+        "state_column": us_source_runtime._string_param_with_default(
+            params, "state_column", default="state_fips", label=label
+        ),
+        "fpl_band_column": us_source_runtime._string_param_with_default(
+            params, "fpl_band_column", default="aca_fpl_band", label=label
+        ),
+        "weight_column": us_source_runtime._string_param_with_default(
+            params, "weight", default="tax_unit_weight", label=label
+        ),
+        "unsubsidized_weight_column": us_source_runtime._string_param_with_default(
+            params,
+            "unsubsidized_weight",
+            default="aca_unsubsidized_person_weight",
+            label=label,
+        ),
+        "base_draw_column": us_source_runtime._string_param_with_default(
+            params, "base_draw", default="stable_tax_unit_draw", label=label
+        ),
+        "fill_draw_column": us_source_runtime._string_param_with_default(
+            params, "fill_draw", default="aca_fill_draw", label=label
+        ),
+        "slcsp_column": us_source_runtime._string_param_with_default(
+            params, "slcsp", default="aca_ptc_slcsp", label=label
+        ),
+        "ptc_column": us_source_runtime._string_param_with_default(
+            params, "ptc", default="assigned_aca_ptc", label=label
+        ),
+        "magi_column": us_source_runtime._string_param_with_default(
+            params, "magi", default="aca_magi", label=label
+        ),
+        "fpg_column": us_source_runtime._string_param_with_default(
+            params, "fpg", default="aca_fpg", label=label
+        ),
+    }
+    if "off_domain_base_rate" in params:
+        kwargs["off_domain_base_rate"] = float(params["off_domain_base_rate"])
+    if "off_domain_lt_100_base_rate" in params:
+        kwargs["off_domain_lt_100_base_rate"] = float(
+            params["off_domain_lt_100_base_rate"]
+        )
+    if "min_cell_rows" in params:
+        kwargs["min_cell_rows"] = int(params["min_cell_rows"])
+
+    try:
+        return derive_us_aca_price_response_inputs(frame, **kwargs)
+    except ValueError as error:
+        raise SourceRuntimeError(str(error)) from error
+
+
 def _assign_us_aca_binary_from_rate_from_manifest(
     frame: pd.DataFrame | None,
     operation: SourceOperationSpec,
@@ -965,6 +1545,7 @@ def _calibrate_us_aca_binary_assignment_from_manifest(
 
     params = dict(operation.parameters)
     require_draw = bool(params.pop("require_draw", False))
+    targets_asset = params.pop("targets_asset", None)
     draw_column = params.get("draw", "stable_tax_unit_draw")
     if require_draw and (
         frame is None
@@ -975,6 +1556,29 @@ def _calibrate_us_aca_binary_assignment_from_manifest(
             "US binary assignment calibration requires precomputed draw column "
             f"{draw_column!r} (require_draw=true)."
         )
+    effective_context = context
+    if targets_asset is not None:
+        if targets_asset != CMS_ACA_OEP_2024_FPL_BANDS_RESOURCE:
+            raise SourceRuntimeError(
+                "US binary assignment calibration requires targets_asset="
+                f"{CMS_ACA_OEP_2024_FPL_BANDS_RESOURCE!r}, got {targets_asset!r}."
+            )
+        targets_list = params.get("targets", ())
+        if (
+            isinstance(targets_list, (list, tuple))
+            and US_ACA_UNSUBSIDIZED_TARGET_TABLE in targets_list
+            and US_ACA_UNSUBSIDIZED_TARGET_TABLE not in context.tables
+        ):
+            effective_context = replace(
+                context,
+                tables={
+                    **context.tables,
+                    US_ACA_UNSUBSIDIZED_TARGET_TABLE: (
+                        load_cms_aca_oep_2024_unsubsidized_state_targets()
+                    ),
+                },
+            )
+
     working = frame
     temp_domain_col: str | None = None
     domain = params.get("domain")
@@ -997,10 +1601,45 @@ def _calibrate_us_aca_binary_assignment_from_manifest(
 
     delegated = replace(operation, parameters=params)
     result = us_source_runtime.calibrate_us_binary_assignment_from_manifest(
-        working, delegated, context
+        working, delegated, effective_context
     )
     if temp_domain_col is not None and temp_domain_col in result.columns:
         result = result.drop(columns=[temp_domain_col])
+    return result
+
+
+def _compute_us_aca_ratio_from_manifest(
+    frame: pd.DataFrame | None,
+    operation: SourceOperationSpec,
+    context: SourceRuntimeContext,
+) -> pd.DataFrame:
+    from microcosm.build.us_runtime import source_runtime as us_source_runtime
+
+    params = dict(operation.parameters)
+    working = frame
+    temp_where_col: str | None = None
+    where = params.get("where")
+    if isinstance(where, str) and " and " in where:
+        if working is None:
+            raise SourceRuntimeError("US ratio computation requires a current frame.")
+        mask = pd.Series(True, index=working.index)
+        for clause in where.split(" and "):
+            mask &= _aca_domain_clause_mask(
+                working, clause, label="US ratio computation"
+            )
+        temp_where_col = "__aca_ratio_where__"
+        while temp_where_col in working.columns:
+            temp_where_col += "_"
+        working = working.copy(deep=False)
+        working[temp_where_col] = mask.to_numpy(dtype=bool)
+        params["where"] = temp_where_col
+
+    delegated = replace(operation, parameters=params)
+    result = us_source_runtime.compute_us_ratio_from_manifest(
+        working, delegated, context
+    )
+    if temp_where_col is not None and temp_where_col in result.columns:
+        result = result.drop(columns=[temp_where_col])
     return result
 
 
@@ -1008,9 +1647,10 @@ def us_aca_source_operation_handlers() -> Mapping[str, SourceOperationHandler]:
     """Return ``legacy-v1.1`` operation handlers for ``aca_marketplace_inputs``.
 
     Extends the frozen ``legacy-v1`` :func:`us_source_operation_handlers` with
-    ``prepare_aca_fpl_fill_draws``, strict ``require_draw`` enforcement, and
-    conjunction-domain Bronze calibration without mutating the ``legacy-v1``
-    kernel module bytes.
+    ``prepare_aca_fpl_fill_draws``, ``derive_aca_price_response_inputs``, strict
+    ``require_draw`` enforcement, pinned CMS OEP unsubsidized target fallback,
+    and conjunction-domain ratio/Bronze calibration without mutating the
+    ``legacy-v1`` kernel module bytes.
     """
 
     from microcosm.build.us_runtime.source_runtime import us_source_operation_handlers
@@ -1018,6 +1658,10 @@ def us_aca_source_operation_handlers() -> Mapping[str, SourceOperationHandler]:
     return {
         **us_source_operation_handlers(),
         "prepare_aca_fpl_fill_draws": prepare_us_aca_fpl_fill_draws_from_manifest,
+        "derive_aca_price_response_inputs": (
+            derive_us_aca_price_response_inputs_from_manifest
+        ),
         "assign_binary_from_rate": _assign_us_aca_binary_from_rate_from_manifest,
         "calibrate_binary_assignment": _calibrate_us_aca_binary_assignment_from_manifest,
+        "compute_ratio": _compute_us_aca_ratio_from_manifest,
     }

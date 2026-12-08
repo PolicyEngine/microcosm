@@ -12,12 +12,17 @@ import pytest
 from microcosm.build.us_runtime.aca_take_up import (
     _MIN_POSITIVE_PROPENSITY,
     CMS_ACA_OEP_2024_FPL_BANDS_SHA256,
+    OFF_DOMAIN_BASE_RATE,
+    OFF_DOMAIN_LT_100_BASE_RATE,
     US_ACA_ABOVE_400_FPL_BANDS,
     US_ACA_FPL_BANDS,
     US_ACA_FPL_UNKNOWN_BAND,
+    US_ACA_PRICE_RESPONSE_OUTPUT_COLUMNS,
     _load_cms_aca_oep_2024_fpl_bands_cached,
     classify_aca_fpl_band,
+    derive_us_aca_price_response_inputs,
     load_cms_aca_oep_2024_fpl_bands,
+    load_cms_aca_oep_2024_unsubsidized_state_targets,
     us_aca_fpl_fill_propensity,
     us_aca_take_up_diagnostics,
     write_us_aca_take_up_diagnostics,
@@ -606,3 +611,128 @@ class TestBuildCmsAcaOepFplBandsScript:
         bad_zip.write_bytes(b"not the pinned cms archive")
         with pytest.raises(ValueError, match="SHA-256 mismatch"):
             module.build_cms_aca_oep_2024_fpl_bands_payload(bad_zip)
+
+
+class TestCmsAcaOep2024UnsubsidizedTargets:
+    def test_state_targets_sum_to_national_qhp_minus_aptc(self) -> None:
+        table = load_cms_aca_oep_2024_fpl_bands()
+        targets = load_cms_aca_oep_2024_unsubsidized_state_targets()
+        assert len(targets) == 51
+        assert list(targets.columns) == ["state_fips", "target"]
+        assert int(targets["target"].sum()) == 1_702_461
+        assert (
+            int(targets["target"].sum())
+            == table["national"]["qhp_consumers"] - table["national"]["aptc_consumers"]
+        )
+        by_state = targets.set_index("state_fips")["target"].to_dict()
+        for fips, state in table["states"].items():
+            assert by_state[fips] == float(
+                state["qhp_consumers"] - state["aptc_consumers"]
+            )
+
+
+class TestDeriveUsAcaPriceResponseInputs:
+    def test_exact_2024_identity_partitions_and_fallback(self) -> None:
+        # 12 rows in CA 100_150 (>=10 rows -> cell rate = 9/12 = 0.75:
+        # 3 anchored takers, 6 unanchored takers, 3 non-takers),
+        # 2 rows in WY 100_150 (<10 rows -> national band fallback = 10/14),
+        # 2 off-domain >=100% rows (1 unsub buyer, 1 non-buyer -> p_ref = 0.06),
+        # 1 off-domain <100% row (non-buyer -> p_ref = 0.02).
+        n_ca = 12
+        df = pd.DataFrame(
+            {
+                "tax_unit_id": np.arange(1, n_ca + 6, dtype=np.int64),
+                "state_fips": ["06"] * n_ca + ["56", "56", "06", "06", "06"],
+                "aca_fpl_band": ["100_150"] * (n_ca + 2)
+                + ["gt_500", "gt_500", "lt_100"],
+                "is_aca_ptc_eligible": [True] * (n_ca + 2) + [False, False, False],
+                "takes_up_aca_if_eligible": (
+                    [True] * 9 + [False] * 3 + [True, False, False, False, False]
+                ),
+                "takes_up_unsubsidized_aca_marketplace": (
+                    [False] * (n_ca + 2) + [True, False, False]
+                ),
+                "reported_has_subsidized_marketplace_health_coverage_at_interview": (
+                    [True] * 3 + [False] * (n_ca - 3 + 5)
+                ),
+                "reported_has_unsubsidized_marketplace_health_coverage_at_interview": (
+                    [False] * (n_ca + 2) + [True, False, False]
+                ),
+                "tax_unit_weight": [10.0] * (n_ca + 2) + [0.0, 0.0, 0.0],
+                "aca_unsubsidized_person_weight": [0.0] * (n_ca + 2)
+                + [10.0, 10.0, 10.0],
+                "stable_tax_unit_draw": np.linspace(0.05, 0.95, n_ca + 5),
+                "aca_fill_draw": np.linspace(0.05, 0.95, n_ca + 5),
+                "aca_ptc_slcsp": [6_000.0] * (n_ca + 5),
+                "assigned_aca_ptc": [4_800.0] * (n_ca + 2) + [0.0, 0.0, 0.0],
+                "aca_magi": [20_000.0] * (n_ca + 2) + [100_000.0, 100_000.0, 10_000.0],
+                "aca_fpg": [15_060.0] * (n_ca + 5),
+            }
+        )
+        out = derive_us_aca_price_response_inputs(df)
+
+        for col in US_ACA_PRICE_RESPONSE_OUTPUT_COLUMNS:
+            assert out[col].dtype == np.float32
+            assert np.isfinite(out[col].to_numpy()).all()
+
+        # Monotonicity: unsub buyer (index n_ca + 2) becomes True on takes_up_aca_if_eligible.
+        assert bool(out.loc[n_ca + 2, "takes_up_aca_if_eligible"]) is True
+        assert bool(out.loc[n_ca + 3, "takes_up_aca_if_eligible"]) is False
+
+        # Exact float32 decision-boundary identity on 100% of rows.
+        draw = out["aca_take_up_draw"].to_numpy(dtype=np.float32)
+        p_ref = out["aca_take_up_reference_probability"].to_numpy(dtype=np.float32)
+        expected_take_up = out["takes_up_aca_if_eligible"].to_numpy(dtype=bool)
+        assert ((draw >= 0.0) & (draw < 1.0)).all()
+        assert np.array_equal(draw < p_ref, expected_take_up)
+
+        # Anchored on-domain takers lie strictly below 0.5 * p_ref; unanchored in [0.5*p_ref, p_ref).
+        assert p_ref[0] == pytest.approx(0.75, abs=1e-6)
+        assert (draw[:3] < 0.5 * p_ref[:3]).all()
+        assert ((draw[3:9] >= 0.5 * p_ref[3:9]) & (draw[3:9] < p_ref[3:9])).all()
+        assert (draw[9:12] >= p_ref[9:12]).all()
+
+        # Small WY cell (<10 rows) falls back to national 100_150 rate (10/14).
+        assert p_ref[n_ca] == pytest.approx(10.0 / 14.0, abs=1e-6)
+        assert p_ref[n_ca + 1] == pytest.approx(10.0 / 14.0, abs=1e-6)
+
+        # Off-domain rates & co-shares.
+        assert OFF_DOMAIN_BASE_RATE == pytest.approx(0.06)
+        assert OFF_DOMAIN_LT_100_BASE_RATE == pytest.approx(0.02)
+        assert p_ref[n_ca + 2] == pytest.approx(OFF_DOMAIN_BASE_RATE, abs=1e-6)
+        assert p_ref[n_ca + 3] == pytest.approx(OFF_DOMAIN_BASE_RATE, abs=1e-6)
+        assert p_ref[n_ca + 4] == pytest.approx(OFF_DOMAIN_LT_100_BASE_RATE, abs=1e-6)
+        # On-domain net prem = 1200, magi = 20000 -> s_ref = 0.06, f_ref = 0.20.
+        assert out.loc[0, "aca_take_up_reference_net_premium_share"] == pytest.approx(
+            1_200.0 / 20_000.0, abs=1e-6
+        )
+        assert out.loc[0, "aca_take_up_reference_coshare"] == pytest.approx(
+            0.20, abs=1e-6
+        )
+        # Off-domain <100% magi < fpg uses fpg floor (15060).
+        assert out.loc[
+            n_ca + 4, "aca_take_up_reference_net_premium_share"
+        ] == pytest.approx(6_000.0 / 15_060.0, abs=1e-6)
+        assert out.loc[n_ca + 4, "aca_take_up_reference_coshare"] == pytest.approx(
+            1.0, abs=1e-6
+        )
+
+    def test_refuses_on_domain_unsubsidized_overlap(self) -> None:
+        df = pd.DataFrame(
+            {
+                "state_fips": ["06"],
+                "aca_fpl_band": ["100_150"],
+                "is_aca_ptc_eligible": [True],
+                "takes_up_aca_if_eligible": [True],
+                "takes_up_unsubsidized_aca_marketplace": [True],
+                "tax_unit_weight": [1.0],
+                "stable_tax_unit_draw": [0.5],
+                "aca_fill_draw": [0.5],
+                "aca_ptc_slcsp": [6_000.0],
+                "assigned_aca_ptc": [4_000.0],
+                "aca_magi": [20_000.0],
+                "aca_fpg": [15_060.0],
+            }
+        )
+        with pytest.raises(ValueError, match="must be False on positive-PTC"):
+            derive_us_aca_price_response_inputs(df)

@@ -26,10 +26,10 @@ def test_watched_formula_lists_match_the_installed_engine(builder) -> None:
             *builder.POST_EXPORT_BEHAVIORAL_RESPONSE_PARAMETERS,
         }
     ), readers
-    # The two responses left to the parameter check read their own subtree.
+    # The responses left to the parameter check read their own subtree.
     sources = {
-        node.name: ast.get_source_segment(source, node)
-        for source, tree in modules
+        node.name: ast.unparse(node)
+        for _source, tree in modules
         for node in ast.walk(tree)
         if _is_variable_class(node)
     }

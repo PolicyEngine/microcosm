@@ -63,15 +63,22 @@ def test_input_loop_writes_mains_bytes_and_releases_each_batch_engine(
         for name, values in loop.engine_value_arrays(expected).items():
             assert len(set(np.asarray(values).tolist())) > 1, (loop.name, name)
         if loop.name == "aca_source_inputs":
-            # PR #1905 (d3800) adds ``aca_magi_fraction`` to the ACA batch pass
-            # for CMS 2024 OEP FPL-band propensity; the frozen main baseline
-            # omits it. Verify exact byte equality on every original baseline
-            # column, then verify full-table byte equality (including
-            # ``aca_magi_fraction``) across 1-batch vs 3-batch execution below.
+            # PR #1905 (d3800) adds ``aca_magi_fraction`` and PR MC1 adds the
+            # unsubsidized ACA & Option E1 reference inputs to the ACA batch
+            # pass; the frozen main baseline omits them. Verify exact byte
+            # equality on every original baseline column, then verify
+            # full-table byte equality across 1-batch vs 3-batch execution.
             extra_columns = [
                 col for col in actual.columns if col not in expected.columns
             ]
-            assert extra_columns == ["aca_magi_fraction"]
+            assert extra_columns == [
+                "aca_unsubsidized_person_weight",
+                "is_aca_unsubsidized_eligible",
+                "aca_ptc_slcsp",
+                "aca_magi",
+                "aca_fpg",
+                "aca_magi_fraction",
+            ]
             assert_same_bytes(
                 actual[list(expected.columns)],
                 expected,

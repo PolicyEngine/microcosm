@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 ENGINE_ABI_LOCK_FILENAME = "engine_abi.lock.json"
 ENGINE_ABI_LOCK_SCHEMA_ID = "locks.schema.json#/$defs/engine_abi_lock"
 POLICYENGINE_US_PACKAGE = "policyengine-us"
-US_TAKE_UP_PROGRAM_COUNT = 21
+US_TAKE_UP_PROGRAM_COUNT = 24
 _ENGINE_VERSION_REF: Mapping[str, str] = {
     "kind": "engine_abi_lock",
     "pointer": "/engine/version",
@@ -168,6 +168,7 @@ def _fresh_remaining_stage_input_manifest(
         variable = row.get("variable")
         entity = row.get("entity")
         treatment = row.get("populace_treatment")
+        engine_class = row.get("engine_class")
         if not all(
             isinstance(item, str) and item for item in (variable, entity, treatment)
         ):
@@ -175,6 +176,8 @@ def _fresh_remaining_stage_input_manifest(
                 "projected take-up manifest binding requires non-empty variable, "
                 f"entity, and populace_treatment at index {index}"
             )
+        if engine_class == "model_simulated" or treatment == "model_simulated":
+            continue
         take_up_program_bindings.append((variable, entity, treatment))
 
     bindings = tuple(take_up_program_bindings)

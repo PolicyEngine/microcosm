@@ -2375,9 +2375,9 @@ def test_helper_digest_follows_names_a_helper_imports_in_its_body(
 
 
 def test_formula_module_import_inside_a_function_fails_closed(tmp_path: Path) -> None:
-    with pytest.raises(RuntimeError, match="inside a function"):
+    with pytest.raises(RuntimeError, match="Unreviewed PolicyEngine-US helper"):
         _index(
-            tmp_path,
+            tmp_path / "unreviewed",
             {
                 "caller.py": _tax_unit_variable(
                     "caller",
@@ -2391,6 +2391,106 @@ def test_formula_module_import_inside_a_function_fails_closed(tmp_path: Path) ->
                 "leaves.py": _HELPER_LEAVES,
             },
             package={"model_api.py": _MODEL_API, "tools/general.py": _GENERAL},
+        )
+    with pytest.raises(RuntimeError, match="star import"):
+        _index(
+            tmp_path / "star",
+            {
+                "caller.py": _tax_unit_variable(
+                    "caller",
+                    """
+                    def formula(tax_unit, period, parameters):
+                        from policyengine_us.tools.general import *
+
+                        return any_leaf(tax_unit, period)
+                    """,
+                ),
+                "leaves.py": _HELPER_LEAVES,
+            },
+            package={"model_api.py": _MODEL_API, "tools/general.py": _GENERAL},
+        )
+
+
+def test_formula_module_reviewed_import_inside_a_function_records_reads(
+    tmp_path: Path,
+) -> None:
+    index = _reviewed_index(
+        tmp_path,
+        {
+            "caller.py": _tax_unit_variable(
+                "caller",
+                """
+                def formula(tax_unit, period, parameters):
+                    from policyengine_us.tools.general import any_leaf
+
+                    return any_leaf(tax_unit, period)
+                """,
+            ),
+            "leaves.py": _HELPER_LEAVES,
+        },
+        package={"model_api.py": _MODEL_API, "tools/general.py": _GENERAL},
+        specs={
+            "policyengine_us.tools.general.any_leaf": {
+                "reads": ("first_leaf", "second_leaf"),
+            }
+        },
+    )
+    assert ("caller", "variables/caller.py", "helper_call") in _receipt_identities(
+        index, "first_leaf"
+    )
+    assert ("caller", "variables/caller.py", "helper_call") in _receipt_identities(
+        index, "second_leaf"
+    )
+
+
+def test_calculate_output_binds_own_variable_name(tmp_path: Path) -> None:
+    index = _index(
+        tmp_path,
+        {
+            "rate.py": _clean(
+                """
+                class rate(Variable):
+                    value_type = float
+                    entity = Person
+                    definition_period = MONTH
+
+                    def calculate_output(simulation, variable_name, period):
+                        return simulation.calculate(variable_name, period)
+                """
+            )
+        },
+    )
+    assert "rate" not in index.consumers
+
+
+def test_conditional_loop_append_widens_soundly_without_exponential_blowup(
+    tmp_path: Path,
+) -> None:
+    leaves = [f"leaf_{i:02d}" for i in range(25)]
+    leaves_literal = ", ".join(repr(name) for name in leaves)
+    index = _index(
+        tmp_path,
+        {
+            "caller.py": _person_variable(
+                "caller",
+                f"""
+                def formula(person, period, parameters):
+                    chosen = []
+                    for name in [{leaves_literal}]:
+                        if person("flag", period).any():
+                            chosen.append(name)
+                    total = 0
+                    for name in chosen:
+                        total = total + person(name, period)
+                    return total
+                """,
+            ),
+            "leaves.py": _variables("flag", *leaves),
+        },
+    )
+    for name in leaves:
+        assert ("caller", "variables/caller.py", "entity_call") in _receipt_identities(
+            index, name
         )
 
 

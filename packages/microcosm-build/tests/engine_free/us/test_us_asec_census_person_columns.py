@@ -534,7 +534,6 @@ def test_columns_left_unrestored_for_want_of_a_reader_still_have_none():
         "NOW_COV",
         "NOW_DIR",
         "NOW_MCARE",
-        "NOW_MRKUN",
         "NOW_PCHIP",
         "NOW_PRIV",
         "NOW_PUB",
@@ -765,4 +764,44 @@ def test_reported_subsidized_marketplace_coverage_at_interview_reads_now_mrks():
     with pytest.raises(ValueError, match="NOW_MRKS must carry Census ASEC"):
         reported_subsidized_marketplace_coverage_at_interview(
             pd.DataFrame({"NOW_MRKS": pd.to_timedelta([1, 2])})
+        )
+
+
+def test_reported_unsubsidized_marketplace_coverage_at_interview_reads_now_mrkun_and_falls_back():
+    from microcosm.build.us_runtime.cps_carried import (
+        reported_unsubsidized_marketplace_coverage_at_interview,
+    )
+
+    assert reported_unsubsidized_marketplace_coverage_at_interview(
+        pd.DataFrame({"NOW_MRKUN": [1, 2, 1]})
+    ).tolist() == [True, False, True]
+    assert reported_unsubsidized_marketplace_coverage_at_interview(
+        pd.DataFrame(
+            {
+                "NOW_MRKUN": [1.0, 2.0, np.nan, np.nan],
+                "has_marketplace_health_coverage_at_interview": [
+                    False,
+                    True,
+                    True,
+                    True,
+                ],
+                "NOW_MRKS": [2.0, 2.0, 2.0, 1.0],
+            }
+        )
+    ).tolist() == [True, False, True, False]
+    assert reported_unsubsidized_marketplace_coverage_at_interview(
+        pd.DataFrame(
+            {
+                "NOW_MRK": [1, 1, 2],
+                "NOW_MRKS": [2, 1, 2],
+            }
+        )
+    ).tolist() == [True, False, False]
+    with pytest.raises(ValueError, match="NOW_MRKUN must carry Census ASEC"):
+        reported_unsubsidized_marketplace_coverage_at_interview(
+            pd.DataFrame({"NOW_MRKUN": [True, False]})
+        )
+    with pytest.raises(ValueError, match="NOW_MRKUN must carry Census ASEC"):
+        reported_unsubsidized_marketplace_coverage_at_interview(
+            pd.DataFrame({"NOW_MRKUN": pd.to_datetime([1, 2])})
         )

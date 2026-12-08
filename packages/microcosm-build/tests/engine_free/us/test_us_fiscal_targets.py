@@ -1976,7 +1976,7 @@ def test_locked_policyengine_us_pin_guards_the_obbba_window_premise() -> None:
     # (re-verified on policyengine-us 2.145.3 on 2026-11-17).
     lock_text = (_TEST_PATHS.repository / "uv.lock").read_text()
     versions = re.findall(r'name = "policyengine-us"\nversion = "([^"]+)"', lock_text)
-    assert versions == ["2.145.3"], versions
+    assert versions == ["2.180.7"], versions
 
 
 def test_us_fiscal_target_references_pass_issue_40_coverage_gate() -> None:
