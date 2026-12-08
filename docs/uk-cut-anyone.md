@@ -51,15 +51,29 @@ Agent sessions on Max's build Mac read `HF_TOKEN` with
 5. national dry run, then the national calibration
 6. re-score, only when the build's comparison with the reference is missing
    or names another candidate or reference
-7. certify (before any gate runs, the certifier checks the spine's geography
+7. reform validation (`tools/validate_uk_reforms.py`): HMRC's tax ready
+   reckoner changes listed in
+   `packages/microcosm-build/src/microcosm/build/uk/hmrc_ready_reckoner_reforms.json`,
+   each simulated on the candidate in the pinned policyengine-uk, written to
+   `national/reform_validation.json` beside HMRC's figures for 2026-27; run
+   again only when that file is missing, incomplete, scored on another
+   candidate or for another release. It loads the national file once, into
+   one current-law simulation, and scores each reform, one after another, on
+   a copy of that simulation with the reform applied and the copied values
+   dropped. policyengine-uk keeps a copy of the file's arrays in a
+   current-law simulation, so while a reform is scored the step holds three
+   copies of them, one more than scoring
+8. certify (before any check runs, the certifier checks the spine's geography
    binding, recomputes its area definition from the three conditioned
-   supports the spine read, and holds its recorded resource and stage
-   artifact pins to the checkout's package)
-8. stage-1 comparison, against the reference (`--previous-h5` names another
+   supports the spine read, holds its recorded resource and stage artifact
+   pins to the checkout's package, and refuses a reform validation that is
+   missing, incomplete or for another candidate or release)
+9. stage-1 comparison, against the reference (`--previous-h5` names another
    file)
-9. assemble
-10. publish preflight
-11. publish (with `--publish`)
+10. assemble (the release carries `reform_validation.json`, which publication
+    hands to the collector for the dashboard)
+11. publish preflight
+12. publish (with `--publish`)
 
 The national step refuses to build until the degenerate-surface register's
 reviewed exclusion of `household.atomic_area_basis` applies on the national
@@ -77,8 +91,10 @@ Nothing is overwritten:
   attempt's report, so a retry needs `--retry-spine`, which moves the
   whole attempt to `spine.failed-<time>` first.
 - An unfinished national run is moved aside only with `--retry-national`.
-- A score receipt, a certification or a stage-1 comparison that is redone
-  keeps the earlier one as `<name>.superseded-<time>`.
+- A score receipt, a reform validation, a certification or a stage-1
+  comparison that is redone keeps the earlier one as
+  `<name>.superseded-<time>`. A certification is redone when the reform
+  validation it checked has been redone since.
 - An existing release directory is never re-assembled.
 
 Other subcommands:
@@ -303,15 +319,16 @@ and publish steps, even once the cut is certified, and `status` says so; the
 cut keeps its record until `--re-resolve-reference` moves it, which certifies
 the cut again.
 
-A line with no current build (a new line, or one whose only current build
-was withdrawn, `current: null`) refuses at the reference step. Pin one of its
-listed builds instead, with `--reference-build <build>` here or `--build` on
-`tools/resolve_uk_reference.py`. A pinned build passes the same certification
-checks as the current one and is refused if withdrawn. The record and the
-certification mark it `pinned`. A cut that already compares with another
-build keeps it unless `--re-resolve-reference` is given too. The release ids
-and the registry year are code constants, so the next FRS year needs a code
-change.
+A cut can compare with any listed build of its release instead of the
+current one: name it with `--reference-build <build>` here or `--build` on
+`tools/resolve_uk_reference.py`. A release with no current build (a new
+release, or one whose only current build was withdrawn, `current: null`)
+refuses at the reference step unless a build is named. A pinned build passes
+the same certification checks as the current one and is refused if withdrawn.
+The record and the certification mark it `pinned`. A cut that already
+compares with another build keeps it unless `--re-resolve-reference` is given
+too. The release ids and the registry year are code constants, so the next
+FRS year needs a code change.
 
 Every check compares a cut with the build before it, so the certification
 also records the change since a fixed baseline:
@@ -342,9 +359,11 @@ No step signs anything or needs a key. The check reports
 `release_certification.json` are tied to the build by SHA-256 digests:
 
 - the certification records each part report's SHA-256
-  (`parts.<name>.sha256`) and the score receipt's (`score_receipt.sha256`);
+  (`parts.<name>.sha256`), the score receipt's (`score_receipt.sha256`) and
+  the reform validation's (`reform_validation.sha256`);
 - the release manifest lists `release_certification.json`, the three part
-  reports and `score_vs_reference.json` with their SHA-256 digests, and the
+  reports, `score_vs_reference.json` and `reform_validation.json` with their
+  SHA-256 digests, and the
   release contract refuses a national release whose manifest omits one;
 - at upload the release contract compares each listed local file's bytes
   with its digest, and the certification's `candidate.sha256` with the
@@ -356,7 +375,7 @@ So anyone can resume a build that someone else started.
 Builds published while reports and certifications still carried an
 HMAC-SHA256 signature keep it, and stay usable as references. A build
 finished then but not yet uploaded must be built again. Upload accepts only
-national certifications of schema 3, and the certifier writes one only from
+national certifications of schema 4, and the certifier writes one only from
 check reports of attestation schema 7. A dense release's check report must
 itself be of attestation schema 7. Neither schema carries a signature.
 
@@ -481,8 +500,11 @@ uv run --no-sync python tools/run_uk_cut.py dense-spine --label k15
 # a pushed commit not on main also takes --allow-off-main '<who agreed and why>'
 ```
 
-It first refuses a host with less than 72 GiB of physical memory, before
-it fetches anything; `--min-memory-gib` lowers that floor. It fetches every
+It first refuses a host that may use less than 72 GiB of memory, before
+it fetches anything; `--min-memory-gib` lowers that floor. The figure is the
+machine's physical memory, or a container's or control group's limit where
+that is lower, and the check says which. The spine build holds the same
+floor itself. It fetches every
 input but the Chronicle artifact. Then it checks the checkout, the
 environment, the registers' expiries and the host: 400 GB of free disk by
 default, which `--min-free-gb` changes, and the memory floor again. It
@@ -525,8 +547,8 @@ and its H5 is 6.9 GB. So build it on a machine with more than 64 GiB of RAM;
 96 GiB or more leaves room for the rest of the system. For scale, the
 one-clone full-sample spine took 46 minutes, 21 GB of peak memory and a 15
 GB checkpoint store (17 Nov). The command checks for 400 GB of free disk
-(`--min-free-gb` sets another floor). It refuses a host with less than 72
-GiB of physical memory, so a 64 GiB host stops before it fetches the inputs
+(`--min-free-gb` sets another floor). It refuses a host that may use less than
+72 GiB of memory, so a 64 GiB host stops before it fetches the inputs
 (`--min-memory-gib` lowers the floor). The profile records each build's own
 figures.
 

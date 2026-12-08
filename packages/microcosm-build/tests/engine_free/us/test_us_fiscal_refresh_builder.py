@@ -259,6 +259,8 @@ def test_us_emitter_starts_before_dirty_worktree_refusal(monkeypatch) -> None:
             release_id="release-id",
             dry_run_gates_report=None,
             maximum_microsim_batch_size=None,
+            # The parser's default: not a sample build.
+            sample=None,
         ),
     )
     monkeypatch.setattr(builder._ReleaseDryRun, "start", lambda args, argv: None)
@@ -7139,6 +7141,24 @@ def _run_dry_run_release(
     assert "l0_args" not in captured
     assert "checkpoint_write" not in captured
     assert not out.exists()
+    # A dry run creates nothing under --out, so no input run is asked to run
+    # in the pool, which would write its batch files there; each runs in this
+    # process (tracker task 2.3 · 2).
+    first_run_requests = {
+        key: captured[key]
+        for key in (
+            "aca_input_run_request",
+            "medicaid_input_run_request",
+            "snap_input_run_request",
+            "other_health_insurance_run_batches",
+        )
+        if key in captured
+    }
+    if mode != "dry_run_refusal":
+        assert len(first_run_requests) == 4
+        assert captured["ssi_input_run_requests"] == [None]
+    assert set(first_run_requests.values()) <= {None}
+    assert set(captured.get("ssi_input_run_requests", [])) <= {None}
     inputs = payload["inputs"]
     assert inputs["git_dirty"] is True
     # The fixture's feed check finds no difference (microcosm#454).
@@ -7213,6 +7233,36 @@ def _run_dry_run_release(
         )
     else:
         assert degenerate.passed is True
+
+
+#: What the harness's certification records as its comparison with a build
+#: of the national release, in place of downloading one and scoring both
+#: (microcosm#1889; tested in test_us_certification_scores_against_national_release).
+STUB_CERTIFICATION_COMPARISON = {
+    "comparison_build": {"build": "stub national build", "selection": "current"},
+    "scorecard": {"path": "us_certification_comparison.json", "sha256": "0" * 64},
+    "summary": {"decision": "owner_decides_flip"},
+}
+
+
+def _stub_certification_comparison(builder, monkeypatch) -> list[str]:
+    """Certify with no Hub and no scoring tool: stand-ins check and score the
+    comparison, and the list they return records the order they ran in."""
+
+    ran: list[str] = []
+
+    def prepare(record, certification):
+        ran.append("prepared")
+        return "prepared comparison"
+
+    def score(record, comparison, *, certification, post_export_pooling, telemetry):
+        assert comparison == "prepared comparison"
+        ran.append("scored")
+        return dict(STUB_CERTIFICATION_COMPARISON)
+
+    monkeypatch.setattr(builder, "_prepare_certification_comparison", prepare)
+    monkeypatch.setattr(builder, "_score_against_comparison_build", score)
+    return ran
 
 
 def _assert_a_refused_certification_keeps_its_manifests(
@@ -7554,6 +7604,7 @@ def _run_green_register_release(
         "validate_evidence_release_dir",
         lambda directory: evidence_validated.append(Path(directory)),
     )
+    compared = _stub_certification_comparison(builder, monkeypatch)
 
     if evidence_failure is not None:
         _certify_a_failed_build_as_evidence(
@@ -7611,6 +7662,7 @@ def _run_green_register_release(
         "command": "tools/certify_us_national_build.py",
         "overrides": ["--allow-incomplete-reform-validation"],
     }
+    assert compared == ["prepared", "scored"]
     assert captured["terminal_gate_events"] == [
         "input_coverage",
         "input_mass_parity",
@@ -7719,6 +7771,7 @@ def _run_green_register_release(
                 "build": release_id,
                 "sha256": build_record["record_sha256"],
             },
+            "comparison": STUB_CERTIFICATION_COMPARISON,
         }
     assert release_manifest["built_at"] == build_record["built_at"]
     assert build_manifest["created_at"] == build_record["built_at"]
@@ -8400,6 +8453,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     if terminal_mode == "merge":
         # An export audit that errors on a failed build joins its failures.
         def failing_export_audit(path, result, target_specs, **kwargs):
+            captured["export_audit_kwargs"] = kwargs
             raise AssertionError("export audit sentinel")
 
         monkeypatch.setattr(
@@ -9508,10 +9562,12 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         simulation=None,
         maximum_microsim_batch_size=None,
         refuse_population_aggregates=None,
+        input_run_workers=None,
     ):
         captured.setdefault("ssi_uncapped_refusals", []).append(
             refuse_population_aggregates
         )
+        captured.setdefault("ssi_input_run_requests", []).append(input_run_workers)
         captured["ssi_uncapped_stage_called"] = True
         captured["ssi_uncapped_batch_size"] = maximum_microsim_batch_size
         values = np.zeros(4, dtype=np.float64)
@@ -9642,8 +9698,12 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         simulation=None,
         maximum_microsim_batch_size=None,
         refuse_population_aggregates=None,
+        input_run_workers=None,
     ):
         values = np.zeros(4, dtype=bool)
+        captured.setdefault("medicaid_rerun_input_run_requests", []).append(
+            input_run_workers
+        )
         captured.setdefault("medicaid_eligibility_calls", []).append(
             (frame, maximum_microsim_batch_size, refuse_population_aggregates)
         )
@@ -9779,9 +9839,11 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         *,
         seed,
         maximum_microsim_batch_size=None,
+        input_run_workers=None,
         diagnostics_out=None,
     ):
         captured["health_stage_events"].append("aca")
+        captured["aca_input_run_request"] = input_run_workers
         return frame
 
     monkeypatch.setattr(
@@ -9818,10 +9880,12 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         seed,
         substitutions=(),
         maximum_microsim_batch_size=None,
+        input_run_workers=None,
         eligibility_recorder=None,
     ):
         captured["health_stage_events"].append("medicaid")
         captured["medicaid_first_pass_frame"] = frame
+        captured["medicaid_input_run_request"] = input_run_workers
         if eligibility_recorder is not None:
             eligibility = np.zeros(4, dtype=bool)
             captured["medicaid_first_pass_eligibility"] = eligibility
@@ -9853,9 +9917,11 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         seed,
         time_period,
         maximum_microsim_batch_size,
+        run_batches=None,
     ):
         captured["health_stage_events"].append("other_health")
         captured["other_health_insurance_stage_called"] = True
+        captured["other_health_insurance_run_batches"] = run_batches
         captured["other_health_insurance_seed"] = seed
         captured["other_health_insurance_period"] = time_period
         captured["other_health_insurance_batch_size"] = maximum_microsim_batch_size
@@ -9922,10 +9988,17 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     monkeypatch.setattr(
         builder, "us_esi_premiums_anchor_gate", fake_esi_premiums_anchor_gate
     )
+
+    def fake_with_snap_state_take_up_outputs(
+        frame, specs, *, seed, maximum_microsim_batch_size=None, input_run_workers=None
+    ):
+        captured["snap_input_run_request"] = input_run_workers
+        return frame, {}
+
     monkeypatch.setattr(
         builder,
         "_with_snap_state_take_up_outputs",
-        lambda frame, specs, *, seed, maximum_microsim_batch_size=None: (frame, {}),
+        fake_with_snap_state_take_up_outputs,
     )
     monkeypatch.setattr(
         builder,
@@ -10536,6 +10609,16 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         ]
         assert failed_record["terminal_gate_failures"][-2:] == integrity
         assert failed_record["artifact_integrity_failures"] == integrity
+        # The build compiles its targets, and its export audit the export's,
+        # in the shared worker pool, with batch files under the build's --out
+        # (tracker task 2.3 · 1).
+        for request in (
+            captured["materialize_kwargs"]["target_compilation_workers"],
+            captured["export_audit_kwargs"]["target_compilation_workers"],
+        ):
+            assert request.batch_parent == (
+                out / builder.US_TARGET_COMPILATION_BATCH_DIRECTORY
+            )
         assert captured["refusal_type"] == "RuntimeError"
     else:
         assert failed_record["artifact_integrity_failures"] == []
@@ -10949,6 +11032,35 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     # The whole export frame keeps the pass's own refusal rule; a selection
     # of households holds part of the population and refuses aggregates.
     assert captured["ssi_uncapped_refusals"] == [None, None, True]
+    # The first December SSI run gets the release build's request to run in
+    # the pool, with its batch files under --out; the rerun on the whole
+    # export frame gets the same request with its record named for the
+    # rerun, kept in the same records; a selection of households runs in
+    # this process (tracker task 2.3 · 2).
+    (first_request, export_request, selection_request) = captured[
+        "ssi_input_run_requests"
+    ]
+    assert isinstance(first_request, builder._InputRunPooling)
+    assert first_request.batch_parent == out / "input_run_batches"
+    assert first_request.record_suffix == ""
+    assert isinstance(export_request, builder._InputRunPooling)
+    assert export_request.record_suffix == "_after_calibration"
+    assert export_request.records is first_request.records
+    assert export_request.batch_parent == first_request.batch_parent
+    assert selection_request is None
+    # The other first runs get the same request; the other-health-insurance
+    # premiums get it through the batch runner they are handed.
+    assert captured["aca_input_run_request"] is first_request
+    assert captured["medicaid_input_run_request"] is first_request
+    assert captured["snap_input_run_request"] is first_request
+    premium_runner = captured["other_health_insurance_run_batches"]
+    assert premium_runner.func is builder._run_input_batches
+    assert premium_runner.keywords == {
+        "run": builder.OTHER_HEALTH_INSURANCE_PREMIUM_RUN,
+        "input_run_workers": first_request,
+    }
+    # The diagnostics carry every run's record.
+    assert captured["diagnostics"]["input_run_workers"] is first_request.records
     assert (
         captured["ssi_final_uncapped"]
         is captured["household_pass_values"]["uncapped_ssi"]
@@ -10971,6 +11083,14 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         assert export_call[1:] == (batch_size, None)
         assert selection_call[0] is rerun_selection
         assert selection_call[1:] == (batch_size, True)
+        # As for SSI, only the rerun on the whole export frame is pooled.
+        (medicaid_export_request, medicaid_selection_request) = captured[
+            "medicaid_rerun_input_run_requests"
+        ]
+        assert isinstance(medicaid_export_request, builder._InputRunPooling)
+        assert medicaid_export_request.record_suffix == "_after_calibration"
+        assert medicaid_export_request.records is first_request.records
+        assert medicaid_selection_request is None
         assert (
             captured["final_medicaid_eligibility"]
             is captured["household_pass_values"]["is_medicaid_eligible"]
@@ -12619,8 +12739,8 @@ def test_aca_source_runtime_uses_bronze_targets_when_available(
     monkeypatch.setattr(
         builder,
         "_aca_source_tax_unit_table",
-        lambda frame, target_tables, *, simulation=None, maximum_microsim_batch_size=None: (
-            pd.DataFrame({"tax_unit_id": [10, 20], "state_fips": ["06", "06"]})
+        lambda frame, target_tables, **options: pd.DataFrame(
+            {"tax_unit_id": [10, 20], "state_fips": ["06", "06"]}
         ),
     )
     monkeypatch.setattr(builder, "run_source_stage", fake_run_source_stage)
@@ -22046,6 +22166,8 @@ def test_a_build_that_must_send_telemetry_stops_before_any_input_without_an_emit
             dry_run_gates_report=None,
             out=output,
             maximum_microsim_batch_size=None,
+            # The parser's default: not a sample build.
+            sample=None,
         ),
     )
 
@@ -22298,9 +22420,10 @@ def test_the_build_record_carries_what_certification_reads(tmp_path: Path) -> No
     # A build has no tier (microcosm#1585 item 11): the record names no
     # release, no evidence_release setting and no owner patterns, and its
     # own directory is build_dir.
-    assert payload["schema_version"] == 4
-    # Schema 4 carries the build run's resource plan (tracker task 1.8 · 4),
-    # which certification puts in the manifests beside its own.
+    assert payload["schema_version"] == 5
+    # Schema 4 added the build run's resource plan (tracker task 1.8 · 4),
+    # which certification puts in the manifests beside its own; schema 5
+    # added the feed's path and its target-period options (microcosm#1889).
     assert payload.get("resource_plan") == BUILD_RESOURCE_PLAN
     assert getattr(record, "resource_plan", None) == BUILD_RESOURCE_PLAN
     assert "release" not in payload
@@ -22454,8 +22577,63 @@ def test_the_build_run_sends_and_records_its_resource_plan() -> None:
     assert ast.unparse(assignment.value) == (
         "_release_resource_plan(host_resources.report_resource_budget(args), "
         "options=args, "
-        "maximum_microsim_batch_size=args.maximum_microsim_batch_size)"
+        "maximum_microsim_batch_size=args.maximum_microsim_batch_size, "
+        "sample=args.sample)"
     )
+
+
+def test_a_sample_builds_resource_plan_records_its_sample() -> None:
+    """Tracker task 2.6 · 1: a sample build (--sample-receipt) records the
+    fraction and the households of its sample in its resource plan, so its
+    telemetry's stage costs are kept apart from full builds'."""
+    builder = _load_builder_module()
+    budget = builder.host_resources.resource_budget(
+        {}, total_memory_bytes=32 * 2**30, usable_cores=6
+    )
+    receipt = {
+        "receipt": {"path": "/sample/sample_receipt.json", "sha256": "a" * 64},
+        "sampled_h5_sha256": "b" * 64,
+        "full_base_sha256": "c" * 64,
+        "fraction": 0.05,
+        "seed": 0,
+        "households": 17_646,
+        "source_households": 8_268,
+    }
+    plan = builder._release_resource_plan(
+        budget, options=None, maximum_microsim_batch_size=500, sample=receipt
+    )
+    assert plan.get("sample") == {"fraction": 0.05, "households": 17_646}
+    full = builder._release_resource_plan(
+        budget, options=None, maximum_microsim_batch_size=2_000, sample=None
+    )
+    assert "sample" not in full
+
+
+def test_a_sample_receipt_of_the_whole_base_records_no_sample() -> None:
+    """The sampler accepts a fraction of 1 (review round 1 of tracker task
+    2.6 · 1). Its receipt is the whole base, recorded as no sample, as the
+    local-area release records a full-size --sample-fraction; the build
+    goes on as it did before plans recorded samples."""
+    builder = _load_builder_module()
+    budget = builder.host_resources.resource_budget(
+        {}, total_memory_bytes=32 * 2**30, usable_cores=6
+    )
+    receipt = {
+        "receipt": {"path": "/sample/sample_receipt.json", "sha256": "a" * 64},
+        "sampled_h5_sha256": "b" * 64,
+        "full_base_sha256": "c" * 64,
+        "fraction": 1.0,
+        "seed": 0,
+        "households": 352_918,
+        "source_households": 165_360,
+    }
+    try:
+        plan = builder._release_resource_plan(
+            budget, options=None, maximum_microsim_batch_size=2_000, sample=receipt
+        )
+    except ValueError as error:
+        pytest.fail(f"a receipt at fraction 1 stopped the build's plan: {error}")
+    assert "sample" not in plan
 
 
 def test_a_release_resource_plan_names_the_microsimulation_batch_size(
@@ -23090,10 +23268,13 @@ class _ScoringStartedError(Exception):
 def _certify_until_scoring(builder, monkeypatch) -> list[Path]:
     """Let certify_main run at the build's commit, from a clean worktree, with
     a recording progress handle, and stop it where it would start scoring.
-    Returns the H5 each attempt would have scored."""
+    Returns the H5 each attempt would have scored. The comparison with a
+    build of the national release, whose inputs certification checks before
+    it scores, is a stand-in (:func:`_stub_certification_comparison`)."""
     monkeypatch.setattr(builder, "_git_dirty_paths", lambda **_: [])
     monkeypatch.setattr(builder, "_git_output", lambda *args: "c" * 40)
     _stub_certify_telemetry(builder, monkeypatch)
+    _stub_certification_comparison(builder, monkeypatch)
     opened: list[Path] = []
 
     def open_scorer(plan, dataset_path, **_options):

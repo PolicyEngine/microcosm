@@ -1055,7 +1055,10 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
         # identity metadata so pre-fix finalized checkpoints rebuild with
         # tenure-conditioned ACS rent and PUF housing deductions; pool_h5 and
         # agreement remain unchanged.
-        "manifest": "be39505cd975b6a6c3b876503d19b5809f786453fda0b9d36534b3bb7616c566",
+        # microcosm#1068 moves checkpoint identity metadata again (public
+        # pension leaves in early gap-fill, primary PUF QRF, and pool engine
+        # contracts); pool_h5 and agreement remain unchanged.
+        "manifest": "9e40967c58d1a3f5eeaa0817d0c9053ffa4e3afbde949ed1b989c6c3e79f3e97",
     }
 
 

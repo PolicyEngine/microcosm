@@ -24,6 +24,12 @@ spine is done it links the files a dense build binds, and the profile, into
 the build-inputs repository; like publication, that upload is a separate,
 deliberate call.
 
+After the comparison with the reference, the ``reform-validation`` step
+scores HMRC's ready-reckoner changes on the candidate
+(``tools/validate_uk_reforms.py``) into ``reform_validation.json``, as a US
+build scores its reforms; the certification refuses a candidate whose file
+is missing or incomplete, and the assembled release carries it.
+
 ``all`` is resumable: each step first checks whether its outputs already
 exist and verify (the done-check), and skips if so. A step that fails leaves
 its outputs for inspection; nothing here deletes a spine, a calibration run
@@ -92,6 +98,15 @@ from microcosm.build.uk_runtime.cut_reference import (
     verify_uk_cut_reference_file,
     write_uk_cut_reference_evidence,
 )
+from microcosm.build.uk_runtime.reform_validation import (
+    UK_REFORM_VALIDATION_FILENAME,
+    uk_reform_validation_failures,
+)
+from microcosm.build.uk_runtime.spine_memory_floor import (
+    UK_MULTI_CLONE_SPINE_MEMORY_OPTION,
+    UK_MULTI_CLONE_SPINE_MIN_MEMORY_GIB,
+    uk_spine_memory_floor_check,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 UK_DIR = REPO_ROOT / "packages/microcosm-build/src/microcosm/build/uk"
@@ -126,10 +141,11 @@ SPINE_INPUT_KEYS = frozenset(
 #: A dense spine's free-disk floor. The f100 spine's checkpoint store took
 #: about 15 GB at one clone, and the store grows with the clones (microcosm#931).
 DENSE_SPINE_MIN_FREE_GB = 400.0
-#: A dense spine's physical-memory floor. The 15-clone spine's measured peak
-#: was 68.4 GiB, in ``hmrc_spi_income_spine``, so a 64 GiB host stops there;
-#: the floor leaves room for the system (microcosm#931).
-DENSE_SPINE_MIN_MEMORY_GIB = 72.0
+#: A dense spine's memory floor: the spine build's own
+#: (``spine_memory_floor.UK_MULTI_CLONE_SPINE_MIN_MEMORY_GIB``), which this
+#: command holds the host to before it fetches the spine's inputs
+#: (microcosm#931, microcosm#1815).
+DENSE_SPINE_MIN_MEMORY_GIB = UK_MULTI_CLONE_SPINE_MIN_MEMORY_GIB
 
 
 class CutError(RuntimeError):
@@ -749,6 +765,10 @@ class CutPaths:
         return self.run_dir / "score_vs_reference.json"
 
     @property
+    def reform_validation(self) -> Path:
+        return self.run_dir / UK_REFORM_VALIDATION_FILENAME
+
+    @property
     def candidate_h5(self) -> Path:
         return self.run_dir / f"{CANDIDATE_NAME}.h5"
 
@@ -836,15 +856,19 @@ def spine_argv(
     return argv
 
 
-def dense_spine_argv(paths: CutPaths, *, python: str) -> list[str]:
+def dense_spine_argv(
+    paths: CutPaths, *, python: str, min_memory_gib: float | None = None
+) -> list[str]:
     """The dense line's spine (microcosm#931): a release candidate at the
     local doctrine's geographic clones, the only count other than one a
     release-candidate spine takes, with the per-node memory profile the
-    plan's guard reads. Its telemetry stays local."""
+    plan's guard reads. Its telemetry stays local. ``min_memory_gib`` is the
+    memory floor this command was given, which the spine build holds too
+    (microcosm#1815); without it the spine build holds its own default."""
 
     from microcosm.build.uk_runtime.local_doctrine import UK_LOCAL_CLONE_COUNT
 
-    return spine_argv(
+    argv = spine_argv(
         paths,
         python=python,
         staging_local_only=True,
@@ -852,6 +876,9 @@ def dense_spine_argv(paths: CutPaths, *, python: str) -> list[str]:
         n_clones=UK_LOCAL_CLONE_COUNT,
         stage_profile_dir=paths.dense_spine_profile,
     )
+    if min_memory_gib is not None:
+        argv += [UK_MULTI_CLONE_SPINE_MEMORY_OPTION, f"{min_memory_gib:g}"]
+    return argv
 
 
 def national_argv(
@@ -902,6 +929,19 @@ def score_argv(
     ]  # fmt: skip
 
 
+def reform_validation_argv(
+    paths: CutPaths, *, python: str, candidate_sha256: str
+) -> list[str]:
+    return [
+        python,
+        str(REPO_ROOT / "tools/validate_uk_reforms.py"),
+        "--candidate-h5", str(paths.candidate_h5),
+        "--candidate-sha256", candidate_sha256,
+        "--release-id", RELEASE_ID,
+        "--output-json", str(paths.reform_validation),
+    ]  # fmt: skip
+
+
 def certify_argv(
     paths: CutPaths,
     *,
@@ -930,6 +970,7 @@ def certify_argv(
         "--input-mass-reference", str(paths.reference_input_mass),
         "--reference-surface", str(paths.reference_surface),
         "--score-receipt", str(paths.score_receipt),
+        "--reform-validation-json", str(paths.reform_validation),
         "--reference-record", str(paths.reference_record),
         "--release-id", RELEASE_ID,
     ]  # fmt: skip
@@ -966,6 +1007,7 @@ def assemble_argv(paths: CutPaths, *, python: str) -> list[str]:
         "--release-cut-gate-json",
         str(paths.run_dir / f"{CANDIDATE_NAME}.release_cut_gates.json"),
         "--score-receipt", str(paths.score_receipt),
+        "--reform-validation-json", str(paths.reform_validation),
         "--out-dir", "releases",
     ]  # fmt: skip
 
@@ -1118,6 +1160,21 @@ def score_done(paths: CutPaths) -> tuple[bool, str]:
     return True, f"compared with {reference.label}"
 
 
+def reform_validation_done(paths: CutPaths) -> tuple[bool, str]:
+    """Every configured reform scored on this candidate: the check the
+    certifier makes, so a file that passes here certifies."""
+
+    payload = _read_json(paths.reform_validation)
+    if payload is None:
+        return False, "no reform validation"
+    failures = uk_reform_validation_failures(
+        payload, dataset_sha256=candidate_sha256(paths), release_id=RELEASE_ID
+    )
+    if failures:
+        return False, failures[0]
+    return True, f"{len(payload['reforms'])} reforms scored on the candidate"
+
+
 def certify_done(paths: CutPaths) -> tuple[bool, str]:
     cert = _read_json(paths.run_dir / f"{CANDIDATE_NAME}.release_certification.json")
     if cert is None:
@@ -1128,6 +1185,13 @@ def certify_done(paths: CutPaths) -> tuple[bool, str]:
         return False, "certification names another candidate"
     if not _names_the_reference(cert.get("reference"), cut_reference(paths)):
         return False, "certification names another reference"
+    # A reform validation redone since names other bytes than the ones the
+    # certification checked, and assembly would refuse the pair.
+    checked = (cert.get("reform_validation") or {}).get("sha256")
+    if not paths.reform_validation.is_file() or checked != _sha256_file(
+        paths.reform_validation
+    ):
+        return False, "certification names another reform validation"
     return True, "certified shippable"
 
 
@@ -1386,15 +1450,16 @@ def host_checks(
     return checks
 
 
-def physical_memory_gib() -> float | None:
-    """The memory this host gives a build, in GiB: the build's one reading of
-    it (``microcosm.build.host_resources.total_memory_bytes``): physical
-    memory, a container's cgroup limit where that is lower (microcosm#931),
-    and a Modal stage container's request. None where the machine does not
-    give its memory."""
+def usable_memory() -> tuple[int, str] | None:
+    """The most memory this process may use, in bytes, and the figure's
+    source: the build's one reading of it
+    (``microcosm.build.host_resources.memory_ceiling``): physical memory, the
+    lowest limit on the process's own control group and those above it where
+    that is lower (microcosm#931, microcosm#1815), or a Modal stage
+    container's request. None where the machine does not give its memory."""
 
     try:
-        return host_resources.total_memory_bytes() / 2**30
+        return host_resources.memory_ceiling()
     except host_resources.HostResourcesError:
         return None
 
@@ -1410,40 +1475,25 @@ def _memory_floor_gib(value: str) -> float:
     return floor
 
 
-def memory_check(min_memory_gib: float, *, physical_gib: float | None = None) -> Check:
-    """This host's physical memory against a floor; the host is read only when
-    ``physical_gib`` is not given.
+#: No reading given: :func:`memory_check` reads the memory itself.
+_READ_MEMORY = object()
 
-    A memory that cannot be read blocks, unless the floor is zero or less,
-    which is no floor.
+
+def memory_check(min_memory_gib: float, *, reading: object = _READ_MEMORY) -> Check:
+    """The memory this process may use against a floor; it is read
+    (:func:`usable_memory`) only when ``reading`` is not given.
+
+    The spine build's own check (``spine_memory_floor``), whose sentence
+    names the figure's source: the machine's physical memory, a control
+    group's limit or a Modal container's request. A memory that cannot be
+    read blocks, unless the floor is zero or less, which is no floor.
     """
 
-    if not math.isfinite(min_memory_gib):
-        return Check(
-            "physical memory",
-            False,
-            "the floor is not a finite number of GiB "
-            "(--min-memory-gib 0 builds without one)",
-        )
-    physical = physical_memory_gib() if physical_gib is None else physical_gib
-    if physical is None:
-        if min_memory_gib <= 0:
-            return Check("physical memory", True, "could not be read; no floor")
-        return Check(
-            "physical memory",
-            False,
-            f"could not be read; floor {min_memory_gib:g} GiB "
-            "(--min-memory-gib 0 builds without one)",
-        )
-    detail = f"{physical:.1f} GiB; floor {min_memory_gib:g} GiB"
-    if physical < min_memory_gib:
-        return Check(
-            "physical memory",
-            False,
-            detail + ": too little for the dense spine's peak; "
-            "--min-memory-gib lowers the floor",
-        )
-    return Check("physical memory", True, detail)
+    verdict = uk_spine_memory_floor_check(
+        min_memory_gib,
+        reading=usable_memory() if reading is _READ_MEMORY else reading,
+    )
+    return Check("memory", verdict.passed, verdict.detail)
 
 
 def contract_pin_check(python: str) -> Check:
@@ -1641,7 +1691,9 @@ DENSE_SPINE_BOUND_FILES = (
 DENSE_SPINE_EXTRA_FILES = (f"{_SPINE_STEM}.hmrc_replay.json",)
 
 
-def run_dense_spine(runner: Runner, *, retry: bool = False) -> None:
+def run_dense_spine(
+    runner: Runner, *, retry: bool = False, min_memory_gib: float | None = None
+) -> None:
     """Build the dense line's spine once; resumable like every step.
 
     An unfinished attempt is kept. With ``--retry-spine`` it moves aside
@@ -1673,7 +1725,10 @@ def run_dense_spine(runner: Runner, *, retry: bool = False) -> None:
                 runner.log(f"[dense-spine] moved the unfinished attempt to {aside}")
     paths.dense_spine_dir.mkdir(parents=True, exist_ok=True)
     paths.dense_spine_profile.mkdir(mode=0o700, parents=True, exist_ok=True)
-    runner.run("dense-spine", dense_spine_argv(paths, python=runner.python))
+    runner.run(
+        "dense-spine",
+        dense_spine_argv(paths, python=runner.python, min_memory_gib=min_memory_gib),
+    )
     done, detail = spine_done(paths, paths.dense_spine_h5)
     if not done:
         raise CutError(f"the dense spine finished but is not usable: {detail}")
@@ -1745,9 +1800,10 @@ def run_reference(
     Beside the dataset and its record go the evidence the gates read from it
     (its input-mass totals and carriers, and its surface: the columns it
     exports and the inputs it carries). A reference whose evidence is
-    missing gets it written again; nothing re-resolves. ``build`` pins a
-    listed build instead of the current one (``--reference-build``, for a
-    line with no current build); it is checked and recorded as pinned.
+    missing gets it written again; nothing re-resolves. ``build`` pins any
+    listed build instead of the current one (``--reference-build``), whether
+    or not the release has a current build; it is checked and recorded as
+    pinned.
     """
 
     paths = runner.paths
@@ -1897,6 +1953,25 @@ def run_score(runner: Runner) -> None:
     done, detail = score_done(paths)
     if not done:
         raise CutError(f"the comparison with the reference is not usable: {detail}")
+
+
+def run_reform_validation(runner: Runner) -> None:
+    paths = runner.paths
+    done, detail = reform_validation_done(paths)
+    if done:
+        runner.log(f"[reform-validation] done: {detail}")
+        return
+    runner.log(f"[reform-validation] scoring the reforms ({detail})")
+    _set_aside(runner, "reform-validation", paths.reform_validation)
+    runner.run(
+        "reform-validation",
+        reform_validation_argv(
+            paths, python=runner.python, candidate_sha256=candidate_sha256(paths)
+        ),
+    )
+    done, detail = reform_validation_done(paths)
+    if not done:
+        raise CutError(f"the reform validation is not complete: {detail}")
 
 
 def national_logbook_row(paths: CutPaths) -> str:
@@ -2209,7 +2284,7 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
         type=_memory_floor_gib,
         default=DENSE_SPINE_MIN_MEMORY_GIB,
         help=(
-            "the physical-memory floor in GiB, which only dense-spine checks "
+            "the memory floor in GiB, which only dense-spine checks "
             f"(default {DENSE_SPINE_MIN_MEMORY_GIB:g}; 0 for none)"
         ),
     )
@@ -2255,9 +2330,10 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--reference-build",
         help=(
-            "pin a listed national build as the reference instead of the "
-            "current one, for a line with no current build; checked like the "
-            "current build and recorded as pinned"
+            "pin any listed national build as the reference instead of the "
+            "current one, whether or not the release has a current build; "
+            "checked like the current build, refused if withdrawn, and "
+            "recorded as pinned"
         ),
     )
     parser.add_argument(
@@ -2381,7 +2457,7 @@ def dense_spine_command(
         print("Preflight failed; nothing was built.")
         return 1
     runner = runner or Runner(paths=paths, sources=sources)
-    run_dense_spine(runner, retry=args.retry_spine)
+    run_dense_spine(runner, retry=args.retry_spine, min_memory_gib=args.min_memory_gib)
     files = dense_spine_handoff(paths)
     digest = spine_sha256(paths, paths.dense_spine_h5)
     print(f"\ndense spine {digest} done; handed over in {paths.dense_spine_handoff}:")
@@ -2401,6 +2477,7 @@ def status(paths: CutPaths, *, check_current=None, check_withdrawal=None) -> Non
         ("spine", spine_done),
         ("national", national_done),
         ("score", score_done),
+        ("reform-validation", reform_validation_done),
         ("certify", certify_done),
         ("assemble", assemble_done),
     ):
@@ -2514,6 +2591,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             logbook_prev_row_digest=args.logbook_prev_row_digest,
         )
         run_score(runner)
+        run_reform_validation(runner)
         run_certify(runner)
         run_stage1(runner, args.previous_h5)
         summary = run_assemble(runner)

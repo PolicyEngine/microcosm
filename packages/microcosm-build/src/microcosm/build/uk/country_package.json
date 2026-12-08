@@ -263,6 +263,11 @@
       "schema_id": "legacy_json"
     },
     {
+      "path": "hmrc_ready_reckoner_reforms.json",
+      "kind": "legacy_json",
+      "schema_id": "legacy_json"
+    },
+    {
       "path": "lcfs_consumption_support_bounds.json",
       "kind": "legacy_json",
       "schema_id": "legacy_json"
