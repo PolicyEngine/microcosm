@@ -583,6 +583,7 @@ from microcosm.build.us_runtime.target_loss_weights import (
 from microcosm.build.us_runtime.target_loss_weights import (  # noqa: F401
     fiscal_target_value_basis as _fiscal_target_value_basis,
 )
+from microcosm.build.us_runtime.target_rows import TargetRowAssembler, TargetRows
 from microcosm.build.us_runtime.warm_start_selection import (
     DEFAULT_SELECTION_JOIN_KEY,
     SELECTION_MODES,
@@ -10324,6 +10325,7 @@ def _materialize_base_simulation_columns(
     microsimulation_cls,
     maximum_microsim_batch_size: int | None,
     refuse_population_aggregates: bool | None = None,
+    target_rows: TargetRowAssembler | None = None,
 ) -> tuple[dict[str, np.ndarray], dict[str, object]]:
     """Run the target materializer's base simulation over household batches.
 
@@ -10339,7 +10341,8 @@ def _materialize_base_simulation_columns(
     batches must return the same columns.
 
     Returns the columns in write order, plus a receipt for the compilation
-    record.
+    record. With ``target_rows``, each batch's columns are also added to it as
+    sparse rows, in the same order, before the batch's columns are deleted.
     """
 
     n_households = base_frame.n("household")
@@ -10398,6 +10401,8 @@ def _materialize_base_simulation_columns(
                 n_households=n_households,
                 column_order=column_order,
             )
+            if target_rows is not None:
+                target_rows.add_batch(household_positions, batch_columns)
             del batch_columns, batch_frame
         collect_batch_garbage()
         _advance_work(pass_name="base", batch=batch, batches=len(batches))
@@ -10869,6 +10874,7 @@ def _compile_targets_in_pool(
     refuse_population_aggregates: bool | None,
     reforms: Sequence[SimpleTaxExpenditureReform],
     reform_compiled: Callable[[SimpleTaxExpenditureReform, np.ndarray], None],
+    target_rows: TargetRowAssembler | None = None,
 ) -> tuple[dict[str, np.ndarray], dict[str, object], dict[str, object]]:
     """Run the base pass and the passes of ``reforms`` in the shared pool.
 
@@ -10881,7 +10887,8 @@ def _compile_targets_in_pool(
     values)`` is called as each reform's last unit is placed. The first
     failure in unit order is raised as the serial loop would raise it
     (:func:`_raise_target_compilation_failure`). The batch files are removed
-    when this returns or raises.
+    when this returns or raises. With ``target_rows``, each base batch's
+    columns are also added to it as sparse rows as they are placed.
 
     Returns the base columns in write order, the base pass's receipt (the
     serial loop's) and the record's ``units`` and ``pool``.
@@ -10972,6 +10979,8 @@ def _compile_targets_in_pool(
                         n_households=n_households,
                         column_order=column_order,
                     )
+                    if target_rows is not None:
+                        target_rows.add_batch(batches[unit.batch_start], batch_columns)
                     del batch_columns
                     _advance_work(
                         pass_name="base", batch=unit.batch_stop, batches=len(batches)
@@ -11131,6 +11140,7 @@ def _materialize_target_frame(
     gate_congressional_district_targets: bool = False,
     refuse_population_aggregates: bool | None = None,
     target_compilation_workers: _TargetCompilationPooling | None = None,
+    target_rows: TargetRowAssembler | None = None,
 ) -> tuple[Frame, TargetRegistry, dict[str, object]]:
     """Compile ``target_specs`` on ``base_frame``: the base pass's household
     columns, then each requested JCT reform's change in household
@@ -11143,6 +11153,10 @@ def _materialize_target_frame(
     ``target_compilation_workers`` block: the plan, the units and the pool's
     report. The frame, the registry and the rest of the record are the same
     either way.
+
+    With ``target_rows``, every household column written here is also added
+    to it as a sparse row, in write order: the base pass's columns batch by
+    batch, then one row per requested JCT reform, in the reform loop's order.
     """
     if (
         target_materialization_cache_dir is not None
@@ -11208,6 +11222,7 @@ def _materialize_target_frame(
                 maximum_microsim_batch_size=maximum_microsim_batch_size,
                 refuse_population_aggregates=refuse_population_aggregates,
                 batch_count=batch_count,
+                target_rows=target_rows,
             )
         )
         pool_record: dict[str, object] = {"units": None, "pool": None}
@@ -11243,6 +11258,7 @@ def _materialize_target_frame(
             refuse_population_aggregates=refuse_population_aggregates,
             reforms=tuple(to_compile),
             reform_compiled=reform_compiled,
+            target_rows=target_rows,
         )
         materialized = {
             entity: base_frame.table(entity).copy() for entity in base_frame.entities
@@ -11254,9 +11270,13 @@ def _materialize_target_frame(
         base_income_tax_household = hh["income_tax"].to_numpy(dtype=np.float64)
         # In the serial loop's order, which is the columns' order.
         for reform_spec in requested_reforms:
-            hh[reform_spec.measure] = (
+            jct_values = (
                 reform_values.pop(reform_spec.measure) - base_income_tax_household
             )
+            hh[reform_spec.measure] = jct_values
+            if target_rows is not None:
+                target_rows.add_row(reform_spec.measure, jct_values)
+            del jct_values
         jct_reform_families_simulated = len(to_compile)
 
     target_frame = Frame(
@@ -11310,10 +11330,12 @@ def _compile_targets_here(
     maximum_microsim_batch_size: int | None,
     refuse_population_aggregates: bool | None,
     batch_count: int,
+    target_rows: TargetRowAssembler | None = None,
 ) -> tuple[dict[str, pd.DataFrame], dict[str, object], int]:
     """The serial loop: the base pass, then each requested reform's pass the
     cache does not hold, in this process. Returns the materialized tables,
-    the base pass's receipt and the reform passes run."""
+    the base pass's receipt and the reform passes run. With ``target_rows``,
+    each household column it writes is also added to it as a sparse row."""
     from policyengine_us import CountryTaxBenefitSystem, Microsimulation
 
     system = CountryTaxBenefitSystem()
@@ -11326,6 +11348,7 @@ def _compile_targets_here(
         microsimulation_cls=Microsimulation,
         maximum_microsim_batch_size=maximum_microsim_batch_size,
         refuse_population_aggregates=refuse_population_aggregates,
+        target_rows=target_rows,
     )
 
     materialized = {
@@ -11358,10 +11381,50 @@ def _compile_targets_here(
             )
             jct_reform_families_simulated += 1
             cache.write(reform_spec, reform_income_tax)
-        hh[reform_spec.measure] = reform_income_tax - base_income_tax_household
-        del reform_income_tax
+        jct_values = reform_income_tax - base_income_tax_household
+        hh[reform_spec.measure] = jct_values
+        if target_rows is not None:
+            target_rows.add_row(reform_spec.measure, jct_values)
+        del reform_income_tax, jct_values
         collect_batch_garbage()
     return materialized, base_simulation_batching, jct_reform_families_simulated
+
+
+def _materialize_target_frame_and_rows(
+    base_frame: Frame,
+    target_specs: tuple,
+    *,
+    maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
+    target_materialization_cache_dir: Path | None = None,
+    target_materialization_cache_context: Mapping[str, object] | None = None,
+    gate_congressional_district_targets: bool = False,
+    refuse_population_aggregates: bool | None = None,
+    target_compilation_workers: _TargetCompilationPooling | None = None,
+) -> tuple[Frame, TargetRows, TargetRegistry, dict[str, object]]:
+    """:func:`_materialize_target_frame`, plus its columns as sparse rows.
+
+    The target frame, registry and compilation record are the ones
+    :func:`_materialize_target_frame` returns, in this process or in the
+    shared worker pool as ``target_compilation_workers`` asks. The rows hold
+    every household column it writes, in write order, each without its zeros,
+    as float64 values with int32 indices (decision 1.1 · 3).
+    """
+
+    assembler = TargetRowAssembler(
+        base_frame.table("household")["household_id"].to_numpy()
+    )
+    target_frame, registry, compilation = _materialize_target_frame(
+        base_frame,
+        target_specs,
+        maximum_microsim_batch_size=maximum_microsim_batch_size,
+        target_materialization_cache_dir=target_materialization_cache_dir,
+        target_materialization_cache_context=target_materialization_cache_context,
+        gate_congressional_district_targets=gate_congressional_district_targets,
+        refuse_population_aggregates=refuse_population_aggregates,
+        target_compilation_workers=target_compilation_workers,
+        target_rows=assembler,
+    )
+    return target_frame, assembler.finish(), registry, compilation
 
 
 def _target_spec_is_materialized(spec, household_table: pd.DataFrame) -> bool:
