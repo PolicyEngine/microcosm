@@ -408,7 +408,7 @@ the headcount of rows relabelled into central or local government leaves the
 total. Weighted employment falls 1.7-2.0% and employer NICs 2.0-2.6%, so
 employer NICs move further below HMRC cash (0.86-0.87, from 0.88-0.89). The
 levy and paybill also move further below their official totals, and net rates
-further above. The rest of the 250+ excess, 7.5-9.2% above Table 12, comes
+further above. The rest of the 250+ excess, 7.4-9.2% above Table 12, comes
 from the solved weights' mix of industry groups, which this step does not
 change. So the large-firm headcount remap (T6) is not ready. The flag stays
 opt-in, as every step using Table 12 must until Table 12 is registered in
