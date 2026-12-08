@@ -348,6 +348,10 @@ def test_rows_a_method_fits_are_tagged_targeted(demographic_shift):
     summary = result.summary().set_index(["method", "metric"])
     assert summary.loc[("static_aging", COUNT), "n_targeted"] == 1
     assert summary.loc[("static_aging", COUNT), "n_held_out"] == 2
+    # One of the two held-out counts sums cells the method fits; the summary
+    # says so, and uniform growth fits no cells.
+    assert summary.loc[("static_aging", COUNT), "n_constituents_fitted"] == 1
+    assert summary.loc[("uniform_per_capita", COUNT), "n_constituents_fitted"] == 0
 
 
 def test_uniform_growth_targets_the_unfiltered_person_count():

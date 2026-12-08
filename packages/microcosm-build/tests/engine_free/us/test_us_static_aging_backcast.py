@@ -520,7 +520,13 @@ def test_cli_scores_every_method_and_lists_skipped_quantities(cli_report):
         "sha256": digest,
         "year": BASE,
     }
-    assert set(report["captures"]) == set(us.load_captures())
+    captures = us.load_captures()
+    assert set(report["captures"]) == set(captures)
+    # An archived capture reports the publisher's URL, and the archive's beside it.
+    oasi = captures[us.CBO_OASI_CAPTURE]
+    assert oasi.original_url
+    assert report["captures"][us.CBO_OASI_CAPTURE]["url"] == oasi.original_url
+    assert report["captures"][us.CBO_OASI_CAPTURE]["archive_url"] == oasi.url
     assert "## Quantities not scored" in markdown
     assert "`soi_wages`" in markdown
     assert report["input_series"] == {
@@ -528,17 +534,21 @@ def test_cli_scores_every_method_and_lists_skipped_quantities(cli_report):
         "population": us.CENSUS_SERIES,
         "totals": {"oasdi": us.SSA_PAYMENTS_SERIES},
         "indices": [],
-        "forecast": [],
+        "projected": [],
     }
 
 
 def test_cli_roles_follow_what_each_method_fits(cli_report):
     _, report, _ = cli_report
-    # Static aging fits Census cells; uniform growth fits only the total.
-    assert (
-        _rows(report, "static_aging", "census_population_65_plus_female", COUNT)["role"]
-        == TARGETED
-    )
+    # Static aging fits Census cells, and every Census quantity sums several
+    # of them, so each is held out with its constituent cells fitted: the sum
+    # grows by the frame's base composition, the published total by Census's.
+    # Uniform growth fits only the total.
+    for quantity in ("census_population_65_plus_female", "census_population_total"):
+        row = _rows(report, "static_aging", quantity, COUNT)
+        assert row["role"] == HELD_OUT
+        assert row["constituents_fitted"] is True
+        assert row["actual_kind"] == OUTTURN
     assert (
         _rows(report, "uniform_per_capita", "census_population_65_plus_female", COUNT)[
             "role"
@@ -547,6 +557,7 @@ def test_cli_roles_follow_what_each_method_fits(cli_report):
     )
     total = _rows(report, "uniform_per_capita", "census_population_total", COUNT)
     assert total["role"] == TARGETED
+    assert total["constituents_fitted"] is False
     assert total["growth_ratio"] == pytest.approx(1.0)
     # Every Social Security column follows SSA's calendar-year payments. The
     # sum of all four, scored against those payments, is fitted under
@@ -650,7 +661,7 @@ def test_census_parser_refuses_incomplete_or_inconsistent_rows():
     # male row would otherwise reach the demographic cells.
     old_men = table[(table["SEX"] == 1) & (table["AGE"] == 100)].assign(AGE=101)
     extra = pd.concat([table, old_men])
-    with pytest.raises(BackcastInputError, match="1 \\(year, sex, age\\) rows outside"):
+    with pytest.raises(BackcastInputError, match="6 \\(year, sex, age\\) rows outside"):
         us.census_population(extra.to_csv(index=False).encode())
     fractional = table.astype({"AGE": float})
     fractional.loc[fractional["AGE"] == 40, "AGE"] = 40.5

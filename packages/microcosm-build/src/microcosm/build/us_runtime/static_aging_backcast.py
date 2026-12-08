@@ -20,9 +20,11 @@ bytes at run time, after the digest check:
   monthly households and persons, and annual benefits;
 * CBO's February 2026 baseline projections for Old-Age and Survivors
   Insurance (51308) and Disability Insurance (51307): December beneficiaries
-  and average monthly benefits by type, and DI benefit outlays. They are
-  projections, scored only for a pair of years SSA's December snapshots do
-  not both cover.
+  and average monthly benefits by type, and the published totals. They are
+  projections (``kind`` ``projection``), scored only for a pair of years
+  SSA's December snapshots do not both cover, and summarized apart from the
+  outturns. A reader for CBO's DI benefit outlays is supplied too; no row
+  scores them.
 
 IRS SOI wage aggregates come from the pinned Chronicle feed instead of a new
 capture: pass the feed's ``consumer_facts.jsonl`` and its digest must equal the
@@ -30,8 +32,10 @@ pin in ``us/chronicle_feed.json``.
 
 Every actual names its statistical series (the ``*_SERIES`` constants), and
 so does every input. A method's row is targeted only when it fits the series
-the row scores: uprating Social Security by SSA's calendar-year payments fits
-those payments and no other series.
+the row scores, and says whether it is an outturn or a projection: uprating
+Social Security by SSA's calendar-year payments fits those payments and no
+other series. Which policyengine-us parameters hold outturns, and over which
+years, is :data:`ENGINE_OUTTURNS`, by engine version.
 
 Social Security is scored like for like: totals against SSA's calendar-year
 payments, counts and averages against SSA's December stocks. CBO's
@@ -2405,7 +2409,12 @@ def main(argv: list[str] | None = None) -> int:
     }
     report["skipped_quantities"] = skipped
     report["captures"] = {
-        name: {"url": c.url, "retrieved": c.retrieved, "sha256": c.sha256}
+        name: {
+            "url": c.original_url or c.url,
+            "archive_url": c.url if c.original_url else "",
+            "retrieved": c.retrieved,
+            "sha256": c.sha256,
+        }
         for name, c in sorted(captures.items())
     }
     markdown = backcast_markdown(result)

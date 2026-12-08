@@ -63,7 +63,8 @@ such as bounded raking or added margins, plug in the same way.
   frame's base count times the cell's published growth, so the sum grows by
   the frame's base composition, while the published total grows by the
   published one. The two differ whenever the compositions do, and the sum's
-  error is evidence.
+  error is evidence, though not independent of the fit: each summary counts
+  such rows in `n_constituents_fitted`.
 
   The same quantity from another series is evidence. Social Security uprated
   by SSA's calendar-year payments fits those payments and no other series.
@@ -196,9 +197,11 @@ Notes:
 - 2025 Social Security payments may include retroactive amounts under the
   Social Security Fairness Act
   ([H.R. 82](https://www.congress.gov/bill/118th-congress/house-bill/82),
-  118th Congress, enacted January 2025), which applies to benefits payable
-  for months after December 2023. No committed capture separates them, so
-  their size in the 2025 figures is inferred, not measured.
+  Public Law 118-273, signed January 5, 2025), which repealed the Windfall
+  Elimination Provision and Government Pension Offset for benefits payable
+  after December 2023 ([SSA](https://www.ssa.gov/benefits/retirement/social-security-fairness-act.html)).
+  No committed capture separates those amounts, so their presence in the
+  2025 figures is inferred, not measured.
 - What is not covered: SSA's Annual Statistical Supplement (Table 5.A1)
   publishes December beneficiaries and average benefits by type. It is not
   captured here, and the snapshot stands in for it; that the two agree is
@@ -334,7 +337,9 @@ different frame.
   0.84). At the runbook's 3.3 to 7.6 times Modal slowdown, that is about $9
   to $21 (2.73 × 3.3 = 9.0 and 2.73 × 7.6 = 20.7; inferred). The sum leaves
   out ACS multispine staging, whose output the materialize stage reads. If a
-  new-period base reruns it, add the runbook's $2.79 at local wall time
-  ($8.38 non-preemptible), or about $28 to $64 non-preemptible at the
-  slowdown range (8.38 × 3.3 = 27.7 and 8.38 × 7.6 = 63.7; inferred). The
+  new-period base reruns it, add the runbook's $2.79 at local wall time, or
+  about $9 to $21 at the same slowdown (2.79 × 3.3 = 9.2 and 2.79 × 7.6 =
+  21.2; inferred, since the slowdown was measured on materialize, not on
+  staging). Those are standard prices, like the figures above; the runbook
+  lists staging at $8.38 non-preemptible at local wall time. The
   engineering costs more than the compute.

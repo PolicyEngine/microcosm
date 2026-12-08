@@ -112,3 +112,70 @@ def test_engine_social_security_holds_ssa_payments_before_the_break(
 
     later = us._engine_series(_frame(), YEARS)
     assert us.engine_outturn_identities(later, us.us_actuals(YEARS), YEARS) == later
+
+
+def test_engine_outturns_registry_matches_the_installed_parameters(system) -> None:
+    """Every ENGINE_OUTTURNS entry for the installed engine, checked against
+    its parameter file and, where captured, the publication. A new engine
+    version fails here until someone reads its files and adds an entry."""
+    from policyengine_core.parameters.operations.get_parameter import get_parameter
+
+    version = us._engine_version()
+    assert version in us.ENGINE_OUTTURNS, (
+        f"policyengine-us {version} has no ENGINE_OUTTURNS entry; read its "
+        "parameter files and add one"
+    )
+    entries = us.ENGINE_OUTTURNS[version]
+    by_parameter = {entry.parameter: entry for entry in entries}
+    payments = us.ssa_benefit_payments(us.read_capture(us.SSA_BENEFIT_PAYMENTS_CAPTURE))
+
+    def value(path: str, year: int) -> float:
+        return float(get_parameter(system.parameters, path)(f"{year}-01-01"))
+
+    # CBO's Social Security parameter is SSA Table 4.A3 calendar-year
+    # payments (millions in the capture) every year of its span, and not the
+    # year after.
+    cbo = "calibration.gov.cbo.social_security"
+    held = by_parameter[cbo]
+    assert held.series == us.SSA_PAYMENTS_SERIES
+    for year in range(held.first_year, held.last_year + 1):
+        assert value(cbo, year) == 1e6 * payments[year], year
+    after = held.last_year + 1
+    assert value(cbo, after) != 1e6 * payments[after]
+
+    # The SOI parameters hold their own Table 1.4 values, one per tax year of
+    # the span, each cited to that year's table.
+    for path, measure, series in (
+        (
+            "calibration.gov.irs.soi.social_security",
+            "social security benefits, total",
+            us.SOI_SOCIAL_SECURITY_SERIES,
+        ),
+        (
+            "calibration.gov.irs.soi.employment_income",
+            "salaries and wages",
+            us.SOI_WAGES_SERIES,
+        ),
+    ):
+        (entry,) = [e for e in entries if e.parameter == path and e.series == series]
+        parameter = get_parameter(system.parameters, path)
+        explicit = sorted(int(at.instant_str[:4]) for at in parameter.values_list)
+        assert explicit == list(range(entry.first_year, entry.last_year + 1))
+        titles = [reference["title"] for reference in parameter.metadata["reference"]]
+        for year in explicit:
+            assert any(
+                f"Table 1.4, tax year {year}, {measure}" in title for title in titles
+            ), year
+
+    # After its last SOI year, the SOI Social Security total grows by the CBO
+    # parameter, so over the registered span it grows as SSA's payments.
+    soi = "calibration.gov.irs.soi.social_security"
+    (extended,) = [
+        e for e in entries if e.parameter == soi and e.series == us.SSA_PAYMENTS_SERIES
+    ]
+    assert get_parameter(system.parameters, soi).metadata["uprating"] == cbo
+    start = extended.first_year
+    for year in range(start + 1, extended.last_year + 1):
+        assert value(soi, year) / value(soi, start) == pytest.approx(
+            payments[year] / payments[start], rel=1e-12
+        ), year

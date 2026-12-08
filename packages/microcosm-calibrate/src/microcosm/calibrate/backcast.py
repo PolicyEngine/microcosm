@@ -1291,6 +1291,7 @@ SUMMARY_COLUMNS = (
     "method",
     "metric",
     "n_held_out",
+    "n_constituents_fitted",
     "n_targeted",
     "n_unscorable",
     "complete",
@@ -1305,6 +1306,8 @@ def _summarize(held: pd.DataFrame, table: pd.DataFrame) -> pd.DataFrame:
     ``n_unscorable`` counts every row of the method and metric in the whole
     table with no growth error (targeted rows and rows against projections
     included), so a failed prediction never drops out of a summary.
+    ``n_constituents_fitted`` counts the held-out rows whose constituent
+    cells the method fits: evidence, but not independent of the fit.
     """
     rows = []
     for (method, metric), group in table.groupby(["method", "metric"], sort=False):
@@ -1317,6 +1320,9 @@ def _summarize(held: pd.DataFrame, table: pd.DataFrame) -> pd.DataFrame:
                 "method": method,
                 "metric": metric,
                 "n_held_out": int(len(rows_held)),
+                "n_constituents_fitted": int(
+                    rows_held["constituents_fitted"].astype(bool).sum()
+                ),
                 "n_targeted": int((group["role"] == TARGETED).sum()),
                 "n_unscorable": unscorable,
                 "complete": complete,
@@ -1994,13 +2000,14 @@ _VINTAGE_NOTES = {
 
 def _summary_lines(summary: pd.DataFrame) -> list[str]:
     lines = [
-        "| Method | Metric | Held out | Targeted | Unscorable | Mean abs log growth error | Max |",
-        "|---|---|---:|---:|---:|---:|---:|",
+        "| Method | Metric | Held out | Of which constituent cells fitted | Targeted | Unscorable | Mean abs log growth error | Max |",
+        "|---|---|---:|---:|---:|---:|---:|---:|",
     ]
     for row in summary.to_dict(orient="records"):
         incomplete = "incomplete" if not row["complete"] else None
         lines.append(
             f"| {row['method']} | {row['metric']} | {row['n_held_out']} | "
+            f"{row['n_constituents_fitted']} | "
             f"{row['n_targeted']} | {row['n_unscorable']} | "
             f"{incomplete or _fmt(row['mean_abs_log_growth_error'])} | "
             f"{incomplete or _fmt(row['max_abs_log_growth_error'])} |"
