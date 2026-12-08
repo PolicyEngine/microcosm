@@ -726,7 +726,9 @@ def compile_ledger_target_references(
     for reference in references:
         _require_executable_reference(reference)
         resolved = _resolve_reference_fact(reference, fact_index)
-        specs.append(target_spec_from_ledger_reference(resolved, reference))
+        specs.append(
+            target_spec_from_ledger_reference(resolved, reference, country=country)
+        )
     return TargetRegistry(specs, country=country)
 
 
@@ -764,6 +766,15 @@ def _require_executable_reference(reference: LedgerTargetReference) -> None:
     ):
         raise ValueError(
             f"Ledger target reference {reference.name!r} requires reference profile resolution before compilation."
+        )
+    if (
+        reference.value_operation == "sum"
+        or reference.metadata.get("composed_from_level")
+    ) and (reference.ledger_fact_key or reference.ledger_source_record_id):
+        raise ValueError(
+            f"Ledger target reference {reference.name!r}: a sum or composed row "
+            "requires a ledger_selector and refuses direct ledger_fact_key or "
+            "ledger_source_record_id identifiers."
         )
 
 
@@ -897,6 +908,8 @@ def reconcile_ledger_target_hierarchy(
 def target_spec_from_ledger_reference(
     fact: object | tuple[object, ...],
     reference: LedgerTargetReference,
+    *,
+    country: str | None = None,
 ) -> TargetSpec:
     """Compile one resolved Ledger fact plus Microcosm mapping into a target."""
 
@@ -916,6 +929,8 @@ def target_spec_from_ledger_reference(
         # Direct callers receive the same exact selector, universe and roster
         # checks as catalog callers; a pre-resolved tuple is never trusted.
         facts = _resolve_allocation_reference_facts(reference, facts)
+    elif reference.value_operation == "sum":
+        _validate_sum_member_roster(reference, facts)
     if len(facts) > 1 and reference.value_operation not in MULTI_FACT_VALUE_OPERATIONS:
         raise ValueError(
             f"Ledger target reference {reference.name!r}: multiple Ledger facts "
@@ -1104,6 +1119,9 @@ def target_spec_from_ledger_reference(
     if period is None:
         raise ValueError(f"Ledger fact for {reference.name!r} is missing period.")
 
+    composed_geography = _composed_row_geography(
+        identity_facts, reference=reference, country=country
+    )
     return TargetSpec(
         name=reference.name,
         entity=reference.entity,
@@ -1126,12 +1144,13 @@ def target_spec_from_ledger_reference(
             **publication_metadata,
             **_diagnostic_target_label_metadata(identity_facts, target_period=period),
             "ledger_resolved_assertion": _fact_assertion(representative_fact),
-            **_reference_metadata(reference),
+            **_reference_metadata(reference, composed_geography=composed_geography),
         },
         hierarchy=_calibration_hierarchy(
             identity_facts,
             reference=reference,
             target_period=period,
+            composed_geography=composed_geography,
         ),
     )
 
@@ -1381,6 +1400,7 @@ def _calibration_hierarchy(
     *,
     reference: LedgerTargetReference,
     target_period: object,
+    composed_geography: tuple[str, str, str] | None,
 ) -> CalibrationHierarchy | None:
     """Complete the Microcosm hierarchy seed with Chronicle-owned fact data."""
 
@@ -1388,11 +1408,10 @@ def _calibration_hierarchy(
     if seed is None:
         return None
     _validate_chronicle_hierarchy_labels(facts, reference_name=reference.name)
-    composed = _composed_row_geography(facts, reference=reference)
-    if composed is None:
-        composed = _aliased_row_geography(facts, reference=reference)
-    if composed is not None:
-        geography_level, geography_id, geography_label = composed
+    if composed_geography is None:
+        composed_geography = _aliased_row_geography(facts, reference=reference)
+    if composed_geography is not None:
+        geography_level, geography_id, geography_label = composed_geography
         return CalibrationHierarchy(
             provider=seed.provider,
             category=seed.category,
@@ -1825,6 +1844,7 @@ def _composed_row_geography(
     facts: tuple[object, ...],
     *,
     reference: LedgerTargetReference,
+    country: str | None,
 ) -> tuple[str, str, str] | None:
     """The declared geography of a row composed from lower-grain member facts.
 
@@ -1853,12 +1873,16 @@ def _composed_row_geography(
             f"Ledger target reference {reference.name!r}: composed row members "
             f"must all sit at {composed_from!r}, got {sorted(member_levels)!r}."
         )
-    label = _composed_geography_label(level, geography_id)
+    label = (
+        NZ_GEOGRAPHY_LEVEL_ID_TO_LABEL.get((level, geography_id), "")
+        if country and country.lower() == "nz"
+        else ""
+    ) or _geography_fallback_label(geography_id)
     if not label:
         raise LedgerHierarchyMetadataError(
             f"Ledger target reference {reference.name!r}: composed geography "
             f"{level!r}/{geography_id!r} is not present in Microcosm's "
-            "authoritative geography catalog."
+            f"authoritative geography catalog for registry country {country!r}."
         )
     return level, geography_id, label
 
@@ -1910,12 +1934,6 @@ def _aliased_row_geography(
 
 def _geography_fallback_label(geography_id: str) -> str:
     return UK_GEOGRAPHY_ID_TO_LABEL.get(geography_id, "")
-
-
-def _composed_geography_label(level: str, geography_id: str) -> str:
-    return NZ_GEOGRAPHY_LEVEL_ID_TO_LABEL.get(
-        (level, geography_id), _geography_fallback_label(geography_id)
-    )
 
 
 def ledger_target_registry_parity_report(
@@ -2279,45 +2297,59 @@ def _resolve_sum_reference_facts(
             "fact partition."
         )
     latest_period = max(period_key for _, period_key in partitions)
-    latest_matches = [
-        fact
-        for (_, period_key), facts in partitions.items()
-        if period_key == latest_period
-        for fact in facts
-    ]
-    if (
-        reference.expected_member_count is not None
-        and len(latest_matches) != reference.expected_member_count
-    ):
-        raise ValueError(
-            f"Ledger target reference {reference.name!r}: value_operation=sum "
-            f"expected {reference.expected_member_count} members at the latest "
-            f"period but resolved {len(latest_matches)}; a declared member is missing."
-        )
-    # A duplicate occurrence can hide a missing key in a count-only check.
-    pinned_keys = reference.ledger_selector.get("aggregate_fact_key")
-    geography = (
-        str(reference.metadata.get("geography_level") or "").strip(),
-        str(reference.metadata.get("geography_id") or "").strip(),
-    )
-    if (
-        isinstance(pinned_keys, (list, tuple))
-        and reference.metadata.get("composed_from_level")
-        and geography in NZ_GEOGRAPHY_LEVEL_ID_TO_LABEL
-    ):
-        resolved_keys = {_str_at(fact, "aggregate_fact_key") for fact in latest_matches}
-        missing_keys = {str(key) for key in pinned_keys} - resolved_keys
-        if missing_keys:
-            raise ValueError(
-                f"Ledger target reference {reference.name!r}: value_operation=sum "
-                f"is missing declared aggregate fact keys {sorted(missing_keys)!r}."
-            )
     return tuple(
         sorted(
-            latest_matches,
+            (
+                fact
+                for (_, period_key), facts in partitions.items()
+                if period_key == latest_period
+                for fact in facts
+            ),
             key=lambda fact: _fact_key(fact) or _source_record_id(fact),
         )
     )
+
+
+def _validate_sum_member_roster(
+    reference: LedgerTargetReference, facts: tuple[object, ...]
+) -> None:
+    prefix = f"Ledger target reference {reference.name!r}: value_operation=sum"
+    if (
+        reference.expected_member_count is not None
+        and len(facts) != reference.expected_member_count
+    ):
+        raise ValueError(
+            f"{prefix} expected {reference.expected_member_count} members "
+            f"but resolved {len(facts)}."
+        )
+    if not reference.metadata.get("composed_from_level"):
+        return
+    # A repeated row can hide a missing key. Different keys can also resolve
+    # to the same geography, leaving a hole in the geographic roster.
+    for selector_field, path, label in (
+        ("aggregate_fact_key", ("aggregate_fact_key",), "aggregate fact keys"),
+        ("geography_id", ("geography", "id"), "geographies"),
+    ):
+        pinned = reference.ledger_selector.get(selector_field)
+        if (
+            not isinstance(pinned, (list, tuple))
+            or not pinned
+            or any(not isinstance(member, str) or not member for member in pinned)
+            or len(set(pinned)) != len(pinned)
+        ):
+            raise ValueError(
+                f"{prefix} requires a pinned roster of unique member {label} "
+                f"in ledger_selector[{selector_field!r}]."
+            )
+        expected = set(pinned)
+        resolved = {_str_at(fact, *path) for fact in facts}
+        if resolved != expected or len(resolved) != len(facts):
+            raise ValueError(
+                f"{prefix} requires one row per pinned member. "
+                f"Missing declared {label}: {sorted(expected - resolved)!r}. "
+                f"Unexpected member {label}: {sorted(resolved - expected)!r}. "
+                f"Duplicate member {label}: {len(facts) - len(resolved)} extra rows."
+            )
 
 
 def _resolve_difference_reference_facts(
@@ -5635,7 +5667,11 @@ def _not_after_target_period(
     return source_period_key[1] <= target_period_key[1]
 
 
-def _reference_metadata(reference: LedgerTargetReference) -> dict[str, str]:
+def _reference_metadata(
+    reference: LedgerTargetReference,
+    *,
+    composed_geography: tuple[str, str, str] | None,
+) -> dict[str, str]:
     metadata = dict(reference.metadata)
     metadata["ledger_value_operation"] = reference.value_operation
     metadata["ledger_assertion_policy"] = reference.assertion_policy
@@ -5687,16 +5723,13 @@ def _reference_metadata(reference: LedgerTargetReference) -> dict[str, str]:
             if series_count == 1
             else f"sum over {series_count} series of [{window}]"
         )
-    if reference.metadata.get("composed_from_level"):
+    if composed_geography is not None:
         # A composed row's Ledger geography is the row's own, not the
         # representative member fact's (which sits one grain below).
-        geography_level = str(reference.metadata.get("geography_level") or "")
-        geography_id = str(reference.metadata.get("geography_id") or "")
+        geography_level, geography_id, geography_label = composed_geography
         metadata["ledger_geography_level"] = geography_level
         metadata["ledger_geography_id"] = geography_id
-        metadata["ledger_geography_name"] = _composed_geography_label(
-            geography_level, geography_id
-        )
+        metadata["ledger_geography_name"] = geography_label
     for key, value in sorted(reference.ledger_selector.items()):
         if isinstance(value, Mapping):
             continue
