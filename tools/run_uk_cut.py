@@ -1796,9 +1796,10 @@ def run_reference(
     Beside the dataset and its record go the evidence the gates read from it
     (its input-mass totals and carriers, and its surface: the columns it
     exports and the inputs it carries). A reference whose evidence is
-    missing gets it written again; nothing re-resolves. ``build`` pins a
-    listed build instead of the current one (``--reference-build``, for a
-    line with no current build); it is checked and recorded as pinned.
+    missing gets it written again; nothing re-resolves. ``build`` pins any
+    listed build instead of the current one (``--reference-build``), whether
+    or not the release has a current build; it is checked and recorded as
+    pinned.
     """
 
     paths = runner.paths
@@ -2325,9 +2326,10 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--reference-build",
         help=(
-            "pin a listed national build as the reference instead of the "
-            "current one, for a line with no current build; checked like the "
-            "current build and recorded as pinned"
+            "pin any listed national build as the reference instead of the "
+            "current one, whether or not the release has a current build; "
+            "checked like the current build, refused if withdrawn, and "
+            "recorded as pinned"
         ),
     )
     parser.add_argument(
