@@ -11280,10 +11280,9 @@ def _materialize_target_frame(
             reforms=tuple(to_compile),
             reform_compiled=reform_compiled,
         )
-        materialized = {
-            entity: base_frame.table(entity).copy() for entity in base_frame.entities
-        }
-        hh = materialized["household"]
+        # As in the serial loop, the target columns go on a shallow copy of
+        # the base household table.
+        hh = base_frame.table("household").copy(deep=False)
         for column in tuple(base_columns):
             hh[column] = base_columns.pop(column)
         del base_columns
