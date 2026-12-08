@@ -442,6 +442,9 @@ _STAGE_CONSUMES: Mapping[str, frozenset[tuple[str, str]] | None] = {
             ("household", "other_residential_property_value"),
             ("household", "non_residential_property_value"),
             ("household", "household_clone_index"),
+            # The receipts walk reads each person's clone through the shared
+            # clone readers, which count by this column (microcosm#1815).
+            ("household", "source_household_id"),
         }
     ),
     # Engine-free: each kind's stock, the region that marks where SDLT
@@ -453,6 +456,9 @@ _STAGE_CONSUMES: Mapping[str, frozenset[tuple[str, str]] | None] = {
             ("household", "other_residential_property_value"),
             ("household", "non_residential_property_value"),
             ("household", "source_household_id"),
+            # Each geographic clone's purchases are fitted on their own
+            # (microcosm#1815).
+            ("household", "household_clone_index"),
         }
     ),
     # The NTS band model materializes an engine predictor (household gross
@@ -702,6 +708,10 @@ _STAGE_CONSUMES: Mapping[str, frozenset[tuple[str, str]] | None] = {
             ),
             # The receipt counts support by source household.
             ("household", "source_household_id"),
+            # The UC draw's residual counts within each geographic clone, as
+            # frs_take_up's does; without the index on the stage's surface
+            # the draw would count over every clone (microcosm#1815).
+            ("household", "household_clone_index"),
             ("benunit", "benunit_support_channel"),
             ("benunit", "would_claim_uc"),
         }
@@ -1206,15 +1216,20 @@ _STAGE_CELLS: Mapping[str, tuple[_Cell, ...]] = {
         _Cell("person", "tax_free_childcare_spend_routed_share", "float64"),
         _Cell("person", "is_apprentice", "bool"),
     ),
-    "frs_household_draws": _cells(
-        "household",
-        (
-            "household_owns_tv",
-            "would_evade_tv_licence_fee",
-            "main_residential_property_purchased_is_first_home",
-            "property_purchased",
+    "frs_household_draws": (
+        *_cells(
+            "household",
+            (
+                "household_owns_tv",
+                "would_evade_tv_licence_fee",
+                "main_residential_property_purchased_is_first_home",
+                "property_purchased",
+            ),
+            "bool",
         ),
-        "bool",
+        # The Warm Home Discount receipt draw the engine reads as a stored
+        # input (microcosm#1815).
+        _Cell("household", "warm_home_discount_random_draw", "float64"),
     ),
     # The BRMA keeps frs_brma's cell, an object column read as a legacy
     # string (microcosm#931).
@@ -1234,6 +1249,10 @@ _STAGE_CELLS: Mapping[str, tuple[_Cell, ...]] = {
                 # values keep and the regional uprating divides by
                 # (microcosm#931).
                 "main_residence_value_rank_basis",
+                # The point each owner read its knots at, which a moved
+                # high-value support copy reads its home at again
+                # (microcosm#1815).
+                "main_residence_value_slice_point",
                 "other_residential_property_value",
                 "non_residential_property_value",
                 "savings",
@@ -1579,9 +1598,11 @@ _STAGE_CELLS: Mapping[str, tuple[_Cell, ...]] = {
         _Cell("benunit", "uc_deduction_combination", "string"),
     ),
     # The support split writes its lineage cells, then rewrites its copies'
-    # keys and areas, the cells the identity and area stages own, and their
-    # council tax, the cells G6 owns; every other column of a copy is its
-    # source household's (microcosm#1045, microcosm#931).
+    # keys and areas, the cells the identity and area stages own, their
+    # council tax, the cells G6 owns, and the home and property total of a
+    # copy whose constituency changed, cells the WAS stage owns
+    # (microcosm#1815); every other column of a copy is its source
+    # household's (microcosm#1045, microcosm#931).
     "high_value_home_support": (
         _Cell("household", "household_is_high_value_support_copy", "bool"),
         _Cell("household", "high_value_support_copies", "int64"),
@@ -1593,6 +1614,7 @@ _STAGE_CELLS: Mapping[str, tuple[_Cell, ...]] = {
         _Cell("household", "in_rural_fuel_duty_relief_area", "bool"),
         *_cells("household", ("council_tax", "council_tax_rebate")),
         _Cell("person", "council_tax_benefit_reported", "float64"),
+        *_cells("household", ("main_residence_value", "property_wealth")),
     ),
     "cgt_support_split": (
         _Cell("household", "household_is_cgt_support_copy", "bool"),
