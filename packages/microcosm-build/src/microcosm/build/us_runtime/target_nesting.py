@@ -47,6 +47,7 @@ from microcosm.build.cross_grain import (
     PARENT_KEY,
     CrossGrainBridge,
     CrossGrainBridgeSelector,
+    CrossGrainPartition,
     CrossGrainRule,
     cross_grain_metadata,
     expand_bridge_selectors,
@@ -117,6 +118,7 @@ def run_pass(
     measurements: Mapping[str, str] | None = None,
     covered_legs: Mapping[str, Sequence[str]] | None = None,
     licensed_empty_legs: Mapping[str, frozenset[str]] | None = None,
+    partitions: Sequence[CrossGrainPartition] = (),
 ) -> tuple[list[controls.RowOutcome], dict[str, Any]]:
     """Run one declared pass on the shared operator.
 
@@ -126,7 +128,8 @@ def run_pass(
     ``covered_legs`` names the legs of one that covers others (a country
     over its states, each of which is a leg). ``licensed_empty_legs`` names,
     for a lower target, the covered legs where it has no row: a state with no
-    row of a quantity takes no share of its control. Returns the outcome of
+    row of a quantity takes no share of its control. ``partitions`` run on
+    the result, at the geography of their parent. Returns the outcome of
     each row and the operator's receipt.
     """
 
@@ -159,6 +162,7 @@ def run_pass(
         rule,
         expected_members=expected_members,
         licensed_empty_legs=licensed_empty_legs,
+        partitions=partitions,
     )
     _record(pass_id, receipt)
     return outcomes, receipt
@@ -356,6 +360,9 @@ def write_nesting_receipts(
 #: The sources of a district SOI target, as the declared selector names them.
 STATE_SURFACE = "state_surface"
 LOWER_FILE = "lower_file"
+#: An SOI row at country level of the state rows' own file, other than its
+#: total: a part of that total, in the one call over the SOI levels.
+COUNTRY_SURFACE = "country_surface"
 #: The lower file's own state total, where it is the parent of its districts.
 LOWER_FILE_STATE = "lower_file_state"
 #: The fields of a concept identity, in its order. The district bridge
@@ -449,12 +456,13 @@ SOI_LEVELS = "irs_soi_levels"
 
 @dataclass(frozen=True)
 class ShareLeg:
-    """One quantity whose state rows keep their shares of their own total.
+    """One quantity whose rows keep their shares of their own total.
 
     ``control_value`` is the level that the control source gives the whole
-    quantity. ``total_value`` is the total of the state rows' own source, of
-    which the state rows are parts (they need not be all its parts).
-    ``rows`` are the positions of the state rows in the specs of the call.
+    quantity. ``total_value`` is the total of the rows' own source, of which
+    the rows are parts (they need not be all its parts). ``rows`` are the
+    positions of the rows in the specs of the call: state rows for a
+    national leg, country rows for a national part.
     """
 
     concept: str
@@ -466,20 +474,41 @@ class ShareLeg:
 
 
 @dataclass(frozen=True)
+class StatePartition:
+    """The rows of one state that divide a state row of the call.
+
+    ``partition_id`` is the declared partition. ``parent`` is the position of
+    the state row in the specs of the call, and ``members`` the positions of
+    the member rows that bind. ``others`` are the members that are not specs:
+    they bind nothing and enter the denominator only, each as its concept
+    identity and its value.
+    """
+
+    partition_id: str
+    parent: int
+    members: tuple[int, ...]
+    others: tuple[tuple[tuple[str, ...], float], ...] = ()
+
+
+@dataclass(frozen=True)
 class SoiLevels:
     """What the one call made of the IRS SOI rows of a list of specs.
 
     ``specs`` has one entry for each spec that the call read, in its order:
     the spec after the call, or ``None`` where the row leaves. ``national``
-    has the receipt block of each national leg, in the order given.
-    ``district`` is the receipt of the district surface, and ``operator`` the
-    operator's receipt of the one call.
+    has the receipt block of each national leg, and ``parts`` that of each
+    national part, in the order given. ``partitions`` has one receipt block
+    for each declared partition of the state partitions. ``district`` is the
+    receipt of the district surface, and ``operator`` the operator's receipt
+    of the one call.
     """
 
     specs: tuple
     national: tuple[dict[str, Any], ...]
     district: dict[str, Any]
     operator: dict[str, Any]
+    parts: tuple[dict[str, Any], ...] = ()
+    partitions: tuple[dict[str, Any], ...] = ()
 
     @property
     def kept(self) -> list:
@@ -493,6 +522,8 @@ def nest_soi_levels(
     national_legs: Sequence[ShareLeg] = (),
     *,
     crosswalk: pd.DataFrame | None,
+    national_parts: Sequence[ShareLeg] = (),
+    state_partitions: Sequence[StatePartition] = (),
     crosswalk_sha256: str | None = None,
     factor_band: float | None = None,
     state_surface_predicate: Callable[[object], bool] = is_state_surface_spec,
@@ -512,6 +543,19 @@ def nest_soi_levels(
       keeps its share, and the state rows are not scaled to sum to the
       national row. A state with no row of the quantity takes no share: its
       leg is licensed empty.
+    - **The own file's other country rows** (``national_parts``). A country
+      row of the state rows' own file other than its total (an AGI band of
+      the US row) is a part of that total. The rows of a part are the
+      members of an exhaustive partition whose parent is derived the same
+      way: the national value times their share of the total. So each takes
+      the factor of its leg.
+    - **Partitions of a state row** (``state_partitions``). The rows of one
+      state that divide a state row (its AGI bands) are the members of an
+      exhaustive partition of that row, whose value they take as the tiers
+      leave it. The members that bind nothing enter the denominator only.
+      The states whose members are the same concepts share one partition of
+      the operator, ``<partition id>#<n>``. A partition runs after the tiers,
+      so a member is no row of another tier.
     - **State to congressional district** (``DISTRICT_SOI``). Historic Table
       2 supplies a state concept's level wherever it has that concept. The
       district file then supplies only each district's share of its state.
@@ -534,6 +578,10 @@ def nest_soi_levels(
         specs: The specs of a compile, or of a surface.
         national_legs: The country-to-state legs; their ``rows`` are
             positions in ``specs``.
+        national_parts: The country rows of the legs' own file other than
+            its totals, one entry for each quantity.
+        state_partitions: One entry for each state row that its members
+            divide.
         crosswalk: The CD crosswalk the compile used, from the district
             file's plan onto the current plan; it names each state's
             source-plan and current-plan districts. ``None`` is refused when
@@ -557,8 +605,12 @@ def nest_soi_levels(
             materialization differs from its children's, if a concept takes
             its parent from two sources, if a national leg holds a row that
             is not of the state surface or not all the state rows of its
-            concept, or if the operator refuses a block (rows that sum to
-            zero under a control that is not zero, or a sign conflict).
+            concept, if a national part holds a row that is not at country
+            level or two rows of one concept, if two legs or parts have one
+            concept, if a state partition's parent or members are not state
+            rows of one state, if its members repeat a concept or are rows of
+            another tier, or if the operator refuses a block (rows that sum
+            to zero under a control that is not zero, or a sign conflict).
     """
 
     rules = _ledger_filter_rules()
@@ -714,6 +766,18 @@ def nest_soi_levels(
     country_area = geography_id(country_level, "US")
     covered: dict[str, None] = {}
     national: list[tuple[ShareLeg, str, float, list[int]]] = []
+    repeated = sorted(
+        concept
+        for concept, count in Counter(
+            leg.concept for leg in (*national_legs, *national_parts)
+        ).items()
+        if count > 1
+    )
+    if repeated:
+        raise ValueError(
+            f"The national legs and parts name the concept(s) {repeated} more "
+            "than once; one concept has one derived control."
+        )
     for leg in national_legs:
         if not leg.rows:
             raise ValueError(
@@ -772,6 +836,69 @@ def nest_soi_levels(
         measurements[higher_id] = higher_id
         measurements[lower_id] = lower_id
         national.append((leg, lower_id, control, positions))
+
+    # The own file's other country rows: the members of a partition of a
+    # derived parent, the control times their share of the own total.
+    partitions: list[CrossGrainPartition] = []
+    parts: list[tuple[ShareLeg, str, float, list[int]]] = []
+    for leg in national_parts:
+        if not leg.rows:
+            raise ValueError(
+                f"The national part {leg.concept!r} holds no country row; a "
+                "part with no row is not passed."
+            )
+        identities = []
+        for index in leg.rows:
+            spec = specs[index]
+            if (
+                spec.family != "irs_soi"
+                or spec.metadata.get("ledger_geography_level") != country_level
+                or spec.metadata.get("state_fips")
+            ):
+                raise ValueError(
+                    f"{spec.name} is a row of the national part {leg.concept!r} "
+                    f"and is not an IRS SOI row at {country_level} level."
+                )
+            identities.append(concept_identity(spec))
+        if len(set(identities)) != len(identities):
+            raise ValueError(
+                f"The national part {leg.concept!r} holds two rows of one "
+                "concept; a part is one row of each concept."
+            )
+        parent_id = f"{NATIONAL_SOI}|{leg.concept}#scaled"
+        partition_id = f"{NATIONAL_SOI}:{leg.concept}"
+        try:
+            control = derive(
+                leg.control_value,
+                controls.sum_of_lower_rows(specs[index].value for index in leg.rows),
+                leg.total_value,
+            )
+        except ValueError as error:
+            raise ValueError(
+                f"{NATIONAL_SOI}, {leg.concept!r} ({leg.control_name} over "
+                f"{leg.total_name}): {error}"
+            ) from error
+        add_row(None, SurfaceRow(country_level, country_area, parent_id, control))
+        member_ids = tuple(
+            f"{COUNTRY_SURFACE}|{'|'.join(identity)}" for identity in identities
+        )
+        positions = [
+            add_row(
+                index,
+                SurfaceRow(
+                    country_level, country_area, member_id, float(specs[index].value)
+                ),
+            )
+            for index, member_id in zip(leg.rows, member_ids, strict=True)
+        ]
+        partitions.append(
+            CrossGrainPartition(
+                partition_id=partition_id,
+                parent_target_id=parent_id,
+                member_target_ids=member_ids,
+            )
+        )
+        parts.append((leg, partition_id, control, positions))
 
     # State to congressional district.
     selector = bounded_selector(DISTRICT_SOI, factor_band)
@@ -874,6 +1001,108 @@ def nest_soi_levels(
     )
     bridges.extend(district_bridges)
 
+    # Rows of one state that divide a state row. The states whose members are
+    # the same concepts share one partition of the operator.
+    district_parents = {parent for _key, parent, _children, _positions in blocks}
+    member_sets: dict[tuple, list[StatePartition]] = defaultdict(list)
+    partition_parents = {cell.parent for cell in state_partitions}
+    shared = sorted(
+        specs[index].name
+        for index, count in Counter(
+            index for cell in state_partitions for index in cell.members
+        ).items()
+        if count > 1 or index in partition_parents
+    )
+    if shared:
+        raise ValueError(
+            f"{len(shared)} row(s), e.g. {shared[:3]}, are members of two state "
+            "partitions, or a member of one and the parent of another; a member "
+            "divides one parent."
+        )
+    for cell in state_partitions:
+        parent_spec = specs[cell.parent]
+        if not state_surface_predicate(parent_spec):
+            raise ValueError(
+                f"{parent_spec.name} is the parent of partition "
+                f"{cell.partition_id!r} and is not a row of the state surface."
+            )
+        state = str(parent_spec.metadata["state_fips"])
+        for index in cell.members:
+            if not state_surface_predicate(specs[index]) or (
+                str(specs[index].metadata["state_fips"]) != state
+            ):
+                raise ValueError(
+                    f"{specs[index].name} is a member of partition "
+                    f"{cell.partition_id!r} under {parent_spec.name}, and is "
+                    "not a state surface row of the parent's state."
+                )
+            if index in row_of_spec or index in district_parents:
+                raise ValueError(
+                    f"{specs[index].name} is a member of partition "
+                    f"{cell.partition_id!r} and a row of another tier; a "
+                    "partition runs after the tiers, so its member takes no "
+                    "other control."
+                )
+        identities = [concept_identity(specs[index]) for index in cell.members] + [
+            tuple(identity) for identity, _value in cell.others
+        ]
+        parent_identity = concept_identity(parent_spec)
+        if not cell.members or (
+            len(set(identities)) != len(identities) or parent_identity in identities
+        ):
+            raise ValueError(
+                f"Partition {cell.partition_id!r} of {parent_spec.name} needs a "
+                "member that binds, and members of distinct concepts other "
+                "than its parent's."
+            )
+        member_sets[
+            (cell.partition_id, parent_identity, tuple(sorted(identities)))
+        ].append(cell)
+    state_cells: list[tuple[str, StatePartition, list[int]]] = []
+    numbers: Counter = Counter()
+    for key in sorted(member_sets):
+        partition_id, parent_identity, identities = key
+        operator_id = f"{partition_id}#{numbers[partition_id]}"
+        numbers[partition_id] += 1
+        parent_id = f"{STATE_SURFACE}|{'|'.join(parent_identity)}"
+        member_id = {
+            identity: f"{operator_id}|{'|'.join(identity)}" for identity in identities
+        }
+        partitions.append(
+            CrossGrainPartition(
+                partition_id=operator_id,
+                parent_target_id=parent_id,
+                member_target_ids=tuple(member_id.values()),
+            )
+        )
+        for cell in member_sets[key]:
+            parent_spec = specs[cell.parent]
+            area = geography_id(state_level, str(parent_spec.metadata["state_fips"]))
+            add_row(
+                cell.parent,
+                SurfaceRow(state_level, area, parent_id, float(parent_spec.value)),
+            )
+            positions = [
+                add_row(
+                    index,
+                    SurfaceRow(
+                        state_level,
+                        area,
+                        member_id[concept_identity(specs[index])],
+                        float(specs[index].value),
+                    ),
+                )
+                for index in cell.members
+            ]
+            for identity, value in cell.others:
+                add_row(
+                    None,
+                    SurfaceRow(
+                        state_level, area, member_id[tuple(identity)], float(value)
+                    ),
+                )
+            state_cells.append((operator_id, cell, positions))
+
     # Every row of a national leg's state target is a lower row of its
     # bridge, so the leg must hold them all: a state row that only a district
     # block brought in would take the national factor unplanned.
@@ -918,20 +1147,25 @@ def nest_soi_levels(
             measurements=measurements,
             covered_legs={country_area: tuple(covered)} if covered else None,
             licensed_empty_legs=licences or None,
+            partitions=partitions,
         )
 
-    national_blocks: list[dict[str, Any]] = []
-    for leg, _lower_id, control, positions in national:
+    def take(
+        positions: Sequence[int], parent: str, what: str, control: str | None = None
+    ) -> list[controls.RowOutcome]:
+        """Give each spec of ``positions`` the value the operator gave its row."""
+
         block = [outcomes[position] for position in positions]
         left = [
             specs[spec_of_row[position]].name
             for position, outcome in zip(positions, block, strict=True)
             if outcome.status != controls.RECONCILED
+            or (control is not None and outcome.control != control)
         ]
         if left:
             raise ValueError(
-                f"The operator did not reconcile {len(left)} state row(s) of "
-                f"{leg.concept!r} under {leg.control_name}, e.g. {left[:3]}."
+                f"The operator did not reconcile {len(left)} row(s) of {what} "
+                f"under {parent}, e.g. {left[:3]}."
             )
         for position, outcome in zip(positions, block, strict=True):
             index = spec_of_row[position]
@@ -945,25 +1179,78 @@ def nest_soi_levels(
                         value_before=spec.value,
                         factor=outcome.factor,
                         control=outcome.control,
-                        parent=leg.control_name,
+                        parent=parent,
                     ),
                 },
             )
-        national_blocks.append(
-            {
-                "concept": leg.concept,
-                "control": leg.control_name,
-                "control_value": leg.control_value,
-                "own_total": leg.total_name,
-                "own_total_value": leg.total_value,
-                "lower_rows": len(leg.rows),
-                "derived_control": control,
-                "factor": block[0].factor,
-                "lower_sum_after": controls.sum_of_lower_rows(
-                    outcome.value for outcome in block
-                ),
-            }
+        return block
+
+    def national_block(
+        leg: ShareLeg, control: float, block: Sequence[controls.RowOutcome]
+    ) -> dict[str, Any]:
+        return {
+            "concept": leg.concept,
+            "control": leg.control_name,
+            "control_value": leg.control_value,
+            "own_total": leg.total_name,
+            "own_total_value": leg.total_value,
+            "lower_rows": len(leg.rows),
+            "derived_control": control,
+            "factor": block[0].factor,
+            "lower_sum_after": controls.sum_of_lower_rows(
+                outcome.value for outcome in block
+            ),
+        }
+
+    national_blocks = [
+        national_block(
+            leg,
+            control,
+            take(positions, leg.control_name, f"the national leg {leg.concept!r}"),
         )
+        for leg, _lower_id, control, positions in national
+    ]
+    part_blocks = [
+        {
+            **national_block(
+                leg,
+                control,
+                take(
+                    positions,
+                    leg.control_name,
+                    f"the national part {leg.concept!r}",
+                    control=partition_id,
+                ),
+            ),
+            "partition": partition_id,
+        }
+        for leg, partition_id, control, positions in parts
+    ]
+    partition_factors: dict[str, list[float]] = defaultdict(list)
+    partition_sets: dict[str, set[str]] = defaultdict(set)
+    for operator_id, cell, positions in state_cells:
+        block = take(
+            positions,
+            specs[cell.parent].name,
+            f"partition {operator_id!r}",
+            control=operator_id,
+        )
+        partition_factors[cell.partition_id].append(float(block[0].factor))
+        partition_sets[cell.partition_id].add(operator_id)
+    partition_blocks = tuple(
+        {
+            "partition": partition_id,
+            "operator_partitions": sorted(partition_sets[partition_id]),
+            "parents": len(factors),
+            "members_bound": sum(
+                len(cell.members)
+                for _operator_id, cell, _positions in state_cells
+                if cell.partition_id == partition_id
+            ),
+            "factor": _factor_summary(factors),
+        }
+        for partition_id, factors in sorted(partition_factors.items())
+    )
 
     factors_by_measure: dict[str, list[float]] = defaultdict(list)
     unbound: list[dict] = []
@@ -1067,6 +1354,8 @@ def nest_soi_levels(
         national=tuple(national_blocks),
         district=district_receipt,
         operator=operator_receipt,
+        parts=tuple(part_blocks),
+        partitions=partition_blocks,
     )
 
 
@@ -1274,6 +1563,80 @@ _PARENT_PERIOD_KEYS = (
     "uprating_index_source_period",
     "uprating_index_source_record_id",
 )
+
+
+def members_take_parent_periods(
+    specs: Sequence, *, partition_ids: Iterable[str]
+) -> list:
+    """Give each member of a state partition the period of its parent's value.
+
+    A member of a partition of ``partition_ids`` (its ``cross_grain_control``
+    is ``<partition id>#<n>``) holds a share of its parent's value, so it sits
+    at the parent's period and takes the parent's aging. It records its own
+    factor from its source value (``cross_grain_factor``) as
+    ``uprating_factor``. Where a rule rebased the parent, the member takes
+    the parent's period keys. Otherwise the parent's own period is the
+    period of the value, and the partition is the index. A member can be of
+    another period than its parent: the partition declares the bands of the
+    newest vintage that tiles the AGI line, and they take the level and the
+    period of the parent.
+
+    Raises:
+        ValueError: If a member names a parent that is not among ``specs``,
+            or if another rule rebased a member too.
+    """
+
+    ids = frozenset(partition_ids)
+    by_name = {spec.name: spec for spec in specs}
+    out = []
+    for spec in specs:
+        metadata = spec.metadata
+        partition_id = str(metadata.get(CONTROL_KEY, "")).split("#", 1)[0]
+        if partition_id not in ids:
+            out.append(spec)
+            continue
+        parent_name = metadata.get(PARENT_KEY)
+        parent = by_name.get(parent_name)
+        if parent is None:
+            raise ValueError(
+                f"{spec.name} is a member of partition {partition_id!r} under "
+                f"{parent_name}, which is not a target."
+            )
+        if "uprating_factor" in metadata:
+            raise ValueError(
+                f"{spec.name} is a member of partition {partition_id!r} and "
+                "another rule rebased it too; a row takes one control."
+            )
+        parent_metadata = parent.metadata
+        if "uprating_factor" in parent_metadata:
+            keys = {
+                key: parent_metadata[key]
+                for key in _PARENT_PERIOD_KEYS
+                if key in parent_metadata
+            }
+        else:
+            parent_period = parent_metadata.get("source_period", "")
+            keys = {
+                "uprating_index": partition_id,
+                "uprating_to_period": parent_period,
+                "uprating_index_source_period": parent_period,
+                "uprating_index_source_record_id": parent_metadata.get(
+                    "ledger_source_record_id", parent.name
+                ),
+            }
+        out.append(
+            replace(
+                spec,
+                metadata={
+                    **dict(metadata),
+                    **keys,
+                    "uprating_from_period": metadata.get("source_period", ""),
+                    "uprating_factor": metadata[FACTOR_KEY],
+                    "stale_distribution_rebased_to_active_total": "true",
+                },
+            )
+        )
+    return out
 
 
 def district_block_closure(specs: Sequence, *, rtol: float) -> list[dict]:

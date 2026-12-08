@@ -2,17 +2,16 @@
 
 ``us/cross_grain_declarations.json`` says, for each US family that two
 geography levels measure, what ties the levels (microcosm#1760): a bridge
-selector, a derived control, a same-measurement entry, a relation that is not
-reconciled, a local route with no higher control, a compile rule that runs in
-the compile and not on the operator, or a known gap. These tests read it:
+selector, a derived control, a same-measurement entry, a partition of a
+control row, a relation that is not reconciled, a local route with no higher
+control, or a known gap. These tests read it:
 
-- the eight rows of the issue each have one entry, and each compile rule
-  names code that exists;
+- the eight rows of the issue each have one entry, and each entry gives its
+  reason;
 - ``us_cross_grain_coverage_violations`` finds a family at a lower level that
   nothing covers, a role that two levels measure with no relation of its own,
-  a declaration whose rows are gone, a compile rule whose marker is on no
-  row, a subset that is larger than its whole, and a whole that is not one
-  positive row;
+  a declaration whose rows are gone, a partition with no member, a subset
+  that is larger than its whole, and a whole that is not one positive row;
 - on the pinned feed, the compiled registry has no violation. That test runs
   only when ``MICROCOSM_US_CHRONICLE_FACTS`` names the pinned feed, because
   ``main`` has no committed list of the US families and levels.
@@ -41,11 +40,6 @@ def _declared():
     return declarations.load_us_cross_grain_declarations()
 
 
-def _compile_entries() -> list:
-    declared = _declared()
-    return [*declared["compile_rules"], *declared["known_gaps"]]
-
-
 def test_each_row_of_the_issue_has_one_entry() -> None:
     declared = _declared()
     # The pass from the issue's list of rows that did not nest
@@ -61,16 +55,24 @@ def test_each_row_of_the_issue_has_one_entry() -> None:
         for entry in declared["derived_controls"]
         if "issue_row" not in entry
     ] == [declarations.NATIONAL_SOI]
-    compile_rules = {
-        rule["issue_row"]: "compile_rules" for rule in declared["compile_rules"]
-    }
-    assert not set(passes) & set(compile_rules)
-    # Rows 1 to 3 stay in the compile. Row 4 retired with the feed re-pin: the
+    # Rows 1 and 2 are pairs of the national pass, with their bridges, and
+    # row 3 is a partition of a state's all-returns row: all three run in the
+    # one call over the SOI levels. Row 4 retired with the feed re-pin: the
     # district file has no state rows of its own there, and row 5 nests its
     # district rows on every surface that binds them. Rows 5 to 8 run on the
     # shared operator.
-    assert {**passes, **compile_rules} == {
-        **dict.fromkeys((1, 2, 3), "compile_rules"),
+    pairs = {
+        pair["issue_row"]: "pairs"
+        for entry in declared["derived_controls"]
+        for pair in entry.get("pairs", ())
+        if "issue_row" in pair
+    }
+    partitions = {entry["issue_row"]: "partitions" for entry in declared["partitions"]}
+    assert not set(passes) & set(pairs) and not set(passes | pairs) & set(partitions)
+    assert {**passes, **pairs, **partitions} == {
+        1: "pairs",
+        2: "pairs",
+        3: "partitions",
         5: "bridge_selectors",
         6: "bridge_selectors",
         7: "derived_controls",
@@ -78,21 +80,19 @@ def test_each_row_of_the_issue_has_one_entry() -> None:
     }
 
 
-def test_each_entry_gives_a_reason_and_a_compile_rule_names_its_code() -> None:
+def test_each_entry_gives_a_reason() -> None:
     declared = _declared()
-    ids = [entry["id"] for entry in _compile_entries()]
+    ids = [entry["id"] for entry in declared["known_gaps"]]
     assert len(ids) == len(set(ids))
-    for entry in _compile_entries():
+    for entry in declared["known_gaps"]:
         assert len(entry["reason"]) > 40
         assert all(re.fullmatch(r"microcosm#\d+", issue) for issue in entry["issues"])
-    for rule in declared["compile_rules"]:
-        module, _, function = rule["code"].split(",")[0].strip().rpartition(".")
-        source = (_TEST_PATHS.package / "src" / Path(*module.split("."))).with_suffix(
-            ".py"
-        )
-        assert f"def {function}(" in source.read_text()
-        assert rule["marker"]["metadata_key"]
-    for section in ("bridge_selectors", "derived_controls", "same_measurement"):
+    for section in (
+        "bridge_selectors",
+        "derived_controls",
+        "same_measurement",
+        "partitions",
+    ):
         for entry in declared[section]:
             assert len(entry["reason"]) > 40
     for entry in (*declared["relations"], *declared["local_routes"].values()):
@@ -107,7 +107,7 @@ def _spec(family: str, level: str | None, value: float = 1.0, **metadata):
 
 
 def _covered_specs() -> list:
-    """Rows for each declared relation, local route, compile rule and gap, and
+    """Rows for each declared relation, local route, partition and gap, and
     for each role that a derived control names."""
 
     declared = _declared()
@@ -129,20 +129,19 @@ def _covered_specs() -> list:
             _spec(entry["family"], entry["lower_grain"], target_role=role)
             for role in entry.get("roles", ())
         ]
-    for entry in _compile_entries():
-        marker = entry.get("marker") or {}
-        metadata = (
-            {
-                marker["metadata_key"]: marker.get(
-                    "value", marker.get("value_prefix", "") + "x"
-                )
-            }
-            if marker
-            else {}
+    # A member of each partition, as the one call names it.
+    for entry in declared["partitions"]:
+        specs.append(
+            _spec(
+                entry["family"],
+                entry["grain"],
+                cross_grain_control=f"{entry['partition_id']}#0",
+            )
         )
+    for entry in declared["known_gaps"]:
         # An entry that lists roles is about rows that carry them.
         specs += [
-            _spec(entry["family"], level, **metadata, **role)
+            _spec(entry["family"], level, **role)
             for level in entry["levels"]
             for role in (
                 [{"target_role": name} for name in entry.get("roles", ())] or [{}]
@@ -186,14 +185,14 @@ def test_the_coverage_check_finds_each_kind_of_gap() -> None:
             "where": "ssa@state",
         }
     ]
-    # A compile rule that marks no row of its declared level.
-    unmarked = [spec for spec in covered if "state_agi_band_share" not in spec.metadata]
+    # A partition with no member at its grain.
+    unmarked = [spec for spec in covered if "cross_grain_control" not in spec.metadata]
     assert declarations.us_cross_grain_coverage_violations(unmarked) == [
         {
-            "kind": "compile_rule_marker_absent",
+            "kind": "partition_without_members",
             "family": "irs_soi",
             "level": "state",
-            "where": "soi_state_agi_bands_share_of_state_total",
+            "where": declarations.STATE_AGI_BANDS,
         }
     ]
     # Rows at the top level, and rows with no level, nest in nothing.
@@ -245,8 +244,8 @@ def test_a_role_at_two_levels_needs_a_relation_of_its_own() -> None:
             "where": "usda_snap.snap_new_role",
         }
     ]
-    # A derived control, a compile rule or a known gap can list the role: the
-    # national-to-state pass lists this one (microcosm#1243).
+    # A derived control or a known gap can list the role: the national-to-state
+    # pass lists this one (microcosm#1243).
     listed = [
         *covered,
         _spec("irs_soi", "country", 9.0, target_role="soi_fiscal_distribution"),
@@ -342,8 +341,8 @@ def test_the_pinned_feeds_compiled_registry_is_covered() -> None:
     registry, _substitutions = tool._compiled_fiscal_registry(feed)
 
     # No violation: each family that the registry holds below the national
-    # level is covered, no declaration names rows that are gone, each compile
-    # rule's marker is on its rows, and no subset is larger than its whole.
+    # level is covered, no declaration names rows that are gone, each
+    # partition has members, and no subset is larger than its whole.
     receipt = declarations.us_cross_grain_coverage_receipt(registry.specs)
     assert receipt["violations"] == []
     assert receipt["checked_specs"] == len(registry.specs)

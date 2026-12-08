@@ -306,7 +306,7 @@ for here.
 | District plans, the combined cell, at-large areas (decision 6) | Thing 5 |
 | SNAP, Medicaid, CHIP, TANF (decision 3) | Thing 6: `relations`, `subset` |
 | ACA, SSI by state, state income tax | Thing 6: `local_routes` |
-| State AGI bands (row 3) | A partition, `share_of_parent`, when row 3 moves |
+| State AGI bands (row 3) | A partition. Built as `exhaustive` on 8 Dec 2026 (see the status under 5.5) |
 | One key set, one receipt (decision 9) | The operator's own |
 
 ### 5.4 Sketches
@@ -427,6 +427,19 @@ re-pinned to Chronicle `e24e290e`. The three quantities are six pairs of the
 pass under Table 2.1, after a concept check: Table 2.1 counts itemized
 returns, and a return universe now counts through the mask it implies. The
 two known gaps and the hold-out are retired.
+
+**Status, 8 Dec 2026, in the follow-up PR.** Rows 1 to 3 run in the one call
+(ruled 4 Dec 2026). Rows 1 and 2 are four pairs of the `scaled` control:
+capital gains with a concept bridge and "no control, no target", taxable
+interest with a universe bridge. Row 3 is a partition of the kind
+`exhaustive`, not `share_of_parent` as the table of 5.3 said: an exhaustive
+partition keeps the rule of row 3, the state total times a band over the sum
+of the published bands. A `share_of_parent` member moves by its parent's
+factor, which gives another value when the bands are of a newer vintage than
+the state total. The three functions of the compile are gone. The same
+targets bind, and 476 values move in the last bits.
+[US target nesting](us-target-nesting.md) ("Rows 1 to 3 in the one call")
+has the numbers.
 
 Two points to settle when the code is written:
 

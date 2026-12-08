@@ -78,9 +78,13 @@ US_LEVELS = {"country", "state", "congressional_district", "county"}
 #: of tax year 2023 has no EITC amount (427 rows fewer), Montana's two
 #: districts nest (98 more) and 34 district rows are outside the band, not 44
 #: (10 more).
+#: Measured again when rows 1 to 3 of microcosm#1760 joined the one call
+#: (``bdd8f541c79e`` and ``4c88dc9efc48`` before): the same targets bind, the
+#: taxable-interest slices move in the last bits, and the metadata of the
+#: capital-gains, taxable-interest and state AGI band rows moves.
 PINNED_NATIONAL = {
-    "full": (27_436, "bdd8f541c79e"),
-    "national_state": (6_449, "4c88dc9efc48"),
+    "full": (27_436, "3597bda1b526"),
+    "national_state": (6_449, "a23a596c09e5"),
 }
 #: The versions of ``full`` and ``state_cd`` were measured again for the one
 #: call (``4b25bbad85bf`` before): the counts and the values hold (8,444
@@ -95,13 +99,15 @@ PINNED_NATIONAL = {
 #: year 2023 (4,635 ``6dbcf385f957``, 255 ``90e0995f7349`` and 25,941
 #: ``f90c724d6b31`` before): every mode with state rows gains the 102 state
 #: rows of the split taxable-interest band, ``full`` and ``state_cd`` lose 319
-#: district rows, and the values move, ``totals``' too.
+#: district rows, and the values move, ``totals``' too. Measured again when
+#: rows 1 to 3 joined the one call (4,737 ``bb83bc2d3fb4`` and 25,724
+#: ``97a516117559`` before): no count moves, and ``totals`` keeps its version.
 PINNED_LOCAL = {
-    "state": (4_737, "bb83bc2d3fb4"),
+    "state": (4_737, "c8306bbabe8d"),
     "totals": (255, "f22a85a75c13"),
-    "full": (25_724, "97a516117559"),
-    "state_cd": (25_724, "97a516117559"),
-    "state_county": (4_737, "bb83bc2d3fb4"),
+    "full": (25_724, "0812d5616e6b"),
+    "state_cd": (25_724, "0812d5616e6b"),
+    "state_county": (4_737, "c8306bbabe8d"),
 }
 #: The compiled targets of the local families that each local mode leaves out
 #: because of their level, on the pinned feed: (family, level) -> targets.
@@ -159,11 +165,12 @@ PINNED_NATIONAL_STATE_CENSUS = {
 #: re-pin to Chronicle 13294b93 (204 Historic Table 2 state rows more),
 #: 5,122 since the filer count's 51 state rows (7 December 2026), and 5,224
 #: since the move to tax year 2023 (102 state rows of the split
-#: taxable-interest band).
+#: taxable-interest band). Its version moved when rows 1 to 3 joined the one
+#: call (``cb4444c1688e`` before).
 PINNED_LADDER_SHA256 = (
     "39a2ab2abeab07a88362af7ab2940e0e1d50a297c919e4bbc6fb65bab51147d8"
 )
-PINNED_LOCAL_DEFAULT_WITH_POPULATION = (5_224, "cb4444c1688e")
+PINNED_LOCAL_DEFAULT_WITH_POPULATION = (5_224, "567361a8f309")
 
 
 def _load_tool(name: str):

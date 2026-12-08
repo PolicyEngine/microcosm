@@ -1248,6 +1248,31 @@ def soi_record_set_spec_id(record_set_id: str) -> str:
     return ".".join([*parts, "v1"])
 
 
+#: The publisher concept that the pinned feed gives an IRS SOI measure, where
+#: it is not the measure id (``observed_measure.source_concept``). The
+#: compile reads it to check a declared pair (``us/cross_grain_declarations.json``).
+_SOI_FEED_CONCEPTS = {
+    "taxable_interest_amount": "irs_soi.taxable_interest",
+    "taxable_interest_returns": "irs_soi.returns_with_taxable_interest",
+    # Historic Table 2 and the district file count Form 1040 line 7, gain or
+    # loss; Table 1.4 counts the Schedule D taxable net gain.
+    "net_capital_gains_amount": "irs_soi.form_1040_capital_gain_or_loss",
+    "net_capital_gains_returns": "irs_soi.returns_with_form_1040_capital_gain_or_loss",
+}
+_SOI_TABLE_1_4_FEED_CONCEPTS = {
+    "net_capital_gains_amount": "irs_soi.taxable_net_capital_gains",
+    "net_capital_gains_returns": "irs_soi.returns_with_taxable_net_capital_gains",
+}
+
+
+def soi_feed_concept(measure_id: str, record_set_id: str) -> str:
+    """The publisher concept of an IRS SOI fact, as the pinned feed gives it."""
+
+    if ".table_1_4" in record_set_id and measure_id in _SOI_TABLE_1_4_FEED_CONCEPTS:
+        return _SOI_TABLE_1_4_FEED_CONCEPTS[measure_id]
+    return _SOI_FEED_CONCEPTS.get(measure_id, measure_id)
+
+
 def _dynamic_ledger_fact(
     *,
     source_record_id: str,
@@ -1263,18 +1288,27 @@ def _dynamic_ledger_fact(
     layout_record_set_spec_id: str | None = None,
     dimensions: dict[str, object] | None = None,
     universe_constraints: list[dict[str, object]] | None = None,
+    source_concept: str | None = None,
 ) -> dict[str, object]:
     """A Ledger fact as the pinned feed gives it.
 
     An IRS SOI fact names the contract of its record set, as every SOI fact of
     the feed does (:func:`soi_record_set_spec_id`), unless
-    ``layout_record_set_spec_id`` names another.
+    ``layout_record_set_spec_id`` names another, and the publisher concept of
+    its measure (:func:`soi_feed_concept`), unless ``source_concept`` names
+    another.
     """
 
     fact_id = _fact_id(source_record_id, period_value)
     record_set_id = layout_record_set_id or f"{source_name}.record_set"
     if layout_record_set_spec_id is None and source_name == "irs_soi":
         layout_record_set_spec_id = soi_record_set_spec_id(record_set_id)
+    if source_concept is None:
+        source_concept = (
+            soi_feed_concept(measure_id, record_set_id)
+            if source_name == "irs_soi"
+            else measure_id
+        )
     spec_layout = (
         {}
         if layout_record_set_spec_id is None
@@ -1331,7 +1365,7 @@ def _dynamic_ledger_fact(
             "source_name": source_name,
             "source_table": f"{source_name} table",
             "source_measure_id": measure_id,
-            "source_concept": measure_id,
+            "source_concept": source_concept,
             "unit": "usd",
         },
         "source": {

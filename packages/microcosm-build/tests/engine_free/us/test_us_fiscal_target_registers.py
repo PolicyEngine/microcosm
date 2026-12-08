@@ -110,26 +110,30 @@ PINNED_REGISTERS = {
 #: (the split taxable-interest band) and 319 district rows fewer (no EITC
 #: amount in the district file, Montana's two districts nest, 34 rows outside
 #: the band, not 44), and the SOI values move.
+#: Measured again when rows 1 to 3 of microcosm#1760 joined the one call (the
+#: capital-gains and taxable-interest pairs, the state AGI band partition):
+#: the counts hold, the taxable-interest slices move in the last bits (5.6e-16
+#: at most), and the metadata of those rows and of the bands moves.
 PINNED_COMPILES = {
     "unaged": (
         27_435,
-        "4ef8d088f106",
-        "e91310c27d6fa56f5bcd63936c01ccc5be6271284d759b25307ad9e21708f68c",
+        "53f77ca92eb2",
+        "04c9b71871729741394d710610868cc5576c99c2714a30cafdae3958f2f2accc",
     ),
     "aged": (
         27_435,
-        "7f17dd983308",
-        "34012f8b8c0c40d3cdf63a032429d5b4592afd00c4b0a578b92f874caa114331",
+        "4be31c5ec43e",
+        "69ea24a0986f469c198d423184fee74f5505a39e09f41670a45a318b5a7643a2",
     ),
     "unaged_student_loans": (
         27_565,
-        "c6215f762db5",
-        "977fb8ac7112f3e25d859b6a17f98e9db4deb3b3f3185aa0fd1befc2ad499d42",
+        "f4a468dac6b3",
+        "4a1d0a86475ebe97e825bb140234ce2fcca27aa0204b7277fba1dac541a974d1",
     ),
     "aged_student_loans": (
         27_565,
-        "d56c6fa165e4",
-        "1d4aea38c7f12f62074d301dc734f5850d9c7e608f14a72ece55505af2638740",
+        "75c3d0e1c13d",
+        "fc07ae152f5e19c36c43d6375f8a0bed8d707eeac5133280cdc98e228e7c6599",
     ),
 }
 COMPILE_FLAGS = {

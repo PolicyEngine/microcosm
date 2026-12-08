@@ -236,8 +236,11 @@ Since 1 December 2026 the Historic Table 2 state rows of fourteen quantities,
 and since 7 December 2026 those of six more (the charitable, SALT and real
 estate taxes deductions), are at the level of a newer national row (decision 2 of microcosm#1760: one
 factor for each quantity, [US target nesting](us-target-nesting.md),
-"National to state"). The district rows are shares of those state rows, so
-they move with them.
+"National to state"). Since 8 December 2026 the state rows of capital
+gains (under Table 1.4) and taxable interest (under Table 4.3) are four more
+pairs of that pass; they took the same factors before, from functions of
+their own. The district rows are shares of those state rows, so they move
+with them.
 
 The factor of a (state, concept) block is the Historic Table 2 state row over
 the sum of the state's district rows. Since the one call over the SOI levels

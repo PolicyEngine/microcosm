@@ -56,6 +56,12 @@ move of the SOI state, US and district rows to tax year 2023 (5,122 and
 the split taxable-interest band, ``full`` and ``state_cd`` lose 319 district
 rows, and the SOI values move, ``totals``' too. The population matrix keeps
 its bytes.
+The registry and role digests of ``full``, ``state`` and ``state_cd`` were
+measured again when rows 1 to 3 of microcosm#1760 joined the one call: no
+count moves and the receipts keep their bytes. The taxable-interest slices
+move in the last bits (5.6e-16 at most), and the metadata of the
+capital-gains, taxable-interest and state AGI band rows moves. ``totals``
+keeps its bytes.
 
 The pins run only
 when ``MICROCOSM_US_CHRONICLE_FACTS`` names the pinned feed and
@@ -99,10 +105,10 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "full": {
         "targets": 26_211,
         "target_registry_sha256": (
-            "48d2c2ec6b079bd3924d19f99052b7ca429f6fba5acc5abac7356d00e6382521"
+            "12fdab56732e1303fd9acc64222ddd5499394d3ca28893163b7706d410f97f57"
         ),
         "target_roles_sha256": (
-            "8651298aaf9f22c06821a4e82dcbe260533a833c6f91f9b7de16c031118e6e67"
+            "f5a6ab7c7cf066cb00d7bfb3f3a2002fd58be41962108cc182a1db59aaa43b66"
         ),
         "receipts_sha256": (
             "3b7621a3c723179cde27b7ade06605bc4f1ef48d87c1d9a1a8f2f01a3a1c212f"
@@ -114,10 +120,10 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "state": {
         "targets": 5_224,
         "target_registry_sha256": (
-            "da99b7a10d6b726533b3f090ac87189138d14b9a48833206209d2a737b9750aa"
+            "c5962d9f17f5b8f00aafafdb98d485b6b1573e3b140615cf9b6ec5899715121b"
         ),
         "target_roles_sha256": (
-            "14a50711f4730c009cb2c152808008c276d34e0948c2663bd523abebc40d4b7a"
+            "4198753d26d7bf0a6a908bd704302b05f5e5e8a5fd2f164f00942e78a07e6467"
         ),
         "receipts_sha256": (
             "a1c8c71060bf351db0079a354b0da8126c942b671b3da6e8d543cea6dc662606"
@@ -129,10 +135,10 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "state_cd": {
         "targets": 26_211,
         "target_registry_sha256": (
-            "48d2c2ec6b079bd3924d19f99052b7ca429f6fba5acc5abac7356d00e6382521"
+            "12fdab56732e1303fd9acc64222ddd5499394d3ca28893163b7706d410f97f57"
         ),
         "target_roles_sha256": (
-            "b052fc95ee72d0459a9d8c30440ddd4e1dd9f6592169a9b8a1ea7d2041b6c20c"
+            "2d230e59a74c297bab8b5d9e42d953e3b6208c98deb2cfa296048e7845f6d9af"
         ),
         "receipts_sha256": (
             "b0f2fbaaeb022e3b9cee84243602115fba87118e425ef06eb505f82da74532f5"

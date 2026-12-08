@@ -55,19 +55,29 @@ level.
 
 ## How the targets combine
 
-- **Controls.** Only a family registered with the model's concept
-  (`_SOI_CAPITAL_GAINS_FAMILY_CONCEPTS`, today Table 1.4 alone) can supply the
-  national level, and the latest national all-AGI fact not after the build
-  period wins. HT2 and congressional-district rows never do, whatever their
-  period stamp. Two different records at the winning period raise
-  `AmbiguousSoiCapitalGainsControlError`, so feed order never decides.
-- **Historic Table 2 rows** enter only as shares. Each state row is its share
-  of the HT2 US total, scaled to the control, landed at the control's period,
-  and tagged `soi_source_concept = form_1040_line_7_net_gain_or_loss` and
-  `soi_control_concept = schedule_d_taxable_net_gain`. A row with no control
-  at or after its own period is dropped, because a line-7 level would be a
-  2.36x mismatch. The HT2 national all-AGI rows retire because the control's
-  own row owns the national concept.
+- **Controls.** The two pairs of `us/cross_grain_declarations.json` name the
+  control: the Table 1.4 row of the model's concept
+  (`irs_soi.taxable_net_capital_gains`), at country level over all returns.
+  Since rows 1 to 3 of microcosm#1760 run in the one call of the operator,
+  the compile reads it from the registry after latest-vintage selection, as
+  for every pair, and two controls of one pair stop the compile. HT2 and
+  congressional-district rows are never the control. Before, a function of
+  the compile (`_rebase_stale_soi_capital_gains_distributions`) found the
+  control in the facts by concept and period, and two different records at
+  the winning period raised `AmbiguousSoiCapitalGainsControlError`.
+- **Historic Table 2 rows** enter only as shares. The control of the state
+  rows is derived: the Table 1.4 value times their share of the HT2 US
+  total. The operator divides it among them, so each state row takes one
+  factor and lands at the control's period. Each pair declares the two
+  publisher concepts (`source_concept`, `control_concept`), and the compile
+  checks each row's own (`ledger_source_concept`); the keys
+  `soi_source_concept` and `soi_control_concept` went in microcosm#1760.
+  With no control at or after the rows' own period, every line-7 row
+  leaves, at every level ("no control, no target", `without_control:
+  drop`), because a line-7 level would be a 2.36x mismatch. The HT2 US row,
+  and every other national row of the line-7 concept, stop binding, because
+  the control's own row owns the national concept. A line-7 row that took no
+  factor in the call stops the compile.
 - **Congressional-district rows** are not controls either. Each district
   row nests in its HT2 state row, after that row took the control's level:
   it is its share of its state's district rows times the state row, and it

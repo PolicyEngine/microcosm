@@ -273,6 +273,7 @@ def test_no_county_materialization_matches_pre_county_surface(
         # (microcosm#1760); the stub keeps that step real.
         return fiscal_targets._nest_soi_levels(
             TargetRegistry(inputs, country="us"),
+            (),
             crosswalk=congressional_district_vintage_crosswalk,
         )
 

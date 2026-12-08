@@ -131,15 +131,10 @@ def test_the_declaration_names_the_operators_keys_as_the_uk_file_does() -> None:
         .read_text(encoding="utf-8")
     )
     # A key of the US file is a key of the UK file, or one of the general
-    # constructs that the UK does not use yet, or the rules that run in the
-    # compile and the gaps that no rule covers yet.
+    # constructs that the UK does not use yet, or the gaps that no rule
+    # covers yet.
     general = {"bridge_selectors", "derived_controls", "same_measurement"}
-    assert set(declared) - set(uk) == general | {
-        "members",
-        "registers",
-        "compile_rules",
-        "known_gaps",
-    }
+    assert set(declared) - set(uk) == general | {"members", "registers", "known_gaps"}
     assert declared["schema_version"] == uk["schema_version"] == 1
     # The US levels are the feed's own geography levels, widest first.
     assert declared["grain_precedence"] == [
@@ -150,8 +145,12 @@ def test_the_declaration_names_the_operators_keys_as_the_uk_file_does() -> None:
     ]
     assert declared["control_grains"] == ["country", "state"]
     assert set(declared["signature_fields"]) <= set(uk["signature_fields"])
-    # No bridge by id and no partition: a selector makes the US bridges.
-    assert declared["bridges"] == [] and declared["partitions"] == []
+    # No bridge by id: a selector makes the US bridges. The one partition
+    # divides a state's all-returns row by AGI band (row 3 of microcosm#1760).
+    assert declared["bridges"] == []
+    assert [entry["partition_id"] for entry in declared["partitions"]] == [
+        declarations.STATE_AGI_BANDS
+    ]
     # A relation and a local route read as the UK's do.
     relation_keys = {key for relation in uk["relations"] for key in relation}
     relation_kinds = {relation["relation"] for relation in uk["relations"]}
@@ -204,8 +203,22 @@ def test_no_pass_declares_an_allocator() -> None:
     assert "until_the_feed_repin" not in declared
     assert not hasattr(declarations, "us_allocator_name")
     assert not hasattr(controls, "ALLOCATORS")
-    # Rows 1 to 3 stay in the compile; row 4 retired with the re-pin.
-    assert [rule["issue_row"] for rule in declared["compile_rules"]] == [1, 2, 3]
+
+
+def test_rows_1_to_3_of_the_issue_run_in_the_one_call() -> None:
+    """Rows 1 and 2 of microcosm#1760 are pairs of the national pass, with
+    their bridges, and row 3 is a partition: no rule of the compile is
+    declared beside the one call. Row 4 retired with the feed re-pin."""
+
+    declared = declarations.load_us_cross_grain_declarations()
+    assert "compile_rules" not in declared
+    rows = sorted(
+        pair["issue_row"]
+        for pair in _scaled(dict(declared))["pairs"]
+        if "issue_row" in pair
+    )
+    assert rows == [1, 1, 2, 2]
+    assert [entry["issue_row"] for entry in declared["partitions"]] == [3]
 
 
 def test_a_derived_control_names_a_derivation_that_the_adapter_runs() -> None:
@@ -351,22 +364,36 @@ def _scaled(payload: dict) -> dict:
     return entry
 
 
+def _pair(payload: dict, measure: str) -> dict:
+    """The pair of the national pass with lower measure ``measure``."""
+
+    (pair,) = [
+        entry
+        for entry in _scaled(payload)["pairs"]
+        if entry["lower_measure"] == measure
+    ]
+    return pair
+
+
 def test_the_national_pass_declares_each_pair_one_time_with_its_concept() -> None:
-    """The fourteen quantities of microcosm#1243 and the three Schedule A items
-    under Table 2.1 (microcosm#1760): each names the Historic Table 2 measure
-    of its state rows, the table and the measure of its newer national
-    control, and the publisher's concept that the two share."""
+    """The fourteen quantities of microcosm#1243, the three Schedule A items
+    under Table 2.1, and rows 1 and 2 of microcosm#1760 (capital gains under
+    Table 1.4, taxable interest under Table 4.3): each names the Historic
+    Table 2 measure of its state rows, the table and the measure of its newer
+    national control, and the publisher's concept of its state rows. A pair
+    whose control is of another concept or universe declares that bridge."""
 
     nesting = declarations.us_national_soi_nesting()
     assert nesting.pass_id == declarations.NATIONAL_SOI
     assert nesting.lower_record_set_family == "historic_table_2"
     lowers = [pair.lower_measure for pair in nesting.pairs]
-    assert len(lowers) == len(set(lowers)) == 20
+    assert len(lowers) == len(set(lowers)) == 24
     assert {pair.control_record_set_family for pair in nesting.pairs} == {
         "table_1_1",
         "table_1_2",
         "table_1_4",
         "table_2_1",
+        "table_4_3",
     }
     assert all(pair.source_concept.startswith("irs_soi.") for pair in nesting.pairs)
     # One measure has another id in its control table.
@@ -381,10 +408,40 @@ def test_the_national_pass_declares_each_pair_one_time_with_its_concept() -> Non
         for pair in nesting.pairs
         if pair.retire_also
     } == {"return_count": ("state_2023",)}
-    # Each pair gives the evidence of its concept match.
+    # Capital gains binds Form 1040 line 7 only as shares of the Schedule D
+    # taxable gain, and its rows leave where no control binds; the control of
+    # taxable interest counts the returns excluding dependents.
+    assert {
+        pair.lower_measure: (pair.control_concept, pair.without_control)
+        for pair in nesting.pairs
+        if pair.concept_bridged
+    } == {
+        "net_capital_gains_amount": (
+            "irs_soi.taxable_net_capital_gains",
+            declarations.WITHOUT_CONTROL_DROP,
+        ),
+        "net_capital_gains_returns": (
+            "irs_soi.returns_with_taxable_net_capital_gains",
+            declarations.WITHOUT_CONTROL_DROP,
+        ),
+    }
+    assert {
+        pair.lower_measure: pair.control_universe
+        for pair in nesting.pairs
+        if pair.control_universe
+    } == {
+        "taxable_interest_amount": "returns_excluding_dependents",
+        "taxable_interest_returns": "returns_excluding_dependents",
+    }
+    # Each pair gives the evidence of its concept match, or of its bridge.
+    typed = {pair.lower_measure: pair for pair in nesting.pairs}
     for pair in _scaled(dict(declarations.load_us_cross_grain_declarations()))["pairs"]:
-        assert pair["source_concept"] in pair["reason"]
-        assert "tax year 2022" in pair["reason"]
+        held = typed[pair["lower_measure"]]
+        if held.concept_bridged or held.control_universe:
+            assert "bridge" in pair["reason"]
+        else:
+            assert pair["source_concept"] in pair["reason"]
+            assert "tax year 2022" in pair["reason"]
 
 
 @pytest.mark.parametrize(
@@ -427,21 +484,33 @@ def test_the_national_pass_declares_each_pair_one_time_with_its_concept() -> Non
         (lambda d: d.update(until_the_feed_repin={}), "unknown key"),
         (
             lambda d: d.update(bridges=[{"bridge_id": "by_id"}]),
-            "no US pass runs them yet",
+            "no US pass runs them",
         ),
         (
             lambda d: d.update(partitions=[{"partition_id": "bands"}]),
-            "no US pass runs them yet",
+            "must be one of",
+        ),
+        (lambda d: d["partitions"][0].update(kind="nested"), "must be one of"),
+        (lambda d: d["partitions"][0].update(grain="tract"), "must be one of"),
+        (
+            lambda d: d["partitions"][0].pop("member_record_set_prefix"),
+            "must be one of",
+        ),
+        (
+            lambda d: d["partitions"][0].update(
+                measures=["return_count", "return_count"]
+            ),
+            "measures one time each",
+        ),
+        (
+            lambda d: d["partitions"][0].update(binding_lower_bound=float("inf")),
+            "a finite binding_lower_bound",
         ),
         (
             lambda d: d["relations"][0].update(
                 part=d["relations"][0]["whole"], whole=d["relations"][0]["part"]
             ),
             "a lower level than its whole",
-        ),
-        (
-            lambda d: d["compile_rules"][0].update(higher_level="tract"),
-            "a reason and an issue",
         ),
         (lambda d: d["relations"][0].update(relation="equal"), "is malformed"),
         (lambda d: d["relations"][0].update(reason=""), "is malformed"),
@@ -467,16 +536,28 @@ def test_the_national_pass_declares_each_pair_one_time_with_its_concept() -> Non
             "with a reason",
         ),
         (
-            lambda d: d["compile_rules"][0].update(issues=[]),
-            "a reason and an issue",
-        ),
-        (
             lambda d: d["known_gaps"][0].update(levels=["tract"]),
             "a reason and an issue",
         ),
+        # A concept bridge binds only as shares, so its rows leave with no
+        # control; a bridge field is complete or absent.
         (
-            lambda d: d["compile_rules"][0].pop("marker"),
-            "the marker it writes",
+            lambda d: _pair(d, "net_capital_gains_amount").pop("without_control"),
+            "must declare without_control 'drop'",
+        ),
+        (
+            lambda d: _pair(d, "net_capital_gains_amount").update(
+                without_control="scale"
+            ),
+            "names without_control",
+        ),
+        (
+            lambda d: _pair(d, "taxable_interest_amount").update(control_universe=" "),
+            "an empty 'control_universe'",
+        ),
+        (
+            lambda d: _pair(d, "taxable_interest_amount").update(issue_row=True),
+            "not an integer",
         ),
         (
             lambda d: _scaled(d).update(derive="rescaled"),

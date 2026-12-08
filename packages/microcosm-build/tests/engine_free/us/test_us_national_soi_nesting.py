@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import math
 import os
+from collections import Counter
 from pathlib import Path
 
 import pandas as pd
@@ -35,6 +36,7 @@ from microcosm.build.us_runtime import fiscal_targets, target_nesting
 from microcosm.build.us_runtime.cross_grain_declarations import (
     DISTRICT_SOI,
     NATIONAL_SOI,
+    STATE_AGI_BANDS,
     us_national_soi_nesting,
 )
 from microcosm.calibrate import TargetRegistry, TargetSpec
@@ -155,7 +157,7 @@ def _nest(
     specs: list, *, crosswalk: pd.DataFrame | None = CROSSWALK
 ) -> dict[str, TargetSpec]:
     registry = fiscal_targets._nest_soi_levels(
-        TargetRegistry(specs, country="us"), crosswalk=crosswalk
+        TargetRegistry(specs, country="us"), (), crosswalk=crosswalk
     )
     return {spec.name: spec for spec in registry.specs}
 
@@ -324,7 +326,10 @@ def test_a_district_row_of_a_one_seat_state_leaves_whatever_its_file() -> None:
 def test_a_filtered_row_of_the_same_measure_is_no_total() -> None:
     """A row with one more filter is not the total of its file: the count of
     the returns with three or more EITC children has the measure id of the
-    return count in its record set."""
+    return count in its record set. So it neither controls nor stops binding.
+    A filtered row of the state rows' own file is a part of that file's
+    total, so it keeps its share and takes the pair's factor: a state row on
+    the leg of its own concept, a US row as a part of the own total."""
 
     filtered = {
         name: _spec(
@@ -344,9 +349,22 @@ def test_a_filtered_row_of_the_same_measure_is_no_total() -> None:
     joint = _state("36", 2.0, filing_status="Married Filing Jointly/Surviving Spouse")
     joint = TargetSpec(**{**joint.__dict__, "name": "state_36_joint"})
     nested = _nest(_registry(*filtered.values(), banded, joint))
-    for name in (*filtered, "state_06_band", "state_36_joint"):
-        assert nested[name].value in (2.0, 3.0)
-        assert "uprating_factor" not in nested[name].metadata
+    assert "own" not in nested and nested["control"].value == 120.0
+    assert nested["control_filtered"].value == 3.0
+    assert "uprating_factor" not in nested["control_filtered"].metadata
+    concepts = set()
+    for name, value in (
+        ("own_filtered", 3.0),
+        ("state_06_band", 2.0),
+        ("state_36_joint", 2.0),
+    ):
+        metadata = nested[name].metadata
+        assert nested[name].value == pytest.approx(value * FACTOR)
+        assert float(metadata[FACTOR_KEY]) == pytest.approx(FACTOR)
+        assert metadata["uprating_to_period"] == "2023"
+        concepts.add(metadata[CONTROL_KEY])
+    # Each filtered row is a concept of its own, apart from the total's.
+    assert len(concepts) == 3 and f"{NATIONAL_SOI}:{MEASURE}" not in concepts
     assert nested["state_06"].value == pytest.approx(50.0 * FACTOR)
 
 
@@ -423,13 +441,11 @@ def _plan(specs: list) -> object:
     """The plan of the pair of ``MEASURE`` for a small registry."""
 
     nesting = us_national_soi_nesting()
-    totals: dict = {}
-    for index, spec in enumerate(specs):
-        key = fiscal_targets._soi_all_returns_total_key(spec)
-        if key is not None:
-            totals.setdefault(key, []).append(index)
+    rows, totals = fiscal_targets._soi_rows_and_totals(specs)
     (pair,) = [pair for pair in nesting.pairs if pair.lower_measure == MEASURE]
-    return fiscal_targets._plan_national_soi_pair(pair, nesting, specs, totals)
+    return fiscal_targets._plan_national_soi_pair(
+        pair, nesting, specs, rows, totals, frozenset()
+    )
 
 
 @pytest.mark.parametrize(
@@ -475,12 +491,66 @@ def test_each_layout_of_a_pair_has_one_shape(specs, shape, states) -> None:
         assert plan.retired == ()
 
 
+#: One declared pair of each kind: the control and the state rows of one
+#: concept, a concept bridge (row 1 of microcosm#1760, capital gains) and a
+#: universe bridge (row 2, taxable interest).
+PAIR_KINDS = {
+    "same-concept": MEASURE,
+    "concept-bridge": "net_capital_gains_amount",
+    "universe-bridge": "taxable_interest_amount",
+}
+
+
+def _declared_pair(measure: str):
+    (pair,) = [
+        pair
+        for pair in us_national_soi_nesting().pairs
+        if pair.lower_measure == measure
+    ]
+    return pair
+
+
+def _pair_control(pair, value: float, period: int = 2023, **changes) -> TargetSpec:
+    """The national control of a declared pair, in its declared universe."""
+
+    universe = (
+        {"soi_return_universe": pair.control_universe} if pair.control_universe else {}
+    )
+    options = {
+        "record_set": f"irs_soi.ty{period}.{pair.control_record_set_family}",
+        "level": "country",
+        "measure": pair.control_measure,
+        "period": period,
+        "ledger_source_concept": pair.control_concept,
+        **universe,
+        **changes,
+    }
+    return _spec("control", value, **options)
+
+
+def _pair_rows(pair, own: float | None, states: dict[str, float], **changes) -> list:
+    """The own file's US total (unless ``own`` is None) and state rows."""
+
+    concept = {
+        "measure": pair.lower_measure,
+        "ledger_source_concept": pair.source_concept,
+        **changes,
+    }
+    rows = [_state(code, value, **concept) for code, value in states.items()]
+    if own is not None:
+        rows.insert(0, _spec("own", own, record_set=OWN_US, level="country", **concept))
+    return rows
+
+
 def test_every_state_row_below_a_scaled_control_takes_the_pair_factor() -> None:
-    """Property over the layouts of one pair: the control absent, of an older
-    tax year or of a newer one; the own total absent, of the state rows' tax
-    year or of an older one; zero to three state rows. Each layout refuses,
-    or leaves every row as it was, or stops the own total from binding and
-    gives every state row the one factor control / own total. The expected
+    """Property over the layouts of one declared pair of each kind
+    (``PAIR_KINDS``): the control absent, of an older tax year or of a newer
+    one; the own total absent, of the state rows' tax year or of an older one;
+    zero to three state rows. Each layout refuses, or stops the own total from
+    binding and gives every state row the one factor control / own total.
+    Where no control applies, the rows stay as they were, or, for a pair that
+    binds its concept only as shares of a control of another concept, every
+    row of that concept leaves ("no control, no target"). The expected
     outcome follows the documented rule, not the code's branches."""
 
     pytest.importorskip("hypothesis")
@@ -490,39 +560,44 @@ def test_every_state_row_below_a_scaled_control_takes_the_pair_factor() -> None:
     rows_year = 2022
     values = st.integers(min_value=1, max_value=10_000_000)
 
-    def expected(control_year, own_year, states):
+    def expected(pair, control_year, own_year, states):
+        left = "drop" if pair.drops_without_control else "unchanged"
         if control_year is None or not (own_year or states):
-            return "unchanged"
+            return left
         lower = rows_year if states else own_year
         if control_year < lower:
-            return "unchanged"
+            return left
         if states and own_year != rows_year:
             return "refuse"
         return "scale"
 
     @settings(max_examples=300, deadline=None)
     @given(
+        kind=st.sampled_from(sorted(PAIR_KINDS)),
         control_year=st.sampled_from([None, 2021, 2023]),
         own_year=st.sampled_from([None, 2020, rows_year]),
         state_values=st.lists(values, max_size=3),
         control_value=values,
         own_value=values,
     )
-    def check(control_year, own_year, state_values, control_value, own_value):
+    def check(kind, control_year, own_year, state_values, control_value, own_value):
+        pair = _declared_pair(PAIR_KINDS[kind])
         codes = ("01", "06", "36")
         specs = [
             *(
-                [
-                    _spec(
-                        "control",
-                        float(control_value),
-                        record_set=CONTROL,
-                        level="country",
-                        period=control_year,
-                    )
-                ]
+                [_pair_control(pair, float(control_value), period=control_year)]
                 if control_year is not None
                 else []
+            ),
+            *(
+                _pair_rows(
+                    pair,
+                    None,
+                    {
+                        code: float(value)
+                        for code, value in zip(codes, state_values, strict=False)
+                    },
+                )
             ),
             *(
                 [
@@ -531,24 +606,25 @@ def test_every_state_row_below_a_scaled_control_takes_the_pair_factor() -> None:
                         float(own_value),
                         record_set=OWN_US,
                         level="country",
+                        measure=pair.lower_measure,
                         period=own_year,
+                        ledger_source_concept=pair.source_concept,
                     )
                 ]
                 if own_year is not None
                 else []
             ),
-            *(
-                _state(code, float(value))
-                for code, value in zip(codes, state_values, strict=False)
-            ),
         ]
-        outcome = expected(control_year, own_year, len(state_values))
+        outcome = expected(pair, control_year, own_year, len(state_values))
         if outcome == "refuse":
             with pytest.raises(ValueError):
                 _nest(specs)
             return
         nested = _nest(specs)
         before = {spec.name: spec for spec in specs}
+        if outcome == "drop":
+            assert set(nested) == ({"control"} if control_year is not None else set())
+            return
         if outcome == "unchanged":
             assert {name: spec.value for name, spec in nested.items()} == {
                 name: spec.value for name, spec in before.items()
@@ -570,6 +646,114 @@ def test_every_state_row_below_a_scaled_control_takes_the_pair_factor() -> None:
             )
 
     check()
+
+
+def test_a_concept_bridge_binds_its_rows_only_as_shares_of_the_control() -> None:
+    """Row 1 of microcosm#1760. The state and district rows of capital gains
+    count Form 1040 line 7, gain or loss; the control counts the Schedule D
+    taxable gain. With the control, each row of the line-7 concept takes a
+    factor, in a state or a district, and no other national row of it binds
+    (here the district file's US row). With no control, every row of the
+    concept leaves, at every level."""
+
+    pair = _declared_pair("net_capital_gains_amount")
+    assert pair.concept_bridged and pair.drops_without_control
+    line_7 = {
+        "measure": pair.lower_measure,
+        "ledger_source_concept": pair.source_concept,
+    }
+    district_file_us = _spec(
+        "district_file_us", 95.0, record_set=DISTRICTS, level="country", **line_7
+    )
+    rows = [
+        *_pair_rows(pair, 100.0, STATE_VALUES),
+        *_block("01", 10.0, 15.0, **line_7),
+        district_file_us,
+    ]
+    nested = _nest([_pair_control(pair, 120.0), *rows])
+    districts = ("district_0101", "district_0102")
+    assert set(nested) == {"control", *STATE_NAMES, *districts}
+    assert nested["state_01"].value == pytest.approx(30.0 * FACTOR)
+    assert all(
+        CONTROL_KEY in nested[name].metadata for name in (*STATE_NAMES, *districts)
+    )
+    assert math.fsum(nested[name].value for name in districts) == pytest.approx(
+        nested["state_01"].value
+    )
+    # No control, no target.
+    assert _nest(rows) == {}
+    older = _pair_control(pair, 120.0, period=2021)
+    assert set(_nest([older, *rows])) == {"control"}
+
+
+def test_rows_that_leave_by_their_concept_must_carry_it() -> None:
+    """A pair that drops its rows where no control binds finds them by their
+    publisher concept. A row of its own file with another concept would stay
+    at its own level, so the compile refuses."""
+
+    pair = _declared_pair("net_capital_gains_amount")
+    rows = _pair_rows(pair, 100.0, STATE_VALUES)
+    rows[1] = _state(
+        "01",
+        30.0,
+        measure=pair.lower_measure,
+        ledger_source_concept="irs_soi.net_capital_gains",
+    )
+    with pytest.raises(ValueError, match="the concept match of the pair"):
+        _nest(rows)
+
+
+#: A row of the quantity of the taxable interest pair, over all returns.
+INTEREST = {
+    "measure": "taxable_interest_amount",
+    "ledger_source_concept": "irs_soi.taxable_interest",
+}
+
+
+@pytest.mark.parametrize(
+    "exact",
+    [
+        *(
+            _spec(
+                "exact",
+                118.0,
+                record_set=f"irs_soi.ty{year}.table_1_4",
+                level="country",
+                period=year,
+                **INTEREST,
+            )
+            for year in (2021, 2023, 2024)
+        ),
+        # The district file's US row, a processing-window subset (#489).
+        _spec(
+            "exact",
+            93.0,
+            record_set=DISTRICTS,
+            level="country",
+            period=2023,
+            **INTEREST,
+        ),
+    ],
+    ids=["older", "of-the-controls-year", "newer", "district-file"],
+)
+def test_a_universe_bridge_beside_a_total_of_the_own_universe_is_refused(
+    exact,
+) -> None:
+    """Row 2 of microcosm#1760. Table 4.3 counts the returns excluding
+    dependents, a universe that the slice cannot mask, so it is the control of
+    the interest rows only through the declared bridge. A national total of
+    the quantity over all returns would bind beside it as a second level of
+    one quantity, whatever its file or tax year: the compile refuses, and the
+    declaration says which row is the control."""
+
+    pair = _declared_pair("taxable_interest_amount")
+    assert pair.control_universe == "returns_excluding_dependents"
+    specs = [_pair_control(pair, 120.0), *_pair_rows(pair, 100.0, STATE_VALUES)]
+    with pytest.raises(ValueError, match="declares a universe bridge"):
+        _nest([*specs, exact])
+    nested = _nest(specs)
+    assert nested["state_01"].value == pytest.approx(30.0 * FACTOR)
+    assert nested["state_01"].metadata[PARENT_KEY] == "control"
 
 
 def test_one_call_gives_what_the_tiers_give_top_down() -> None:
@@ -804,11 +988,13 @@ def test_the_call_records_what_it_did_where_a_stage_keeps_the_receipts() -> None
         _nest([*_registry(*_block("01", 10.0, 15.0)), *older])
     finally:
         target_nesting.stop_nesting_receipts()
-    # The operator's receipt of the one call, then the receipt of each tier.
+    # The operator's receipt of the one call, then the receipt of each tier
+    # and of the band partitions of the state rows.
     assert [entry["pass"] for entry in receipts] == [
         target_nesting.SOI_LEVELS,
         NATIONAL_SOI,
         DISTRICT_SOI,
+        STATE_AGI_BANDS,
     ]
     groups = receipts[0]["operator_receipt"]["groups"]
     assert [(group["winning_grain"], group["lower_grain"]) for group in groups] == [
@@ -816,7 +1002,8 @@ def test_the_call_records_what_it_did_where_a_stage_keeps_the_receipts() -> None
         ("state", "congressional_district"),
     ]
     own = receipts[1]["pass_receipt"]
-    assert own["retired"] == ["own"]
+    assert (own["pairs"], own["legs"], own["parts"]) == (1, 1, 0)
+    assert own["retired"] == ["own"] and own["dropped_without_control"] == []
     (block,) = own["blocks"]
     assert (block["concept"], block["control"], block["own_total"]) == (
         MEASURE,
@@ -830,6 +1017,8 @@ def test_the_call_records_what_it_did_where_a_stage_keeps_the_receipts() -> None
     assert "older than the state rows' own file" in left["reason"]
     district = receipts[2]["pass_receipt"]["counts"]
     assert district["congressional_district_by_parent_basis"] == {"historic_table_2": 2}
+    # No state row of this registry is divided into AGI bands.
+    assert receipts[3]["pass_receipt"]["groups"] == 0
     # With no record started, the call records nothing and runs the same.
     assert _nest(_registry())["state_01"].value == pytest.approx(30.0 * FACTOR)
 
@@ -989,42 +1178,13 @@ def test_a_pair_that_is_not_one_quantity_from_one_file_is_refused(
         _nest(specs)
 
 
-def test_the_band_rule_reads_the_period_that_a_state_total_is_at() -> None:
-    """A state AGI band is a share of the state total that binds, and it
-    lands at that total's period. A total that took the level of a newer
-    control is at the control's period."""
-
-    count = {
-        "measure": "return_count",
-        "variable": "count",
-        "measure_mode": "indicator_sum",
-    }
-    state = _state("08", 10.0, record_set=STATES + ".co.all", **count)
-    plain = fiscal_targets._soi_state_agi_band_controls(
-        TargetRegistry([state], country="us")
-    )
-    assert plain[("08", "return_count")].source_period == "2022"
-    rebased = TargetSpec(
-        **{
-            **state.__dict__,
-            "metadata": {
-                **state.metadata,
-                "uprating_factor": "1.2",
-                "uprating_to_period": "2023",
-            },
-        }
-    )
-    moved = fiscal_targets._soi_state_agi_band_controls(
-        TargetRegistry([rebased], country="us")
-    )
-    assert moved[("08", "return_count")].source_period == "2023"
-
-
 #: Each pair on the pinned feed: the factor of its state rows (the newer
 #: national value over the Historic Table 2 US total, both as published), and
 #: the sum of its state rows over the control after the pass. Since the move
 #: of the SOI state and US rows to tax year 2023 (microcosm#1760) the two
-#: national values are of one tax year, so each factor is within 2% of 1.
+#: national values are of one tax year, so each factor is within 3% of 1,
+#: except where a pair bridges two concepts: a Form 1040 line-7 count also
+#: counts the returns with a capital loss or with distributions only.
 PINNED_PAIRS = {
     "adjusted_gross_income": (1.003409, 0.9938),
     "return_count": (1.004083, 0.9942),
@@ -1048,13 +1208,21 @@ PINNED_PAIRS = {
     "limited_state_local_taxes_returns": (1.013272, 0.9989),
     "real_estate_taxes_amount": (1.008324, 0.9989),
     "real_estate_taxes_claims": (1.015693, 0.9992),
+    # Rows 1 and 2 of microcosm#1760: capital gains under Table 1.4 (a concept
+    # bridge) and taxable interest under Table 4.3 (a universe bridge).
+    "net_capital_gains_amount": (1.024047, 0.9866),
+    "net_capital_gains_returns": (0.420327, 0.9919),
+    "taxable_interest_amount": (1.005301, 0.9884),
+    "taxable_interest_returns": (0.984559, 0.9927),
 }
 #: The district rows of each paired measure that the district file binds:
 #: eleven of the fourteen of microcosm#1243 (wages and taxable income are
-#: deferred there) and the two charitable measures (SALT and real estate taxes
-#: are deferred). Each has 429 rows: 436 districts less the seven of the states
-#: that are at-large on the source plan, the 118th Congress's since the move
-#: to tax year 2023. No state of these measures is out of the band.
+#: deferred there), the two charitable measures (SALT and real estate taxes
+#: are deferred), capital gains and taxable interest. Each has 429 rows: 436
+#: districts less the seven of the states that are at-large on the source
+#: plan, the 118th Congress's since the move to tax year 2023. The capital
+#: gains amount has 421: its rows in Arkansas and Iowa (four districts each)
+#: are out of the band and do not bind.
 PINNED_DISTRICT_ROWS = dict.fromkeys(
     (
         "adjusted_gross_income",
@@ -1070,12 +1238,15 @@ PINNED_DISTRICT_ROWS = dict.fromkeys(
         "itemized_deductions_amount",
         "charitable_returns",
         "charitable_amount",
+        "net_capital_gains_returns",
+        "taxable_interest_amount",
+        "taxable_interest_returns",
     ),
     429,
-)
+) | {"net_capital_gains_amount": 421}
 
 
-def test_the_pinned_feed_nests_the_twenty_pairs() -> None:
+def test_the_pinned_feed_nests_the_twenty_four_pairs() -> None:
     feed = os.environ.get("MICROCOSM_US_CHRONICLE_FACTS", "")
     if not feed or not Path(feed).exists():
         pytest.skip("set MICROCOSM_US_CHRONICLE_FACTS to the pinned e24e290 feed")
@@ -1116,10 +1287,12 @@ def test_the_pinned_feed_nests_the_twenty_pairs() -> None:
         (parent_name,) = {spec.metadata[PARENT_KEY] for spec in rows}
         parent = by_name[parent_name]
         assert parent.metadata["source_measure_id"] == pair.control_measure
-        # Every row of the pair carries the declared concept.
-        assert {spec.metadata["ledger_source_concept"] for spec in (*rows, parent)} == {
+        # Every row of the pair carries the declared concept, and the control
+        # the concept of its side of the bridge.
+        assert {spec.metadata["ledger_source_concept"] for spec in rows} == {
             pair.source_concept
         }
+        assert parent.metadata["ledger_source_concept"] == pair.control_concept
         (factor,) = {spec.metadata[FACTOR_KEY] for spec in rows}
         pinned_factor, pinned_share = PINNED_PAIRS[pair.lower_measure]
         assert float(factor) == pytest.approx(pinned_factor, abs=5e-7)
@@ -1167,13 +1340,36 @@ def test_the_pinned_feed_nests_the_twenty_pairs() -> None:
         spec.name
         for spec in registry.specs
         if spec.metadata.get("ledger_geography_level") == "country"
-        and fiscal_targets._soi_all_returns_total_key(spec) is not None
-        and fiscal_targets._soi_all_returns_total_key(spec)[1] in retired_families
+        and fiscal_targets._is_soi_total(spec)
+        and (fiscal_targets._soi_row_key(spec) or ("", ""))[1] in retired_families
         and spec.metadata.get("source_measure_id") in PINNED_PAIRS
     ]
+    # The other US rows of an own file are parts of its total: the ten AGI
+    # bins of taxable interest keep their shares and take the pair's factor.
+    parts = Counter(
+        spec.metadata["source_measure_id"]
+        for spec in registry.specs
+        if spec.metadata.get("ledger_geography_level") == "country"
+        and str(spec.metadata.get(CONTROL_KEY, "")).startswith(f"{NATIONAL_SOI}:")
+    )
+    assert parts == {"taxable_interest_amount": 10, "taxable_interest_returns": 10}
+    # No row of the line-7 concept binds as a level of its own: each one took
+    # its share of the Table 1.4 control, in a state or a district.
+    line_7 = {pair.source_concept for pair in nesting.pairs if pair.concept_bridged}
+    assert Counter(
+        (spec.metadata["ledger_geography_level"], CONTROL_KEY in spec.metadata)
+        for spec in registry.specs
+        if spec.metadata.get("ledger_source_concept") in line_7
+    ) == {("state", True): 102, ("congressional_district", True): 850}
     # A state AGI band follows its state total onto the control's period.
     bands = [
-        spec for spec in registry.specs if spec.metadata.get("state_agi_band_share")
+        spec
+        for spec in registry.specs
+        if str(spec.metadata.get(CONTROL_KEY, "")).startswith(f"{STATE_AGI_BANDS}#")
     ]
     assert len(bands) == 408
     assert {spec.metadata["uprating_to_period"] for spec in bands} == {"2023"}
+    assert {spec.metadata["uprating_index"] for spec in bands} == {
+        "national_control_adjusted_gross_income",
+        "national_control_return_count",
+    }

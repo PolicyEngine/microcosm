@@ -612,18 +612,28 @@ def test_the_pinned_feed_surface_follows_the_rule(tool) -> None:
         for spec in soi
         if spec.metadata["ledger_geography_level"] == "congressional_district"
     )
-    # A state row of the twenty quantities of the national-to-state tier names
-    # a parent too: its national control, a country row.
-    national = {
-        spec.metadata[PARENT_KEY]
-        for spec in soi
-        if spec.metadata["ledger_geography_level"] == "state"
-        and PARENT_KEY in spec.metadata
-    }
-    assert len(national) == 20
+    # A state row of the twenty-four quantities of the national-to-state tier
+    # names a parent too: its national control, a country row. A state AGI
+    # band names its state's all-returns row, the parent of its partition.
+    parents: dict[bool, set[str]] = {True: set(), False: set()}
+    for spec in soi:
+        if (
+            spec.metadata["ledger_geography_level"] == "state"
+            and PARENT_KEY in spec.metadata
+        ):
+            band = str(spec.metadata[CONTROL_KEY]).startswith(
+                f"{declarations.STATE_AGI_BANDS}#"
+            )
+            parents[band].add(spec.metadata[PARENT_KEY])
+    national, band_parents = parents[False], parents[True]
+    assert len(national) == 24
     assert {by_name[name].metadata["ledger_geography_level"] for name in national} == {
         "country"
     }
+    assert len(band_parents) == 51 * 2
+    assert {
+        by_name[name].metadata["ledger_geography_level"] for name in band_parents
+    } == {"state"}
     # The QBI deduction pairs across the two files' ids; every other district
     # measure pairs with its own id.
     assert {pair for pair in measures if pair[0] != pair[1]} == {

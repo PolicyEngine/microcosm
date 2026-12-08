@@ -10,12 +10,16 @@ of ``uk/cross_grain_declarations.json`` where the meaning is the same:
 - ``derived_controls``: a control that no source publishes as one row;
 - ``same_measurement``: one source at two levels, where nothing else is
   declared;
+- ``partitions``: rows that divide one parent at the same geography;
 - ``relations`` and ``local_routes``: the pairs that are not reconciled and
   the lower targets with no higher control, each with a reason;
 - ``members`` and ``registers``: what each leg must hold, and which rows of
   a source enter the surface;
-- ``compile_rules`` and ``known_gaps``: the rules that run in the compile and
-  not on the operator, and the gaps that no rule covers yet.
+- ``known_gaps``: the gaps that no rule covers yet.
+
+Every reconciliation runs on the operator: since microcosm#1760 moved rows 1
+to 3 of the issue into the one call over the SOI levels, no rule of the
+compile changes a target value outside it.
 
 This module reads the file and hands out typed views of it.
 :func:`us_cross_grain_coverage_violations` checks a set of compiled specs
@@ -34,7 +38,7 @@ from dataclasses import dataclass
 from importlib import resources as importlib_resources
 from typing import Any
 
-from microcosm.build.cross_grain import CrossGrainBridgeSelector
+from microcosm.build.cross_grain import PARTITION_KINDS, CrossGrainBridgeSelector
 
 US_CROSS_GRAIN_DECLARATIONS_RESOURCE = "cross_grain_declarations.json"
 
@@ -46,6 +50,12 @@ COUNTY_POPULATION = "ladder_population_state_vs_county"
 #: The pass of the compile, which every build runs: the state rows of a
 #: quantity under the newer national control (microcosm#1243).
 NATIONAL_SOI = "newer_national_soi_control_vs_historic_table_2_states"
+#: The partition of the compile: a state's Historic Table 2 AGI bands divide
+#: its all-returns row (microcosm#940).
+STATE_AGI_BANDS = "historic_table_2_state_agi_bands"
+#: The partitions that the adapter runs. A partition declared outside this
+#: list would run nowhere.
+US_PARTITIONS = (STATE_AGI_BANDS,)
 
 _RELATION_KINDS = ("subset", "independent")
 _LOCAL_ROUTE_KINDS = ("no_higher_control",)
@@ -57,6 +67,21 @@ _SCALED_PAIR_FIELDS = (
     "control_record_set_family",
     "control_measure",
     "source_concept",
+    "reason",
+)
+#: What a pair does where it has no control that is not older than its rows:
+#: leave the rows as they are, or drop every row of the state rows' concept.
+WITHOUT_CONTROL_KEEP = "keep"
+WITHOUT_CONTROL_DROP = "drop"
+_WITHOUT_CONTROL = (WITHOUT_CONTROL_KEEP, WITHOUT_CONTROL_DROP)
+#: What each US partition must give.
+_PARTITION_FIELDS = (
+    "partition_id",
+    "family",
+    "kind",
+    "grain",
+    "record_set_family",
+    "member_record_set_prefix",
     "reason",
 )
 #: Every key of the file. A key outside this set would be read by nothing.
@@ -76,7 +101,6 @@ _KEYS = frozenset(
         "local_routes",
         "members",
         "registers",
-        "compile_rules",
         "known_gaps",
     }
 )
@@ -107,14 +131,13 @@ def _validate(payload: Mapping[str, Any]) -> None:
             f"US cross-grain declarations hold unknown key(s) {unknown}; "
             "nothing would read them."
         )
-    # The US passes take their bridges from ``bridge_selectors`` and declare no
-    # partition. A bridge by id or a partition written here would not run.
-    for key in ("bridges", "partitions"):
-        if payload[key]:
-            raise ValueError(
-                f"US cross-grain declarations hold {key!r} entries, and no US "
-                "pass runs them yet; declare a bridge selector, or add the pass."
-            )
+    # The US passes take their bridges from ``bridge_selectors``. A bridge by
+    # id written here would not run.
+    if payload["bridges"]:
+        raise ValueError(
+            "US cross-grain declarations hold 'bridges' entries, and no US pass "
+            "runs them; declare a bridge selector, or add the pass."
+        )
     grains = tuple(payload["grain_precedence"])
     controls = tuple(payload["control_grains"])
     unknown_controls = [grain for grain in controls if grain not in grains]
@@ -184,6 +207,8 @@ def _validate(payload: Mapping[str, Any]) -> None:
                     "lower rows, and pairs that each name a lower measure one "
                     f"time with {_SCALED_PAIR_FIELDS[1:]}."
                 )
+            for pair in pairs:
+                _validate_pair_bridges(str(derived["bridge_id"]), pair)
             if "follower_record_set_families" in derived:
                 raise ValueError(
                     f"US cross-grain derived control {derived['bridge_id']!r} "
@@ -196,6 +221,9 @@ def _validate(payload: Mapping[str, Any]) -> None:
     for same in payload["same_measurement"]:
         nests(same["id"], same["higher_grain"], same["lower_grain"])
         pass_ids.append(same["id"])
+    for partition in payload["partitions"]:
+        _validate_partition(partition, grains)
+        pass_ids.append(str(partition["partition_id"]))
     if len(set(pass_ids)) != len(pass_ids):
         raise ValueError(f"US cross-grain pass ids repeat: {sorted(pass_ids)}.")
     for relation in payload["relations"]:
@@ -233,7 +261,7 @@ def _validate(payload: Mapping[str, Any]) -> None:
                 f"US cross-grain local route {target!r} must be one of "
                 f"{_LOCAL_ROUTE_KINDS} with a reason."
             )
-    for entry in (*payload["compile_rules"], *payload["known_gaps"]):
+    for entry in payload["known_gaps"]:
         levels = tuple(entry.get("levels") or ())
         if (
             not entry.get("id")
@@ -246,14 +274,72 @@ def _validate(payload: Mapping[str, Any]) -> None:
             or ("roles" in entry and not entry["roles"])
         ):
             raise ValueError(
-                f"US cross-grain entry {entry.get('id')!r} must name a family, "
-                "its levels, a reason and an issue."
+                f"US cross-grain known gap {entry.get('id')!r} must name a "
+                "family, its levels, a reason and an issue."
             )
-    for rule in payload["compile_rules"]:
-        if not rule.get("code") or not rule.get("marker"):
+
+
+def _validate_pair_bridges(pass_id: str, pair: Mapping[str, Any]) -> None:
+    """A pair's bridges: each one optional, and each one complete.
+
+    A concept bridge (``control_concept`` other than ``source_concept``) binds
+    the state rows only as shares of a control of another concept. Where no
+    control is bound, rows of the state rows' concept would bind at their own
+    level, which is the concept that the model does not measure, so such a
+    pair must declare ``without_control: drop``.
+    """
+
+    where = f"US cross-grain pair {pair.get('lower_measure')!r} of {pass_id!r}"
+    for field in ("control_concept", "control_universe"):
+        if field in pair and not str(pair[field]).strip():
+            raise ValueError(f"{where} gives an empty {field!r}.")
+    without = pair.get("without_control", WITHOUT_CONTROL_KEEP)
+    if without not in _WITHOUT_CONTROL:
+        raise ValueError(
+            f"{where} names without_control {without!r}; expected one of "
+            f"{_WITHOUT_CONTROL}."
+        )
+    concept_bridged = str(pair.get("control_concept", pair["source_concept"])) != str(
+        pair["source_concept"]
+    )
+    if concept_bridged and without != WITHOUT_CONTROL_DROP:
+        raise ValueError(
+            f"{where} bridges concept {pair['source_concept']!r} to "
+            f"{pair['control_concept']!r}: its rows bind only as shares of the "
+            "control, so it must declare without_control 'drop'."
+        )
+    if "issue_row" in pair and (
+        isinstance(pair["issue_row"], bool) or not isinstance(pair["issue_row"], int)
+    ):
+        raise ValueError(f"{where} gives an issue_row that is not an integer.")
+
+
+def _validate_partition(partition: Mapping[str, Any], grains: tuple[str, ...]) -> None:
+    partition_id = partition.get("partition_id")
+    if (
+        any(not str(partition.get(field, "")).strip() for field in _PARTITION_FIELDS)
+        or partition_id not in US_PARTITIONS
+        or partition.get("kind") not in PARTITION_KINDS
+        or partition.get("grain") not in grains
+    ):
+        raise ValueError(
+            f"US cross-grain partition {partition_id!r} must be one of "
+            f"{US_PARTITIONS}, give {_PARTITION_FIELDS}, one of {PARTITION_KINDS} "
+            "as its kind, and a declared grain."
+        )
+    if partition_id == STATE_AGI_BANDS:
+        measures = partition.get("measures") or ()
+        bound = partition.get("binding_lower_bound")
+        if (
+            not measures
+            or len(set(measures)) != len(measures)
+            or isinstance(bound, bool)
+            or not isinstance(bound, (int, float))
+            or not math.isfinite(bound)
+        ):
             raise ValueError(
-                f"US cross-grain compile rule {rule['id']!r} must name its code "
-                "and the marker it writes."
+                f"US cross-grain partition {partition_id!r} must name its "
+                "measures one time each and a finite binding_lower_bound."
             )
 
 
@@ -443,10 +529,14 @@ class NationalSoiPair:
     ``lower_measure`` is the measure id of the state rows and of the US total
     of their own file. ``control_measure`` is the measure id of the newer
     national row, in the record set family ``control_record_set_family``.
-    ``source_concept`` is the publisher's concept id of both rows.
-    ``retire_also`` names record set families whose national row of
-    ``lower_measure`` is the same total as the own file's, and stops binding
-    with it.
+    ``source_concept`` is the publisher's concept id of the state rows and of
+    their own file's total. ``control_concept`` is that of the control: the
+    same, unless the pair declares a concept bridge. ``control_universe`` is
+    the control's return universe where the pair declares a universe bridge,
+    and empty otherwise. ``without_control`` says what the rows do where no
+    control is bound (``keep`` or ``drop``). ``retire_also`` names record set
+    families whose national row of ``lower_measure`` is the same total as the
+    own file's, and stops binding with it.
     """
 
     lower_measure: str
@@ -454,6 +544,23 @@ class NationalSoiPair:
     control_measure: str
     source_concept: str
     retire_also: tuple[str, ...]
+    control_concept: str = ""
+    control_universe: str = ""
+    without_control: str = WITHOUT_CONTROL_KEEP
+
+    def __post_init__(self) -> None:
+        if not self.control_concept:
+            object.__setattr__(self, "control_concept", self.source_concept)
+
+    @property
+    def concept_bridged(self) -> bool:
+        """The control measures another concept than the state rows."""
+
+        return self.control_concept != self.source_concept
+
+    @property
+    def drops_without_control(self) -> bool:
+        return self.without_control == WITHOUT_CONTROL_DROP
 
 
 @dataclass(frozen=True)
@@ -483,6 +590,11 @@ def us_national_soi_nesting() -> NationalSoiNesting:
                         retire_also=tuple(
                             str(family) for family in pair.get("retire_also", ())
                         ),
+                        control_concept=str(pair.get("control_concept", "")),
+                        control_universe=str(pair.get("control_universe", "")),
+                        without_control=str(
+                            pair.get("without_control", WITHOUT_CONTROL_KEEP)
+                        ),
                     )
                     for pair in entry["pairs"]
                 ),
@@ -490,20 +602,46 @@ def us_national_soi_nesting() -> NationalSoiNesting:
     raise ValueError(f"Unknown US cross-grain derived control {NATIONAL_SOI!r}.")
 
 
+@dataclass(frozen=True)
+class StateAgiBandPartition:
+    """The declared partition of a state's all-returns row by AGI band.
+
+    ``member_record_set_prefix`` is the period-free record set id prefix of
+    the band rows. A band binds when its lower AGI edge is at least
+    ``binding_lower_bound``; the bands below it are members for the
+    denominator only.
+    """
+
+    partition_id: str
+    family: str
+    kind: str
+    grain: str
+    record_set_family: str
+    member_record_set_prefix: str
+    measures: tuple[str, ...]
+    binding_lower_bound: float
+
+
+@functools.lru_cache(maxsize=1)
+def us_state_agi_band_partition() -> StateAgiBandPartition:
+    for entry in load_us_cross_grain_declarations()["partitions"]:
+        if entry["partition_id"] == STATE_AGI_BANDS:
+            return StateAgiBandPartition(
+                partition_id=STATE_AGI_BANDS,
+                family=str(entry["family"]),
+                kind=str(entry["kind"]),
+                grain=str(entry["grain"]),
+                record_set_family=str(entry["record_set_family"]),
+                member_record_set_prefix=str(entry["member_record_set_prefix"]),
+                measures=tuple(str(measure) for measure in entry["measures"]),
+                binding_lower_bound=float(entry["binding_lower_bound"]),
+            )
+    raise ValueError(f"Unknown US cross-grain partition {STATE_AGI_BANDS!r}.")
+
+
 # ---------------------------------------------------------------------------
 # Coverage
 # ---------------------------------------------------------------------------
-
-
-def _marker_matches(marker: Mapping[str, Any], metadata: Mapping[str, Any]) -> bool:
-    value = metadata.get(str(marker["metadata_key"]))
-    if value is None:
-        return False
-    if "value" in marker:
-        return str(value) == str(marker["value"])
-    if "value_prefix" in marker:
-        return str(value).startswith(str(marker["value_prefix"]))
-    return True
 
 
 def us_cross_grain_coverage_violations(
@@ -517,20 +655,20 @@ def us_cross_grain_coverage_violations(
     ``specs`` are compiled target specs (anything with ``family``, ``value``
     and ``metadata``). The top level of ``grain_precedence`` nests in
     nothing. A family at a lower level is covered by a bridge selector, a
-    derived control, a same-measurement entry, a relation, a local route, a
-    compile rule or a known gap. A violation is one of:
+    derived control, a same-measurement entry, a partition, a relation, a
+    local route or a known gap. A violation is one of:
 
     * ``family_level_without_route``: a family has rows at a lower level
       that nothing covers;
     * ``role_at_two_levels_without_relation``: rows of one family and one
       role (``role_key``) are at the top level and at a lower level, and no
-      relation names that role, nor a compile rule or a known gap that lists
-      it under ``roles``. A family is covered as a whole, so without this a
-      new role in a covered family would pass unseen;
-    * ``stale_declaration``: a relation, a local route, a compile rule or a
-      known gap names rows that the specs do not hold;
-    * ``compile_rule_marker_absent``: a compile rule's marker is on no row of
-      one of its levels;
+      relation names that role, nor a derived control or a known gap that
+      lists it under ``roles``. A family is covered as a whole, so without
+      this a new role in a covered family would pass unseen;
+    * ``stale_declaration``: a relation, a local route or a known gap names
+      rows that the specs do not hold;
+    * ``partition_without_members``: no row of a partition's family and grain
+      is a member of it (``cross_grain_control`` is ``<partition id>#<n>``);
     * ``subset_exceeded``: the parts of a ``subset`` relation sum to more
       than their whole, beyond the declared ``max_excess``;
     * ``subset_whole_not_one_positive_row``: the whole of a ``subset``
@@ -574,7 +712,7 @@ def us_cross_grain_coverage_violations(
     related: set[tuple[str, str]] = set()
     for entry in declared["derived_controls"]:
         # A derived control can name the roles whose rows it controls, as a
-        # compile rule can.
+        # known gap can.
         key = (str(entry["family"]), str(entry["lower_grain"]))
         for role in entry.get("roles", ()):
             related.add((key[0], str(role)))
@@ -626,7 +764,23 @@ def us_cross_grain_coverage_violations(
         covered.add((family, level))
         if (family, level) not in rows:
             stale(family, level, str(target))
-    for entry in (*declared["compile_rules"], *declared["known_gaps"]):
+    for partition in declared["partitions"]:
+        key = (str(partition["family"]), str(partition["grain"]))
+        covered.add(key)
+        prefix = f"{partition['partition_id']}#"
+        if not any(
+            str(spec.metadata.get("cross_grain_control", "")).startswith(prefix)
+            for spec in rows.get(key, ())
+        ):
+            violations.append(
+                {
+                    "kind": "partition_without_members",
+                    "family": key[0],
+                    "level": key[1],
+                    "where": str(partition["partition_id"]),
+                }
+            )
+    for entry in declared["known_gaps"]:
         for role in entry.get("roles", ()):
             related.add((str(entry["family"]), str(role)))
             if not any(
@@ -640,17 +794,6 @@ def us_cross_grain_coverage_violations(
             covered.add(key)
             if key not in rows:
                 stale(*key, str(entry["id"]))
-            elif "marker" in entry and not any(
-                _marker_matches(entry["marker"], spec.metadata) for spec in rows[key]
-            ):
-                violations.append(
-                    {
-                        "kind": "compile_rule_marker_absent",
-                        "family": key[0],
-                        "level": key[1],
-                        "where": str(entry["id"]),
-                    }
-                )
     violations.extend(
         {
             "kind": "family_level_without_route",
@@ -661,7 +804,7 @@ def us_cross_grain_coverage_violations(
         for family, level in sorted(compiled - covered)
     )
     # A family is covered as a whole. A role that two levels measure must be
-    # named: by a relation of its own, or by a compile rule or a known gap
+    # named: by a relation of its own, or by a derived control or a known gap
     # that lists it.
     levels_of_role: dict[tuple[str, str], set[str]] = {}
     for (family, level), held in rows.items():

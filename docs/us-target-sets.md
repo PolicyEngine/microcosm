@@ -113,8 +113,9 @@ from. The pinned feed has the direct fact, so it has no such row.
 
 On the pinned `e24e290e` feed, with the SOI rows of tax year 2023 (8
 December 2026, microcosm#1760), the national-to-state pass of decision 2 of
-microcosm#1760 (twenty pairs) and the one call over the SOI levels, which
-nests every district row in the compile. The `TargetRegistry` version is an
+microcosm#1760 (twenty pairs, and the four of rows 1 and 2) and the one call
+over the SOI levels, which nests every district row in the compile and runs
+the state AGI bands as a partition of their state row. The `TargetRegistry` version is an
 order-sensitive content hash. The last three columns give the counts on the
 same feed with the SOI rows of tax year 2022 (the re-pin of 7 December
 2026), and on the two previous pins: `13294b93` (30 November 2026), and
@@ -123,13 +124,13 @@ same feed with the SOI rows of tax year 2022 (the re-pin of 7 December
 
 | Product | Mode | Targets | Registry version | With the SOI rows of tax year 2022 | On `13294b93` | On `41b2fb2` |
 |---|---|---:|---|---:|---:|---:|
-| `national` | `full` | 27,436 | `bdd8f541c79e` | 27,653 | 28,099 | 31,748 |
-| `national` | `national_state` | 6,449 | `4c88dc9efc48` | 6,347 | 6,197 | 6,102 |
-| `local` | `state` | 4,737 compiled + 487 population = **5,224** | `bb83bc2d3fb4` (compiled), `cb4444c1688e` (with population) | 5,122 | 5,071 | 4,380 + 487 = 4,867 |
+| `national` | `full` | 27,436 | `3597bda1b526` | 27,653 | 28,099 | 31,748 |
+| `national` | `national_state` | 6,449 | `a23a596c09e5` | 6,347 | 6,197 | 6,102 |
+| `local` | `state` | 4,737 compiled + 487 population = **5,224** | `c8306bbabe8d` (compiled), `567361a8f309` (with population) | 5,122 | 5,071 | 4,380 + 487 = 4,867 |
 | `local` | `totals` | 255 compiled | `f22a85a75c13` | 255 | 255 | 255 |
-| `local` | `full` | 25,724 compiled | `97a516117559` | 25,941 | 25,463 | 29,977 |
-| `local` | `state_cd` | 25,724 compiled | `97a516117559` | 25,941 | 25,463 | 26,425 |
-| `local` | `state_county` | 4,737 compiled, then the county rows | `bb83bc2d3fb4` (compiled) | 4,635 | 4,584 | 4,380 |
+| `local` | `full` | 25,724 compiled | `0812d5616e6b` | 25,941 | 25,463 | 29,977 |
+| `local` | `state_cd` | 25,724 compiled | `0812d5616e6b` | 25,941 | 25,463 | 26,425 |
+| `local` | `state_county` | 4,737 compiled, then the county rows | `c8306bbabe8d` (compiled) | 4,635 | 4,584 | 4,380 |
 
 At the re-pin `full` began to nest its district rows in the Historic Table 2
 state row, as `state_cd` does, and the district file lost its own state rows,
@@ -193,6 +194,16 @@ outside the bridge's band, not 44 (10 more). National `full` goes to 27,436
 and `national_state` to 6,449. Local `state` and `state_county` go to 4,737
 compiled rows, and local `full` and `state_cd` to 25,724. The values move
 too, those of `totals` included.
+
+Then rows 1 to 3 of microcosm#1760 joined the one call ([US target
+nesting](us-target-nesting.md), "Rows 1 to 3 in the one call"): capital gains
+and taxable interest are pairs of the national-to-state pass, and the state
+AGI bands a partition of their state row. No count moves. The versions move
+(national `full` from `bdd8f541c79e`, `national_state` from `4c88dc9efc48`,
+local `state` from `bb83bc2d3fb4`, local `full` and `state_cd` from
+`97a516117559`), because 476 taxable-interest values move in the last bits
+and the metadata of the capital-gains, taxable-interest and band rows moves.
+`totals` keeps its version.
 
 The 487 population rows are 51 state and 436 district totals from the
 ladder with SHA256 `39a2ab2a…` (`--geographies state,cd`).

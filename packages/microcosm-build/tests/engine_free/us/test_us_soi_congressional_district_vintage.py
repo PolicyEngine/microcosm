@@ -6,8 +6,8 @@ package such as ``irs_soi.ty2024.congressional_district_2024``. Every check
 that asks "is this the district file?" keys on the family, so that package
 meets the same guards with no code change:
 
-- ``fiscal_targets``: a district aggregate never keys a taxable-interest
-  rebase control (microcosm#489), a district fact of a measure the column
+- ``fiscal_targets``: a district aggregate is never the control of a pair
+  of the national pass (microcosm#489), a district fact of a measure the column
   register lists must name its IRS column, and the district PTC amount,
   read from A85530, never compiles (microcosm#1038);
 - ``release_target_parity``: the red line still requires the CD family
@@ -47,6 +47,7 @@ from microcosm.build.us_runtime.congressional_district_vintage import (
     load_default_congressional_district_vintage_crosswalk,
     packaged_congressional_district_vintage_crosswalk_path,
 )
+from microcosm.build.us_runtime.cross_grain_declarations import us_national_soi_nesting
 from microcosm.build.us_runtime.release_target_parity import (
     COMPILED_STATUS,
     RED_LINE_COMPILED_FAMILIES,
@@ -166,15 +167,13 @@ def _column_excluded(
     )
 
 
-def _interest_control_key(record_set_id: str):
-    return fiscal_targets._soi_taxable_interest_control_key_from_fact(
-        _soi_taxable_interest_fact(
-            2024,
-            source_record_id=f"{record_set_id}.us.taxable_interest_amount",
-            value=1.0,
-            layout_record_set_id=record_set_id,
-        )
-    )
+def _controls_a_pair(record_set_id: str) -> bool:
+    """Whether a US row of the record set can be the control of a pair of the
+    national pass: a control is read from the pair's declared table only."""
+
+    return fiscal_targets._soi_record_set_family(record_set_id) in {
+        pair.control_record_set_family for pair in us_national_soi_nesting().pairs
+    }
 
 
 # --- fiscal_targets: the record-set family ------------------------------
@@ -238,7 +237,7 @@ def test_district_record_set_is_matched_by_family(
         assert not _column_excluded(record_set_id, "premium_tax_credit_amount")
     assert not _column_excluded(record_set_id, "return_count")
     if is_cd:
-        assert _interest_control_key(record_set_id) is None
+        assert not _controls_a_pair(record_set_id)
 
 
 def test_district_guards_hold_at_every_vintage() -> None:
@@ -247,9 +246,9 @@ def test_district_guards_hold_at_every_vintage() -> None:
     trailing segments):
 
     - a district file is a CD record set, its PTC amount must name its IRS
-      column and is dropped when the column is A85530, and it never keys a
-      taxable-interest control, while its Table 1.4 twin keys one and needs
-      no column;
+      column and is dropped when the column is A85530, and it is never the
+      control of a pair of the national pass, while its Table 1.4 twin can be
+      one and needs no column;
     - no other SOI family and no other source is a CD record set;
     - differential against the pinned literal this replaced: every id
       ``.congressional_district_2022.`` matched still matches, and the two
@@ -340,11 +339,9 @@ def test_district_guards_hold_at_every_vintage() -> None:
         assert _column_excluded(cd, "premium_tax_credit_amount", "A85530")
         assert not _column_excluded(cd, "premium_tax_credit_amount", "A85770")
         cd_all_returns = record_set("irs_soi", token, district_family, ["all_returns"])
-        assert _interest_control_key(cd_all_returns) is None
+        assert not _controls_a_pair(cd_all_returns)
         twin = record_set("irs_soi", token, "table_1_4", ["all_returns"])
-        twin_key = _interest_control_key(twin)
-        assert twin_key is not None
-        assert (twin_key[0], twin_key[2]) == ("taxable_interest_amount", "all_returns")
+        assert _controls_a_pair(twin)
         assert not _column_excluded(twin, "premium_tax_credit_amount")
 
         assert fiscal_targets._soi_record_set_family(other) == other_family
@@ -383,10 +380,13 @@ def test_district_guards_hold_at_every_vintage() -> None:
 def test_district_taxable_interest_never_controls_the_rebase(
     cd_record_set: str,
 ) -> None:
-    """A district US aggregate never rebases the stale Historic Table 2
-    interest family (microcosm#489), whatever its vintage. A ty2024-stamped
-    district file out-dates the ty2023 Table 4.3 control, so on the pinned
-    literal it would have won the rebase outright."""
+    """A district US aggregate never rebases the Historic Table 2 interest
+    family (microcosm#489), whatever its vintage: the control of the pair is
+    read from Table 4.3 only, by its declared universe bridge (row 2 of
+    microcosm#1760). A ty2024-stamped district file out-dates the ty2023
+    Table 4.3 control, so on the pinned literal it would have won the rebase
+    outright. Beside the bridged control it would be a second national level
+    of the quantity, so the compile refuses."""
     ht2 = [
         _soi_taxable_interest_fact(
             2022,
@@ -433,20 +433,22 @@ def test_district_taxable_interest_never_controls_the_rebase(
     assert specs[band].value == 20_000_000_000
     assert "uprating_factor" not in specs[band].metadata
 
+    control = _with_feed_universe(
+        _soi_taxable_interest_fact(
+            2023,
+            source_record_id=f"{_TABLE_4_3}.all.taxable_interest_amount",
+            value=235_000_000_000,
+            layout_record_set_id=_TABLE_4_3,
+        )
+    )
+    with pytest.raises(ValueError, match="declares a universe bridge"):
+        compile_us_fiscal_target_registry(
+            [*packaged_reference_facts(), *ht2, cd_us, control],
+            target_period=2024,
+            allow_unaged_dollar_targets=True,
+        )
     registry = compile_us_fiscal_target_registry(
-        [
-            *packaged_reference_facts(),
-            *ht2,
-            cd_us,
-            _with_feed_universe(
-                _soi_taxable_interest_fact(
-                    2023,
-                    source_record_id=f"{_TABLE_4_3}.all.taxable_interest_amount",
-                    value=235_000_000_000,
-                    layout_record_set_id=_TABLE_4_3,
-                )
-            ),
-        ],
+        [*packaged_reference_facts(), *ht2, control],
         target_period=2024,
         allow_unaged_dollar_targets=True,
     )

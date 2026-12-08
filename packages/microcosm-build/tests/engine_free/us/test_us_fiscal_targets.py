@@ -4,7 +4,7 @@
 import collections
 import dataclasses
 
-from microcosm.build.ledger_cells import LedgerCellConflictError
+from microcosm.build.cross_grain import CONTROL_KEY, PARENT_KEY
 from microcosm.build.us_runtime import (
     SOI_CONGRESSIONAL_DISTRICT_RECORD_SET_ID,
     congressional_district_vintage,
@@ -1273,16 +1273,23 @@ def test_pinned_feed_national_state_surface_restores_the_fences(
     (-427 district rows). Montana has two districts on that plan, so its rows
     nest, and only the seven seats of the seven at-large states leave (+2
     rows for each of the 49 measures). 34 district rows are outside the
-    bridge's band, not 44 (+10)."""
+    bridge's band, not 44 (+10).
+
+    Folding rows 1 to 3 of microcosm#1760 into the one call kept 27,436
+    targets (full 3597bda1b526) and 6,449 (a23a596c09e5): the capital-gains
+    and taxable-interest rows are pairs of the national pass and the state
+    AGI bands a partition of their state total, so the same targets bind,
+    476 values move in the last bits (467 state rows and 9 US rows of
+    Historic Table 2), and their metadata names the one call."""
     from microcosm.calibrate import TargetRegistry
 
     registry, surface, _ = pinned_feed_national_state_surface
     assert len(registry.specs) == 27_436
     builder = _load_repo_tool("build_us_fiscal_refresh_release")
     full, _ = builder._select_target_surface(registry.specs, "full")
-    assert TargetRegistry(full, country="us").version == "bdd8f541c79e"
+    assert TargetRegistry(full, country="us").version == "3597bda1b526"
     assert len(surface.specs) == 6_449
-    assert surface.version == "4c88dc9efc48"
+    assert surface.version == "a23a596c09e5"
     chip = [
         spec
         for spec in surface.specs
@@ -1466,12 +1473,13 @@ def test_pinned_feed_capital_gains_rows_take_the_table_1_4_level(
                 f"irs_soi.ty2023.historic_table_2.us.all.{measure}"
             )
             assert spec.metadata["uprating_factor"] == factor
-            assert spec.metadata["soi_source_concept"] == (
-                "form_1040_line_7_net_gain_or_loss"
+            # The declared concept bridge: a line-7 share of the Schedule D
+            # taxable gain (row 1 of microcosm#1760).
+            assert (
+                "form_1040_capital_gain_or_loss"
+                in (spec.metadata["ledger_source_concept"])
             )
-            assert spec.metadata["soi_control_concept"] == (
-                "schedule_d_taxable_net_gain"
-            )
+        assert "taxable_net_capital_gains" in national.metadata["ledger_source_concept"]
         state_total = sum(spec.value for spec in rows)
         assert state_total < national.value
         if total is not None:
@@ -3735,7 +3743,9 @@ def test_stale_soi_taxable_interest_family_rebases_to_pub1304_national_control()
     assert ca_broad.value == 58_750_000_000
     assert ca_bin.value == 9_400_000_000
     assert us_bin_returns.value == 2_200_000
-    assert us_bin.metadata["uprating_index"] == "total_taxable_interest_amount"
+    assert us_bin.metadata["uprating_index"] == (
+        "national_control_taxable_interest_amount"
+    )
     assert us_bin.metadata["uprating_factor"] == "2.35"
     assert us_bin.metadata["uprating_from_period"] == "2022"
     # The rebase lands at the CONTROL's period; target aging owns the
@@ -3747,193 +3757,20 @@ def test_stale_soi_taxable_interest_family_rebases_to_pub1304_national_control()
         "taxable_interest_amount"
     )
     assert us_bin.metadata["stale_distribution_rebased_to_active_total"] == "true"
-    # The control is a bridged universe (no all-returns Pub 1304 interest
-    # fact in the feed); the bridge is declared, never silent.
-    assert (
-        us_bin.metadata["soi_return_universe_bridge"] == "returns_excluding_dependents"
+    # The control is of another universe, by the bridge that the pair
+    # declares (us/cross_grain_declarations.json, row 2 of microcosm#1760).
+    # The US bin is a part of its own file's total: it keeps its share of it.
+    assert us_bin.metadata[CONTROL_KEY].startswith("newer_national_soi_control")
+    assert us_bin.metadata["soi_share_total_source_record_id"] == (
+        "irs_soi.ty2022.historic_table_2.us.all.taxable_interest_amount"
     )
     assert ca_broad.metadata["uprating_factor"] == "2.35"
     assert ca_bin.metadata["uprating_factor"] == "2.35"
     assert us_bin_returns.metadata["uprating_index"] == (
-        "total_taxable_interest_returns"
+        "national_control_taxable_interest_returns"
     )
     assert us_bin_returns.metadata["uprating_factor"] == "1.1"
     assert us_bin.metadata["requires_total_soi_uprating"] == "true"
-
-
-def test_stale_soi_taxable_interest_never_uses_congressional_district_controls() -> (
-    None
-):
-    # The microcosm#489 defect pin: the SOI congressional-district US
-    # aggregate is a processing-window subset (and its ty2023 feed stamp is
-    # a vintage error — IRS's latest CD publication is TAX YEAR 2022;
-    # 22incd.csv US A00300 = $123.791B = 92.7% of the Table 1.4 TY2022
-    # actual). CD aggregates must never serve as interest rebase controls.
-    ht2_facts = [
-        _soi_taxable_interest_fact(
-            2022,
-            source_record_id=(
-                "irs_soi.ty2022.historic_table_2.us.all.taxable_interest_amount"
-            ),
-            value=100_000_000_000,
-        ),
-        _soi_taxable_interest_fact(
-            2022,
-            source_record_id=(
-                "irs_soi.ty2022.historic_table_2.us.200k_to_500k."
-                "taxable_interest_amount"
-            ),
-            value=20_000_000_000,
-            income_range="200k_to_500k",
-            lower=200_000,
-            upper=500_000,
-        ),
-    ]
-    cd_fact = _soi_taxable_interest_fact(
-        2023,
-        source_record_id=(
-            "irs_soi.ty2023.congressional_district_2022.all_returns.us."
-            "taxable_interest_amount"
-        ),
-        value=92_900_000_000,
-        layout_record_set_id=("irs_soi.ty2023.congressional_district_2022.all_returns"),
-    )
-
-    # Without a Pub 1304 control the CD aggregate and the Historic Table 2 US
-    # row would both stay as national levels of one quantity, with two values,
-    # so the compile refuses: the CD aggregate is neither the control nor a
-    # second national level (one value for each calibration cell).
-    with pytest.raises(LedgerCellConflictError, match="taxable_interest_amount"):
-        compile_us_fiscal_target_registry(
-            [*packaged_reference_facts(), *ht2_facts, cd_fact],
-            target_period=2024,
-            allow_unaged_dollar_targets=True,
-        )
-    registry = compile_us_fiscal_target_registry(
-        [*packaged_reference_facts(), *ht2_facts],
-        target_period=2024,
-        allow_unaged_dollar_targets=True,
-    )
-    specs = {spec.name: spec for spec in registry.specs}
-    us_bin = specs[
-        "irs_soi.ty2022.historic_table_2.us.200k_to_500k.taxable_interest_amount"
-    ]
-    # No Pub 1304-class control in the feed: the family stays at its stale
-    # source values (generic aging owns the projection) — it must NOT land
-    # on the CD aggregate.
-    assert us_bin.value == 20_000_000_000
-    assert "uprating_factor" not in us_bin.metadata
-    assert "stale_distribution_rebased_to_active_total" not in us_bin.metadata
-    # Without a control the national all row survives as a compiled target.
-    assert "irs_soi.ty2022.historic_table_2.us.all.taxable_interest_amount" in specs
-
-    # With a Pub 1304 control present the CD aggregate still never wins,
-    # regardless of its (mis-stamped) later period.
-    registry = compile_us_fiscal_target_registry(
-        [
-            *packaged_reference_facts(),
-            *ht2_facts,
-            cd_fact,
-            _with_feed_universe(
-                _soi_taxable_interest_fact(
-                    2023,
-                    source_record_id=(
-                        "irs_soi.ty2023.table_4_3.all_returns_excluding_dependents."
-                        "all.taxable_interest_amount"
-                    ),
-                    value=235_000_000_000,
-                    layout_record_set_id=(
-                        "irs_soi.ty2023.table_4_3.all_returns_excluding_dependents"
-                    ),
-                )
-            ),
-        ],
-        target_period=2024,
-        allow_unaged_dollar_targets=True,
-    )
-    specs = {spec.name: spec for spec in registry.specs}
-    us_bin = specs[
-        "irs_soi.ty2022.historic_table_2.us.200k_to_500k.taxable_interest_amount"
-    ]
-    assert us_bin.value == 47_000_000_000
-    assert us_bin.metadata["uprating_index_source_record_id"] == (
-        "irs_soi.ty2023.table_4_3.all_returns_excluding_dependents.all."
-        "taxable_interest_amount"
-    )
-
-
-def test_stale_soi_taxable_interest_prefers_exact_universe_control_over_bridge() -> (
-    None
-):
-    # When the feed carries a true all-returns Pub 1304 interest total
-    # (Table 1.4 — the ledger follow-up to microcosm#489), it outranks the
-    # excluding-dependents bridge at any period.
-    registry = compile_us_fiscal_target_registry(
-        [
-            *packaged_reference_facts(),
-            _soi_taxable_interest_fact(
-                2022,
-                source_record_id=(
-                    "irs_soi.ty2022.historic_table_2.us.all.taxable_interest_amount"
-                ),
-                value=100_000_000_000,
-            ),
-            _soi_taxable_interest_fact(
-                2022,
-                source_record_id=(
-                    "irs_soi.ty2022.historic_table_2.us.200k_to_500k."
-                    "taxable_interest_amount"
-                ),
-                value=20_000_000_000,
-                income_range="200k_to_500k",
-                lower=200_000,
-                upper=500_000,
-            ),
-            _soi_taxable_interest_fact(
-                2023,
-                source_record_id=(
-                    "irs_soi.ty2023.table_4_3.all_returns_excluding_dependents."
-                    "all.taxable_interest_amount"
-                ),
-                value=235_000_000_000,
-                layout_record_set_id=(
-                    "irs_soi.ty2023.table_4_3.all_returns_excluding_dependents"
-                ),
-            ),
-            _soi_taxable_interest_fact(
-                2023,
-                source_record_id=(
-                    "irs_soi.ty2023.table_1_4.all.taxable_interest_amount"
-                ),
-                value=240_000_000_000,
-                layout_record_set_id="irs_soi.ty2023.table_1_4",
-            ),
-        ],
-        target_period=2024,
-        allow_unaged_dollar_targets=True,
-    )
-
-    specs = {spec.name: spec for spec in registry.specs}
-    us_bin = specs[
-        "irs_soi.ty2022.historic_table_2.us.200k_to_500k.taxable_interest_amount"
-    ]
-    assert us_bin.value == 48_000_000_000
-    assert us_bin.metadata["uprating_index_source_record_id"] == (
-        "irs_soi.ty2023.table_1_4.all.taxable_interest_amount"
-    )
-    assert "soi_return_universe_bridge" not in us_bin.metadata
-    # The exact control's own row owns the national concept; the bridge
-    # target retires WITH the bridge — otherwise the surface would carry
-    # two live national rows 0.22% apart, a small copy of the very defect
-    # this pass removes.
-    assert (
-        specs["irs_soi.ty2023.table_1_4.all.taxable_interest_amount"].value
-        == 240_000_000_000
-    )
-    assert (
-        "irs_soi.ty2023.table_4_3.all_returns_excluding_dependents.all."
-        "taxable_interest_amount"
-    ) not in specs
 
 
 def test_stale_soi_taxable_interest_ignores_itemized_universe_controls() -> None:
@@ -4120,108 +3957,6 @@ def test_rebased_taxable_interest_rows_age_the_remaining_links_to_build() -> Non
     assert spec.metadata["source_period"] == "2023"
 
 
-def test_stale_soi_taxable_interest_rebases_to_latest_all_returns_control() -> None:
-    # An all-returns-universe national actual at the build period itself:
-    # the rebase lands the family AT the build period (factor covers the
-    # whole span) and aging has no remaining links to apply.
-    registry = compile_us_fiscal_target_registry(
-        [
-            *packaged_reference_facts(),
-            _soi_taxable_interest_fact(
-                2022,
-                source_record_id=(
-                    "irs_soi.ty2022.historic_table_2.us.all.taxable_interest_amount"
-                ),
-                value=300_000_000_000,
-            ),
-            _soi_taxable_interest_fact(
-                2022,
-                source_record_id=(
-                    "irs_soi.ty2022.historic_table_2.us.all.taxable_interest_returns"
-                ),
-                measure_id="taxable_interest_returns",
-                value=30_000_000,
-            ),
-            _soi_taxable_interest_fact(
-                2024,
-                source_record_id=(
-                    "irs_soi.ty2024.state_2022.us.all.taxable_interest_amount"
-                ),
-                value=360_000_000_000,
-                layout_record_set_id="irs_soi.ty2024.state_2022.us",
-            ),
-            _soi_taxable_interest_fact(
-                2024,
-                source_record_id=(
-                    "irs_soi.ty2024.state_2022.us.all.taxable_interest_returns"
-                ),
-                measure_id="taxable_interest_returns",
-                value=33_000_000,
-                layout_record_set_id="irs_soi.ty2024.state_2022.us",
-            ),
-            _soi_taxable_interest_fact(
-                2022,
-                source_record_id=(
-                    "irs_soi.ty2022.historic_table_2.us.200k_to_500k."
-                    "taxable_interest_amount"
-                ),
-                value=21_000_000_000,
-                income_range="200k_to_500k",
-                lower=200_000,
-                upper=500_000,
-            ),
-            _soi_taxable_interest_fact(
-                2022,
-                source_record_id=(
-                    "irs_soi.ty2022.historic_table_2.us.200k_to_500k."
-                    "taxable_interest_returns"
-                ),
-                measure_id="taxable_interest_returns",
-                value=2_000_000,
-                income_range="200k_to_500k",
-                lower=200_000,
-                upper=500_000,
-            ),
-        ],
-        target_period=2024,
-        allow_unaged_dollar_targets=True,
-    )
-
-    specs = {spec.name: spec for spec in registry.specs}
-    spec = specs[
-        "irs_soi.ty2022.historic_table_2.us.200k_to_500k.taxable_interest_amount"
-    ]
-    assert spec.family == "irs_soi"
-    assert spec.value == 25_200_000_000
-    assert spec.metadata["variable"] == "taxable_interest_income"
-    assert spec.metadata["measure_mode"] == "sum"
-    assert spec.metadata["requires_total_soi_uprating"] == "true"
-    assert spec.metadata["uprating_index"] == "total_taxable_interest_amount"
-    assert spec.metadata["uprating_from_period"] == "2022"
-    assert spec.metadata["uprating_to_period"] == "2024"
-    assert spec.metadata["uprating_index_source_period"] == "2024"
-    assert spec.metadata["uprating_index_source_record_id"] == (
-        "irs_soi.ty2024.state_2022.us.all.taxable_interest_amount"
-    )
-    assert spec.metadata["uprating_factor"] == "1.2"
-    assert "soi_return_universe_bridge" not in spec.metadata
-
-    returns = specs[
-        "irs_soi.ty2022.historic_table_2.us.200k_to_500k.taxable_interest_returns"
-    ]
-    assert returns.value == 2_200_000
-    assert returns.metadata["variable"] == "taxable_interest_income"
-    assert returns.metadata["measure_mode"] == "indicator_sum"
-    assert returns.metadata["uprating_index"] == "total_taxable_interest_returns"
-    assert returns.metadata["uprating_factor"] == "1.1"
-    # The stale national all rows retire in favour of the active control's
-    # own compiled row.
-    assert "irs_soi.ty2022.historic_table_2.us.all.taxable_interest_amount" not in specs
-    assert (
-        "irs_soi.ty2022.historic_table_2.us.all.taxable_interest_returns" not in specs
-    )
-
-
 def test_cross_period_bounded_non_ht2_taxable_interest_slice_is_not_compiled() -> None:
     # The rescue that lets cross-period HT2 interest slices compile is scoped
     # to exactly the population the rebase pass normalizes. A bounded
@@ -4249,353 +3984,6 @@ def test_cross_period_bounded_non_ht2_taxable_interest_slice_is_not_compiled() -
         allow_unaged_dollar_targets=True,
     )
     assert stale_bounded_non_ht2 not in {spec.name for spec in registry.specs}
-
-
-def test_stale_soi_taxable_interest_filing_status_slices_rebase() -> None:
-    # A filing-status family carries its own totals and controls, keyed by
-    # status — the capital-gains template's semantics (sol review finding 3).
-    registry = compile_us_fiscal_target_registry(
-        [
-            *packaged_reference_facts(),
-            _soi_taxable_interest_fact(
-                2022,
-                source_record_id=(
-                    "irs_soi.ty2022.historic_table_2.us.single.all."
-                    "taxable_interest_amount"
-                ),
-                value=100_000_000_000,
-                filing_status="single",
-            ),
-            _soi_taxable_interest_fact(
-                2022,
-                source_record_id=(
-                    "irs_soi.ty2022.historic_table_2.us.single.200k_to_500k."
-                    "taxable_interest_amount"
-                ),
-                value=20_000_000_000,
-                income_range="200k_to_500k",
-                lower=200_000,
-                upper=500_000,
-                filing_status="single",
-            ),
-            _soi_taxable_interest_fact(
-                2023,
-                source_record_id=(
-                    "irs_soi.ty2023.table_1_4.single.taxable_interest_amount"
-                ),
-                value=300_000_000_000,
-                layout_record_set_id="irs_soi.ty2023.table_1_4",
-                filing_status="single",
-            ),
-        ],
-        target_period=2024,
-        allow_unaged_dollar_targets=True,
-    )
-    specs = {spec.name: spec for spec in registry.specs}
-    single_bin = specs[
-        "irs_soi.ty2022.historic_table_2.us.single.200k_to_500k.taxable_interest_amount"
-    ]
-    assert single_bin.value == 60_000_000_000
-    assert single_bin.metadata["uprating_factor"] == "3"
-    assert single_bin.metadata["uprating_index_source_record_id"] == (
-        "irs_soi.ty2023.table_1_4.single.taxable_interest_amount"
-    )
-    # The stale status-total row retires in favour of the active control's
-    # own compiled row, exactly like the all-status national row.
-    assert (
-        "irs_soi.ty2022.historic_table_2.us.single.all.taxable_interest_amount"
-        not in specs
-    )
-
-
-def test_stale_soi_taxable_interest_never_reverse_bridges() -> None:
-    # The one admitted bridge is all_returns -> returns_excluding_dependents.
-    # A stale excluding-dependents family must use its exact universe only —
-    # never an all-returns control with a reverse bridge stamp (sol review
-    # finding 4).
-    stale_bin = (
-        "irs_soi.ty2022.historic_table_2.us.excl_dep.200k_to_500k."
-        "taxable_interest_amount"
-    )
-    excl_dep_ht2_facts = [
-        _with_feed_universe(fact)
-        for fact in (
-            _soi_taxable_interest_fact(
-                2022,
-                source_record_id=(
-                    "irs_soi.ty2022.historic_table_2.us.excl_dep.all."
-                    "taxable_interest_amount"
-                ),
-                value=100_000_000_000,
-                layout_record_set_id=(
-                    "irs_soi.ty2022.historic_table_2.all_returns_excluding_dependents.us"
-                ),
-            ),
-            _soi_taxable_interest_fact(
-                2022,
-                source_record_id=stale_bin,
-                value=20_000_000_000,
-                income_range="200k_to_500k",
-                lower=200_000,
-                upper=500_000,
-                layout_record_set_id=(
-                    "irs_soi.ty2022.historic_table_2.all_returns_excluding_dependents.us"
-                ),
-            ),
-        )
-    ]
-    # Only an all-returns control in the feed: the excluding-dependents
-    # family must NOT reverse-bridge onto it.
-    registry = compile_us_fiscal_target_registry(
-        [
-            *packaged_reference_facts(),
-            *excl_dep_ht2_facts,
-            _soi_taxable_interest_fact(
-                2023,
-                source_record_id=(
-                    "irs_soi.ty2023.table_1_4.all.taxable_interest_amount"
-                ),
-                value=300_000_000_000,
-                layout_record_set_id="irs_soi.ty2023.table_1_4",
-            ),
-        ],
-        target_period=2024,
-        allow_unaged_dollar_targets=True,
-    )
-    specs = {spec.name: spec for spec in registry.specs}
-    spec = specs[stale_bin]
-    assert spec.value == 20_000_000_000
-    assert "uprating_factor" not in spec.metadata
-    assert "soi_return_universe_bridge" not in spec.metadata
-
-    # With its exact universe present the family uses it — and never the
-    # larger all-returns total.
-    registry = compile_us_fiscal_target_registry(
-        [
-            *packaged_reference_facts(),
-            *excl_dep_ht2_facts,
-            _soi_taxable_interest_fact(
-                2023,
-                source_record_id=(
-                    "irs_soi.ty2023.table_4_3.all_returns_excluding_dependents."
-                    "all.taxable_interest_amount"
-                ),
-                value=200_000_000_000,
-                layout_record_set_id=(
-                    "irs_soi.ty2023.table_4_3.all_returns_excluding_dependents"
-                ),
-            ),
-            _soi_taxable_interest_fact(
-                2023,
-                source_record_id=(
-                    "irs_soi.ty2023.table_1_4.all.taxable_interest_amount"
-                ),
-                value=300_000_000_000,
-                layout_record_set_id="irs_soi.ty2023.table_1_4",
-            ),
-        ],
-        target_period=2024,
-        allow_unaged_dollar_targets=True,
-    )
-    specs = {spec.name: spec for spec in registry.specs}
-    spec = specs[stale_bin]
-    assert spec.value == 40_000_000_000
-    assert spec.metadata["uprating_factor"] == "2"
-    assert spec.metadata["uprating_index_source_record_id"] == (
-        "irs_soi.ty2023.table_4_3.all_returns_excluding_dependents.all."
-        "taxable_interest_amount"
-    )
-    assert "soi_return_universe_bridge" not in spec.metadata
-
-
-def test_stale_soi_taxable_interest_skips_ineligible_control_for_eligible_bridge() -> (
-    None
-):
-    # Eligibility is part of selection: an exact-universe control OLDER than
-    # the stale family must not shadow an eligible bridge behind it (sol
-    # review finding 5).
-    registry = compile_us_fiscal_target_registry(
-        [
-            *packaged_reference_facts(),
-            _soi_taxable_interest_fact(
-                2023,
-                source_record_id=(
-                    "irs_soi.ty2023.historic_table_2.us.all.taxable_interest_amount"
-                ),
-                value=150_000_000_000,
-                layout_record_set_id="irs_soi.ty2023.historic_table_2.us",
-            ),
-            _soi_taxable_interest_fact(
-                2023,
-                source_record_id=(
-                    "irs_soi.ty2023.historic_table_2.us.200k_to_500k."
-                    "taxable_interest_amount"
-                ),
-                value=30_000_000_000,
-                income_range="200k_to_500k",
-                lower=200_000,
-                upper=500_000,
-                layout_record_set_id="irs_soi.ty2023.historic_table_2.us",
-            ),
-            # Exact universe, but OLDER than the stale family — unusable.
-            _soi_taxable_interest_fact(
-                2022,
-                source_record_id=(
-                    "irs_soi.ty2022.table_1_4.all.taxable_interest_amount"
-                ),
-                value=120_000_000_000,
-                layout_record_set_id="irs_soi.ty2022.table_1_4",
-            ),
-            # Bridged universe, eligible.
-            _soi_taxable_interest_fact(
-                2024,
-                source_record_id=(
-                    "irs_soi.ty2024.table_4_3.all_returns_excluding_dependents."
-                    "all.taxable_interest_amount"
-                ),
-                value=450_000_000_000,
-                layout_record_set_id=(
-                    "irs_soi.ty2024.table_4_3.all_returns_excluding_dependents"
-                ),
-            ),
-        ],
-        target_period=2024,
-        allow_unaged_dollar_targets=True,
-    )
-    specs = {spec.name: spec for spec in registry.specs}
-    bin_spec = specs[
-        "irs_soi.ty2023.historic_table_2.us.200k_to_500k.taxable_interest_amount"
-    ]
-    assert bin_spec.value == 90_000_000_000
-    assert bin_spec.metadata["uprating_factor"] == "3"
-    assert bin_spec.metadata["uprating_index_source_record_id"] == (
-        "irs_soi.ty2024.table_4_3.all_returns_excluding_dependents.all."
-        "taxable_interest_amount"
-    )
-    assert (
-        bin_spec.metadata["soi_return_universe_bridge"]
-        == "returns_excluding_dependents"
-    )
-
-
-def test_stale_soi_taxable_interest_period_selection_laws() -> None:
-    # Within one universe the latest not-after-build control wins; a control
-    # at the family's own period is eligible (equal-period rebase); and the
-    # national-all row survives whenever no rebase runs (sol review
-    # finding 6).
-    ht2 = [
-        _soi_taxable_interest_fact(
-            2022,
-            source_record_id=(
-                "irs_soi.ty2022.historic_table_2.us.all.taxable_interest_amount"
-            ),
-            value=100_000_000_000,
-        ),
-        _soi_taxable_interest_fact(
-            2022,
-            source_record_id=(
-                "irs_soi.ty2022.historic_table_2.us.200k_to_500k."
-                "taxable_interest_amount"
-            ),
-            value=20_000_000_000,
-            income_range="200k_to_500k",
-            lower=200_000,
-            upper=500_000,
-        ),
-    ]
-    # Two exact-universe controls: the later one supplies the factor.
-    registry = compile_us_fiscal_target_registry(
-        [
-            *packaged_reference_facts(),
-            *ht2,
-            _soi_taxable_interest_fact(
-                2022,
-                source_record_id=(
-                    "irs_soi.ty2022.table_1_4.all.taxable_interest_amount"
-                ),
-                value=110_000_000_000,
-                layout_record_set_id="irs_soi.ty2022.table_1_4",
-            ),
-            _soi_taxable_interest_fact(
-                2023,
-                source_record_id=(
-                    "irs_soi.ty2023.table_1_4.all.taxable_interest_amount"
-                ),
-                value=300_000_000_000,
-                layout_record_set_id="irs_soi.ty2023.table_1_4",
-            ),
-        ],
-        target_period=2024,
-        allow_unaged_dollar_targets=True,
-    )
-    specs = {spec.name: spec for spec in registry.specs}
-    bin_spec = specs[
-        "irs_soi.ty2022.historic_table_2.us.200k_to_500k.taxable_interest_amount"
-    ]
-    assert bin_spec.value == 60_000_000_000
-    assert bin_spec.metadata["uprating_index_source_period"] == "2023"
-
-    # A same-period exact control is eligible: the family rebases onto it
-    # (and the stale national-all retires for the control's own row).
-    registry = compile_us_fiscal_target_registry(
-        [
-            *packaged_reference_facts(),
-            *ht2,
-            _soi_taxable_interest_fact(
-                2022,
-                source_record_id=(
-                    "irs_soi.ty2022.table_1_4.all.taxable_interest_amount"
-                ),
-                value=110_000_000_000,
-                layout_record_set_id="irs_soi.ty2022.table_1_4",
-            ),
-        ],
-        target_period=2024,
-        allow_unaged_dollar_targets=True,
-    )
-    specs = {spec.name: spec for spec in registry.specs}
-    bin_spec = specs[
-        "irs_soi.ty2022.historic_table_2.us.200k_to_500k.taxable_interest_amount"
-    ]
-    assert bin_spec.value == 22_000_000_000
-    assert bin_spec.metadata["uprating_factor"] == "1.1"
-    assert bin_spec.metadata["uprating_to_period"] == "2022"
-    assert "irs_soi.ty2022.historic_table_2.us.all.taxable_interest_amount" not in specs
-
-    # An unanchored full-range state row survives unchanged when its family
-    # has no national total at all (no ht2 us.all fact in the feed).
-    registry = compile_us_fiscal_target_registry(
-        [
-            *packaged_reference_facts(),
-            _soi_taxable_interest_fact(
-                2022,
-                source_record_id=(
-                    "irs_soi.ty2022.historic_table_2.state_broad.ca.all."
-                    "taxable_interest_amount"
-                ),
-                value=25_000_000_000,
-                geography_level="state",
-                geography_id="0400000US06",
-                layout_record_set_id=("irs_soi.ty2022.historic_table_2.state_broad.ca"),
-            ),
-            _soi_taxable_interest_fact(
-                2023,
-                source_record_id=(
-                    "irs_soi.ty2023.table_1_4.all.taxable_interest_amount"
-                ),
-                value=300_000_000_000,
-                layout_record_set_id="irs_soi.ty2023.table_1_4",
-            ),
-        ],
-        target_period=2024,
-        allow_unaged_dollar_targets=True,
-    )
-    specs = {spec.name: spec for spec in registry.specs}
-    ca_broad = specs[
-        "irs_soi.ty2022.historic_table_2.state_broad.ca.all.taxable_interest_amount"
-    ]
-    assert ca_broad.value == 25_000_000_000
-    assert "uprating_factor" not in ca_broad.metadata
 
 
 def test_compiled_interest_family_ages_coherently_end_to_end() -> None:
@@ -4764,7 +4152,9 @@ def test_stale_soi_capital_gains_state_rows_rebase_to_newer_national_total() -> 
     assert ca_amount.value == 200.0
     assert ny_amount.value == 120.0
     assert ca_returns.value == 10.0
-    assert ca_amount.metadata["uprating_index"] == "total_net_capital_gains_amount"
+    assert ca_amount.metadata["uprating_index"] == (
+        "national_control_net_capital_gains_amount"
+    )
     assert ca_amount.metadata["uprating_factor"] == "0.8"
     assert (
         ca_amount.metadata["uprating_index_source_record_id"]
@@ -4776,7 +4166,9 @@ def test_stale_soi_capital_gains_state_rows_rebase_to_newer_national_total() -> 
     # cross-vintage defect: states stopped at TY2023 while the national row
     # continued to TY2024).
     assert ca_amount.metadata["uprating_to_period"] == "2023"
-    assert ca_returns.metadata["uprating_index"] == "total_net_capital_gains_returns"
+    assert ca_returns.metadata["uprating_index"] == (
+        "national_control_net_capital_gains_returns"
+    )
     assert ca_returns.metadata["uprating_factor"] == "0.4"
 
 
@@ -4992,7 +4384,11 @@ def test_stale_soi_capital_gains_rebases_when_source_national_row_is_not_kept() 
     )
 
 
-def test_stale_soi_capital_gains_without_source_total_is_dropped() -> None:
+def test_stale_soi_capital_gains_without_source_total_is_refused() -> None:
+    """A newer control binds beside the state rows, and the US total of their
+    own file is not there: the rows cannot take a share of it, and at their
+    own level they would bind the line-7 concept beside the control. The
+    compile refuses, as for every pair of the national pass."""
     state_record_id = (
         "irs_soi.ty2022.historic_table_2.state_broad.ca.all.net_capital_gains_amount"
     )
@@ -5013,14 +4409,9 @@ def test_stale_soi_capital_gains_without_source_total_is_dropped() -> None:
         ),
     ]
 
-    registry = compile_us_fiscal_target_registry(
-        facts, allow_unaged_dollar_targets=True
-    )
-
-    source_record_ids = {
-        spec.metadata["ledger_source_record_id"] for spec in registry.specs
-    }
-    assert state_record_id not in source_record_ids
+    assert state_record_id
+    with pytest.raises(ValueError, match="holds no US total of their file"):
+        compile_us_fiscal_target_registry(facts, allow_unaged_dollar_targets=True)
 
 
 _CG_T14_RETURNS = "irs_soi.ty2023.table_1_4.all.net_capital_gains_returns"
@@ -5116,21 +4507,15 @@ def test_capital_gains_controls_are_table_1_4_in_either_feed_order(
     """A congressional-district US row that shares Table 1.4's period never
     becomes the control, whichever comes first in the feed (microcosm#1035).
     On the pinned feed it sorted first and set the HT2 state returns rows at
-    2.39x the national Table 1.4 target of the same model quantity."""
+    2.39x the national Table 1.4 target of the same model quantity. The
+    control of the pair is read from Table 1.4 only, and the district file's
+    US row, a national row of the line-7 concept, stops binding beside it."""
     cd, t14 = _capital_gains_cd_us_facts(), _capital_gains_t14_facts()
     facts = [
         *packaged_reference_facts(),
         *_capital_gains_ht2_facts(),
         *(cd + t14 if cd_first else t14 + cd),
     ]
-
-    controls = fiscal_targets._soi_capital_gains_active_totals(
-        tuple(facts), target_period=2024
-    )
-    assert {key[0]: control.source_record_id for key, control in controls.items()} == {
-        "net_capital_gains_returns": _CG_T14_RETURNS,
-        "net_capital_gains_amount": _CG_T14_AMOUNT,
-    }
 
     registry = compile_us_fiscal_target_registry(
         facts, allow_unaged_dollar_targets=True
@@ -5146,27 +4531,25 @@ def test_capital_gains_controls_are_table_1_4_in_either_feed_order(
     for spec in (ca_returns, ca_amount):
         # The bridge is declared: the row supplies a line-7 share, the level
         # comes from the Schedule D concept capital_gains_gross measures.
-        assert spec.metadata["soi_source_concept"] == (
-            "form_1040_line_7_net_gain_or_loss"
+        assert spec.metadata["ledger_source_concept"].startswith("irs_soi.")
+        assert (
+            "form_1040_capital_gain_or_loss" in spec.metadata["ledger_source_concept"]
         )
-        assert spec.metadata["soi_control_concept"] == "schedule_d_taxable_net_gain"
+        control = specs[spec.metadata[PARENT_KEY]]
+        assert "taxable_net_capital_gains" in control.metadata["ledger_source_concept"]
+    assert not [name for name in specs if name.startswith(f"{_CG_CD_RECORD_SET}.us.")]
 
 
 def test_capital_gains_rows_without_a_concept_matched_control_are_dropped() -> None:
     """With only a congressional-district row stamped later, no control
-    exists, and a line-7 HT2 row cannot stand as a capital_gains_gross level."""
+    exists, and a line-7 row cannot stand as a capital_gains_gross level: no
+    row of the line-7 concept binds, the district file's US row included."""
     facts = [
         *packaged_reference_facts(),
         *_capital_gains_ht2_facts(),
         *_capital_gains_cd_us_facts(),
     ]
 
-    assert (
-        fiscal_targets._soi_capital_gains_active_totals(
-            tuple(facts), target_period=2024
-        )
-        == {}
-    )
     registry = compile_us_fiscal_target_registry(
         facts, allow_unaged_dollar_targets=True
     )
@@ -5175,6 +4558,11 @@ def test_capital_gains_rows_without_a_concept_matched_control_are_dropped() -> N
     }
     assert _CG_HT2_CA_RETURNS not in source_record_ids
     assert _CG_HT2_CA_AMOUNT not in source_record_ids
+    assert not [
+        name
+        for name in source_record_ids
+        if name.startswith(f"{_CG_CD_RECORD_SET}.us.")
+    ]
 
 
 def test_capital_gains_rows_whose_control_predates_them_are_dropped() -> None:
@@ -5201,81 +4589,6 @@ def test_capital_gains_rows_whose_control_predates_them_are_dropped() -> None:
     assert _CG_HT2_CA_RETURNS not in source_record_ids
 
 
-def test_capital_gains_control_refuses_two_matched_records_at_one_period() -> None:
-    duplicate = _soi_capital_gains_fact(
-        2023,
-        source_record_id="irs_soi.ty2023.table_1_4.all_returns.net_capital_gains_returns",
-        measure_id="net_capital_gains_returns",
-        layout_record_set_id="irs_soi.ty2023.table_1_4",
-        value=41.0,
-    )
-    facts = (*_capital_gains_t14_facts(), duplicate)
-
-    for ordered in (facts, tuple(reversed(facts))):
-        with pytest.raises(
-            fiscal_targets.AmbiguousSoiCapitalGainsControlError,
-            match="all_returns.net_capital_gains_returns",
-        ):
-            fiscal_targets._soi_capital_gains_active_totals(ordered, target_period=2024)
-    # The same record twice is one candidate, not a tie.
-    same = (*_capital_gains_t14_facts(), *_capital_gains_t14_facts())
-    assert (
-        len(fiscal_targets._soi_capital_gains_active_totals(same, target_period=2024))
-        == 2
-    )
-
-
-def _t14_returns_fact(period: object, *, record_id: str, value: float) -> dict:
-    fact = _soi_capital_gains_fact(
-        2023,
-        source_record_id=record_id,
-        measure_id="net_capital_gains_returns",
-        layout_record_set_id="irs_soi.ty2023.table_1_4",
-        value=value,
-    )
-    fact["period"] = {**fact["period"], "value": period}
-    return fact
-
-
-@pytest.mark.parametrize(
-    "rival",
-    [
-        # One record id carrying two values: order would pick the value.
-        {"period": 2023, "record_id": _CG_T14_RETURNS, "value": 41.0},
-        # Another record at the same period under an equivalent label.
-        {
-            "period": "tax_year_2023",
-            "record_id": "irs_soi.ty2023.table_1_4.v2.net_capital_gains_returns",
-            "value": 40.0,
-        },
-    ],
-    ids=["same-id-other-value", "equivalent-period-label"],
-)
-def test_capital_gains_control_refuses_any_ambiguous_candidate(rival) -> None:
-    control = _t14_returns_fact(2023, record_id=_CG_T14_RETURNS, value=40.0)
-    other = _t14_returns_fact(
-        rival["period"], record_id=rival["record_id"], value=rival["value"]
-    )
-    for ordered in ((control, other), (other, control)):
-        with pytest.raises(fiscal_targets.AmbiguousSoiCapitalGainsControlError):
-            fiscal_targets._soi_capital_gains_active_totals(ordered, target_period=2024)
-
-
-def test_capital_gains_tie_at_a_superseded_period_is_not_ambiguous() -> None:
-    """Only a tie at the winning period matters: a later control supersedes
-    an older tie, in any order."""
-    older = (
-        _t14_returns_fact(2022, record_id="irs_soi.ty2022.table_1_4.a", value=1.0),
-        _t14_returns_fact(2022, record_id="irs_soi.ty2022.table_1_4.b", value=2.0),
-    )
-    latest = _t14_returns_fact(2023, record_id=_CG_T14_RETURNS, value=40.0)
-    for ordered in ((*older, latest), (latest, *older), (older[0], latest, older[1])):
-        (control,) = fiscal_targets._soi_capital_gains_active_totals(
-            ordered, target_period=2024
-        ).values()
-        assert (control.source_record_id, control.value) == (_CG_T14_RETURNS, 40.0)
-
-
 @pytest.mark.parametrize(
     ("record_set_id", "family"),
     [
@@ -5299,83 +4612,6 @@ def test_soi_record_set_family_drops_period_and_data_vintage(
     record_set_id: str, family: str
 ) -> None:
     assert fiscal_targets._soi_record_set_family(record_set_id) == family
-
-
-def test_capital_gains_control_is_order_free_latest_and_concept_matched() -> None:
-    """Property (microcosm#1035): for any set of national capital-gains facts
-    and any build period, the control per measure is the latest Table 1.4
-    fact not after the build period, whatever the feed order, and no
-    Historic Table 2, congressional-district or unreviewed-family fact is ever
-    chosen. With no such Table 1.4 fact there is no control."""
-    pytest.importorskip("hypothesis")
-    from hypothesis import given, settings
-    from hypothesis import strategies as st
-
-    record_sets = {
-        "table_1_4": "irs_soi.ty{period}.table_1_4",
-        "historic_table_2": "irs_soi.ty{period}.historic_table_2.us",
-        "congressional_district": (
-            "irs_soi.ty{period}.congressional_district_2022.all_returns"
-        ),
-        "unreviewed": "irs_soi.ty{period}.table_4_3",
-    }
-    measures = ("net_capital_gains_returns", "net_capital_gains_amount")
-    candidate = st.tuples(
-        st.sampled_from(sorted(record_sets)),
-        st.integers(min_value=2018, max_value=2027),
-        st.sampled_from(measures),
-        st.floats(min_value=1.0, max_value=1e12, allow_nan=False),
-    )
-
-    @settings(max_examples=300, deadline=None)
-    @given(
-        st.lists(candidate, max_size=14, unique_by=lambda item: item[:3]),
-        st.integers(min_value=2019, max_value=2026),
-        st.randoms(use_true_random=False),
-    )
-    def check(candidates, target_period, rng) -> None:
-        facts = [
-            _soi_capital_gains_fact(
-                period,
-                source_record_id=(
-                    f"{record_sets[family].format(period=period)}.us.{measure}"
-                ),
-                measure_id=measure,
-                layout_record_set_id=record_sets[family].format(period=period),
-                value=value,
-            )
-            for family, period, measure, value in candidates
-        ]
-        shuffled = list(facts)
-        rng.shuffle(shuffled)
-
-        controls = fiscal_targets._soi_capital_gains_active_totals(
-            tuple(facts), target_period=target_period
-        )
-        assert controls == fiscal_targets._soi_capital_gains_active_totals(
-            tuple(shuffled), target_period=target_period
-        )
-        chosen = {key[0]: control for key, control in controls.items()}
-        for measure in measures:
-            eligible = [
-                (period, value)
-                for family, period, candidate_measure, value in candidates
-                if family == "table_1_4"
-                and candidate_measure == measure
-                and period <= target_period
-            ]
-            if not eligible:
-                assert measure not in chosen
-                continue
-            period, value = max(eligible)
-            control = chosen[measure]
-            assert control.source_period == str(period)
-            assert control.value == value
-            assert control.source_record_id == (
-                f"irs_soi.ty{period}.table_1_4.us.{measure}"
-            )
-
-    check()
 
 
 def test_rebased_capital_gains_states_never_outgrow_their_control() -> None:
@@ -5769,105 +5005,6 @@ def test_each_step_reads_a_dimension_that_restricts_nothing_as_no_dimension(
 
     assert key(with_income_range(unrestricted)) == key(bare)
     assert key(with_income_range("under_25k")) != key(bare)
-
-
-def _capital_gains_ht2_us_returns_copy(row: str, value: float):
-    """A second TY2022 Historic Table 2 US row of the returns, as the row
-    ``row`` of the HT2 US package."""
-    return _dynamic_ledger_fact(
-        source_record_id=(
-            f"irs_soi.ty2022.historic_table_2.us.{row}.net_capital_gains_returns"
-        ),
-        source_name="irs_soi",
-        measure_id="net_capital_gains_returns",
-        value=value,
-        period_value=2022,
-        geography_level="country",
-        geography_id="0100000US",
-        dimensions={"income_range": "all", "filing_status": "all"},
-        layout_record_set_id="irs_soi.ty2022.historic_table_2.us",
-        groupby_dimension="us:statutes/26/62#adjusted_gross_income",
-        groupby_value_id=row,
-    )
-
-
-def test_capital_gains_share_family_refuses_two_national_totals() -> None:
-    """Two different national totals for one share family, quantity and period
-    refuse the compile: feed order must not pick a share denominator. A
-    district file's US row is no share total: a district row nests in its
-    state row (microcosm#1760)."""
-    facts = [
-        *packaged_reference_facts(),
-        *_capital_gains_ht2_facts(),
-        *_capital_gains_t14_facts(),
-        _capital_gains_ht2_us_returns_copy("rival", 99.0),
-    ]
-
-    with pytest.raises(fiscal_targets.AmbiguousSoiCapitalGainsShareTotalError):
-        fiscal_targets._soi_capital_gains_share_national_totals(tuple(facts))
-    with pytest.raises(fiscal_targets.AmbiguousSoiCapitalGainsShareTotalError):
-        compile_us_fiscal_target_registry(facts, allow_unaged_dollar_targets=True)
-    assert (
-        fiscal_targets._soi_capital_gains_share_national_totals(
-            tuple(_capital_gains_cd_package_facts())
-        )
-        == {}
-    )
-
-
-@pytest.mark.parametrize("twin_first", [True, False], ids=["twin-first", "us-first"])
-def test_capital_gains_share_denominator_is_order_free(twin_first: bool) -> None:
-    """Two records carrying the same national total for one share family are
-    not ambiguous, and the denominator a share row names is the smaller
-    record id whichever comes first in the feed."""
-    twin = _capital_gains_ht2_us_returns_copy("twin", 100.0)
-    ht2 = _capital_gains_ht2_facts()
-    facts = [
-        *packaged_reference_facts(),
-        *((twin, *ht2) if twin_first else (*ht2, twin)),
-        *_capital_gains_t14_facts(),
-    ]
-
-    registry = compile_us_fiscal_target_registry(
-        facts, allow_unaged_dollar_targets=True
-    )
-
-    california = next(
-        spec
-        for spec in registry.specs
-        if spec.metadata["ledger_source_record_id"] == _CG_HT2_CA_RETURNS
-    )
-    assert california.metadata["soi_share_total_source_record_id"] == min(
-        "irs_soi.ty2022.historic_table_2.us.all.net_capital_gains_returns",
-        twin["lineage"]["source_record_id"],
-    )
-    assert math.isclose(california.value, 25.0 * 40.0 / 100.0, rel_tol=1e-12)
-
-
-@pytest.mark.parametrize(
-    ("record_set_id", "family"),
-    [
-        ("irs_soi.ty2022.historic_table_2.state_broad.ca", "historic_table_2"),
-        (
-            "irs_soi.ty2023.congressional_district_2022.all_returns",
-            "congressional_district",
-        ),
-        (
-            "irs_soi.ty2024.congressional_district_2024.all_returns",
-            "congressional_district",
-        ),
-        ("irs_soi.ty2023.table_1_4", None),
-        ("irs_soi.ty2023.itemized_all_returns", None),
-        ("bea.cy2023.regional", None),
-    ],
-)
-def test_capital_gains_share_families_are_the_line_7_families(
-    record_set_id: str, family: str | None
-) -> None:
-    """Only a registered family whose concept is not the model's supplies
-    shares: Table 1.4 is the model's own concept and an unregistered family
-    has no reviewed concept."""
-    assert fiscal_targets._soi_capital_gains_share_family(record_set_id) == family
 
 
 def test_congressional_district_capital_gains_shares_conserve_the_control() -> None:
