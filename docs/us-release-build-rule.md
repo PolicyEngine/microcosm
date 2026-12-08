@@ -520,7 +520,9 @@ bytes and the bundle digest. Head Start, voluntary filing and copy ranking
 also validate explicitly before their fallbacks. Missing provenance refuses
 imputation and fails or raises from the signal gates. With clone indices the
 gates compare every copy of a source unit, including repeated
-`(source ID, clone index)` copies; imputations refuse repeated pairs.
+`(source ID, clone index)` copies; imputations refuse repeated pairs. On a
+base with location clones, a copy's key also includes its location clone index
+([location rules](us-location-v1.md)).
 
 Temporary source-kernel projections validate assembled provenance before
 removing the channel, clone index and raw spine ID together. They retain the

@@ -675,6 +675,15 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
                 f"{base_location['location_rule']!r}. "
                 f"{ACS_POOL_DONOR_LOCATION_REFUSAL}"
             )
+        # A base written before the attribute existed holds one copy per unit.
+        recorded_clones = base_location["attributes"].get(LOCATION_CLONES_ATTR, "1")
+        if recorded_clones != "1":
+            raise SystemExit(
+                f"--base-h5 {args.base_h5} records {recorded_clones!r} location "
+                "clones. This tool keeps each donor row's block, so it would pool "
+                "each location copy of a household as its own donor. Build the "
+                "donor base with --location-clones 1."
+            )
 
     manifest = acs_sources.load_acs_source_manifest(args.source_manifest)
     manifest_file = _manifest_file(args.source_manifest)

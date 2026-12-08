@@ -102,6 +102,7 @@ from microcosm.build.us_runtime.h5_io import (
     identify_us_multispine_pool_manifest,
     load_authenticated_us_multispine_pool_for_release,
     require_authenticated_us_multispine_pool_h5,
+    require_declared_location_clones,
     us_multispine_pool_release_receipt,
 )
 from microcosm.build.us_runtime.input_mass import (
@@ -485,12 +486,13 @@ def check_capital_gains_tail_presence(base_frame: Frame) -> CheckResult:
             ),
             failures=(str(exc),),
         )
+    # A located base carries one record per location copy of each donor.
+    donors = int(receipt.get("tail_donor_count", receipt["base_tail_record_count"]))
     return CheckResult(
         name="capital_gains_tail_presence",
         status="PASS",
         summary=(
-            f"{int(receipt['base_tail_record_count']):,} materialized PUF "
-            "capital-gains own-tail donor(s) in the base"
+            f"{donors:,} materialized PUF capital-gains own-tail donor(s) in the base"
         ),
         details=dict(receipt),
     )
@@ -1249,7 +1251,11 @@ def _load_preflight_base(
             )
         # A denied pool whose sidecar and metadata row were stripped lands
         # here; load_us_frame refuses its bytes before reading them.
-        return load_us_frame(base_h5), None, None
+        frame = load_us_frame(base_h5)
+        require_declared_location_clones(
+            frame, base_h5, consumer="release-gate preflight base H5"
+        )
+        return frame, None, None
 
     frame, manifest, authenticated_pool_h5 = (
         load_authenticated_us_multispine_pool_for_release(

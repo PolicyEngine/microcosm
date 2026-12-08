@@ -72,7 +72,8 @@ contract**. Two surfaces, same underlying object:
 
 The join key vocabulary is restricted to a **whitelist of stable identity
 columns** (`source_year`, `source_household_id`, `source_person_id`,
-`household_support_channel`, `household_support_clone_index`, `household_source_id`)
+`household_support_channel`, `household_support_clone_index`,
+`household_location_clone_index`, `household_source_id`)
 — never an assigned row id (`household_id`), which is order-dependent and would
 silently misjoin across a rebuild.
 

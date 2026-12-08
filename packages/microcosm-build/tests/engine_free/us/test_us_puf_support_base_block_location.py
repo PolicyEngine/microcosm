@@ -337,13 +337,23 @@ def test_block_v1_refuses_location_clones_naming_the_route_a_checks(
     )
 
     assert "--location-clones must be 1 on the base-h5 line" in err
-    for check in (
-        "support_provenance.py:support_copy_rank_series",
-        "sipp_head_start.py:_recipient_predictors",
-        "voluntary_filing.py:_source_receiver_rows",
-        "puf_capital_gains_tail.py:assert_puf_capital_gains_tail_survives_selection",
+    message = " ".join(err.split())
+    for blocker in (
+        "household_location_assignment stage",
+        "build_us_fiscal_refresh_release.py:_qrf_tail_concentration_gate",
+        "source_runtime.py:_stable_draws",
+        "SCF wealth, SIPP vehicle values, auto loans and, with "
+        "--scf-education-debt, education debt",
     ):
-        assert check in " ".join(err.split())
+        assert blocker in message
+    # None of these checks blocks K > 1, so the refusal names none of them.
+    for check in (
+        "support_copy_rank_series",
+        "_recipient_predictors",
+        "_source_receiver_rows",
+        "assert_puf_capital_gains_tail_survives_selection",
+    ):
+        assert check not in message
 
 
 def test_block_v1_run_config_round_trips_and_locks_the_ladder(
