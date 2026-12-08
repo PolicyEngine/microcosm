@@ -8,6 +8,9 @@ the retired rowwise tool pinned them, plus the tool's stub.
 
 # ruff: noqa: F403, F405
 from microcosm.build.calibration_epoch_telemetry import CALIBRATION_MAX_EPOCH_ROWS
+from test_support.microcosm_build.uk_full_build_cli import (
+    early_support_check_calls,  # noqa: F401 - an autouse fixture
+)
 from test_support.microcosm_build.uk_rowwise_candidate import *
 
 

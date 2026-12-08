@@ -526,7 +526,10 @@ def test_export_candidate_columns_strip_ids_and_carry_the_weight() -> None:
         FRS_UC_HOUSING_ELEMENT_COLUMN,
         FRS_UC_LCW_STATUS_COLUMN,
     )
-    from microcosm.build.uk_runtime.property_localisation import RANK_BASIS_COLUMN
+    from microcosm.build.uk_runtime.property_localisation import (
+        RANK_BASIS_COLUMN,
+        SLICE_POINT_COLUMN,
+    )
     from microcosm.build.uk_runtime.salary_sacrifice import (
         SALSAC_PRE_CONVERSION_PAY_COLUMN,
     )
@@ -557,7 +560,7 @@ def test_export_candidate_columns_strip_ids_and_carry_the_weight() -> None:
         | {f"person.{FRS_UC_CARER_ELEMENT_COLUMN}"}
         | {f"benunit.{FRS_UC_CLAIM_MONTHS_COLUMN}"}
         | {f"person.{column}" for column in FRS_COMPANY_CAR_CARRIER_COLUMNS}
-        | {f"household.{RANK_BASIS_COLUMN}"}
+        | {f"household.{RANK_BASIS_COLUMN}", f"household.{SLICE_POINT_COLUMN}"}
         | {"household.cash_isa", "household.stocks_and_shares_isa"}
         | {f"household.{column}" for column in FRS_AREA_CONDITIONING_COLUMNS}
         | {

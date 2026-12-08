@@ -437,8 +437,10 @@ EXPECTED_HASHES = {
     # Pinning the SCF 2022 reissue and caching SCF members by digest move both
     # again: scf_wealth's and scf_auto_loans' attested bytes change; no draw
     # does.
-    "seed_map": 'caa486651d250f0190927c99e33b4b8a94ae825eeb2ee3e4e05969db7b3cd3a8',
-    "seed_protocol": '3fcd69e9d0963122c4d387e510bc37ff285738ff09b9a42cc3a5c1df947db0b9',
+    # The QRF draw filling its grid from a forest trained on a single value, in
+    # place of querying it, moves both again: the draws are byte-identical.
+    "seed_map": '9a4ed1aa8b7f189d82a8cea65978aad554ff6a99a81cfb7615c12cbb6c82a0c2',
+    "seed_protocol": '6c7e16ba134908de5d20797fddbb9fadf47938d852e4bc1b0addf1d7e15fb812',
     "source_manifest": 'e37a05791d20a03a337f55a967da9ffbe85b283ee4da282b1f010f4c7f553b47',
     "take_up": "ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c",
     "tail": 'ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04',

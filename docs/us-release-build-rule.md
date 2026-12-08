@@ -74,10 +74,73 @@ A US national build and its certification are two steps (microcosm#1585 item
 - **Certification** (`tools/certify_us_national_build.py <out>`) runs from the
   record: the reform-coverage smoke, reform validation, demographics and the
   holdouts on the written H5, then source coverage and take-up participation,
-  then both manifests. It needs the build's directory, a checkout of the
-  build's commit (or of a later commit, as below), the packages the build ran
-  on and, where the build staged, its staging credential; it needs none of the
-  build's raw inputs.
+  then a comparison with a build of the national release, then both
+  manifests. It needs the build's directory, a checkout of the build's commit
+  (or of a later commit, as below), the packages the build ran on, the feed
+  the build was calibrated with and, where the build staged, its staging
+  credential; it needs none of the build's other raw inputs.
+- **The comparison.** Certification scores the build and a build of the
+  national release on the target registry compiled from the build's feed with
+  its target-period options (`age_targets`, `allow_unaged_dollar_targets`),
+  with `tools/score_us_release_head_to_head.py`. Every compiled target is
+  scored, including any the build's `--target-surface` left out of
+  calibration, but not FSA's student loan targets, which only a
+  `--scf-education-debt` build compiles: the scoring tool takes no option that
+  adds or removes targets. It reports each build's weighted loss and how many
+  targets each fits more closely.
+  - **Where it runs.** On the shared worker pool with the post-export checks'
+    worker count, per-worker memory cap and replacement interval. A worker
+    holds one household slice at a time, read from a file in the post-export
+    batch directory, never the whole build, and scores the targets of at most
+    one JCT tax-expenditure reform at a time, so it builds at most one
+    reformed tax-benefit system, as a post-export reform unit does. Workers
+    are handed certification's policyengine-us lock check, and certification
+    releases each build's frame once its slice files are written. A unit
+    over the cap runs once more in a new worker, then stops certification.
+    With `MICROCOSM_POST_EXPORT_WORKERS=serial` the scoring tool's own
+    command scores it in a separate process, under the tool's 20 GiB check
+    of that process's own peak.
+  - **Measured worker memory** (2026-12-05, microcosm#1889). The national
+    release's current build, `populace-us-2024-spm-20260915` (57,240
+    households, so 29 slices of 2,000), was scored on the registry compiled
+    from the pinned feed (`chronicle_feed.json`, Chronicle `41b2fb2`: 31,747
+    targets in 14 chunks), with policyengine-us 2.145.3, on macOS. For each
+    of three chunks, one new worker, handed the lock check, scored the
+    build's first two slices, and the pool read its memory as the cap does,
+    every 0.1 seconds. Peaks: 2.87 GiB for a chunk of 8,192 targets and no
+    reform; 3.68 GiB for 7,161 targets and the SALT deduction reform; 3.53
+    GiB for one target and the child and dependent care reform. All are
+    under the 6 GiB cap at batches of up to 2,000 households. On macOS the
+    pool reads the process's physical footprint; on Linux it reads resident
+    plus swapped memory, so a Linux worker's reading can differ. A candidate
+    build with more columns than this build has not been measured.
+  - **Running time.** Scoring adds hours to certification. Each chunk runs a
+    baseline simulation of every slice of both builds, and a chunk that
+    holds a reform's targets also runs that reform. The one-reform rule
+    gives the registry above 14 chunks where 4 would hold its targets: 10
+    more chunks, each of one reform target, so about 290 more slice units for
+    each build. Measured on macOS, a slice unit took 80 to 215 seconds, the
+    first in each new worker the longest, since it imports the engine; the
+    pool divides the units among its workers.
+  - **The build it compares with** is the national release's current build
+    when certification starts, or any listed build that is not withdrawn,
+    named with `--reference-build <build>`, at either tier; never the build
+    being certified. Offline mode (`HF_HUB_OFFLINE`) is refused, since a
+    cached `releases.json` can name a build that is no longer current. Where
+    its H5 records the congressional-district crosswalk it was built with,
+    that must be the build's, checked before the post-export checks.
+  - **The feed** is the path the build recorded, or `--ledger-facts <feed>`,
+    refused unless its facts have the SHA-256 the build recorded.
+  - **What is recorded.** The comparison sets no threshold. Both manifests'
+    `certification` block records it (`comparison`: the build compared with,
+    how it was chosen, the scorecard's digest and the losses), and the
+    scorecard is `us_certification_comparison.json` in the release
+    directory, which the release manifest declares. The scorecard is kept in
+    `<out>/certification_comparison/`, and a rerun reuses it when it scored
+    the same two builds, feed, crosswalk and target options at the same
+    commit.
+  - **Failures.** A failure to download, check or score stops certification
+    before the manifests, and is not added to `certification_failures.json`.
 - **The tier** (microcosm#1585 item 11). A build is just a build, with no
   tier: its ID never carries the `-evidence-` segment, and it records every
   release-gate failure and writes its H5 and record. Certification chooses the
@@ -555,9 +618,11 @@ process, as before.
   included; the pool adds the build process's policyengine-us lock-check
   record, as post-export scoring's does. A worker is replaced only when its
   memory footprint goes over its cap.
-- `MICROCOSM_TARGET_COMPILATION_WORKERS` sets the workers
+- `MICROCOSM_BUILD_ENGINE_WORKERS` sets the workers
   (`plan_target_compilation_workers`, Anthony's decisions of 5 December
-  2026, until task 2.6 · 2's planner replaces them):
+  2026, until task 2.6 · 5 moves them onto the pooled-stage planner). The
+  same variable sizes the input runs' pools (next section), each from its
+  own formula:
   - Unset, blank or `auto`: when compilation starts, room is the memory
     budget less the build process's memory footprint, the base target
     columns it fills (targets × households × 8 bytes) and 1 GiB for results
@@ -595,6 +660,76 @@ process, as before.
   `tools/compare_us_sample_builds.py` ignores the block in all three as run
   metadata.
 
+## Input runs in the worker pool
+
+Before calibration the release build runs policyengine-us over every
+household five times, one run after another, each over the frame the run
+before it left: December SSI candidate amounts (`uncapped_ssi`), the ACA
+source inputs, Medicaid eligibility, SNAP eligibility and the
+other-health-insurance premiums. After calibration it measures December SSI
+and Medicaid eligibility again, reusing the first runs' values for
+households whose inputs did not change; when that reuse is refused or its
+check fails, the run goes again over the whole export frame. The build runs
+each of these runs, and each whole-frame rerun, in the shared worker pool
+(tracker task 2.3 · 2) when the machine has room. Reruns over the
+households whose inputs changed, which the reuse hands over at most one
+batch at a time, a dry run (`--dry-run-gates-report`, which creates
+nothing under `--out`), and every other caller (the local-area build among
+them) run the batches in their own process, as before.
+
+- Each run's per-batch work is one function of the batch frame (in the
+  release tool, and `modeled_premium_batch` in
+  `microcosm.build.us_runtime.other_health_insurance`). It builds a fresh
+  engine on the batch, checks it for population-aggregate variables,
+  releases it and returns the batch's values with the IDs of its people,
+  tax units or SPM units. The run places each batch's values at those IDs
+  in its full table, in batch order, so the outputs are byte-identical
+  whether the batches ran in the build process or in the pool.
+- With the pool, the build process writes the run's household batches once
+  to files, with the SHA-256 of their bytes, in a directory of the run's
+  own inside `input_run_batches/` in the build's `--out`, and starts one
+  pool for the run; each unit is one batch. The directory goes when the run
+  ends or raises, or when the interpreter exits; the next run in the same
+  `--out` removes a directory that an attempt that was killed left there,
+  and nothing else. The other-health-insurance run builds one
+  PolicyEngine-US adapter, and each worker keeps its own copy for every
+  batch it runs.
+- An exception in a batch is returned to the build process, which raises
+  the first one in batch order with the class and message the run in the
+  build process would have raised, chained to the worker's traceback. A
+  worker that runs out of memory raises `MemoryError`, and its batch runs
+  again in a fresh worker; a batch that fails on every attempt raises
+  `WorkerPoolUnitError`. Workers inherit the build process's environment
+  and get its policyengine-us lock-check record, as compilation's do, and
+  are replaced only when over their cap.
+- `MICROCOSM_BUILD_ENGINE_WORKERS` sets each run's workers
+  (`plan_input_run_workers` in `microcosm.build.us_runtime.input_run_pool`,
+  Anthony's decisions of 5 and 7 December 2026, until task 2.6 · 2's
+  planner replaces them):
+  - Unset, blank or `auto`: when the run starts, room is the memory budget
+    less the build process's memory footprint and 1 GiB for the run's
+    results. Workers are min(cores − 1, ⌊room ÷ W⌋, the run's batches), at
+    least one, with W post-export scoring's figure: 6 GiB for batches of up
+    to 2,000 households and 8 GiB for larger ones, until a build measures
+    the runs' own. With one batch, no room for one worker, or a footprint
+    that cannot be read, the run stays in the build process and the build
+    prints why.
+  - A positive whole number: up to that many workers, at most one per
+    batch. `serial`: every run in the build process, as before. Anything
+    else stops the build as it starts.
+  - Each worker is capped at max(W, room ÷ workers) of memory footprint,
+    with the same cores and budget as compilation.
+- The build prints each run's plan and sends it to telemetry in the run's
+  stage (`ssi_take_up`, `source_inputs`, `medicaid_take_up`,
+  `snap_state_take_up`, `other_health_insurance_inputs`, and
+  `take_up_final_diagnostics` and `medicaid_final_diagnostics` for the
+  reruns) before any batch runs, and a pooled run's plan and what its pool
+  did once the pool has closed. `calibration_diagnostics.json` records
+  every run's `{"plan": ..., "pool": ...}` (`"pool"` is `null` for a run in
+  the build process) under `build.input_run_workers`, keyed by the run's
+  name (a rerun's with `_after_calibration` added).
+  `tools/compare_us_sample_builds.py` ignores that block as run metadata.
+
 ## Post-export scoring
 
 The reform-coverage smoke, reform validation and demographics score the written
@@ -614,10 +749,11 @@ one Microsimulation over the whole file.
   stops certification in every stage, the held-out reports included.
 - Certification's scorer keeps the files in a directory of its own inside
   `post_export_batches/` in the build's `--out`: about as much disk as the
-  export H5 itself, until the scorer closes. Placing a build for
-  certification removes the scorer directories a killed attempt left there
-  and keeps anything else, so two certifications of one `--out` must not run
-  at once.
+  export H5 itself, until the scorer closes. The comparison later keeps each
+  build's household slice files in a directory of its own there, while that
+  build is scored. Placing a build for certification removes the directories
+  a killed attempt left there and keeps anything else, so two certifications
+  of one `--out` must not run at once.
 - It refuses a file whose group units do not each nest in one household, or
   whose batches do not partition every entity, before any engine exists.
 - Batches hold at most `--maximum-microsim-batch-size` households (default
