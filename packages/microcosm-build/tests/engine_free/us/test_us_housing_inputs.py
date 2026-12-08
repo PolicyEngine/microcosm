@@ -26,6 +26,7 @@ def test_stage_manifest_pins_exact_archived_sources_and_two_qrfs() -> None:
     assert rent_fit.parameters["max_train_samples"] == 10_000
     assert rent_fit.parameters["weight"] == "household_weight"
     puf_fit = spec.operations[3]
+    assert puf_fit.parameters["tenure_filter"] == "RENTER"
     assert puf_fit.parameters["max_train_samples"] == 5_000
     assert puf_fit.parameters["reduction"] == "value_from_first_person"
     assert puf_fit.parameters["take_up_output"] == (
@@ -292,6 +293,7 @@ def test_puf_half_reimputes_only_housing_assistance(
 
     class Fitted:
         def predict(self, test: pd.DataFrame, **kwargs) -> pd.DataFrame:
+            calls["predict_index"] = test.index.tolist()
             values = np.zeros(len(test), dtype=np.float64)
             values[1] = 1.0
             return pd.DataFrame(
@@ -319,11 +321,28 @@ def test_puf_half_reimputes_only_housing_assistance(
     result = impute_us_housing_assistance_to_puf_support(expanded, seed=7)
 
     spm = result.table("spm_unit")
+    person = result.table("person")
     channel = spm[support_channel_column("spm_unit")]
     asec = channel == BASE_ASEC_SUPPORT_CHANNEL
     puf = channel == PUF_TAX_DETAIL_SUPPORT_CHANNEL
+    is_renter = spm["spm_unit_tenure_type"] == "RENTER"
     assert spm.loc[asec, "receives_housing_assistance"].sum() == 1
     assert spm.loc[puf, "receives_housing_assistance"].sum() == 1
+    assert not spm.loc[~is_renter, "receives_housing_assistance"].any()
+    # Both training and prediction strictly see renter SPM units (7 per channel).
+    renter_unit_ids = set(spm.loc[is_renter, "spm_unit_id"])
+    assert len(calls["training"]) == 7
+    assert (
+        person.loc[calls["training"].index, "person_spm_unit_id"]
+        .isin(renter_unit_ids)
+        .all()
+    )
+    assert len(calls["predict_index"]) == 7
+    assert (
+        person.loc[calls["predict_index"], "person_spm_unit_id"]
+        .isin(renter_unit_ids)
+        .all()
+    )
     assert not np.array_equal(
         spm.loc[asec, "receives_housing_assistance"].to_numpy(),
         spm.loc[puf, "receives_housing_assistance"].to_numpy(),
@@ -344,11 +363,126 @@ def test_puf_half_reimputes_only_housing_assistance(
         source = expanded.table(entity)[column]
         actual = result.table(entity)[column]
         pd.testing.assert_series_equal(actual, source)
+    passing_gate = us_housing_inputs_signal_gate(result)
+    assert passing_gate.passed, passing_gate.failures
+    assert passing_gate.details["housing_assistance_nonrenter"] == 0
 
     result.table("spm_unit").loc[puf, "receives_housing_assistance"] = False
     collapsed_gate = us_housing_inputs_signal_gate(result)
     assert not collapsed_gate.passed
     assert any("PUF-tax-detail" in failure for failure in collapsed_gate.failures)
+
+
+def test_puf_housing_assistance_never_leaks_to_homeowners(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(module, "QRF", _RentQRF)
+    direct = with_us_housing_inputs(
+        _frame(), seed=0, time_period=2024, acs_rent_donor=_donor()
+    )
+    expanded = clone_us_frame_for_puf_support(direct)
+
+    class AlwaysAssistedFitted:
+        def predict(self, test: pd.DataFrame, **kwargs) -> pd.DataFrame:
+            return pd.DataFrame(
+                {"receives_housing_assistance": np.ones(len(test), dtype=np.float64)},
+                index=test.index,
+            )
+
+    class AlwaysAssistedQRF:
+        def __init__(self, **_kwargs: object) -> None:
+            pass
+
+        def fit(self, *_args: object, **_kwargs: object) -> AlwaysAssistedFitted:
+            return AlwaysAssistedFitted()
+
+    monkeypatch.setattr(module, "QRF", AlwaysAssistedQRF)
+    result = impute_us_housing_assistance_to_puf_support(expanded, seed=7)
+
+    spm = result.table("spm_unit")
+    puf = spm[support_channel_column("spm_unit")] == PUF_TAX_DETAIL_SUPPORT_CHANNEL
+    is_renter = spm["spm_unit_tenure_type"] == "RENTER"
+    assert spm.loc[puf & is_renter, "receives_housing_assistance"].all()
+    assert not spm.loc[puf & ~is_renter, "receives_housing_assistance"].any()
+    assert not spm.loc[puf & ~is_renter, "takes_up_housing_assistance_if_eligible"].any()
+    assert us_housing_inputs_summary(result)["housing_assistance_nonrenter"] == 0
+
+
+def test_signal_gate_fails_housing_assistance_outside_renter_spm_unit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(module, "QRF", _RentQRF)
+    result = with_us_housing_inputs(
+        _frame(), seed=0, time_period=2024, acs_rent_donor=_donor()
+    )
+    # Move the single assisted flag from renter unit 0 to owner unit 1 so the
+    # receipt share stays inside the plausibility band and only tenure fails.
+    result.table("spm_unit").loc[0, "receives_housing_assistance"] = False
+    result.table("spm_unit").loc[0, "takes_up_housing_assistance_if_eligible"] = False
+    result.table("spm_unit").loc[1, "receives_housing_assistance"] = True
+    result.table("spm_unit").loc[1, "takes_up_housing_assistance_if_eligible"] = True
+
+    gate = us_housing_inputs_signal_gate(result)
+
+    assert not gate.passed
+    assert gate.failures == ("housing assistance outside renter SPM units: 1.",)
+    assert gate.details["housing_assistance_nonrenter"] == 1
+
+
+def test_puf_housing_assistance_rejects_invalid_tenure_and_asec_owner_recipient(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(module, "QRF", _RentQRF)
+    direct = with_us_housing_inputs(
+        _frame(), seed=0, time_period=2024, acs_rent_donor=_donor()
+    )
+
+    bad_tenure = clone_us_frame_for_puf_support(direct)
+    bad_tenure.table("spm_unit").loc[0, "spm_unit_tenure_type"] = "INVALID_TENURE"
+    with pytest.raises(ValueError, match="unknown spm_unit_tenure_type"):
+        impute_us_housing_assistance_to_puf_support(bad_tenure, seed=7)
+
+    null_tenure = clone_us_frame_for_puf_support(direct)
+    null_tenure.table("spm_unit").loc[0, "spm_unit_tenure_type"] = None
+    with pytest.raises(ValueError, match="non-null spm_unit_tenure_type"):
+        impute_us_housing_assistance_to_puf_support(null_tenure, seed=7)
+
+    owner_assisted = clone_us_frame_for_puf_support(direct)
+    owner_assisted.table("spm_unit").loc[1, "receives_housing_assistance"] = True
+    owner_assisted.table("spm_unit").loc[
+        1, "takes_up_housing_assistance_if_eligible"
+    ] = True
+    with pytest.raises(ValueError, match="ASEC housing assistance outside renter"):
+        impute_us_housing_assistance_to_puf_support(owner_assisted, seed=7)
+
+
+def test_puf_housing_assistance_skips_qrf_when_puf_has_no_renters(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(module, "QRF", _RentQRF)
+    direct = with_us_housing_inputs(
+        _frame(), seed=0, time_period=2024, acs_rent_donor=_donor()
+    )
+    expanded = clone_us_frame_for_puf_support(direct)
+    spm = expanded.table("spm_unit")
+    puf = spm[support_channel_column("spm_unit")] == PUF_TAX_DETAIL_SUPPORT_CHANNEL
+    spm.loc[puf, "spm_unit_tenure_type"] = "OWNER_WITH_MORTGAGE"
+
+    class FailIfCalledQRF:
+        def __init__(self, **_kwargs: object) -> None:
+            raise AssertionError(
+                "QRF must not be instantiated when PUF support has no renters"
+            )
+
+    monkeypatch.setattr(module, "QRF", FailIfCalledQRF)
+    result = impute_us_housing_assistance_to_puf_support(expanded, seed=7)
+
+    out_spm = result.table("spm_unit")
+    out_puf = (
+        out_spm[support_channel_column("spm_unit")] == PUF_TAX_DETAIL_SUPPORT_CHANNEL
+    )
+    assert not out_spm.loc[out_puf, "receives_housing_assistance"].any()
+    assert not out_spm.loc[out_puf, "takes_up_housing_assistance_if_eligible"].any()
 
 
 @pytest.mark.parametrize("bad_value", [None, np.nan, 2, -1, "true"])
