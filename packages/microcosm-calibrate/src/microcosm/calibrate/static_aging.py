@@ -45,8 +45,10 @@ Two methods find a year's weights:
   ``margin_tolerance``, with each ratio to the base weight in
   ``[min_weight_ratio, max_weight_ratio]`` (generalized raking, Deville and
   Särndal 1992; Deville, Särndal and Sautory 1993). It has no epochs,
-  learning rate or seed, and bounds that cannot meet the cells raise rather
-  than loosen.
+  learning rate or seed. One solve never loosens its bounds or drops a cell
+  it was given: it rechecks every returned weight's cell totals on the
+  original matrix and its ratio on the original base weight, and raises on
+  a miss.
 
 Raking measures the distance over records by default (``distance_form=
 "count"``): a household moves on the sum of its members' cell multipliers (in
@@ -56,20 +58,41 @@ household composition; the receipts let the two be compared.
 
 ``ratio_bounds="ladder"`` replaces fixed ratio bounds with a ladder of
 attempts per year: the unbounded solve, kept if every ratio lies in a box
-around the year's cell growth range; the box itself; a wider box; then cells
-pooled in a declared order (:class:`CellPooling`), each step retried with the
-same three bounds. The year fails if every rung fails. :class:`BoundsRung`
-records the rung each year used and every attempt before it.
+around the year's cell growth range; the box itself; the envelope of the box
+and ``[1/3, 3]``; then cells pooled in a declared order (:class:`CellPooling`),
+each step retried with the same three bounds. The ladder builds a pooling
+step only when every rung of the step before has failed, and releases that
+step first. The year fails if every rung fails. :class:`BoundsRung` records
+the rung each year used and every attempt before it.
 
-Either method reports each year's :class:`WeightShift` from the base-year
-weights, its :class:`PersonDistance` beside Lagrange-dual lower bounds on the
-distance of any weights that meet the same cells to within a tolerance (a
-raking year's own weights among them), and the cells it could not target. A
-:class:`NestedMargin` adds cells that refine the demographic cells (marital
-status within age band and sex, say); its targets are scaled to sum, within
-each parent group, to the demographic cells' targets. Every person in a parent
-group must fall in a demographic cell and a nested cell, so the two sets never
-conflict.
+A cell is supported when a person with a positive base weight holds it,
+decided before any pooling or rescaling: zero-weight records cannot carry a
+target, since weights move multiplicatively. Under ``anchor="frame"`` a
+supported cell's target is its base-year weighted count times the
+projection's growth. Growth from a zero base-year count to a positive one,
+or a growth that is not finite, raises, naming the cell and year; a cell the
+projection counts zero in both years keeps the frame's count
+(:attr:`YearProjection.zero_source_cells`).
+
+Either method reports, for each year: its :class:`WeightShift` from the
+base-year weights; its :class:`PersonDistance`, beside Lagrange-dual lower
+bounds, floored at 0, on the distance of any weights that meet the same
+cells to within a tolerance (a raking year's own weights among them; an
+Adam year's can miss the cells by more and sit below them); every
+unsupported cell (:attr:`YearProjection.skipped_cells`); and its
+zero-source cells. The KL bound comes from unbounded person-level raking
+under either method, so :mod:`microcosm.calibrate.raking` runs on the Adam
+path too, without changing its weights.
+
+A :class:`NestedMargin` adds cells that refine the demographic cells
+(marital status within age band and sex, say); its targets are scaled to
+sum, within each parent group, to the demographic cells' targets, carried by
+the group's supported cells. Every person in a parent group must fall in a
+demographic cell and a nested cell, so the two sets never conflict.
+
+The SSA and CBO readers check every row's years and ages on the parsed
+values, before any integer cast or sum, and refuse repeated keys and
+missing rows, so a malformed file cannot change a cell's count unnoticed.
 """
 
 from __future__ import annotations
@@ -299,12 +322,13 @@ class NestedMargin:
     split is kept and only the projected change in it is applied.
 
     A cell that no record with a positive base weight holds cannot carry a
-    target: raking leaves it out, and ``method="adam"`` targets it at zero
-    (its records keep their zero weights). Its parent group's target is split
-    across the group's supported cells instead, and under either method and
-    anchor the year's ``skipped_cells`` lists the cell with its parent group,
-    the cells that carry the group's target and the value the solver targets
-    it at (``solver_target``).
+    target: raking leaves it out, and ``method="adam"`` leaves out a cell no
+    record holds and targets one that only zero-weight records hold at zero
+    (those records keep their zero weights). Its parent group's target is
+    split across the group's supported cells instead, and under either method
+    and anchor the year's ``skipped_cells`` lists the cell with its parent
+    group, the cells that carry the group's target and the value the solver
+    targets it at (``solver_target``).
 
     ``projection_anchor_requires`` names a frame metadata key that must be
     the Boolean ``True`` (not a truthy string or number) before the margin may
@@ -603,9 +627,11 @@ class PersonDistance:
     Attributes:
         kl_distance, chi_square_distance: The year's weights.
         kl_lower_bound, chi_square_lower_bound: The bounds, or ``None`` when
-            unavailable: the year targets no cell, no person-level weights
-            meet the cells, the bound is not finite in float64, or (KL only)
-            a cell's target is zero, since KL weights stay positive.
+            unavailable: the year targets no cell, person-level raking fails
+            (KL; infeasible or stopped short), the linear-calibration normal
+            equations have no solution (chi-square), the bound is not finite
+            in float64, or (KL only) a cell's target is zero, since KL
+            weights stay positive.
         bound_tolerance: ``tau``, the relative cell error the bounds allow.
         unavailable_bounds: Why each ``None`` bound is unavailable, keyed by
             its attribute name (``"kl_lower_bound"`` or
@@ -651,9 +677,9 @@ class YearProjection:
         bounds: Under ``ratio_bounds="ladder"``, the rung the weights came
             from; otherwise ``None``.
         person_distance: The year's :class:`PersonDistance`.
-        skipped_cells: The cells the year could not target: every cell that
-            no record with a positive base weight holds, under either method
-            and anchor. One row per cell
+        skipped_cells: The cells the year's weights cannot move: every cell
+            that no record with a positive base weight holds, under either
+            method and anchor. One row per cell
             with the demographic cell columns (``None`` on a nested row),
             ``projected`` (the projection's count), ``share`` (of its
             margin's projected total that year; 0 when that total is 0),
@@ -832,13 +858,16 @@ def static_aging(
         anchor: ``"frame"`` (default) targets each cell at the frame's own
             base-year weighted count times the projection's growth for that
             cell, so the base-year calibration is kept and only projected
-            change is applied. A supported cell (one a record with a
-            positive base weight holds) that the projection counts zero in
-            the base year has no growth: it raises if the projection counts
-            it positive in the year, and keeps the frame's count (growth 1)
-            if the projection counts it zero then too, listed in the year's
+            change is applied. An unsupported cell (one no record with a
+            positive base weight holds) gets target 0 and no growth. A
+            supported cell that the projection counts zero in the base year
+            has no growth: it raises if the projection counts it positive in
+            the year, and keeps the frame's count (growth 1) if the
+            projection counts it zero then too, listed in the year's
             ``zero_source_cells``. ``"projection"`` targets the projection's
-            absolute counts.
+            absolute counts. Every unsupported cell, demographic or nested,
+            is listed in the year's ``skipped_cells`` under either method
+            and anchor.
         epochs, learning_rate, l2_lambda, l2_basis, seed: ``method="adam"``
             only. Passed to :func:`~microcosm.calibrate.calibrate`; unset,
             they take 256, 0.02, 0.0, ``"record"`` and 0. Aging runs at free
@@ -850,7 +879,12 @@ def static_aging(
             ``calibrate``'s cap; under ``method="raking"`` it is the upper
             bound ``U``.
         method: ``"adam"`` (default) or ``"raking"`` (see the module
-            docstring).
+            docstring). Under either method each year's
+            :class:`PersonDistance` runs unbounded person-level raking for
+            its KL bound's multipliers; that solve never changes the year's
+            weights. The bounds cover weights within ``margin_tolerance`` of
+            each cell under raking, and within raking's default (1e-9)
+            under Adam.
         min_weight_ratio, margin_tolerance, max_iterations:
             ``method="raking"`` only. The lower ratio bound ``L`` (unset: 0,
             no lower bound), the largest relative cell error the weights may
@@ -863,10 +897,14 @@ def static_aging(
         ratio_bounds: ``method="raking"`` only. ``"fixed"`` (unset) rakes
             within ``[min_weight_ratio, max_weight_ratio]``; ``"ladder"`` runs
             the bounds ladder (:class:`BoundsRung`) and needs
-            ``max_weight_ratio=None`` and no ``min_weight_ratio``.
+            ``max_weight_ratio=None`` and no ``min_weight_ratio``. The
+            ladder's wide rung solves within the envelope of the box and
+            :data:`LADDER_WIDE_BOUNDS` (``[1/3, 3]``), and is skipped when
+            that envelope is the box.
         pooling: ``ratio_bounds="ladder"`` only. The order in which the
             ladder's last rung pools demographic cells; unset, the ladder
-            fails after its wide rung.
+            fails after its wide rung. Each pooling step is built only when
+            the ladder reaches it.
 
     Returns:
         A :class:`StaticAgingResult` with one :class:`YearProjection` per year.
@@ -879,15 +917,24 @@ def static_aging(
             weight holds (checked before any pooling, which would otherwise
             hand that target to the cells pooled with it).
         RakingConvergenceError: Under ``method="raking"`` with fixed bounds,
-            when the cells are feasible but the solver stopped before meeting
-            them.
+            when the cells are not proven infeasible but the solver stopped
+            before meeting them, or the weights it would return miss a cell
+            when rechecked on the original matrix.
+        RakingError: Under ``method="raking"`` with fixed bounds and
+            ``distance_form="mean"``, when the scaled problem does not fit
+            in float64 (static aging's scales are person counts of at least
+            1, so only a base weight near float64's largest value reaches
+            it). The ladder records any :class:`RakingError` as a failed
+            rung instead.
         ValueError: When a projection-anchored :class:`NestedMargin` needs a
-            frame metadata flag the frame lacks, a nested margin's parent
-            groups hold persons outside its cells, or, under
+            frame metadata flag that is not the Boolean ``True`` (a string
+            such as ``"true"`` or ``"false"``, or 1, is refused), a nested
+            margin's parent groups hold persons outside its cells, or, under
             ``anchor="frame"``, a supported cell (demographic or nested)
             grows from a zero base-year projection count to a positive one,
             or its growth or target is not finite (a subnormal base-year
-            projection count overflows the growth).
+            projection count overflows the growth). Each growth error names
+            the cell and the year.
     """
     if anchor not in ("frame", "projection"):
         raise ValueError(f"anchor must be 'frame' or 'projection', got {anchor!r}.")

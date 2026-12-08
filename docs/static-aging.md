@@ -40,8 +40,36 @@ base-year calibration is kept and only projected change is applied. The
 population concepts differ (SSA's area population runs above the frame's
 Census-calibrated total), and forcing the level would move the base year.
 `anchor="projection"` targets absolute counts for a frame that should adopt
-the projection's level. Under raking it refuses a cell with a positive
-projected count that no record holds, since no weights can meet it; pool
+the projection's level.
+
+A cell is *supported* when a person with a positive base weight holds it.
+Weights move multiplicatively from their base values, so records with zero
+base weight cannot carry a target, however many of them a cell holds.
+Support is decided once, before any pooling or rescaling, for demographic
+and nested cells alike. An unsupported cell's target under
+`anchor="frame"` is 0, and it never takes a growth.
+
+Under `anchor="frame"` a supported cell's growth is the projection's count
+in the year over its count in the base year, which needs a positive
+base-year count:
+
+- A supported cell that the projection counts zero in the base year and
+  positive in the year raises `ValueError`, naming the cell and the year:
+  growth from zero is undefined, and taking it as 1 would keep the frame's
+  count while the projection says the cell grew from nothing. Pool such
+  cells in the projection.
+- A supported cell that the projection counts zero in both years keeps the
+  frame's count (growth 1). The year lists it in `zero_source_cells`, with
+  its margin (`"demographic"` or `"nested[i]"`), its label, its parent group
+  (nested cells only) and its base-year count.
+- A supported cell whose growth or target is not finite in float64, as when
+  a subnormal base-year count overflows the ratio, raises `ValueError`
+  naming the cell and the year.
+
+Under `anchor="projection"`, raking refuses an unsupported demographic cell
+with a positive target: it raises
+`RakingInfeasibleError` naming the year and the cells, before any pooling,
+which would otherwise hand that target to the cells pooled with it. Pool
 such cells in the projection.
 
 Match the projection cells to the survey's age codes before fitting. Census
@@ -58,7 +86,35 @@ projection (`ss_area_population_2026-01.csv` in US-CBO/cbo-data for the
 January 2026 baseline) into the same cells. CBO's file gives persons by
 year, single year of age to 99 and an open `100+`, sex and marital status;
 the reader sums out marital status and pools ages with the same `age_top`
-and `age_bands` arguments.
+and `age_bands` arguments. Both readers refuse an `age_top` or band edge
+above the file's top age (SSA's highest `Age`; CBO's open `100+`), since that
+age holds everyone that age and older.
+
+The readers check every row before they sum rows into cells, because a bad
+row would change a cell's count without failing. Each check that compares a
+number runs on the parsed float, before any integer cast, which would
+truncate `40.5` to 40 or wrap a huge value into a plausible one.
+
+- SSA (`ssa_population_projection`, `ssa_marital_projection`): years must be
+  whole numbers from 1900 to 2300 and ages whole numbers from 0 to 150; each
+  (`Year`, `Age`) may appear once; and every year must hold the same ages
+  (they need not be contiguous). A missing pair is refused, naming it and
+  the number of rows missing.
+- CBO (`cbo_population_projection`, `cbo_marital_projection`): years must be
+  whole numbers from 1900 to 2300; ages must be non-negative whole numbers,
+  with exactly one open top label `N+` (`N` at most 150) and no numeric age
+  at or above `N`; sex and marital codes must be CBO's; each (year, age,
+  sex, marital) key may appear once; counts must be finite and
+  non-negative. The panel must be complete: every year holds every age from
+  0 to the open top age, for both sexes and all four marital codes. A
+  missing row is refused, naming the first missing (year, age, sex,
+  marital) and the number of rows missing.
+- `DemographicProjection` refuses years that are not whole numbers from 1900
+  to 2300 (`2025.5` is refused, never truncated to 2025).
+
+The US annual builder compares each year's weight growth with CBO's January
+2026 file, pinned by its SHA-256; see
+[the annual guide](us-annual-static-aging.md).
 
 ## Bounds
 
@@ -69,10 +125,17 @@ as well as group weights, and preserves the frame's link tables.
 
 `max_weight_ratio` (default 5) caps each record's weight at that multiple of
 its base-year weight. It imposes no reciprocal lower bound. The operator fits
-each year from the base-year weights. It skips cells that no record supports;
-they appear in the year's `demographic_fit` with a zero base and in its
-`skipped_cells`, with the projection's count and its share of the
-projection's total.
+each year from the base-year weights.
+
+No solver can move a cell without support (see [Anchoring](#anchoring)).
+Raking leaves every such cell out, or refuses the year when
+`anchor="projection"` gives one a positive target. Adam leaves out a cell no
+record holds and targets a cell that only zero-weight records hold: at 0
+under `anchor="frame"`, and at its projected count under
+`anchor="projection"`, which it cannot meet, since those records keep their
+zero weights. Under either method every unsupported cell is listed in the
+year's `skipped_cells` (see [Receipts](#receipts)), and an unsupported
+demographic cell appears in `demographic_fit` with a zero base.
 
 ## Weight method
 
@@ -97,9 +160,39 @@ Raking fails closed. A cell that needs an average ratio outside the bounds
 raises `RakingInfeasibleError` naming the cell; cells that no weights within
 the bounds meet together raise it after a linear program confirms it; a
 feasible problem that stops before meeting the tolerance raises
-`RakingConvergenceError`. Raking never loosens the bounds or drops a cell.
-Fine cells held only by households that also hold other cells may have no
-exact solution; Adam misses them silently, and raking refuses them.
+`RakingConvergenceError`. Fine cells held only by households that also hold
+other cells may have no exact solution; Adam misses them silently, and
+raking refuses them.
+
+What one raking solve enforces: it never loosens its own bounds and never
+drops a cell it was given. Every weight it returns has a ratio `w / d`
+inside `[L, U]` (to a relative `1e-12`, for float64 rounding of `d r`), and
+every cell it was given is met to `margin_tolerance`; otherwise it raises.
+With `ratio_bounds="fixed"` those bounds are
+`[min_weight_ratio, max_weight_ratio]` and the cells are every supported
+demographic and nested cell of the year. The bounds ladder (below) is the
+only path that widens the bounds or pools cells, through its declared rungs,
+each recorded in the year's `bounds`. Raking never targets an unsupported
+cell (see [Bounds](#bounds)).
+
+The solver does not trust its own arithmetic for the answer:
+
+- It refuses, with a `RakingError` naming the records, a `distance_scale`
+  whose scaled rows `x / c`, their squares (which its damping sums) or
+  scaled starting weights `c d` are not finite in float64, that makes a
+  `c d` zero, or that turns a positive entry of `x / c` into zero. Static
+  aging's mean form uses scales of at least 1.
+- It stops on any non-finite iterate, and its tolerance tests are written so
+  that a `NaN` error never counts as within tolerance.
+- Before returning, it recomputes every cell's total from the original
+  matrix and the weights it returns, and every ratio from the original
+  starting weights. A missed cell raises `RakingConvergenceError` (or
+  `RakingInfeasibleError` if the linear program finds the cells
+  infeasible), and a ratio outside the bounds raises
+  `RakingInfeasibleError`. `RakingResult.estimates` and
+  `max_relative_error` come from that recompute. The linear program that
+  tells an infeasible problem from a stalled one also reads the original
+  rows.
 
 ### Distance form
 
@@ -129,19 +222,34 @@ base, over targetable cells), in rungs:
    widened if needed to contain 1.
 3. Otherwise solve within the box. The bounds sit inside the dual, so every
    cell is still met; the unbounded weights are never clipped afterwards.
-4. If the box cannot meet the cells, solve within `[1/3, 3]` (or the box, if
-   wider).
+4. If the box cannot meet the cells, solve within the envelope of the box
+   and `[1/3, 3]`: `[min(1/3, box lower), max(3, box upper)]`. This rung is
+   skipped when the envelope equals the box.
 5. If that fails, pool cells one `CellPooling` step at a time, retrying rungs
    1 to 4 at each step. `five_year_age_pooling` pools single ages into
    five-year bands, oldest first, within each sex.
 6. Otherwise raise `RakingInfeasibleError` listing every attempt.
 
-A rung fails on `RakingInfeasibleError` or `RakingConvergenceError`; an
-unbounded solve that is infeasible skips its step's bounded solves.
+A rung fails on any `RakingError` (`RakingInfeasibleError`,
+`RakingConvergenceError`, or a refused `distance_scale`); an unbounded solve
+that is infeasible skips its step's bounded solves.
 `YearProjection.bounds` (`BoundsRung`) records the rung, the kept bounds, the
 box, the growth range, the pooled cells and every attempt with its outcome.
 At rung 5 the pooled cells are met; the single cells inside them are not
 targeted, and `demographic_fit` shows how far each one landed.
+
+The ladder builds a pooling step only when it reaches it: once every rung
+of the step before has failed, it releases that step, and any unbounded
+solve it rejected for leaving the box, before building the next. Within a
+year's ladder, then, one step's pooled arrays are alive at a time. An
+unpooled cell reuses the year's own count and person-mask arrays, which are
+read-only (a write raises instead of changing every step and year); only a
+pooled cell gets new arrays. Step 0 copies nothing. On the standard 164-cell
+US ladder (steps 0 to 16), building every step up front held 1,700 copied
+count and mask pairs, about 1.7 GB at 100,000 households and 200,000
+persons; built on demand, the largest step adds 32 pooled pairs to the 164
+shared ones. A year kept at a pooled step keeps that step's pooled count
+vectors in its result. Weights, rungs and receipts are the same either way.
 
 ### Receipts
 
@@ -152,14 +260,62 @@ Under either method, each year reports:
   Kish's effective sample size before and after and their ratio; the share
   of records whose weight changed; and the largest cell error.
 - `person_distance` (`PersonDistance`): the KL and chi-square distances over
-  persons, each person carrying their record's weight, beside the smallest
-  distance any person-level weights meeting the same cells could have (from
-  unbounded raking and linear calibration over persons). Household weights
-  move every member together, so they cannot fall below these bounds, and
-  they reach them only when every member's best ratio agrees; the gap
-  measures what keeping households whole costs. A year with a zero target
-  has no KL bound, since KL weights stay positive.
-- `skipped_cells` and, under the ladder, `bounds`.
+  persons, each person carrying their record's weight, beside a lower bound
+  on each. See [Person-level bounds](#person-level-bounds).
+- `skipped_cells`: one row for every cell that no record with a positive
+  base weight holds, under either method and anchor (see
+  [Bounds](#bounds)). Each row has the demographic cell columns (`None` on a
+  nested row); `projected`, the projection's count; `share`, of its margin's
+  projected total that year (0 when that total is 0); `reason` ("no record
+  holds the cell" or "only zero-weight records hold the cell");
+  `solver_target`, the value the solver's own target for the cell asks for,
+  or `None` when the solver leaves the cell out; `margin` (`"demographic"`
+  or `"nested[i]"` for the `i`-th `NestedMargin`); and `cell`, its label. A
+  nested row also names its `parent` group, its `parent_share` of that
+  group's projected count, the group's `parent_target` and the supported
+  cells that carry that target (`carried_by`); those four are `None` on a
+  demographic row. Raking's rows all have `solver_target` `None`. An Adam
+  row has `None` for a cell no record holds; for a cell only zero-weight
+  records hold it has 0, or, for a demographic cell under
+  `anchor="projection"`, the projected count, which Adam leaves unmet.
+- `zero_source_cells`: the supported cells the projection counts zero in
+  both years, under `anchor="frame"` (see [Anchoring](#anchoring)).
+- Under the ladder, `bounds`.
+
+### Person-level bounds
+
+Each bound is the Lagrange dual of the person-level problem (each person
+free to move alone), evaluated at the solver's multipliers: unbounded
+person-level raking for KL, and linear calibration for chi-square. So
+`microcosm.calibrate.raking` runs on the Adam path too, for the KL bound
+only; it does not touch an Adam year's weights. The dual is taken over every
+weight vector that meets each cell to within relative tolerance
+`bound_tolerance` (`tau`), less twice a bound on its float64 rounding error,
+and floored at 0. By weak duality, no such weights sit closer to the base
+than the bound, however inexactly the multipliers were solved for.
+
+- A raking year's `tau` is its `margin_tolerance`, so its own weights are
+  among those the bound covers: its distances sit at or above its bounds.
+  Household weights move every member together, and reach the bounds only
+  when every member's best ratio agrees, so the gap measures what keeping
+  households whole costs.
+- An Adam year's `tau` is raking's default, `1e-9`. Adam's weights can miss
+  the cells by more than that, so an Adam year's distances can sit below its
+  bounds.
+
+The bound is computed with the base weights and targets scaled by the power
+of two that brings their sum into `[0.5, 1)`. That changes nothing in exact
+arithmetic, since the bound is unchanged when both are scaled by one factor,
+and it keeps the sums away from overflow and from the subnormals, where
+rounding stops being relative. A bound is `None` when it is unavailable:
+the year targets no cell; a cell's target is zero (KL only, since KL
+weights stay positive); person-level raking fails (KL); the
+linear-calibration normal equations have no solution (chi-square); or the
+bound is not finite in float64 even after the rescaling.
+`unavailable_bounds` gives the reason for each `None` bound, keyed by its
+field name. A bound never refuses a year. The receipt's `person_distance`
+holds `kl_distance`, `chi_square_distance`, `kl_lower_bound`,
+`chi_square_lower_bound`, `bound_tolerance` and `unavailable_bounds`.
 
 ## Nested margins
 
@@ -181,11 +337,24 @@ the margin's cells. The margin's targets split the whole group's target, so a
 person in neither (a marital status the projection does not carry, say)
 would be pushed towards zero weight; static aging raises instead.
 
+A nested cell without support (see [Anchoring](#anchoring)) cannot carry a
+target, so its parent group's target is split across the group's supported
+cells. If the projection splits women aged 65 to 74 into 60% married and 40%
+widowed and no widowed woman of that age has a positive base weight, the
+married cell carries the whole group's target. The year's `skipped_cells`
+lists the widowed cell under either method and anchor, with its parent
+group, its 0.4 share of the group, the group's target and the cells that
+carry it, so the changed split is on the receipt. Under `anchor="frame"` a
+nested cell's growth follows the same zero-count rules as a demographic
+cell's.
+
 `anchor="projection"` would impose the projection's split on the frame's
 level, which is only right once the frame's own split is calibrated. Both
 marital readers set `projection_anchor_requires="marital_levels_calibrated"`,
-so the projection anchor raises unless the frame's metadata carries that
-flag set true. A base sets it once its marital levels are calibrated
+so the projection anchor raises unless the frame's metadata holds the
+Boolean `True` under that key. Any other value is refused and named in the
+error: a string such as `"true"` or `"false"`, or the number 1, attests
+nothing. A base sets the flag once its marital levels are calibrated
 (microcosm#1212); `anchor="frame"` needs no flag, since it applies growth
 only.
 
