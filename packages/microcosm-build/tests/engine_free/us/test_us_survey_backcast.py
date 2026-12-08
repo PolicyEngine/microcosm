@@ -1,0 +1,218 @@
+"""The survey-to-survey backcast pieces on synthetic CPS ASEC files.
+
+Two synthetic income years hold the same people; the later year weights
+people 63 and over 1.3 times as heavily, so retirement recipients grow 30%
+while the population grows less. Static aging, which reweights to the later
+year's age cells, recovers that growth; per-capita uniform growth, the known
+wrong method, does not. Nothing here reads a real ASEC file.
+"""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from microcosm.build.us_runtime import survey_backcast as sb
+from microcosm.build.us_runtime.static_aging_backcast import (
+    AGE_CELL_COLUMN,
+    us_methods,
+    us_quantity,
+)
+from microcosm.calibrate.backcast import (
+    AMOUNT,
+    AVERAGE,
+    COUNT,
+    HELD_OUT,
+    TARGETED,
+    BackcastInputError,
+    Source,
+    backcast,
+)
+
+pytest.importorskip("microunit")
+pytest.importorskip("tables")
+
+BASE, TARGET = 2018, 2023
+SOURCE = Source(
+    url="https://www.census.gov/data/datasets/time-series/demo/cps/cps-asec.html",
+    retrieved="2026-12-08",
+    sha256="0" * 64,
+    locator="synthetic test files",
+    publisher="synthetic",
+)
+
+
+def _people() -> list[dict]:
+    """Single-person households: (age, sex, SS reason, SS amount)."""
+    rows = []
+    for index in range(240):
+        age = (5, 12, 30, 45, 55, 63, 70, 80, 85, 90)[index % 10]
+        sex = 1 + index % 2
+        reason, amount = 0, 0.0
+        if age >= 63:
+            reason, amount = 1, 20_000.0
+        elif age == 55 and index % 4 == 0:
+            reason, amount = 2, 15_000.0
+        elif age == 12 and index % 3 == 0:
+            reason, amount = 4, 6_000.0
+        elif age == 45 and index % 20 == 3:
+            reason, amount = 3, 12_000.0
+        rows.append({"age": age, "sex": sex, "reason": reason, "amount": amount})
+    return rows
+
+
+def _write_asec(path: Path, *, old_weight: float, growth: float) -> None:
+    person_rows, household_rows = [], []
+    for household_id, row in enumerate(_people(), start=1):
+        old = row["age"] >= 63
+        household_rows.append(
+            {
+                "H_SEQ": household_id,
+                "HSUP_WGT": 100_000 * (old_weight if old else 1.0),
+                "GESTFIPS": 6,
+                "H_TENURE": 1,
+            }
+        )
+        person_rows.append(
+            {
+                "PERIDNUM": f"{household_id}-1",
+                "PH_SEQ": household_id,
+                "P_SEQ": 1,
+                "A_LINENO": 1,
+                "PF_SEQ": 1,
+                "A_AGE": row["age"],
+                "A_SEX": row["sex"],
+                "A_MARITL": 7,
+                "A_SPOUSE": 0,
+                "PEPAR1": 0,
+                "PEPAR2": 0,
+                "SPM_ID": household_id,
+                "A_EXPRRP": 2,
+                "A_FNLWGT": 10_000,
+                "SS_VAL": row["amount"] * growth,
+                "RESNSS1": row["reason"],
+                "RESNSS2": 0,
+                "OI_VAL": 0,
+                "OI_OFF": 0,
+            }
+        )
+    pd.DataFrame(person_rows).to_hdf(path, key="person", mode="w")
+    pd.DataFrame(household_rows).to_hdf(path, key="household", mode="a")
+
+
+@pytest.fixture(scope="module")
+def frames(tmp_path_factory):
+    root = tmp_path_factory.mktemp("asec")
+    _write_asec(root / "census_cps_2018.h5", old_weight=1.0, growth=1.0)
+    _write_asec(root / "census_cps_2023.h5", old_weight=1.3, growth=1.2)
+    base = sb.read_asec_year_frame(root / "census_cps_2018.h5", BASE)
+    target = sb.read_asec_year_frame(root / "census_cps_2023.h5", TARGET)
+    return base, target
+
+
+def test_an_asec_year_reads_as_a_frame_with_carried_inputs(frames):
+    survey, _ = frames
+    assert survey.income_year == BASE
+    assert survey.provenance["path"].endswith("census_cps_2018.h5")
+    base = survey.frame
+    person = base.person
+    for column in (
+        "age",
+        "is_female",
+        AGE_CELL_COLUMN,
+        "social_security_retirement",
+        "social_security_disability",
+        "social_security_survivors",
+        "social_security_dependents",
+    ):
+        assert column in person.columns
+    # The four-way split follows RESNSS1: every 63+ person is a retiree here.
+    retired = person["social_security_retirement"] > 0
+    assert (person.loc[retired, "age"] >= 63).all()
+    assert retired.sum() == sum(1 for row in _people() if row["age"] >= 63)
+    # HSUP_WGT carries two implied decimals.
+    weights = base.resolve_weights("person").values
+    assert weights.sum() == pytest.approx(240 * 1_000.0)
+
+
+def test_inputs_and_actuals_carry_one_survey_series(frames):
+    base, target = frames
+    inputs = sb.survey_backcast_inputs(base, target)
+    assert inputs.vintage == "realized"
+    assert inputs.described()["totals"] == {sb.SOCIAL_SECURITY_TOTAL: sb.ASEC_SERIES}
+    assert inputs.demographics_series == inputs.population_series == sb.ASEC_SERIES
+    actuals = sb.survey_backcast_actuals(base, target, source=SOURCE)
+    assert {a.series for a in actuals} == {sb.ASEC_SERIES}
+    assert {a.year for a in actuals} == {BASE, TARGET}
+    retired = us_quantity("ssa_retirement")
+    growth = (
+        actuals.get(retired.name, TARGET).values[COUNT]
+        / actuals.get(retired.name, BASE).values[COUNT]
+    )
+    assert growth == pytest.approx(1.3)
+    with pytest.raises(BackcastInputError, match="must follow the base"):
+        sb.survey_backcast_inputs(target, base)
+
+
+def test_the_known_wrong_method_fails_where_static_aging_does_not(frames):
+    base, target = frames
+    inputs = sb.survey_backcast_inputs(base, target)
+    actuals = sb.survey_backcast_actuals(base, target, source=SOURCE)
+    methods = us_methods([sb.KNOWN_WRONG_METHOD, "static_aging"])
+    result = backcast(
+        base.frame,
+        base_year=BASE,
+        target_year=TARGET,
+        methods=methods,
+        inputs=inputs,
+        quantities=[us_quantity(name) for name in sb.SURVEY_BACKCAST_QUANTITIES],
+        actuals=actuals,
+    )
+    rows = result.table.set_index(["method", "quantity", "metric"])
+
+    def row(method, quantity, metric):
+        return rows.loc[(method, quantity, metric)]
+
+    # Recipients by type are held out under both methods: they are the test.
+    for method in (sb.KNOWN_WRONG_METHOD, "static_aging"):
+        for metric in (COUNT, AVERAGE):
+            assert row(method, "ssa_retirement", metric)["role"] == HELD_OUT
+        # Both fit the later year's Social Security total by construction.
+        assert row(method, "ssa_oasdi_benefit_payments", AMOUNT)["role"] == TARGETED
+    # Static aging fits the later year's cells; uniform growth fits only the total.
+    assert row("static_aging", "census_population_65_plus_female", COUNT)["role"] == (
+        TARGETED
+    )
+    assert (
+        row(sb.KNOWN_WRONG_METHOD, "census_population_65_plus_female", COUNT)["role"]
+        == HELD_OUT
+    )
+    wrong = row(sb.KNOWN_WRONG_METHOD, "ssa_retirement", COUNT)
+    aging = row("static_aging", "ssa_retirement", COUNT)
+    population_growth = inputs.population[TARGET] / inputs.population[BASE]
+    assert wrong["predicted_growth"] == pytest.approx(population_growth)
+    assert abs(wrong["log_growth_error"]) == pytest.approx(
+        abs(math.log(1.3 / population_growth))
+    )
+    assert abs(wrong["log_growth_error"]) > 0.1
+    assert abs(aging["log_growth_error"]) < 0.01
+    # The average absorbs the count's miss under uniform growth.
+    assert (
+        abs(row(sb.KNOWN_WRONG_METHOD, "ssa_retirement", AVERAGE)["log_growth_error"])
+        > 0.05
+    )
+
+
+def test_registered_pairs_and_quantities_are_named():
+    assert sb.REGISTERED_PAIRS["social_security"] == (2018, 2023)
+    assert sb.REGISTERED_PAIRS["other"] == (2022, 2025)
+    for name in sb.SURVEY_BACKCAST_QUANTITIES:
+        us_quantity(name)
+    assert [m.name for m in us_methods([sb.KNOWN_WRONG_METHOD])] == [
+        sb.KNOWN_WRONG_METHOD
+    ]
+    assert np.isfinite(len(sb.SURVEY_BACKCAST_QUANTITIES))

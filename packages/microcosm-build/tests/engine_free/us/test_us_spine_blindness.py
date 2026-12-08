@@ -580,6 +580,10 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # frame to score projection methods and is never a build stage, so it
         # treats no release population.
         "static_aging_backcast.py",
+        # Survey-to-survey backcast reader: reads one observed ASEC year per
+        # frame for scoring projection methods; never a build stage, and it
+        # treats no release population.
+        "survey_backcast.py",
         # Bake-off arm accounting, split mirror and ESS; evaluates support mixes,
         # never transforms a population.
         "support_mix.py",
