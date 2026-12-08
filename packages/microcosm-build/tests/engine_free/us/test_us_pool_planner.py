@@ -411,6 +411,21 @@ def test_a_stage_whose_parent_and_one_worker_do_not_fit_is_refused() -> None:
     assert _plan(24 * GIB, 8, model=model, environment={SETTING: SERIAL}).serial
 
 
+def test_a_measured_parent_peak_is_printed_with_what_it_covers() -> None:
+    """Anthony, 8 December: the cost model's measured peak for the
+    certifying process is its largest over the post-export stages, baseline
+    passes included, which run before the workers start. The planner keeps
+    that larger figure, and the printed plan and a refusal say what it
+    covers; an interim figure prints no such note."""
+    covers = "baseline passes included"
+    measured = _plan(128 * GIB, 18, model=_measured(8 * GIB, 4 * GIB))
+    assert covers in measured.describe()
+    assert covers not in _plan(128 * GIB, 18).describe()
+    with pytest.raises(PoolPlanError) as refused:
+        _plan(24 * GIB, 8, model=_measured(8 * GIB, 8 * GIB))
+    assert covers in str(refused.value)
+
+
 def test_the_stage_s_setting_names_a_count_or_serial() -> None:
     one = _plan(32 * GIB, 10, environment={SETTING: "1"})
     # One pool worker, a process of its own with the cap and replacement.
