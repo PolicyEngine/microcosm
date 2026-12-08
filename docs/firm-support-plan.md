@@ -254,6 +254,22 @@ and the public and non-profit shortfall are the same firms. The 1000+
 headcount gap stays open. This is not a held-out test: the national figures
 were computable from saved results before the step.
 
+PAYE RTI check (by SIC section). Tier 2 step 6b (opt-in, `--rti-section-dir`
+with `--paye-rti-check`, `uk_runtime/firm_rti_section_check.py`, status
+"assumed", role "check") adds `by_section` to the PAYE RTI record: frame
+headcount and paybill by SIC section against RTI payrolled employees and pay
+for 2024-25, read from the November 2026 reference table (`pay_basis`
+"published"). It runs: every weight, score and 6a figure equals cell A, and
+the firm table is identical with and without it. Public administration,
+education and health (O, P, Q) hold 0.21-0.22 of RTI employees and pay, and
+account for £252-256bn of the £166.6-173.8bn national pay gap. Finance (K) holds
+0.24-0.29 of RTI pay, a further £73-78bn. The other sections together hold
+1.21-1.22 of RTI pay, £158-166bn more than RTI. The ratios are not coverage
+rates: the frame counts jobs and working proprietors by enterprise section,
+RTI counts payrolled persons by the section of the PAYE scheme, and public
+bodies can sit in different sections on each side. This is not a held-out
+test: ASHE already showed the section pattern.
+
 The other policyengine-uk firm inputs (capital expenditure, the other
 pay-distribution inputs and several flags) wait for sources.
 
