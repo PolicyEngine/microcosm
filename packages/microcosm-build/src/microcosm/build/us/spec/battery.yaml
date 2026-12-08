@@ -233,6 +233,11 @@ metric_registry:
   metric: monetary_sign_separated
 - entity: person
   family: model_required_numeric
+  column: tax_exempt_public_pension_income
+  clone_index: 0
+  metric: monetary_sign_separated
+- entity: person
+  family: model_required_numeric
   column: unemployment_compensation
   clone_index: 0
   metric: monetary_sign_separated
@@ -284,6 +289,11 @@ metric_registry:
 - entity: person
   family: puf_tax_itemization
   column: taxable_private_pension_income
+  clone_index: 0
+  metric: monetary_sign_separated
+- entity: person
+  family: puf_tax_itemization
+  column: taxable_public_pension_income
   clone_index: 0
   metric: monetary_sign_separated
 - entity: person

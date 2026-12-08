@@ -907,16 +907,24 @@ def _parser() -> argparse.ArgumentParser:
         "--allow-incomplete-reform-validation",
         action="store_true",
         help=(
-            "Publish even if reform_validation.json records that out-of-sample "
-            "reforms were skipped (--skip-out-of-sample-reforms)."
+            "Publish a build without a record of its own checks (one made "
+            "before builds ran them, or a US certification its final checks "
+            "refused) even if reform_validation.json records that its "
+            "out-of-sample reforms were skipped, or is missing from a US "
+            "national or evidence calibration build. Refused for a build "
+            "whose checks ran when it finished, which recorded its "
+            "overrides."
         ),
     )
     parser.add_argument(
         "--allow-missing-staging",
         action="store_true",
         help=(
-            "Publish even if the build recorded staging that never arrived. A "
-            "build that declared --no-staging publishes without the flag."
+            "Publish a build without a record of its own checks even if it "
+            "recorded progress uploads, or its certification's, that never "
+            "reached the staging repository. Refused for a build whose checks "
+            "ran when it finished. A build that declared --no-staging "
+            "publishes without the flag."
         ),
     )
     return parser
@@ -927,10 +935,20 @@ def main(argv: list[str] | None = None) -> int:
 
     A build that fails its checks (the release contract, a file whose bytes
     differ, another repository) is refused with the reason and status 1,
-    before any emitter starts, and so is any change while ``HF_HUB_OFFLINE``
-    or ``TRANSFORMERS_OFFLINE`` is set or while the repository still has
-    ``latest*.json`` pointer files. A change the emitter's write-access check
-    refuses is handed nothing and exits 1 with the reason.
+    before any emitter starts. A build whose manifest records its own checks
+    (``microcosm.data.build_checks``) refused an incomplete reform
+    validation and progress uploads that never arrived, and ran the
+    contract's data checks, when it finished, so only the contract's upload
+    checks run here. A build without that record (one made before builds
+    recorded their own checks, or a US certification its final checks
+    refused, which keeps its manifests) gets all of them here, and
+    ``--allow-incomplete-reform-validation`` and ``--allow-missing-staging``
+    lift the reform-validation and staging refusals for it; they are refused
+    for a build whose checks ran. A change is refused, too, while
+    ``HF_HUB_OFFLINE`` or ``TRANSFORMERS_OFFLINE`` is set or while the
+    repository still has ``latest*.json`` pointer files. A change the
+    emitter's write-access check refuses is handed nothing and exits 1 with
+    the reason.
     """
     parser = _parser()
     args = parser.parse_args(argv)
