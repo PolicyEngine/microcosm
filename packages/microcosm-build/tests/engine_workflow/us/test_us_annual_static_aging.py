@@ -187,6 +187,38 @@ def test_small_actual_calibration_exports_independent_years(inputs):
     assert receipt["column_series"]["employment_income_before_lsr"] in receipt["totals"]
 
 
+def test_receipts_name_both_population_paths_from_parameter_metadata(inputs):
+    """The weights' SSA population and the population PolicyEngine-US grows
+    its weights by, with the uprating chain and cited sources of every total,
+    as the installed parameters state them."""
+    from policyengine_core.parameters.operations.get_parameter import get_parameter
+    from policyengine_us import CountryTaxBenefitSystem
+
+    annual.build_annual_static_aging(**inputs)
+    receipt = json.loads((inputs["output_dir"] / "projection_2025.json").read_text())
+    vintages = receipt["vintages"]
+    assert vintages["demographic"] == {
+        "path": str(inputs["ssa_csv"].absolute()),
+        "sha256": inputs["ssa_sha256"],
+        "population": 8.0,  # 5 men and 3 women in the 2025 row
+    }
+    aggregate = vintages["aggregate"]
+    parameters = CountryTaxBenefitSystem().parameters
+    population = get_parameter(parameters, aggregate["population_series"])
+    assert aggregate["population"] == float(population("2025-01-01"))
+    assert vintages["population_ratio"] == pytest.approx(8.0 / aggregate["population"])
+    assert set(aggregate["series"]) == set(receipt["totals"])
+    for series, chain in aggregate["series"].items():
+        assert chain[0] == series
+        for earlier, later in zip(chain[:-1], chain[1:], strict=True):
+            assert get_parameter(parameters, earlier).metadata["uprating"] == later
+        assert not get_parameter(parameters, chain[-1]).metadata.get("uprating")
+        for path in chain:
+            cited = get_parameter(parameters, path).metadata.get("reference") or []
+            assert len(aggregate["references"][path]) == len(cited)
+    assert aggregate["references"][aggregate["population_series"]]
+
+
 def test_base_h5_symlink_to_extensionless_cache_blob(inputs):
     base = inputs["base_h5"]
     blob = base.with_name("cached-blob-without-extension")

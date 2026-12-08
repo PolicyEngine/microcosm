@@ -103,6 +103,7 @@ from microcosm.calibrate import (
     DEFAULT_MAX_ITERATIONS,
     MARITAL_AGE_BANDS,
     RAKING,
+    DemographicProjection,
     SeriesProjection,
     age_band,
     ssa_marital_projection,
@@ -112,7 +113,11 @@ from microcosm.calibrate import (
 )
 from microcosm.data.contract import US_LOCAL_RELEASE_ID, US_NATIONAL_RELEASE_ID
 from microcosm.frame import US_SCHEMA, Frame, SignedScale, WeightKind, Weights
-from microcosm.frame.adapters.policyengine_us import multi_year_dataset, uprating_series
+from microcosm.frame.adapters.policyengine_us import (
+    multi_year_dataset,
+    series_provenance,
+    uprating_series,
+)
 from microcosm.frame.materialize import (
     engine_tables,
     materialize_nullable_booleans_for_pytables,
@@ -961,6 +966,39 @@ def _factor_record(factors: Mapping[str, Any]) -> dict:
     }
 
 
+def _vintage_record(
+    year: int,
+    demographics: DemographicProjection,
+    ssa: Path,
+    ssa_sha256: str,
+    provenance: dict,
+) -> dict:
+    """The two population paths a year rests on, for its receipt.
+
+    The weights follow the SSA file's population; the national totals the
+    factors follow rest on their own sources, whose population PolicyEngine-US
+    carries as the series that grows its weights. The record names both, gives
+    each one's population in the year and their ratio. It records a mismatch;
+    it does not remove one.
+    """
+    weights_population = float(demographics.total(year))
+    series_population = float(provenance["population"][year])
+    return {
+        "demographic": {
+            "path": str(ssa),
+            "sha256": ssa_sha256,
+            "population": weights_population,
+        },
+        "aggregate": {
+            "population_series": provenance["population_series"],
+            "population": series_population,
+            "series": provenance["series"],
+            "references": provenance["references"],
+        },
+        "population_ratio": weights_population / series_population,
+    }
+
+
 def build_annual_static_aging(
     *,
     ssa_csv: str | Path,
@@ -1188,6 +1226,9 @@ def build_annual_static_aging(
         tuple(range(base_year, end_year + 1)),
         system=system,
     )
+    provenance = series_provenance(
+        totals, tuple(range(base_year, end_year + 1)), system=system
+    )
     if local:
         refuse_protected_factors(mapping, what="the uprating map")
         aged_frame = aging_frame(frame, mapping)
@@ -1335,6 +1376,9 @@ def build_annual_static_aging(
                         year_weights,
                         (projection.demographic_fit, *projection.nested_fit),
                     ).to_dict(),
+                    "vintages": _vintage_record(
+                        year, demographics, ssa, ssa_sha256, provenance
+                    ),
                 }
                 if nested:
                     receipt["marital_fit"] = projection.nested_fit[0].to_dict(

@@ -294,6 +294,22 @@ def uprating_map(
     return totals, indices, mapping
 
 
+def provenance_map(
+    series: Sequence[str], years: Sequence[int], *, system: object
+) -> dict:
+    """The stand-in series provenance: one cited source per series."""
+    del system
+    return {
+        "population_series": "population",
+        "population": {year: 1000.0 * 1.01 ** (year - years[0]) for year in years},
+        "series": {path: [path] for path in series},
+        "references": {
+            **{path: [{"title": f"{path} source"}] for path in series},
+            "population": [{"title": "population source"}],
+        },
+    }
+
+
 def multi_year_export(
     bundle: Frame, base_year: int, years: Mapping[int, tuple[np.ndarray, Mapping]]
 ) -> SimpleNamespace:
@@ -371,6 +387,7 @@ def install_engine_stand_ins(monkeypatch, *, static_aging=None) -> list:
         },
     )
     monkeypatch.setattr(annual, "uprating_series", uprating_map)
+    monkeypatch.setattr(annual, "series_provenance", provenance_map)
     monkeypatch.setattr(annual, "multi_year_dataset", multi_year_export)
     if static_aging is not None:
         monkeypatch.setattr(annual, "static_aging", static_aging)

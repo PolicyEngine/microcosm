@@ -1571,6 +1571,88 @@ def uprating_series(
     return totals, indices, column_series
 
 
+def series_provenance(
+    series: Iterable[str],
+    years: Iterable[int],
+    *,
+    system: Any | None = None,
+) -> dict[str, Any]:
+    """Where national series come from, and the population behind them.
+
+    For receipts. Each path in ``series`` is followed through the parameters
+    it is uprated by (each parameter's ``metadata.uprating``) until one names
+    none. Every parameter met on the way, and the population series that
+    uprates PolicyEngine-US's weights, is listed once with the references its
+    metadata cites. A reference list names every source a parameter has
+    cited, so it may hold several vintages; which values come from which
+    vintage is not in the metadata.
+
+    Args:
+        series: Parameter paths, such as the totals :func:`uprating_series`
+            returns.
+        years: Years to evaluate the population series at.
+        system: A ``CountryTaxBenefitSystem``; the adapter's cached system
+            when ``None``.
+
+    Returns:
+        ``{"population_series": path, "population": {year: value},
+        "series": {path: [path, uprating path, ...]},
+        "references": {parameter path: [reference, ...]}}``. A reference
+        is a ``{"title", "href"}`` mapping when the metadata gives one, else
+        the metadata's text.
+    """
+    if system is None:
+        system = PolicyEngineUSEngine()._tax_benefit_system()
+    from policyengine_core.parameters.operations.get_parameter import get_parameter
+
+    references: dict[str, list[Any]] = {}
+
+    def visit(path: str) -> Any:
+        parameter = get_parameter(system.parameters, path)
+        if path not in references:
+            metadata = getattr(parameter, "metadata", None) or {}
+            cited = metadata.get("reference") or []
+            if isinstance(cited, (str, Mapping)):
+                cited = [cited]
+            references[path] = [_reference(entry) for entry in cited]
+        return parameter
+
+    chains: dict[str, list[str]] = {}
+    for path in series:
+        chain = [path]
+        parameter = visit(path)
+        while True:
+            metadata = getattr(parameter, "metadata", None) or {}
+            following = metadata.get("uprating")
+            if not following:
+                break
+            if following in chain:
+                raise ValueError(
+                    f"Parameter {path!r} is uprated in a cycle: "
+                    f"{' -> '.join([*chain, following])}."
+                )
+            chain.append(following)
+            parameter = visit(following)
+        chains[path] = chain
+    population = visit(_POPULATION_SERIES)
+    return {
+        "population_series": _POPULATION_SERIES,
+        "population": {
+            int(year): float(population(f"{int(year)}-01-01")) for year in years
+        },
+        "series": chains,
+        "references": references,
+    }
+
+
+def _reference(entry: Any) -> Any:
+    if isinstance(entry, Mapping):
+        return {
+            key: str(entry[key]) for key in ("title", "href") if entry.get(key)
+        } or {key: str(value) for key, value in entry.items()}
+    return str(entry)
+
+
 def us_dataset_through(dataset: Any, end_year: int) -> Any:
     """A one-year ``USSingleYearDataset`` extended only to ``end_year``.
 

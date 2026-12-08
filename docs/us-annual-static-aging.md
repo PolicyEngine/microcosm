@@ -92,7 +92,13 @@ It contains:
   parameter series, demographic targets and achievements, calibration fit, and
   the weight shift from the base weights (KL and chi-square distance, weight
   ratio range, effective sample size, share of households changed and largest
-  cell error); with `--marital-margin`, the marital cells' fit.
+  cell error); with `--marital-margin`, the marital cells' fit. Each receipt's
+  `vintages` names the two population paths the year rests on: the SSA file the
+  weights follow (path, SHA-256 and its population in the year) and the sources
+  of the national totals the factors follow (each total's uprating chain and
+  every reference its parameters cite, and PolicyEngine-US's population series
+  with its value in the year), with the ratio of the two populations. The
+  record shows a mismatch between the two paths; it does not remove one.
 
 A complete candidate is not a certified release. It is published only as a
 build of its own release, after a separate acceptance report passes and the

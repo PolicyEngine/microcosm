@@ -25,7 +25,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from microcosm.build import us_annual_static_aging as annual
-from microcosm.calibrate import RakingInfeasibleError
+from microcosm.calibrate import RakingInfeasibleError, ssa_population_projection
 from test_support.microcosm_build.us_annual_local import (
     HOUSEHOLD_GEOGRAPHY,
     LOCAL_BUILD,
@@ -853,6 +853,38 @@ def test_an_adam_build_passes_static_aging_the_previous_arguments(
     receipt = json.loads((kwargs["output_dir"] / "projection_2026.json").read_text())
     assert receipt["weight_shift"]["kl_distance"] >= 0.0
     assert "raking" not in receipt and "marital_fit" not in receipt
+
+
+def test_every_receipt_records_both_population_paths(tmp_path, monkeypatch):
+    """Each year's receipt names the weights' population source (the SSA file
+    and its digest) and the aggregates' sources, with both populations for the
+    year and their ratio."""
+    install_engine_stand_ins(monkeypatch)
+    kwargs = local_build_kwargs(tmp_path)
+    annual.build_annual_static_aging(**kwargs, years=[2026, 2027])
+    ssa = ssa_population_projection(
+        kwargs["ssa_csv"],
+        age_top=annual._SSA_AGE_TOP,
+        age_bands=dict(annual._SSA_AGE_BANDS),
+        age_column=annual._AGE_CELL_COLUMN,
+    )
+    for year in (2026, 2027):
+        receipt = json.loads(
+            (kwargs["output_dir"] / f"projection_{year}.json").read_text()
+        )
+        vintages = receipt["vintages"]
+        demographic = vintages["demographic"]
+        assert demographic["sha256"] == kwargs["ssa_sha256"]
+        assert Path(demographic["path"]) == Path(kwargs["ssa_csv"]).absolute()
+        assert demographic["population"] == pytest.approx(ssa.total(year), rel=1e-12)
+        aggregate = vintages["aggregate"]
+        assert aggregate["population_series"] == "population"
+        assert aggregate["population"] == pytest.approx(1000.0 * 1.01 ** (year - 2024))
+        assert aggregate["series"] == {path: [path] for path in receipt["totals"]}
+        assert aggregate["references"]["wages"] == [{"title": "wages source"}]
+        assert vintages["population_ratio"] == pytest.approx(
+            demographic["population"] / aggregate["population"], rel=1e-12
+        )
 
 
 def test_a_raking_build_meets_every_cell_within_its_bounds(tmp_path, monkeypatch):
