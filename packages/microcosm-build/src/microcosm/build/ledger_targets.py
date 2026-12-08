@@ -2322,10 +2322,17 @@ def _validate_sum_member_roster(
             f"{prefix} expected {reference.expected_member_count} members "
             f"but resolved {len(facts)}."
         )
-    if not reference.metadata.get("composed_from_level"):
+    geography = (
+        reference.metadata.get("geography_level", "").strip(),
+        reference.metadata.get("geography_id", "").strip(),
+    )
+    if (
+        not reference.metadata.get("composed_from_level")
+        or geography not in NZ_GEOGRAPHY_LEVEL_ID_TO_LABEL
+    ):
         return
-    # A repeated row can hide a missing key. Different keys can also resolve
-    # to the same geography, leaving a hole in the geographic roster.
+    # NZ composed sums pin an exact key and geography roster. Other composed
+    # selectors can include alternative codes for the same member geography.
     for selector_field, path, label in (
         ("aggregate_fact_key", ("aggregate_fact_key",), "aggregate fact keys"),
         ("geography_id", ("geography", "id"), "geographies"),
