@@ -201,20 +201,20 @@ opt-in and off; ABS runs as report columns on step 1 alone.
 
 Tier 2 step 4 (opt-in, `--abs-check-dir`, `uk_runtime/firm_abs_check.py`,
 status "assumed", role "check") records the solved frame against the ONS
-Annual Business Survey 2024 after the solve. It changes no weight, target or
-column. On step 1 alone with the paper targets (thinned builds, seeds
+Annual Business Survey 2024 (read before the build, used only after the
+solve). It changes no weight, target or column. On step 1 alone with the paper targets (thinned builds, seeds
 42-44), the frame covers 0.53 of ABS turnover over the 14 comparable
 sections (B-J, L, M, N, R, S; A, P and Q are ABS "part" rows and K and O
 have none). Its input ratios sit 0.048-0.051 from ABS purchases over
 turnover (ABS-weighted mean absolute gap), against 0.135-0.142 without step
 1 (already seen at design stage). The SUT targets alone sit 0.032 from
 ABS; the largest section gaps are S, R, J and N. Within trade,
-every division's input ratio sits at 0.88-0.89, because one shift and one
-`phi_G` cover all of G: retail is 0.10 above ABS's 0.791. The frame holds
-0.68 of ABS retail turnover but 0.25 of wholesale, so retail is half of the
-frame's trade turnover against 0.29 in ABS. That was outside its
-pre-written range. ABS was seen at design stage, so this is a check, not a
-held-out test of step 1; no ABS figure changes step 1.
+every division's input ratio sits at 0.88-0.89, as predicted: one shift and
+one `phi_G` cover all of G. Retail is 0.10 above ABS's 0.791. The frame
+holds 0.68 of ABS retail turnover and 0.25 of wholesale. Retail is half of
+the frame's trade turnover, against 0.29 in ABS; that was outside its
+pre-written range. ABS was seen at design stage: this is a check, not a
+held-out test of step 1, and no ABS figure changes step 1.
 
 The other policyengine-uk firm inputs (capital expenditure, the other
 pay-distribution inputs and several flags) wait for sources.

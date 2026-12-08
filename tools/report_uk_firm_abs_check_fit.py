@@ -379,11 +379,10 @@ def evaluate(results, references, fixtures, saved_path) -> dict[str, Any]:
             for r in results
         ),
         "R4/R5 fixture, parity files and CI config unchanged": unchanged,
-        "R7 totals equal their rows, no part section": all(
-            _r7(r["record"]) for r in results
-        ),
-        "record role is check, targets none": all(
-            r["record"]["role"] == "check" and r["record"]["targets"] == "none"
+        "R7 totals equal their rows, no part section; role check, targets none": all(
+            _r7(r["record"])
+            and r["record"]["role"] == "check"
+            and r["record"]["targets"] == "none"
             for r in results
         ),
     }
@@ -410,6 +409,10 @@ def _f(value: Any, digits: int = 3) -> str:
     return str(value)
 
 
+def _signed(value: float | None) -> str:
+    return "n/a" if value is None else f"{value:+.3f}"
+
+
 def render(results, references, verdict) -> str:
     seeds = [r["seed"] for r in results]
     records = {r["seed"]: r["record"] for r in results}
@@ -434,8 +437,8 @@ def render(results, references, verdict) -> str:
         "|---|---|",
     ]
     for name, ok in verdict["r_conditions"].items():
-        out.append(f"| {name} | {'held' if ok else '**failed**'} |")
-    out.append(f"| (git diff detail) | {verdict['unchanged_detail']} |")
+        detail = f" ({verdict['unchanged_detail']})" if name.startswith("R4/R5") else ""
+        out.append(f"| {name} | {'held' if ok else '**failed**'}{detail} |")
     out.append(
         "| R1–R3, R6 | test_uk_firm_abs_check.py (default never enters; on/off "
         "weights and table equal; changed file refused; fixture sums) |"
@@ -480,7 +483,7 @@ def render(results, references, verdict) -> str:
             f"{join('frame_turnover_gbp_million', 1, 1e-3)} | {join('coverage', 2)} | "
             f"{join('coverage_base_weight', 2)} | {join('frame_input_ratio')} | "
             f"{join('frame_input_ratio_base_weight')} | {mean('gap_to_abs')} | "
-            f"{_f(first.get('sut_target_minus_abs'))} | "
+            f"{_signed(first.get('sut_target_minus_abs'))} | "
             f"{mean('solve_drift_from_target')} |"
         )
     no_row = {
@@ -552,7 +555,9 @@ def render(results, references, verdict) -> str:
             f"{join('frame_turnover_gbp_million', 1, 1e-3)} | {join('coverage', 2)} | "
             f"{join('share_of_frame_g_turnover', 2)} | "
             f"{rows[0]['share_of_abs_g_turnover']:.2f} | {join('frame_input_ratio')} | "
-            f"{join('frame_input_ratio_base_weight')} | {join('gap_to_abs')} |"
+            f"{join('frame_input_ratio_base_weight')} | "
+            + " / ".join(_signed(r["gap_to_abs"]) for r in rows)
+            + " |"
         )
     out += [
         "",

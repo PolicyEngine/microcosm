@@ -78,7 +78,7 @@ def test_the_default_build_never_enters_the_check(tmp_path, monkeypatch) -> None
 
     monkeypatch.setattr(firm_build, "read_uk_firm_abs_check_source", _refuse)
     monkeypatch.setattr(firm_build, "uk_firm_abs_check_record", _refuse)
-    receipt = _build(tmp_path, "default")["receipt"]
+    receipt = _build(tmp_path, "default", step_1=False)["receipt"]
     assert "uk_firm_abs_check" not in receipt
     assert "abs_check" not in receipt["inputs"]
     assert "ons_abs" not in receipt["data_years"]

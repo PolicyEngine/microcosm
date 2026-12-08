@@ -2,7 +2,8 @@
 
 Opt-in (``build_uk_firm_dataset(abs_check_dir=...)``, CLI
 ``--abs-check-dir``; tier 2 step 4), status ``assumed``, role **check**. It
-reads one pinned file after the solve and changes nothing: no generation,
+reads one pinned file before the build, uses it only after the solve, and
+changes nothing: no generation,
 thinning, target, solve or export step reads it, and the weights and firm
 table are the same with and without it. The receipt's ``uk_firm_abs_check``
 records, by SIC section and for trade divisions 45, 46 and 47:

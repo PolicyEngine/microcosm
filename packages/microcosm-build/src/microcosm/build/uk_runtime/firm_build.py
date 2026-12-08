@@ -405,7 +405,8 @@ def build_uk_firm_dataset(
     ``uk_firm_turnover_first`` records the loss weights, the VAT check rows
     on both O bases, block turnover and the unpinned sections' turnover.
     ``abs_check_dir`` (tier 2 step 4, ``firm_abs_check.py``) reads the
-    pinned ABS 2024 table after the solve and records the frame against it
+    pinned ABS 2024 table before the build (so a bad file fails fast), uses
+    it only after the solve, and records the frame against it
     in ``uk_firm_abs_check``; it is a check and changes no weight or column.
     ``vat_mix`` reads no ABS file, but passing
     ``vat_composition_dir`` as well switches on #1786's report columns,
