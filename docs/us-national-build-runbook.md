@@ -422,7 +422,8 @@ Stop, keep every file, send the evidence (step 6), and wait for María when:
   `<release-out>/gate_battery_shadow`) goes with the evidence after the build
   (step 6). Since #1635's second round the shadow only warns, so a run still
   finishes.
-- **S4** the supervisor stops a stage at a cap (RSS, wall, CPU or disk).
+- **S4** the supervisor stops a stage at a limit (the memory budget, wall,
+  CPU or disk).
 - **S5** certification's reform-coverage smoke fails on a probe definition.
 - **S6** the probe reports an authoritative failure or a probe failure, or a
   stage that did not complete.

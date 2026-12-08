@@ -497,9 +497,13 @@ stage has a memory figure of its own (tracker task 2.6 · 4):
   summed, pass it. Each process's footprint is what the worker pool's own
   caps read (`worker_pool.process_memory_bytes`: on macOS the physical
   footprint, which counts compressed pages; on Linux resident memory plus
-  swap), or its resident memory where that cannot be read. A budget setting
-  that is not one stops the stage before it starts (refusal
-  `MEMORY_BUDGET_SETTING`).
+  swap), or its resident memory where that cannot be read. The supervisor
+  reads both with the modules of the checkout that holds the driver, which
+  can be at another commit than the build worktree. A budget that cannot be
+  computed, such as a budget setting that is not one, stops the stage before
+  it starts (refusal `RESOURCE_BUDGET_ERROR`), and so does a config that still
+  sets the resident memory limit `rss_bytes` the supervisor read before
+  (`RSS_LIMIT_NOT_READ`).
 - A stage whose command runs a pooled stage on the pool planner
   (`microcosm.build.pool_planner`) first waits for free memory for that
   pool's main process and one worker, as the planner plans them, at most the
@@ -514,9 +518,12 @@ stage has a memory figure of its own (tracker task 2.6 · 4):
   with no change to the driver.
 - Before its first stage, the driver plans every pooled stage the run will
   start, logs the budget and each plan, and refuses the run with the
-  planner's refusal when the planner refuses one.
-- A settings file that sets `RELEASE_RAM_GIB` or `SAMPLE_RAM_GIB`, the free
-  memory earlier drivers waited for, is refused.
+  planner's refusal when the planner refuses one. A stage an earlier run
+  accepted is kept, so it is not planned; the dry run is planned whenever the
+  release is. Certification of a build already accepted is planned at the
+  batch size its build recorded, as at its own stage.
+- A settings file or an environment that sets `RELEASE_RAM_GIB` or
+  `SAMPLE_RAM_GIB`, the free memory earlier drivers waited for, is refused.
 
 | Stage | Disk admission (GiB) | Wall limit (seconds) | CPU limit (seconds) |
 | --- | ---: | ---: | ---: |

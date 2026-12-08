@@ -4,7 +4,7 @@ task 2.6 · 4).
     python stage_memory.py --build-worktree DIR admission STAGE \\
         [--release-args=TEXT] [--build-record PATH]
     python stage_memory.py --build-worktree DIR check [STAGE ...] \\
-        [--release-args=TEXT]
+        [--release-args=TEXT] [--build-record PATH]
 
 A stage whose command runs a pooled stage (one of the pool planner's
 ``POOLED_STAGES``, ``microcosm.build.pool_planner``) waits until the machine
@@ -19,14 +19,16 @@ and no stage waits for a whole-stage peak an earlier build measured (Anthony,
 ``check`` reads the memory budget, plans every pooled stage the named stages
 run, and prints the budget and each plan; where the planner refuses one, it
 prints the refusal and exits 1, so the driver refuses the run before its first
-stage. A budget setting that is not one is refused the same way.
+stage. A budget setting that is not one is refused the same way, as are
+planner modules or a cost model that cannot be read: each with one message.
 
 A stage's command runs a pooled stage when the pooled stage's telemetry
 pipeline and run kind are the command's (:data:`STAGE_RUNS`); the probe runs
 certification's post-export scoring alone, at the probe's own batch size
 (:data:`PROBE_BATCH_SIZE`). A pooled stage is planned at the largest household
 batch the command scores: certification's is the one its build recorded
-(``--build-record``), as certification reads it, and otherwise the release's
+(``--build-record``, for a build already accepted), as certification reads
+it, and otherwise the release's
 ``--maximum-microsim-batch-size`` in ``--release-args`` (the driver's
 ``RELEASE_EXTRA_ARGS``, split into words as the driver splits it; given as
 ``--release-args=TEXT``, since the text starts with ``--``), unknown when that
@@ -251,6 +253,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     check.add_argument("stages", nargs="*", choices=STAGES, metavar="STAGE")
     check.add_argument("--release-args", default="")
+    check.add_argument("--build-record", type=Path)
     return parser
 
 
@@ -259,7 +262,15 @@ def main(
 ) -> int:
     arguments = _parser().parse_args(argv)
     environment = dict(os.environ if environ is None else environ)
-    modules = load_build_modules(arguments.build_worktree)
+    try:
+        modules = load_build_modules(arguments.build_worktree)
+    except (ImportError, OSError, SyntaxError) as error:
+        print(
+            "cannot load the pool planner from the build worktree "
+            f"{arguments.build_worktree}: {error}",
+            file=sys.stderr,
+        )
+        return 1
     if modules is None:
         if arguments.command == "admission":
             print(0)
@@ -271,6 +282,7 @@ def main(
         return 0
     refused = (
         modules.host_resources.HostResourcesError,
+        modules.stage_cost_model.StageCostModelError,
         modules.pool_planner.PoolPlanError,
         StageMemoryError,
     )
@@ -289,7 +301,7 @@ def main(
                     model=model,
                     environment=environment,
                     release_args=arguments.release_args,
-                    build_record=getattr(arguments, "build_record", None),
+                    build_record=arguments.build_record,
                 )
             except refused as error:
                 problems.append(f"{stage}: {error}")

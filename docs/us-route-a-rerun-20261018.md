@@ -334,7 +334,11 @@ stages, not the whole base: a 32 GiB RSS cap (the interrupted whole attempt
 peaked at 11.66 GiB), 24 GiB RAM and 30 GiB disk admission, a six-hour wall
 limit and the persistent 20 GiB disk floor. Admission refusal needs a later operator
 retry; it does not silently run on the overloaded machine. It never invokes
-`--stage all` locally.
+`--stage all` locally. Since tracker task 2.6 · 4 the supervisor refuses a
+config that sets `rss_bytes` (refusal `RSS_LIMIT_NOT_READ`), here and in
+step 6's release guard checks: to repeat these steps with it, remove
+`rss_bytes` from the configs and set `MICROCOSM_MEMORY_BUDGET` (`32GiB` for
+the cap above) in their `env`.
 
 ```bash
 W=$WT_ROOT/microcosm-route-a-${C:0:12}

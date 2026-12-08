@@ -21,7 +21,14 @@ on macOS the physical footprint, which counts compressed pages; on Linux
 resident memory plus swap), or its resident memory where that cannot be read.
 Resident memory alone falls when the system compresses or swaps pages out, so
 it would let a stage pass the budget. The heartbeat and the result record the
-peak footprint and, beside it, the peak resident memory.
+peak footprint and, beside it, the peak resident memory. Both modules are the
+ones in the checkout that holds this file, the driver's, which can be at
+another commit than the build worktree whose stages it runs.
+
+A budget that cannot be computed stops the stage before it starts (refusal
+``RESOURCE_BUDGET_ERROR``), and so does a config that still sets the resident
+memory limit ``rss_bytes`` the supervisor read before (``RSS_LIMIT_NOT_READ``),
+rather than run it under the budget without a word.
 """
 
 from __future__ import annotations
@@ -51,8 +58,14 @@ worker_pool = load_build_module("worker_pool")
 
 #: The refusal for a stage whose processes pass the memory budget.
 MEMORY_BUDGET = "MEMORY_BUDGET"
-#: The refusal for a budget setting that is not one.
-MEMORY_BUDGET_SETTING = "MEMORY_BUDGET_SETTING"
+#: The refusal for a budget that cannot be computed: a setting it reads
+#: (``MICROCOSM_MEMORY_BUDGET``, ``MICROCOSM_MAX_CORES``,
+#: ``MICROCOSM_MODAL_RESOURCES``) that is not one, or the machine's figures
+#: that cannot be read.
+RESOURCE_BUDGET_ERROR = "RESOURCE_BUDGET_ERROR"
+#: The refusal for a config that still sets the resident memory limit
+#: (``rss_bytes``) the supervisor read before the memory budget.
+RSS_LIMIT_NOT_READ = "RSS_LIMIT_NOT_READ"
 
 
 def _tree_size(root: Path) -> int:
@@ -85,6 +98,25 @@ def _tree_memory(members: list[psutil.Process]) -> tuple[int, int, float]:
     return footprint, resident, cpu
 
 
+def _refuse(out: Path, refusal: str, error: str) -> int:
+    """Record a stage refused before it starts, and the supervisor's exit
+    status for it."""
+    (out / "RESULT.json").write_text(
+        json.dumps(
+            {
+                "status": "FAIL",
+                "returncode": None,
+                "refusal": refusal,
+                "error": error,
+                "release_acceptance": False,
+            },
+            indent=1,
+        )
+        + "\n"
+    )
+    return 1
+
+
 def main() -> int:
     out = Path(sys.argv[1])
     config = json.loads(Path(sys.argv[2]).read_text())
@@ -93,23 +125,20 @@ def main() -> int:
     env = {**os.environ, **config.get("env", {})}
     env.pop("UV_FROZEN", None)
 
+    if "rss_bytes" in limits:
+        return _refuse(
+            out,
+            RSS_LIMIT_NOT_READ,
+            "limits.rss_bytes is no longer read: the supervisor stops a stage "
+            "when its processes' memory footprint passes the memory budget, "
+            "MICROCOSM_MEMORY_BUDGET in the stage's environment (75% of "
+            "memory by default). Remove rss_bytes from the config, and set "
+            "MICROCOSM_MEMORY_BUDGET in its env for another limit.",
+        )
     try:
         budget = host_resources.resource_budget(env)
     except host_resources.HostResourcesError as error:
-        (out / "RESULT.json").write_text(
-            json.dumps(
-                {
-                    "status": "FAIL",
-                    "returncode": None,
-                    "refusal": MEMORY_BUDGET_SETTING,
-                    "error": str(error),
-                    "release_acceptance": False,
-                },
-                indent=1,
-            )
-            + "\n"
-        )
-        return 1
+        return _refuse(out, RESOURCE_BUDGET_ERROR, str(error))
     budget_bytes = budget.memory_budget_bytes
 
     available = host_resources.available_memory_bytes()

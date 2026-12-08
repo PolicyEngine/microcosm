@@ -2108,7 +2108,7 @@ def test_a_build_rerun_with_other_settings_is_refused_until_rebuild() -> None:
     build without a word (review of #1681). Certification and the probe read
     the build, so they skip the check."""
     source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
-    rid = source.index('RID=$("$PY" -c \'import json,sys; a=json.load(')
+    rid = source.index("RID=$(accepted_release_id)")
     assert _RERUN_GUARD in source
     guard = source.index(_RERUN_GUARD)
     check = source.index('release_ran "${RELEASE_ARGV[@]}"')

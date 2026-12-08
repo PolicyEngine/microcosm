@@ -52,9 +52,10 @@ FIELDS = (
 
 
 def _tree(pid: int) -> tuple[int, int, float]:
-    """The tree's resident memory and memory footprint, in bytes, and its CPU
-    seconds; a process whose footprint cannot be read counts its resident
-    memory, as supervise.py counts it."""
+    """The tree's memory footprint and resident memory, in bytes, and its CPU
+    seconds, in the order of supervise.py's ``_tree_memory``; a process whose
+    footprint cannot be read counts its resident memory, as supervise.py
+    counts it."""
     try:
         root = psutil.Process(pid)
         members = [root, *root.children(recursive=True)]
@@ -70,10 +71,10 @@ def _tree(pid: int) -> tuple[int, int, float]:
         except psutil.Error:
             continue
         member_footprint = worker_pool.process_memory_bytes(member.pid)
-        rss += member_rss
         footprint += member_rss if member_footprint is None else member_footprint
+        rss += member_rss
         cpu += times.user + times.system
-    return rss, footprint, cpu
+    return footprint, rss, cpu
 
 
 def _move_aside_other_columns(series: Path) -> None:
@@ -110,7 +111,7 @@ def main() -> int:
                 child_pid = int(json.loads((stage_dir / "PID.json").read_text())["pid"])
             except (OSError, ValueError, KeyError):
                 pass
-            rss, footprint, cpu = _tree(child_pid) if child_pid else (0, 0, 0.0)
+            footprint, rss, cpu = _tree(child_pid) if child_pid else (0, 0, 0.0)
             try:
                 free = shutil.disk_usage(stage_dir).free
             except OSError:

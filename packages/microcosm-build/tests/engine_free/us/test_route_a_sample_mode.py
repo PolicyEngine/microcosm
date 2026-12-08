@@ -802,7 +802,7 @@ def _release_start(
     records that it ran, over a dry run accepted with exit 2."""
     source = _driver_source()
     start = _position(source, 'rm -f "$RUN/release.STOPPED"\n')
-    end = _position(source, 'RID=$("$PY" -c')
+    end = _position(source, "RID=$(accepted_release_id)")
     run = tmp_path / "run-root" / "sample-abc"
     (run / "release-dry-run-sup").mkdir(parents=True)
     (run / "release-dry-run-sup" / "ACCEPTED").write_text(

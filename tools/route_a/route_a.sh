@@ -866,6 +866,18 @@ RUN=$RUN_ROOT/run-${C:0:12}
 # A sample run keeps its stages apart from a full build's at the same commit.
 if [ "$MODE" = sample ]; then RUN=$RUN_ROOT/sample-${C:0:12}; fi
 mkdir -p "$RUN"
+# Whether a stage is accepted: by a driver (its ACCEPTED file), or, for
+# result_accepted, by its supervisor's result, which the supervisor of an
+# earlier, stopped driver can have written.
+stage_done() { [ -f "$RUN/$1-sup/ACCEPTED" ]; }
+result_accepted() {  # $1 dir, $2 accepted return codes ("0" or "0 2")
+  local rc
+  [ -f "$1/RESULT.json" ] || return 1
+  grep -q '"refusal": null' "$1/RESULT.json" || return 1
+  rc=$(sed -n 's/^ *"returncode": \(-\{0,1\}[0-9]*\),*$/\1/p' "$1/RESULT.json")
+  case " $2 " in *" $rc "*) echo "$rc"; return 0 ;; esac
+  return 1
+}
 
 # --- 1. Clean worktree(s) at pushed commits, with a locked environment. Light
 # (git worktree add + uv sync), so it runs before the wait and fails early. ---
@@ -909,19 +921,35 @@ PEUS=$("$PY" -c 'import importlib.metadata as m; print(m.version("policyengine-u
 log "build worktree $W (policyengine-us $PEUS); preflight worktree $PW"
 # The pool planner plans every pooled stage this run will start, now, before
 # the first stage: the run is refused here when the planner refuses one
-# (stage_memory.py, tracker task 2.6 · 4). Certification is planned here at the
-# batch size RELEASE_EXTRA_ARGS gives, and at its stage at the one its build
-# recorded, as certification plans it.
+# (stage_memory.py, tracker task 2.6 · 4). A stage an earlier run accepted is
+# kept, not started again, so it is not planned; the dry run runs whenever the
+# release does. Certification of an accepted build is planned at the batch
+# size its build recorded, as at its own stage; of a build this run will
+# make, at the one RELEASE_EXTRA_ARGS gives the release, which records it.
+release_accepted() { stage_done release || result_accepted "$RUN/release-sup" "0 $BUILT_FAILED_GATES_RC" >/dev/null; }
+accepted_release_id() {  # the accepted release's build ID, from its command
+  "$PY" -c 'import json,sys; a=json.load(open(sys.argv[1]))["argv"]; print(a[a.index("--release-id")+1])' "$RUN/release-sup/COMMAND.json"
+}
 RUN_STAGES=()
+RUN_BUILD_RECORD=()
 if [ "$CERTIFY_ONLY" != 1 ]; then
-  [ "$MODE" = sample ] || RUN_STAGES+=(base)
-  [ "$ROUTE_A_DRY_RUN" = 1 ] && RUN_STAGES+=(release-dry-run)
-  RUN_STAGES+=(release)
+  [ "$MODE" = sample ] || stage_done base || RUN_STAGES+=(base)
+  if ! release_accepted; then
+    [ "$ROUTE_A_DRY_RUN" = 1 ] && RUN_STAGES+=(release-dry-run)
+    RUN_STAGES+=(release)
+  fi
 fi
-[ "$MODE" = probe ] && RUN_STAGES+=(probe)
-[ "$MODE" = run ] && [ "$ROUTE_A_CERTIFY" = 1 ] && RUN_STAGES+=(certify)
+[ "$MODE" = probe ] && ! stage_done probe && RUN_STAGES+=(probe)
+if [ "$MODE" = run ] && [ "$ROUTE_A_CERTIFY" = 1 ] && ! stage_done certify; then
+  RUN_STAGES+=(certify)
+  if release_accepted && ACCEPTED_RID=$(accepted_release_id 2>/dev/null) \
+      && [ -f "$RUN/release-out/$ACCEPTED_RID/build_record.json" ]; then
+    RUN_BUILD_RECORD=(--build-record "$RUN/release-out/$ACCEPTED_RID/build_record.json")
+  fi
+fi
 RUN_PLANS=$("$PY" "$STAGE_MEMORY" --build-worktree "$W" check ${RUN_STAGES[@]+"${RUN_STAGES[@]}"} \
-  --release-args="$RELEASE_EXTRA_ARGS" 2>&1) || fail "the pool planner refuses this run: $RUN_PLANS"
+  --release-args="$RELEASE_EXTRA_ARGS" ${RUN_BUILD_RECORD[@]+"${RUN_BUILD_RECORD[@]}"} 2>&1) \
+  || fail "the pool planner refuses this run: $RUN_PLANS"
 while IFS= read -r plan; do log "$plan"; done <<<"$RUN_PLANS"
 
 
@@ -1028,15 +1056,6 @@ EOF
   [ -s "$RUN/$name-config.json" ] || fail "could not write $name config"
 }
 
-stage_done() { [ -f "$RUN/$1-sup/ACCEPTED" ]; }
-result_accepted() {  # $1 dir, $2 accepted return codes ("0" or "0 2")
-  local rc
-  [ -f "$1/RESULT.json" ] || return 1
-  grep -q '"refusal": null' "$1/RESULT.json" || return 1
-  rc=$(sed -n 's/^ *"returncode": \(-\{0,1\}[0-9]*\),*$/\1/p' "$1/RESULT.json")
-  case " $2 " in *" $rc "*) echo "$rc"; return 0 ;; esac
-  return 1
-}
 wait_prior_supervisor() {  # $1 name: a killed driver can leave its supervisor running
   while pgrep -f "supervise\.py $RUN/$1-sup " >/dev/null 2>&1; do
     log "$1: a supervisor from an earlier driver is still running it; waiting"; sleep 300
@@ -1294,15 +1313,14 @@ fi
 # selection source. Unmeasured at this size: without a selection the tool
 # materializes PolicyEngine over the whole ~353k-household base
 # (build_us_fiscal_refresh_release.py:9500-9506 on origin/main); July's 57k
-# household run took 2 h 42 min at 85 GB. Limits are sized to the machine:
-# 110 GiB RSS (28 GiB with --sample), configurable wall and available-RAM
-# admission. ---
+# household run took 2 h 42 min at 85 GB. The supervisor stops it at the
+# memory budget, as every stage; its wall limit is RELEASE_WALL_SECONDS. ---
 refuse_bad_release_args
 stage_done prefetch || run_stage prefetch 0
 REL_CKPT=$RUN/release-checkpoints
 wait_prior_supervisor release
 RELEASE_PENDING=0
-if ! stage_done release && ! result_accepted "$RUN/release-sup" "0 $BUILT_FAILED_GATES_RC" >/dev/null; then
+if ! release_accepted; then
   RELEASE_PENDING=1
   RID=$(new_release_id)
   REL_OUT=$RUN/release-out/$RID
@@ -1363,8 +1381,7 @@ if ! stage_done release; then
   fi
   run_stage release "0 $BUILT_FAILED_GATES_RC" "Set PRUNE_BASE_CHECKPOINTS=1 in route_a.env to reclaim the base's frame checkpoints."
 fi
-RID=$("$PY" -c 'import json,sys; a=json.load(open(sys.argv[1]))["argv"]; print(a[a.index("--release-id")+1])' "$RUN/release-sup/COMMAND.json") \
-  || fail "cannot read the release id from release-sup/COMMAND.json"
+RID=$(accepted_release_id) || fail "cannot read the release id from release-sup/COMMAND.json"
 REL_OUT=$RUN/release-out/$RID
 # A rerun to build keeps an accepted build only for the settings it was built
 # with; with other settings it would otherwise keep that build without a word
