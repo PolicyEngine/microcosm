@@ -319,15 +319,16 @@ and publish steps, even once the cut is certified, and `status` says so; the
 cut keeps its record until `--re-resolve-reference` moves it, which certifies
 the cut again.
 
-A line with no current build (a new line, or one whose only current build
-was withdrawn, `current: null`) refuses at the reference step. Pin one of its
-listed builds instead, with `--reference-build <build>` here or `--build` on
-`tools/resolve_uk_reference.py`. A pinned build passes the same certification
-checks as the current one and is refused if withdrawn. The record and the
-certification mark it `pinned`. A cut that already compares with another
-build keeps it unless `--re-resolve-reference` is given too. The release ids
-and the registry year are code constants, so the next FRS year needs a code
-change.
+A cut can compare with any listed build of its release instead of the
+current one: name it with `--reference-build <build>` here or `--build` on
+`tools/resolve_uk_reference.py`. A release with no current build (a new
+release, or one whose only current build was withdrawn, `current: null`)
+refuses at the reference step unless a build is named. A pinned build passes
+the same certification checks as the current one and is refused if withdrawn.
+The record and the certification mark it `pinned`. A cut that already
+compares with another build keeps it unless `--re-resolve-reference` is given
+too. The release ids and the registry year are code constants, so the next
+FRS year needs a code change.
 
 Every check compares a cut with the build before it, so the certification
 also records the change since a fixed baseline:
