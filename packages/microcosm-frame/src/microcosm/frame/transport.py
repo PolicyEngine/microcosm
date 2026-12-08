@@ -17,6 +17,7 @@ from microcosm.frame.adapters.policyengine_us_concepts import (
     POLICYENGINE_US_CONCEPT_MAPPING,
 )
 from microcosm.frame.concepts import (
+    ENROLLMENT_DOMAIN,
     HOUSEHOLD_ID_COLUMN,
     MARITAL_STATUS_DOMAIN,
     PERSON_HOUSEHOLD_ID_COLUMN,
@@ -769,17 +770,39 @@ DONOR_PROFILE_FORMAT = "microcosm.donor-profile/1"
 #:   or mortgage interest or principal outside ``owned_with_mortgage``.
 #:   ``tenure_wins`` sets the amount to zero and records the counts and
 #:   amounts; ``refuse`` refuses the donor with the counts.
+_ASEC_PROFILE_NAME = "populace-us-cps-asec"
+_ASEC_PROFILE_V1_CHOICES = MappingProxyType(
+    {
+        "assisted_renter_tenure": ("rented_public_authority", "rented_private"),
+        "blank_full_time_study": ("refuse", "read_false"),
+        "housing_cost_contradicting_tenure": ("tenure_wins", "refuse"),
+    }
+)
+
+# BE-MC9 choice 7, ruled by Max on 2026-12-07 (d3517).
+# Version 2 adds closed choices so a sensitivity run can change the mappings.
 DONOR_PROFILE_CHOICES: Mapping[tuple[str, int], Mapping[str, tuple[str, ...]]] = (
     MappingProxyType(
         {
-            ("populace-us-cps-asec", 1): MappingProxyType(
+            (_ASEC_PROFILE_NAME, 1): _ASEC_PROFILE_V1_CHOICES,
+            (_ASEC_PROFILE_NAME, 2): MappingProxyType(
                 {
-                    "assisted_renter_tenure": (
-                        "rented_public_authority",
-                        "rented_private",
+                    **_ASEC_PROFILE_V1_CHOICES,
+                    # BE-MC9 choice 2, ruled by Max on 2026-12-07 (d3517).
+                    "school_enrollment_college": (
+                        "tertiary",
+                        "post_secondary_non_tertiary",
                     ),
-                    "blank_full_time_study": ("refuse", "read_false"),
-                    "housing_cost_contradicting_tenure": ("tenure_wins", "refuse"),
+                    # BE-MC9 choice 3, ruled by Max on 2026-12-07 (d3517).
+                    "school_enrollment_high_school": (
+                        "upper_secondary",
+                        "lower_secondary",
+                    ),
+                    # BE-MC9 choice 4, ruled by Max on 2026-12-07 (d3517).
+                    "school_enrollment_under_16": (
+                        "assumed_universal_schooling",
+                        "not_enrolled",
+                    ),
                 }
             ),
         }
@@ -966,6 +989,8 @@ _A_MARITL = MappingProxyType(
 #: CPS ASEC ``A_ENRLW`` (enrolled last week) and ``A_FTPT`` (full or part
 #: time): 0 not in universe, 1 yes or full time, 2 no or part time.
 _ENROLLMENT_CODES = frozenset({0, 1, 2})
+# BE-MC9 choice 1, ruled by Max on 2026-12-07 (d3517).
+_SCHOOL_ENROLLMENT_SOURCE = "A_HSCOL"
 #: The raw columns the profile reads, by donor table.
 _PROFILE_COLUMNS = MappingProxyType(
     {
@@ -1097,9 +1122,13 @@ def _stage_donor_profile(
     default tenure.
     """
     raw = {"person": person, "household": household, "spm_unit": spm_unit}
+    school_enrollment = "school_enrollment_under_16" in profile.choices
+    columns_by_table = dict(_PROFILE_COLUMNS)
+    if school_enrollment:
+        columns_by_table["person"] += (_SCHOOL_ENROLLMENT_SOURCE, "age")
     absent = sorted(
         f"{table}.{column}"
-        for table, columns in _PROFILE_COLUMNS.items()
+        for table, columns in columns_by_table.items()
         for column in columns
         if column not in raw[table]
     )
@@ -1127,6 +1156,13 @@ def _stage_donor_profile(
     )
     full_time, full_time_blank = _profile_codes(
         person["A_FTPT"], _ENROLLMENT_CODES, missing_ok=True
+    )
+    # BE-MC9 choice 6, ruled by Max on 2026-12-07 (d3517).
+    # Validate every survey code even where age bands override it.
+    school_codes = (
+        _profile_codes(person[_SCHOOL_ENROLLMENT_SOURCE], _ENROLLMENT_CODES)[0]
+        if school_enrollment
+        else None
     )
     blank = enrolled_blank | full_time_blank
     years = _source_years(person)
@@ -1226,6 +1262,7 @@ def _stage_donor_profile(
         "tenure": tenure,
         "legal_marital_status": statuses,
         "enrolled_full_time": (enrolled == 1) & (full_time == 1),
+        "school_codes": school_codes,
         "record": {
             "household_tenure_type": {
                 label: int((code_of_label == code).sum())
@@ -1272,6 +1309,35 @@ def _aligned_rows(
     return rows
 
 
+def _education_enrollment(
+    codes: np.ndarray, age: pd.Series, choices: Mapping[str, str]
+) -> np.ndarray:
+    # BE-MC9 choice 5, ruled by Max on 2026-12-07 (d3517).
+    by_code = np.asarray(
+        [
+            "not_enrolled",
+            choices["school_enrollment_high_school"],
+            choices["school_enrollment_college"],
+        ],
+        dtype=object,
+    )
+    enrollment = by_code[codes]
+    ages = age.to_numpy(dtype=np.int64)
+    under_16 = ages < 16
+    # BE-MC9 choice 4, ruled by Max on 2026-12-07 (d3517).
+    # Assume universal schooling in age bands 3–5, 6–11 and 12–15.
+    if choices["school_enrollment_under_16"] == "assumed_universal_schooling":
+        by_age = np.asarray(
+            ["not_enrolled", "early_childhood", "primary", "lower_secondary"],
+            dtype=object,
+        )
+        band = np.searchsorted((3, 6, 12), ages[under_16], side="right")
+        enrollment[under_16] = by_age[band]
+    else:
+        enrollment[under_16] = "not_enrolled"
+    return enrollment
+
+
 def _attach_donor_profile(
     staged: dict, tables: Mapping[str, pd.DataFrame], weights: np.ndarray
 ) -> dict:
@@ -1281,9 +1347,13 @@ def _attach_donor_profile(
     record's amounts are donor currency; weighted figures use those weights.
     """
     profile: DonorProfile = staged["profile"]
+    school_codes = staged["school_codes"]
+    concepts_by_table = dict(_PROFILE_CONCEPTS)
+    if school_codes is not None:
+        concepts_by_table["person"] += ("education_enrollment",)
     present = sorted(
         f"{entity}.{column}"
-        for entity, columns in _PROFILE_CONCEPTS.items()
+        for entity, columns in concepts_by_table.items()
         for column in columns
         if column in tables[entity]
     )
@@ -1308,9 +1378,12 @@ def _attach_donor_profile(
     # counts, and tenure never hides, an amount the reader refuses without a
     # profile. The tenure rules come after; final validation still runs.
     costs = [column for column, _ in _TENURE_COSTS if column in household_table]
+    person_inputs = [PERSON_ID_COLUMN, PERSON_HOUSEHOLD_ID_COLUMN]
+    if school_codes is not None:
+        person_inputs.append("age")
     violations = validate_concept_tables(
         {
-            "person": person_table[[PERSON_ID_COLUMN, PERSON_HOUSEHOLD_ID_COLUMN]],
+            "person": person_table[person_inputs],
             "household": household_table[[HOUSEHOLD_ID_COLUMN, *costs]],
         }
     )
@@ -1353,6 +1426,24 @@ def _attach_donor_profile(
     household_table["tenure"] = tenure
     person_table["legal_marital_status"] = staged["legal_marital_status"][person_rows]
     person_table["enrolled_full_time"] = staged["enrolled_full_time"][person_rows]
+    record = staged["record"]
+    if school_codes is not None:
+        enrollment = _education_enrollment(
+            school_codes[person_rows], person_table["age"], profile.choices
+        )
+        person_table["education_enrollment"] = enrollment
+        record = {
+            **record,
+            "education_enrollment": {
+                "source_column": _SCHOOL_ENROLLMENT_SOURCE,
+                "count_by_enrollment": {
+                    value: int((enrollment == value).sum())
+                    for value in ENROLLMENT_DOMAIN
+                },
+            },
+        }
+    # BE-MC9 choice 8, ruled by Max on 2026-12-07 (d3517).
+    # The reader's final concept validation refuses full time with not_enrolled.
     return {
         "profile": profile.name,
         "version": profile.version,
@@ -1366,7 +1457,7 @@ def _attach_donor_profile(
             }
             for value in TENURE_DOMAIN
         },
-        **staged["record"],
+        **record,
         "reconciliation": reconciliation,
     }
 
