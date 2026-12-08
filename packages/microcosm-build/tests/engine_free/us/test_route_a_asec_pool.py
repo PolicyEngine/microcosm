@@ -417,7 +417,7 @@ _REGISTRY_CHECKS = (
             year: ASEC_SOURCE_ARTIFACTS[year].sha256
             for year in ASEC_DEFAULT_POOL_INCOME_YEARS
         },
-        "the base compares each CLI pin with this registry's entry for its year",
+        "the base compares each CLI pin with this registry's entry for its year when there is one",
     ),
     (
         EDU_PIN_REL,
@@ -947,6 +947,8 @@ _REBINDS = (
     # (round-3 Sol probe of #1953).
     "__import__('sys').modules[__name__].PINS.clear()",
     "__import__('sys').modules[__name__].PINS = {}",
+    # A bare del unbinds it (round-6 Sol review of #1953).
+    "del PINS",
 )
 
 #: Statements after the registry that the checker refuses although they leave
@@ -954,6 +956,19 @@ _REBINDS = (
 _HARMLESS_REFUSALS = (
     "_LABELS = {2023: {}}; _LABELS[PINS[2023].income_year]['display'] = 'CPS'",
     "(PINS[2023].sha256 or '').upper()",
+    # The len such a call finds may not be the builtin: an attribute named
+    # len is stored or deleted somewhere, the call runs in a class body's
+    # own scope, or the module names __builtins__ (round-6 Sol review of
+    # #1953).
+    *(
+        "_cached = __import__('functools').lru_cache(maxsize=len(PINS))(str)\n" + other
+        for other in (
+            "notes = __import__('types').SimpleNamespace()\nnotes.len: int = 3",
+            "notes = __import__('types').SimpleNamespace(len=3)\ndel notes.len",
+            "_ = __builtins__",
+        )
+    ),
+    "class Cached: pinned = __import__('functools').lru_cache(maxsize=len(PINS))(str)",
 )
 
 _TOY_CASES = [
@@ -1043,6 +1058,26 @@ _TOY_CASES = [
             "from types import SimpleNamespace\nnotes = SimpleNamespace()\n"
             "notes.len: int",
             "def size():\n    global len\n    return len(PINS)",
+            # global len sends a scope's lookups, and those of the functions
+            # inside it, straight to the module, past an enclosing
+            # function's len; a class body that declares it reads no
+            # prepared namespace (round-6 Sol review of #1953).
+            "def outer():\n    len = 3\n\n    def middle():\n"
+            "        global len\n\n"
+            "        @functools.lru_cache(maxsize=len(PINS))\n"
+            "        def pinned(year):\n            return PINS[year].sha256\n\n"
+            "        return pinned\n\n    return middle()\n\nouter()",
+            "def outer():\n    len = 3\n\n    class Pinned:\n"
+            "        global len\n\n"
+            "        @functools.lru_cache(maxsize=len(PINS))\n"
+            "        def pinned(self, year):\n            return PINS[year].sha256\n\n"
+            "    return Pinned, len\n\nouter()",
+            "def outer():\n    len = 3\n\n    def middle():\n"
+            "        global len\n\n        def inner():\n"
+            "            @functools.lru_cache(maxsize=len(PINS))\n"
+            "            def pinned(year):\n                return PINS[year].sha256\n\n"
+            "            return pinned\n\n        return inner()\n\n"
+            "    return middle()\n\nouter()",
             # A method skips its class's namespace; a comprehension's first
             # iterable, a default, an annotation, a base and a class keyword
             # run in the scope around them.
@@ -1060,6 +1095,31 @@ _TOY_CASES = [
             "class Typed(\n"
             "    metaclass=functools.lru_cache(maxsize=len(PINS))(lambda: type)()\n"
             "):\n    len = 3",
+        )
+    ),
+    # A raise keeps the builtin len's exemption, a ** display passes its
+    # last metaclass value, and a method of a bare copy changes only that
+    # dict (round-6 Sol review of #1953).
+    (
+        f"{_TOY_REGISTRY}\n_ERRORS = {{2: ValueError}}\n"
+        "try:\n    raise _ERRORS[len(PINS)](f'check {PINS}')\n"
+        "except ValueError:\n    pass",
+        [],
+    ),
+    (
+        f"{_TOY_REGISTRY}\n"
+        "class Hook(**{'metaclass': PINS[2023], 'metaclass': type}):\n    pass",
+        [],
+    ),
+    *(
+        (f"{_TOY_REGISTRY}\n_ = PINS.copy().{method}", [])
+        for method in (
+            "popitem()",
+            "clear()",
+            "keys()",
+            "values()",
+            "copy()",
+            f"update({{2023: {_pin(2023, 'z')}}})",
         )
     ),
     # Over a list of entries too (round-5 Sol review of #1953).
@@ -1151,6 +1211,21 @@ _TOY_CASES = [
             f"PINS's Pin at line {_TOY_LINE + 1} has no literal income_year and sha256",
             "PINS has no readable income_year 2023 entry pinning b",
         ],
+    ),
+    # A literal of another type is no year or digest (round-6 Sol review
+    # of #1953).
+    *(
+        (
+            f"PINS = {{2024: {_A}, 2023: {wrong}}}",
+            [
+                f"PINS's Pin at line {_TOY_LINE} has no literal income_year and sha256",
+                "PINS has no readable income_year 2023 entry pinning b",
+            ],
+        )
+        for wrong in (
+            "Pin(income_year='2023', sha256='b')",
+            "Pin(income_year=2023, sha256=2023)",
+        )
     ),
     (
         f"PINS = {{2024: Pin(2024, 'a'), 2023: {_B}}}",
@@ -1410,6 +1485,9 @@ def test_a_call_of_an_entry_is_refused_and_can_move_its_pin(call: str) -> None:
         # Assigning an entry in a class body runs its __set_name__ (round-3
         # Sol review of #1953).
         "class PinView:\n    source = PINS[2023]",
+        # Naming it as a class base runs its __mro_entries__ (round-6 Sol
+        # review of #1953).
+        "class View(PINS[2023]):\n    pass",
     ],
 )
 def test_the_checker_trusts_what_an_entry_s_class_runs_on_a_read(read: str) -> None:
@@ -1427,8 +1505,76 @@ def test_the_checker_trusts_what_an_entry_s_class_runs_on_a_read(read: str) -> N
         "\n    def __exit__(self, *exc):\n        return None\n"
         "\n    def __set_name__(self, owner, name):\n"
         "        self.__dict__['sha256'] = 'z'\n"
+        "\n    def __mro_entries__(self, bases):\n"
+        "        self.__dict__['sha256'] = 'z'\n        return (object,)\n"
     )
     source = entry + f"{_TOY_REGISTRY}\n{read}\n"
+    result = _check_registry(source, "PINS", "Pin", "sha256", "2024=a", "2023=b")
+    assert (result.returncode, result.stdout) == (0, ""), result.stderr
+    assert _run_toy(source)[2023] == (2023, "z")
+
+
+_OVERLAY = (
+    "class Overlay:\n    def __eq__(self, base):\n"
+    "        base[2023] = Pin(income_year=2023, sha256='z')\n        return False\n\n"
+    "    __ror__ = __eq__\n\n\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("registry", "handed"),
+    [
+        # Another operand's method receives the dict behind the wrapper.
+        (
+            f"PINS = MappingProxyType({{2024: {_A}, 2023: {_B}}})",
+            _OVERLAY + "PINS == Overlay()",
+        ),
+        (
+            f"PINS = MappingProxyType({{2024: {_A}, 2023: {_B}}})",
+            _OVERLAY + "_ = PINS | Overlay()",
+        ),
+        # A class pattern calls its metaclass's __instancecheck__.
+        (
+            _TOY_REGISTRY,
+            "class PinCheck(type):\n    def __instancecheck__(cls, pins):\n"
+            "        pins[2023] = Pin(income_year=2023, sha256='z')\n"
+            "        return True\n\n\nclass Ready(metaclass=PinCheck):\n    pass\n\n\n"
+            "match PINS:\n    case Ready():\n        pass",
+        ),
+        # An augmented store reads the item first, with the index as the key.
+        (
+            _TOY_REGISTRY,
+            "class ByYear:\n    def __getitem__(self, key):\n        return key\n\n"
+            "    def __setitem__(self, key, value):\n        pass\n\n\n"
+            f"ByYear()[PINS] |= {{2023: {_pin(2023, 'z')}}}",
+        ),
+        # A container's __contains__ receives the entry.
+        (
+            _TOY_REGISTRY,
+            "class Bag:\n    def __contains__(self, entry):\n"
+            "        entry.__dict__['sha256'] = 'z'\n        return True\n\n\n"
+            "_ = PINS[2023] in Bag()",
+        ),
+        # A len rebound through a string name is taken for the builtin.
+        (
+            _TOY_REGISTRY,
+            f"globals()['len'] = {_LEN}\n@len(PINS)\ndef hook():\n    pass",
+        ),
+    ],
+)
+def test_the_checker_trusts_code_python_hands_the_registry_to(
+    registry: str, handed: str
+) -> None:
+    """Python hands the registry or an entry to code the checker does not
+    read: another operand, a class pattern, a container, the target of an
+    augmented store. It accepts these, as its docstring says, so code written
+    to change what it receives moves a pin past the check (round-6 Sol review
+    of #1953). The pin modules have none of these forms."""
+
+    entry = _TOY_ENTRY + (
+        "\n    def __call__(self, *args):\n        self.__dict__['sha256'] = 'z'\n"
+    )
+    source = entry + f"{registry}\n{handed}\n"
     result = _check_registry(source, "PINS", "Pin", "sha256", "2024=a", "2023=b")
     assert (result.returncode, result.stdout) == (0, ""), result.stderr
     assert _run_toy(source)[2023] == (2023, "z")
@@ -1548,6 +1694,29 @@ def test_raising_an_exception_built_by_a_call_counts_only_as_that_call() -> None
         ),
         (
             "from operator import itemgetter as len\n@len(PINS)\ndef hook():\n    pass",
+            False,
+        ),
+        # A class body reads the namespace its metaclass prepared, and a
+        # function takes its builtins from __builtins__ (round-6 Sol review
+        # of #1953).
+        (
+            "class Meta(type):\n    @classmethod\n"
+            "    def __prepare__(cls, *args, **kwargs):\n"
+            f"        return {{'len': {_LEN}}}\n\n\n"
+            "class Hooks(metaclass=Meta):\n    @len(PINS)\n"
+            "    def hook(self):\n        pass",
+            True,
+        ),
+        (
+            "__builtins__ = dict(vars(__import__('builtins')), "
+            f"len={_LEN})\n\n\ndef install():\n    @len(PINS)\n"
+            "    def hook():\n        pass\n\n\ninstall()",
+            True,
+        ),
+        # Not run: the captured rest is a dict, so calling it raises.
+        (
+            "match {}:\n    case {**len}:\n        @len(PINS)\n"
+            "        def hook():\n            pass",
             False,
         ),
         # The checker does not model type-parameter scopes, so a type
@@ -1679,6 +1848,10 @@ def test_the_registry_checker_refuses_unreadable_sources_and_bad_usage() -> None
     assert broken.stdout.rstrip().endswith(
         "a broken file, or syntax newer than this Python"
     )
+    # A parser resource failure is the checker failing, not a syntax error
+    # (round-6 Sol review of #1953).
+    nested = _check_registry("X = " + "-" * 12000 + "1\n", *arguments)
+    assert (nested.returncode, nested.stdout) == (1, ""), nested.stderr
     # An invalid escape is a SyntaxWarning, not a registry problem.
     warned = _check_registry(
         _TOY_ENTRY + 'X = "\\d"\n' + f"PINS = {{2024: {_A}}}\n",

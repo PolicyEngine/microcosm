@@ -26,37 +26,50 @@ arguments or a non-literal year or digest, a key differs from its entry's
 - an item or attribute store or ``del`` into an expression that names the
   registry anywhere, such as ``REGISTRY.get(2025).__dict__["sha256"] = ...``
   or ``(REGISTRY if x else {})[2025].__dict__["sha256"] = ...``, or into an
-  attribute with the registry's name. The index of the item stored into goes
-  to the target's ``__setitem__`` as an argument, which the checker trusts as
-  it trusts any call's, so it may name the registry
-  (``seen[REGISTRY[2025]] = 1``), but an index further in counts
-  (``labels[REGISTRY[2025].year]["x"] = 1``), because an item can be the
-  registry itself;
+  attribute with the registry's name. The index of the item stored into or
+  deleted goes to the target's ``__setitem__`` or ``__delitem__`` as an
+  argument, and an augmented store first reads the item with
+  ``__getitem__``. The checker trusts these as it trusts any call's
+  arguments, so the index may name the registry (``seen[REGISTRY[2025]] =
+  1``), but an index further in counts (``labels[REGISTRY[2025].year]["x"] =
+  1``), because an item can be the registry itself;
 - a call whose callee names the registry anywhere, such as
   ``REGISTRY[2025]()`` or ``next(iter(REGISTRY.values())).__dict__.update()``,
   except ``get``, ``keys``, ``values``, ``items`` and ``copy`` called on the
-  registry's bare name or on the new dict ``REGISTRY.copy()`` returns. Python
-  calls a decorator with what it decorates, a class's metaclass to build the
-  class, and a raised exception or cause that is a class, so each of those
-  that names the registry counts as a callee too (``@REGISTRY.update``,
-  ``raise REGISTRY[2025]``). A metaclass is the value of ``metaclass=``, the
-  ``"metaclass"`` value of a ``**`` dict display with string keys, or all of
-  any other ``**`` unpacking. A raise of a call whose callee does not name the
-  registry, such as ``raise ValueError(f"... {sorted(REGISTRY)}")``, counts
-  only as that call.
+  registry's bare name, and any method of the new dict ``REGISTRY.copy()``
+  returns, which changes that dict at most (``REGISTRY.copy().popitem()``).
+  Python calls a decorator with what it decorates, a class's metaclass to
+  build the class, and a raised exception or cause that is a class, so each
+  of those that names the registry counts as a callee too
+  (``@REGISTRY.update``, ``raise REGISTRY[2025]``). A metaclass is the value
+  of ``metaclass=``, the last ``"metaclass"`` value of a ``**`` dict display
+  with string keys, or all of any other ``**`` unpacking. A raise of a call
+  whose callee does not name the registry, such as ``raise
+  ValueError(f"... {sorted(REGISTRY)}")``, counts only as that call.
 
 An attribute with the registry's name names it, as in
 ``sys.modules[__name__].REGISTRY.clear()``. ``len(REGISTRY)`` does not, since
 the builtin returns an integer (``@lru_cache(maxsize=len(REGISTRY))``
-passes), unless a scope the call looks ``len`` up in binds it (its own, an
-enclosing function's or the module's; a function that declares ``global len``
-and binds it binds the module's), the module stores an attribute named ``len``
-anywhere (``builtins.len = ...``; an annotation with no value stores
-nothing), or a type parameter is named ``len``, since the checker does not
-model type-parameter scopes. A ``len`` bound in another function or in a
-class body elsewhere leaves the call to the builtin. The
-checker does not work out
-which expressions yield the registry or an entry. A view, an iterator, a
+passes), unless the ``len`` the call finds may be another:
+
+- a scope the call looks ``len`` up in binds or deletes it: its own, an
+  enclosing function's or the module's. ``global len`` in a function sends
+  its lookups and bindings, and the lookups of functions inside it that do
+  not bind ``len``, to the module's;
+- the call runs in a class body's own scope, which reads the namespace the
+  class's metaclass prepared before anything else, unless the body declares
+  ``global len``;
+- the module stores or deletes an attribute named ``len`` anywhere, on any
+  object, since the object may be ``builtins`` (``builtins.len = ...``, but
+  also ``notes.len = 3``; an annotation with no value stores nothing);
+- a type parameter is named ``len``, since the checker does not model
+  type-parameter scopes;
+- the source names ``__builtins__`` anywhere, since a function takes its
+  builtins from that name when it is defined.
+
+A ``len`` bound in another function, or in a class body the call does not
+run in, leaves the call to the builtin. The checker does not work out which
+expressions yield the registry or an entry. A view, an iterator, a
 conditional, an operator, a container, a lambda or a call built from the
 registry counts the same as the registry itself once it is written into or
 called through.
@@ -65,21 +78,31 @@ It trusts an entry's class as it trusts ``ENTRY(...)``. Python runs methods
 that class defines on any use of an entry other than calling it: reading its
 items or attributes, iterating over it, comparing, hashing or formatting it,
 using it with an operator, entering it in a ``with`` statement, naming it as
-a class base, or assigning it in a class body (``__set_name__``). The checker
-does not read that class, so it accepts these, although a class whose
-``__getitem__``, ``__enter__`` or ``__set_name__`` changes the entry would
-move its pin. The pin modules' entry classes are frozen dataclasses.
+a class base (``__mro_entries__``), or assigning it in a class body
+(``__set_name__``). The checker does not read that class, so it accepts
+these, although a class whose ``__getitem__``, ``__enter__``,
+``__mro_entries__`` or ``__set_name__`` changes the entry would move its
+pin. The pin modules' entry classes are frozen dataclasses.
 
 A name bound inside a function, a class body, a lambda or a comprehension is
-local to it, ``nonlocal`` names a function's variable, and an annotation with
-no value binds and stores nothing (``REGISTRY[2025].sha256: str``), so none
-of these counts. Stores and calls, decorators and raises included, count in
-every scope, though: one naming the registry counts even where a function binds
-that name for itself, and a
+local to it, and ``nonlocal`` names a function's variable, so none of these
+counts. An annotation with no value stores nothing
+(``REGISTRY[2025].sha256: str``) and binds nothing at module level; inside
+a function, ``len: int`` makes ``len`` local, as above. Stores and calls,
+decorators and raises included, count in every scope, though: one naming the
+registry counts even where a function binds that name for itself, and a
 method call on anything reached through the registry counts even when it only
 reads, such as ``REGISTRY[2025].sha256.upper()``, because the checker cannot
 tell a read from a write. Each refused form could hide which entry a pooled
 year resolves to.
+
+What it promises, within the trust and limits stated here: a source it
+accepts runs with each pooled year resolving to the entry the source shows.
+Every exemption from a refusal (the builtin ``len``, the read methods, the
+methods of a bare copy, the index stored into, an annotation with no value)
+is one Python cannot use to change the registry. A refusal may be of code
+that changes nothing, such as ``notes.len = 3`` or a read-only method call
+through an entry: that costs an edit, never a wrong pin.
 
 It exits 4 when Python reports a syntax or encoding error compiling the
 source: a broken file, syntax newer than the running Python, a NUL byte and
@@ -96,15 +119,29 @@ included) and reads that source, not the imported registry. It trusts that
 ``Y`` and whose ``FIELD`` is ``X``, and that ``MappingProxyType``, bare or
 as ``types.MappingProxyType``, is the standard one. It does not follow the
 registry through an alias (a name bound to it, an entry, a view or an
-iterator), the arguments of a call whose callee does not name it
-(``object.__setattr__(entry, ...)``), a name or attribute given as a string
-(``globals()``, ``getattr``, ``setattr``), ``exec`` or another module. A
-change made that way still reaches the base. The base compares each ASEC
-CLI digest with the registry's entry for its year when there is one. It
-refuses an education-archive year that the registry does not pin, and it
-checks the bytes it reads against a digest. The checker runs under
-route_a.sh's ``PYTHON``, which may be the system ``python3`` (3.9 on
-macOS), so it uses nothing newer.
+iterator), a name or attribute given as a string (``globals()``,
+``getattr``, ``setattr``), ``exec`` or another module. Nor does it follow
+code Python hands the registry or an entry to as an argument, written or
+implicit:
+
+- a call whose callee does not name it (``object.__setattr__(entry, ...)``);
+- the other operand of an operator or comparison: ``REGISTRY == other`` and
+  ``REGISTRY | other`` call ``other.__eq__`` or ``other.__ror__`` with the
+  registry, or with the dict behind a ``MappingProxyType``;
+- a container's ``__contains__`` (``entry in container``);
+- a class pattern's ``__instancecheck__`` (``match REGISTRY: case Ready():``).
+
+The same limits hold for ``len``: one rebound through a name given as a
+string or a keyword (``globals()["len"] = f``, ``setattr(builtins, "len",
+f)``, ``vars(builtins).update(len=f)``, a function rebuilt by
+``types.FunctionType`` with globals of its own), through ``exec`` or in
+another module is still taken for the builtin. A change made any of these
+ways still reaches the base. The base compares each ASEC CLI digest with the
+registry's entry for its year when there is one. It refuses an
+education-archive year that the registry does not pin, and it checks the
+bytes it reads against a digest. The checker runs under route_a.sh's
+``PYTHON``, which may be the system ``python3`` (3.9 on macOS), so it uses
+nothing newer.
 
 ``route_a.sh``'s build-commit check used to search each registry's text for
 the digests, so a digest left in a comment, under another year or outside the
@@ -227,19 +264,31 @@ class _Scope:
         return scope
 
     def finds_len(self) -> bool:
-        """Whether ``len`` read here finds a binding before the builtins.
+        """Whether ``len`` read here may find something other than the builtin.
 
         Python looks in this scope, then in each enclosing scope that is not
         a class body (a class body's names reach only that body), the
-        module's last.
+        module's last. A scope that declares ``global len``, or encloses this
+        one as a function that does, sends the lookup straight to the
+        module. A class body's own lookup reads the namespace its metaclass's
+        ``__prepare__`` returned first, which may hold a ``len`` the body
+        never binds, so it may.
         """
 
-        if self.binds_len:
+        module = self
+        while module.parent is not None:
+            module = module.parent
+        if self.global_len:
+            return module.binds_len
+        if self.binds_len or self.kind == "class":
             return True
         scope = self.parent
         while scope is not None:
-            if scope.kind != "class" and scope.binds_len:
-                return True
+            if scope.kind != "class":
+                if scope.global_len:
+                    return module.binds_len
+                if scope.binds_len:
+                    return True
             scope = scope.parent
         return False
 
@@ -284,15 +333,31 @@ def _binds_len_in(node: ast.AST, scope: _Scope, module: _Scope, bare: set[int]) 
             scope.binds_len = True
 
 
+def _identifiers(node: ast.AST) -> set[str]:
+    """The identifiers ``node`` itself carries, in any context."""
+
+    names: set[str] = set()
+    for field in ("id", "attr", "name", "asname", "arg", "rest", "module"):
+        value = getattr(node, field, None)
+        if isinstance(value, str):
+            names.add(value)
+    for field in ("names", "kwd_attrs"):
+        values = getattr(node, field, None)
+        if isinstance(values, list):
+            names.update(value for value in values if isinstance(value, str))
+    return names
+
+
 def _builtin_lens(tree: ast.Module, registry: str) -> set[int]:
     """The ids of the ``len(registry)`` calls that call the builtin ``len``.
 
-    A call does when no scope it looks ``len`` up in binds the name (see
-    :meth:`_Scope.finds_len`) and the module stores no attribute named
-    ``len`` anywhere, which could be ``builtins.len`` (an annotation with no
-    value stores nothing), or names a type parameter ``len``. ``global len``
-    sends a scope's own bindings of ``len`` to the module; the declaration
-    alone binds nothing. A decorator, default,
+    A call does when no scope it looks ``len`` up in binds the name and the
+    lookup is not a class body's own (see :meth:`_Scope.finds_len`), and the
+    module stores or deletes no attribute named ``len`` anywhere, which could
+    be ``builtins.len`` (an annotation with no value stores nothing), names
+    no type parameter ``len`` and never names ``__builtins__``. ``global
+    len`` sends a scope's own bindings of ``len`` to the module; the
+    declaration alone binds nothing. A decorator, default,
     annotation, base or class keyword runs in the scope around its function
     or class, as does a comprehension's first iterable; the rest of a
     function, class body or comprehension runs in its own scope.
@@ -310,16 +375,23 @@ def _builtin_lens(tree: ast.Module, registry: str) -> set[int]:
     while work:
         node, scope = work.pop()
         if (
-            isinstance(node, ast.Attribute)
-            and node.attr == "len"
-            and not isinstance(node.ctx, ast.Load)
-            # An annotation with no value stores nothing.
-            and id(node) not in bare
-        ) or (
-            # A type parameter binds in a scope of its own, which this walk
-            # does not model, so one named ``len`` counts everywhere.
-            type(node).__name__ in ("TypeVar", "ParamSpec", "TypeVarTuple")
-            and getattr(node, "name", None) == "len"
+            (
+                isinstance(node, ast.Attribute)
+                and node.attr == "len"
+                and not isinstance(node.ctx, ast.Load)
+                # An annotation with no value stores nothing.
+                and id(node) not in bare
+            )
+            or (
+                # A type parameter binds in a scope of its own, which this
+                # walk does not model, so one named ``len`` counts everywhere.
+                type(node).__name__ in ("TypeVar", "ParamSpec", "TypeVarTuple")
+                and getattr(node, "name", None) == "len"
+            )
+            # A function takes its builtins from the module's
+            # ``__builtins__`` when it is defined, so any use of that name
+            # counts.
+            or "__builtins__" in _identifiers(node)
         ):
             return set()
         _binds_len_in(node, scope, module, bare)
@@ -342,6 +414,8 @@ def _builtin_lens(tree: ast.Module, registry: str) -> set[int]:
             ):
                 if argument is None:
                     continue
+                if argument.arg == "__builtins__":
+                    return set()
                 if argument.arg == "len":
                     inner.binds_len = True
                 if argument.annotation is not None:
@@ -401,36 +475,38 @@ def _metaclass_values(keyword: ast.keyword) -> list[ast.expr]:
     """What a class keyword may pass as the class's metaclass.
 
     ``metaclass=`` passes its value. A ``**`` unpacking of a dict display
-    whose keys are all string literals passes only its ``"metaclass"``
-    value: the other keys go to the bases' ``__init_subclass__`` as
-    arguments, which the checker trusts. Any other unpacking may pass one, so
-    all of it counts.
+    whose keys are all string literals passes only its last ``"metaclass"``
+    value, as the display keeps the last value of a repeated key: the other
+    keys go to the bases' ``__init_subclass__`` as arguments, which the
+    checker trusts. Any other unpacking may pass one, so all of it counts.
     """
 
     if keyword.arg is not None:
         return [keyword.value] if keyword.arg == "metaclass" else []
     value = keyword.value
     if isinstance(value, ast.Dict):
-        literal: list[tuple[str, ast.expr]] = []
+        literal: dict[str, ast.expr] = {}
         # No zip(strict=): the checker keeps to Python 3.9.
         for index, key in enumerate(value.keys):
-            item = value.values[index]
             if not (isinstance(key, ast.Constant) and isinstance(key.value, str)):
                 return [value]
-            literal.append((key.value, item))
-        return [item for name, item in literal if name == "metaclass"]
+            literal[key.value] = value.values[index]
+        return [literal["metaclass"]] if "metaclass" in literal else []
     return [value]
 
 
-def _implicit_callees(node: ast.AST, registry: str) -> list[ast.expr]:
+def _implicit_callees(
+    node: ast.AST, registry: str, builtin_lens: Collection[int] = frozenset()
+) -> list[ast.expr]:
     """What Python may call at a statement with no call in the source.
 
     It calls each decorator with what it decorates, and a class's metaclass
     to build the class (see :func:`_metaclass_values`). A ``raise`` calls its
     exception or cause
     when that is a class, so each counts unless it is a call whose callee
-    does not name the registry: ``ValueError(...)`` returns the exception
-    raised, and the call's own callee is checked as any call's is.
+    does not name the registry (``builtin_lens`` as in :func:`_mentions`):
+    ``ValueError(...)`` returns the exception raised, and the call's own
+    callee is checked as any call's is.
     """
 
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -444,7 +520,10 @@ def _implicit_callees(node: ast.AST, registry: str) -> list[ast.expr]:
             part
             for part in (node.exc, node.cause)
             if part is not None
-            and not (isinstance(part, ast.Call) and not _mentions(part.func, registry))
+            and not (
+                isinstance(part, ast.Call)
+                and not _mentions(part.func, registry, builtin_lens)
+            )
         ]
     return []
 
@@ -564,12 +643,9 @@ def _changes_anywhere(
             and callee.value.id == registry
         ):
             return callee.attr not in _READ_ONLY_METHODS
-        # A read of the new dict that registry.copy() returns.
-        if (
-            isinstance(callee, ast.Attribute)
-            and callee.attr in _READ_ONLY_METHODS
-            and _is_bare_copy(callee.value, registry)
-        ):
+        # A method of the new dict that registry.copy() returns changes that
+        # dict at most; what the method returns is checked where it is used.
+        if isinstance(callee, ast.Attribute) and _is_bare_copy(callee.value, registry):
             return False
         # The arguments are outside the callee, so a call that receives the
         # registry or an entry is not refused (see the module docstring).
@@ -629,7 +705,7 @@ def _other_writes(tree: ast.Module, registry: str, assignment: ast.stmt) -> list
         # callee that does, reported at its own line.
         lines.update(
             callee.lineno
-            for callee in _implicit_callees(node, registry)
+            for callee in _implicit_callees(node, registry, builtin_lens)
             if _mentions(callee, registry, builtin_lens)
         )
     return [
