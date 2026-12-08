@@ -395,10 +395,14 @@ call to the same command with `--promote`, and withdrawing one is
 its `withdrawn` flag through the same release writer. Each US builder writes its build to
 `releases/<release>/`, except the national builder, whose build has no tier:
 it builds into `<out>/build/` and stops at `<out>/build_record.json`, printing
-the commands that certify the build. `tools/certify_us_national_build.py`
+the commands that certify the build. `tools/certify_build.py`
 chooses the tier (certified, or `--evidence-release`), runs the release's
 post-export checks, places the build in that tier's release directory, writes
-the manifests and prints both commands (microcosm#1585 item 11). The ACS
+the manifests and prints both commands (microcosm#1585 item 11). On a UK
+national build, in the folder `tools/run_uk_cut.py` builds it in, the same
+command runs the UK certification and then assembles the release directory.
+Both countries' release directories carry the same `release_certification.json`
+(kind `microcosm_release_certification`). The ACS
 package stage prints both commands itself.
 A spec country's transport build (BE's releases) goes through
 `tools/assemble_spec_release_dir.py`, which reads the build's `--out` folder,
@@ -479,7 +483,13 @@ with `tools/compare_us_sample_builds.py`. Running it starts two data builds,
 so it needs the operator's go-ahead; see the runbook's "Comparing two
 commits".
 
-The US fiscal-refresh builder scores its written H5 in household batches,
+The US fiscal-refresh builder compiles its targets, and its export audit
+the export's, and runs its five population-wide input runs in the shared
+worker pool when the machine has room, unless
+`MICROCOSM_BUILD_ENGINE_WORKERS=serial` (see [the release build
+rule](us-release-build-rule.md#target-compilation-in-the-worker-pool) and
+[its input runs](us-release-build-rule.md#input-runs-in-the-worker-pool)).
+It scores its written H5 in household batches,
 with the reform passes in the shared worker pool unless
 `MICROCOSM_POST_EXPORT_WORKERS=serial`
 (see [the release build rule](us-release-build-rule.md#post-export-scoring)).
@@ -523,7 +533,7 @@ Before a release rerun, run the small-H5 guard sweep described in
 That fixture check is separate from full-export timing and release
 certification.
 A US national build stops before its post-export checks; certify it with
-`tools/certify_us_national_build.py <out>` only when it is to be published
+`tools/certify_build.py <out>` only when it is to be published
 (the release build rule's
 [Build, then certify](us-release-build-rule.md#build-then-certify)). A build
 has no tier: certification chooses it, and `--evidence-release` with an owner
@@ -637,6 +647,21 @@ choose the 2023 column explicitly. See [the vintage investigation](us-county-202
 A source-enrichment publisher claim widens the range
 consumers accept, not what was checked: the bundle's
 `compatibility.claim_measurement` names the one version the probe measured.
+
+The ACS local-area chain produces `employer_sponsored_insurance_premiums` on
+its ACS spine itself (microcosm#454): the staging build
+(`tools/build_us_acs_multispine_base.py`) transfers it from the donor
+release's ASEC observations and holds it to the donor rows' premium per unit
+of household mass, and both ESI premium gates run on the staging frame and
+again in finalize on the calibrated artifact. A donor built before the
+`meps_esi_premiums` stage is refused. `--allow-esi-premium-gaps`, on the
+staging tool and the release tool, is for diagnostic builds only: it records a
+red verdict in the staging summary and the gate report instead of failing.
+Modal staging plans cannot pass it. The lane's calls to the ESI gates pass
+`allow_transferred_rows=True`; the base build and the fiscal-refresh release
+tool keep the default, which refuses any row without the raw ASEC coverage
+fields, so do not pass it on those paths. See
+[the ESI premium note](us-esi-employer-premiums.md#acs-local-releases).
 
 A US release or release-gate preflight that receives a multispine pool through
 `--base-h5` must authenticate its sibling terminal manifest. A current stacked

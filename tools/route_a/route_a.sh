@@ -10,7 +10,7 @@
 # minutes, not hours. A build has no tier. --certify (or ROUTE_A_CERTIFY=1)
 # on the same RUN_ROOT then certifies that build at the tier
 # ROUTE_A_CERTIFY_TIER chooses (the release's post-export checks and its
-# manifests, tools/certify_us_national_build.py), runs the preflights (no Hub
+# manifests, tools/certify_build.py), runs the preflights (no Hub
 # reads; the publisher's simulates the build in a uv environment it installs
 # from PyPI), and leaves publication to Max (microcosm#1585 item 11). A build
 # that failed its release gates is kept, and only
@@ -169,6 +169,9 @@ esac
 [ -z "${MICROCOSM_EMITTER_COMMAND+set}" ] || export MICROCOSM_EMITTER_COMMAND
 # Certification reads its post-export scoring workers from its environment.
 [ -z "${MICROCOSM_POST_EXPORT_WORKERS+set}" ] || export MICROCOSM_POST_EXPORT_WORKERS
+# The release reads its target compilation and input-run workers from its
+# environment.
+[ -z "${MICROCOSM_BUILD_ENGINE_WORKERS+set}" ] || export MICROCOSM_BUILD_ENGINE_WORKERS
 # Every build stage reads its memory budget and core limit from its environment
 # (tools/load_host_resources.py; the build commands' --memory-budget and
 # --max-cores).
@@ -454,8 +457,8 @@ check_commit() {  # $1 = build ref, $2 = preflight ref; fills COMMIT_BLOCKERS/CO
   # refused before the build: check_flags.py refuses a source without
   # _certify_parser even when the tier passes no flag (review of #1681).
   # shellcheck disable=SC2086 # flags are a whitespace-separated option list
-  if ! git -C "$MAIN" cat-file -e "$full:tools/certify_us_national_build.py" 2>/dev/null; then
-    COMMIT_BLOCKERS+=("tools/certify_us_national_build.py is absent at $full, so its build could not be certified")
+  if ! git -C "$MAIN" cat-file -e "$full:tools/certify_build.py" 2>/dev/null; then
+    COMMIT_BLOCKERS+=("tools/certify_build.py is absent at $full, so its build could not be certified")
   elif git -C "$MAIN" show "$full:tools/build_us_fiscal_refresh_release.py" | \
       "$PYTHON" "$SCRIPT_DIR/check_flags.py" --in-function _certify_parser $CERTIFY_FLAGS; then
     COMMIT_NOTES+=("certification parser at $full declares every flag the driver passes ($ROUTE_A_CERTIFY_TIER tier)")
@@ -656,7 +659,7 @@ certify_command() {
     ;;
   *) fail "ROUTE_A_CERTIFY_TIER must be certified or evidence" ;;
   esac
-  CERTIFY_ARGV=("${launcher[@]}" "$W/.venv/bin/python" -B tools/certify_us_national_build.py
+  CERTIFY_ARGV=("${launcher[@]}" "$W/.venv/bin/python" -B tools/certify_build.py
     "$REL_OUT" ${staging[@]+"${staging[@]}"} ${tier[@]+"${tier[@]}"})
 }
 
@@ -1469,7 +1472,7 @@ json.dump({
         "publishable. A build has no tier. To check it first, rerun this "
         "driver with --probe; to certify it, rerun it with --certify on the "
         "same RUN_ROOT (ROUTE_A_CERTIFY_TIER chooses the tier), or run "
-        "tools/certify_us_national_build.py on build_dir."
+        "tools/certify_build.py on build_dir."
     ),
 }, open(out, "w"), indent=1)
 EOF

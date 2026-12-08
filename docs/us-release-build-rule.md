@@ -71,13 +71,80 @@ A US national build and its certification are two steps (microcosm#1585 item
   publishable: its own directory, `<out>/build/`, holds the calibration
   diagnostics and the gate evidence, but no manifest, and the H5 and the
   calibration weights are in `<out>/artifacts/`.
-- **Certification** (`tools/certify_us_national_build.py <out>`) runs from the
+- **Certification** (`tools/certify_build.py <out>`) runs from the
   record: the reform-coverage smoke, reform validation, demographics and the
   holdouts on the written H5, then source coverage and take-up participation,
-  then both manifests. It needs the build's directory, a checkout of the
-  build's commit (or of a later commit, as below), the packages the build ran
-  on and, where the build staged, its staging credential; it needs none of the
-  build's raw inputs.
+  then a comparison with a build of the national release, then both
+  manifests. It needs the build's directory, a checkout of the build's commit
+  (or of a later commit, as below), the packages the build ran on, the feed
+  the build was calibrated with and, where the build staged, its staging
+  credential; it needs none of the build's other raw inputs.
+- **The comparison.** Certification scores the build and a build of the
+  national release on the target registry compiled from the build's feed with
+  its target-period options (`age_targets`, `allow_unaged_dollar_targets`),
+  with `tools/score_us_release_head_to_head.py`. Every compiled target is
+  scored, including any the build's `--target-surface` left out of
+  calibration, but not FSA's student loan targets, which only a
+  `--scf-education-debt` build compiles: the scoring tool takes no option that
+  adds or removes targets. It reports each build's weighted loss and how many
+  targets each fits more closely.
+  - **Where it runs.** On the shared worker pool with the post-export checks'
+    worker count, per-worker memory cap and replacement interval. A worker
+    holds one household slice at a time, read from a file in the post-export
+    batch directory, never the whole build, and scores the targets of at most
+    one JCT tax-expenditure reform at a time, so it builds at most one
+    reformed tax-benefit system, as a post-export reform unit does. Workers
+    are handed certification's policyengine-us lock check, and certification
+    releases each build's frame once its slice files are written. A unit
+    over the cap runs once more in a new worker, then stops certification.
+    With `MICROCOSM_POST_EXPORT_WORKERS=serial` the scoring tool's own
+    command scores it in a separate process, under the tool's 20 GiB check
+    of that process's own peak.
+  - **Measured worker memory** (2026-12-05, microcosm#1889). The national
+    release's current build, `populace-us-2024-spm-20260915` (57,240
+    households, so 29 slices of 2,000), was scored on the registry compiled
+    from the pinned feed (`chronicle_feed.json`, Chronicle `41b2fb2`: 31,747
+    targets in 14 chunks), with policyengine-us 2.145.3, on macOS. For each
+    of three chunks, one new worker, handed the lock check, scored the
+    build's first two slices, and the pool read its memory as the cap does,
+    every 0.1 seconds. Peaks: 2.87 GiB for a chunk of 8,192 targets and no
+    reform; 3.68 GiB for 7,161 targets and the SALT deduction reform; 3.53
+    GiB for one target and the child and dependent care reform. All are
+    under the 6 GiB cap at batches of up to 2,000 households. On macOS the
+    pool reads the process's physical footprint; on Linux it reads resident
+    plus swapped memory, so a Linux worker's reading can differ. A candidate
+    build with more columns than this build has not been measured.
+  - **Running time.** Scoring adds hours to certification. Each chunk runs a
+    baseline simulation of every slice of both builds, and a chunk that
+    holds a reform's targets also runs that reform. The one-reform rule
+    gives the registry above 14 chunks where 4 would hold its targets: 10
+    more chunks, each of one reform target, so about 290 more slice units for
+    each build. Measured on macOS, a slice unit took 80 to 215 seconds, the
+    first in each new worker the longest, since it imports the engine; the
+    pool divides the units among its workers.
+  - **The build it compares with** is the national release's current build
+    when certification starts, or any listed build that is not withdrawn,
+    named with `--reference-build <build>`, at either tier; never the build
+    being certified. Offline mode (`HF_HUB_OFFLINE`) is refused, since a
+    cached `releases.json` can name a build that is no longer current. Where
+    its H5 records the congressional-district crosswalk it was built with,
+    that must be the build's, checked before the post-export checks.
+  - **The feed** is the path the build recorded, or `--ledger-facts <feed>`,
+    refused unless its facts have the SHA-256 the build recorded.
+  - **What is recorded.** The comparison sets no threshold. The
+    certification record, `release_certification.json`, names it in its
+    `comparison`: the build compared with and how it was chosen
+    (`reference`), and the scorecard (`report`), which is
+    `us_certification_comparison.json` in the release directory, with its
+    SHA-256. Its US part's `comparison_summary` keeps each build's weighted
+    loss and how many targets each fits more closely. The release manifest
+    declares the scorecard, and the release contract then requires the
+    record to name it. The scorecard is kept in
+    `<out>/certification_comparison/`, and a rerun reuses it when it scored
+    the same two builds, feed, crosswalk and target options at the same
+    commit.
+  - **Failures.** A failure to download, check or score stops certification
+    before the manifests, and is not added to `certification_failures.json`.
 - **The tier** (microcosm#1585 item 11). A build is just a build, with no
   tier: its ID never carries the `-evidence-` segment, and it records every
   release-gate failure and writes its H5 and record. Certification chooses the
@@ -121,11 +188,13 @@ A US national build and its certification are two steps (microcosm#1585 item
   and the standing evidence owners register, which is the US sign-off: a new
   owner there lets a failed build be certified as evidence without a rebuild.
   Any other change is refused, naming its paths. Both manifests keep the
-  build's commit in `code`, which the release contract reads, and gain an
-  additive `certification` block beside it: the tier, the certifying commit
-  (`certification.code.git_commit`), the paths changed since the build's,
-  the build record's ID and digest and, at the evidence tier, the digests of
-  the owner registers it read.
+  build's commit in `code`, which the release contract reads. The
+  certification record beside them, `release_certification.json` (kind
+  `microcosm_release_certification`, the record a certified UK build carries
+  too), names the tier, the certifying commit (`code.git_commit`), the
+  build's commit (`build_commit`), the paths changed since the build's
+  (`changed_since_build`), the build's ID and its record's digest and, at the
+  evidence tier, the digests of the owner registers it read.
 - **Why.** On the 30 September and 24 October Route A builds, the work after
   calibration took 28.3 h of 33.0 h and 52.8 h of 56.5 h
   (`timing.elapsed_through_calibration_seconds` against
@@ -169,9 +238,12 @@ A US national build and its certification are two steps (microcosm#1585 item
   again: `microcosm-publish-release-build` runs those checks again for it,
   after a fix to the file or the contract at fault, and takes
   `--allow-incomplete-reform-validation` and `--allow-missing-staging`.
-  Certification adds that attempt to `certification_failures.json`, so the
-  kept manifests certify nothing for a later build: its files are no
-  reference. If that file cannot be written, certification removes the
+  Once they pass, it writes their record into the build manifest before it
+  uploads the build, naming itself as the command and listing the overrides
+  it was given with the ones certification was given.
+  Certification adds that attempt to `certification_failures.json`, so until
+  then the kept manifests certify nothing for a later build: its files are
+  no reference. If that file cannot be written, certification removes the
   release manifest instead, so the certification is unfinished and may run
   again; if the removal fails too, its warning says to remove the release
   manifest by hand. An unfinished certification's build counts as one
@@ -181,10 +253,11 @@ A US national build and its certification are two steps (microcosm#1585 item
   finishes. Removing both manifests by hand is the only way to certify the
   build again, and that scores it again; it works only at the same tier,
   since an evidence certification needs a build whose release checks failed
-  and the certified tier refuses such a build. Upload writes nothing into
-  the build's directory, so the attempt stays after the build is published,
-  and the files in its `--out` stay no reference: a later build takes the
-  published copy of a file it needs as a reference.
+  and the certified tier refuses such a build. The attempt stays in
+  `certification_failures.json` after the build is published, but the
+  record of the checks that upload wrote makes the build count as certified,
+  so the files in its `--out` are a reference again, as the published copies
+  are.
   A build refuses an `--out` that holds a build awaiting
   certification or a certified build, and checks for a certified one again
   just before it writes the H5; a failed build's `--out` may be built into
@@ -507,6 +580,165 @@ and size and fetches them as it fetches the SIPP donor; the base stage verifies
 the digest it is given. `us/spec/sources.yaml` is generated from a sealed
 six-role receipt and does not change until a real build re-cuts it.
 
+## Target compilation in the worker pool
+
+The release build compiles its targets with one base pass of policyengine-us
+over the staged frame's household batches, which computes one household
+column per target, and one pass per JCT tax-expenditure reform the reform
+cache does not hold, which computes household `income_tax` with the reform's
+variable set to zero (11 reforms, so 12 passes). The build, and its export
+audit (`--audit-export-targets`), run these passes in the shared worker pool
+(`microcosm.build.worker_pool`, tracker task 2.3 · 1) when the machine has
+room; every other caller of `_materialize_target_frame` runs them in its own
+process, as before.
+
+- The build process writes each household batch once to its own file, with
+  the SHA-256 of its bytes (`microcosm.build.us_runtime.household_batch_files`,
+  which post-export scoring uses too), in a directory of its own inside
+  `target_compilation_batches/` in the build's `--out`. It removes the
+  directory when compilation ends or raises, or when the interpreter exits.
+  The next compilation in the same `--out` removes a directory that an
+  attempt that was killed left there, and nothing else.
+- The units are each base batch, then each run of 8 consecutive batches of
+  one reform (`target_compilation_units` in
+  `microcosm.build.us_runtime.target_compilation_pool`). A worker reads each
+  batch from its file and runs the serial loop's own per-batch code on it.
+  It builds policyengine-us's baseline system once, and keeps the rules of
+  the last reform it built until it gets a unit of another reform. It checks
+  a reform's behavioral-response parameters where it builds the reform's
+  rules, as the serial pass does.
+- The build process places each unit's values at its households' positions,
+  in unit order, as the serial loop does, and writes a reform's values to
+  the reform cache when the reform's last unit is placed. Reform values the
+  cache holds run no unit. A unit that fails on every attempt stops the pool
+  at once, so a reform whose last units finished but were not yet placed is
+  not written to the cache, where the serial loop would have written every
+  reform before the failing one; the next attempt compiles it again. The
+  target frame, the registry and the
+  compilation record are byte-identical to the serial loop's, apart from the
+  record's `target_compilation_workers` block.
+- An exception in a unit is returned to the build process with the unit's
+  result. The build process raises the first one in unit order with the
+  serial loop's exception class and message, chained to the worker's
+  traceback; a class it cannot rebuild becomes a `RuntimeError` naming it.
+  A worker that runs out of memory raises `MemoryError`, and its unit runs
+  again in a fresh worker; a unit that fails on every attempt raises
+  `WorkerPoolUnitError`.
+- Workers inherit the build process's environment, its thread variables
+  included; the pool adds the build process's policyengine-us lock-check
+  record, as post-export scoring's does. A worker is replaced only when its
+  memory footprint goes over its cap.
+- `MICROCOSM_BUILD_ENGINE_WORKERS` sets the workers
+  (`plan_target_compilation_workers`, Anthony's decisions of 5 December
+  2026, until task 2.6 · 2's planner replaces them). The same variable sizes
+  the input runs' pools (next section), each from its own formula:
+  - Unset, blank or `auto`: when compilation starts, room is the memory
+    budget less the build process's memory footprint, the base target
+    columns it fills (targets × households × 8 bytes) and 1 GiB for results
+    waiting. Workers are min(cores − 1, ⌊room ÷ W⌋, the units whose results
+    fit in that 1 GiB), at least one, with W post-export scoring's figure:
+    6 GiB for batches of up to 2,000 households and 8 GiB for larger ones.
+    A base unit's result is targets × the batch's households × 8 bytes,
+    about 98 MB for 6,102 targets at 2,000 households, so at most 10 units
+    run or wait with a result at once at that batch size (4 at 5,000), and
+    no more workers start than that. The build process frees each unit's
+    result before it asks the pool for the next, so the results it holds
+    are only those waiting. A batch whose one result is over 1 GiB (above
+    about 22,000 households at 6,102 targets) still runs one unit at a time,
+    and that result is held beyond the 1 GiB. With no room for one worker,
+    or a footprint that cannot be read, compilation runs in the build
+    process, as before, and the build prints why.
+  - A positive whole number: up to that many workers, whatever the formula
+    gives. The limit on units at once above still holds, so no more workers
+    start than it allows: a count of 12 runs at most 10 workers at
+    2,000-household batches. `serial`: every pass in the build process, as
+    before. Anything else stops the build as it starts, before it
+    compiles any target.
+  - Each worker is capped at max(W, room ÷ workers) of memory footprint.
+    Cores and the budget are post-export scoring's: the usable cores, at
+    most `--max-cores` (`MICROCOSM_MAX_CORES`), and `--memory-budget`
+    (`MICROCOSM_MEMORY_BUDGET`), 0.75 of memory by default.
+- The build prints the plan and sends it to telemetry as the
+  `target_compilation` stage's details (the export audit's as
+  `post_export_audit`'s). `calibration_diagnostics.json` records it under
+  `build.target_compilation.target_compilation_workers`, with the units and
+  what the pool did: worker starts, units completed, failed attempts, the
+  most live workers, the peak worker memory and the workers stopped over
+  their cap. The build record (`manifest.dropped`) and the build manifest
+  (`gates.target_compilation`) hold copies of the same record;
+  `tools/compare_us_sample_builds.py` ignores the block in all three as run
+  metadata.
+
+## Input runs in the worker pool
+
+Before calibration the release build runs policyengine-us over every
+household five times, one run after another, each over the frame the run
+before it left: December SSI candidate amounts (`uncapped_ssi`), the ACA
+source inputs, Medicaid eligibility, SNAP eligibility and the
+other-health-insurance premiums. After calibration it measures December SSI
+and Medicaid eligibility again, reusing the first runs' values for
+households whose inputs did not change; when that reuse is refused or its
+check fails, the run goes again over the whole export frame. The build runs
+each of these runs, and each whole-frame rerun, in the shared worker pool
+(tracker task 2.3 · 2) when the machine has room. Reruns over the
+households whose inputs changed, which the reuse hands over at most one
+batch at a time, a dry run (`--dry-run-gates-report`, which creates
+nothing under `--out`), and every other caller (the local-area build among
+them) run the batches in their own process, as before.
+
+- Each run's per-batch work is one function of the batch frame (in the
+  release tool, and `modeled_premium_batch` in
+  `microcosm.build.us_runtime.other_health_insurance`). It builds a fresh
+  engine on the batch, checks it for population-aggregate variables,
+  releases it and returns the batch's values with the IDs of its people,
+  tax units or SPM units. The run places each batch's values at those IDs
+  in its full table, in batch order, so the outputs are byte-identical
+  whether the batches ran in the build process or in the pool.
+- With the pool, the build process writes the run's household batches once
+  to files, with the SHA-256 of their bytes, in a directory of the run's
+  own inside `input_run_batches/` in the build's `--out`, and starts one
+  pool for the run; each unit is one batch. The directory goes when the run
+  ends or raises, or when the interpreter exits; the next run in the same
+  `--out` removes a directory that an attempt that was killed left there,
+  and nothing else. The other-health-insurance run builds one
+  PolicyEngine-US adapter, and each worker keeps its own copy for every
+  batch it runs.
+- An exception in a batch is returned to the build process, which raises
+  the first one in batch order with the class and message the run in the
+  build process would have raised, chained to the worker's traceback. A
+  worker that runs out of memory raises `MemoryError`, and its batch runs
+  again in a fresh worker; a batch that fails on every attempt raises
+  `WorkerPoolUnitError`. Workers inherit the build process's environment
+  and get its policyengine-us lock-check record, as compilation's do, and
+  are replaced only when over their cap.
+- `MICROCOSM_BUILD_ENGINE_WORKERS` sets each run's workers
+  (`plan_input_run_workers` in `microcosm.build.us_runtime.input_run_pool`,
+  Anthony's decisions of 5 and 7 December 2026, until task 2.6 · 2's
+  planner replaces them):
+  - Unset, blank or `auto`: when the run starts, room is the memory budget
+    less the build process's memory footprint and 1 GiB for the run's
+    results. Workers are min(cores − 1, ⌊room ÷ W⌋, the run's batches), at
+    least one, with W post-export scoring's figure: 6 GiB for batches of up
+    to 2,000 households and 8 GiB for larger ones, until a build measures
+    the runs' own. With one batch, no room for one worker, or a footprint
+    that cannot be read, the run stays in the build process and the build
+    prints why.
+  - A positive whole number: up to that many workers, at most one per
+    batch. `serial`: every run in the build process, as before. Anything
+    else stops the build as it starts.
+  - Each worker is capped at max(W, room ÷ workers) of memory footprint,
+    with the same cores and budget as compilation.
+- The build prints each run's plan and sends it to telemetry in the run's
+  stage (`ssi_take_up`, `source_inputs`, `medicaid_take_up`,
+  `snap_state_take_up`, `other_health_insurance_inputs`, and
+  `take_up_final_diagnostics` and `medicaid_final_diagnostics` for the
+  reruns) before any batch runs, and a pooled run's plan and what its pool
+  did once the pool has closed. `calibration_diagnostics.json` records
+  every run's `{"plan": ..., "pool": ...}` (`"pool"` is `null` for a run in
+  the build process) under `build.input_run_workers`, keyed by the run's
+  name (a rerun's with `_after_calibration` added).
+  `tools/compare_us_sample_builds.py` ignores that block as run metadata.
+
 ## Post-export scoring
 
 The reform-coverage smoke, reform validation and demographics score the written
@@ -526,10 +758,11 @@ one Microsimulation over the whole file.
   stops certification in every stage, the held-out reports included.
 - Certification's scorer keeps the files in a directory of its own inside
   `post_export_batches/` in the build's `--out`: about as much disk as the
-  export H5 itself, until the scorer closes. Placing a build for
-  certification removes the scorer directories a killed attempt left there
-  and keeps anything else, so two certifications of one `--out` must not run
-  at once.
+  export H5 itself, until the scorer closes. The comparison later keeps each
+  build's household slice files in a directory of its own there, while that
+  build is scored. Placing a build for certification removes the directories
+  a killed attempt left there and keeps anything else, so two certifications
+  of one `--out` must not run at once.
 - It refuses a file whose group units do not each nest in one household, or
   whose batches do not partition every entity, before any engine exists.
 - Batches hold at most `--maximum-microsim-batch-size` households (default
@@ -671,7 +904,7 @@ one Microsimulation over the whole file.
     process raises it when the stage asks for that pass, where the serial
     scorer would have raised, as an error with the worker's exception's class
     name and message, so a held-out report that records the error records the
-    same text. A changed batch file raises `PostExportBatchFileError`. A unit
+    same text. A changed batch file raises `HouseholdBatchFileError`. A unit
     that failed on every attempt (its worker ran out of memory, went over its
     cap or died) raises `WorkerPoolUnitError` in the stage that asks for it,
     even when it failed while workers were still running an earlier stage's
@@ -1085,7 +1318,7 @@ recorded checks: each one's verdict, failure lines and reason, the ones that
 failed, and the ones the build did not reach. A build without the flag writes
 no `sample` key, and its outputs are unchanged.
 
-No tier certifies a sample build: `tools/certify_us_national_build.py`
+No tier certifies a sample build: `tools/certify_build.py`
 refuses it with or without `--evidence-release`. Its files start no later
 build and are no check's reference, since a later build would otherwise
 calibrate a sample under an ID that claims none. The release refuses any
