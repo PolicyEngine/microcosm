@@ -271,6 +271,33 @@ RTI counts payrolled persons by the section of the PAYE scheme, and public
 bodies can sit in different sections on each side. This is not a held-out
 test: ASHE already showed the section pattern.
 
+Firm tax totals record and rule doubles. Tier 2 step T2 (opt-in,
+`--tax-totals-dir`, `uk_runtime/firm_tax_doubles.py` and
+`uk_runtime/firm_tax_totals.py`, status "assumed", role "check") adds
+`uk_firm_tax_totals` to the receipt. It holds the seven firm taxes under numpy
+copies of policyengine-uk 32c8e0a37's formulas for 2024, computed in its
+stored dtypes, beside official totals copied from held fixtures. On a
+committed fixture of 282 synthetic firms evaluated by policyengine-uk, the
+copies equal it bit for bit. On thinned builds their totals, components and
+section figures equal the policyengine-uk check to 1.2e-8, so later tax
+steps can read the record without running policyengine-uk. The step runs:
+weights and firm tables equal cell A exactly with and without it. On seeds
+42-44:
+
+- VAT is 1.03-1.05 of HMRC's all-band net liabilities, and 1.00-1.02 over
+  the six bands from the registration threshold up, which the solve targets.
+- Below the threshold, the frame's voluntary registrants pay £3.1bn, where
+  HMRC's band is a net repayment of £0.3bn.
+- Employer NIC is 0.88-0.89 of cash including Class 1A.
+- The apprenticeship levy is 0.56-0.58 of cash.
+- Employment Allowance cost is 1.79-1.80 of HMRC's, with claimants at 0.99.
+- Corporation tax is 0.99 of liabilities.
+- Business rates in England are 1.17 of net collectable.
+- No firm carries the bank flag, so the bank surcharge is 0 against £0.97bn.
+
+This is not a held-out test: the policyengine-uk results on the same builds
+showed these ratios.
+
 The other policyengine-uk firm inputs (capital expenditure, the other
 pay-distribution inputs and several flags) wait for sources.
 
