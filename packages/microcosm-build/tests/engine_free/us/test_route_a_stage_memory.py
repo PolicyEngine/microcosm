@@ -336,6 +336,73 @@ def test_the_check_prints_the_budget_and_each_pooled_stage_s_plan(capsys) -> Non
     ]
 
 
+def test_the_check_plans_certification_at_the_batch_size_its_build_recorded(
+    capsys, tmp_path: Path
+) -> None:
+    """A run that certifies a build already accepted plans certification at
+    the batch size that build recorded, as the certify stage plans it, and
+    not at the one the release arguments give: here, the larger batches
+    would not fit."""
+    record = _build_record(tmp_path, {"maximum_batch_size": 2_000})
+    small = {"MICROCOSM_MEMORY_BUDGET": "13GiB"}
+    release_arguments = "--release-args=--maximum-microsim-batch-size 5000"
+    returncode, _, err = _run(
+        capsys, "check", "certify", release_arguments, environment=small
+    )
+    assert returncode == 1
+    assert "There is no room for post-export scoring" in err
+
+    returncode, out, err = _run(
+        capsys,
+        "check",
+        "certify",
+        release_arguments,
+        "--build-record",
+        str(record),
+        environment=small,
+    )
+    assert returncode == 0, err
+    assert out.splitlines()[1:] == [
+        "certify: " + _planned(small, maximum_batch_size=2_000).describe()
+    ]
+
+
+def test_planner_modules_it_cannot_load_are_refused_in_one_message(
+    capsys, tmp_path: Path
+) -> None:
+    """A build worktree whose planner modules cannot be loaded gives the
+    driver one sentence to report, not a traceback."""
+    # This process has loaded the checkout's own modules, so a worktree's
+    # copy is refused, as any module that cannot be loaded is.
+    _stage_memory().load_build_modules(REPOSITORY)
+    modules = tmp_path / "packages" / "microcosm-build" / "src" / "microcosm" / "build"
+    modules.mkdir(parents=True)
+    (modules / "pool_planner.py").write_text("")
+    returncode, out, err = _run(capsys, "check", "certify", build_worktree=tmp_path)
+    assert returncode == 1
+    assert out == ""
+    assert err.startswith(
+        f"cannot load the pool planner from the build worktree {tmp_path}: "
+    )
+    assert len(err.splitlines()) == 1
+
+
+def test_a_cost_model_it_cannot_read_is_refused_in_one_message(
+    capsys, monkeypatch
+) -> None:
+    cost_model = _stage_memory().load_build_modules(REPOSITORY).stage_cost_model
+
+    def unreadable() -> None:
+        raise cost_model.StageCostModelError("the cost model is not JSON.")
+
+    monkeypatch.setattr(cost_model, "load_stage_cost_model", unreadable)
+    for arguments in (("check", "certify"), ("admission", "probe")):
+        returncode, out, err = _run(capsys, *arguments)
+        assert returncode == 1
+        assert out == ""
+        assert err == "the cost model is not JSON.\n"
+
+
 def test_a_build_commit_without_the_planner_has_no_stage_to_wait_for(
     capsys, tmp_path: Path
 ) -> None:

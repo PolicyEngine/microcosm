@@ -25,6 +25,8 @@ import types
 from collections.abc import Mapping
 from pathlib import Path
 
+import pytest
+
 from test_support.microcosm_build.route_a_driver import ROUTE_A_TOOLS
 
 GIB = 2**30
@@ -272,11 +274,15 @@ def test_the_supervisor_runs_a_stage_within_the_budget_under_no_fixed_limit(
     assert budget["memory_budget_bytes"] == int(budget["total_memory_bytes"] * 3 / 4)
 
 
-def test_the_supervisor_refuses_a_stage_whose_budget_setting_is_not_one(
-    monkeypatch, tmp_path: Path
+@pytest.mark.parametrize(
+    "setting", ["MICROCOSM_MEMORY_BUDGET", "MICROCOSM_MODAL_RESOURCES"]
+)
+def test_the_supervisor_refuses_a_stage_whose_budget_it_cannot_compute(
+    monkeypatch, tmp_path: Path, setting: str
 ) -> None:
-    """A budget that cannot be read stops the stage before it starts, and is
-    not an admission refusal, which the driver retries for hours."""
+    """A budget that cannot be computed, from any of the settings it reads,
+    stops the stage before it starts, and is not an admission refusal, which
+    the driver retries for hours."""
     _host_resources_from_file(monkeypatch, 500 * GIB)
     supervise = _load(monkeypatch, "supervise.py")
 
@@ -285,16 +291,58 @@ def test_the_supervisor_refuses_a_stage_whose_budget_setting_is_not_one(
         tmp_path,
         supervise,
         argv=["true"],
-        env={"MICROCOSM_MEMORY_BUDGET": "lots"},
+        env={setting: "lots"},
     )
 
     assert returncode == 1
     result = json.loads((out / "RESULT.json").read_text())
     assert result["status"] == "FAIL"
-    assert result["refusal"] == "MEMORY_BUDGET_SETTING"
+    assert result["refusal"] == "RESOURCE_BUDGET_ERROR"
+    assert setting in result["error"]
+    assert not (out / "COMMAND.json").exists()
+    assert not (out / "PID.json").exists()
+
+
+def test_the_supervisor_refuses_a_config_that_sets_a_resident_memory_limit(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """A config written for the resident memory limit the supervisor no
+    longer reads, such as the procedures of the 18 October rerun record, is
+    refused before the stage starts, rather than run under the budget without
+    a word."""
+    _host_resources_from_file(monkeypatch, 500 * GIB)
+    supervise = _load(monkeypatch, "supervise.py")
+
+    returncode, out = _supervise(
+        monkeypatch,
+        tmp_path,
+        supervise,
+        argv=["true"],
+        limits=_limits(rss_bytes=32 * GIB),
+    )
+
+    assert returncode == 1
+    result = json.loads((out / "RESULT.json").read_text())
+    assert result["status"] == "FAIL"
+    assert result["refusal"] == "RSS_LIMIT_NOT_READ"
+    assert "rss_bytes" in result["error"]
     assert "MICROCOSM_MEMORY_BUDGET" in result["error"]
     assert not (out / "COMMAND.json").exists()
     assert not (out / "PID.json").exists()
+
+
+def test_a_build_module_is_loaded_from_one_directory_per_process(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """The tools load each build module once per process, and refuse to load
+    it again from another checkout, whose figures could differ."""
+    loaded = _build_module(monkeypatch, "host_resources")
+    from load_host_resources import load_build_module
+
+    assert load_build_module("host_resources") is loaded
+    (tmp_path / "host_resources.py").write_text("")
+    with pytest.raises(ImportError, match="already loaded"):
+        load_build_module("host_resources", tmp_path)
 
 
 def _sample_once(

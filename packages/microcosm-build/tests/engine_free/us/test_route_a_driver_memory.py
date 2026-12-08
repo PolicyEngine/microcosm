@@ -77,17 +77,24 @@ def _run_script(
 
 @pytest.mark.parametrize("setting", ["RELEASE_RAM_GIB", "SAMPLE_RAM_GIB"])
 @pytest.mark.parametrize("arguments", [(), ("--sample",)])
+@pytest.mark.parametrize("where", ["settings file", "environment"])
 def test_the_driver_refuses_the_memory_settings_it_no_longer_reads(
-    tmp_path: Path, setting: str, arguments: tuple[str, ...]
+    tmp_path: Path, setting: str, arguments: tuple[str, ...], where: str
 ) -> None:
-    """A settings file that still sets the free memory a stage waits for is
-    refused, naming what decides it now, before the run root is made."""
+    """A settings file or an environment that still sets the free memory a
+    stage waits for is refused, naming what decides it now, before the run
+    root is made."""
     sample = {
         "SAMPLE_BASE_H5": "/fixture/base-out/base.h5",
         "SAMPLE_BASE_SHA": "a" * 64,
     }
+    retired = {setting: "8"}
     result = run_driver_settings(
-        tmp_path, {setting: "8", **sample}, "\necho PASSED\n", arguments
+        tmp_path,
+        {**sample, **(retired if where == "settings file" else {})},
+        "\necho PASSED\n",
+        arguments,
+        environment=retired if where == "environment" else None,
     )
     assert result.returncode == 64, result.stdout.decode() + result.stderr.decode()
     refusal = result.stderr.decode()
@@ -155,9 +162,11 @@ def _write_configs(
     source = _driver_source()
     script = "set -u\n" + _shell_settings(settings) + _driver_helpers()
     # write_config's own Python has lines that start with a brace, so it is
-    # read from the line that starts stage_memory_bytes to stage_done.
+    # read from the line that starts stage_memory_bytes to the next function.
     script += source[
-        source.index("stage_memory_bytes() {") : source.index("stage_done() {")
+        source.index("stage_memory_bytes() {") : source.index(
+            "wait_prior_supervisor() {"
+        )
     ]
     script += calls
     return _run_script(script, {**BUILD_MAC, **(environment or {})}), run
@@ -269,7 +278,7 @@ def test_a_stage_that_waits_for_no_memory_starts_at_once(tmp_path: Path) -> None
 def _run_check(tmp_path: Path, settings: dict[str, str], stub_exit: int = 0):
     """Run the driver's check of the run's pooled stages, with a stage memory
     command that records its arguments, prints a plan, and exits
-    ``stub_exit``."""
+    ``stub_exit``. The run directory is ``tmp_path / "run"``."""
     source = _driver_source()
     start = source.index(RUN_CHECK)
     end = source.index("# --- 2. Wait for the overnight chain")
@@ -283,6 +292,8 @@ def _run_check(tmp_path: Path, settings: dict[str, str], stub_exit: int = 0):
     )
     every = {
         "RUN_ROOT": str(tmp_path),
+        "RUN": str(tmp_path / "run"),
+        "BUILT_FAILED_GATES_RC": "3",
         "LOG": str(tmp_path / "route_a.log"),
         "PY": sys.executable,
         "W": "/fixture/worktree",
@@ -295,6 +306,7 @@ def _run_check(tmp_path: Path, settings: dict[str, str], stub_exit: int = 0):
         **settings,
     }
     script = "set -u\n" + _shell_settings(every) + _driver_helpers()
+    script += _function("stage_done") + "\n" + _function("result_accepted") + "\n"
     script += source[start:end] + "echo CHECKED\n"
     result = _run_script(script)
     arguments = json.loads(called.read_text()) if called.exists() else None
@@ -326,6 +338,89 @@ def test_the_driver_plans_every_pooled_stage_the_run_will_start(
         "--release-args=--maximum-microsim-batch-size 2000",
     ]
     assert "certify: a plan" in (tmp_path / "route_a.log").read_text()
+
+
+def _accept(run: Path, stage: str) -> None:
+    (run / f"{stage}-sup").mkdir(parents=True, exist_ok=True)
+    (run / f"{stage}-sup" / "ACCEPTED").write_text("returncode=0\n")
+
+
+def _accepted_build(run: Path, accepted_by: str) -> Path:
+    """An accepted release whose build record is on disk: accepted by this
+    driver (its ``ACCEPTED`` file) or finished by the supervisor of an
+    earlier, stopped driver (its ``RESULT.json`` alone)."""
+    supervisor = run / "release-sup"
+    supervisor.mkdir(parents=True)
+    (supervisor / "COMMAND.json").write_text(
+        json.dumps({"argv": ["python", "build", "--release-id", "build-1"]})
+    )
+    if accepted_by == "driver":
+        (supervisor / "ACCEPTED").write_text("returncode=0\n")
+    else:
+        (supervisor / "RESULT.json").write_text(
+            json.dumps({"refusal": None, "returncode": 0}, indent=1)
+        )
+    record = run / "release-out" / "build-1" / "build_record.json"
+    record.parent.mkdir(parents=True)
+    record.write_text("{}")
+    return record
+
+
+@pytest.mark.parametrize("accepted_by", ["driver", "earlier supervisor"])
+def test_a_run_that_certifies_an_accepted_build_plans_at_its_recorded_batch_size(
+    tmp_path: Path, accepted_by: str
+) -> None:
+    """Certification of an accepted build is planned at the start as at its
+    own stage: at the batch size its build record holds."""
+    record = _accepted_build(tmp_path / "run", accepted_by)
+    result, arguments = _run_check(
+        tmp_path, {"ROUTE_A_CERTIFY": "1", "CERTIFY_ONLY": "1"}
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert arguments == [
+        "--build-worktree",
+        "/fixture/worktree",
+        "check",
+        "certify",
+        "--release-args=--maximum-microsim-batch-size 2000",
+        "--build-record",
+        str(record),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("settings", "accepted", "stages"),
+    [
+        (
+            {"ROUTE_A_CERTIFY": "1"},
+            ["base", "release-dry-run", "certify"],
+            # The dry run runs again whenever the release does, for the
+            # settings the release will run with.
+            ["release-dry-run", "release"],
+        ),
+        ({}, ["base", "release"], []),
+        ({"MODE": "probe", "CERTIFY_ONLY": "1"}, ["release", "probe"], []),
+    ],
+)
+def test_a_stage_an_earlier_run_accepted_is_not_planned(
+    tmp_path: Path,
+    settings: dict[str, str],
+    accepted: list[str],
+    stages: list[str],
+) -> None:
+    """A rerun plans only the stages it will start: one accepted earlier is
+    kept, not started again."""
+    for stage in accepted:
+        _accept(tmp_path / "run", stage)
+    result, arguments = _run_check(tmp_path, settings)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert arguments == [
+        "--build-worktree",
+        "/fixture/worktree",
+        "check",
+        *stages,
+        "--release-args=--maximum-microsim-batch-size 2000",
+    ]
 
 
 def test_the_driver_refuses_a_run_the_planner_refuses(tmp_path: Path) -> None:
