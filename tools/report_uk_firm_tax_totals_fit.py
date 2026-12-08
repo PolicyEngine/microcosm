@@ -444,7 +444,10 @@ def peuk_check(results: list, builds: Path) -> dict:
         sections = pd.read_csv(check / "baseline_by_section.csv").set_index("section")
         rows = []
         for key, entry in record["totals"].items():
-            if key not in baseline or entry["value"] is None:
+            if key not in baseline:  # a pre-registered total the check lacks
+                rows.append(("total", key, entry["value"], None, math.inf, False))
+                continue
+            if entry["value"] is None:
                 continue
             floor = (
                 0.01
@@ -492,6 +495,8 @@ def peuk_check(results: list, builds: Path) -> dict:
             ("levy", "total"): ("levy", "total"),
             ("levy", "payers"): ("levy", "payers"),
             ("levy", "public_body_levy"): ("levy", "public_body_levy"),
+            # diag_taxes.json names it for the levy threshold (paybill over £3m).
+            ("levy", "paybill_of_payers"): ("levy", "paybill_of_firms_over_3m"),
             ("rates", "gross"): ("rates", "gross"),
             ("rates", "small_business_rate_relief"): (
                 "rates",

@@ -257,8 +257,8 @@ def test_the_doubles_refuse_inputs_they_do_not_model() -> None:
 def test_nothing_else_moves(pair) -> None:
     # R3: same firm table; receipts differ only in the two new keys.
     ref, step = pair
-    pd.testing.assert_frame_equal(ref["table"], step["table"])
-    pd.testing.assert_frame_equal(_written(ref), _written(step))
+    pd.testing.assert_frame_equal(ref["table"], step["table"], check_exact=True)
+    pd.testing.assert_frame_equal(_written(ref), _written(step), check_exact=True)
     stripped = copy.deepcopy(step["receipt"])
     del stripped[KEY]
     del stripped["inputs"]["tax_totals"]
