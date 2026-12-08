@@ -199,6 +199,33 @@ def _gates_manifest_payload(gates: GatesManifest) -> dict[str, object]:
     }
 
 
+def _gates_binding_payload(gates: GatesManifest) -> dict[str, object]:
+    """The manifest a graph node carries as a parameter:
+    :func:`_gates_manifest_payload` without each gate's notes.
+
+    A gate node declares the manifest it will evaluate, and its kernel builds
+    the manifest again from the package and compares the two. Nothing reads a
+    note from the parameter, and the notes are most of the manifest's
+    length, which a graph schema bounds (microcosm#1815). A gate's id, check,
+    phase, criticality and parameters stay, so the parameter still states the
+    executable contract in full.
+
+    The notes stay bound elsewhere: a report's manifest digest is taken over
+    :func:`_gates_manifest_payload`, notes included, and a country keys its
+    gate kernels on its packaged resources, the gate declarations among them,
+    so an edit to a note still re-keys them.
+    """
+
+    payload = _gates_manifest_payload(gates)
+    return {
+        **payload,
+        "gates": [
+            {key: value for key, value in gate.items() if key != "notes"}
+            for gate in payload["gates"]
+        ],
+    }
+
+
 # ---------------------------------------------------------------------------
 # Evidence and bindings
 # ---------------------------------------------------------------------------

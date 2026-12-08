@@ -120,17 +120,18 @@ from test_support.microcosm_build.uk_spi_forest_release import (
 # ---------------------------------------------------------------------------
 
 #: Recorded from the SPI stage with scikit-learn 1.9.1 (microcosm#1893), with
-#: ``python -m test_support.microcosm_build.uk_spi_forest_release``. Linux
-#: x86_64 is not recorded.
+#: ``python -m test_support.microcosm_build.uk_spi_forest_release``, and the
+#: receipts' again with the gift anchor's basis text, which says that its
+#: factors are clone 0's (microcosm#1815). Linux x86_64 is not recorded.
 _RECORDED_DIGESTS: dict[tuple[str, str], dict[str, dict[str, str]]] = {
     ("Darwin", "arm64"): {
         "in_sample": {
             "person": "211e7671ddc0de9acaafea8a9c3e29977f29a9997d225436df80904c8c490773",
-            "receipts": "ddd3947cd0598520b6c2e71bfbcd2d821665bf9da018318ca86947e9560d18bb",
+            "receipts": "95ada200a19fdce1f0e41f1dcd9015ab4a4183fc0ccf198956c5c1a0a4d4dea1",
         },
         "cross_fitted_levels": {
             "person": "cf62d8a754218d47a76226eb1dda4bff1399054ce74bcd3dc3d034a0d21a7135",
-            "receipts": "cc9a617cbedd6af38f403a19da7b4727f486ab04ebad97a8bc5a27c8460f3eb9",
+            "receipts": "2080867d12d3ca20223b43689cbce0d60c593f9abd2943bb4203b85cd0ccb863",
         },
     },
 }
