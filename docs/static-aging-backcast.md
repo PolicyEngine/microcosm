@@ -38,10 +38,16 @@ such as bounded raking or added margins, plug in the same way.
   quantity's metrics.
 - **Fitted rows are not evidence.** Every actual names its statistical series
   (`Actual.series`, a stable identifier, never a URL) and its kind
-  (`Actual.kind`: an `outturn` or a `projection`). Every input names its
-  series too, and says whether its target-year value is a projection: the
-  demographic cells, the population and each national total, by slot in
-  `ProjectionInputs.projected_inputs`. A method that brings its own cells
+  (`Actual.kind`: an `outturn` or a `projection`). Every input but an
+  index names its series too, and every input says whether its target-year
+  value is a projection: the demographic cells, the population, each
+  national total and each index, by slot in
+  `ProjectionInputs.projected_inputs`. Each national total also
+  declares its statistic: the columns whose sum it measures
+  (`ProjectionInputs.total_columns`), by default every column that follows
+  it. A series identifier names a table, which can hold several statistics
+  (every Social Security type and the total), so the identifier alone does
+  not say which statistic an input is. A method that brings its own cells
   says the same of them (`static_aging_method(demographics=...,
   demographics_series=..., demographics_projected=...)`). A row is `targeted`
   when the method fits it by construction, and fits the series and kind the
@@ -49,19 +55,17 @@ such as bounded raking or added margins, plug in the same way.
   - a person count that a single cell of the fitted projection decides (its
     filters select exactly one cell of its `count_margin`), under a method
     that reweights to cells from the same series;
-  - an unfiltered amount over every frame column that follows one national
-    total, on the entity whose weights preserve it, under a method that
-    preserves that total, scored against that total's series. A group amount
-    broadcast to its persons counts as preserved only when, in both frames,
-    each group's summed person weights are one constant multiple of its
-    group weight;
-  - an unfiltered amount over only some of those columns, under a method
-    that grows each column by its total's growth (uniform growth per capita,
-    and static aging, which solves one factor per column), when the actual
-    grows exactly as the total does. The row's error is then zero whatever
-    the method does. When the actual grows otherwise, the row measures
-    another statistic of the series, such as one type of a Social Security
-    total, and it is held out;
+  - an unfiltered amount over exactly the columns one national total
+    measures, on the entity whose weights preserve it, under a method that
+    preserves that total, scored against that total's series. When other
+    columns follow the total too (in 2.145.3, 24 variables, from tips to
+    retirement contributions, follow SOI's wage total: 22 by their own
+    uprating and two by the engine's dataset overrides; it measures
+    `employment_income_before_lsr` alone), the method must also grow each
+    column by the total's growth, as uniform growth per capita and
+    static aging (one factor per column) do. A group amount broadcast to its
+    persons counts as preserved only when, in both frames, each group's
+    summed person weights are one constant multiple of its group weight;
   - the total person count under uniform growth, scored against the
     population's series.
 
@@ -73,16 +77,29 @@ such as bounded raking or added margins, plug in the same way.
   error is evidence, though not independent of the fit: each summary counts
   such rows in `n_constituents_fitted`.
 
+  Part of a total's statistic is held out whatever its growth. Under a
+  method that grows each column by the total, a part whose actual grows
+  exactly as the total (relative 1e-9, same kind) scores zero error by the
+  method's algebra. That is evidence if the total measures every column,
+  and a fit if it measures that part alone and its statistic was not
+  declared, so the row is flagged (`same_growth_part_of_total`, and a
+  section of the Markdown) for the declaration to be checked. The role and
+  the summaries do not change.
+
   The same quantity from another series is evidence. Social Security uprated
   by SSA's calendar-year payments fits those payments and no other series.
   A projected input never fits the outturn of its own series, and an outturn
-  input never fits a projection. When a row would be targeted, the input
-  must grow as the actual does (relative tolerance 1e-9); otherwise the run
-  is refused, since an input and an actual of one series that disagree are
-  two vintages. An input of one kind that grows exactly as an actual of the
-  other kind is refused too: a projection equal to the outturn is the
-  outturn, mislabelled, and would score a fitted row as held-out evidence
-  with no error. A quantity's actuals must be of one kind in both years.
+  input never fits a projection. Roles come from these declarations, never
+  from the actuals' growth. Growth only corroborates them: when a row would
+  be targeted, the input must grow as the actual does (relative tolerance
+  1e-9), or the run is refused, since an input and an actual that claim one
+  statistic but disagree are two vintages. When the input a method grows a
+  row by is of one kind and grows exactly as an actual of the other, the
+  row stays held out and is flagged
+  (`same_growth_other_kind`, and a section of the Markdown): an independent
+  forecast can be exactly right, and an outturn mislabelled as a forecast
+  looks the same, so the flag asks the reader to check its provenance. A
+  quantity's actuals must be of one kind in both years.
 
   `--series-from-engine` names engine totals from `ENGINE_OUTTURNS`, a
   registry by policyengine-us version of which parameter holds which outturn
@@ -90,16 +107,23 @@ such as bounded raking or added margins, plug in the same way.
   `calibration.gov.cbo.social_security` holds SSA Table 4.A3 calendar-year
   payments through 2023, and the SOI Social Security total that uprates the
   four Social Security columns grows as those payments from 2021 to 2023, so
-  the payments row is targeted for pairs within those years. The captured
-  payments corroborate the registry and never extend it: if they grow
+  the payments row is targeted for pairs within those years. A registry
+  entry can name the columns its series measures: SOI's wage total measures
+  `employment_income_before_lsr` alone, and SOI's Social Security total the
+  four types, though the engine also uprates `social_security` and
+  `employment_income` by them. A total that does not drive every named
+  column, because one is missing from the frame or follows another total,
+  keeps the engine's name. The captured payments corroborate the registry and never extend it: if they grow
   otherwise the run is refused, and an engine total the registry does not
   list stays a projection however closely it matches an actual. A version
   not in the registry is refused.
   Census estimates scored under SSA Trustees projections, or under the
   engine's own population, are held out the same way. When several columns
-  follow one total, as the four Social Security columns do, only their sum can
-  be targeted; each type's amount grows at the total's rate by construction,
-  not by a fit to its own actual, so each type is held out.
+  follow one total, as the four Social Security columns do, only the
+  statistic the total declares can be targeted, by default their sum. Each
+  type's amount grows at the total's rate by construction, not by a fit to
+  its own actual, so each type is held out, even when its actual happens to
+  grow exactly at that rate.
 - **Projections are compared apart.** Rows scored against a projection, such
   as CBO's baseline, carry `actual_kind: projection`. `summary()` and
   `common_summary()` cover rows scored against outturns only;
@@ -176,9 +200,11 @@ Notes:
   all-beneficiaries rows (`ssa_beneficiaries`, `cbo_beneficiaries`) score the
   count only; the amount is scored separately, against the calendar-year
   payments (`ssa_oasdi_benefit_payments`). CBO's outlays
-  are not scored: SSA has an outturn for every year these captures cover, and
-  a calendar-year total is never scored against fiscal-year outlays. CBO's
-  outlays by type are never a comparator for a type's count × average.
+  are not scored. They are fiscal-year totals, and the payments row is a
+  calendar-year total, so the two are not comparable. SSA's payments
+  capture (Table 4.A3) ends in 2025 and CBO's tables run from 2025 to 2036,
+  but no CBO outlay stands in for a later year. CBO's outlays by type are
+  never a comparator for a type's count × average.
 - CBO's December beneficiaries and average benefits by type stand in only
   for a pair of years that SSA's December snapshots do not both cover, such
   as a 2025-to-2029 projection, and then for both years, so one series gives
@@ -236,17 +262,29 @@ uv run python tools/report_us_static_aging_backcast.py --base-h5 BASE.h5 --base-
   0 to 100); the file's name settles nothing. Its cells and, unless the
   series file gives a population, its population are projections.
 - `--series FILE` reads `totals`, `indices`, `column_series`, `series_ids`
-  (one series identifier per total), `source`, an optional `population` by
-  year with its `population_series`, and an optional `projected_inputs`, from
-  JSON. `projected_inputs` lists the inputs whose target-year values are
-  projections: total names, and `"population"` for the population. For
-  example:
+  (exactly one series identifier per total), `source`, an optional
+  `total_columns` (the columns a total measures, when fewer than follow it),
+  an optional `population` by year with its `population_series`, and an
+  optional `projected_inputs`, from JSON. `projected_inputs` lists the
+  inputs whose target-year values are projections: total and index names,
+  and `"population"` for the population. The file is read strictly: a
+  repeated key at any level, an identifier that is not a non-empty string
+  with no surrounding spaces, a year that is not four ASCII digits, or a
+  `series_ids` entry for no total is refused. In this example the four
+  types follow the payments total, which therefore measures their sum (no
+  `total_columns` needed), so `ssa_oasdi_benefit_payments` is its
+  statistic:
 
   ```json
   {
     "source": "SSA OACT Table 4.A3; CBO Demographic Outlook population",
     "totals": {"oasdi": {"2024": 1471373e6, "2025": 1596519e6}},
-    "column_series": {"social_security_retirement": "oasdi"},
+    "column_series": {
+      "social_security_retirement": "oasdi",
+      "social_security_disability": "oasdi",
+      "social_security_survivors": "oasdi",
+      "social_security_dependents": "oasdi"
+    },
     "series_ids": {"oasdi": "ssa.oact.table_4a3.oasdi_benefit_payments.calendar_year"},
     "population": {"2024": 346588000, "2025": 349806000},
     "population_series": "cbo.demographic_outlook.population",
@@ -263,9 +301,10 @@ uv run python tools/report_us_static_aging_backcast.py --base-h5 BASE.h5 --base-
   outturns and refuse `forecast`, engine series require `mixed`, a Trustees
   population refuses `realized`, and a `forecast` needs a Trustees report
   published by the base year. Under `forecast`, a series file must list
-  every total, and its population when it gives one, in `projected_inputs`;
-  one it leaves out would be an outturn, and the run is refused. `mixed`
-  needs some input named a projection.
+  every total and index, and its population when it gives one, in
+  `projected_inputs`; one it leaves out would be an outturn, and the run is
+  refused. `mixed` needs some input named a projection. The engine's
+  indices, like its totals, count as projections.
 - With no `--quantities`, every scorable quantity is scored, and the rest are
   listed in the report with the reason. Named quantities must all score.
 - The tool writes `backcast.json` (rows, both summaries, input series,
@@ -293,10 +332,11 @@ any frame:
   as people 65 and over by sex, stays held out with `constituents_fitted`
   set, since its growth also depends on the base composition. Social
   Security by type, when every type column follows the one total, is held
-  out under every method: each type is predicted at the total's growth, and
-  its actual grows otherwise. That prediction is the same under uniform
-  growth per capita and static aging, so the amounts by type cannot tell
-  those two apart; their counts and averages can.
+  out under every method: the total measures the sum of the types, so each
+  type is another statistic, whatever its growth. Each type is predicted at
+  the total's growth, the same under uniform growth per capita and static
+  aging, so the amounts by type cannot tell those two apart; their counts
+  and averages can.
 - A targeted row whose fit misses (a cell static aging could not reach
   within its weight bounds) shows its growth ratio under "Targeted rows",
   but does not make the summary incomplete. No quantity the gate plans to

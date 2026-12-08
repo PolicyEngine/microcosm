@@ -15,6 +15,7 @@ import io
 import json
 import shutil
 import subprocess
+import textwrap
 from dataclasses import replace
 from datetime import date
 from importlib.resources import files
@@ -41,6 +42,8 @@ from microcosm.calibrate.backcast import (
     TARGETED,
     ActualSet,
     BackcastInputError,
+    Filter,
+    Quantity,
 )
 from microcosm.calibrate.static_aging import SeriesProjection
 from microcosm.frame.materialize import put_frame_table
@@ -533,6 +536,7 @@ def test_cli_scores_every_method_and_lists_skipped_quantities(cli_report):
         "demographics": us.CENSUS_SERIES,
         "population": us.CENSUS_SERIES,
         "totals": {"oasdi": us.SSA_PAYMENTS_SERIES},
+        "total_columns": {"oasdi": sorted(us.SOCIAL_SECURITY_COLUMNS)},
         "indices": [],
         "projected": [],
     }
@@ -743,6 +747,83 @@ def test_series_files_name_their_projected_inputs_by_slot(tmp_path):
     assert us.read_series(path).projected_inputs == {"a", POPULATION_INPUT}
     path.write_text(json.dumps(named))
     assert us.read_series(path).projected_inputs == frozenset()
+    # An index is a slot too: it moves projected amounts.
+    indexed = {**named, "indices": {"cpi": {"2023": 1.0, "2024": 1.03}}}
+    path.write_text(json.dumps({**indexed, "projected_inputs": ["cpi"]}))
+    assert us.read_series(path).projected_inputs == {"cpi"}
+
+
+def test_series_files_are_read_strictly(tmp_path):
+    """A malformed identity could turn a fitted row into held-out evidence,
+    so a series file is refused when a key repeats at any level, when an
+    identifier is not a non-empty string with no surrounding spaces (JSON
+    null included), when a year is not four ASCII digits, when series_ids
+    names no total, or when total_columns is not a list of columns per
+    total."""
+    path = tmp_path / "series.json"
+    named = {
+        "source": "x",
+        "totals": {"a": {"2023": 1.0, "2024": 1.1}},
+        "series_ids": {"a": "some.series"},
+        "column_series": {"wages": "a", "tips": "a"},
+    }
+    path.write_text(json.dumps(named))
+    assert us.read_series(path).total_columns == {}
+    path.write_text(
+        '{"source": "x", "totals": {"a": {"2023": 1.0, "2024": 1.1, "2024": 9.9}}, '
+        '"series_ids": {"a": "some.series"}}'
+    )
+    with pytest.raises(BackcastInputError, match="repeats the key '2024'"):
+        us.read_series(path)
+    path.write_text(
+        '{"source": "x", "totals": {"a": {"2023": 1.0}}, "series_ids": '
+        '{"a": "some.series"}, "series_ids": {"a": "other.series"}}'
+    )
+    with pytest.raises(BackcastInputError, match="repeats the key 'series_ids'"):
+        us.read_series(path)
+    # A padded identifier would be another series, silently.
+    for bad in (None, 3, "", "  ", " some.series"):
+        path.write_text(json.dumps({**named, "series_ids": {"a": bad}}))
+        with pytest.raises(BackcastInputError, match="non-empty string"):
+            us.read_series(path)
+    # Python reads fullwidth digits as an integer, so "２０２４" would be a
+    # second 2024 that silently wins; a year is four ASCII digits.
+    path.write_text(
+        json.dumps(
+            {**named, "totals": {"a": {"2024": 1.0, "\uff12\uff10\uff12\uff14": 9.0}}}
+        )
+    )
+    with pytest.raises(BackcastInputError, match="non-year key"):
+        us.read_series(path)
+    path.write_text(json.dumps({**named, "series_ids": {"a": "s", "ghost": "t"}}))
+    with pytest.raises(BackcastInputError, match=r"names \['ghost'\]"):
+        us.read_series(path)
+    path.write_text(json.dumps({**named, "column_series": {"wages": None}}))
+    with pytest.raises(BackcastInputError, match="non-empty string"):
+        us.read_series(path)
+    path.write_text(json.dumps({**named, "totals": {"a": {"2023": "1.0"}}}))
+    with pytest.raises(BackcastInputError, match="not a number"):
+        us.read_series(path)
+    path.write_text(
+        json.dumps(
+            {
+                **named,
+                "population": {"2023": 3.0, "2024": 3.3},
+                "population_series": None,
+            }
+        )
+    )
+    with pytest.raises(BackcastInputError, match="no population_series"):
+        us.read_series(path)
+    path.write_text(json.dumps({**named, "population_series": "p"}))
+    with pytest.raises(BackcastInputError, match="population_series and no"):
+        us.read_series(path)
+    for bad in ({"a": "wages"}, {"a": [None]}, ["a"]):
+        path.write_text(json.dumps({**named, "total_columns": bad}))
+        with pytest.raises(BackcastInputError, match="lists of column names"):
+            us.read_series(path)
+    path.write_text(json.dumps({**named, "total_columns": {"a": ["wages"]}}))
+    assert us.read_series(path).total_columns == {"a": ("wages",)}
 
 
 SS_PATH = "calibration.gov.irs.soi.social_security"
@@ -868,6 +949,65 @@ def test_census_demographics_are_never_a_forecast(tmp_path):
         )
 
 
+def _bound_names(tree: ast.AST) -> set[str]:
+    """Every name a function body binds: assignment, tuple unpacking, a for
+    or with target, a walrus and a deletion (a name in Store or Del context),
+    an except alias, an import, a nested def or class, and a match capture."""
+    bound: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store | ast.Del):
+            bound.add(node.id)
+        elif isinstance(node, ast.ExceptHandler | ast.MatchAs | ast.MatchStar):
+            if node.name:
+                bound.add(node.name)
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            bound.add(node.rest)
+        elif isinstance(node, ast.Import | ast.ImportFrom):
+            bound |= {
+                (alias.asname or alias.name).split(".")[0] for alias in node.names
+            }
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            bound.add(node.name)
+    return bound
+
+
+def test_the_settings_guard_sees_every_binding():
+    sample = textwrap.dedent(
+        """
+        def f(read):
+            a = 1
+            b, (c, *d) = read
+            for e in read:
+                pass
+            with read as g:
+                pass
+            if (h := read):
+                pass
+            del read
+            try:
+                pass
+            except ValueError as i:
+                pass
+            import j
+            import k.sub
+            from m import n as o
+            def p():
+                pass
+            class q:
+                pass
+            match read:
+                case [r, *s]:
+                    pass
+                case {"x": 1, **t}:
+                    pass
+                case u:
+                    pass
+        """
+    )
+    names = set("abcdeghijkopqrstu") | {"f", "read"}
+    assert _bound_names(ast.parse(sample)) == names
+
+
 def test_static_aging_settings_are_the_annual_builders():
     """Every keyword the annual builder passes to ``static_aging``, other than
     the inputs the harness supplies, is in STATIC_AGING_SETTINGS with the
@@ -879,13 +1019,7 @@ def test_static_aging_settings_are_the_annual_builders():
     builder = builder_module.build_annual_static_aging
     defaults = inspect.signature(builder).parameters
     tree = ast.parse(inspect.getsource(builder))
-    assigned = {
-        target.id
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Assign | ast.AugAssign | ast.AnnAssign)
-        for target in (node.targets if isinstance(node, ast.Assign) else [node.target])
-        if isinstance(target, ast.Name)
-    }
+    assigned = _bound_names(tree)
     calls = [
         node
         for node in ast.walk(tree)
@@ -974,6 +1108,103 @@ def test_engine_identities_come_from_the_versioned_registry(monkeypatch, tmp_pat
         us.engine_outturn_identities(chosen, actuals, years)
 
 
+def test_soi_wages_name_the_one_column_they_measure():
+    """In 2.145.3, 24 variables follow SOI's wage total, which measures
+    ``employment_income_before_lsr`` alone. The registry entry declares that column, so the
+    renamed total's statistic is that column; a frame without it measures no
+    SOI wages, and the total is not renamed. The actuals corroborate the
+    declared statistic only: a revised SOI wage outturn is refused."""
+    wages = "calibration.gov.irs.soi.employment_income"
+    (entry,) = [
+        outturn
+        for outturn in us.ENGINE_OUTTURNS[ENGINE_VERSION]
+        if outturn.parameter == wages
+    ]
+    assert entry.series == us.SOI_WAGES_SERIES
+    assert entry.columns == ("employment_income_before_lsr",)
+    assert us.us_quantity("soi_wages").amount_columns == entry.columns
+    years = (2020, 2021)
+    totals = {wages: {2020: 9.0e12, 2021: 9.9e12}}
+
+    def engine(columns):
+        return us.SeriesInputs(
+            series=SeriesProjection(totals=totals),
+            column_series=dict.fromkeys(columns, wages),
+            series_ids={wages: us.ENGINE_SERIES_PREFIX + wages},
+            source="synthetic engine",
+            projected_inputs=frozenset({wages}),
+        )
+
+    both = engine(("employment_income_before_lsr", "tip_income"))
+    named = us.engine_outturn_identities(
+        both, ActualSet([]), years, [], engine_version=ENGINE_VERSION
+    )
+    assert named.series_ids == {wages: us.SOI_WAGES_SERIES}
+    assert dict(named.total_columns) == {wages: ("employment_income_before_lsr",)}
+    assert named.projected_inputs == frozenset()
+    tips_only = engine(("tip_income",))
+    assert (
+        us.engine_outturn_identities(
+            tips_only, ActualSet([]), years, [], engine_version=ENGINE_VERSION
+        )
+        == tips_only
+    )
+    soi = us.us_quantity("soi_wages")
+    source = us.Source(
+        url="https://example.gov/soi.html",
+        retrieved="2026-12-08",
+        sha256="0" * 64,
+        locator="synthetic",
+        publisher="synthetic",
+    )
+
+    def outturns(growth):
+        return ActualSet(
+            us.Actual(
+                soi.name,
+                year,
+                "tax_year",
+                {AMOUNT: value},
+                source,
+                series=us.SOI_WAGES_SERIES,
+                kind=OUTTURN,
+            )
+            for year, value in ((2020, 9.0e12), (2021, 9.0e12 * growth))
+        )
+
+    assert us.engine_outturn_identities(
+        both, outturns(1.1), years, [soi], engine_version=ENGINE_VERSION
+    ).series_ids == {wages: us.SOI_WAGES_SERIES}
+    with pytest.raises(BackcastInputError, match="another vintage of the series"):
+        us.engine_outturn_identities(
+            both, outturns(1.12), years, [soi], engine_version=ENGINE_VERSION
+        )
+
+
+def test_engine_indices_count_as_projections(monkeypatch, tmp_path):
+    """An engine index after its last outturn is a CBO projection like the
+    engine's totals, so it is named a projected input."""
+
+    def engine_parameters(columns, years):
+        return (
+            {SS_PATH: {year: 1.0e12 for year in years}},
+            {"calibration.gov.example.cpi": {year: 1.0 for year in years}},
+            {column: SS_PATH for column in us.SOCIAL_SECURITY_COLUMNS},
+            (POPULATION_PATH, {year: ENGINE_POPULATION[year] for year in years}),
+        )
+
+    monkeypatch.setattr(us, "_engine_parameters", engine_parameters)
+    monkeypatch.setattr(us, "_engine_version", lambda: ENGINE_VERSION)
+    _write_base(tmp_path / "base.h5")
+    frame = us.read_us_base_frame(tmp_path / "base.h5", BASE)
+    chosen = us._engine_series(frame, (2024, 2025))
+    assert chosen.projected_inputs == {
+        SS_PATH,
+        "calibration.gov.example.cpi",
+        POPULATION_INPUT,
+    }
+
+
 def test_a_forecast_matching_an_actual_stays_a_projection():
     """Matching growth never names a total: an engine total the registry does
     not list keeps its engine identity, even when it grows exactly as CBO's
@@ -1007,8 +1238,9 @@ def test_a_forecast_matching_an_actual_stays_a_projection():
 
 def test_engine_outturns_must_agree_with_the_captured_outturn(monkeypatch, tmp_path):
     """The registry names the series; the actuals only corroborate it. A
-    revised outturn that grows otherwise is refused, and a quantity some of
-    whose columns follow another series tests nothing."""
+    revised outturn that grows otherwise is refused. A frame where one of
+    the columns the entry declares follows another series measures no
+    statistic of the total, which keeps the engine's name."""
     years = (2022, 2023)
     chosen = _payments_pair(monkeypatch, tmp_path)
     actuals = us.us_actuals(years)
@@ -1022,9 +1254,55 @@ def test_engine_outturns_must_agree_with_the_captured_outturn(monkeypatch, tmp_p
     )
     with pytest.raises(BackcastInputError, match="another vintage of the series"):
         us.engine_outturn_identities(chosen, revised, years, [payments])
-    # One column follows a total the registry does not list: the quantity
-    # cannot test the renamed total, so the revision passes unexamined and the
-    # registry alone names the series.
+    # A fifth column that follows the total (the engine also uprates
+    # social_security by it) leaves the declared statistic at the four types:
+    # the total is renamed and the revision refused, as before.
+    wider = replace(
+        chosen, column_series={**chosen.column_series, "social_security": SS_PATH}
+    )
+    with pytest.raises(BackcastInputError, match="another vintage of the series"):
+        us.engine_outturn_identities(wider, revised, years, [payments])
+    named = us.engine_outturn_identities(wider, actuals, years, [payments])
+    assert named.series_ids[SS_PATH] == us.SSA_PAYMENTS_SERIES
+    assert named.total_columns == {SS_PATH: us.SOCIAL_SECURITY_COLUMNS}
+    # Only a quantity that sums exactly the declared statistic corroborates
+    # it: one type's payments from the same series, though every column of
+    # it follows the total, is another statistic and tests nothing.
+    retirement = Quantity(
+        "retirement_payments",
+        "synthetic",
+        "person",
+        (AMOUNT,),
+        ("social_security_retirement",),
+    )
+    part = ActualSet(replace(actual, quantity=retirement.name) for actual in revised)
+    assert (
+        us.engine_outturn_identities(chosen, part, years, [retirement]).series_ids[
+            SS_PATH
+        ]
+        == us.SSA_PAYMENTS_SERIES
+    )
+    # A filtered sum of the same four columns is another statistic too: the
+    # harness holds it out, so it does not refuse the run here either.
+    older = Quantity(
+        "older_payments",
+        "synthetic",
+        "person",
+        (AMOUNT,),
+        us.SOCIAL_SECURITY_COLUMNS,
+        filters=(Filter("age", low=65),),
+    )
+    filtered = ActualSet(replace(actual, quantity=older.name) for actual in revised)
+    assert (
+        us.engine_outturn_identities(chosen, filtered, years, [older]).series_ids[
+            SS_PATH
+        ]
+        == us.SSA_PAYMENTS_SERIES
+    )
+    # One column follows a total the registry does not list. The SOI Social
+    # Security entry declares all four types as its statistic, so the total
+    # now drives three of them and measures nothing a quantity scores: it is
+    # not renamed, and the revision passes unexamined.
     other = "calibration.gov.example.survivors"
     partial = replace(
         chosen,
@@ -1041,12 +1319,9 @@ def test_engine_outturns_must_agree_with_the_captured_outturn(monkeypatch, tmp_p
         series_ids={**chosen.series_ids, other: us.ENGINE_SERIES_PREFIX + other},
         projected_inputs=chosen.projected_inputs | {other},
     )
-    named = us.engine_outturn_identities(partial, revised, years, [payments])
-    assert named.series_ids == {
-        SS_PATH: us.SSA_PAYMENTS_SERIES,
-        other: us.ENGINE_SERIES_PREFIX + other,
-    }
-    assert named.projected_inputs == {POPULATION_INPUT, other}
+    assert us.engine_outturn_identities(partial, revised, years, [payments]) == (
+        partial
+    )
 
 
 def test_engine_comparator_fits_ssa_payments_where_the_engine_holds_them(
@@ -1238,9 +1513,10 @@ def test_a_forecast_series_file_names_every_total_projected(monkeypatch, tmp_pat
     """Under --vintage forecast every input is a projection made from the
     base year. A series file that leaves a total out of projected_inputs
     calls it an outturn, so the run is refused instead of relabelling it. A
-    total listed as projected that grows exactly as SSA's outturn is that
-    outturn, and is refused too: held out, it would score the fitted payments
-    row as evidence with no error."""
+    total listed as projected is scored on SSA's outturn, held out; when it
+    grows exactly as the outturn (here it holds the outturn itself), growth
+    cannot say whether it is an exact forecast or a mislabelled outturn, so
+    the row is flagged for its provenance in the report and the Markdown."""
     _write_base(tmp_path / "base.h5", year=2024)
     _write_trustees(tmp_path / "population.csv")
     _register_trustees(monkeypatch, tmp_path / "population.csv", report_year=2024)
@@ -1274,10 +1550,42 @@ def test_a_forecast_series_file_names_every_total_projected(monkeypatch, tmp_pat
     path.write_text(json.dumps(series))
     with pytest.raises(BackcastInputError, match=r"leaves out \['oasdi'\]"):
         us.main(arguments)
-    path.write_text(json.dumps({**series, "projected_inputs": ["oasdi"]}))
-    with pytest.raises(BackcastInputError, match="grows exactly as the actual"):
-        us.main(arguments)
     assert not (tmp_path / "out").exists()
+    path.write_text(json.dumps({**series, "projected_inputs": ["oasdi"]}))
+    us.main(arguments)
+    report = json.loads((tmp_path / "out" / "backcast.json").read_text())
+    rows = [
+        row
+        for row in report["rows"]
+        if row["quantity"] == "ssa_oasdi_benefit_payments" and row["metric"] == AMOUNT
+    ]
+    assert {row["method"] for row in rows} == {"uniform_per_capita", "static_aging"}
+    for row in rows:
+        assert row["role"] == HELD_OUT
+        assert row["same_growth_other_kind"]
+    markdown = (tmp_path / "out" / "backcast.md").read_text()
+    assert "growing exactly as an input of the other kind" in markdown
+    # A total_columns declaration reaches the run: declared to measure
+    # retirement alone, the total's statistic is not the payments row, which
+    # is then another statistic, neither fitted nor flagged.
+    path.write_text(
+        json.dumps(
+            {
+                **series,
+                "projected_inputs": ["oasdi"],
+                "total_columns": {"oasdi": ["social_security_retirement"]},
+            }
+        )
+    )
+    us.main([*arguments[:-1], str(tmp_path / "declared")])
+    report = json.loads((tmp_path / "declared" / "backcast.json").read_text())
+    assert report["input_series"]["total_columns"] == {
+        "oasdi": ["social_security_retirement"]
+    }
+    for row in report["rows"]:
+        if row["quantity"] == "ssa_oasdi_benefit_payments" and row["metric"] == AMOUNT:
+            assert row["role"] == HELD_OUT
+            assert not row["same_growth_other_kind"]
 
 
 def test_quantities_the_base_frame_measures_at_zero_are_skipped(tmp_path):

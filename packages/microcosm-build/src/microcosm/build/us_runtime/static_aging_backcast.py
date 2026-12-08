@@ -31,7 +31,7 @@ capture: pass the feed's ``consumer_facts.jsonl`` and its digest must equal the
 pin in ``us/chronicle_feed.json``.
 
 Every actual names its statistical series (the ``*_SERIES`` constants), and
-so does every input. A method's row is targeted only when it fits the series
+so does every input but an index. A method's row is targeted only when it fits the series
 the row scores, and says whether it is an outturn or a projection: uprating
 Social Security by SSA's calendar-year payments fits those payments and no
 other series. Which policyengine-us parameters hold outturns, and over which
@@ -99,6 +99,7 @@ from microcosm.calibrate.backcast import (
     POPULATION_INPUT,
     PROJECTION,
     REALIZED,
+    SAME_SERIES_GROWTH_RTOL,
     VINTAGES,
     Actual,
     ActualSet,
@@ -1565,16 +1566,47 @@ def read_us_base_frame(path: str | Path, base_year: int) -> Frame:
     )
 
 
-def _year_map(values: Mapping[str, Any], what: str) -> dict[int, float]:
+def _year_map(values: Any, what: str) -> dict[int, float]:
+    if not isinstance(values, Mapping):
+        raise BackcastInputError(f"{what} is not an object of years to values.")
     result = {}
     for year, value in values.items():
-        if not re.fullmatch(r"\d{4}", str(year)):
+        if not re.fullmatch(r"[0-9]{4}", str(year)):
             raise BackcastInputError(f"{what} has a non-year key {year!r}.")
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise BackcastInputError(f"{what} {year} is not a number: {value!r}.")
         number = float(value)
         if not math.isfinite(number):
             raise BackcastInputError(f"{what} {year} is not finite.")
         result[int(year)] = number
     return result
+
+
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """A JSON object, refused when it repeats a key (``json`` keeps the last)."""
+    seen: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in seen:
+            raise BackcastInputError(f"Series file repeats the key {key!r}.")
+        seen[key] = value
+    return seen
+
+
+def _identifier(value: Any, what: str) -> str:
+    """A series identifier or name: a non-empty string with no surrounding
+    spaces, never coerced or stripped."""
+    if not isinstance(value, str) or not value.strip() or value != value.strip():
+        raise BackcastInputError(
+            f"{what} must be a non-empty string with no surrounding spaces, "
+            f"not {value!r}."
+        )
+    return value
+
+
+def _string_map(value: Any, what: str) -> dict[str, str]:
+    if not isinstance(value, Mapping):
+        raise BackcastInputError(f"{what} is not an object.")
+    return {key: _identifier(item, f"{what}[{key!r}]") for key, item in value.items()}
 
 
 @dataclass(frozen=True)
@@ -1588,8 +1620,12 @@ class SeriesInputs:
     population: Mapping[int, float] | None = None
     population_series: str | None = None
     #: Inputs whose target-year values are projections, by slot: the name of
-    #: a total, or :data:`~microcosm.calibrate.backcast.POPULATION_INPUT`.
+    #: a total or an index, or
+    #: :data:`~microcosm.calibrate.backcast.POPULATION_INPUT`.
     projected_inputs: frozenset[str] = frozenset()
+    #: ``total name -> columns`` the total measures, when fewer than every
+    #: column that follows it (``ProjectionInputs.total_columns``).
+    total_columns: Mapping[str, tuple[str, ...]] = MappingProxyType({})
 
 
 _SERIES_KEYS = {
@@ -1601,6 +1637,7 @@ _SERIES_KEYS = {
     "population_series",
     "projected_inputs",
     "source",
+    "total_columns",
 }
 
 
@@ -1609,14 +1646,24 @@ def read_series(path: str | Path) -> SeriesInputs:
 
     Keys: ``totals`` and ``indices`` (``name -> {year: value}``),
     ``column_series`` (``column -> name``), ``series_ids`` (``total name ->
-    series identifier``, one for every total), an optional ``population``
-    (total population by year) with its ``population_series``, an optional
-    ``projected_inputs`` (the inputs whose target-year values are
-    projections: names of totals, and ``"population"`` for the population),
-    and ``source``. Under ``--vintage mixed`` some input must be a
-    projection, here or in the demographics.
+    series identifier``, exactly one for every total), an optional
+    ``total_columns`` (``total name -> [columns]``, the columns a total
+    measures when fewer than every column that follows it), an optional
+    ``population`` (total population by year) with its
+    ``population_series``, an optional ``projected_inputs`` (the inputs
+    whose target-year values are projections: names of totals and indices,
+    and ``"population"`` for the population), and ``source``. Under
+    ``--vintage mixed`` some input must be a projection, here or in the
+    demographics.
+
+    The file is read strictly: a repeated key at any level, an identifier
+    that is not a non-empty string (JSON ``null`` included), or a
+    ``series_ids`` entry for no total is refused, so a malformed identity
+    cannot turn a fitted row into held-out evidence.
     """
-    payload = json.loads(Path(path).read_text())
+    payload = json.loads(Path(path).read_text(), object_pairs_hook=_unique_object)
+    if not isinstance(payload, dict):
+        raise BackcastInputError(f"Series file {path} is not a JSON object.")
     if "forecast_series" in payload:
         raise BackcastInputError(
             f"Series file {path} has forecast_series; name the projected inputs "
@@ -1627,15 +1674,16 @@ def read_series(path: str | Path) -> SeriesInputs:
         raise BackcastInputError(f"Series file {path} has unknown keys {unknown}.")
     if not payload.get("source"):
         raise BackcastInputError(f"Series file {path} names no source.")
+    source = _identifier(payload["source"], f"Series file {path} source")
     totals = {
-        name: _year_map(values, f"total {name!r}")
-        for name, values in payload.get("totals", {}).items()
+        _identifier(name, "total name"): _year_map(values, f"total {name!r}")
+        for name, values in _objects(payload, "totals", path).items()
     }
     indices = {
-        name: _year_map(values, f"index {name!r}")
-        for name, values in payload.get("indices", {}).items()
+        _identifier(name, "index name"): _year_map(values, f"index {name!r}")
+        for name, values in _objects(payload, "indices", path).items()
     }
-    series_ids = {str(n): str(i) for n, i in payload.get("series_ids", {}).items()}
+    series_ids = _string_map(payload.get("series_ids", {}), "series_ids")
     unnamed = sorted(set(totals) - set(series_ids))
     if unnamed:
         raise BackcastInputError(
@@ -1643,11 +1691,39 @@ def read_series(path: str | Path) -> SeriesInputs:
             f"name each total's statistical series (for example "
             f"{SSA_PAYMENTS_SERIES!r})."
         )
-    population = payload.get("population")
-    population_series = payload.get("population_series")
-    if population is not None and not population_series:
+    extra = sorted(set(series_ids) - set(totals))
+    if extra:
         raise BackcastInputError(
-            f"Series file {path} gives a population and no population_series."
+            f"Series file {path} series_ids names {extra}, which are not among "
+            f"its totals {sorted(totals)}."
+        )
+    column_series = _string_map(payload.get("column_series", {}), "column_series")
+    total_columns_raw = payload.get("total_columns", {})
+    if not isinstance(total_columns_raw, Mapping) or not all(
+        isinstance(columns, list)
+        and all(isinstance(column, str) and column for column in columns)
+        for columns in total_columns_raw.values()
+    ):
+        raise BackcastInputError(
+            f"Series file {path} total_columns maps total names to lists of "
+            "column names."
+        )
+    total_columns = {
+        str(name): tuple(columns) for name, columns in total_columns_raw.items()
+    }
+    population = payload.get("population")
+    population_series = None
+    if population is not None:
+        if payload.get("population_series") is None:
+            raise BackcastInputError(
+                f"Series file {path} gives a population and no population_series."
+            )
+        population_series = _identifier(
+            payload["population_series"], f"Series file {path} population_series"
+        )
+    elif "population_series" in payload:
+        raise BackcastInputError(
+            f"Series file {path} names a population_series and no population."
         )
     projected = payload.get("projected_inputs", [])
     if not isinstance(projected, list) or not all(
@@ -1656,7 +1732,13 @@ def read_series(path: str | Path) -> SeriesInputs:
         raise BackcastInputError(
             f"Series file {path} projected_inputs is not a list of input names."
         )
-    slots = {*totals, *((POPULATION_INPUT,) if population is not None else ())}
+    if len(set(projected)) != len(projected):
+        raise BackcastInputError(f"Series file {path} projected_inputs repeats a name.")
+    slots = {
+        *totals,
+        *indices,
+        *((POPULATION_INPUT,) if population is not None else ()),
+    }
     unknown_slots = sorted(set(projected) - slots)
     if unknown_slots:
         raise BackcastInputError(
@@ -1666,16 +1748,22 @@ def read_series(path: str | Path) -> SeriesInputs:
     return SeriesInputs(
         series=SeriesProjection(totals=totals, indices=indices),
         projected_inputs=frozenset(projected),
-        column_series={
-            str(c): str(s) for c, s in payload.get("column_series", {}).items()
-        },
+        column_series=column_series,
         series_ids=series_ids,
-        source=str(payload["source"]),
+        source=source,
         population=_year_map(population, "population")
         if population is not None
         else None,
-        population_series=str(population_series) if population is not None else None,
+        population_series=population_series,
+        total_columns=MappingProxyType(total_columns),
     )
+
+
+def _objects(payload: Mapping[str, Any], key: str, path: str | Path) -> Mapping:
+    value = payload.get(key, {})
+    if not isinstance(value, Mapping):
+        raise BackcastInputError(f"Series file {path} {key} is not an object.")
+    return value
 
 
 #: policyengine-us holds SSA calendar-year Social Security payments through
@@ -1763,10 +1851,10 @@ def _engine_series(frame: Frame, years: Sequence[int]) -> SeriesInputs:
         population=population,
         population_series=ENGINE_SERIES_PREFIX + population_path,
         # The engine's values after its last outturn are CBO projections made
-        # later than the base year, so every engine input counts as one until
-        # engine_outturn_identities names the outturn its version holds over
-        # the pair.
-        projected_inputs=frozenset({*totals, POPULATION_INPUT}),
+        # later than the base year, so every engine input, indices included,
+        # counts as one until engine_outturn_identities names the outturn its
+        # version holds over the pair.
+        projected_inputs=frozenset({*totals, *indices, POPULATION_INPUT}),
     )
 
 
@@ -1776,6 +1864,14 @@ class EngineOutturn:
 
     Between any two years from ``first_year`` to ``last_year``, ``parameter``
     grows as ``series`` does. ``note`` says how, from the parameter file.
+    ``columns`` are the frame columns whose sum the series measures, which
+    can be fewer than every column the parameter grows: SOI's wage total
+    measures ``employment_income_before_lsr``, though in 2.145.3 23 other
+    variables follow it (21 by their own uprating, ``employment_income`` and
+    ``employment_income_last_year`` by the engine's dataset overrides), and
+    SOI's Social Security total measures the four types, though the engine
+    also uprates ``social_security`` by it. Empty means every column that
+    follows the parameter.
     """
 
     parameter: str
@@ -1783,6 +1879,7 @@ class EngineOutturn:
     first_year: int
     last_year: int
     note: str
+    columns: tuple[str, ...] = ()
 
     def holds(self, base_year: int, target_year: int) -> bool:
         return self.first_year <= base_year and target_year <= self.last_year
@@ -1821,6 +1918,7 @@ ENGINE_OUTTURNS: Mapping[str, tuple[EngineOutturn, ...]] = MappingProxyType(
                     "calibration/gov/irs/soi/social_security.yaml holds IRS SOI "
                     "Table 1.4 values for tax years 2015 to 2021"
                 ),
+                columns=SOCIAL_SECURITY_COLUMNS,
             ),
             EngineOutturn(
                 parameter="calibration.gov.irs.soi.social_security",
@@ -1832,6 +1930,7 @@ ENGINE_OUTTURNS: Mapping[str, tuple[EngineOutturn, ...]] = MappingProxyType(
                     "2021 value by calibration.gov.cbo.social_security, so it "
                     "grows as SSA's payments through 2023; its level stays SOI's"
                 ),
+                columns=SOCIAL_SECURITY_COLUMNS,
             ),
             EngineOutturn(
                 parameter="calibration.gov.irs.soi.employment_income",
@@ -1842,14 +1941,16 @@ ENGINE_OUTTURNS: Mapping[str, tuple[EngineOutturn, ...]] = MappingProxyType(
                     "calibration/gov/irs/soi/employment_income.yaml holds IRS SOI "
                     "Table 1.4 wages for tax years 2015 to 2021"
                 ),
+                columns=("employment_income_before_lsr",),
             ),
         ),
     }
 )
 
 #: Relative tolerance within which an engine total's growth over a pair of
-#: years counts as its outturn's growth.
-SAME_GROWTH_RTOL = 1e-9
+#: years counts as its outturn's growth: the harness's own tolerance for two
+#: growth rates from one series, not a second definition.
+SAME_GROWTH_RTOL = SAME_SERIES_GROWTH_RTOL
 
 
 def engine_outturn_identities(
@@ -1868,18 +1969,23 @@ def engine_outturn_identities(
     :data:`ENGINE_SERIES_PREFIX`) whose parameter holds an outturn over both
     years takes that series' identifier and leaves ``projected_inputs``: a
     method grown by it is fitted to the outturn, and its rows are targeted.
+    An entry that names its ``columns`` also declares them as the total's
+    statistic (``total_columns``); a total that does not drive every one of
+    them (one is missing from the frame or follows another total) is not
+    renamed, since no quantity on that frame measures the statistic.
     Every other engine total stays a projection, however closely its growth
     matches an actual's.
 
     The actuals corroborate the mapping and never extend it. For each
-    quantity whose amount columns all follow a renamed total, an outturn
-    actual of that series must grow as the total does within
-    :data:`SAME_GROWTH_RTOL`, or the run is refused: the actual is another
-    vintage of the series, which the engine does not hold. A quantity some
-    of whose columns follow another series tests nothing. A version not in
-    :data:`ENGINE_OUTTURNS`, or a parameter it maps to two series over one
-    pair, is refused. Totals from a ``--series`` file keep the identifiers
-    the file names.
+    unfiltered quantity whose amount sums exactly the columns a renamed
+    total measures, an outturn actual of that series must grow as the total
+    does within :data:`SAME_GROWTH_RTOL`, or the run is refused: the actual
+    is another vintage of the series, which the engine does not hold. A
+    quantity over other columns, or filtered, measures another statistic and
+    tests nothing. A version
+    not in :data:`ENGINE_OUTTURNS`, or a parameter it maps to two series over
+    one pair, is refused. Totals from a ``--series`` file keep the
+    identifiers the file names.
     """
     base_year, target_year = (int(year) for year in years)
     engine = {
@@ -1912,18 +2018,32 @@ def engine_outturn_identities(
                 f"ENGINE_OUTTURNS maps {parameter} to more than one outturn series "
                 f"from {base_year} to {target_year}: {series}."
             )
-        if held:
-            renamed[name] = next(iter(held))
+        if not held:
+            continue
+        outturn = next(iter(held))
+        follows = {c for c, s in chosen.column_series.items() if s == name}
+        if set(outturn.columns) <= follows:
+            renamed[name] = outturn
     if not renamed:
         return chosen
+    statistics = {
+        name: frozenset(outturn.columns)
+        or frozenset(c for c, s in chosen.column_series.items() if s == name)
+        for name, outturn in renamed.items()
+    }
     quantities = US_QUANTITIES if quantities is None else quantities
     for quantity in quantities:
-        names = {chosen.column_series.get(c) for c in quantity.amount_columns}
-        if AMOUNT not in quantity.metrics or len(names) != 1:
+        # A filtered sum is another statistic, as in the harness's roles.
+        if AMOUNT not in quantity.metrics or quantity.filters:
             continue
-        (name,) = names
-        if name not in renamed:
+        measured = [
+            name
+            for name, columns in statistics.items()
+            if columns == set(quantity.amount_columns)
+        ]
+        if len(measured) != 1:
             continue
+        (name,) = measured
         outturn = renamed[name]
         held_years = actuals.years(quantity.name)
         if base_year not in held_years or target_year not in held_years:
@@ -1961,6 +2081,16 @@ def engine_outturn_identities(
             for name, series_id in chosen.series_ids.items()
         },
         projected_inputs=chosen.projected_inputs - set(renamed),
+        total_columns=MappingProxyType(
+            {
+                **chosen.total_columns,
+                **{
+                    name: outturn.columns
+                    for name, outturn in renamed.items()
+                    if outturn.columns
+                },
+            }
+        ),
         source=chosen.source
         + "; "
         + "; ".join(
@@ -2397,6 +2527,7 @@ def main(argv: list[str] | None = None) -> int:
         demographics_series=demographics_series,
         population_series=population_series,
         series_ids=dict(chosen.series_ids),
+        total_columns=dict(chosen.total_columns),
         projected_inputs=frozenset(projected),
     )
     methods = us_methods(

@@ -175,6 +175,22 @@ def test_engine_outturns_registry_matches_the_installed_parameters(system) -> No
                 f"Table 1.4, tax year {year}, {measure}" in title for title in titles
             ), year
 
+    # An entry that declares the columns its series measures names engine
+    # variables that uprate by its parameter (the dataset's override first,
+    # as the engine extends a dataset), so those columns follow the total the
+    # entry renames.
+    from microcosm.frame.adapters.policyengine_us import _dataset_uprating_path
+
+    declared = [entry for entry in entries if entry.columns]
+    assert {entry.parameter for entry in declared} == {
+        "calibration.gov.irs.soi.social_security",
+        "calibration.gov.irs.soi.employment_income",
+    }
+    for entry in declared:
+        for column in entry.columns:
+            path = _dataset_uprating_path(system, column)
+            assert path == entry.parameter, (column, path)
+
     # After its last SOI year, the SOI Social Security total grows by the CBO
     # parameter, so over the registered span it grows as SSA's payments.
     soi = "calibration.gov.irs.soi.social_security"
