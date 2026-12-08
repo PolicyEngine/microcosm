@@ -1,0 +1,1 @@
+Route A's build-commit check parses the ASEC and education-archive registries and refuses a commit unless each pooled income year has one entry pinning its digest; it used to pass a digest found anywhere in the file's text.

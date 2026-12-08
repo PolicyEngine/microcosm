@@ -362,6 +362,28 @@ PY
 
 COMMIT_BLOCKERS=()
 COMMIT_NOTES=()
+# Adds a blocker unless the registry in the file at the build commit has one
+# entry per pooled year, pinning that year's digest. check_registry_pins.py
+# parses the registry, so a digest left in a comment, under another year or
+# outside the registry does not pass (round-1 review of #1559).
+check_registry_pins() {  # $1 = commit, $2 = file, $3 = registry, $4 = entry class, $5 = digest field, $6 = what the base does otherwise, then YEAR=SHA256...
+  local full=$1 rel=$2 registry=$3 entry=$4 field=$5 consequence=$6 file problems problem
+  shift 6
+  file=${rel##*/}
+  if ! git -C "$MAIN" cat-file -e "$full:$rel" 2>/dev/null; then
+    COMMIT_BLOCKERS+=("$file is absent at $full ($consequence)")
+    return
+  fi
+  if problems=$(git -C "$MAIN" show "$full:$rel" | \
+      "$PYTHON" -I "$SCRIPT_DIR/check_registry_pins.py" "$registry" "$entry" "$field" "$@" 2>&1); then
+    COMMIT_NOTES+=("$registry in $file at $full pins income years ${*%%=*} as the driver does")
+    return
+  fi
+  [ -n "$problems" ] || problems="check_registry_pins.py could not read $registry"
+  while IFS= read -r problem; do
+    COMMIT_BLOCKERS+=("$file at $full: $problem ($consequence)")
+  done <<< "$problems"
+}
 check_commit() {  # $1 = build ref, $2 = preflight ref; fills COMMIT_BLOCKERS/COMMIT_NOTES
   local ref=$1 pref=$2 full branches tok missing=
   COMMIT_BLOCKERS=(); COMMIT_NOTES=()
@@ -407,15 +429,12 @@ check_commit() {  # $1 = build ref, $2 = preflight ref; fills COMMIT_BLOCKERS/CO
       "$PYTHON" -c 'import json, sys; print(json.load(sys.stdin).get("facts_sha256") or "")' 2>/dev/null)
     COMMIT_BLOCKERS+=("us/chronicle_feed.json at $full does not pin facts_sha256 $FEED_SHA (the release tool would refuse the feed); it pins ${pinned_feed:-no readable facts_sha256}: set FEED to that feed's file, FEED_SHA to its digest and FEED_BYTES to its size")
   fi
-  local s
-  for s in $ASEC_2025_SHA $ASEC_2024_SHA $ASEC_2023_SHA; do
-    git -C "$MAIN" show "$full:$ASEC_PIN_REL" 2>/dev/null | grep -q "$s" \
-      || COMMIT_BLOCKERS+=("asec_sources.py at $full lacks canonical ASEC pin $s (the base would refuse the CLI pin)")
-  done
-  for s in $ASEC_EDU_2023_SHA $ASEC_EDU_2024_SHA $ASEC_EDU_2025_SHA; do
-    git -C "$MAIN" show "$full:$EDU_PIN_REL" 2>/dev/null | grep -q "$s" \
-      || COMMIT_BLOCKERS+=("education_assistance_source.py at $full lacks the Census archive pin $s (the base would refuse that year's archive)")
-  done
+  check_registry_pins "$full" "$ASEC_PIN_REL" ASEC_SOURCE_ARTIFACTS AsecSourceArtifact sha256 \
+    "the base would refuse the CLI pin" \
+    "2025=$ASEC_2025_SHA" "2024=$ASEC_2024_SHA" "2023=$ASEC_2023_SHA"
+  check_registry_pins "$full" "$EDU_PIN_REL" ASEC_EDUCATION_ASSISTANCE_ARCHIVES AsecEducationArchive zip_sha256 \
+    "the base would refuse that year's archive" \
+    "2025=$ASEC_EDU_2025_SHA" "2024=$ASEC_EDU_2024_SHA" "2023=$ASEC_EDU_2023_SHA"
   local crosswalk
   if ! git -C "$MAIN" cat-file -e "$full:$CROSSWALK_REL" 2>/dev/null; then
     COMMIT_BLOCKERS+=("no packaged CD vintage crosswalk at $full ($CROSSWALK_REL)")

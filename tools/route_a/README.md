@@ -48,8 +48,8 @@ the packages' sources), changelog fragments and the standing register, is
 done by hand from a checkout of that commit; the driver certifies in the
 build's own worktree.
 
-The driver, `supervise.py`, `sample_series.py`, `check_flags.py` and
-`with_hf_token.sh` live together here. The driver, supervisor and sampler
+The driver, `supervise.py`, `sample_series.py`, `check_flags.py`,
+`check_registry_pins.py` and `with_hf_token.sh` live together here. The driver, supervisor and sampler
 originated in the off-repository Route A tooling. The release and certify
 stages enable staging telemetry by default; `ROUTE_A_STAGING=0` restores
 `--no-staging` for both; when the build staged and its certification does not,
@@ -293,9 +293,13 @@ income-2022 archive `asecpub23csv.zip`, in every mode. The driver passes no
 path for it: the prefetch stage fills the fetcher's cache,
 `~/.cache/microcosm/cps/asec_2023/`, and the base checks the pin there.
 
-The driver writes each year and pin out. Its build-commit check refuses a
-commit whose `asec_sources.py` or `education_assistance_source.py` lacks one of
-them. `test_route_a_asec_pool.py` fails when the pooled years leave the
+The driver writes each year and pin out. Its build-commit check parses
+`ASEC_SOURCE_ARTIFACTS` in `asec_sources.py` and
+`ASEC_EDUCATION_ASSISTANCE_ARCHIVES` in `education_assistance_source.py` at
+the build commit with `check_registry_pins.py`, and refuses the commit unless
+each registry has one entry per pooled year pinning that year's digest. A
+digest left in a comment, under another year or outside the registry does not
+pass. `test_route_a_asec_pool.py` fails when the pooled years leave the
 default pool or a pin leaves its registry, so the PR that pins a newer year
 moves Route A too. Builds through the November 2026 certified build pooled
 2022-2024. Each keeps the driver of its own commit, and main keeps their Modal

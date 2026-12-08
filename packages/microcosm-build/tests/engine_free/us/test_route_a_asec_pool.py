@@ -16,7 +16,10 @@ instead of deriving them, so these tests hold them to the registries:
   digest, the byte count and the file name, and the LKWEEKS archive's.
 - The driver's base command is the default-pool registration's command, flag
   for flag and value for value except file locations (a differential test).
-- ``check_commit`` refuses a build commit whose registries lack a pooled pin.
+- ``check_commit`` parses the build commit's registries and refuses one
+  that does not pin each pooled year's digest under that year: a digest in a
+  comment, under another year or outside the registry does not pass.
+  ``tools/route_a/check_registry_pins.py`` does the parsing.
 - The default-pool registration differs from the rerun registration only in
   its pool and its seeded LKWEEKS archive, and its argv builder maps any pool
   year for year (a Hypothesis property).
@@ -31,7 +34,9 @@ import hashlib
 import importlib.util
 import json
 import re
+import shutil
 import subprocess
+import sys
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 from urllib.parse import urlsplit
@@ -159,22 +164,28 @@ def _driver_base_argv(
     return result.stdout.decode().rstrip("\0").split("\0")
 
 
-def _as_staged(argv: list[str], plan: plan_lib.Plan) -> list[str]:
-    """Move each input the driver names to where the Modal runner stages it."""
+def _as_staged(
+    argv: list[str], plan: plan_lib.Plan, rows: dict[str, list[str]]
+) -> list[str]:
+    """Move each input the driver names to where the Modal runner stages it.
+
+    ``rows`` is :func:`_driver_rows`: the path the driver verified for each
+    role. Only that whole path moves, so a command that reads a file of the
+    same name from another directory keeps its path, and the differential test
+    fails on it (round-1 review of #1559).
+    """
 
     staged = {
-        ref.filename: plan_lib.input_local_path(plan_lib.WORK_ROOT, ref)
-        for ref in plan.inputs.values()
+        rows[role][0]: plan_lib.input_local_path(plan_lib.WORK_ROOT, ref)
+        for role, ref in plan.inputs.items()
+        if role in rows
     }
 
     def move(value: str) -> str:
         year, eq, rest = value.partition("=")
         if eq and year.isdigit():
             return f"{year}={move(rest)}"
-        name = PurePosixPath(value).name
-        if value.startswith(_INPUT_ROOT + "/") and name in staged:
-            return staged[name]
-        return value
+        return staged.get(value, value)
 
     return [move(value) for value in argv]
 
@@ -289,7 +300,10 @@ def test_the_driver_s_base_command_is_the_default_pool_registration_s(
 ) -> None:
     plan = _template_plan()
     modal = plan_lib.tokenize_stage_argv(plan_lib.planned_argv(plan))
-    driver = plan_lib.tokenize_stage_argv(_as_staged(_driver_base_argv(tmp_path), plan))
+    rows = _driver_rows(tmp_path)
+    driver = plan_lib.tokenize_stage_argv(
+        _as_staged(_driver_base_argv(tmp_path), plan, rows)
+    )
     assert driver == modal
     # Every path became a token, and every staged input but the seeded LKWEEKS
     # archive is named: the same files, digests, years and order on both sides.
@@ -298,6 +312,22 @@ def test_the_driver_s_base_command_is_the_default_pool_registration_s(
         match for value in modal for match in re.findall(r"<input:([a-z0-9_]+)>", value)
     }
     assert named == set(plan.inputs) - {SEED.input}
+
+
+def test_staging_moves_the_verified_path_not_a_file_of_the_same_name(
+    tmp_path: Path,
+) -> None:
+    plan = _template_plan()
+    rows = _driver_rows(tmp_path)
+    verified = rows["asec_2025_h5"][0]
+    staged = plan_lib.input_local_path(plan_lib.WORK_ROOT, plan.inputs["asec_2025_h5"])
+    misplaced = f"{_EDU}/{PurePosixPath(verified).name}"
+    assert misplaced != verified
+    assert _as_staged(
+        ["--asec-h5", f"2025={verified}", "--asec-h5", f"2025={misplaced}"],
+        plan,
+        rows,
+    ) == ["--asec-h5", f"2025={staged}", "--asec-h5", f"2025={misplaced}"]
 
 
 #: The SOI district draw that block_v1 replaces: two flags with a value, one without.
@@ -373,21 +403,105 @@ def _git(repo: Path, *args: str) -> str:
     ).strip()
 
 
-@pytest.mark.parametrize("dropped", [None, *ASEC_DEFAULT_POOL_INCOME_YEARS])
-def test_check_commit_refuses_a_commit_without_a_pooled_pin(
-    tmp_path: Path, dropped: int | None
+#: The registries ``check_commit`` parses, as route_a.sh names them: the file,
+#: the registry, its entry class and digest field, the digest each pooled year
+#: must pin, and what the base does otherwise.
+_REGISTRY_CHECKS = (
+    (
+        ASEC_PIN_REL,
+        "ASEC_SOURCE_ARTIFACTS",
+        "AsecSourceArtifact",
+        "sha256",
+        {
+            year: ASEC_SOURCE_ARTIFACTS[year].sha256
+            for year in ASEC_DEFAULT_POOL_INCOME_YEARS
+        },
+        "the base would refuse the CLI pin",
+    ),
+    (
+        EDU_PIN_REL,
+        "ASEC_EDUCATION_ASSISTANCE_ARCHIVES",
+        "AsecEducationArchive",
+        "zip_sha256",
+        {
+            year: ASEC_EDUCATION_ASSISTANCE_ARCHIVES[year].zip_sha256
+            for year in ASEC_DEFAULT_POOL_INCOME_YEARS
+        },
+        "the base would refuse that year's archive",
+    ),
+)
+_ZERO_PIN = "0" * 64
+
+
+def _mutated(
+    text: str, registry: str, wanted: dict[int, str], kind: str, year: int | None
+) -> tuple[str, dict[int, str]]:
+    """``text`` changed as ``kind`` says, and the digest each year then pins."""
+
+    pinned = dict(wanted)
+    if kind in ("zeroed", "commented", "outside"):
+        text = text.replace(wanted[year], _ZERO_PIN)
+        pinned[year] = _ZERO_PIN
+    if kind == "commented":
+        text += f"# {registry}[{year}] used to pin {wanted[year]}\n"
+    elif kind == "outside":
+        text += f'_STALE_PIN = "{wanted[year]}"\n'
+    elif kind == "misplaced":
+        other = year - 1
+        text = (
+            text.replace(wanted[year], "<swapped>")
+            .replace(wanted[other], wanted[year])
+            .replace("<swapped>", wanted[other])
+        )
+        pinned[year], pinned[other] = wanted[other], wanted[year]
+    if kind in ("commented", "outside", "misplaced"):
+        # Every pooled digest is still in the file, so a text search passes it.
+        assert all(digest in text for digest in wanted.values())
+    return text, pinned
+
+
+@pytest.mark.parametrize(
+    ("kind", "year"),
+    [
+        ("intact", None),
+        *[("zeroed", year) for year in ASEC_DEFAULT_POOL_INCOME_YEARS],
+        # The round-1 review of #1559: income-2025's pin changed, with its old
+        # digest left in a comment.
+        ("commented", 2025),
+        ("outside", 2024),
+        # 2024's entry pins 2023's digest and 2023's pins 2024's.
+        ("misplaced", 2024),
+    ],
+)
+def test_check_commit_refuses_registries_that_do_not_pin_each_pooled_year(
+    tmp_path: Path, kind: str, year: int | None
 ) -> None:
+    # run_driver_settings runs a copy of the driver from tmp_path, its
+    # SCRIPT_DIR, so the registry checker goes beside it.
+    shutil.copy(
+        ROUTE_A_TOOLS / "check_registry_pins.py", tmp_path / "check_registry_pins.py"
+    )
     repo = tmp_path / "main-repo"
-    for rel in (ASEC_PIN_REL, EDU_PIN_REL):
-        text = (ROOT / rel).read_text(encoding="utf-8")
-        if dropped is not None:
-            text = text.replace(ASEC_SOURCE_ARTIFACTS[dropped].sha256, "0" * 64)
-            text = text.replace(
-                ASEC_EDUCATION_ASSISTANCE_ARCHIVES[dropped].zip_sha256, "0" * 64
-            )
+    wrong = []
+    for rel, registry, _entry, _field, wanted, consequence in _REGISTRY_CHECKS:
+        text, pinned = _mutated(
+            (ROOT / rel).read_text(encoding="utf-8"), registry, wanted, kind, year
+        )
         target = repo / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8")
+        wrong += [
+            (
+                PurePosixPath(rel).name,
+                registry,
+                pooled,
+                pinned[pooled],
+                digest,
+                consequence,
+            )
+            for pooled, digest in wanted.items()
+            if pinned[pooled] != digest
+        ]
     _git(tmp_path, "init", "--quiet", str(repo))
     _git(repo, "add", ".")
     _git(
@@ -405,26 +519,152 @@ def test_check_commit_refuses_a_commit_without_a_pooled_pin(
     result = run_driver_settings(
         tmp_path,
         {"MAIN": str(repo)},
-        '\ncheck_commit HEAD HEAD\nprintf "%s\\n" '
-        '${COMMIT_BLOCKERS[@]+"${COMMIT_BLOCKERS[@]}"}\n',
+        '\ncheck_commit HEAD HEAD\nprintf "BLOCKER %s\\n" '
+        '${COMMIT_BLOCKERS[@]+"${COMMIT_BLOCKERS[@]}"}\nprintf "NOTE %s\\n" '
+        '${COMMIT_NOTES[@]+"${COMMIT_NOTES[@]}"}\n',
     )
     assert result.returncode == 0, result.stderr.decode()
+    lines = result.stdout.decode().splitlines()
+    files = tuple(PurePosixPath(rel).name for rel, *_ in _REGISTRY_CHECKS)
     blockers = [
         line
-        for line in result.stdout.decode().splitlines()
-        if "asec_sources.py" in line or "education_assistance_source.py" in line
+        for line in lines
+        if line.startswith("BLOCKER ") and any(name in line for name in files)
     ]
-    if dropped is None:
-        assert blockers == []
-    else:
-        assert blockers == [
-            f"asec_sources.py at {head} lacks canonical ASEC pin "
-            f"{ASEC_SOURCE_ARTIFACTS[dropped].sha256} (the base would refuse "
-            "the CLI pin)",
-            f"education_assistance_source.py at {head} lacks the Census archive "
-            f"pin {ASEC_EDUCATION_ASSISTANCE_ARCHIVES[dropped].zip_sha256} (the "
-            "base would refuse that year's archive)",
-        ]
+    assert sorted(blockers) == sorted(
+        f"BLOCKER {name} at {head}: {registry}[{pooled}] pins {found}, not "
+        f"{digest} ({consequence})"
+        for name, registry, pooled, found, digest, consequence in wrong
+    )
+    assert bool(wrong) == (kind != "intact")
+    years = " ".join(
+        str(pooled) for pooled in sorted(ASEC_DEFAULT_POOL_INCOME_YEARS, reverse=True)
+    )
+    for rel, registry, *_ in _REGISTRY_CHECKS:
+        note = (
+            f"NOTE {registry} in {PurePosixPath(rel).name} at {head} pins income "
+            f"years {years} as the driver does"
+        )
+        assert (note in lines) == (registry not in {found[1] for found in wrong})
+
+
+def _registry_checker():
+    spec = importlib.util.spec_from_file_location(
+        "route_a_check_registry_pins", ROUTE_A_TOOLS / "check_registry_pins.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _check_registry(source: str, *arguments: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            str(ROUTE_A_TOOLS / "check_registry_pins.py"),
+            *arguments,
+        ],
+        input=source,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=20,
+    )
+
+
+_TOY_ENTRY = """
+class Pin:
+    income_year: int
+    sha256: str
+"""
+
+
+@pytest.mark.parametrize(
+    ("registry", "problems"),
+    [
+        # Keywords and positional arguments both read, in declared order.
+        ("PINS = {2024: Pin(2024, 'a'), 2023: Pin(sha256='b', income_year=2023)}", []),
+        # A comprehension keyed by the entry's own year, as the archives are.
+        ("PINS = {p.income_year: p for p in (Pin(2024, 'a'), Pin(2023, 'b'))}", []),
+        (
+            "PINS = {2024: Pin(2024, 'a')}",
+            ["PINS has no income_year 2023 entry pinning b"],
+        ),
+        (
+            "PINS = {2024: Pin(2024, 'a'), 2023: Pin(2023, 'c')}",
+            ["PINS[2023] pins c, not b"],
+        ),
+        (
+            "PINS = [Pin(2024, 'a'), Pin(2023, 'b'), Pin(2023, 'c')]",
+            ["PINS has 2 income_year 2023 entries (b, c), not one pinning b"],
+        ),
+        (
+            "PINS = {2024: Pin(2024, 'a'), 2022: Pin(2023, 'b')}",
+            ["PINS's Pin at line 5 is keyed 2022 but has income_year 2023"],
+        ),
+        (
+            "B = 'b'\nPINS = {2024: Pin(2024, 'a'), 2023: Pin(2023, B)}",
+            [
+                "PINS's Pin at line 6 has no literal income_year and sha256",
+                "PINS has no income_year 2023 entry pinning b",
+            ],
+        ),
+        (
+            "PINS = {2024: Pin(2024, 'a', 'x'), 2023: Pin(2023, 'b')}",
+            [
+                "PINS's Pin at line 5 passes 3 positional arguments, and this "
+                "source declares 2 Pin fields",
+                "PINS has no income_year 2024 entry pinning a",
+            ],
+        ),
+        (
+            "PINS = {p.income_year: p for p in (Pin(2024, 'a'), Pin(2023, 'b')) "
+            "if p.income_year < 2024}",
+            [
+                "PINS filters its entries at line 5, so the years it keeps cannot "
+                "be read from its source"
+            ],
+        ),
+        # Only the last top-level assignment counts, as at import.
+        (
+            "PINS = {2024: Pin(2024, 'a'), 2023: Pin(2023, 'b')}\nPINS = {}",
+            [
+                "PINS has no income_year 2024 entry pinning a",
+                "PINS has no income_year 2023 entry pinning b",
+            ],
+        ),
+    ],
+)
+def test_the_registry_checker_reads_each_year_s_entry(
+    registry: str, problems: list[str]
+) -> None:
+    checker = _registry_checker()
+    source = _TOY_ENTRY + registry + "\n"
+    pins, found = checker.registry_pins(source, "PINS", "Pin", "sha256")
+    found += checker.pooled_year_problems(pins, "PINS", {2024: "a", 2023: "b"})
+    assert found == problems
+    result = _check_registry(source, "PINS", "Pin", "sha256", "2024=a", "2023=b")
+    assert result.returncode == (1 if problems else 0), result.stderr
+    assert result.stdout.splitlines() == problems
+
+
+def test_the_registry_checker_refuses_unreadable_sources_and_bad_usage() -> None:
+    arguments = ("PINS", "Pin", "sha256", "2024=a")
+    missing = _check_registry("x = 1\n", *arguments)
+    assert (missing.returncode, missing.stdout) == (1, "defines no module-level PINS\n")
+    broken = _check_registry("PINS = {\n", *arguments)
+    assert broken.returncode == 1
+    assert broken.stdout.startswith("does not parse as Python (")
+    for usage in (
+        ("PINS", "Pin"),
+        ("PINS", "Pin", "sha256", "2024"),
+        (*arguments[:3], "y=a"),
+    ):
+        bad = _check_registry("PINS = {}\n", *usage)
+        assert bad.returncode == 2, usage
+        assert bad.stderr.startswith("usage: check_registry_pins.py"), usage
 
 
 def test_the_default_pool_registration_changes_only_the_pool_and_its_seed() -> None:
@@ -554,8 +794,6 @@ def test_the_argv_builder_maps_any_pool_year_for_year(
     values = [value.partition("=")[2] or value for value in argv]
     for role, path in paths.items():
         assert values.count(path) == 1, role
-    # The historical builder is this builder at the 2022-2024 pool.
-    if pool == plan_lib.PUF_SUPPORT_BASE_POOL_2022_2024:
-        assert argv == plan_lib.US_PUF_SUPPORT_BASE.argv_builder(
-            plan, paths, "/work/state"
-        )
+    # The 2022-2024 registration's own command is held to the recorded Route A
+    # command in test_us_modal_stage_puf_support_base.py; comparing it with this
+    # builder here compared the builder with itself (round-1 review of #1559).
