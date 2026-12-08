@@ -635,7 +635,9 @@ class TestImplementationHashes:
         # us_runtime package imports, so the base held 198; microcosm#1135
         # deletes microcosm.build.staging, which the microcosm.build package
         # imported, and with it microcosm.build.staging_storage, which
-        # nothing else in the base imports, so the base now holds 196.
+        # nothing else in the base imports, so the base held 196;
+        # microcosm#1068 adds us_runtime.pension_source, which us_runtime
+        # imports, so the base now holds 197.
         # Modules the bindings later reach without the leaf are listed in
         # BINDING_MODULES_ADDED_AFTER_BASE.
         modules = set()
@@ -643,7 +645,7 @@ class TestImplementationHashes:
             _, digests = binding_identity.describe(binding, path=name)
             modules |= set(digests)
         assert len(modules) == (
-            196 + len(BINDING_MODULES_ADDED_AFTER_BASE) + len(LEAF_ADDED_MODULES)
+            197 + len(BINDING_MODULES_ADDED_AFTER_BASE) + len(LEAF_ADDED_MODULES)
         )
         assert BINDING_MODULES_ADDED_AFTER_BASE <= modules
         assert LEAF_ADDED_MODULES <= modules

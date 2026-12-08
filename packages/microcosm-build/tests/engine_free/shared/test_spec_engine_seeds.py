@@ -505,13 +505,9 @@ def test_legacy_v1_1_retires_only_source_joint_count_calibration_while_v1_stays_
     assert {site.id for site in LEGACY_V1_PROTOCOL.sites} - {
         site.id for site in LEGACY_V1_1_PROTOCOL.sites
     } == {"source_joint_count_calibration"}
-    # Measured on this tree. The nesting branch (microcosm#1760) changes one
-    # kernel module of the protocol, us_runtime/congressional_district_geography
-    # (the district file's record set at the re-pinned feed, and the D.C. seat
-    # 98 read at seat 00), so the digest is not the one of main, c8ff151e....
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == "ee5e51640ac21933669066f8acf4abb9fee37984449880aba113a06653022e54"
+        == "f3e9305d825c708647ee44ca80f4809e0e8802834b1f12d68ab14c115809845f"
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256

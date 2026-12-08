@@ -536,8 +536,11 @@ def test_aligned_retp_stands_in_for_the_shared_analog_in_two_families_only():
         ACS_LOCAL_RETIREMENT_FAMILY,
     )
     # The shared analog, plus the five distributions and disability benefits.
-    assert list(ACS_LOCAL_ALIGNED_RETIREMENT_DONOR_COMPONENTS[:3]) == shared_analog
-    assert ACS_LOCAL_ALIGNED_RETIREMENT_DONOR_COMPONENTS[3:] == (
+    assert (
+        list(ACS_LOCAL_ALIGNED_RETIREMENT_DONOR_COMPONENTS[: len(shared_analog)])
+        == shared_analog
+    )
+    assert ACS_LOCAL_ALIGNED_RETIREMENT_DONOR_COMPONENTS[len(shared_analog) :] == (
         *ACS_LOCAL_INCOME_TRANSFER_FAMILIES[ACS_LOCAL_RETIREMENT_FAMILY],
         "disability_benefits",
     )
