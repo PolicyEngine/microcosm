@@ -1,6 +1,6 @@
 {
   "country": "be",
-  "fingerprint": "b84e759bca4ac21216aaeb8219742ef4dc902c246a7cef87efd6c2d188d4f82b",
+  "fingerprint": "ac82c3902d66dbc28ae6298eea7efc83af62fcde71e71b62a488227ee6bfd1aa",
   "gate_ids": [
     "calibration_per_family_fit",
     "national_and_nuts1_admin_aggregates",
@@ -42,7 +42,7 @@
     "chronicle_feed.json": "291d9858510ec80baac4536bf4f821f85966f57f0a72be700889bbfeed0a4f4e",
     "concept_mapping.json": "8263fc2502f810955527c15cbd21d44314ff5cee5ff618a4fb66ed1988767c94",
     "country_package.json": "4b8df9b09afb170b30ed7861d0949b25fe9d35525eafdb4bb988e2e3136dd028",
-    "donor_profile.json": "f8775a9c0c2904c2b209784bdf4109f04806eca37688bf57d86ed451691802b3",
+    "donor_profile.json": "91b5bdac35beebc25d8951b4c96a5f5cc3f21afaa2972741a8b41fe019d81947",
     "gates.json": "07bebd465eaea8ed61dd5a4fc5d505cfece698210b977b20ffdc662ee290bda2",
     "geography_assignment.json": "5836c532c550e90d2f21bb4708eddbaf283f0e07c7fc3253d79011b4ba9acb2b",
     "geography_spine.json": "c17c223190e952aa463426dad2e5917600c05a30e6fef3e6cd23f1ee12b6a66c",
