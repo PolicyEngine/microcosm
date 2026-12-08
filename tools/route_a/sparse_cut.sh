@@ -14,14 +14,17 @@
 # this script) and that run's recorded release arguments, and changes only
 # what the cut needs:
 #   COMMIT              this checkout's HEAD; REQUIRE_ON_MAIN=0 (PR-tree run)
-#   RUN_ROOT            a root of its own, <dense run's root>-sparse-cut
-#                       (SPARSE_CUT_RUN_ROOT overrides)
+#   RUN_ROOT            a root of its own, <dense run's root>-sparse-cut,
+#                       then -<households> and -x<cap> when those are
+#                       overridden (SPARSE_CUT_RUN_ROOT overrides)
 #   BASE_FROM_RUN       the dense run, <RUN_ROOT of the settings>/run-12693b9db03d
 #                       (SPARSE_CUT_FROM_RUN overrides): no base is built, and
 #                       the release starts from that run's compiled targets
 #   RELEASE_EXTRA_ARGS  the dense release's, without --dense-default-dataset,
 #                       with --l0-target-records 57240 (SPARSE_CUT_HOUSEHOLDS
-#                       overrides) and --fence-ssi-adult-bands
+#                       overrides) and --fence-ssi-adult-bands; with
+#                       SPARSE_CUT_MAX_WEIGHT_RATIO, --max-weight-ratio as
+#                       well (otherwise the release tool's default, 5)
 #   certification       --certify at the certified tier; the release-gate dry
 #                       run stays on
 # The settings it runs with are written to <RUN_ROOT>/route_a.sparse_cut.env.
@@ -75,29 +78,41 @@ FROM_RUN=${FROM_RUN%/}
   || die "no accepted base at $FROM_RUN: set SPARSE_CUT_FROM_RUN to the dense run's directory ($DENSE_RUN_NAME, which holds base-sup/ACCEPTED)"
 [ -f "$FROM_RUN/release-config.json" ] \
   || die "$FROM_RUN has no release-config.json, the dense release's recorded arguments"
+HOUSEHOLDS=${SPARSE_CUT_HOUSEHOLDS:-57240}
+[[ "$HOUSEHOLDS" =~ ^[1-9][0-9]*$ ]] || die "SPARSE_CUT_HOUSEHOLDS must be a positive household count, not $HOUSEHOLDS"
+# The weight cap: unset, the release tool's default (5) holds.
+RATIO=${SPARSE_CUT_MAX_WEIGHT_RATIO:-}
+if [ -n "$RATIO" ]; then
+  [[ "$RATIO" =~ ^[0-9]+([.][0-9]+)?$ ]] && awk -v r="$RATIO" 'BEGIN { exit !(r + 0 > 1) }' \
+    || die "SPARSE_CUT_MAX_WEIGHT_RATIO must be a number above 1, not $RATIO"
+fi
 FROM_ROOT=$(dirname -- "$FROM_RUN")
-NEW_ROOT=${SPARSE_CUT_RUN_ROOT:-$FROM_ROOT-sparse-cut}
+# A cut with another household count or cap gets a root of its own, so
+# it never resumes or certifies an earlier cut's build.
+SUFFIX=-sparse-cut
+[ "$HOUSEHOLDS" = 57240 ] || SUFFIX+="-$HOUSEHOLDS"
+[ -z "$RATIO" ] || SUFFIX+="-x$RATIO"
+NEW_ROOT=${SPARSE_CUT_RUN_ROOT:-$FROM_ROOT$SUFFIX}
 case "$NEW_ROOT" in /*) ;; *) die "SPARSE_CUT_RUN_ROOT must be an absolute path, not $NEW_ROOT" ;; esac
 NEW_ROOT=${NEW_ROOT%/}
 [ "$NEW_ROOT" != "$FROM_ROOT" ] \
   || die "the sparse cut needs a RUN_ROOT of its own, not the dense run's ($FROM_ROOT)"
-HOUSEHOLDS=${SPARSE_CUT_HOUSEHOLDS:-57240}
-[[ "$HOUSEHOLDS" =~ ^[1-9][0-9]*$ ]] || die "SPARSE_CUT_HOUSEHOLDS must be a positive household count, not $HOUSEHOLDS"
 COMMIT=$(git -C "$SCRIPT_DIR" rev-parse --verify --quiet 'HEAD^{commit}') \
   || die "cannot read the commit of the checkout at $SCRIPT_DIR"
 
 # The dense release's own arguments, as its supervisor recorded them: the
 # driver appends RELEASE_EXTRA_ARGS after its own flags, the last of which is
 # --seed <seed> (then --no-staging when staging was off). The cut keeps them,
-# drops --dense-default-dataset and adds the household count and the fence.
+# drops --dense-default-dataset and adds the household count and the fence,
+# and the weight cap when one is set (in place of any the dense release set).
 # Prints the cut's extra arguments, the export-mass reference they name and
 # the dense build's commit, one per line.
-derive_release_args() {  # $1 = the dense run's release-config.json, $2 = households
-  "$PYTHON_BIN" -I - "$1" "$2" <<'EOF'
+derive_release_args() {  # $1 = the dense run's release-config.json, $2 = households, $3 = the cap or empty
+  "$PYTHON_BIN" -I - "$1" "$2" "$3" <<'EOF'
 import json
 import sys
 
-path, households = sys.argv[1:]
+path, households, ratio = sys.argv[1:]
 with open(path) as handle:
     config = json.load(handle)
 argv = config.get("argv") if isinstance(config, dict) else None
@@ -123,7 +138,7 @@ for index, token in enumerate(extras):
     name = token.split("=", 1)[0]
     if name in ("--dense-default-dataset", "--fence-ssi-adult-bands"):
         continue
-    if name == "--l0-target-records":
+    if name == "--l0-target-records" or (ratio and name == "--max-weight-ratio"):
         skip = "=" not in token
         continue
     if name == "--export-input-mass-reference-h5":
@@ -133,13 +148,15 @@ for index, token in enumerate(extras):
             mass_reference = extras[index + 1]
     kept.append(token)
 kept += ["--l0-target-records", households, "--fence-ssi-adult-bands"]
+if ratio:
+    kept += ["--max-weight-ratio", ratio]
 build_commit = str((config.get("source_identity") or {}).get("build_commit") or "")
 print(" ".join(kept))
 print(mass_reference)
 print(build_commit)
 EOF
 }
-DERIVED=$(derive_release_args "$FROM_RUN/release-config.json" "$HOUSEHOLDS") \
+DERIVED=$(derive_release_args "$FROM_RUN/release-config.json" "$HOUSEHOLDS" "$RATIO") \
   || die "could not read the dense release's arguments from $FROM_RUN/release-config.json"
 { IFS= read -r EXTRA; IFS= read -r MASS_REF; IFS= read -r DENSE_COMMIT; } <<< "$DERIVED"
 
