@@ -650,17 +650,27 @@ def test_a_passing_simulation_says_its_totals_on_one_line(
     assert "household_net_income" in summary
 
 
-def test_a_skipped_simulation_records_its_reason() -> None:
-    report = release_simulation.skipped("the model release is not on PyPI yet")
+def test_a_refused_simulation_names_no_option_that_skips_it() -> None:
+    refusal = release_simulation.SimulationRefusedError(
+        release_simulation.SimulationReport(
+            status="refused",
+            reason=f"{US_DATASET}: income_tax has a zero or negative total (0)",
+        )
+    )
 
-    assert report.status == "skipped"
-    assert report.as_json()["reason"] == "the model release is not on PyPI yet"
-    assert "the model release is not on PyPI yet" in report.summary()
+    assert "Nothing was handed over" in str(refusal)
+    assert "skip" not in str(refusal)
 
 
-def test_a_simulation_is_never_skipped_without_a_reason() -> None:
-    with pytest.raises(ValueError, match="reason"):
-        release_simulation.skipped("  ")
+@pytest.mark.publication_checks
+def test_a_missing_uv_names_no_option_that_skips_the_simulation(monkeypatch) -> None:
+    monkeypatch.delenv("UV", raising=False)
+    monkeypatch.setattr(release_simulation.shutil, "which", lambda _name: None)
+
+    with pytest.raises(ValueError, match="install uv") as refusal:
+        release_simulation.find_uv()
+
+    assert "skip" not in str(refusal.value)
 
 
 def test_the_check_after_promotion_reads_which_build_load_returned(

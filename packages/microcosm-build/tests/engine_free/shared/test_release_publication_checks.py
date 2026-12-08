@@ -18,6 +18,7 @@ start no ``uv`` environment, never reach the Hub and start no emitter.
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import tomllib
 from pathlib import Path
@@ -351,26 +352,38 @@ def test_an_upload_whose_simulation_is_refused_is_never_handed_over(
     assert "zero or negative" in output.err
 
 
-def test_skip_simulation_hands_the_upload_over_and_prints_the_reason(
+def test_the_publish_command_takes_no_option_that_skips_the_simulation(
     tmp_path, monkeypatch, capsys
 ) -> None:
+    """The simulation runs before every upload a US or UK build makes."""
     release_dir, _ = _upload_setup(tmp_path, monkeypatch)
     client = _landing_client()
     _hub_with_upload(tmp_path, monkeypatch, release_dir, client)
     environment = FakeEnvironment().install(monkeypatch)
     monkeypatch.setattr(release_publication, "_start_release_emitter", lambda: client)
 
-    exit_code = release_publication.main(
-        [str(release_dir), "--skip-simulation", "policyengine-us 2.145.3 is yanked"]
-    )
+    with pytest.raises(SystemExit) as parser_exit:
+        release_publication.main(
+            [str(release_dir), "--skip-simulation", "policyengine-us 2.145.3 is yanked"]
+        )
 
-    output = capsys.readouterr()
-    assert exit_code == 0
+    assert parser_exit.value.code == 2
+    assert "--skip-simulation" in capsys.readouterr().err
     assert environment.calls == []
-    simulation = json.loads(output.out)["simulation"]
-    assert simulation["status"] == "skipped"
-    assert simulation["reason"] == "policyengine-us 2.145.3 is yanked"
-    assert "policyengine-us 2.145.3 is yanked" in output.err
+    assert client.release_requests == []
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        release_publication.publish_release_build,
+        release_publication.promote_release_build,
+        release_publication.promote_build,
+    ],
+    ids=lambda command: command.__name__,
+)
+def test_no_python_caller_can_skip_the_simulation(command) -> None:
+    assert "skip_simulation" not in inspect.signature(command).parameters
 
 
 def test_the_preflight_simulates_the_build_and_reports_it(
@@ -875,56 +888,29 @@ def test_a_be_promotion_skips_the_simulation_and_says_why(
     assert "EUROMOD" in simulation["reason"]
 
 
-def test_the_promote_command_takes_skip_simulation_with_its_reason(
+def test_the_promote_command_takes_no_option_that_skips_the_simulation(
     tmp_path, monkeypatch, capsys
 ) -> None:
+    """The simulation runs before every promotion of a US or UK build."""
     client, hub = _promotion(tmp_path, monkeypatch)
     environment = FakeEnvironment().install(monkeypatch, client)
 
-    exit_code = release_publication.promote_main(
-        [
-            REPOSITORY,
-            OTHER_RELEASE,
-            BUILD,
-            "--skip-simulation",
-            "rolling back after an incident",
-        ]
-    )
+    with pytest.raises(SystemExit) as parser_exit:
+        release_publication.promote_main(
+            [
+                REPOSITORY,
+                OTHER_RELEASE,
+                BUILD,
+                "--skip-simulation",
+                "rolling back after an incident",
+            ]
+        )
 
-    output = capsys.readouterr()
-    assert exit_code == 0
+    assert parser_exit.value.code == 2
+    assert "--skip-simulation" in capsys.readouterr().err
     assert environment.calls == []
     assert not any(path.endswith(".h5") for path in hub.downloads)
-    assert json.loads(output.out)["simulation"]["reason"] == (
-        "rolling back after an incident"
-    )
-    assert "rolling back after an incident" in output.err
-
-
-def test_a_registry_promotion_with_skip_simulation_needs_no_environment(
-    tmp_path, monkeypatch, capsys
-) -> None:
-    """Skipping the simulation skips the throwaway environment altogether:
-    the check after the promotion reads releases.json instead of loading the
-    build, and uv need not be installed."""
-    client, _ = _promotion(tmp_path, monkeypatch, REGISTRY_RELEASE)
-    environment = FakeEnvironment().install(monkeypatch, client)
-
-    def no_uv():
-        raise ValueError("uv is not installed")
-
-    monkeypatch.setattr(release_simulation, "find_uv", no_uv)
-
-    exit_code = release_publication.promote_main(
-        [REPOSITORY, REGISTRY_RELEASE, BUILD, "--skip-simulation", "no PyPI here"]
-    )
-
-    output = capsys.readouterr()
-    assert exit_code == 0, output.err
-    assert environment.calls == []
-    check = json.loads(output.out)["check_after_hand_over"]
-    assert check["check"] == "releases_json"
-    assert check["passed"] is True
+    assert client.release_requests == []
 
 
 def test_releases_json_is_read_fresh_from_the_hub(tmp_path, monkeypatch) -> None:
