@@ -183,22 +183,22 @@
           },
           {
             "entity": "household",
-            "column": "commune_nis",
+            "column": "household_commune_nis",
             "reason": "BE-MC12 assigns geography to households and projects it to persons."
           },
           {
             "entity": "household",
-            "column": "province_nis",
+            "column": "household_province_nis",
             "reason": "BE-MC12 assigns geography to households and projects it to persons."
           },
           {
             "entity": "household",
-            "column": "region_nuts1",
+            "column": "household_region_nuts1",
             "reason": "BE-MC12 assigns geography to households and projects it to persons."
           },
           {
             "entity": "household",
-            "column": "community_code",
+            "column": "household_community_code",
             "reason": "BE-MC12 assigns geography to households and projects it to persons."
           },
           {

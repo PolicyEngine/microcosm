@@ -406,12 +406,15 @@ def test_create_selects_the_adopted_be_mc8_donor_profile():
     assert transport_resource(spec, "donor_profile") == {
         "format": "microcosm.donor-profile/1",
         "profile": "populace-us-cps-asec",
-        "version": 1,
+        "version": 2,
         "donor_sha256": pinned["sha256"],
         "choices": {
             "assisted_renter_tenure": "rented_public_authority",
             "blank_full_time_study": "read_false",
             "housing_cost_contradicting_tenure": "tenure_wins",
+            "school_enrollment_college": "tertiary",
+            "school_enrollment_high_school": "upper_secondary",
+            "school_enrollment_under_16": "assumed_universal_schooling",
         },
     }
 
@@ -419,9 +422,7 @@ def test_create_selects_the_adopted_be_mc8_donor_profile():
 @pytest.mark.parametrize("filename", _INPUTS)
 def test_activation_requires_each_selected_create_input(filename):
     spec = load_transport_spec(_BE)
-    with pytest.raises(ValueError, match="not activated") as before:
-        validate_transport_activation(spec)
-    assert "holdout separation:" not in str(before.value)
+    assert validate_transport_activation(spec) is None
 
     del spec["resources"][Path(filename).stem]
     with pytest.raises(ValueError) as missing:

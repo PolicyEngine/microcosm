@@ -43,8 +43,9 @@ stage_manifest:
     sums of Chronicle facts; surveys are validation-only. chronicle_feed.json pins the
     Chronicle consumer artifact (B3), and axiom_rules_bindings.json pins the rulespec-be
     commit and the engine (the artifact keeps its earlier role name,
-    rulespec_be_tree_unpinned). The missing receipt contract blocks Belgium's transport
-    activation. Executable Python belongs in shared runtimes. Publication remains private
+    rulespec_be_tree_unpinned). The diagnostic graph runs family-benefit rules and receipt
+    assignment. The method-card tripwire covers activation with unruled references.
+    Executable Python belongs in shared runtimes. Publication remains private
     pending Max's decision in release_contract.json.
 stages:
 - stage: load_populace_us_support_pool
@@ -107,6 +108,7 @@ stages:
     rulespec-be family-benefit modules by path and SHA-256 at that commit (the role keeps
     its earlier name,
     rulespec_be_tree_unpinned). Neither reference permits a latest/main fallback.
-    The skeleton's CREATE node selects the donor profile, mass reference and benefit unit
-    declaration. The monetary conversion and quantile surfaces remain declarations for
-    future producers.
+    The graph's CREATE node selects the versioned donor profile, mass reference and benefit
+    unit declaration. The family-benefit nodes select the pinned bindings, closure and receipt
+    contract. The monetary conversion and quantile surfaces remain declarations for future
+    producers.

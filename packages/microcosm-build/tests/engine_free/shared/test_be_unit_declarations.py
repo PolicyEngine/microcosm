@@ -152,10 +152,7 @@ def test_create_2_selects_the_declaration() -> None:
     with pytest.raises(ValueError, match="not activated") as before:
         validate_transport_activation(legacy)
     assert "benefit_unit_rule.json" in str(before.value)
-    with pytest.raises(ValueError, match="not activated") as after:
-        validate_transport_activation(spec)
-    assert "benefit_unit_rule.json" not in str(after.value)
-    assert "unit declarations" not in str(after.value)
+    assert validate_transport_activation(spec) is None
     # Activation reads the node's own declaration, not the file's presence: a
     # create@2 node with no unit_rule is refused on that gap.
     broken = copy.deepcopy(spec)

@@ -236,6 +236,7 @@ def test_be_generation_zero_views_still_come_from_the_country_spec_seam() -> Non
         "money_normalization.json",
         "precal_references.json",
         "quantile_surfaces.json",
+        "receipt_contract.json",
         "reference_aging.json",
         "reference_intervals.json",
         "reference_inventory.json",

@@ -1,9 +1,10 @@
-"""Composition contracts for Belgium's inactive transport skeleton."""
+"""Composition contracts for Belgium's family-benefit transport graph."""
 
 import json
 
 import pytest
 
+from microcosm.build.transport.cli import through
 from microcosm.build.transport.compose import (
     TransportGraphConfig,
     compose_transport_graph,
@@ -158,7 +159,7 @@ def test_builder_refuses_mismatched_geography_binding(node_id, location):
     if location == "artifact":
         node["artifact_inputs"][0]["name"] = "other"
     else:
-        node["params"]["definition"]["resource"] = "other"
+        node["params"]["definition"] = "{}"
     with pytest.raises(ValueError) as error:
         builder.validate_rules(
             graph, _read("geography_assignment"), _read("money_normalization")
@@ -194,27 +195,27 @@ def test_target_problem_reads_prepared_outputs_on_their_entities(monkeypatch):
 
 def test_composes_through_export_with_test_receipt():
     spec = load_transport_spec("be")
+    resources = spec["resources"]
+    programs = resources["receipt_contract"]["receipts"]["programs"]
+    bindings = resources["axiom_rules_bindings"]["bindings"]
+    # Exercise the real receipt column contract with test-only rates.
     spec["resources"]["receipt_contract"] = {
         "receipts": {
             "seed_column": "take_up_seed",
-            "programs": [
-                {
-                    "program": "test.receipt",
-                    "output": "receives_test_receipt",
-                    "judgment_column": "test_receipt_eligible",
-                    "rate": 0.0,
-                }
-            ],
+            "programs": [{**program, "rate": 0.0} for program in programs],
             "exclusion_groups": [],
         }
     }
+    spec["resource_hashes"].pop("receipt_contract", None)
     # Preparation normally reads the donor to supply the CREATE inventory.
     # Composition needs only the synthetic declarations this graph reads.
     config = TransportGraphConfig(
-        engine_refs={},
+        engine_refs={row["id"]: f"test:{row['id']}" for row in bindings},
         create_outputs=(
             Owned("person", "age", "int64"),
             Owned("person", "sex", "string"),
+            Owned("person", "education_enrollment", "string"),
+            Owned("person", "take_up_seed", "float64"),
             Owned("household", "source_household_id", "int64"),
             Owned("family_benefit_unit", "family_benefit_unit_head_person_id", "int64"),
         ),
@@ -237,6 +238,37 @@ def test_composes_through_export_with_test_receipt():
     assert calibrate.mass == "free"
     assert calibrate.weights.mass == "free"
     assert calibrate.params == {}
+    for binding in bindings:
+        rules = graph.node(f"be.rules.{binding['id']}")
+        assert rules.kernel == "simulate.rules_by_ref@1"
+        assert rules.params["period"] == "2026-01"
+        assert rules.params["engine_ref"] == config.engine_refs[binding["id"]]
+        assert {output.column for output in rules.outputs} == set(binding["variables"])
+        assert "be.family_benefits.closure" in compiled.predecessors[rules.id]
+        assert binding["views"][0]["selector"]["column"] in rules.inputs[0].columns
+    assert graph.node("be.evidence.input_closure").params["engine_refs"] == (
+        json.dumps(
+            {"engine_refs": dict(config.engine_refs)},
+            separators=(",", ":"),
+            sort_keys=True,
+        )
+    )
+    takeup = graph.node("be.takeup.assign")
+    assert {item.column for item in takeup.outputs} == {
+        program["output"] for program in programs
+    }
+    assert {item.producer for item in takeup.artifact_inputs} == {"be.facts.precal"}
+    assert takeup.id in compiled.predecessors["be.terminal"]
+    ancestors = {node.id for node in through(graph, "be.export.prepare").nodes}
+    assert {f"be.rules.{row['id']}" for row in bindings} <= ancestors
+    for node_id in ("be.gates.terminal", "be.export.prepare"):
+        assert "be.terminal" in compiled.predecessors[node_id]
+        assert {item.column for item in takeup.outputs} <= set(
+            next(
+                item for item in graph.node(node_id).inputs if item.entity == "person"
+            ).columns
+        )
+    assert "be.evidence.input_closure" in compiled.predecessors["be.gates.terminal"]
     assert graph.node("be.export.prepare").params == {
         "entities": ("person", "household", "family_benefit_unit"),
         "weight_entity": "household",

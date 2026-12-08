@@ -2323,15 +2323,10 @@ def test_every_parked_row_refuses_direct_compilation():
                     compile_ledger_target_references([], [reference], country="be")
 
 
-def test_belgium_still_refuses_to_activate():
+def test_belgium_has_no_shared_activation_gaps_with_receipts():
     spec = load_transport_spec(_SPEC)
-    with pytest.raises(ValueError, match="not activated") as error:
-        validate_transport_activation(spec)
-    assert str(error.value) == (
-        "Transport spec is not activated: receipt_contract.json path ['receipts'] "
-        "(the input closure's receipt_requirements are prose, not an executable contract)."
-    )
-    assert not (_SPEC / "receipt_contract.json").exists()
+    assert "receipt_contract" in spec["resources"]
+    assert validate_transport_activation(spec) is None
 
 
 def test_reference_selection_exempts_all_parked_rows():
