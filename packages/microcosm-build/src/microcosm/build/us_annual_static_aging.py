@@ -122,6 +122,7 @@ from microcosm.calibrate import (
     RAKING,
     RATIO_BOUNDS,
     CellPooling,
+    ColumnGroup,
     DemographicProjection,
     SeriesProjection,
     age_band,
@@ -358,6 +359,10 @@ SOCIAL_SECURITY_COLUMNS = (
     "social_security_survivors",
     "social_security_dependents",
 )
+#: Columns that follow the Social Security total without being one of its
+#: types: PolicyEngine-US's stored sum of the four, where a base keeps it.
+#: Each takes the pooled factor and adds nothing to the pooled totals.
+SOCIAL_SECURITY_BORROWERS = ("social_security",)
 #: How the Social Security columns are factored: ``"pooled"`` gives every
 #: mapped column one factor, solved over their sum; ``"per_column"`` (legacy)
 #: solves each column's own factor, as the builder did before.
@@ -380,6 +385,34 @@ _PYTABLES_ROOT_ATTRIBUTES = frozenset(
 #: float64's smallest normal value: a nonzero quotient below it rounds to 0
 #: or keeps only some of its digits.
 _TINY = float(np.finfo(np.float64).tiny)
+
+
+def ungrouped_shared_series(
+    mapping: Mapping[str, str],
+    totals: Mapping[str, object],
+    column_groups: Mapping[str, ColumnGroup],
+) -> dict[str, list[str]]:
+    """The national totals that more than one mapped column follows outside
+    every column group, with those columns.
+
+    Each such column still solves its own factor against the shared total.
+    Grouping them (wages, taxable pensions and others), as Social Security
+    is grouped, is a follow-up; each receipt lists what remains.
+    """
+    grouped = {
+        column
+        for group in column_groups.values()
+        for column in (*group.columns, *group.borrowers)
+    }
+    shared: dict[str, list[str]] = {}
+    for column, series in mapping.items():
+        if series in totals and column not in grouped:
+            shared.setdefault(series, []).append(column)
+    return {
+        series: sorted(columns)
+        for series, columns in sorted(shared.items())
+        if len(columns) > 1
+    }
 
 
 def _sha256(path: Path) -> str:
@@ -2307,13 +2340,19 @@ def build_annual_static_aging(
     provenance = series_provenance(
         totals, tuple(range(base_year, end_year + 1)), system=system
     )
-    column_groups: dict[str, tuple[str, ...]] = {}
+    column_groups: dict[str, ColumnGroup] = {}
     if social_security_factor == POOLED_SOCIAL_SECURITY:
         pooled = tuple(
             column for column in SOCIAL_SECURITY_COLUMNS if column in mapping
         )
         if pooled:
-            column_groups[_SOCIAL_SECURITY_GROUP] = pooled
+            column_groups[_SOCIAL_SECURITY_GROUP] = ColumnGroup(
+                columns=pooled,
+                borrowers=tuple(
+                    column for column in SOCIAL_SECURITY_BORROWERS if column in mapping
+                ),
+            )
+    shared_series = ungrouped_shared_series(mapping, totals, column_groups)
     if local:
         refuse_protected_factors(mapping, what="the uprating map")
         aged_frame = aging_frame(frame, mapping)
@@ -2359,7 +2398,8 @@ def build_annual_static_aging(
     settings["social_security_factor"] = social_security_factor
     if column_groups:
         settings["column_groups"] = {
-            name: list(members) for name, members in column_groups.items()
+            name: {"columns": list(group.columns), "borrowers": list(group.borrowers)}
+            for name, group in column_groups.items()
         }
     if aging_method == RAKING:
         for key in ("epochs", "seed", "learning_rate", "l2_lambda"):
@@ -2551,6 +2591,7 @@ def build_annual_static_aging(
                     receipt["column_groups"] = [
                         group.to_dict() for group in projection.column_groups
                     ]
+                receipt["ungrouped_shared_series"] = shared_series
                 if aging_method == RAKING:
                     options = projection.calibration.options
                     receipt["raking"] = {

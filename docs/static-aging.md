@@ -763,10 +763,19 @@ sit on different entities; each uses its own entity's weights. A group whose
 members have both signs pools positive amounts and losses separately, as a
 single mixed-sign column does.
 
-Every member must follow the same national total, a column may sit in one
-group only, and index columns cannot be grouped. `YearProjection.column_groups`
-records each group's growth, factor and pooled totals. Groups change factors
-only, never weights.
+Some columns follow a total without being one of its parts: an index borrowed
+from it, a lagged amount, or a stored sum of the members. List them as the
+group's borrowers, `column_groups={"name": ColumnGroup(columns, borrowers)}`:
+each takes the members' factor and adds nothing to the pooled totals.
+Microcosm declares each group's members and borrowers itself; it never reads
+them from an engine's uprating map.
+
+Every member and borrower must follow the group's one national total, a column
+may sit in one group only, a series has one group, and index columns cannot be
+grouped. Every other mapped column on a grouped series is refused, so a
+series' columns never mix the group's factor with factors of their own.
+`YearProjection.column_groups` records each group's growth, factor, borrowers
+and pooled totals. Groups change factors only, never weights.
 
 ## What it is not
 

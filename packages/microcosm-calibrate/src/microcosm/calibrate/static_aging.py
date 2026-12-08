@@ -1360,6 +1360,24 @@ def _uncovered_persons(
 
 
 @dataclass(frozen=True)
+class ColumnGroup:
+    """The columns that share one national total's factor.
+
+    Attributes:
+        columns: The columns that make up the total's concept, such as the
+            types of Social Security benefit. Their summed weighted total
+            grows by the series' growth.
+        borrowers: Columns that follow the same series without being one of
+            its parts: an index borrowed from it, a lagged value or a stored
+            sum of the members. Each takes the members' factor and adds
+            nothing to the pooled totals.
+    """
+
+    columns: tuple[str, ...]
+    borrowers: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class ColumnGroupFactor:
     """The one factor a column group's members share in one year.
 
@@ -1384,6 +1402,8 @@ class ColumnGroupFactor:
             amounts and losses under the base-year weights.
         aged_positive, aged_negative: The same under the year's weights,
             before the factor.
+        borrowers: The columns that take the factor without counting toward
+            the totals (:class:`ColumnGroup`).
     """
 
     name: str
@@ -1395,6 +1415,7 @@ class ColumnGroupFactor:
     base_negative: float
     aged_positive: float
     aged_negative: float
+    borrowers: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, object]:
         """A JSON-ready record of the group's factor and totals."""
@@ -1408,6 +1429,7 @@ class ColumnGroupFactor:
         return {
             "name": self.name,
             "columns": list(self.columns),
+            "borrowers": list(self.borrowers),
             "series": self.series,
             "growth": self.growth,
             "factor": factor,
@@ -1479,8 +1501,8 @@ class YearProjection:
         uncovered: The persons in no demographic cell, whom the year's fit
             does not cover (:class:`UncoveredPersons`), under either method.
         column_groups: One :class:`ColumnGroupFactor` per column group, in
-            the order given; every member's entry in :attr:`factors` is its
-            group's factor.
+            the order given; every member's and borrower's entry in
+            :attr:`factors` is its group's factor.
     """
 
     year: int
@@ -1619,7 +1641,7 @@ def static_aging(
     distance_form: str | None = None,
     ratio_bounds: str | None = None,
     pooling: CellPooling | None = None,
-    column_groups: Mapping[str, Sequence[str]] | None = None,
+    column_groups: Mapping[str, Sequence[str] | ColumnGroup] | None = None,
 ) -> StaticAgingResult:
     """Project ``frame`` from ``base_year`` to each of ``years``.
 
@@ -1692,11 +1714,14 @@ def static_aging(
             ladder's last rung pools demographic cells; unset, the ladder
             fails after its wide rung. Each pooling step is built only when
             the ladder reaches it.
-        column_groups: ``group name -> member columns``. Every member must be
-            in ``column_series``, all members of a group must follow the same
-            national total, and a column may sit in one group only. The
-            members share one pooled factor (:class:`ColumnGroupFactor`);
-            columns outside every group keep their own factor.
+        column_groups: ``group name -> member columns`` or ``group name ->``
+            :class:`ColumnGroup` (members and borrowers). Every member and
+            borrower must be in ``column_series`` and follow the group's one
+            national total; a column sits in one group only, a series has one
+            group, and every mapped column on a grouped series must be a
+            member or a borrower. The members share one pooled factor
+            (:class:`ColumnGroupFactor`) and the borrowers take it; columns on
+            ungrouped series keep their own factor.
 
     Returns:
         A :class:`StaticAgingResult` with one :class:`YearProjection` per year.
@@ -2119,15 +2144,16 @@ def static_aging(
         group_factors = tuple(
             _group_factor(
                 name,
-                members,
+                group.columns,
                 result.frame,
                 frame,
                 base_year,
                 year,
                 series,
-                column_series[members[0]],
+                column_series[group.columns[0]],
+                borrowers=group.borrowers,
             )
-            for name, members in groups.items()
+            for name, group in groups.items()
         )
         factors = _factors(
             result.frame,
@@ -3689,33 +3715,44 @@ def _constant_measure(values: np.ndarray) -> Callable[[Frame], np.ndarray]:
 
 
 def _checked_column_groups(
-    column_groups: Mapping[str, Sequence[str]] | None,
+    column_groups: Mapping[str, Sequence[str] | ColumnGroup] | None,
     column_series: Mapping[str, str],
     series: SeriesProjection,
-) -> dict[str, tuple[str, ...]]:
-    """``column_groups`` checked against the column map and the series."""
-    groups: dict[str, tuple[str, ...]] = {}
+) -> dict[str, ColumnGroup]:
+    """``column_groups`` checked against the column map and the series.
+
+    A series has one group, and every mapped column on a grouped series is
+    one of its members or borrowers: a series' columns never mix the group's
+    factor with factors of their own.
+    """
+    groups: dict[str, ColumnGroup] = {}
     owner: dict[str, str] = {}
-    for name, members in (column_groups or {}).items():
+    grouped: dict[str, str] = {}
+    for name, spec in (column_groups or {}).items():
         if not isinstance(name, str) or not name:
             raise ValueError("A column group needs a non-empty string name.")
-        if isinstance(members, str):
-            raise ValueError(
-                f"Column group {name!r} must list its member columns, not a "
-                "single string."
-            )
-        members = tuple(members)
+        if isinstance(spec, ColumnGroup):
+            members, borrowers = spec.columns, spec.borrowers
+        else:
+            members, borrowers = spec, ()
+        for role, columns in (("member columns", members), ("borrowers", borrowers)):
+            if isinstance(columns, str):
+                raise ValueError(
+                    f"Column group {name!r} must list its {role}, not a single string."
+                )
+        members, borrowers = tuple(members), tuple(borrowers)
         if not members:
             raise ValueError(f"Column group {name!r} has no member columns.")
-        if len(set(members)) != len(members):
+        listed = members + borrowers
+        if len(set(listed)) != len(listed):
             raise ValueError(f"Column group {name!r} lists a column twice.")
-        unmapped = [column for column in members if column not in column_series]
+        unmapped = [column for column in listed if column not in column_series]
         if unmapped:
             raise ValueError(
                 f"Column group {name!r} names columns without a mapped series: "
                 f"{unmapped}."
             )
-        for column in members:
+        for column in listed:
             if column in owner:
                 raise ValueError(
                     f"Column {column!r} is in column groups {owner[column]!r} "
@@ -3728,12 +3765,37 @@ def _checked_column_groups(
                 f"Column group {name!r} pools columns that follow different "
                 f"series {followed}; its members must follow one national total."
             )
-        if followed[0] not in series.totals:
+        (total,) = followed
+        if total not in series.totals:
             raise ValueError(
-                f"Column group {name!r} follows index {followed[0]!r}; a group "
+                f"Column group {name!r} follows index {total!r}; a group "
                 "pools columns that follow one national total."
             )
-        groups[name] = members
+        astray = [column for column in borrowers if column_series[column] != total]
+        if astray:
+            raise ValueError(
+                f"Column group {name!r} borrowers {astray} do not follow its "
+                f"series {total!r}; a borrower takes the factor of the series "
+                "it follows."
+            )
+        if total in grouped:
+            raise ValueError(
+                f"Column groups {grouped[total]!r} and {name!r} both follow "
+                f"{total!r}; a series has one group."
+            )
+        grouped[total] = name
+        groups[name] = ColumnGroup(columns=members, borrowers=borrowers)
+    for total, name in grouped.items():
+        loose = sorted(
+            column
+            for column, followed in column_series.items()
+            if followed == total and column not in owner
+        )
+        if loose:
+            raise ValueError(
+                f"Columns {loose} follow {total!r}, which column group {name!r} "
+                "factors; list each as a member or a borrower."
+            )
     return groups
 
 
@@ -3747,9 +3809,13 @@ def _factors(
     *,
     groups: Sequence[ColumnGroupFactor] = (),
 ) -> dict[str, ScaleFactor]:
-    """Each mapped column's factor; a column in one of ``groups`` takes its
-    group's pooled factor."""
-    pooled = {column: group.factor for group in groups for column in group.columns}
+    """Each mapped column's factor; a member or borrower of one of ``groups``
+    takes its group's pooled factor."""
+    pooled = {
+        column: group.factor
+        for group in groups
+        for column in (*group.columns, *group.borrowers)
+    }
     factors: dict[str, ScaleFactor] = {}
     for column, name in column_series.items():
         if column in pooled:
@@ -3818,9 +3884,16 @@ def _group_factor(
     year: int,
     series: SeriesProjection,
     name: str,
+    *,
+    borrowers: tuple[str, ...] = (),
 ) -> ColumnGroupFactor:
     """The pooled factor of one column group: every member's values and
-    weights are concatenated, so each sign's totals are the members' sums."""
+    weights are concatenated, so each sign's totals are the members' sums.
+    Borrowers take the factor and add nothing to the totals."""
+    for column in borrowers:
+        borrowed = base.table(base.column_entity(column))[column].to_numpy(dtype=float)
+        if not np.isfinite(borrowed).all():
+            raise ValueError(f"Column {column!r} contains non-finite values.")
     values, base_weights, aged_weights = [], [], []
     for column in members:
         entity = base.column_entity(column)
@@ -3873,6 +3946,7 @@ def _group_factor(
         growth=growth,
         factor=factor,
         **totals,
+        borrowers=tuple(borrowers),
     )
 
 

@@ -40,6 +40,7 @@ from microcosm.calibrate import (
     MEAN_FORM,
     RAKING,
     CellPooling,
+    ColumnGroup,
     DemographicProjection,
     NestedMargin,
     PersonDistance,
@@ -5335,6 +5336,49 @@ def test_a_column_group_leaves_weights_and_other_factors_alone(grouped) -> None:
         )
 
 
+def test_a_borrower_takes_the_group_factor_and_adds_nothing_to_its_totals(
+    grouped,
+) -> None:
+    """A column that only borrows the series, such as a lagged amount, takes
+    the members' factor; the factor and totals are the group's without it."""
+    frame, _, pooled = grouped
+    frame = frame.with_columns(
+        "person", lagged=0.5 * frame.table("person")["retirement"] + 100.0
+    )
+    series, mapping = _benefit_series(frame)
+    members = ("retirement", "disability", "survivors")
+    borrowed = static_aging(
+        frame,
+        base_year=BASE_YEAR,
+        years=(2025, 2026),
+        demographics=_banded()[1],
+        series=series,
+        column_series={**mapping, "lagged": "ss"},
+        method=RAKING,
+        min_weight_ratio=0.8,
+        max_weight_ratio=1.5,
+        column_groups={"social_security": ColumnGroup(members, ("lagged",))},
+    )
+    for year in (2025, 2026):
+        projection = borrowed.year(year)
+        (group,) = projection.column_groups
+        (plain,) = pooled.year(year).column_groups
+        assert (group.columns, group.borrowers) == (members, ("lagged",))
+        assert group.factor == plain.factor
+        assert (group.base_positive, group.aged_positive) == (
+            plain.base_positive,
+            plain.aged_positive,
+        )
+        assert projection.factors["lagged"] == group.factor
+        assert group.to_dict()["borrowers"] == ["lagged"]
+        aged = borrowed.frame_for(frame, year)
+        np.testing.assert_allclose(
+            aged.table("person")["lagged"],
+            frame.table("person")["lagged"] * group.factor,
+            rtol=1e-15,
+        )
+
+
 def test_group_factor_matches_a_hand_computed_pooled_factor() -> None:
     """Two person columns and one household column, weights by hand."""
     from microcosm.calibrate.static_aging import _group_factor
@@ -5370,6 +5414,7 @@ def test_group_factor_matches_a_hand_computed_pooled_factor() -> None:
     assert group.to_dict() == {
         "name": "g",
         "columns": ["a", "b", "c"],
+        "borrowers": [],
         "series": "ss",
         "growth": pytest.approx(1.1),
         "factor": pytest.approx(1.1 * base / year),
@@ -5446,6 +5491,30 @@ def test_an_all_zero_group_keeps_its_values_and_still_checks_the_series() -> Non
         ),
         ({"g": ("retirement", "employment_income")}, "different series"),
         ({"g": ("rent",)}, "follows index"),
+        (
+            {"g": ColumnGroup(("retirement", "disability"), "survivors")},
+            "its borrowers, not a single string",
+        ),
+        (
+            {"g": ColumnGroup(("retirement", "disability"), ("disability",))},
+            "lists a column twice",
+        ),
+        (
+            {
+                "g": ColumnGroup(
+                    ("retirement", "disability", "survivors"), ("employment_income",)
+                )
+            },
+            r"borrowers \['employment_income'\] do not follow its series 'ss'",
+        ),
+        (
+            {"g": ("retirement", "disability"), "h": ("survivors",)},
+            "a series has one group",
+        ),
+        (
+            {"g": ("retirement", "disability")},
+            r"Columns \['survivors'\] follow 'ss'.*member or a borrower",
+        ),
     ],
 )
 def test_column_groups_are_checked_before_any_work(groups, match, monkeypatch) -> None:

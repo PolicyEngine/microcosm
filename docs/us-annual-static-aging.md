@@ -135,7 +135,9 @@ written in digits, as CBO's are ([anchoring](static-aging.md#anchoring)).
 Social Security columns (retirement, disability, survivors and dependents) one
 shared factor over their sum ([column groups](static-aging.md#column-groups));
 `per_column`, a legacy option and the local-area line's default, solves each
-column's own factor, as earlier builds did.
+column's own factor, as earlier builds did. A stored `social_security` sum
+borrows the pooled factor; any other column the engine maps to the Social
+Security total fails the build until it is declared a member or a borrower.
 
 `--demographic-source` names the file behind the age and sex cells and the
 marital split: `ssa` (default, `--ssa-csv`) or `cbo`, CBO's Social Security
@@ -287,7 +289,11 @@ It contains:
     smallest normal value, stop the build, naming the cause, rather than
     write a share of 0 or one that lost its digits.
   - `column_groups` (with pooled Social Security factors): each group's
-    series growth, its shared factor and its pooled totals.
+    series growth, its shared factor, its borrowers and its pooled totals.
+  - `ungrouped_shared_series`: the national totals that more than one column
+    follows outside every group (such as wages and taxable pensions), with
+    those columns. Each still solves its own factor; grouping them is a
+    follow-up.
   - `vintages`: the population paths the year rests on.
     `demographic` is the file behind the weights' cells (path, SHA-256,
     source, its population in the year and its growth since the base year).

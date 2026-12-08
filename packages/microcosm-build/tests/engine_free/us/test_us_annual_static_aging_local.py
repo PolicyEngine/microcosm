@@ -30,6 +30,7 @@ from hypothesis import strategies as st
 
 from microcosm.build import us_annual_static_aging as annual
 from microcosm.calibrate import (
+    ColumnGroup,
     DemographicProjection,
     RakingInfeasibleError,
     cbo_population_projection,
@@ -2766,20 +2767,26 @@ _SOCIAL_SECURITY = {
 
 
 def _with_social_security(columns, years, *, system):
-    """The stand-in map, with the benefit columns following one total."""
+    """The stand-in map, with the benefit columns (and any stored sum or
+    other column below) following one total."""
     totals, indices, mapping = uprating_map(columns, years, system=system)
     totals = {
         **totals,
         "ss": {year: 50.0 * 1.06 ** (year - years[0]) for year in years},
     }
-    benefits = {column: "ss" for column in _SOCIAL_SECURITY if column in columns}
+    followers = (*_SOCIAL_SECURITY, "social_security", "social_security_lagged")
+    benefits = {column: "ss" for column in followers if column in columns}
     return totals, indices, {**mapping, **benefits}
 
 
-def _social_security_build(tmp_path, monkeypatch, **options) -> tuple[dict, dict]:
+def _social_security_build(
+    tmp_path, monkeypatch, *, extra=None, **options
+) -> tuple[dict, dict]:
     install_engine_stand_ins(monkeypatch)
     monkeypatch.setattr(annual, "uprating_series", _with_social_security)
-    kwargs = local_build_kwargs(tmp_path, person_columns=_SOCIAL_SECURITY)
+    kwargs = local_build_kwargs(
+        tmp_path, person_columns={**_SOCIAL_SECURITY, **(extra or {})}
+    )
     manifest = annual.build_annual_static_aging(**kwargs, years=[2026], **options)
     return kwargs, manifest
 
@@ -2790,8 +2797,11 @@ def test_pooled_social_security_columns_share_one_factor(tmp_path, monkeypatch):
     )
     members = list(annual.SOCIAL_SECURITY_COLUMNS)
     assert manifest["settings"]["social_security_factor"] == "pooled"
-    assert manifest["settings"]["column_groups"] == {"social_security": members}
+    assert manifest["settings"]["column_groups"] == {
+        "social_security": {"columns": members, "borrowers": []}
+    }
     receipt = json.loads((kwargs["output_dir"] / "projection_2026.json").read_text())
+    assert "ss" not in receipt["ungrouped_shared_series"]
     (group,) = receipt["column_groups"]
     assert (group["name"], group["columns"], group["series"]) == (
         "social_security",
@@ -2871,8 +2881,12 @@ def test_per_column_social_security_factors_reproduce_the_previous_build(
         (pooled_kwargs["output_dir"] / "projection_2026.json").read_text()
     )
     assert "column_groups" not in per
+    # Per-column factors leave Social Security among the shared series.
+    assert per["ungrouped_shared_series"]["ss"] == sorted(
+        annual.SOCIAL_SECURITY_COLUMNS
+    )
     assert calls[0]["column_groups"] == {
-        "social_security": annual.SOCIAL_SECURITY_COLUMNS
+        "social_security": ColumnGroup(annual.SOCIAL_SECURITY_COLUMNS)
     }
     own = [per["factors"][column] for column in annual.SOCIAL_SECURITY_COLUMNS]
     assert len(set(own)) > 1
@@ -2887,6 +2901,76 @@ def test_per_column_social_security_factors_reproduce_the_previous_build(
         written["per"]["household"]["household_weight"],
         written["pooled"]["household"]["household_weight"],
     )
+
+
+def test_a_stored_social_security_sum_borrows_the_pooled_factor(tmp_path, monkeypatch):
+    total = list(np.sum(list(_SOCIAL_SECURITY.values()), axis=0))
+    (tmp_path / "plain").mkdir()
+    (tmp_path / "with_sum").mkdir()
+    plain_kwargs, _ = _social_security_build(
+        tmp_path / "plain", monkeypatch, social_security_factor="pooled"
+    )
+    kwargs, manifest = _social_security_build(
+        tmp_path / "with_sum",
+        monkeypatch,
+        extra={"social_security": total},
+        social_security_factor="pooled",
+    )
+    assert manifest["settings"]["column_groups"]["social_security"]["borrowers"] == [
+        "social_security"
+    ]
+    receipt = json.loads((kwargs["output_dir"] / "projection_2026.json").read_text())
+    (group,) = receipt["column_groups"]
+    assert group["borrowers"] == ["social_security"]
+    assert receipt["factors"]["social_security"] == group["factor"]
+    # The sum adds nothing to the pooled totals: they and the factor are the
+    # four types' alone.
+    plain = json.loads(
+        (plain_kwargs["output_dir"] / "projection_2026.json").read_text()
+    )
+    (alone,) = plain["column_groups"]
+    for key in ("factor", "base_positive", "aged_positive"):
+        assert group[key] == alone[key]
+    written = read_tables(kwargs["output_dir"] / "microcosm_us_2026_acs_local.h5")
+    np.testing.assert_allclose(
+        written["person"]["social_security"],
+        np.array(total) * group["factor"],
+        rtol=1e-12,
+    )
+
+
+def test_an_undeclared_column_on_the_pooled_series_fails_the_build(
+    tmp_path, monkeypatch
+):
+    with pytest.raises(ValueError, match="member or a borrower"):
+        _social_security_build(
+            tmp_path,
+            monkeypatch,
+            extra={"social_security_lagged": [0.0] * 7},
+            social_security_factor="pooled",
+        )
+
+
+def test_ungrouped_shared_series_lists_totals_several_columns_follow():
+    mapping = {
+        "wages": "soi.wages",
+        "wages_last_year": "soi.wages",
+        "pension": "soi.pension",
+        "a": "ss",
+        "b": "ss",
+        "c": "ss",
+        "rent": "cpi",
+        "hourly": "cpi",
+    }
+    totals = {"soi.wages": {}, "soi.pension": {}, "ss": {}}
+    groups = {"social_security": ColumnGroup(("a", "b"), ("c",))}
+    assert annual.ungrouped_shared_series(mapping, totals, groups) == {
+        "soi.wages": ["wages", "wages_last_year"]
+    }
+    assert annual.ungrouped_shared_series(mapping, totals, {}) == {
+        "soi.wages": ["wages", "wages_last_year"],
+        "ss": ["a", "b", "c"],
+    }
 
 
 def test_a_build_without_social_security_columns_passes_no_column_groups(

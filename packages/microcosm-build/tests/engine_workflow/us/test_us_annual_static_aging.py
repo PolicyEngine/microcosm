@@ -525,7 +525,9 @@ def test_a_national_build_pools_the_social_security_columns(inputs):
     manifest = annual.build_annual_static_aging(**options, aging_method="raking")
 
     members = list(annual.SOCIAL_SECURITY_COLUMNS)
-    assert manifest["settings"]["column_groups"] == {"social_security": members}
+    assert manifest["settings"]["column_groups"] == {
+        "social_security": {"columns": members, "borrowers": []}
+    }
     output = inputs["output_dir"]
     # Men (persons 1 and 3, base 4) and women (person 2, base 2) are raked to
     # SSA's counts; each person is a household of their own.
@@ -541,6 +543,7 @@ def test_a_national_build_pools_the_social_security_columns(inputs):
         )
         (group,) = receipt["column_groups"]
         assert (group["series"], group["columns"]) == (series, members)
+        assert series not in receipt["ungrouped_shared_series"]
         assert group["factor"] == pytest.approx(growth * base_sum / aged_sum, rel=1e-9)
         with pd.HDFStore(output / f"microcosm_us_{year}.h5", "r") as store:
             household = read_frame_table(store, "household")
