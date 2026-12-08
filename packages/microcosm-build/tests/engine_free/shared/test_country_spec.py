@@ -1166,6 +1166,9 @@ class TestUKCountryPackage:
             # microcosm#1095: report-only, uk_runtime.single_year_ages.
             "ons_mid2025_single_year_age_by_sex.json",
             "hmrc_child_benefit_statistics.json",
+            # The UK reform validation's HMRC ready-reckoner changes, read
+            # after the build by uk_runtime.reform_validation.
+            "hmrc_ready_reckoner_reforms.json",
             "lcfs_consumption_support_bounds.json",
             "etb_vat_support_bounds.json",
             "etb_services_support_bounds.json",
@@ -1375,6 +1378,9 @@ class TestExistingPackagesGeneralize:
             # microcosm#1095: report-only, uk_runtime.single_year_ages.
             "ons_mid2025_single_year_age_by_sex.json",
             "hmrc_child_benefit_statistics.json",
+            # The UK reform validation's HMRC ready-reckoner changes, read
+            # after the build by uk_runtime.reform_validation.
+            "hmrc_ready_reckoner_reforms.json",
             "lcfs_consumption_support_bounds.json",
             "etb_vat_support_bounds.json",
             "etb_services_support_bounds.json",

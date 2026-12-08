@@ -17,6 +17,9 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from microcosm.build import host_resources, release_publication, telemetry_emitter
+from test_support.microcosm_build.uk_reform_validation import (
+    write_complete_uk_reform_validation,
+)
 from tools import run_uk_cut as cut
 
 REPO = Path(cut.__file__).resolve().parents[1]
@@ -341,6 +344,24 @@ def test_the_certify_step_runs_the_one_certification_command_on_the_cut(tmp_path
     )
 
 
+def test_the_reform_validation_argv_parses(tmp_path):
+    """The reform validation is written into ``build/``, where the
+    certification command reads it."""
+
+    paths = _paths(tmp_path)
+    parsed = _tool("validate_uk_reforms")._parse_args(
+        cut.reform_validation_argv(paths, python="py", candidate_sha256="d" * 64)[2:]
+    )
+    assert parsed.candidate_h5 == paths.candidate_h5
+    assert parsed.candidate_sha256 == "d" * 64
+    assert parsed.release_id == cut.RELEASE_ID
+    assert (
+        parsed.output_json
+        == paths.reform_validation
+        == (paths.cut / "build" / "reform_validation.json")
+    )
+
+
 def test_the_national_step_builds_into_the_folder_with_the_us_layout(tmp_path):
     """The national step's ``--out`` is ``paths.cut`` itself: the build record
     at its top, the dataset in ``artifacts/``, every other file in ``build/``
@@ -635,7 +656,7 @@ BUILD_ROW = "d" * 64
 
 
 class FakeBuild:
-    """Stands in for the four tools: writes what each step writes."""
+    """Stands in for the five tools: writes what each step writes."""
 
     def __init__(
         self,
@@ -665,6 +686,7 @@ class FakeBuild:
             if "--dry-run" in argv
             else "national",
             "score_uk_national_candidate.py": "score",
+            "validate_uk_reforms.py": "reform-validation",
             "certify_build.py": "certify",
             "microcosm.build.release_publication": "publish",
         }[tool]
@@ -726,6 +748,11 @@ class FakeBuild:
             )
         )
 
+    def reform_validation(self, log_path):
+        write_complete_uk_reform_validation(
+            self.paths.reform_validation, dataset_sha256=_sha(b"candidate")
+        )
+
     def certify(self, log_path):
         # What tools/certify_build.py writes for a UK build: the release-cut
         # report and the certification record in build/, then the assembled
@@ -734,12 +761,19 @@ class FakeBuild:
         argv = self.argv["certify"]
         assert argv[2:] == [str(self.paths.cut)]
         self.paths.release_cut_gates.write_text(self._report(shippable=True))
+        validation = self.paths.reform_validation
         record = json.dumps(
             {
                 "kind": "microcosm_release_certification",
                 "certified": True,
                 "dataset": {"sha256": _sha(b"candidate")},
                 "comparison": {"reference": self._reference()},
+                "reform_validation": {
+                    "filename": validation.name,
+                    "sha256": _sha(validation.read_bytes())
+                    if validation.exists()
+                    else None,
+                },
             }
         )
         self.paths.certification.write_text(record)
@@ -791,6 +825,7 @@ def _all(runner):
     cut.run_spine(runner, staging_local_only=True)
     cut.run_national(runner, retry=False, logbook_prev_row_digest=None)
     cut.run_score(runner)
+    cut.run_reform_validation(runner)
     return cut.run_certify(runner)
 
 
@@ -810,6 +845,7 @@ def test_certification_chains_on_the_national_build_row(tmp_path):
             json.dumps({"pipeline": "uk-frs-release-certification"})
         )
     assert cut.national_logbook_row(runner.paths) == BUILD_ROW
+    cut.run_reform_validation(runner)
     cut.run_certify(runner)
     assert fake.argv["certify"][2:] == [str(runner.paths.cut)]
 
@@ -835,16 +871,30 @@ def test_a_complete_run_executes_each_step_once_and_resumes_to_nothing(tmp_path)
     summary = _all(runner)
     assert summary["build"] == ASSEMBLED_BUILD
     assert summary["release"] == cut.RELEASE_ID
-    assert fake.calls == ["spine", "national-dry-run", "national", "score", "certify"]
+    assert fake.calls == [
+        "spine",
+        "national-dry-run",
+        "national",
+        "score",
+        "reform-validation",
+        "certify",
+    ]
     assert json.loads((runner.paths.cut / "assemble_summary.json").read_text()) == (
         summary
     )
     _all(runner)  # every done-check now passes
-    assert len(fake.calls) == 5
+    assert len(fake.calls) == 6
     state = json.loads(runner.paths.state.read_text())
     assert {step: s["status"] for step, s in state["steps"].items()} == {
         step: "done"
-        for step in ("spine", "national-dry-run", "national", "score", "certify")
+        for step in (
+            "spine",
+            "national-dry-run",
+            "national",
+            "score",
+            "reform-validation",
+            "certify",
+        )
     }
 
 
@@ -873,7 +923,9 @@ def test_without_publish_only_the_publication_preflight_runs(tmp_path, monkeypat
     assert fake.published == []
 
 
-@pytest.mark.parametrize("failing", ["spine", "national", "score", "certify"])
+@pytest.mark.parametrize(
+    "failing", ["spine", "national", "score", "reform-validation", "certify"]
+)
 def test_a_failed_step_stops_the_run_and_a_rerun_resumes_there(tmp_path, failing):
     runner, fake = _runner(tmp_path)
     fake.fail = {failing}
@@ -1076,10 +1128,104 @@ def test_retried_score_and_certification_keep_the_earlier_evidence(tmp_path):
     assert len(kept) == 1 and "failed" in kept[0].read_text()
     certification = files / f"{cut.CANDIDATE_NAME}.release_certification.json"
     certification.write_text('{"shippable": false}')
+    cut.run_reform_validation(runner)
     cut.run_certify(runner)
     kept = list(files.glob(f"{certification.name}.superseded-*"))
     assert len(kept) == 1 and "false" in kept[0].read_text()
     assert cut.certify_done(runner.paths)[0]
+
+
+def _through_the_score(runner) -> None:
+    cut.run_spine(runner, staging_local_only=True)
+    cut.run_national(runner, retry=False, logbook_prev_row_digest=None)
+    cut.run_score(runner)
+
+
+def test_an_incomplete_reform_validation_is_redone_and_kept(tmp_path):
+    runner, fake = _runner(tmp_path)
+    _through_the_score(runner)
+    validation = runner.paths.reform_validation
+    validation.write_text('{"schema_version": 1, "reforms": []}')
+    assert not cut.reform_validation_done(runner.paths)[0]
+    cut.run_reform_validation(runner)
+    kept = list(validation.parent.glob("reform_validation.json.superseded-*"))
+    assert len(kept) == 1 and '"reforms": []' in kept[0].read_text()
+    assert cut.reform_validation_done(runner.paths)[0]
+    assert fake.calls.count("reform-validation") == 1
+    cut.run_reform_validation(runner)  # done: not run again
+    assert fake.calls.count("reform-validation") == 1
+
+
+def test_a_reform_validation_of_another_candidate_is_not_done(tmp_path):
+    runner, _ = _runner(tmp_path)
+    _through_the_score(runner)
+    write_complete_uk_reform_validation(
+        runner.paths.reform_validation, dataset_sha256="0" * 64
+    )
+    done, detail = cut.reform_validation_done(runner.paths)
+    assert not done and "0" * 64 in detail
+
+
+def test_a_reform_validation_of_another_release_is_not_done(tmp_path):
+    runner, _ = _runner(tmp_path)
+    _through_the_score(runner)
+    write_complete_uk_reform_validation(
+        runner.paths.reform_validation,
+        dataset_sha256=_sha(b"candidate"),
+        release_id="another-release",
+    )
+    done, detail = cut.reform_validation_done(runner.paths)
+    assert not done and "another-release" in detail
+
+
+def test_a_reform_validation_that_stays_incomplete_stops_the_cut(tmp_path):
+    runner, fake = _runner(tmp_path)
+    _through_the_score(runner)
+
+    def incomplete(log_path):
+        runner.paths.reform_validation.write_text('{"schema_version": 1}')
+
+    fake.reform_validation = incomplete
+    with pytest.raises(cut.CutError, match="reform validation is not complete"):
+        cut.run_reform_validation(runner)
+    with pytest.raises(cut.CutError):
+        _all(runner)
+    assert "certify" not in fake.calls
+
+
+def test_a_certification_of_another_reform_validation_is_not_done(tmp_path):
+    """A reform validation redone after assembly names other bytes than the
+    certified release's record; certification assembles the release folder
+    and refuses an existing one, so the step refuses before it runs."""
+    runner, fake = _runner(tmp_path)
+    _all(runner)
+    assert cut.certify_done(runner.paths)[0]
+    write_complete_uk_reform_validation(
+        runner.paths.reform_validation,
+        dataset_sha256=_sha(b"candidate"),
+        dataset_filename="renamed.h5",
+    )
+    assert cut.reform_validation_done(runner.paths)[0]
+    assert cut.certify_done(runner.paths) == (
+        False,
+        "certification names another reform validation",
+    )
+    with pytest.raises(
+        cut.CutError, match="certification names another reform validation"
+    ):
+        cut.run_certify(runner)
+    assert fake.calls.count("certify") == 1
+
+
+def test_status_reports_the_reform_validation(tmp_path):
+    runner, _ = _runner(tmp_path)
+    _all(runner)
+    out = io.StringIO()
+    with redirect_stdout(out):
+        cut.status(runner.paths)
+    assert "done reform-validation: 7 reforms scored on the candidate" in (
+        out.getvalue()
+    )
 
 
 def test_a_relative_work_dir_is_made_absolute(tmp_path, monkeypatch):
@@ -1207,10 +1353,16 @@ def test_every_step_gets_the_hub_token(tmp_path, monkeypatch):
     # Make the score step run, so its environment is seen too.
     runner.paths.score_receipt.unlink(missing_ok=True)
     cut.run_score(runner)
+    cut.run_reform_validation(runner)
     cut.run_certify(runner)
-    assert {"spine", "national-dry-run", "national", "score", "certify"} <= set(
-        fake.env
-    )
+    assert {
+        "spine",
+        "national-dry-run",
+        "national",
+        "score",
+        "reform-validation",
+        "certify",
+    } <= set(fake.env)
     assert all(env["HF_TOKEN"] == "hf-under-test" for env in fake.env.values())
 
 
@@ -1582,6 +1734,7 @@ def test_a_reference_withdrawn_after_certification_stops_the_cut(tmp_path, monke
     cut.run_spine(runner, staging_local_only=True)
     cut.run_national(runner, retry=False, logbook_prev_row_digest=None)
     cut.run_score(runner)
+    cut.run_reform_validation(runner)
     cut.run_certify(runner)
     assert cut.certify_done(runner.paths)[0]
     monkeypatch.setattr(

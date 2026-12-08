@@ -4578,3 +4578,40 @@ class TestReportingClassifiers:
             "reported amounts determine actual structural-zero diagnostics"
             in (support["notes"])
         )
+
+    def test_exported_nonzero_exemptions_match_v0_closure_defaults_and_donor_chp_scope(
+        self,
+    ) -> None:
+        from microcosm.build.gates import exported_nonzero_gate
+
+        gates = _load("gates.json")["gates"]
+        entry = next(row for row in gates if row["id"] == "exported_nonzero")
+        exemptions = entry["parameters"]["exemptions"]
+        assert isinstance(exemptions, dict) and exemptions
+
+        closure = _load("axiom_input_closure.json")["entries"]
+        zero_defaults = {
+            row["input"]
+            for row in closure
+            if row["class"] == "defaulted" and row["value"] in (False, 0, 0.0)
+        }
+        donor_unobserved_chp = "accommodation_supplement_rent_paid_to_registered_community_housing_provider_social_housing"
+        assert set(exemptions) == zero_defaults | {donor_unobserved_chp}
+        for column, reason in exemptions.items():
+            assert isinstance(reason, str) and len(reason.strip()) >= 20, column
+
+        # Substantive housing, income, weight, and geography layers remain strictly non-exempt.
+        for substantive in (
+            "accommodation_supplement_weekly_rent_paid",
+            "accommodation_supplement_weekly_mortgage_and_property_costs_paid",
+            "accommodation_supplement_rent_paid_to_kainga_ora",
+            "employment_income",
+            "household_weight",
+        ):
+            assert substantive not in exemptions
+
+        shares = {col: 0.0 for col in exemptions}
+        shares["accommodation_supplement_weekly_rent_paid"] = 0.25
+        result = exported_nonzero_gate(shares, exemptions=exemptions)
+        assert result.passed
+        assert result.details["unused_exemptions"] == []

@@ -292,6 +292,7 @@ def uk_certification_inputs(paths, *, overrides: Sequence[str] = ()):
         input_mass_reference=paths.reference_input_mass,
         reference_surface=paths.reference_surface,
         score_receipt=paths.score_receipt,
+        reform_validation=paths.reform_validation,
         reference_record=paths.reference_record,
         release_id=cut.RELEASE_ID,
         release_cut_gate_json=paths.release_cut_gates,
@@ -328,6 +329,7 @@ def uk_assembly_argv(paths, *, allow_missing_staging: bool = False) -> list[str]
         str(paths.build_files / f"{cut.CANDIDATE_NAME}.terminal_gates.json"),
         "--release-cut-gate-json", str(paths.release_cut_gates),
         "--score-receipt", str(paths.score_receipt),
+        "--reform-validation-json", str(paths.reform_validation),
         "--out-dir", str(paths.release_dir.parent),
         *overrides,
     ]  # fmt: skip

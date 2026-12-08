@@ -347,6 +347,7 @@ def test_a_uk_build_derives_every_certification_input_from_its_folder(
         "input_mass_reference": paths.reference_input_mass,
         "reference_surface": paths.reference_surface,
         "score_receipt": build / "score_vs_reference.json",
+        "reform_validation": build / "reform_validation.json",
         "reference_record": paths.reference_record,
         "release_id": "microcosm-uk-2024-25-national",
         "release_cut_gate_json": build / "microcosm_uk_2024_25.release_cut_gates.json",
@@ -434,6 +435,7 @@ def test_a_uk_build_is_certified_then_assembled_with_the_summary_printed_last(
     )
     assert assembly.release_cut_gate_json == paths.release_cut_gates
     assert assembly.score_receipt == paths.score_receipt
+    assert assembly.reform_validation_json == paths.reform_validation
 
 
 def test_a_uk_build_given_the_staging_override_passes_it_to_both_steps(

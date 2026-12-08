@@ -1096,9 +1096,17 @@ _UK_CERTIFICATION_PART_EVIDENCE_FILES: Mapping[str, str] = {
 #: Only new builds are validated (the assemblers call this contract), at the
 #: spec they are assembled under, so schema 1 has no path here.
 _UK_CERTIFICATION_SCORE_RECEIPT_FILE = "score_vs_reference.json"
-#: Schema 3 drops schema 2's HMAC-SHA256 ``attestation`` block; only new
-#: builds are validated, so schema 2 has no path here.
-_UK_RELEASE_CERTIFICATION_SCHEMA_VERSION = 3
+#: HMRC's ready-reckoner changes scored on the candidate
+#: (``microcosm.build.uk_runtime.reform_validation``), which certification
+#: schema 4 checked and records by digest.
+_UK_CERTIFICATION_REFORM_VALIDATION_FILE = "reform_validation.json"
+_UK_CERTIFICATION_REFORM_VALIDATION_FIELDS = frozenset(
+    {"filename", "sha256", "reform_ids"}
+)
+#: Schema 4 adds ``reform_validation``; schema 3 dropped schema 2's
+#: HMAC-SHA256 ``attestation`` block. Only new builds are validated, so
+#: earlier schemas have no path here.
+_UK_RELEASE_CERTIFICATION_SCHEMA_VERSION = 4
 _UK_CERTIFICATION_REFERENCE_FIELDS = frozenset(
     {"release", "build", "filename", "sha256", "built_with_model_package", "selection"}
 )
@@ -1381,6 +1389,8 @@ _UK_CERTIFICATION_REQUIRED_FIELDS = frozenset(
         "doctrine",
         "diagnostics_sha256",
         "score_receipt",
+        # The reform validation the certification checked (schema 4).
+        "reform_validation",
         "exclusions_evaluated_on",
         "shippable",
     }
@@ -3918,6 +3928,26 @@ def _check_uk_release_certification(
     _check_uk_certification_since_baseline(
         certification.get("since_baseline"), file=file, failures=failures
     )
+    reform_validation = certification.get("reform_validation")
+    reform_ids = (
+        reform_validation.get("reform_ids")
+        if isinstance(reform_validation, Mapping)
+        else None
+    )
+    if (
+        not isinstance(reform_validation, Mapping)
+        or set(reform_validation) != _UK_CERTIFICATION_REFORM_VALIDATION_FIELDS
+        or reform_validation.get("filename") != _UK_CERTIFICATION_REFORM_VALIDATION_FILE
+        or not isinstance(reform_ids, list)
+        or not reform_ids
+        or not all(isinstance(reform_id, str) and reform_id for reform_id in reform_ids)
+        or len(set(reform_ids)) != len(reform_ids)
+    ):
+        failures.append(
+            f"{file} reform_validation must name "
+            f"{_UK_CERTIFICATION_REFORM_VALIDATION_FILE!r}, its sha256 digest "
+            "and the ids of the reforms it scored, and nothing else."
+        )
     _check_uk_certification_parent_spine(
         certification.get("parent_spine"),
         field="parent_spine",
@@ -3971,8 +4001,9 @@ def _check_certification_file_bindings(
             continue
         if not isinstance(recorded_sha, str) or not _SHA256_RE.fullmatch(recorded_sha):
             # Refuse, never skip: the parts block is shape-checked elsewhere
-            # but score_receipt.sha256 is not, and a malformed digest must
-            # not leave its evidence file unbound.
+            # but the score receipt's and reform validation's digests are
+            # not, and a malformed digest must not leave its evidence file
+            # unbound.
             failures.append(
                 f"{_UK_RELEASE_CERTIFICATION_FILE} {owner}.sha256 is not a "
                 f"sha256 digest; {filename!r} cannot be bound."
@@ -3991,9 +4022,10 @@ def _check_uk_certification_evidence_binding(
 ) -> None:
     """Bind every recorded evidence digest to the local file's actual bytes.
 
-    The certification records the part-report and score-receipt digests; a
-    release directory whose copies were removed or rewritten must refuse
-    here, not validate on the digest fields alone.
+    The certification records the part-report, score-receipt and
+    reform-validation digests; a release directory whose copies were
+    removed or rewritten must refuse here, not validate on the digest
+    fields alone.
     """
 
     parts = certification.get("parts")
@@ -4011,6 +4043,16 @@ def _check_uk_certification_evidence_binding(
             "score_receipt",
             _UK_CERTIFICATION_SCORE_RECEIPT_FILE,
             score_receipt.get("sha256") if isinstance(score_receipt, Mapping) else None,
+        )
+    )
+    reform_validation = certification.get("reform_validation")
+    bindings.append(
+        (
+            "reform_validation",
+            _UK_CERTIFICATION_REFORM_VALIDATION_FILE,
+            reform_validation.get("sha256")
+            if isinstance(reform_validation, Mapping)
+            else None,
         )
     )
     _check_certification_file_bindings(bindings, release_dir, failures)
@@ -4107,6 +4149,7 @@ def _check_uk_certification_manifest_binding(
                 _UK_RELEASE_CERTIFICATION_FILE,
                 *_UK_CERTIFICATION_PART_EVIDENCE_FILES.values(),
                 _UK_CERTIFICATION_SCORE_RECEIPT_FILE,
+                _UK_CERTIFICATION_REFORM_VALIDATION_FILE,
             )
         ],
         failures,
@@ -4263,12 +4306,27 @@ def _check_uk_part_of_release_certification(
     """The content checks a UK certification gets, on the shared record.
 
     The record's checks are the three parts' reports, each the file its
-    part summary records, and its comparison names the reference build and
-    the score receipt.
+    part summary records, its comparison names the reference build and the
+    score receipt, and its ``reform_validation`` names
+    ``reform_validation.json``: a UK build scores HMRC's ready-reckoner
+    changes before it is certified (tracker task 7b · 4). The shared check in
+    :func:`_check_release_certification` binds that file to its digest and
+    to the release manifest's listing.
     """
 
     file = RELEASE_CERTIFICATION_FILENAME
     uk_part = record["uk"]
+    reform_validation = record["reform_validation"]
+    named_reform_validation = (
+        None if reform_validation is None else reform_validation["filename"]
+    )
+    if named_reform_validation != _UK_CERTIFICATION_REFORM_VALIDATION_FILE:
+        failures.append(
+            f"{file} reform_validation must name "
+            f"{_UK_CERTIFICATION_REFORM_VALIDATION_FILE!r}, the reform "
+            "validation a UK build is certified with; got "
+            f"{named_reform_validation!r}."
+        )
     comparison = record["comparison"]
     if comparison is None:
         failures.append(

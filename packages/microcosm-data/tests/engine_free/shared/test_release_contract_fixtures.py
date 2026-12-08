@@ -296,6 +296,7 @@ def test_inventory_matches_the_live_contract():
         "required_fields": sorted(contract._UK_CERTIFICATION_REQUIRED_FIELDS),
         "part_evidence_files": dict(contract._UK_CERTIFICATION_PART_EVIDENCE_FILES),
         "score_receipt_file": contract._UK_CERTIFICATION_SCORE_RECEIPT_FILE,
+        "reform_validation_file": contract._UK_CERTIFICATION_REFORM_VALIDATION_FILE,
         "gate_battery_phases": list(contract._UK_GATE_BATTERY_PHASES),
     }, REGENERATE
 
@@ -315,6 +316,7 @@ def test_inventory_files_are_the_files_the_manifests_ship():
     assert {
         certification["file"],
         certification["score_receipt_file"],
+        certification["reform_validation_file"],
         *certification["part_evidence_files"].values(),
     } <= directory_files
 

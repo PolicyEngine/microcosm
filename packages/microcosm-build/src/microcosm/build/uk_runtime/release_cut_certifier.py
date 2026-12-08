@@ -26,7 +26,11 @@ certification (the audit's third carried defect), so the comparison is
 recorded run evidence rather than a null slot. The certification names the
 reference the cut was compared with, the current national build the cut
 recorded (``reference_record``, microcosm#1095), and refuses a receipt
-measured against any other.
+measured against any other. It refuses a candidate whose reform validation
+(``UKReleaseCutCertificationInputs.reform_validation``, HMRC's
+ready-reckoner changes scored on the candidate by
+``tools/validate_uk_reforms.py``) is missing or incomplete, before any gate
+runs, and records the file's digest.
 
 The certification is the shared record ``release_certification.json``
 (:func:`microcosm.build.uk_runtime.release_certification.compose_uk_release_certification`).
@@ -96,6 +100,7 @@ from microcosm.build.uk_runtime.release_certification import (
     compose_uk_release_certification,
     rehydrate_uk_fit_weight_records,
     run_uk_release_cut_battery,
+    uk_reform_validation_record,
     uk_release_parity_evidence,
 )
 from microcosm.build.uk_runtime.release_identity import UK_NATIONAL_RELEASE_ID
@@ -150,6 +155,8 @@ class UKReleaseCutCertificationInputs:
     follows: the national build's own. ``repository`` is the checkout whose
     commit certifies the build. ``overrides`` are the overrides of the build
     checks the certification was given, which its record lists.
+    ``reform_validation`` is the candidate's reform validation, which
+    ``tools/validate_uk_reforms.py`` writes.
     """
 
     candidate_h5: Path
@@ -166,6 +173,7 @@ class UKReleaseCutCertificationInputs:
     input_mass_reference: Path
     reference_surface: Path
     score_receipt: Path
+    reform_validation: Path
     reference_record: Path
     release_id: str
     release_cut_gate_json: Path
@@ -312,6 +320,7 @@ def _refuse_malformed_inputs(inputs: UKReleaseCutCertificationInputs) -> None:
             "release_cut_gate_json",
             "certification_json",
             "score_receipt",
+            "reform_validation",
             "reference_record",
             "reference_surface",
         )
@@ -605,6 +614,17 @@ def _run(
     # spine's recorded resource and stage artifact pins, and its area
     # definition, recomputed from the conditioned supports (microcosm#931).
     _verify_spine_package(sidecar, inputs)
+    # The reform validation, also before the release checks run: the
+    # composer checks it again and records it, but a candidate whose reforms
+    # were not all scored on it must not cost those checks first.
+    try:
+        uk_reform_validation_record(
+            inputs.reform_validation,
+            candidate_sha256=inputs.candidate_sha256,
+            release_id=inputs.release_id,
+        )
+    except UKReleaseCertificationError as refused:
+        raise SystemExit(f"error: {refused}") from refused
     # The commits the record names, and a clean checkout, before any gate.
     build_commit = _nested(diagnostics, "build", "code_pin")
     code, changed_since_build = _certifying_code(
@@ -739,6 +759,7 @@ def _run(
         build_commit=str(build_commit),
         changed_since_build=changed_since_build,
         score_receipt_path=inputs.score_receipt,
+        reform_validation_path=inputs.reform_validation,
         reference_record=json.loads(inputs.reference_record.read_text()),
         exclusions_evaluated_on=evaluated_on,
         certification_path=inputs.certification_json,

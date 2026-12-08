@@ -42,6 +42,9 @@ from test_support.microcosm_build.uk_full_build_cli import (
     geography_first_sidecar_fields,
     release_spine_supports,
 )
+from test_support.microcosm_build.uk_reform_validation import (
+    complete_uk_reform_validation,
+)
 
 #: The pipeline every certification attempt records its Logbook row under.
 _CERTIFICATION_PIPELINE = "uk-frs-release-certification"
@@ -112,6 +115,7 @@ _STAND_IN_FILES = {
     "reference_surface": "reference_surface.json",
     "score_receipt": "score_vs_reference.json",
     "reference_record": "reference.json",
+    "reform_validation": "reform_validation.json",
 }
 
 
@@ -379,6 +383,7 @@ def _certify_bound_inputs(
     build_commit="checkout",
     dirty=False,
     overrides=None,
+    reform_validation=None,
 ) -> dict[str, object]:
     """Run the certifier on stand-in inputs whose spine is the candidate's
     recorded parent, its build record recording ``recorded_sidecar`` as the
@@ -392,7 +397,9 @@ def _certify_bound_inputs(
     (``release_spine_supports``), and the package's pins for its stages. The
     certifier is handed those supports, or the ones ``supports`` gives, by
     system. ``sidecar_fields`` replaces any of the sidecar's fields, and
-    ``edit`` changes the sidecar in place before it is written.
+    ``edit`` changes the sidecar in place before it is written. The reform
+    validation scores every configured reform on the candidate, unless
+    ``reform_validation`` changes it in place before it is written.
 
     The certifier runs from a clean stand-in checkout of two commits
     (``dirty`` changes a tracked file); the diagnostics name its first as
@@ -436,6 +443,10 @@ def _certify_bound_inputs(
             "sidecar": {"sha256": recorded_sidecar(sidecar.read_bytes())}
         }
     inputs.build_record_json.write_text(json.dumps(record))
+    validation = complete_uk_reform_validation(dataset_sha256=inputs.candidate_sha256)
+    if reform_validation is not None:
+        reform_validation(validation)
+    inputs.reform_validation.write_text(json.dumps(validation))
     if dirty:
         (checkout.path / "README.md").write_text("edited after the commit\n")
     _record_rows(monkeypatch)
@@ -499,6 +510,65 @@ def test_certifier_binds_the_spine_sidecar_the_calibration_recorded(
             monkeypatch,
             recorded_sidecar=lambda written: hashlib.sha256(written).hexdigest(),
         )
+
+
+def _drop_the_vat_reform(payload: dict) -> None:
+    payload["reforms"] = [
+        row
+        for row in payload["reforms"]
+        if row["id"] != "uk_vat_standard_rate_plus_1pp"
+    ]
+
+
+def _another_candidate(payload: dict) -> None:
+    payload["dataset"]["sha256"] = "0" * 64
+
+
+def _another_release(payload: dict) -> None:
+    payload["release_id"] = "another-release"
+
+
+@pytest.mark.parametrize(
+    ("reform_validation", "named"),
+    [
+        (_drop_the_vat_reform, "uk_vat_standard_rate_plus_1pp"),
+        (_another_candidate, "0" * 64),
+        (_another_release, "another-release"),
+    ],
+)
+def test_certifier_refuses_an_incomplete_reform_validation_before_any_gate(
+    monkeypatch, tmp_path: Path, reform_validation, named
+) -> None:
+    """A reform validation that is missing a configured reform, was scored
+    on another file or names another release is refused with the inputs,
+    before the Ledger read: no release check runs and no check report is
+    written."""
+    with pytest.raises(SystemExit) as refused:
+        _certify_bound_inputs(
+            tmp_path,
+            monkeypatch,
+            recorded_sidecar=lambda written: hashlib.sha256(written).hexdigest(),
+            reform_validation=reform_validation,
+        )
+    assert "reform validation" in str(refused.value)
+    assert named in str(refused.value)
+    assert not (tmp_path / "build" / "release_cut_gates.json").exists()
+
+
+def test_certifier_refuses_an_empty_reform_validation_before_any_gate(
+    monkeypatch, tmp_path: Path
+) -> None:
+    def remove(payload: dict) -> None:
+        payload.clear()
+
+    with pytest.raises(SystemExit, match="reform validation"):
+        _certify_bound_inputs(
+            tmp_path,
+            monkeypatch,
+            recorded_sidecar=lambda written: hashlib.sha256(written).hexdigest(),
+            reform_validation=remove,
+        )
+    assert not (tmp_path / "build" / "release_cut_gates.json").exists()
 
 
 def test_certifier_refuses_a_dirty_checkout_before_any_gate(
