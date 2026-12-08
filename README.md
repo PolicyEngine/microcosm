@@ -80,7 +80,8 @@ starts, since the emitter uploads the bundle. Before it starts the emitter,
 the build reads its version from `microcosm-emitter version` and does not
 start one older than 0.17.0. That release includes
 `parent_build_manifest.json` and `reform_validation.json`, which a release
-publication hands over when the release has them (only some US releases do),
+publication hands over when the release has them (some US releases, the UK
+national release and BE builds do),
 in the build's `calibration-diagnostics` submission to the collector; 0.16.0
 leaves both out. 0.16.0 added collector provenance
 on a promotion or withdrawal, so the emitter submits the `releases.json` the

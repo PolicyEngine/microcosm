@@ -246,7 +246,8 @@ module's collector submissions alike.
 The minimum is 0.17.0, the newest release on 2026-11-19. 0.17.0 includes
 `parent_build_manifest.json` and `reform_validation.json`, which a release
 publication hands over under the roles `parent_build_manifest` and
-`reform_validation` when the release has them (only some US releases do), in
+`reform_validation` when the release has them (some US releases, the UK
+national release and BE builds do), in
 the build's `calibration-diagnostics` submission to the collector, so the
 collector receives them for a build whose calibration tree it first builds
 from that submission. 0.16.0 leaves both out. The minimum before it, 0.16.0,

@@ -376,6 +376,11 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # policyengine-us; reads no frame and treats no population.
         "household_pass_inputs.py",
         "h5_io.py",  # US artifact I/O; no population treatment.
+        # Household batches kept in files with the SHA-256 of their bytes, for
+        # the release's pooled passes (post-export scoring, target
+        # compilation); pickles and reads back batch frames another module
+        # selected, reads no column and treats no population.
+        "household_batch_files.py",
         # Household batches for the release's policyengine-us passes: the
         # partition, the frame checks, the population-aggregate refusal and
         # engine release; reads no spine or support-channel column and applies
@@ -515,6 +520,10 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         "take_up.py",
         "take_up_contract.py",
         "target_aging.py",
+        # The units, worker plan and worker entry points of the release's
+        # target compilation in the shared worker pool; reads no frame and
+        # treats no population.
+        "target_compilation_pool.py",
         # Calibration loss weights computed from target specs alone; reads no
         # frame and treats no population.
         "target_loss_weights.py",
