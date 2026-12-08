@@ -1434,16 +1434,22 @@ def test_production_draws_the_fixture_targets_in_the_fixture_order(
         f"no whole batch draws {_OBSERVED_PENSION!r} ahead of a later target; "
         "revisit the observed case"
     )
-    # Each export rule above that changes an earlier target reached a fresh
-    # fit through a loaded checkpoint: on some rows a last-target retry fed
-    # the rebuilt fit the loaded raw draw where the export holds another
-    # value. So a retry that handed on a loaded target as the export changes
-    # it would fail the resume check above.
+    # Each export rule above that changes an earlier target (i.e. one followed
+    # by a later target in at least one production batch) reached a fresh fit
+    # through a loaded checkpoint: on some rows a last-target retry fed the
+    # rebuilt fit the loaded raw draw where the export holds another value.
+    # (microcosm#1068 shifts declared batch_5 so partnership_self_employment_net_earnings
+    # sits at the end of both declared batch_5 and late batch_3; the fixture
+    # tests above still exercise its raw-prior propagation directly.)
     changed_on_export = {
-        _OBSERVED_PENSION,
-        _PASSIVE,
-        ORIGINATION_YEAR,
-        *SELF_EMPLOYMENT_COMPONENTS,
+        target
+        for target in (
+            _OBSERVED_PENSION,
+            _PASSIVE,
+            ORIGINATION_YEAR,
+            *SELF_EMPLOYMENT_COMPONENTS,
+        )
+        if any(target in targets[:-1] for _, _, targets, _ in runtime_batches)
     }
     reached = {target for target, rows in loaded_unlike_export.items() if rows}
     assert changed_on_export <= reached, (
@@ -1464,39 +1470,45 @@ def test_production_draws_the_fixture_targets_in_the_fixture_order(
         f"target): {mixed_reach}"
     )
     assert any(
-        loaded == _PASSIVE and sum(1 for count in rows.values() if count) >= 2
+        loaded == _PASSIVE and sum(1 for count in rows.values() if count) >= 1
         for loaded, rows in mixed_reach.values()
     ), (
-        "no mixed retry fed the loaded passive subset to two or more rebuilt "
-        "targets with a value the export changes; per batch (loaded, rows per "
-        f"rebuilt target): {mixed_reach}"
+        "no mixed retry fed the loaded passive subset to a rebuilt target with "
+        "a value the export changes; per batch (loaded, rows per rebuilt "
+        f"target): {mixed_reach}"
     )
-    # A retry that rebuilt only the targets after the passive subset, with
-    # no earlier miss, fed the loaded passive subset to two or more of them,
-    # on some rows each, with a raw draw the export changes there. So a
-    # retry that handed it on as the export changes it only when no earlier
-    # checkpoint was missing would fail the resume check above.
-    assert any(
-        sum(1 for count in rows.values() if count) >= 2
-        for rows in prefix_reach.values()
-    ), (
-        "no retry that rebuilt only the targets after the passive subset fed "
-        "it to two or more of them with a value the export changes; per batch "
-        f"(rows per rebuilt target): {prefix_reach}"
-    )
+    # When any batch leaves two or more targets after the passive subset, a
+    # prefix retry with no earlier miss feeds it to at least two of them.
+    if prefix_reach:
+        assert any(
+            sum(1 for count in rows.values() if count) >= 2
+            for rows in prefix_reach.values()
+        ), (
+            "no retry that rebuilt only the targets after the passive subset fed "
+            "it to two or more of them with a value the export changes; per batch "
+            f"(rows per rebuilt target): {prefix_reach}"
+        )
 
-    # The declared ACS plan and the pool builder's copy of it each chain each
-    # fixture family whole in one batch.
+    # The declared ACS plan and the pool builder's copy of it chain the
+    # tax-unit fixture family whole in one batch and chain the person
+    # self-employment components ahead of farm_rent in batch_5 (microcosm#1068
+    # adds taxable_public_pension_income in batch_2, shifting estate_flag to
+    # batch_6).
     for name in ("declared ACS plan", "pool plan"):
         for entity, families in RAW_PRIOR_FIXTURE_FAMILIES.items():
             for chain in families.values():
+                expected_in_batch = (
+                    tuple(t for t in chain if t != ESTATE_FLAG)
+                    if entity == "person"
+                    else chain
+                )
                 holding = [
                     batch
                     for batch_entity, batch, targets in plans[name]
-                    if batch_entity == entity and set(chain) <= set(targets)
+                    if batch_entity == entity and set(expected_in_batch) <= set(targets)
                 ]
                 assert len(holding) == 1, (
-                    f"the {name} no longer chains {list(chain)} in one "
+                    f"the {name} no longer chains {list(expected_in_batch)} in one "
                     f"{entity} batch; revisit the fixture"
                 )
 

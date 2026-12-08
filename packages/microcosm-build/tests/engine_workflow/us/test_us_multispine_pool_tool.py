@@ -387,7 +387,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # the installed scikit-learn.
             # microcosm#1691's lock move to quantile-forest 1.5.0 moves it again
             # the same way, and through microcosm.fit.qrf's attested bytes.
-            "spec_sha256": "226703487464358ec5a6c632dbcbdde7b94f5b2d4b973857e6dc345d82248a02",
+            "spec_sha256": "a1d5cfda568ddc96445c677707f73f3ed5372e430206ccfc6e50069011661015",
         },
     }
 
@@ -812,7 +812,7 @@ def test_stacked_checkpoint_identity_binds_both_scale_controls_and_manifest(
     producer_schedule = identities["base"]["pool_code"]["gap_fill_producer_schedule"]
     assert producer_schedule["status"] == "all_producers_precede_activation"
     assert producer_schedule["direction_count"] == 2
-    assert producer_schedule["target_count"] == 48
+    assert producer_schedule["target_count"] == 50
     digests = {
         name: pool_tool._pool_checkpoint_identity_sha256(value)
         for name, value in identities.items()

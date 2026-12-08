@@ -693,8 +693,11 @@ _RECORDED_OUTPUT_SHA256 = {
     "reform_coverage_smoke": (
         "ffae3964665f34ceed16698a4e17652f72c89bdd09a5d1546007fe9949b90c22"
     ),
+    # Measured again for the feed re-pin to Chronicle 13294b93 (microcosm#1760):
+    # the JCT tax expenditures take their fiscal-year ids (fy2024, cy2024
+    # before), and the stand-in reform's effect is a function of its id.
     "reform_validation": (
-        "1eed294d1708d2f3d4fc2921f121efee0343335d0a65c68c7244597235c7e645"
+        "c725f52630ec1815cbc8d33a1957819b736412bfb96d3288e50cfacbf023ed4d"
     ),
     "demographics": (
         "081adcc03922e4e3a7cf288f337fa28bd32511d4ca6626b3afed896edfa0d4c2"
