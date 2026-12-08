@@ -707,9 +707,10 @@ def test_target_cache_hit_gives_calibration_the_rows_and_matrix_of_the_miss(
 ) -> None:
     """A hit returns the rows the miss built, bit for bit, with the staged
     frame and the miss's registry, and the calibration kernel compiles from
-    them the matrix it compiles from the miss's target frame columns: the
-    same targets skipped for NaN or infinite values, and the measure no row
-    holds (an input column) read from the staged frame."""
+    them the matrix it compiles from the columns target compilation computes,
+    written into the target frame as it used to write them: the same targets
+    skipped for NaN or infinite values, and the measure no row holds (an
+    input column) read from the staged frame."""
 
     import h5py
 
@@ -726,6 +727,8 @@ def test_target_cache_hit_gives_calibration_the_rows_and_matrix_of_the_miss(
         "_base_simulation_household_columns",
         _with_non_finite_values(builder._base_simulation_household_columns),
     )
+    # Installed after the non-finite values, so it records them too.
+    computed = _record_computed_columns(builder, monkeypatch)
     identity = _cache_identity(builder)
     path = tmp_path / "target_frame_checkpoint.h5"
 
@@ -753,7 +756,11 @@ def test_target_cache_hit_gives_calibration_the_rows_and_matrix_of_the_miss(
     ]
     assert hit["dropped_target_names"] == miss["dropped_target_names"]
     targets = miss_registry.to_target_set()
-    from_columns = build_constraint_matrix(miss_frame, targets)
+    # The miss's target frame holds only the staged columns (tracker task
+    # 2.4 · 4); the reference is the frame with the computed columns.
+    from_columns = build_constraint_matrix(
+        computed.column_target_frame(miss_frame), targets
+    )
     assert {skip.target.name for skip in from_columns.skipped} == {
         "agi_amount",
         "ny_snap",
