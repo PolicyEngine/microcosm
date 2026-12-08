@@ -10860,6 +10860,7 @@ def _compile_targets_in_pool(
     refuse_population_aggregates: bool | None,
     reforms: Sequence[SimpleTaxExpenditureReform],
     reform_compiled: Callable[[SimpleTaxExpenditureReform, np.ndarray], None],
+    target_rows: TargetRowAssembler | None = None,
 ) -> tuple[dict[str, np.ndarray], dict[str, object], dict[str, object]]:
     """Run the base pass and the passes of ``reforms`` in the shared pool.
 
@@ -10872,7 +10873,8 @@ def _compile_targets_in_pool(
     values)`` is called as each reform's last unit is placed. The first
     failure in unit order is raised as the serial loop would raise it
     (:func:`_raise_target_compilation_failure`). The batch files are removed
-    when this returns or raises.
+    when this returns or raises. With ``target_rows``, each base batch's
+    columns are also added to it as sparse rows as they are placed.
 
     Returns the base columns in write order, the base pass's receipt (the
     serial loop's) and the record's ``units`` and ``pool``.
@@ -10963,6 +10965,8 @@ def _compile_targets_in_pool(
                         n_households=n_households,
                         column_order=column_order,
                     )
+                    if target_rows is not None:
+                        target_rows.add_batch(batches[unit.batch_start], batch_columns)
                     del batch_columns
                     _advance_work(
                         pass_name="base", batch=unit.batch_stop, batches=len(batches)
@@ -11240,6 +11244,7 @@ def _materialize_target_frame(
             refuse_population_aggregates=refuse_population_aggregates,
             reforms=tuple(to_compile),
             reform_compiled=reform_compiled,
+            target_rows=target_rows,
         )
         materialized = {
             entity: base_frame.table(entity).copy() for entity in base_frame.entities
@@ -11251,9 +11256,13 @@ def _materialize_target_frame(
         base_income_tax_household = hh["income_tax"].to_numpy(dtype=np.float64)
         # In the serial loop's order, which is the columns' order.
         for reform_spec in requested_reforms:
-            hh[reform_spec.measure] = (
+            jct_values = (
                 reform_values.pop(reform_spec.measure) - base_income_tax_household
             )
+            hh[reform_spec.measure] = jct_values
+            if target_rows is not None:
+                target_rows.add_row(reform_spec.measure, jct_values)
+            del jct_values
         jct_reform_families_simulated = len(to_compile)
 
     target_frame = Frame(
