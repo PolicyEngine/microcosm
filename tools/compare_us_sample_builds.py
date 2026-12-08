@@ -256,6 +256,13 @@ IGNORED_FIELDS: tuple[IgnoredField, ...] = (
         _TARGET_COMPILATION_WORKERS,
     ),
     IgnoredField(
+        "calibration_diagnostics.json",
+        "build.input_run_workers",
+        "how many pool workers ran each population-wide input run, their "
+        "memory limits and what each pool did, which depend on the machine "
+        "and the settings; the inputs the runs wrote are compared",
+    ),
+    IgnoredField(
         "final_household_weights.json",
         "identity.schema_version",
         "the version of the saved target frame's format; the inputs the "

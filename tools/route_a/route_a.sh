@@ -168,8 +168,9 @@ esac
 [ -z "${MICROCOSM_EMITTER_COMMAND+set}" ] || export MICROCOSM_EMITTER_COMMAND
 # Certification reads its post-export scoring workers from its environment.
 [ -z "${MICROCOSM_POST_EXPORT_WORKERS+set}" ] || export MICROCOSM_POST_EXPORT_WORKERS
-# The release reads its target compilation workers from its environment.
-[ -z "${MICROCOSM_TARGET_COMPILATION_WORKERS+set}" ] || export MICROCOSM_TARGET_COMPILATION_WORKERS
+# The release reads its target compilation and input-run workers from its
+# environment.
+[ -z "${MICROCOSM_BUILD_ENGINE_WORKERS+set}" ] || export MICROCOSM_BUILD_ENGINE_WORKERS
 # Every build stage reads its memory budget and core limit from its environment
 # (tools/load_host_resources.py; the build commands' --memory-budget and
 # --max-cores).
