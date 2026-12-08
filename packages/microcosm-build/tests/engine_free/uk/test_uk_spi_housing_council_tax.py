@@ -96,7 +96,6 @@ from microcosm.build.uk_runtime.atomic_area_conditioning import (
     REGION_COLUMN,
     SUPPORT_CHANNEL_BRANCH,
     UK_SPINE_AREA_COLUMNS,
-    UK_SPINE_LADDER_COLUMNS,
     _system_rules,
     uk_band_weight_map,
     uk_draw_frame,
@@ -167,6 +166,7 @@ from microcosm.build.uk_runtime.spine_council_tax import (
 from microcosm.build.uk_runtime.spine_geography import (
     SPI_COPY_AREAS_OPERATION_KIND,
     SPI_COPY_AREAS_STAGE_NAME,
+    draw_uk_spine_areas,
     spi_copy_areas_operation_parameters,
 )
 from test_support.microcosm_build.uk_conditioned_support_fixtures import (
@@ -1216,37 +1216,33 @@ def test_the_localisation_after_the_bills_prices_each_copy_at_its_own_authority(
     )
 
 
-def _a_move(household: pd.DataFrame) -> tuple[int, int]:
-    """The first Great Britain copy whose region's toy areas span more than
-    one authority, and the first area of its region, with households, in
-    another authority."""
+def _a_move(household: pd.DataFrame) -> tuple[int, dict[str, str]]:
+    """The first Great Britain copy that an invented geography key of its own
+    sends, by the area draw, to an area of another authority in its region,
+    with that key and the draw's area columns. The move is a draw, so the
+    localisation's guards hold it as they hold the copy where it was."""
 
     for row in np.flatnonzero(_recipients(household) & _great_britain(household)):
-        arrays = _supports()[str(household[_SYSTEM].iloc[row])].arrays
-        for area in range(len(arrays["area"])):
-            if (
-                str(arrays["frs_region"][area]) == household[REGION_COLUMN].iloc[row]
-                and int(arrays["households"][area]) > 0
-                and str(arrays[UK_LOCAL_AUTHORITY_CODE_COLUMN][area])
-                != household[UK_LOCAL_AUTHORITY_CODE_COLUMN].iloc[row]
-            ):
-                return int(row), area
+        own = household[UK_LOCAL_AUTHORITY_CODE_COLUMN].iloc[row]
+        for attempt in range(200):
+            key = f"invented-moved-copy-{attempt}"
+            drawn = draw_uk_spine_areas(
+                household.iloc[[row]].assign(**{IDENTITY_COLUMN: key}),
+                definition=_definition(),
+                supports=_supports(),
+            ).columns
+            if drawn[UK_LOCAL_AUTHORITY_CODE_COLUMN].iloc[0] != own:
+                codes = {column: str(drawn[column].iloc[0]) for column in drawn}
+                return int(row), {IDENTITY_COLUMN: key, **codes}
     raise AssertionError("no Great Britain copy can move to another authority")
 
 
-def _moved_to(household: pd.DataFrame, row: int, area: int) -> pd.DataFrame:
-    """``household`` with the row placed in another area of its system's
-    support: its area code and every ladder code that area's."""
+def _moved_to(household: pd.DataFrame, row: int, codes: dict[str, str]) -> pd.DataFrame:
+    """``household`` with the row re-keyed and placed where the area draw puts
+    its new key: its geography key, its area, system and basis, and every
+    ladder code of that area."""
 
     moved = household.copy()
-    arrays = _supports()[str(moved[_SYSTEM].iloc[row])].arrays
-    codes = {"atomic_area_code": arrays["area"][area]}
-    codes.update(
-        {
-            column: arrays["area" if column == "oa_code" else column][area]
-            for column in UK_SPINE_LADDER_COLUMNS
-        }
-    )
     for column, code in codes.items():
         values = moved[column].to_numpy(dtype=object).copy()
         values[row] = str(code)
@@ -1259,8 +1255,8 @@ def test_a_copy_moved_within_its_region_keeps_the_shells_side_bit_for_bit(
     clones,
 ) -> None:
     household, person = _tables(clones)
-    row, area = _a_move(household)
-    moved = _moved_to(household, row, area)
+    row, codes = _a_move(household)
+    moved = _moved_to(household, row, codes)
     authority = UK_LOCAL_AUTHORITY_CODE_COLUMN
     assert moved[authority].iloc[row] != household[authority].iloc[row]
     assert moved[REGION_COLUMN].iloc[row] == household[REGION_COLUMN].iloc[row]

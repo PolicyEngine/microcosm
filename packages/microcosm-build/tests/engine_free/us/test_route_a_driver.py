@@ -783,23 +783,23 @@ def test_the_post_export_worker_setting_reaches_certification(tmp_path: Path) ->
     assert "MICROCOSM_POST_EXPORT_WORKERS" in example
 
 
-def test_the_target_compilation_worker_setting_reaches_the_release_build(
+def test_the_build_engine_worker_setting_reaches_the_release_build(
     tmp_path: Path,
 ) -> None:
-    """A settings-file ``MICROCOSM_TARGET_COMPILATION_WORKERS`` is exported, so
-    the release stage (which inherits the driver's environment) compiles its
-    targets, and its export audit's, with the workers it names, or serially
-    (tracker task 2.3 · 1)."""
+    """A settings-file ``MICROCOSM_BUILD_ENGINE_WORKERS`` is exported, so the
+    release stage (which inherits the driver's environment) compiles its
+    targets, and its export audit's, and runs its input runs with the workers
+    it names, or serially (tracker tasks 2.3 · 1 and 2.3 · 2)."""
 
     main, _ = _tiny_main(tmp_path, {_EMITTER_FLOOR_REL: _FLOOR})
     exported = run_driver_settings(
         tmp_path,
-        {"MAIN": str(main), "MICROCOSM_TARGET_COMPILATION_WORKERS": "serial"},
-        "\nprintenv MICROCOSM_TARGET_COMPILATION_WORKERS\n",
+        {"MAIN": str(main), "MICROCOSM_BUILD_ENGINE_WORKERS": "serial"},
+        "\nprintenv MICROCOSM_BUILD_ENGINE_WORKERS\n",
     )
     assert exported.stdout.decode().splitlines() == ["serial"]
     example = (ROUTE_A_TOOLS / "route_a.env.example").read_text(encoding="utf-8")
-    assert "MICROCOSM_TARGET_COMPILATION_WORKERS" in example
+    assert "MICROCOSM_BUILD_ENGINE_WORKERS" in example
 
 
 def test_the_resource_settings_reach_every_stage(tmp_path: Path) -> None:

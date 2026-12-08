@@ -30,10 +30,10 @@ from microcosm.build.uk_runtime.cgt_structure import (
     _assert_closed_world_operations,
 )
 from microcosm.build.uk_runtime.cgt_support import HOUSEHOLD_IS_CGT_SUPPORT_COPY
+from microcosm.build.uk_runtime.clone_strata import clone_zero_training_fold
 from microcosm.build.uk_runtime.geographic_clones import ladder_clone_index_column
 from microcosm.build.uk_runtime.household_lineage import (
     GEOGRAPHIC_FOLD_EVIDENCE,
-    fold_geographic_clones,
     geographic_fold_receipt,
 )
 from microcosm.build.uk_runtime.national_frame import (
@@ -694,15 +694,17 @@ def impute_salary_sacrifice(
         index=household["household_id"],
     )
     person_weights = person_households.map(household_weights).to_numpy(dtype=float)
-    # The forest trains on each asked respondent once: their geographic
-    # clones that agree on the predictors and the sacrifice fold into their
-    # lowest-id clone with their weight, clones that differ stay rows of
-    # their own, and every other copy stays its own row; a frame without
-    # geographic clones keeps every row and weight
-    # (household_lineage.fold_geographic_clones, microcosm#931). On more than
-    # one clone the evidence records the fold.
+    # The forest trains on each asked respondent once: on
+    # geographic clone 0's rows alone, each at the clone count times its
+    # weight. Those are the rows and weights a one-clone spine trains on, so
+    # the fit is that spine's whatever the other clones hold; every other
+    # copy stays its own row, and a frame of one clone keeps every row and
+    # weight
+    # (clone_strata.clone_zero_training_fold, microcosm#1815). On more than
+    # one clone the evidence records how many respondents' clones differ on
+    # the predictors and the sacrifice, which the fit leaves out.
     lineage_tables = {"person": person, "household": household}
-    fold = fold_geographic_clones(
+    fold = clone_zero_training_fold(
         lineage_tables,
         "person",
         training_mask.to_numpy(dtype=bool),
