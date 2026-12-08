@@ -27,6 +27,10 @@ what those passes share:
   collection after it, and one full collection when the pass ends.
   :func:`one_pass_garbage_collection` runs several calls of a pass function
   as one pass, with one full collection at the end.
+* :func:`run_input_batches_here` runs an input-stage pass's per-batch
+  function on each batch in this process, with that pattern, and hands each
+  result to the pass to place. The US release build can instead run them in
+  the shared worker pool (:mod:`microcosm.build.us_runtime.input_run_pool`).
 
 A population-aggregate variable is a policyengine-us formula that sums or ranks
 over every person or household in its engine
@@ -40,7 +44,7 @@ it on whatever the batch count (``refuse_population_aggregates=True``).
 from __future__ import annotations
 
 import gc
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from types import MethodType
@@ -71,6 +75,7 @@ __all__ = [
     "one_pass_garbage_collection",
     "record_engine_branches",
     "refuse_batch_population_aggregates",
+    "run_input_batches_here",
     "select_households_by_position",
 ]
 
@@ -439,3 +444,44 @@ def automatic_gc_suspended() -> Iterator[None]:
     finally:
         if was_enabled:
             gc.enable()
+
+
+def run_input_batches_here(
+    frame: Frame,
+    plan: HouseholdBatchPlan,
+    batch_function: Callable[..., Any],
+    place: Callable[[Any], None],
+    **arguments: Any,
+) -> None:
+    """Run ``batch_function`` on each household batch of ``plan`` in this
+    process, one after another, and hand each result to ``place``.
+
+    For each batch, in order, ``batch_function(batch_frame, batch=...,
+    batches=..., refuse_population_aggregates=..., **arguments)`` runs on the
+    batch's households (the frame itself for one batch of every household),
+    with automatic garbage collection suspended until ``place`` has taken the
+    result. After each batch only the young generations are collected, and
+    after the last one the whole heap
+    (:mod:`microcosm.build.us_runtime.household_batches`).
+    """
+    n_households = frame.n("household")
+    batches = len(plan.batches)
+    for batch, household_positions in enumerate(plan.batches, start=1):
+        with automatic_gc_suspended():
+            batch_frame = (
+                frame
+                if len(household_positions) == n_households
+                else select_households_by_position(frame, household_positions)
+            )
+            result = batch_function(
+                batch_frame,
+                batch=batch,
+                batches=batches,
+                refuse_population_aggregates=plan.refuse_population_aggregates,
+                **arguments,
+            )
+            del batch_frame
+            place(result)
+            del result
+        collect_batch_garbage()
+    collect_pass_garbage()

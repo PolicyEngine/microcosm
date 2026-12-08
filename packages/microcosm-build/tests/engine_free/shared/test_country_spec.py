@@ -562,6 +562,13 @@ class TestBelgianPackage:
             "transport_inputs.json",
             "geography_assignment.json",
             "transport_atomic_geography_support.json",
+            "calibration_bindings.json",
+            "calibration_settings.json",
+            "concept_mapping.json",
+            "donor_profile.json",
+            "reference_selection.json",
+            "scenarios.json",
+            "transport_graph.json",
         }
         assert set(spec.resource_hashes) == set(spec.resources) | {
             "country_package.json"
@@ -2001,8 +2008,8 @@ class TestUKGatesManifest:
             "accommodation",
             "region",
         ]
-        # María's ruling of 2026-10-12 (microcosm#1164).
-        assert energy_rake["maximum_relative_deviation"] == 0.035
+        # María's ruling of 2026-12-07 (microcosm#1815); 3.5 % since 2026-10-12.
+        assert energy_rake["maximum_relative_deviation"] == 0.045
         assert energy_rake["convergence_window_sweeps"] == 10
         assert energy_rake["maximum_residual_change_over_window"] == 0.001
 

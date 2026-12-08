@@ -3458,18 +3458,19 @@ def _acs_engine_values(
 
 
 #: The take-up step's engine runs, by the variable they compute: the national
-#: release tool's batch loop over a whole view, its per-batch function, the
-#: name of its pass in refusals, and the dtype of its values.
+#: release tool's batch loop over a whole view, its per-batch function (which
+#: returns the batch's person IDs and their values), the name of its pass in
+#: refusals, and the dtype of its values.
 _TAKE_UP_ENGINE_FUNCTIONS = {
     "uncapped_ssi": (
         "_ssi_person_uncapped_amount",
-        "_ssi_batch_uncapped_amount",
+        "_december_ssi_batch",
         "_DECEMBER_SSI_PASS",
         np.float64,
     ),
     "is_medicaid_eligible": (
         "_medicaid_person_eligibility",
-        "_medicaid_batch_eligibility",
+        "_medicaid_eligibility_batch",
         "_MEDICAID_ELIGIBILITY_PASS",
         np.bool_,
     ),
@@ -3850,7 +3851,9 @@ class _TakeUpEngineWorker:
 
     def values(self, job: LocalTakeUpBatch) -> LocalTakeUpBatchResult:
         """Read batch ``job.batch_index``'s file, and only it, set the SSI
-        take-up cells the job carries, and compute the run's variable.
+        take-up cells the job carries, and compute the run's variable with
+        the national release tool's per-batch function; the result carries
+        the person IDs that function returns with its values.
 
         A ``ValueError`` from the engine (a refusal, such as an engine that
         computed a population-wide sum) comes back as the result's
@@ -3880,18 +3883,19 @@ class _TakeUpEngineWorker:
                         f"{len(person)} person(s)."
                     )
                 person[ACS_LOCAL_SSI_TAKE_UP_COLUMN] = job.ssi_take_up
+            person_ids = person["person_id"].to_numpy().copy()
             try:
-                values = np.asarray(
-                    function(
-                        frame,
-                        refuse_population_aggregates=self._refuse,
-                        batch=job.batch_index + 1,
-                        batches=job.batches,
-                    )
+                batch_person_ids, batch_values = function(
+                    frame,
+                    refuse_population_aggregates=self._refuse,
+                    batch=job.batch_index + 1,
+                    batches=job.batches,
                 )
             except ValueError as error:
                 refusal = str(error)
-            person_ids = person["person_id"].to_numpy().copy()
+            else:
+                person_ids = np.asarray(batch_person_ids).copy()
+                values = np.asarray(batch_values)
             del frame, person
         collect_batch_garbage()
         return LocalTakeUpBatchResult(

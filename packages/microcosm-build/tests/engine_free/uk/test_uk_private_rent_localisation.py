@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -355,9 +356,15 @@ def test_localise_rents_fails_closed(overrides, message) -> None:
 
 
 def test_weeks_in_year_is_the_spines() -> None:
-    from microcosm.build.uk_runtime import frs_spine
+    """One definition, in ``weekly_annualisation``, which the spine's root
+    and the rent stage both read (microcosm#1815)."""
 
-    assert prl.WEEKS_IN_YEAR == frs_spine.WEEKS_IN_YEAR
+    from microcosm.build.uk_runtime import frs_spine, weekly_annualisation
+
+    assert weekly_annualisation.WEEKS_IN_YEAR == 52
+    assert "WEEKS_IN_YEAR = " not in Path(prl.__file__).read_text()
+    assert "\nWEEKS_IN_YEAR = " not in Path(frs_spine.__file__).read_text()
+    assert prl.WEEKS_IN_YEAR is frs_spine.WEEKS_IN_YEAR
 
 
 # ----------------------------------------------------------------------------

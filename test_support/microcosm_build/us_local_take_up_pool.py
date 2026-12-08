@@ -5,8 +5,8 @@ The take-up step of ``tools/build_us_acs_local_release.py`` runs
 policyengine-us in spawned pool workers, which a test's monkeypatches do not
 reach. A test passes :func:`install_take_up_stand_in` as ``worker_setup``:
 each worker runs it once, before its first batch. It replaces the national
-release tool's per-batch functions, ``_ssi_batch_uncapped_amount`` and
-``_medicaid_batch_eligibility``, which the tool's batch loops call too, so
+release tool's per-batch functions, ``_december_ssi_batch`` and
+``_medicaid_eligibility_batch``, which the tool's batch loops call too, so
 the same call installs the stand-in in the test's own process for a serial
 run.
 
@@ -105,22 +105,27 @@ def _record(variable: str, frame, *, batch: int, batches: int) -> None:
 
 def stand_in_uncapped_ssi(
     batch_frame, *, refuse_population_aggregates: bool, batch: int, batches: int
-) -> np.ndarray:
-    """The person's ``stub_uncapped_ssi``, in the batch's person order."""
+) -> tuple[np.ndarray, np.ndarray]:
+    """The batch's person IDs and each person's ``stub_uncapped_ssi``, in
+    the batch's person order, as ``_december_ssi_batch`` returns them."""
 
     assert refuse_population_aggregates is True
     _record("uncapped_ssi", batch_frame, batch=batch, batches=batches)
-    return batch_frame.table("person")[UNCAPPED].to_numpy(dtype=np.float64)
+    person = batch_frame.table("person")
+    return person["person_id"].to_numpy(), person[UNCAPPED].to_numpy(dtype=np.float64)
 
 
 def stand_in_medicaid_eligibility(
     batch_frame, *, refuse_population_aggregates: bool, batch: int, batches: int
-) -> np.ndarray:
-    """The person's ``stub_medicaid_eligible``, in the batch's person order."""
+) -> tuple[np.ndarray, np.ndarray]:
+    """The batch's person IDs and each person's ``stub_medicaid_eligible``,
+    in the batch's person order, as ``_medicaid_eligibility_batch`` returns
+    them."""
 
     assert refuse_population_aggregates is True
     _record("is_medicaid_eligible", batch_frame, batch=batch, batches=batches)
-    return batch_frame.table("person")[ELIGIBLE].to_numpy(dtype=bool)
+    person = batch_frame.table("person")
+    return person["person_id"].to_numpy(), person[ELIGIBLE].to_numpy(dtype=bool)
 
 
 def stand_in_ssi_person_uncapped_amount(
@@ -128,12 +133,13 @@ def stand_in_ssi_person_uncapped_amount(
 ) -> np.ndarray:
     """The batch loop's stand-in: the whole view as one batch."""
 
-    return stand_in_uncapped_ssi(
+    _person_ids, uncapped = stand_in_uncapped_ssi(
         view,
         refuse_population_aggregates=refuse_population_aggregates,
         batch=1,
         batches=1,
     )
+    return uncapped
 
 
 def stand_in_medicaid_person_eligibility(
@@ -141,12 +147,13 @@ def stand_in_medicaid_person_eligibility(
 ) -> np.ndarray:
     """The batch loop's stand-in: the whole view as one batch."""
 
-    return stand_in_medicaid_eligibility(
+    _person_ids, eligible = stand_in_medicaid_eligibility(
         view,
         refuse_population_aggregates=refuse_population_aggregates,
         batch=1,
         batches=1,
     )
+    return eligible
 
 
 def install_take_up_stand_in(release_tool, patch=None) -> None:
@@ -157,9 +164,9 @@ def install_take_up_stand_in(release_tool, patch=None) -> None:
     """
 
     patch = pytest.MonkeyPatch() if patch is None else patch
-    patch.setattr(release_tool, "_ssi_batch_uncapped_amount", stand_in_uncapped_ssi)
+    patch.setattr(release_tool, "_december_ssi_batch", stand_in_uncapped_ssi)
     patch.setattr(
-        release_tool, "_medicaid_batch_eligibility", stand_in_medicaid_eligibility
+        release_tool, "_medicaid_eligibility_batch", stand_in_medicaid_eligibility
     )
 
 

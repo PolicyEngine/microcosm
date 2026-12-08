@@ -19,9 +19,9 @@ once per view, and runs each batch in a worker process of the shared pool
 
 - each worker reads only the files of the batches it is given, sets the
   batch's SSI take-up cells the job carries, runs the national release tool's
-  per-batch function (``_ssi_batch_uncapped_amount`` or
-  ``_medicaid_batch_eligibility``) and returns the batch's values in its
-  person order (:class:`LocalTakeUpBatchResult`);
+  per-batch function (``_december_ssi_batch`` or
+  ``_medicaid_eligibility_batch``) and returns the batch's person IDs and
+  values as that function returns them (:class:`LocalTakeUpBatchResult`);
 - the tool places each batch's values by person, as the serial batch loop
   does, so the assignment is the serial run's, byte for byte;
 - a batch the engine refuses with ``ValueError`` comes back as the batch's

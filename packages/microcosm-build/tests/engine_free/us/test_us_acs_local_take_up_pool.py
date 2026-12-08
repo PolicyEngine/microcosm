@@ -740,8 +740,8 @@ def _batch_loop_frame() -> Frame:
 @pytest.mark.parametrize(
     ("loop_name", "batch_name", "dtype"),
     [
-        ("_ssi_person_uncapped_amount", "_ssi_batch_uncapped_amount", np.float64),
-        ("_medicaid_person_eligibility", "_medicaid_batch_eligibility", np.bool_),
+        ("_ssi_person_uncapped_amount", "_december_ssi_batch", np.float64),
+        ("_medicaid_person_eligibility", "_medicaid_eligibility_batch", np.bool_),
     ],
 )
 def test_each_batch_loop_computes_each_batch_with_its_per_batch_function(
@@ -770,7 +770,7 @@ def test_each_batch_loop_computes_each_batch_with_its_per_batch_function(
                 batches,
             )
         )
-        return (
+        return person["person_id"].to_numpy(), (
             person["value"].to_numpy() > 4.2
             if dtype is np.bool_
             else (person["value"].to_numpy() * 10.0)

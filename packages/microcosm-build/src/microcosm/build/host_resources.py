@@ -20,6 +20,11 @@ its container shows, and the worker identity's reproduction of older records.
   host's memory unless the sandbox has a smaller cgroup limit. Elsewhere it is
   the physical memory, limited by a Linux cgroup memory limit (v2
   ``memory.max``, v1 ``memory.limit_in_bytes``).
+- :func:`memory_ceiling`: the most memory this process may use, with the
+  figure's source: :func:`total_memory_bytes`' reading, but with the lowest
+  cgroup limit on the process's own cgroup and every cgroup above it
+  (:func:`lowest_cgroup_memory_limit_bytes`). :func:`check_memory_floor`
+  holds it to a floor a build declares, and its sentence names the source.
 - :func:`usable_cores`: the cores a build may plan with. Inside a Modal stage
   container it is the resource class's CPU limit, or its CPU request when the
   class sets no limit, rounded up. Elsewhere it is ``os.process_cpu_count()``
@@ -69,9 +74,11 @@ __all__ = [
     "MAX_CORES_VARIABLE",
     "MEMORY_BUDGET_OPTION",
     "MEMORY_BUDGET_VARIABLE",
+    "MEMORY_SOURCE_TEXT",
     "MODAL_RESOURCES_ENV",
     "HostResourcesError",
     "MemoryBudget",
+    "MemoryFloorCheck",
     "ResourceBudget",
     "add_resource_arguments",
     "apply_resource_options",
@@ -79,11 +86,14 @@ __all__ = [
     "cgroup_cpu_quota",
     "cgroup_memory_in_use_bytes",
     "cgroup_memory_limit_bytes",
+    "check_memory_floor",
     "check_resource_arguments",
+    "lowest_cgroup_memory_limit_bytes",
     "machine_cpu_count",
     "machine_memory_bytes",
     "max_cores_setting",
     "memory_budget_setting",
+    "memory_ceiling",
     "modal_resources",
     "parse_max_cores",
     "parse_memory_budget",
@@ -117,6 +127,8 @@ MAX_CORES_VARIABLE: Final = "MICROCOSM_MAX_CORES"
 MAX_CORES_OPTION: Final = "--max-cores"
 
 _DEFAULT_CGROUP_ROOT: Final = Path("/sys/fs/cgroup")
+#: The file that names this process's own cgroup in each hierarchy.
+_PROCESS_CGROUP_FILE: Final = Path("/proc/self/cgroup")
 #: A cgroup v1 memory limit at or above this many bytes is its "no limit", a
 #: value near 2**63.
 _CGROUP_V1_NO_LIMIT_BYTES: Final = 2**60
@@ -235,6 +247,69 @@ def cgroup_memory_limit_bytes(cgroup_root: Path | None = None) -> int | None:
             return None
         return limit
     return None
+
+
+def _memory_limit_at(path: Path) -> int | None:
+    """One cgroup memory limit file's limit in bytes; ``None`` for no limit
+    (``max``, or a value near 2**63) and for a file that is absent or is not
+    a number."""
+    text = _read(path)
+    if text is None or not (text.isascii() and text.isdigit()):
+        return None
+    limit = int(text)
+    if limit <= 0 or limit >= _CGROUP_V1_NO_LIMIT_BYTES:
+        return None
+    return limit
+
+
+def lowest_cgroup_memory_limit_bytes(
+    cgroup_root: Path | None = None, *, process_cgroup: str | None = None
+) -> int | None:
+    """The lowest memory limit on this process's own cgroup and on each cgroup
+    above it, in bytes; ``None`` for no limit, and off Linux.
+
+    :func:`cgroup_memory_limit_bytes` reads the limit at the root of the
+    cgroup tree the process sees. A process can sit in a cgroup below that
+    root (a systemd slice or scope, a nested container without a cgroup
+    namespace of its own), and a limit on that cgroup, or on any cgroup
+    between it and the root, binds the process too. This reads the process's
+    membership (``/proc/self/cgroup``: the ``0::/path`` line of cgroup v2,
+    and a v1 line whose controllers include ``memory``), walks from that
+    cgroup up to the root, and returns the lowest limit it meets, the root's
+    among them. A path with a ``..`` component is not followed.
+
+    ``cgroup_root`` replaces ``/sys/fs/cgroup`` and ``process_cgroup`` the
+    text of ``/proc/self/cgroup``, for tests; with a ``cgroup_root`` and no
+    ``process_cgroup`` only the root is read.
+    """
+    root = _cgroup_root(cgroup_root)
+    if root is None:
+        return None
+    if process_cgroup is None and cgroup_root is None:
+        process_cgroup = _read(_PROCESS_CGROUP_FILE)
+    limits = []
+    top = cgroup_memory_limit_bytes(root)
+    if top is not None:
+        limits.append(top)
+    for line in (process_cgroup or "").splitlines():
+        fields = line.strip().split(":", 2)
+        if len(fields) != 3:
+            continue
+        controllers, path = fields[1], fields[2]
+        if controllers == "":
+            base, name = root, "memory.max"
+        elif "memory" in controllers.split(","):
+            base, name = root / "memory", "memory.limit_in_bytes"
+        else:
+            continue
+        parts = [part for part in path.split("/") if part]
+        if any(part in (".", "..") for part in parts):
+            continue
+        for depth in range(len(parts), 0, -1):
+            limit = _memory_limit_at(base.joinpath(*parts[:depth]) / name)
+            if limit is not None:
+                limits.append(limit)
+    return min(limits) if limits else None
 
 
 def _inactive_file_bytes(stat_path: Path, name: str) -> int:
@@ -385,6 +460,99 @@ def total_memory_bytes(
             a machine whose physical memory cannot be read.
     """
     return _memory_reading(physical_memory_bytes, cgroup_root, _environ(environ))[0]
+
+
+#: How a refusal or a report names each source of a memory figure.
+MEMORY_SOURCE_TEXT: Final = {
+    "modal_request": "the Modal container's requested memory",
+    "cgroup_limit": "a control group's memory limit",
+    "physical_memory": "this machine's physical memory",
+}
+
+
+def memory_ceiling(
+    *,
+    physical_memory_bytes: int | None = None,
+    cgroup_root: Path | None = None,
+    environ: Mapping[str, str] | None = None,
+    process_cgroup: str | None = None,
+) -> tuple[int, str]:
+    """The most memory this process may use, in bytes, and the figure's source.
+
+    :func:`total_memory_bytes`' reading, with one difference: the cgroup
+    limit is the lowest on the process's own cgroup and every cgroup above it
+    (:func:`lowest_cgroup_memory_limit_bytes`), not the root's alone. The
+    source is a key of :data:`MEMORY_SOURCE_TEXT`. A floor check reads this:
+    a build that needs more than a limit on any cgroup above it is killed
+    there, whatever the root allows.
+
+    The arguments replace the machine's readings, for tests.
+
+    Raises:
+        HostResourcesError: As :func:`total_memory_bytes`.
+    """
+    total, source = _memory_reading(
+        physical_memory_bytes, cgroup_root, _environ(environ)
+    )
+    if source == "modal_request":
+        return total, source
+    lowest = lowest_cgroup_memory_limit_bytes(
+        cgroup_root, process_cgroup=process_cgroup
+    )
+    if lowest is not None and lowest < total:
+        return lowest, "cgroup_limit"
+    return total, source
+
+
+@dataclass(frozen=True)
+class MemoryFloorCheck:
+    """A memory floor's verdict and the sentence that reports it."""
+
+    passed: bool
+    detail: str
+
+
+def check_memory_floor(
+    min_gib: float,
+    *,
+    reading: tuple[int, str] | None,
+    need: str,
+    option: str,
+) -> MemoryFloorCheck:
+    """Hold the memory a process may use to a floor in GiB.
+
+    ``reading`` is :func:`memory_ceiling`'s result, or ``None`` where the
+    memory cannot be read. ``need`` says what the floor is for (it ends the
+    sentence "too little for ..."), and ``option`` names the setting that
+    lowers it. A floor of zero or less is no floor. A memory that cannot be
+    read blocks unless there is no floor, and so does a floor that is not a
+    finite number. The detail names the figure's source
+    (:data:`MEMORY_SOURCE_TEXT`), so a container's limit does not read as
+    the machine's memory.
+    """
+    if not math.isfinite(min_gib):
+        return MemoryFloorCheck(
+            False,
+            f"the floor is not a finite number of GiB ({option} 0 builds without one)",
+        )
+    if reading is None:
+        if min_gib <= 0:
+            return MemoryFloorCheck(True, "could not be read; no floor")
+        return MemoryFloorCheck(
+            False,
+            f"could not be read; floor {min_gib:g} GiB ({option} 0 builds without one)",
+        )
+    memory_bytes, source = reading
+    gib = memory_bytes / 2**30
+    detail = (
+        f"{gib:.1f} GiB ({MEMORY_SOURCE_TEXT.get(source, source)}); "
+        f"floor {min_gib:g} GiB"
+    )
+    if gib < min_gib:
+        return MemoryFloorCheck(
+            False, f"{detail}: too little for {need}; {option} lowers the floor"
+        )
+    return MemoryFloorCheck(True, detail)
 
 
 def _cores_reading(

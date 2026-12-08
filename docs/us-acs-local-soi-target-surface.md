@@ -610,8 +610,8 @@ worker processes of the shared pool (tracker task 2.5 · 2):
 - **Workers.** Each worker loads policyengine-us and the release tools itself
   (refusing a local-area release tool whose bytes differ), reads only its
   batches' files (refusing changed bytes), and runs the national release
-  tool's per-batch function, `_ssi_batch_uncapped_amount` or
-  `_medicaid_batch_eligibility`, which the tool's own batch loops call too.
+  tool's per-batch function, `_december_ssi_batch` or
+  `_medicaid_eligibility_batch`, which the tool's own batch loops call too.
   The materialize process places each batch's values by person, as the batch
   loop does, so `acs_local_ssi_medicaid_take_up.npz`, `assigned_sha256` and
   the take-up columns are the serial step's, byte for byte.
