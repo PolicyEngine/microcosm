@@ -299,6 +299,31 @@ identical with and without the record. On seeds 42-44:
 This is not a held-out test: the policyengine-uk results on a seed 42
 thinned build and the full build showed these ratios.
 
+Firm counts by ONS industry group. Tier 2 step T2b
+(`uk_runtime/firm_industry_group_counts.py`, a check on kept builds) adds no
+build, flag or receipt record. Its tool reads T2's thinned reference builds
+and compares in-frame weighted firm counts by ONS industry group with ONS UK
+Business 2025 Table 12, which is no solve target. It also gives the
+registered share by group beside HMRC's trader counts by sector. The step
+runs: the builds' weights equal cell A, and no existing source file changes.
+On seeds 42-44:
+
+- Retail (group 47) is 2.02 times ONS and health (86-88) is 0.15 times. The
+  distance between the two group shares is 0.12.
+- The base frame equals ONS in every group to within 0.1%, and the company
+  share within a group is within 0.035 of ONS, so the weights cause the gap.
+- The solve meets HMRC's sector rows to within 0.5% in every group. Its
+  registration propensity is set by turnover band, the same in every
+  sector, so it meets them by scaling whole groups (its one other route is
+  the out-of-frame rows).
+
+The gate for T9b (firm weights moved so groups match ONS while traders by
+sector are held) is shut. The arithmetic leaves retail as a named residual
+and scales unregistered firms elsewhere, by up to 22.9 times in health. This
+gives a p99 weight ratio of 3.17-3.22, against limits of 2.66-2.70, and the
+maximum ratio also fails on seeds 43 and 44. T9b is not run, and payers by
+section become a named residual at T11.
+
 The other policyengine-uk firm inputs (capital expenditure, the other
 pay-distribution inputs and several flags) wait for sources.
 
