@@ -1,6 +1,6 @@
 {
   "country": "nz",
-  "fingerprint": "04c10f361d18ff74490acd0a10deb648da3402145f719502233c7c07b3a95248",
+  "fingerprint": "e9bad112ee0d75bfa450cb851d2df9d817d1c7a1aec488c5b20b15044564e394",
   "gate_ids": [
     "calibration_per_family_fit",
     "demography_per_family_fit",
@@ -72,9 +72,9 @@
     "money_normalization_hold_fixed.json": "35f688c9510b9b9cbb2697163ff16c63d72dbe0e6954161df9f9fba152d98354",
     "msd_benefit_rates_20260401.json": "1d03bcbe2ff34a27e6efe42e69871a71271c4e16fe9e3327f79acb8dba7d6b26",
     "msd_pre_activation_reconciliation.json": "bcc3c1633d4190a3cb6082241fa15fd9ade0a32acb779f34b749a1e43c2d8e77",
-    "precal_references.json": "e8d7ac732b65e1d93bb788984e2b463d970b4aee9a6cf12742db1ea71064122b",
+    "precal_references.json": "c84930a7becaf0292f1838d6e38fd37450da26fb6399e9ea186e81ee79d56b8a",
     "precalibration_stages.json": "2df4184f859ffd1a767ff5e3fe41d015d11b13bcfe92b6d5f10d3b8a9dbf10f5",
-    "receipt_contract.json": "e267cf88e2237c5b9ef6afde6ea92e90cb0c1c7ced2003faf53f7d69fc5fc212",
+    "receipt_contract.json": "4ac792569d3619b5c7edf51f6b49cab6eef35cbd338f5d59dd25062885b2fdc9",
     "reference_aging.json": "f3572421177bec5dd2b109f5d171eb2a291e29f6b6702be5c568a942dc8f85fa",
     "reference_intervals.json": "a8bb6aa33948fb892f50fd8aa635805f59c28a982d46f4583886eff27074b75b",
     "reference_inventory.json": "4c191248fd1eabafc98ef8465a17b3256693be2c159ceef3967fdf461dbdc9bc",
@@ -91,7 +91,7 @@
     "spec/sources.yaml": "7f45520ec43639d061cbe2ba08300a8d2c89c35863a937e1d5b0103377be1037",
     "spec/spine.yaml": "b3e6a2832ff7671777cae113b7fc45f5e3492bb519526f229118d0851083533e",
     "spec/vintages.yaml": "1ecc1a3f952bd25b834c394314e8c933ddb5b095fd64ba492dddb03e3cdd803e",
-    "target_references.json": "83c0bbe8fe3f21f65cac4360680130417391c30dafba504ffad29f05df0f4b35",
+    "target_references.json": "83ba655e8b3957a5c02df8649b2595b45261bc8f35173c388885fd562b1a3cd5",
     "transport_atomic_geography_support.json": "53465827f67c87aaf5a06c305c082cbf1e6cdf28f3843e853d1e012635517d10",
     "transport_graph.json": "9141b3b73f266e52529631a50e7101093848d8819c9d244093d9b053d51ca06a",
     "transport_inputs.json": "16d3957214d6305e3d3f41fe6343143a411d6055c75c43d3f171db3ee659ec2d"

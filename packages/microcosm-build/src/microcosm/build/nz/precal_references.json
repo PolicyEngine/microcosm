@@ -23278,7 +23278,7 @@
         "composed_from_level": "local_authority",
         "geography_level": "country",
         "geography_id": "NZ",
-        "measurement_basis": "June 2026 recipient snapshot stock. The NZ Super named-TA, all-age proxy of 901,923 recipients sums 66 named TA2025 facts. It excludes 72,081 recipients in MSD Other/Unknown (statistical_scope:nz-msd-ta-other-unknown), which includes overseas recipients and the Chatham Islands. The Chatham Islands remain in the model geography. Independent rounding gives 974,001 - 72,081 = 901,920, while the named TA counts sum to 901,923. Veteran's Pension remains parked."
+        "measurement_basis": "June 2026 recipient snapshot stock. The NZ Super named-TA, all-age proxy of 901,923 recipients sums 66 named TA2025 facts. It excludes 72,081 recipients in MSD Other/Unknown (statistical_scope:nz-msd-ta-other-unknown). The cell comprises Chatham Islands, Area Outside Territorial Authorities, and Unknown Territorial Authority. MSD's separate overseas note describes eligibility for NZ Super and Veteran's Pension and leaves Territorial Authority assignment unspecified. The Chatham Islands remain in the model geography. Independent rounding gives 974,001 - 72,081 = 901,920, while the named TA counts sum to 901,923. Veteran's Pension remains parked."
       },
       "hierarchy": {
         "provider": {
@@ -23294,7 +23294,7 @@
       },
       "value_operation": "sum",
       "expected_member_count": 66,
-      "notes": "June 2026 recipient snapshot stock. The NZ Super named-TA, all-age proxy of 901,923 recipients sums 66 named TA2025 facts. It excludes 72,081 recipients in MSD Other/Unknown (statistical_scope:nz-msd-ta-other-unknown), which includes overseas recipients and the Chatham Islands. The Chatham Islands remain in the model geography. Independent rounding gives 974,001 - 72,081 = 901,920, while the named TA counts sum to 901,923. Veteran's Pension remains parked."
+      "notes": "June 2026 recipient snapshot stock. The NZ Super named-TA, all-age proxy of 901,923 recipients sums 66 named TA2025 facts. It excludes 72,081 recipients in MSD Other/Unknown (statistical_scope:nz-msd-ta-other-unknown). The cell comprises Chatham Islands, Area Outside Territorial Authorities, and Unknown Territorial Authority. MSD's separate overseas note describes eligibility for NZ Super and Veteran's Pension and leaves Territorial Authority assignment unspecified. The Chatham Islands remain in the model geography. Independent rounding gives 974,001 - 72,081 = 901,920, while the named TA counts sum to 901,923. Veteran's Pension remains parked."
     },
     {
       "name": "msd_veterans_pension_recipients",
