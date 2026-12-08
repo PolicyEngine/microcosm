@@ -33,6 +33,7 @@ import json
 import numpy as np
 import pandas as pd
 
+from microcosm.build.cross_grain import PARENT_KEY
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.us_acs_local_reviewed_nulls import load_tool_module
 from test_support.microcosm_build.us_batched_target_materialization import (
@@ -181,15 +182,13 @@ def _specs() -> tuple:
             _soi(
                 f"cd_{district}_agi",
                 "adjusted_gross_income",
-                state_cd_parent_target_name=f"state_{state}_agi",
-                state_cd_vintage_rule="fixture",
+                **{PARENT_KEY: f"state_{state}_agi"},
                 **located,
             ),
             _soi(
                 f"cd_{district}_returns",
                 "count",
-                state_cd_parent_target_name=f"state_{state}_returns",
-                state_cd_vintage_rule="fixture",
+                **{PARENT_KEY: f"state_{state}_returns"},
                 **located,
             ),
             _soi(

@@ -346,14 +346,23 @@ name, the validator also refuses a calibration build in the national-default
 role when its directory carries a `release_cut_gates.json`, or a
 `terminal_gates.json` whose `posture` is `calibration_seam`, and no
 certification. `_check_uk_release_certification` then requires exactly the
-certification's fifteen fields. They include the integer `schema_version` 3,
+certification's sixteen fields. They include the integer `schema_version` 4,
 `kind: uk_release_certification`, `country: uk`, the release id, the parent
-spine's digest, and three records: `reference`, `since_baseline` and `parts`.
+spine's digest, and four records: `reference`, `since_baseline`, `parts` and
+`reform_validation`.
 The `reference` names the build of `microcosm-uk-2024-25-national` that the
 certifier compared the cut with: its build, file name, digest and built-with
 policyengine-uk version, and whether the cut took the current build or a pinned
 one. The `since_baseline` record states what changed since a fixed national
-baseline build (`_check_uk_certification_since_baseline`). The `parts` number
+baseline build (`_check_uk_certification_since_baseline`). The
+`reform_validation` record names `reform_validation.json`, its digest and the
+ids of the reforms it scored: HMRC's ready-reckoner changes, each simulated on
+the candidate beside HMRC's figure, in the US file's schema 1. The certifier
+refuses a candidate whose reform validation is missing, was scored on another
+file, names another release, or lacks a configured reform or a finite effect
+(`uk_reform_validation_record` in
+`microcosm.build.uk_runtime.release_certification`); no difference between an
+effect and HMRC's figure refuses one. The `parts` number
 exactly three: `spine`, `calibration_seam` and `release_cut`. Each part's
 scoped spec digests must match the pins in `contract.py`, and every gate in its
 scope must have passed: its `statuses` must equal
@@ -363,18 +372,22 @@ must match the committed full-manifest pins. Neither the certification nor
 its part reports carry a signature; SHA-256 digests tie them to the release.
 `_check_uk_certification_evidence_binding` compares each part's report file in
 the release directory (`spine_gates.json`, `terminal_gates.json`,
-`release_cut_gates.json`) and the score receipt (`score_vs_reference.json`)
-with the SHA-256 the certification records for it (`parts.<name>.sha256`,
-`score_receipt.sha256`). `_check_uk_certification_manifest_binding` requires
-the release manifest to list `release_certification.json` and those four files
-with their SHA-256 digests, which the local-artifact check compares with each
-file's bytes, and requires the certification's `candidate.sha256` to equal the
-SHA-256 the release manifest records for its national dataset
-(`default_datasets.national`). Schema 3 removed schema 2's HMAC-SHA256
-`attestation` block; the validator accepts only schema 3, so a build certified
-before that change must be rebuilt before upload. Schema 2, the reference and
-the baseline record reached main with microcosm#1574, merged 2026-11-11. On
-the national line, a shippability verdict lives only in the certification.
+`release_cut_gates.json`), the score receipt (`score_vs_reference.json`) and
+the reform validation (`reform_validation.json`) with the SHA-256 the
+certification records for it (`parts.<name>.sha256`, `score_receipt.sha256`,
+`reform_validation.sha256`). `_check_uk_certification_manifest_binding`
+requires the release manifest to list `release_certification.json`, the three
+part reports, the score receipt and the reform validation with their SHA-256
+digests, which the
+local-artifact check compares with each file's bytes, and requires the
+certification's `candidate.sha256` to equal the SHA-256 the release manifest
+records for its national dataset (`default_datasets.national`). Schema 4 adds
+the reform validation record. Schema 3 removed schema 2's HMAC-SHA256
+`attestation` block; the validator accepts only schema 4, so a build certified
+before these changes must be certified again before upload. Schema 2, the
+reference and the baseline record reached main with microcosm#1574, merged
+2026-11-11. On the national line, a shippability verdict lives only in the
+certification.
 
 #### The id-string keying, and how C1 version 1 keys by declared country instead
 
@@ -507,8 +520,9 @@ carries:
   (`tools/certify_uk_release_cut.py`, through
   `compose_uk_release_certification`) composes from the gate battery's
   part reports;
-- every part's report file and the score receipt that compares the cut with its
-  reference build, each of which the certification binds by digest.
+- every part's report file, the score receipt that compares the cut with its
+  reference build, and the reform validation, each of which the
+  certification binds by digest.
 
 The UK dense and local-area releases carry no certification today
 (`_UK_DENSE_REQUIRED_RELEASE_FILES` and `LOCAL_AREA_REQUIRED_RELEASE_FILES`
@@ -1311,7 +1325,7 @@ same file in a real build gives for the generator's synthetic inputs, and
 | --- | --- | --- |
 | `c1/microcosm-uk-2024-25-national/build_manifest.json` and `release_manifest.json` | C1 | `uk_national_release_manifests`, then `_write_json`, both in `tools/assemble_uk_release_dir.py`. The assembler's `_stage_and_finalize` calls the same two |
 | `c1/microcosm-us-2024-national/build_manifest.json` and `release_manifest.json` | C1 | `_build_manifests`, then `_finish_build_folder_release`, both in `tools/build_us_fiscal_refresh_release.py`, then `rewrite_release_dir` (`microcosm.data.build_folder_manifests`), which `_finish_build_folder_release` calls. The builder's `_main` calls the first two |
-| `c1/inventory.json` | C1 | The generator's `_c1_inventory`. It records what `microcosm.data.contract` requires of the UK national release: its line, its dataset role and its role in `releases.json`, whether it publishes into build folders, the required files, the retired build fields, the release manifest's schema version, and the certification's file, schema version, kind, required fields, part evidence files, score receipt and gate-battery phases. It also lists the files the assembler ships, from the assembler's `_EVIDENCE` |
+| `c1/inventory.json` | C1 | The generator's `_c1_inventory`. It records what `microcosm.data.contract` requires of the UK national release: its line, its dataset role and its role in `releases.json`, whether it publishes into build folders, the required files, the retired build fields, the release manifest's schema version, and the certification's file, schema version, kind, required fields, part evidence files, score receipt, reform validation file and gate-battery phases. It also lists the files the assembler ships, from the assembler's `_EVIDENCE` |
 | `c5/uk/releases.json` and `c5/us/releases.json` | C5 | `add_build` and `make_current` (`microcosm_emitter_interface.releases`), `dataclasses.replace`, then `ReleasesRecord.serialize` |
 | `c5/registry.json` | C5 | The generator's `_c5_registry`: every field of every `DatasetSpec` in `REGISTRY`, and the registry's default variant |
 | `writers.json` | | The generator's `_writers`, which writes the generator's `WRITERS` table |
@@ -1421,10 +1435,11 @@ covering its validity.
 Each golden build folder holds only its two manifests, and its test pins
 exactly the refusals that its omissions draw:
 
-- The UK golden leaves out the dataset, the calibration weights and the six
+- The UK golden leaves out the dataset, the calibration weights and the seven
   evidence files (`calibration_diagnostics.json`, `release_certification.json`,
-  `terminal_gates.json`, `release_cut_gates.json`, `spine_gates.json` and
-  `score_vs_reference.json`). `validate_release_dir` refuses it for the two
+  `terminal_gates.json`, `release_cut_gates.json`, `spine_gates.json`,
+  `score_vs_reference.json` and `reform_validation.json`).
+  `validate_release_dir` refuses it for the two
   required files among them, `calibration_diagnostics.json` and
   `release_certification.json`, and for nothing else
   (`test_uk_national_golden_is_refused_only_for_the_files_it_omits`).
@@ -1482,7 +1497,7 @@ The tests:
   generated inputs each run, a Hypothesis property checks that for any valid
   input `uk_national_release_manifests` meets the contract: the manifest
   checks pass, the build-folder layout holds, the diagnostics match the
-  assembler's six evidence files, the loader selects the build through a
+  assembler's seven evidence files, the loader selects the build through a
   published and promoted record, the SPI marker and each part's census carry
   through, and the output depends on the inputs alone, key order included.
 - `test_assembled_release_has_the_release_contract_golden_shape` in

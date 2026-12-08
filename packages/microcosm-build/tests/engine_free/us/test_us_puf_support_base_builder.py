@@ -263,6 +263,25 @@ def _public_assistance_type_source() -> pd.DataFrame:
     return source
 
 
+def _pension_source() -> pd.DataFrame:
+    source = pd.DataFrame(
+        {
+            "source_year": [2022, 2022, 2022],
+            "PH_SEQ": [101, 101, 202],
+            "P_SEQ": [1, 2, 1],
+            "A_LINENO": [1, 2, 1],
+            "PERIDNUM": [f"{value:022d}" for value in (1, 2, 3)],
+            "PNSN_VAL": [0.0, 0.0, 0.0],
+            "PEN_SC1": [0, 0, 0],
+            "PEN_SC2": [0, 0, 0],
+            "PEN_VAL1": [0.0, 0.0, 0.0],
+            "PEN_VAL2": [0.0, 0.0, 0.0],
+        }
+    )
+    source.attrs["source_audit"] = {2022: {"rows": 3}}
+    return source
+
+
 def _pooled_source_receipt(tmp_path: Path) -> dict[str, object]:
     return {
         "kind": "pooled_asec",
@@ -345,6 +364,11 @@ def _patch_raw_stage_sources(
         builder,
         "load_asec_public_assistance_type_sources",
         lambda _paths, *, income_years: _public_assistance_type_source(),
+    )
+    monkeypatch.setattr(
+        builder,
+        "load_asec_pension_sources",
+        lambda _paths, *, income_years: _pension_source(),
     )
     monkeypatch.setattr(
         builder,
@@ -834,6 +858,11 @@ def test_raw_stage_copy_adds_only_exact_source_mappings(
         "load_asec_public_assistance_type_sources",
         lambda _paths, *, income_years: _public_assistance_type_source(),
     )
+    monkeypatch.setattr(
+        builder,
+        "load_asec_pension_sources",
+        lambda _paths, *, income_years: _pension_source(),
+    )
 
     raw, mappings = builder._asec_raw_source_mapping_frame(
         args,
@@ -845,11 +874,13 @@ def test_raw_stage_copy_adds_only_exact_source_mappings(
     assert "LKWEEKS" not in source.table("person")
     assert "ED_VAL" not in source.table("person")
     assert "PAW_TYP" not in source.table("person")
+    assert "PEN_VAL1" not in source.table("person")
+    assert "PEN_VAL2" not in source.table("person")
     assert raw.table("person")["LKWEEKS"].tolist() == [7.0, -1.0, 12.0]
     assert raw.table("person")["ED_VAL"].tolist() == [0.0, 500.0, 1_000.0]
     assert raw.table("person")["PAW_TYP"].tolist() == [0, 1, 2]
     assert raw.table("person")["PERRP"].tolist() == [40, 43, 41]
-    assert set(mappings) == {"ED_VAL", "LKWEEKS", "PAW_TYP"}
+    assert set(mappings) == {"ED_VAL", "LKWEEKS", "PAW_TYP", "PEN_VAL1", "PEN_VAL2"}
     assert all(
         mapping["operation"] == "exact_source_join"
         and mapping["join_keys"] == ["source_year", "PERIDNUM"]

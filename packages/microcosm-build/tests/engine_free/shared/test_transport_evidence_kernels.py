@@ -208,6 +208,19 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # microcosm#1683: microcosm.frame.bundle imports the shared-column
         # check, so a binding that reaches the frame bundle reaches it.
         "microcosm.frame.shared_columns",
+        # microcosm#1760, decision 2: us_runtime.fiscal_targets gives the
+        # state rows of 14 SOI quantities the level of the newer national
+        # control in the compile. It reads the declared pass from
+        # us_runtime.cross_grain_declarations and runs it through
+        # us_runtime.target_nesting, on the shared operator (cross_grain) and
+        # its row-level pass (cross_grain_controls).
+        "microcosm.build.cross_grain",
+        "microcosm.build.cross_grain_controls",
+        "microcosm.build.us_runtime.cross_grain_declarations",
+        "microcosm.build.us_runtime.target_nesting",
+        # Review of microcosm#1791: us_runtime.fiscal_targets ends its compile
+        # with the shared rule of one value for each calibration cell.
+        "microcosm.build.ledger_cells",
     ]
 )
 BATTERY = "toy.gates.terminal"
@@ -622,7 +635,9 @@ class TestImplementationHashes:
         # us_runtime package imports, so the base held 198; microcosm#1135
         # deletes microcosm.build.staging, which the microcosm.build package
         # imported, and with it microcosm.build.staging_storage, which
-        # nothing else in the base imports, so the base now holds 196.
+        # nothing else in the base imports, so the base held 196;
+        # microcosm#1068 adds us_runtime.pension_source, which us_runtime
+        # imports, so the base now holds 197.
         # Modules the bindings later reach without the leaf are listed in
         # BINDING_MODULES_ADDED_AFTER_BASE.
         modules = set()
@@ -630,7 +645,7 @@ class TestImplementationHashes:
             _, digests = binding_identity.describe(binding, path=name)
             modules |= set(digests)
         assert len(modules) == (
-            196 + len(BINDING_MODULES_ADDED_AFTER_BASE) + len(LEAF_ADDED_MODULES)
+            197 + len(BINDING_MODULES_ADDED_AFTER_BASE) + len(LEAF_ADDED_MODULES)
         )
         assert BINDING_MODULES_ADDED_AFTER_BASE <= modules
         assert LEAF_ADDED_MODULES <= modules
@@ -2862,7 +2877,7 @@ class TestSupportRoster:
             counts[row["class"]] = counts.get(row["class"], 0) + 1
         assert counts == {
             "closure_default": 92,
-            "derived": 323,
+            "derived": 326,
             # Rule 1 (d3058): mortgage principal is pending, so no node reads
             # it and the roster leaves it out.
             "normalized": 10,

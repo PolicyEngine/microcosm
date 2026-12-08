@@ -564,12 +564,15 @@ lists, which do not include these two.
   from 0 to 1 (`0.75` when unset, decision 1.1 · 2) or an amount such as
   `24GiB`. A bare number above 1, and a budget above total memory, are refused.
   The pooled-stage planner (`microcosm.build.pool_planner`, tracker task
-  2.6 · 2) sizes each pooled stage's workers within it; today that is the
-  post-export scoring pool.
+  2.6 · 2) sizes the post-export scoring pool within it, and the target
+  compilation pool's formula (`plan_target_compilation_workers`) sizes that
+  pool within it.
 - `--max-cores N`: the most threads any library may use, and the most cores the
-  pooled-stage planner plans for (N − 1 workers at most, and at least
-  one; a count set in `MICROCOSM_POST_EXPORT_WORKERS`, `POPULACE_FIT_N_JOBS` or
-  `POPULACE_FIT_PREDICT_WORKERS` is used as given). The thread count becomes
+  pooled-stage planner and the target compilation pool's formula plan for
+  (N − 1 workers at most, and at least one; a count set in
+  `MICROCOSM_POST_EXPORT_WORKERS`, `MICROCOSM_TARGET_COMPILATION_WORKERS`,
+  `POPULACE_FIT_N_JOBS` or `POPULACE_FIT_PREDICT_WORKERS` is not lowered to
+  N). The thread count becomes
   the smaller of N and `MICROCOSM_THREADS` or the release default; a variable
   already above N is lowered to N (each level of an `OMP_NUM_THREADS` list),
   and a `MICROCOSM_THREADS` above N is refused. N binds only below the
