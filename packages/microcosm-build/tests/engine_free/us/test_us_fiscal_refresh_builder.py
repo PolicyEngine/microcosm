@@ -4206,11 +4206,12 @@ def test_restated_filters_clear_the_soi_skip_only_where_they_agree() -> None:
     """The second checker must not turn an accepted restatement into a silent drop.
 
     ``_unsupported_soi_ledger_filters`` is consulted inside
-    ``_materialize_target_frame_and_rows``'s SOI loop, where a non-empty result skips
-    the spec with no error at all — so accepting a restatement at the fatal
-    guard while leaving it listed here would only move the spec from a refusal
-    to a silent disappearance. A disagreeing restatement stays listed, and the
-    fatal guard at the top of the same function refuses it before the loop
+    ``_base_simulation_household_columns``'s SOI loop, where a non-empty result
+    skips the spec with no error at all — so accepting a restatement at the
+    fatal guard while leaving it listed here would only move the spec from a
+    refusal to a silent disappearance. A disagreeing restatement stays listed,
+    and the fatal guard at the top of target compilation
+    (``_materialize_target_frame_and_rows``) refuses it before the loop
     runs, so the silent skip is unreachable for one. Unknown SOI filters keep
     their existing behaviour.
     """
@@ -4308,7 +4309,7 @@ def test_restated_age_bounds_pass_the_guard_only_where_they_agree(
     The Ledger stamp restates a fact's ``age >= a`` / ``age < b`` rows as
     ``ledger_filter_age_{lower,upper}_bound`` beside the compiled
     ``age_lower_bound``/``age_upper_bound`` that both age paths in
-    ``_materialize_target_frame_and_rows`` slice on as ``a <= age < b``. Where the two
+    ``_base_simulation_household_columns`` slice on as ``a <= age < b``. Where the two
     name the same edge, dropping the restatement changes no population. Both
     materializers are covered, one side at a time, an open top (``85+``: no
     upper row, compiled ``inf``), and float spellings of the same edge. The

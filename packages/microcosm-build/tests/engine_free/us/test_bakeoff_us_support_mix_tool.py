@@ -473,9 +473,11 @@ def test_materialize_frame_returns_the_target_rows_beside_the_household_inputs(
 ) -> None:
     """``_materialize_frame`` returns the shard's household inputs unchanged
     and, beside them, the target rows holding every value target compilation
-    computes. ``do_materialize``, ``partcheck`` and ``diffcheck`` read a
-    measure from the rows, or from the household inputs when no row holds
-    it, and get the values target compilation computed."""
+    computes. ``_has_measure`` and ``_measure_values``, through which
+    ``do_materialize``, ``do_partcheck`` and ``do_diffcheck`` read a measure,
+    take it from the rows, or from the household inputs when no row holds it,
+    and give the values target compilation computed. This test does not run
+    those three commands."""
 
     from test_support.microcosm_build.us_batched_target_materialization import (
         _REFORMS,

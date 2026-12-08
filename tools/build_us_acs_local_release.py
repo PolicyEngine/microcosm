@@ -1588,8 +1588,9 @@ def materialize_chunked(
     the SOI components (the 1.6M-row jetsam class), so the unchanged
     production ``_materialize_target_frame_and_rows`` runs on whole-household
     sub-frames; each chunk's calc cache dies with its simulation. Each
-    chunk's target rows are laid out one measure at a time over the chunk's
-    households and go straight into a (targets x households) CSR matrix with
+    chunk's values are read from the target rows it returns, laid out over the
+    chunk's households (``household_values``), and go straight into a
+    (targets x households) CSR matrix with
     float32 values (``SparseTargetAssembler``): no dense households x targets
     matrix exists at any point.
 
