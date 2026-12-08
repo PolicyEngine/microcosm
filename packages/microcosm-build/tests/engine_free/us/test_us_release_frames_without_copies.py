@@ -28,10 +28,24 @@ from microcosm.frame import (
     WeightKind,
 )
 from test_support.microcosm_build.us_batched_target_materialization import (
+    _install_fake_engine,
     _load_builder_module,
     _materialize,
     _nested_frame,
 )
+from test_support.microcosm_build.us_pooled_target_compilation import (
+    ENGINE_LOG,
+    FAKE_OPTIONS,
+    MEMORY_ONCE,
+    POOLED_REFORMS,
+    POOLED_TARGETS,
+    fake_options,
+    install_fake_engine_in_worker,
+)
+
+#: The environment variable the target compilation pool reads its worker count
+#: from (``test_us_pooled_target_compilation.py`` uses the same name).
+_POOL_WORKERS_VARIABLE = "MICROCOSM_TARGET_COMPILATION_WORKERS"
 
 # SHA-256 of each step's result frame (`_frame_content_sha256`) built from the
 # fixtures below, recorded with the steps as they were on main at cdad674b5
@@ -180,6 +194,49 @@ def test_target_compilation_shares_the_base_tables(builder, monkeypatch) -> None
     )
 
     assert compilation["dropped_target_names"] == []
+    _assert_target_frame_shares_the_base_tables(
+        target_frame, base_frame, base_household_columns
+    )
+
+
+def test_pooled_target_compilation_shares_the_base_tables(
+    builder, monkeypatch, tmp_path
+) -> None:
+    """The worker-pool branch builds its target frame as the serial loop does."""
+
+    for name in (FAKE_OPTIONS, ENGINE_LOG, MEMORY_ONCE, _POOL_WORKERS_VARIABLE):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv(FAKE_OPTIONS, "{}")
+    _install_fake_engine(
+        builder, monkeypatch, reform_specs=POOLED_REFORMS, **fake_options()
+    )
+    monkeypatch.setattr(builder, "REFORM_UNIT_BATCHES", 2)
+    pooling = builder._TargetCompilationPooling(
+        tmp_path / builder.US_TARGET_COMPILATION_BATCH_DIRECTORY,
+        environment={_POOL_WORKERS_VARIABLE: "1"},
+        worker_setup=install_fake_engine_in_worker,
+    )
+    base_frame = _frame_with_receipts()
+    base_household_columns = list(base_frame.table("household").columns)
+
+    target_frame, _registry, compilation = builder._materialize_target_frame(
+        base_frame,
+        POOLED_TARGETS,
+        maximum_microsim_batch_size=1,
+        target_compilation_workers=pooling,
+    )
+
+    # The units ran in the pool, not in the serial loop.
+    assert compilation["target_compilation_workers"]["units"] is not None
+    assert compilation["dropped_target_names"] == []
+    _assert_target_frame_shares_the_base_tables(
+        target_frame, base_frame, base_household_columns
+    )
+
+
+def _assert_target_frame_shares_the_base_tables(
+    target_frame: Frame, base_frame: Frame, base_household_columns: list[str]
+) -> None:
     _assert_other_tables_are_shared(target_frame, base_frame, "household")
     target_household = target_frame.table("household")
     assert (
