@@ -616,7 +616,9 @@ annual build) on a sample of 2,000 households chosen with a seed fixed in
 file's total weight, for the year the file stores. It runs in a throwaway
 `uv` environment with the model package, policyengine-core and Python
 (major and minor) versions the build records (the versions a compatibility
-recertification's loader receipt tested), and refuses the build when the
+recertification's loader receipt tested; Python from the build manifest's
+`runtime.python`, else `code.runtime.python`, else, for a UK dense build,
+which records none, the command's own), and refuses the build when the
 simulation fails or when `household_net_income`, `income_tax` or one of the
 country's programmes (UK: `universal_credit`, `child_benefit`,
 `state_pension`, `pension_credit`, `housing_benefit`; US: `snap`, `ssi`,
@@ -634,12 +636,15 @@ printed outcome and a line on stderr. Once the change has landed, the command ch
 reports for the build's files with the files it handed over (a file the
 Hub keeps out of LFS by its git blob SHA-1), and a promotion checks that
 `microcosm.data.load`, run with no build named in a throwaway environment
-with the build's versions, returns the promoted build for the four releases
-the dataset registry names, and that `releases.json` names it as current for
-every other release and for a promotion with `--skip-simulation`, which makes
-no throwaway environment. A failed check exits 1, says what differs and what
-to do (withdraw the build, or, if it is at fault, make the previous current
-build current again), and undoes nothing.
+with the build's versions, returns the promoted build for the releases the
+dataset registry names (`populace-uk-2023` among them has no build folders, so
+it is never promoted), and that `releases.json` names it as current for every
+other release and for a promotion with `--skip-simulation`, which makes no
+throwaway environment. A failed check exits 1, says what differs and what to
+do (withdraw the build, or, if it is at fault, make the previous current build
+current again), and undoes nothing. A check that could not run (the Hub or the
+environment failed) says so, with the environment's stderr in the JSON, and
+advises repeating it, never a withdrawal.
 
 A publication names its build for the
 collector: country `UK` with licensed data for the UK releases, `US`

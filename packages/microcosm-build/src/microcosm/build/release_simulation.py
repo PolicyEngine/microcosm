@@ -34,6 +34,7 @@ import math
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -56,6 +57,7 @@ __all__ = [
     "SAMPLE_SEED",
     "SCRIPT",
     "CommandResult",
+    "LoadCheckError",
     "SimulationEnvironment",
     "SimulationPlan",
     "SimulationRefusedError",
@@ -117,24 +119,36 @@ _INHERITED_ENVIRONMENT = ("VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT", "PYTHONPATH")
 
 @dataclass(frozen=True)
 class SimulationEnvironment:
-    """The versions a build is simulated under: Python as ``major.minor``."""
+    """The versions a build is simulated under: Python as ``major.minor``.
+
+    ``python_from`` says where Python was read: the build manifest's
+    ``runtime.python`` or ``code.runtime.python``, or ``command`` when the
+    build records none and the command's own Python is used.
+    """
 
     python: str
     model: str
     model_version: str
     core_version: str
+    python_from: Literal["runtime.python", "code.runtime.python", "command"] = (
+        "runtime.python"
+    )
 
     def as_json(self) -> dict[str, Any]:
         return {
             "python": self.python,
+            "python_from": self.python_from,
             "model": {"name": self.model, "version": self.model_version},
             "core": {"name": "policyengine-core", "version": self.core_version},
         }
 
     def describe(self) -> str:
+        python = f"Python {self.python}"
+        if self.python_from == "command":
+            python += " (the command's own; the build records none)"
         return (
             f"{self.model} {self.model_version} and policyengine-core "
-            f"{self.core_version} on Python {self.python}"
+            f"{self.core_version} on {python}"
         )
 
 
@@ -240,17 +254,40 @@ def _version(value: object, label: str) -> str:
     return value
 
 
-def _python_minor(build_manifest: Mapping[str, Any]) -> str:
-    runtime = build_manifest.get("runtime")
-    python = runtime.get("python") if isinstance(runtime, Mapping) else None
-    parts = python.split(".") if isinstance(python, str) else []
-    if len(parts) < 2 or not all(part.isdigit() for part in parts[:2]):
-        raise ValueError(
-            "build_manifest.json records no runtime.python version as "
-            f"major.minor(.patch) ({python!r}), so the build's simulation "
-            "cannot choose its Python"
-        )
-    return f"{parts[0]}.{parts[1]}"
+def _python_minor(
+    build_manifest: Mapping[str, Any],
+) -> tuple[str, Literal["runtime.python", "code.runtime.python", "command"]]:
+    """The build's Python as ``major.minor``, and where it was read.
+
+    National and local-area builds record it as ``runtime.python``; US
+    source enrichments and compatibility recertifications only as
+    ``code.runtime.python``; UK dense builds not at all, so they get the
+    Python this command runs on.
+
+    Raises:
+        ValueError: If a recorded version is not ``major.minor(.patch)``.
+    """
+    code = build_manifest.get("code")
+    places: tuple[tuple[Literal["runtime.python", "code.runtime.python"], Any], ...] = (
+        ("runtime.python", build_manifest.get("runtime")),
+        (
+            "code.runtime.python",
+            code.get("runtime") if isinstance(code, Mapping) else None,
+        ),
+    )
+    for place, runtime in places:
+        python = runtime.get("python") if isinstance(runtime, Mapping) else None
+        if python is None:
+            continue
+        parts = python.split(".") if isinstance(python, str) else []
+        if len(parts) < 2 or not all(part.isdigit() for part in parts[:2]):
+            raise ValueError(
+                f"build_manifest.json's {place} ({python!r}) is not a "
+                "major.minor(.patch) version, so the build's simulation cannot "
+                "choose its Python"
+            )
+        return f"{parts[0]}.{parts[1]}", place
+    return f"{sys.version_info.major}.{sys.version_info.minor}", "command"
 
 
 def _dataset_paths(release_manifest: Mapping[str, Any], release: str) -> list[str]:
@@ -348,11 +385,13 @@ def plan_simulation(
             f"the release manifest of release {release!r} names no microdata "
             "file to simulate"
         )
+    python, python_from = _python_minor(build_manifest)
     return SimulationPlan(
         release=release,
         country=country,
         environment=SimulationEnvironment(
-            python=_python_minor(build_manifest),
+            python=python,
+            python_from=python_from,
             model=model_name,
             model_version=model_version,
             core_version=core_version,
@@ -495,12 +534,19 @@ def _run_script(
     return result if isinstance(result, Mapping) else {"error": "no JSON object"}
 
 
+def _first_line(text: object) -> str:
+    """The first non-empty line of an error's text, for the one-line refusal;
+    the JSON result keeps the whole text."""
+    lines = [line.strip() for line in str(text).splitlines() if line.strip()]
+    return lines[0] if lines else str(text).strip()
+
+
 def _problems(result: Mapping[str, Any], outputs: Sequence[str]) -> list[str]:
     """What is wrong with one file's result: an error, a missing value, no
     total, or a zero or negative total."""
     name = result.get("name")
     if result.get("error"):
-        return [f"{name}: {result['error']}"]
+        return [f"{name}: {_first_line(result['error'])}"]
     reported = result.get("outputs")
     reported = reported if isinstance(reported, Mapping) else {}
     problems = []
@@ -511,7 +557,9 @@ def _problems(result: Mapping[str, Any], outputs: Sequence[str]) -> list[str]:
             continue
         total, missing = output.get("total"), output.get("missing")
         if output.get("error"):
-            problems.append(f"{name}: {variable} failed: {output['error']}")
+            problems.append(
+                f"{name}: {variable} failed: {_first_line(output['error'])}"
+            )
         elif not isinstance(missing, int) or missing:
             problems.append(f"{name}: {variable} has {missing} missing values")
         elif not isinstance(total, (int, float)) or not math.isfinite(total):
@@ -591,6 +639,15 @@ def skipped(reason: str, *, plan: SimulationPlan | None = None) -> SimulationRep
     return SimulationReport(status="skipped", reason=reason.strip(), plan=plan)
 
 
+class LoadCheckError(ValueError):
+    """The load check could not run; ``stderr`` holds the tail of the
+    environment's stderr, if it failed."""
+
+    def __init__(self, message: str, *, stderr: str | None = None) -> None:
+        super().__init__(message)
+        self.stderr = stderr
+
+
 def loaded_build(
     environment: SimulationEnvironment,
     *,
@@ -604,7 +661,8 @@ def loaded_build(
     and this checkout's ``microcosm-data``.
 
     Raises:
-        ValueError: If the environment or the load fails.
+        LoadCheckError: If the environment or the load fails.
+        ValueError: If ``uv`` or this checkout's project folders are missing.
     """
     result = _run_script(
         environment,
@@ -615,8 +673,9 @@ def loaded_build(
     )
     build = result.get("build")
     if result.get("error") or not isinstance(build, str):
-        raise ValueError(
+        raise LoadCheckError(
             f"microcosm.data.load({country!r}, {year}, variant={variant!r}) "
-            f"failed: {result.get('error') or 'it named no build'}"
+            f"failed: {result.get('error') or 'it named no build'}",
+            stderr=result.get("stderr"),
         )
     return build

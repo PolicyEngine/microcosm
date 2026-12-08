@@ -1,7 +1,7 @@
 #!/bin/bash
 # Route A (microcosm epic #956, acceleration A): a from-scratch US base, then a
 # --base-h5 release candidate on the committed labelled Ledger feed, then the
-# release-gate preflight and the publisher's offline --preflight-only check.
+# release-gate preflight and the publisher's --preflight-only check.
 #
 # Builds the base and the release's build, and stops there: the build is
 # written, checked by its own gates and recorded, and nothing is publishable.
@@ -10,8 +10,9 @@
 # minutes, not hours. A build has no tier. --certify (or ROUTE_A_CERTIFY=1)
 # on the same RUN_ROOT then certifies that build at the tier
 # ROUTE_A_CERTIFY_TIER chooses (the release's post-export checks and its
-# manifests, tools/certify_us_national_build.py), runs the offline
-# preflights, and leaves publication to Max (microcosm#1585 item 11). A build
+# manifests, tools/certify_us_national_build.py), runs the preflights (no Hub
+# reads; the publisher's simulates the build in a uv environment it installs
+# from PyPI), and leaves publication to Max (microcosm#1585 item 11). A build
 # that failed its release gates is kept, and only
 # ROUTE_A_CERTIFY_TIER=evidence, with an owner for each failure, certifies
 # it. Release and certification staging telemetry is enabled unless

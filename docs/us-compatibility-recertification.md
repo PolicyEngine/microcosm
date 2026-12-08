@@ -87,7 +87,8 @@ publishes a file at both its root and its release-file location is refused as
 ambiguous. The child has no such split: the build-folder publisher uploads
 every declared artifact into the build's folder by its bare name.
 
-Preflight stays offline. A parent artifact is refused outright when:
+Preflight reads nothing from the Hub. A parent artifact is refused outright
+when:
 
 - its key is one the child uses for its own evidence (`compatibility_drift`,
   ...), or `build_manifest` for a file that is not the parent's
@@ -306,7 +307,10 @@ recorded commit.
    the parent's. The output directory must be new and keep the candidate
    directory's name.
 
-6. **Preflight**, offline, and then **publish** on the owner's go:
+6. **Preflight**, which reads nothing from the Hub but installs the tested
+   model and Core versions from PyPI to simulate the build (pass
+   `--skip-simulation "<reason>"` where PyPI cannot be reached), and then
+   **publish** on the owner's go:
 
    ```bash
    PYTHONPYCACHEPREFIX="$(mktemp -d)" microcosm-publish-release-build \

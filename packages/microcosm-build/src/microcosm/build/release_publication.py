@@ -356,15 +356,25 @@ class CheckAfterHandOver:
     for a promotion of a release the dataset registry names (the build
     ``microcosm.data.load`` returns) and ``releases_json`` for any other
     promotion (the current build ``releases.json`` names). ``detail`` says
-    what was compared, or what differs.
+    what was compared, or what differs. ``compared`` is false when the check
+    could not run (the Hub or the environment failed), so nothing is known
+    to differ; ``stderr`` keeps the tail of a failed environment's stderr.
     """
 
     check: Literal["hub_sha256", "load", "releases_json"]
     passed: bool
     detail: str
+    compared: bool = True
+    stderr: str | None = None
 
     def as_json(self) -> dict[str, Any]:
-        return {"check": self.check, "passed": self.passed, "detail": self.detail}
+        return {
+            "check": self.check,
+            "passed": self.passed,
+            "compared": self.compared,
+            "detail": self.detail,
+            "stderr": self.stderr,
+        }
 
 
 @dataclass(frozen=True)
@@ -457,7 +467,18 @@ class ReleasePublication:
         )
 
     def _failed_check_advice(self) -> str:
-        """What to do about a build whose check after the hand-over failed."""
+        """What to do about a build whose check after the hand-over failed.
+
+        A withdrawal cannot be undone, so a check that could not run advises
+        repeating it, never a withdrawal.
+        """
+        check = self.check_after_hand_over
+        if check is not None and not check.compared:
+            return (
+                "the check could not run, so nothing is known to differ; repeat "
+                "it once the cause above is fixed, and withdraw or replace the "
+                "build only if it then finds a difference"
+            )
         withdraw = (
             f"microcosm-withdraw-release-build {self.repository} {self.release} "
             f"{self.build}"
@@ -965,6 +986,7 @@ def _check_hub_copies(
             False,
             f"the Hub's hashes of the build's files could not be read at {revision} "
             f"({type(error).__name__}: {error})",
+            compared=False,
         )
     differences = []
     for path, item in sorted(handed_over.items()):
@@ -1034,7 +1056,13 @@ def _check_promotion(
                 environment, country=spec.country, year=spec.year, variant=spec.variant
             )
         except ValueError as error:
-            return CheckAfterHandOver("load", False, f"{call} could not run: {error}")
+            return CheckAfterHandOver(
+                "load",
+                False,
+                f"{call} could not run: {error}",
+                compared=False,
+                stderr=getattr(error, "stderr", None),
+            )
         if loaded != build:
             return CheckAfterHandOver(
                 "load",
@@ -1045,7 +1073,7 @@ def _check_promotion(
     try:
         record = _releases_record(repository)
     except ValueError as error:
-        return CheckAfterHandOver("releases_json", False, str(error))
+        return CheckAfterHandOver("releases_json", False, str(error), compared=False)
     entry = None if record is None else record.releases.get(release)
     current = None if entry is None else entry.current
     if current != build:
@@ -1270,15 +1298,15 @@ def promote_build(
             "which never becomes its release's current build; load it with "
             "build=."
         )
-    simulation = _simulate_published(published, skip_reason=skip_simulation)
-    # The load check after the hand-over runs in the same kind of throwaway
-    # environment, so --skip-simulation skips it too, for releases.json.
-    loads = skip_simulation is None and simulation.plan is not None
-    if loads and _registry_spec(repository, release) is not None:
-        # The load check needs both; refuse now, before anything changes, if
-        # it could not run.
+    if skip_simulation is None and _registry_spec(repository, release) is not None:
+        # The load check after the hand-over needs both; refuse now, before
+        # the simulation (up to an hour a file) and before anything changes.
         release_simulation.microcosm_data_projects()
         release_simulation.find_uv()
+    simulation = _simulate_published(published, skip_reason=skip_simulation)
+    # The load check runs in the same kind of throwaway environment, so
+    # --skip-simulation skips it too, for releases.json.
+    loads = skip_simulation is None and simulation.plan is not None
     outcome = _hand_over(
         request,
         client=client,
