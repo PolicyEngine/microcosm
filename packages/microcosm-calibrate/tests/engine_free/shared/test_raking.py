@@ -9,6 +9,7 @@ other way: a closed form, an independent primal solver, or a linear program.
 from __future__ import annotations
 
 import math
+from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -16,10 +17,12 @@ from scipy import optimize, sparse
 
 from microcosm.calibrate import (
     RakingConvergenceError,
+    RakingError,
     RakingInfeasibleError,
     bounded_raking,
     kl_distance,
 )
+from microcosm.calibrate import raking as raking_module
 
 
 def _overlapping_problem(seed: int = 0, n: int = 12, k: int = 4):
@@ -357,6 +360,158 @@ def test_non_canonical_sparse_input_matches_dense_exactly(layout) -> None:
         (stored.data, stored.indices, stored.indptr), copy, strict=True
     ):
         np.testing.assert_array_equal(kept, before)
+
+
+@pytest.mark.parametrize(
+    "entry, base, scale",
+    [
+        (1.0, 0.01, 5e-324),  # the review's case: x / c = inf and c * d = 0
+        (1.0, 1.0, 1e-320),  # x / c = 1e320 overflows
+        (1.0, 1e10, 1e300),  # c * d = 1e310 overflows
+        (1e-30, 1.0, 1e300),  # x / c = 1e-330 underflows to zero
+    ],
+)
+def test_a_scale_the_scaled_problem_cannot_hold_is_refused(entry, base, scale) -> None:
+    """Review P0 on microcosm#1950: such a scale returned a missed margin.
+
+    With ``X = [[1]]``, base weight 0.01, target 0.02 and scale 5e-324, the
+    scaled sums were ``NaN``, ``NaN > tolerance`` is false, and the solver
+    returned the starting weight 0.01: half the target.
+    """
+    with pytest.raises(RakingError, match=r"distance_scale.*record 0"):
+        bounded_raking(
+            np.array([[entry]]),
+            np.array([2.0 * entry * base]),
+            np.array([base]),
+            distance_scale=np.array([scale]),
+        )
+
+
+def test_a_scale_that_loses_precision_is_caught_on_the_original_matrix() -> None:
+    """A finite, positive scaled entry can still hold too few bits.
+
+    Record 1's entry ``1e-17`` over its scale ``1e300`` is the subnormal
+    ``1e-317``, stored about 2e-7 off. Record 0 absorbs that gap on the
+    solver's own scaled sums, which meet the margin, so the solve converges;
+    the returned weights, summed over the original matrix, miss the margin by
+    about 2e-7. Only the check on the original matrix catches it.
+    """
+    matrix = np.array([[1.0], [1e-17]])
+    scale = np.array([1.0, 1e300])
+    stored = Fraction(1e-17 / 1e300) * Fraction(1e300) / Fraction(1e-17)
+    assert abs(stored - 1) > 1e-7  # the premise: the scaled entry lost precision
+    with pytest.raises(RakingConvergenceError, match="original matrix miss them"):
+        bounded_raking(
+            matrix,
+            np.array([1e-10 + 2e-12]),
+            np.array([1e-12, 1e7]),
+            distance_scale=scale,
+        )
+
+
+def test_non_finite_starting_sums_stop_the_solve() -> None:
+    """Entries and weights near the float64 limit overflow the first sums."""
+    with pytest.raises(RakingError, match="starting weights gave non-finite margin"):
+        bounded_raking(np.array([[1e300]]), np.array([1e300]), np.array([1e300]))
+
+
+def test_a_non_finite_iterate_is_never_within_tolerance(monkeypatch) -> None:
+    """A ``NaN`` iterate once read as converged, since ``NaN > tol`` is false."""
+    ratio = raking_module._Dual.ratio
+    calls = []
+
+    def poisoned(self, u):
+        calls.append(None)
+        weight_ratio, curvature = ratio(self, u)
+        if len(calls) > 1:  # every iterate after the starting point
+            weight_ratio = np.full_like(weight_ratio, np.nan)
+        return weight_ratio, curvature
+
+    monkeypatch.setattr(raking_module._Dual, "ratio", poisoned)
+    matrix, targets, base = _overlapping_problem(0)
+    with pytest.raises(
+        RakingConvergenceError,
+        match="iteration 1 gave non-finite weight ratios and margin estimates",
+    ):
+        bounded_raking(matrix, targets * 1.1, base)
+
+
+def test_returned_weights_outside_the_bounds_are_refused() -> None:
+    """A subnormal starting weight rounds its weight out of the box.
+
+    Both records rake by 1.8, inside ``U = 1.9``, but ``5e-324 * 1.8`` rounds
+    to ``1e-323``: ratio 2. The margin is met, so only the check of each
+    returned ratio against its original starting weight catches it.
+    """
+    with pytest.raises(
+        RakingInfeasibleError, match=r"leave the ratio bounds.*record 1 at ratio 2"
+    ):
+        bounded_raking(
+            np.array([[1.0], [1.0]]),
+            np.array([1.8]),
+            np.array([1.0, 5e-324]),
+            upper=1.9,
+        )
+
+
+#: Distance scales for the property test. The first three must solve; the
+#: wide ones may raise (refused, stalled or imprecise) but never return a miss.
+_SCALES = {
+    "none": (False, lambda rng, matrix: None),
+    # As static aging's mean form: members per record, at least 1.
+    "members": (False, lambda rng, matrix: np.maximum(matrix.sum(axis=1), 1.0)),
+    "moderate": (False, lambda rng, matrix: 10.0 ** rng.uniform(-3, 3, len(matrix))),
+    "wide": (True, lambda rng, matrix: 10.0 ** rng.uniform(-150, 150, len(matrix))),
+    # Down to 1e-323: below about 1e-308, x / c overflows and the scale is refused.
+    "extreme": (True, lambda rng, matrix: 10.0 ** rng.uniform(-323, 10, len(matrix))),
+}
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_every_returned_solution_meets_every_margin_on_the_original_matrix(
+    seed,
+) -> None:
+    """Seeded random problems: what the solver returns meets what it claims.
+
+    Each draw has overlapping cells, some zero starting weights and targets
+    some weights inside ``[0.8, 1.25]`` reach. For every scale and bound
+    setting, a returned solution must meet every margin within tolerance,
+    summed here over the original dense matrix, keep every ratio inside the
+    bounds and leave zero starting weights at zero.
+    """
+    rng = np.random.default_rng(1950 + seed)
+    n, k = int(rng.integers(2, 25)), int(rng.integers(1, 6))
+    matrix, _, base = _overlapping_problem(seed, n=n, k=k)
+    base = np.where(rng.random(n) < 0.15, 0.0, base)
+    base[0] = max(base[0], 0.5)
+    targets = matrix.T @ (base * rng.uniform(0.8, 1.25, size=n))
+    matrix = matrix[:, targets > 0.0]
+    targets = targets[targets > 0.0]
+    for name, (may_raise, draw) in _SCALES.items():
+        scale = draw(rng, matrix)
+        for lower, upper in ((0.0, math.inf), (0.75, 1.3), (0.5, 2.0)):
+            try:
+                result = bounded_raking(
+                    matrix,
+                    targets,
+                    base,
+                    lower=lower,
+                    upper=upper,
+                    distance_scale=scale,
+                )
+            except RakingError:
+                assert may_raise, f"{name} [{lower}, {upper}] raised"
+                continue
+            errors = np.abs(matrix.T @ result.weights - targets) / targets
+            assert errors.max() <= result.tolerance, (name, lower, upper)
+            assert result.max_relative_error <= result.tolerance
+            np.testing.assert_allclose(result.estimates, targets, rtol=1e-9)
+            held = base > 0.0
+            ratio = result.weights[held] / base[held]
+            assert np.isfinite(result.weights).all()
+            assert (ratio >= lower * (1 - 1e-12)).all()
+            assert (ratio <= upper * (1 + 1e-12)).all()
+            assert (result.weights[~held] == 0.0).all()
 
 
 def test_kl_distance() -> None:

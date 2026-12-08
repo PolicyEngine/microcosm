@@ -43,6 +43,13 @@ rather than their sum. The dual is the same problem with constraint rows
 
 A margin set the bounds cannot meet fails closed. :class:`RakingInfeasibleError`
 names the margins, and the bounds are never loosened.
+
+The solver never trusts its own arithmetic for the answer. A scale that the
+scaled rows or starting weights cannot hold in float64 is refused before the
+solve, an iterate with a non-finite value stops it, and a ``NaN`` error never
+counts as within tolerance. Before returning, it recomputes every margin from
+the original matrix and the weights it returns, and every ratio from the
+original starting weights, and raises if any margin or bound is missed.
 """
 
 from __future__ import annotations
@@ -50,6 +57,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import NoReturn
 
 import numpy as np
 from scipy import sparse, special
@@ -88,7 +96,7 @@ class RakingInfeasibleError(RakingError):
 
 
 class RakingConvergenceError(RakingError):
-    """The margins are feasible, but the solver stopped before meeting them."""
+    """The margins are not proven infeasible, but the solve did not meet them."""
 
 
 @dataclass(frozen=True)
@@ -101,12 +109,15 @@ class RakingResult:
         multipliers: The dual multiplier of each margin (``lambda``). With
             redundant margins these are one of many equivalent solutions;
             the weights are unique.
-        estimates: Each margin's total under :attr:`weights`.
+        estimates: Each margin's total under :attr:`weights`, summed over the
+            original matrix.
         targets: Each margin's target.
         iterations: Newton iterations taken.
-        max_relative_error: The largest ``|estimate - target| / target``.
-        error_trajectory: :attr:`max_relative_error` before the first
-            iteration and after each one.
+        max_relative_error: The largest ``|estimate - target| / target`` of
+            :attr:`estimates`.
+        error_trajectory: The solver's own largest relative margin error
+            (over its scaled rows when ``distance_scale`` is set) before the
+            first iteration and after each one.
         lower: The ratio lower bound ``L``.
         upper: The ratio upper bound ``U`` (``inf`` when unbounded).
         tolerance: The relative margin tolerance the solution met.
@@ -284,6 +295,64 @@ def _relative_errors(estimates: np.ndarray, targets: np.ndarray) -> np.ndarray:
     return np.abs(estimates - targets) / targets
 
 
+def _missed(errors: np.ndarray, tolerance: float) -> np.ndarray:
+    """Margins whose error is not within tolerance, worst first; ``NaN`` misses."""
+    order = np.argsort(-np.nan_to_num(errors, nan=np.inf), kind="stable")
+    return order[~(errors[order] <= tolerance)]
+
+
+def _non_finite(**arrays: np.ndarray) -> str | None:
+    """The names of the arrays holding a non-finite value, or ``None``."""
+    bad = [name.replace("_", " ") for name, a in arrays.items() if not _finite(a)]
+    return " and ".join(bad) if bad else None
+
+
+def _finite(values: np.ndarray) -> bool:
+    return bool(np.isfinite(values).all())
+
+
+def _check_scaled(
+    matrix: sparse.csr_matrix,
+    unscaled: np.ndarray,
+    base: np.ndarray,
+    records: np.ndarray,
+) -> None:
+    """Refuse a ``distance_scale`` whose scaled problem float64 cannot hold.
+
+    The solver works on rows ``x / c`` and starting weights ``c d``. A scale
+    small enough that ``x / c`` overflows, or that ``c d`` underflows to zero,
+    or large enough that ``c d`` overflows, leaves sums that are infinite or
+    ``NaN``, which no tolerance check can be allowed to read. A scale large
+    enough that a positive entry of ``x / c`` underflows to zero drops the
+    record from that margin's scaled sums.
+
+    Args:
+        matrix: The scaled rows ``x / c``, with the structure of the original.
+        unscaled: The original rows' stored entries, aligned to
+            ``matrix.data``.
+        base: The scaled starting weights ``c d``.
+        records: Each row's position in the caller's records.
+
+    Raises:
+        RakingError: Naming the records (by position) whose scaled row or
+            starting weight is not finite, whose scaled row lost a positive
+            entry to zero, or whose scaled starting weight is zero.
+    """
+    entry_rows = np.repeat(np.arange(matrix.shape[0]), np.diff(matrix.indptr))
+    lost = ~np.isfinite(matrix.data) | ((unscaled > 0.0) & ~(matrix.data > 0.0))
+    bad = np.zeros(matrix.shape[0], dtype=bool)
+    bad[entry_rows[lost]] = True
+    bad |= ~np.isfinite(base) | ~(base > 0.0)
+    if bad.any():
+        shown = [f"record {int(record)}" for record in records[bad]]
+        raise RakingError(
+            "distance_scale leaves a scaled problem float64 cannot hold: each "
+            "row x / c must be finite, with every positive entry still "
+            "positive, and each starting weight c * d finite and positive. It "
+            f"is not for {_listed(shown)}."
+        )
+
+
 def _feasible(
     matrix: sparse.csr_matrix,
     base: np.ndarray,
@@ -310,6 +379,92 @@ def _feasible(
     if result.status == 2:
         return False
     return None
+
+
+def _fail(
+    stop: str,
+    errors: np.ndarray,
+    matrix: sparse.csr_matrix,
+    base: np.ndarray,
+    targets: np.ndarray,
+    lower: float,
+    upper: float,
+    tolerance: float,
+    names: Sequence[str] | None,
+) -> NoReturn:
+    """Raise for a solve that did not meet every margin.
+
+    ``matrix`` and ``base`` are the original rows and starting weights of the
+    records with a positive starting weight, so the linear program that tells
+    an infeasible margin set from a stalled solve never reads scaled values.
+
+    Raises:
+        RakingInfeasibleError: When the linear program finds no weights within
+            the bounds that meet the margins.
+        RakingConvergenceError: Otherwise.
+    """
+    missed = _missed(errors, tolerance)
+    worst = [f"{_label(names, j)} off by {errors[j]:.3g}" for j in missed]
+    shown = (
+        f"margins above the relative tolerance {tolerance:g}: {_listed(worst)}"
+        if worst
+        else "no margin measured above the relative tolerance"
+    )
+    verdict = _feasible(matrix, base, targets, lower, upper)
+    if verdict is False:
+        raise RakingInfeasibleError(
+            f"No weights with ratios in [{lower:g}, {upper:g}] meet the margins "
+            "jointly (a linear program over the same bounds finds none). The "
+            f"solver stopped after {stop}, with {shown}. Widen the "
+            "bounds or pool the cells; raking never loosens them."
+        )
+    feasibility = (
+        "a linear program over the same bounds finds weights that meet them"
+        if verdict
+        else "a linear program over the same bounds gave no verdict"
+    )
+    raise RakingConvergenceError(
+        f"Raking stopped after {stop}, with {shown}. The margins are not "
+        f"proven infeasible ({feasibility}); raise max_iterations or check "
+        "the margins for near-conflicts."
+    )
+
+
+def _check_ratios(
+    weights: np.ndarray,
+    base: np.ndarray,
+    lower: float,
+    upper: float,
+    records: np.ndarray,
+) -> None:
+    """Refuse returned weights whose ratio to the starting weight leaves the bounds.
+
+    The solver keeps every ratio inside ``[L, U]``, so only float64 rounding
+    of the product ``d r`` (a subnormal or overflowing weight) can move a
+    returned weight outside; the same relative slack as the needed-ratio
+    check absorbs ordinary rounding. A ``NaN`` or infinite ratio is outside.
+
+    Raises:
+        RakingInfeasibleError: Naming the records (by position) and ratios.
+    """
+    slack = 1e-12
+    with np.errstate(over="ignore", invalid="ignore"):
+        ratios = weights / base
+    inside = (
+        np.isfinite(ratios)
+        & (ratios >= lower * (1.0 - slack))
+        & (ratios <= upper * (1.0 + slack))
+    )
+    if not inside.all():
+        shown = [
+            f"record {int(records[i])} at ratio {ratios[i]:.6g}"
+            for i in np.flatnonzero(~inside)
+        ]
+        raise RakingInfeasibleError(
+            f"The returned weights leave the ratio bounds [{lower:g}, {upper:g}] "
+            f"of their starting weights: {_listed(shown)}. Raking never loosens "
+            "the bounds and never returns weights outside them."
+        )
 
 
 def bounded_raking(
@@ -345,15 +500,21 @@ def bounded_raking(
 
     Returns:
         A :class:`RakingResult` whose weights meet every margin to
-        ``tolerance``.
+        ``tolerance``, checked over the original matrix, with every ratio to
+        a positive starting weight inside ``[lower, upper]``.
 
     Raises:
+        RakingError: If ``distance_scale`` makes a scaled row ``x / c`` or a
+            scaled starting weight ``c * d`` non-finite, or ``c * d`` zero.
         RakingInfeasibleError: If no weights within the bounds meet the
             margins: a margin has no supporting record, a margin alone needs
             a ratio outside the bounds, or (after the solver stops) a linear
-            program finds the margins jointly infeasible.
-        RakingConvergenceError: If the margins are feasible but the solver
-            stopped first.
+            program finds the margins jointly infeasible. Also if a returned
+            weight's ratio to its starting weight leaves the bounds.
+        RakingConvergenceError: If the margins are not proven infeasible but
+            the solver stopped first: at ``max_iterations``, when the line
+            search stalls, when an iterate turns non-finite, or when the
+            returned weights miss a margin over the original matrix.
         ValueError: For malformed inputs.
     """
     csr = _as_matrix(matrix)
@@ -424,9 +585,12 @@ def bounded_raking(
         # Each row's stored entries are divided in place, so the matrix keeps
         # its structure and a unit scale leaves every sum's order unchanged.
         scale_active = distance_scale[active]
+        unscaled = matrix_active.data
         matrix_active = sparse.csr_matrix(matrix_active, copy=True)
-        matrix_active.data /= np.repeat(scale_active, np.diff(matrix_active.indptr))
-        base_active = scale_active * base_active
+        with np.errstate(over="ignore", under="ignore"):
+            matrix_active.data /= np.repeat(scale_active, np.diff(matrix_active.indptr))
+            base_active = scale_active * base_active
+        _check_scaled(matrix_active, unscaled, base_active, active)
     dual = _Dual(matrix_active, base_active, targets, lower, upper)
     multipliers = np.zeros(k)
     u = np.zeros(active.shape[0])
@@ -436,8 +600,13 @@ def bounded_raking(
     trajectory = [error]
     mu = _MU_START
     iterations = 0
-    stalled = False
-    while error > tolerance and iterations < max_iterations:
+    stop: str | None = None
+    broken = _non_finite(margin_estimates=estimates)
+    if broken is not None:
+        stop = f"the starting weights gave non-finite {broken}"
+    # A NaN error is never within tolerance: every test reads
+    # ``not (error <= tolerance)``, never ``error > tolerance``.
+    while stop is None and not (error <= tolerance) and iterations < max_iterations:
         iterations += 1
         gradient = estimates - targets
         hessian = (
@@ -470,7 +639,7 @@ def bounded_raking(
                 break
             mu *= 100.0
         if not accepted:
-            stalled = True
+            stop = "the line search found no further descent"
             break
         multipliers = multipliers + step * direction
         u = matrix_active @ multipliers
@@ -478,49 +647,64 @@ def bounded_raking(
         estimates = dual.transpose @ (base_active * ratio)
         error = float(_relative_errors(estimates, targets).max())
         trajectory.append(error)
+        broken = _non_finite(
+            multipliers=multipliers, weight_ratios=ratio, margin_estimates=estimates
+        )
+        if broken is not None:
+            stop = f"iteration {iterations} gave non-finite {broken}"
+            break
         mu = max(mu * 0.1, _MU_MIN) if step == 1.0 else min(mu * 10.0, _MU_MAX)
 
-    if error > tolerance:
+    if stop is None and not (error <= tolerance):
+        stop = f"{max_iterations} iterations"
+    if stop is not None:
         errors = _relative_errors(estimates, targets)
-        worst = [
-            f"{_label(names, j)} off by {errors[j]:.3g}"
-            for j in np.argsort(-errors)
-            if errors[j] > tolerance
-        ]
-        verdict = _feasible(matrix_active, base_active, targets, lower, upper)
-        stop = (
-            "the line search found no further descent"
-            if stalled
-            else f"{max_iterations} iterations"
-        )
-        if verdict is False:
-            raise RakingInfeasibleError(
-                f"No weights with ratios in [{lower:g}, {upper:g}] meet the margins "
-                "jointly (a linear program over the same bounds finds none). The "
-                f"solver stopped after {stop} with {_listed(worst)}. Widen the "
-                "bounds or pool the cells; raking never loosens them."
-            )
-        feasibility = (
-            "a linear program over the same bounds finds weights that meet them"
-            if verdict
-            else "a linear program over the same bounds gave no verdict"
-        )
-        raise RakingConvergenceError(
-            f"Raking stopped after {stop} with margins above the relative "
-            f"tolerance {tolerance:g}: {_listed(worst)}. The margins are not "
-            f"proven infeasible ({feasibility}); raise max_iterations or check "
-            "the margins for near-conflicts."
+        _fail(
+            stop,
+            errors,
+            csr[active],
+            starting,
+            targets,
+            lower,
+            upper,
+            tolerance,
+            names,
         )
 
     weights = np.zeros(n)
     weights[active] = starting * ratio
+    # The solver met the margins on its own sums. Check the answer as the
+    # caller receives it: each margin summed over the original matrix and the
+    # returned weights, and each ratio against the original starting weight.
+    estimates = csr.T @ weights
+    errors = _relative_errors(estimates, targets)
+    if _missed(errors, tolerance).size:
+        scaled = (
+            "; it solved rows scaled by distance_scale, which can lose float64 "
+            "precision"
+            if distance_scale is not None
+            else ""
+        )
+        _fail(
+            "meeting the margins on its own sums, but the returned weights "
+            f"summed over the original matrix miss them{scaled}",
+            errors,
+            csr[active],
+            starting,
+            targets,
+            lower,
+            upper,
+            tolerance,
+            names,
+        )
+    _check_ratios(weights[active], starting, lower, upper, active)
     return RakingResult(
         weights=weights,
         multipliers=multipliers,
         estimates=estimates,
         targets=targets.copy(),
         iterations=iterations,
-        max_relative_error=error,
+        max_relative_error=float(errors.max()),
         error_trajectory=np.asarray(trajectory),
         lower=lower,
         upper=upper,
