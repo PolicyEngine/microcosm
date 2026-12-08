@@ -376,9 +376,11 @@ check_registry_pins() {  # $1 = commit, $2 = file, $3 = registry, $4 = entry cla
     COMMIT_BLOCKERS+=("$file is absent at $full ($why)")
     return
   fi
-  # Read first, so a git failure is not reported as the registry's problem.
-  if ! text=$(git -C "$MAIN" show "$full:$rel" 2>&1); then
-    COMMIT_BLOCKERS+=("could not read $rel at $full: ${text//$'\n'/ | }")
+  # Read first, so a git failure is not reported as the registry's problem,
+  # and keep git's stderr (a trace or hint) out of the source the check parses.
+  if ! text=$(git -C "$MAIN" show "$full:$rel" 2>/dev/null); then
+    problem=$(git -C "$MAIN" show "$full:$rel" 2>&1 >/dev/null)
+    COMMIT_BLOCKERS+=("could not read $rel at $full: ${problem//$'\n'/ | }")
     return
   fi
   problems=$(printf '%s\n' "$text" | \

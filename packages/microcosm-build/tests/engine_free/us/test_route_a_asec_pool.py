@@ -829,6 +829,18 @@ _COMPREHENSION = (
         ),
         # A store through an entry changes what the registry holds.
         (
+            f"PINS = {{2024: {_A}, 2023: {_B}}}\ndel PINS[2023]",
+            [f"PINS is also assigned or changed at line {_TOY_LINE + 1}, {_CHANGED}"],
+        ),
+        (
+            f"PINS = {{2024: {_A}, 2023: {_B}}}\nPINS |= {{2023: {_pin(2023, 'z')}}}",
+            [f"PINS is also assigned or changed at line {_TOY_LINE + 1}, {_CHANGED}"],
+        ),
+        (
+            f"PINS = {{2024: {_A}, 2023: {_B}}}\nPINS[2023].sha256 = 'z'",
+            [f"PINS is also assigned or changed at line {_TOY_LINE + 1}, {_CHANGED}"],
+        ),
+        (
             f"PINS = {{2024: {_A}, 2023: {_B}}}\nPINS[2023].__dict__['sha256'] = 'z'",
             [f"PINS is also assigned or changed at line {_TOY_LINE + 1}, {_CHANGED}"],
         ),
