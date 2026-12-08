@@ -411,6 +411,11 @@ def test_the_content_hash_does_not_read_the_layout_of_the_file(tmp_path) -> None
         },
         {f"{_STATE}__compiled__0__metadata": {"state": {"present": False}}},
         {f"{_STATE}__compiled__1__metadata__role": {"equals": "band"}},
+        # A compared value is one scalar, of any JSON scalar type.
+        {f"{_STATE}__compiled__1__metadata__role": {"not_equals": "other"}},
+        {f"{_STATE}__compiled__1__metadata__role": {"not_equals": 1}},
+        {f"{_STATE}__compiled__1__metadata__role": {"not_equals": True}},
+        {f"{_STATE}__compiled__1__metadata__role": {"not_equals": None}},
         {f"{_STATE}__compiled__0__exclude": ["a_predicate"]},
         {f"{_STATE}__compiled__0__rule": "a_rule"},
         {f"{_STATE}__compiled__1__rule": _DELETE},
@@ -425,6 +430,84 @@ def test_the_content_hash_reads_every_field_a_selection_can_use(
     tmp_path, changes
 ) -> None:
     assert _content(tmp_path, **changes) != _content(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("path", "entries"),
+    [
+        # A target that any exclusion accepts is dropped.
+        (
+            f"{_STATE}__compiled__0__exclude",
+            ["b_predicate", "a_predicate", "c_predicate"],
+        ),
+        # The reader turns the levels left out into a mapping.
+        (
+            f"{_STATE}__compiled__0__left_out_levels",
+            [
+                {"level": "district", "rationale": "A reason."},
+                {"level": "country", "rationale": "Why no country row."},
+            ],
+        ),
+    ],
+    ids=["exclude", "left_out_levels"],
+)
+def test_the_content_hash_does_not_read_the_order_of_exclusions_or_levels_left_out(
+    tmp_path, path, entries
+) -> None:
+    """The order of these two lists means nothing to a selection, so it is
+    not content (the schema gives both the set order)."""
+
+    declared = _content(tmp_path, **{path: entries})
+    assert declared != _content(tmp_path)
+    assert _content(tmp_path, **{path: entries[::-1]}) == declared
+    assert _content(tmp_path, **{path: sorted(entries, key=str)}) == declared
+
+
+def test_the_order_of_levels_left_out_does_not_follow_their_reasons(tmp_path) -> None:
+    """The set order reads the level before the reason, so a reworded reason
+    cannot move a level in the canonical order, or the hash."""
+
+    path = f"{_STATE}__compiled__0__left_out_levels"
+    levels = ("country", "district")
+    hashes = set()
+    for reasons in (("a", "z"), ("z", "a")):
+        entries = [
+            {"level": level, "rationale": reason}
+            for level, reason in zip(levels, reasons, strict=True)
+        ]
+        hashes.add(_content(tmp_path, **{path: entries}))
+        document = load_country_target_sets(
+            _package(tmp_path, _edited(**{path: entries}))
+        )
+        (state,) = [
+            mode
+            for product in document["products"]
+            for mode in product["modes"]
+            if mode["id"] == "state"
+        ]
+        assert [
+            entry["level"] for entry in state["compiled"][0]["left_out_levels"]
+        ] == list(levels)
+    assert len(hashes) == 1
+
+
+@pytest.mark.parametrize("kind", ["equals", "not_equals"])
+@pytest.mark.parametrize("value", [[], {}, [[]], ["band"], {"role": "band"}], ids=repr)
+def test_a_metadata_test_compares_with_one_scalar(tmp_path, kind, value) -> None:
+    """A list or an object is refused as a compared value.
+
+    One with no member is absent from the canonical projection, so the content
+    hash, and every key made from it, would be the hash of the file without
+    the test, while the reader applied the test (review of microcosm#1755).
+    The schema refuses it for a typed resource, and the shared reader refuses
+    it for any declaration.
+    """
+
+    changes = {f"{_STATE}__compiled__1__metadata__role": {kind: value}}
+    with pytest.raises(SpecValidationError):
+        load_country_target_sets(_package(tmp_path, _edited(**changes)))
+    with pytest.raises(TargetSetDeclarationError, match="takes one scalar value"):
+        load_target_set_declarations(_edited(**changes))
 
 
 def test_the_content_hash_reads_the_order_of_clauses_modes_and_products(
@@ -512,7 +595,7 @@ def test_the_reader_refuses_what_the_schema_cannot_state(tmp_path) -> None:
         (
             [
                 {"level": "country", "rationale": "r"},
-                {"level": "country", "rationale": "r"},
+                {"level": "country", "rationale": "another reason"},
             ],
             "repeats the level 'country'",
         ),
@@ -529,6 +612,11 @@ def test_the_reader_refuses_what_the_schema_cannot_state(tmp_path) -> None:
         load_country_target_sets(
             _package(tmp_path, _edited(**{f"{_STATE}__compiled__0__levels": ["stat"]}))
         )
+    # The levels left out are a set (their order is not content), so the spec
+    # engine refuses the same entry twice before the reader sees it.
+    same_twice = [{"level": "country", "rationale": "r"}] * 2
+    with pytest.raises(ValueError, match="set contains duplicate members"):
+        load_country_target_sets(_package(tmp_path, _edited(**{left_out: same_twice})))
 
 
 @pytest.mark.parametrize("country", ["uk", "us"])

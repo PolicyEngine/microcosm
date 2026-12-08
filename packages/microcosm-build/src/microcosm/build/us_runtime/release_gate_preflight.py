@@ -962,7 +962,7 @@ def _load_ledger_target_specs(
     # (--age-targets on; the packaged crosswalk unless replaced): the feed's
     # cross-period dollar facts fail the period contract un-aged, its
     # congressional-district facts can arrive in an earlier district vintage
-    # (TY2023 SOI still lists West Virginia's three pre-2022 districts), and
+    # (the SOI district file lists West Virginia's three pre-2022 districts), and
     # the preview must compile the registry the release run will calibrate.
     registry = compile_us_fiscal_target_registry(
         artifact.facts,

@@ -3004,6 +3004,9 @@
      "type": "object",
      "additionalProperties": false,
      "properties": {
+      "allocation_flag": {
+       "type": "string"
+      },
       "head_carry_output": {
        "type": "string"
       },
@@ -3016,45 +3019,20 @@
       "n_estimators": {
        "type": "number"
       },
-      "per_target_initial_cap": {
-       "type": "number"
-      },
       "predictors": {
        "type": "array",
        "items": {
         "type": "string"
        }
       },
-      "sample_fill_salt": {
-       "type": "string"
-      },
       "seed_from_build_config": {
        "type": "boolean"
-      },
-      "shared_sample_targets": {
-       "type": "array",
-       "items": {
-        "type": "string"
-       }
       },
       "target": {
        "type": "string"
       },
-      "target_allocation_flags": {
-       "type": "object",
-       "additionalProperties": false,
-       "properties": {
-        "real_estate_taxes": {
-         "type": "string"
-        },
-        "rent": {
-         "type": "string"
-        }
-       },
-       "required": [
-        "real_estate_taxes",
-        "rent"
-       ]
+      "tenure_filter": {
+       "type": "string"
       },
       "training_seed_name": {
        "type": "string"
@@ -3064,17 +3042,15 @@
       }
      },
      "required": [
+      "allocation_flag",
       "head_carry_output",
       "kind",
       "max_train_samples",
       "n_estimators",
-      "per_target_initial_cap",
       "predictors",
-      "sample_fill_salt",
       "seed_from_build_config",
-      "shared_sample_targets",
       "target",
-      "target_allocation_flags",
+      "tenure_filter",
       "training_seed_name",
       "weight"
      ]
