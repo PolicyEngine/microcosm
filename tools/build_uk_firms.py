@@ -210,6 +210,15 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--legal-status-counts",
+        action="store_true",
+        help=(
+            "post-stratify the drawn legal status to ONS Table 12 within "
+            "industry group x employment band at the final weights (tier 2 "
+            "step T3; opt-in; needs Table 12 in --attributes-dir)"
+        ),
+    )
+    parser.add_argument(
         "--headcount-coverage",
         action="store_true",
         help=(
@@ -384,6 +393,7 @@ def main(argv: list[str] | None = None) -> int:
         bpe_block_turnover_targets=args.bpe_block_turnover_targets,
         turnover_first=args.turnover_first,
         vat_registration_by_sector=args.vat_registration_by_sector,
+        legal_status_counts=args.legal_status_counts,
         abs_check_dir=args.abs_check_dir,
         headcount_coverage=args.headcount_coverage,
         paye_rti_check=args.paye_rti_check,

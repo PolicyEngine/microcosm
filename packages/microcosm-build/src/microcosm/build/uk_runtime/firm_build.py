@@ -112,6 +112,9 @@ from microcosm.build.uk_runtime.firm_headcount_coverage import (
     check_uk_firm_headcount_coverage,
     uk_firm_headcount_coverage_record,
 )
+from microcosm.build.uk_runtime.firm_legal_status_counts import (
+    relabel_uk_firm_legal_status_counts,
+)
 from microcosm.build.uk_runtime.firm_pay_distribution import (
     UK_FIRM_PAY_DISTRIBUTION_METHOD,
     UK_FIRM_PAY_DISTRIBUTION_STATUS,
@@ -340,6 +343,7 @@ def build_uk_firm_dataset(
     bpe_block_turnover_targets: bool = False,
     turnover_first: bool = False,
     vat_registration_by_sector: bool = False,
+    legal_status_counts: bool = False,
     abs_check_dir: str | Path | None = None,
     headcount_coverage: bool = False,
     paye_rti_check: bool = False,
@@ -432,6 +436,16 @@ def build_uk_firm_dataset(
     cell; it adds no target. The receipt's
     ``uk_firm_vat_registration_by_sector`` records the factors, the capped
     divisions and the draw.
+    ``legal_status_counts`` (tier 2 step T3, ``firm_legal_status_counts.py``;
+    opt-in; needs Table 12 in ``attributes_dir``) post-stratifies the drawn
+    legal status after the solve, within each Table 12 industry group x
+    employment band cell at the final weights, in frame, by relabelling the
+    fewest rows; it runs after the small-headcount redraw (after the attribute
+    draw without ``bpe_dir``, untested), so the remaps, the public-sector
+    scaling and every later draw read the new statuses. It moves no weight
+    and adds no target. The receipt's ``uk_firm_legal_status_counts`` records
+    each cell's targets and moves. Only the T2 reference recipe plus this
+    flag has been built at fit size.
     ``abs_check_dir`` (tier 2 step 4, ``firm_abs_check.py``) reads the
     pinned ABS 2024 table before the build (so a bad file fails fast), uses
     it only after the solve, and records the frame against it
@@ -560,6 +574,14 @@ def build_uk_firm_dataset(
             "bpe_mid_headcount, out_of_frame_no_employees, bpe_turnover and "
             "bpe_large_headcount need bpe_dir."
         )
+    if (
+        legal_status_counts
+        and not (Path(attributes_dir) / UK_FIRM_LEGAL_STATUS_EMPLOYMENT_FILE).is_file()
+    ):
+        raise ValueError(
+            "legal_status_counts needs Table 12 "
+            f"({UK_FIRM_LEGAL_STATUS_EMPLOYMENT_FILE}) in attributes_dir."
+        )
     if employment_allowance_takeup_dir is not None and (
         bpe_dir is None or not employment_allowance
     ):
@@ -627,6 +649,11 @@ def build_uk_firm_dataset(
         )
         headcount = uk_firm_small_headcount_diagnostics(firms, redrawn, bpe_source)
         firms = redrawn
+    legal_status_counts_record = None
+    if legal_status_counts:
+        firms, legal_status_counts_record = relabel_uk_firm_legal_status_counts(
+            firms, attribute_source, seed=result.config.seed
+        )
     out_of_frame_employment = None
     if out_of_frame_no_employees:
         outside = ~firms["in_frame"].to_numpy(bool)
@@ -1117,6 +1144,9 @@ def build_uk_firm_dataset(
         }
     if result.turnover_first is not None:
         receipt["uk_firm_turnover_first"] = dict(result.turnover_first)
+    if legal_status_counts_record is not None:
+        receipt["config"]["legal_status_counts"] = True
+        receipt["uk_firm_legal_status_counts"] = legal_status_counts_record
     if result.vat_registration_by_sector is not None:
         receipt["uk_firm_vat_registration_by_sector"] = dict(
             result.vat_registration_by_sector
