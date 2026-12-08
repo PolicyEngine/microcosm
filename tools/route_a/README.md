@@ -466,18 +466,25 @@ certification, with `ROUTE_A_BLOCKED.json` instead of `ROUTE_A_DONE.json`.
 
 The release stage compiles its targets in a pool of worker processes sized
 when compilation starts (see [the release build
-rule](../../docs/us-release-build-rule.md#target-compilation-in-the-worker-pool));
-`MICROCOSM_TARGET_COMPILATION_WORKERS` in `route_a.env` (a number of
-workers, or `serial`) overrides it, and the driver exports it. The stage's
+rule](../../docs/us-release-build-rule.md#target-compilation-in-the-worker-pool)),
+and runs each of its five population-wide input runs in a pool sized when
+the run starts ([the same rule](../../docs/us-release-build-rule.md#input-runs-in-the-worker-pool));
+`MICROCOSM_BUILD_ENGINE_WORKERS` in `route_a.env` (a number of workers, or
+`serial`) overrides both, and the driver exports it. The stage's
 110 GiB RSS cap counts the workers too. The formula keeps the release
 process's footprint when compilation starts, the base target columns it
 fills, 1 GiB for results waiting and the workers' caps within the memory
-budget, 75% of the machine's memory by default (96 GiB on the 128 GiB build
-Mac); on a machine over about 147 GiB, `MICROCOSM_MEMORY_BUDGET=100GiB`
-keeps that within the limit, as for certification below. A count set in the
+budget, and for an input run the release process's footprint when the run
+starts, 1 GiB for the run's results and the workers' caps. The budget is
+75% of the machine's memory by default (96 GiB on the 128 GiB build Mac);
+on a machine over about 147 GiB, `MICROCOSM_MEMORY_BUDGET=100GiB` keeps
+that within the limit, as for certification below. A count set in the
 variable is not held to the budget, with each worker capped at 6 GiB or
-more, so it can plan past it; no more workers start than units may run at
-once (10 at 2,000-household batches), whatever the count.
+more, so it can plan past it. Target compilation starts no more workers
+than units may run at once (10 at 2,000-household batches), whatever the
+count; an input run starts as many workers as the count, up to its number
+of household batches, so a count above what the budget fits can take an
+input run past the stage's 110 GiB cap.
 
 Every stage runs through the supervisor's admission check and limits:
 

@@ -1,0 +1,479 @@
+{
+  "schema_version": 1,
+  "country": "be",
+  "method_card_row": "BE-MC6",
+  "method_card_status": "proposed_pending_d1902",
+  "citation": "METHOD-CARD-BE row BE-MC6. The open choices are now before d3517. Belgian target_references.json names the 18 Statbel age, sex and NUTS1 cells.",
+  "required_inputs": {
+    "person": [
+      "age",
+      "sex",
+      "region_nuts1"
+    ]
+  },
+  "input_domains": {
+    "person": {
+      "age": {
+        "kind": "nonnegative_integer"
+      },
+      "sex": {
+        "values": [
+          "male",
+          "female"
+        ]
+      },
+      "region_nuts1": {
+        "values": [
+          "BE1",
+          "BE2",
+          "BE3"
+        ]
+      }
+    }
+  },
+  "columns": [
+    {
+      "entity": "person",
+      "name": "people",
+      "constant": 1
+    },
+    {
+      "entity": "person",
+      "name": "population_region_be1_male_age_0_17_indicator",
+      "predicates": [
+        {
+          "column": "region_nuts1",
+          "operator": "eq",
+          "value": "BE1"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "male"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 0
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 18
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "population_region_be1_male_age_18_64_indicator",
+      "predicates": [
+        {
+          "column": "region_nuts1",
+          "operator": "eq",
+          "value": "BE1"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "male"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 18
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 65
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "population_region_be1_male_age_65_plus_indicator",
+      "predicates": [
+        {
+          "column": "region_nuts1",
+          "operator": "eq",
+          "value": "BE1"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "male"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 65
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "population_region_be1_female_age_0_17_indicator",
+      "predicates": [
+        {
+          "column": "region_nuts1",
+          "operator": "eq",
+          "value": "BE1"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "female"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 0
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 18
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "population_region_be1_female_age_18_64_indicator",
+      "predicates": [
+        {
+          "column": "region_nuts1",
+          "operator": "eq",
+          "value": "BE1"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "female"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 18
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 65
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "population_region_be1_female_age_65_plus_indicator",
+      "predicates": [
+        {
+          "column": "region_nuts1",
+          "operator": "eq",
+          "value": "BE1"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "female"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 65
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "population_region_be2_male_age_0_17_indicator",
+      "predicates": [
+        {
+          "column": "region_nuts1",
+          "operator": "eq",
+          "value": "BE2"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "male"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 0
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 18
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "population_region_be2_male_age_18_64_indicator",
+      "predicates": [
+        {
+          "column": "region_nuts1",
+          "operator": "eq",
+          "value": "BE2"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "male"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 18
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 65
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "population_region_be2_male_age_65_plus_indicator",
+      "predicates": [
+        {
+          "column": "region_nuts1",
+          "operator": "eq",
+          "value": "BE2"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "male"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 65
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "population_region_be2_female_age_0_17_indicator",
+      "predicates": [
+        {
+          "column": "region_nuts1",
+          "operator": "eq",
+          "value": "BE2"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "female"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 0
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 18
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "population_region_be2_female_age_18_64_indicator",
+      "predicates": [
+        {
+          "column": "region_nuts1",
+          "operator": "eq",
+          "value": "BE2"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "female"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 18
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 65
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "population_region_be2_female_age_65_plus_indicator",
+      "predicates": [
+        {
+          "column": "region_nuts1",
+          "operator": "eq",
+          "value": "BE2"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "female"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 65
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "population_region_be3_male_age_0_17_indicator",
+      "predicates": [
+        {
+          "column": "region_nuts1",
+          "operator": "eq",
+          "value": "BE3"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "male"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 0
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 18
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "population_region_be3_male_age_18_64_indicator",
+      "predicates": [
+        {
+          "column": "region_nuts1",
+          "operator": "eq",
+          "value": "BE3"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "male"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 18
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 65
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "population_region_be3_male_age_65_plus_indicator",
+      "predicates": [
+        {
+          "column": "region_nuts1",
+          "operator": "eq",
+          "value": "BE3"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "male"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 65
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "population_region_be3_female_age_0_17_indicator",
+      "predicates": [
+        {
+          "column": "region_nuts1",
+          "operator": "eq",
+          "value": "BE3"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "female"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 0
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 18
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "population_region_be3_female_age_18_64_indicator",
+      "predicates": [
+        {
+          "column": "region_nuts1",
+          "operator": "eq",
+          "value": "BE3"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "female"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 18
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 65
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "population_region_be3_female_age_65_plus_indicator",
+      "predicates": [
+        {
+          "column": "region_nuts1",
+          "operator": "eq",
+          "value": "BE3"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "female"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 65
+        }
+      ]
+    }
+  ]
+}
