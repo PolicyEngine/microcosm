@@ -36,13 +36,13 @@ Census counts directly, and the 12-to-17 and 18-to-24 groups split at 18.
 one `census_population` target per age-group fact and none for the all-ages
 rows. Without the flag, the default, the compile drops every Vintage 2025
 age-group fact before it builds targets, so every other build keeps its
-targets. On the e86a83bb feed and main `1aecd41eb` (7 December 2026):
+targets. On the pinned feed (8 December 2026):
 
-- the national release's compile gives 31,697 targets (`4df6b4c2b982`) and
-  its `national_state` surface 6,051 (`3158ca832ba8`), which are main's pins
-  for the previous feed;
-- the ACS local release's compile gives 31,801 targets without the flag and
-  32,566 with it: the 765 age groups (51 x 15) join, and no other target and
+- the national release's compile gives 28,048 targets (`129b1df58dee`) and
+  its `national_state` surface 6,146 (`5d9b9a958936`), which are main's pins
+  for the feed without the Vintage 2025 rows;
+- the ACS local release's compile gives 28,152 targets without the flag and
+  28,917 with it: the 765 age groups (51 x 15) join, and no other target and
   no order changes.
 
 `test_us_target_sets.py` holds both with the pinned feed. Only the ACS local
@@ -97,7 +97,7 @@ On the county rung, `with_county_populations` then reconciles each state's
 counties to the new state total, as it reconciles them to the ladder's.
 
 Measured on the 2020 ladder (`us_puma_ladder_2020.npz`, CAS `39a2ab2a…`) and
-the e86a83bb feed:
+the feed's Vintage 2025 rows:
 
 | | 2020 ladder | Vintage 2025, July 1, 2024 |
 |---|---:|---:|
@@ -109,25 +109,25 @@ scaling, each state's districts (436 in all) sum exactly to its total.
 
 ## The surface
 
-In `--soi-mode state`, the default, on the e86a83bb feed:
+In `--soi-mode state`, the default, on the pinned feed:
 
 | | Without `age` | With `age` |
 |---|---:|---:|
 | `usda_snap` | 102 | 102 |
 | `cms_medicaid` | 51 | 51 |
-| `irs_soi` | 4,227 | 4,227 |
+| `irs_soi` | 4,431 | 4,431 |
 | `census_population` age groups | 0 | 765 |
-| **Admin specs** | **4,380** | **5,145** |
+| **Admin specs** | **4,584** | **5,349** |
 | Population marginals (51 states, 436 districts) | 487 | 487 |
-| **Targets** | **4,867** | **5,632** |
+| **Targets** | **5,071** | **5,836** |
 
 The age family changes the population marginals' levels, not their number.
 Nationally the 765 groups sum to 340,003,797, the 51 state totals, and the
 under-18 groups sum to 72,548,879.
 
 The other modes gain the same 765 targets. Their compiled surfaces go from 255
-to 1,020 (`totals`), from 29,977 to 30,742 (`full`) and from 26,425 to 27,190
-(`state_cd`); `state_county` has the compiled surface of `state`.
+to 1,020 (`totals`) and from 25,463 to 26,228 (`full` and `state_cd`, which
+give the same rows); `state_county` has the compiled surface of `state`.
 `test_us_target_sets.py` pins the count and the registry version of each,
 and that each starts with the surface without the family, row for row.
 
@@ -148,19 +148,19 @@ they read any compiled state row:
 Under `concept_budget`, the default, counts and amounts each carry half of the
 loss, and a count row's part of its half grows with the square root of its
 value. So the age groups take their weight from the other count rows, and
-from no amount row. On the default surface (`--soi-mode state`, e86a83bb
+from no amount row. On the default surface (`--soi-mode state`, pinned
 feed), by family, level and basis:
 
 | Rows | Targets | Share of the loss without `age` | With `age` |
 |---|---:|---:|---:|
-| State age groups | 765 | — | 11.5% |
-| State population totals | 51 | 4.3% | 3.3% |
-| District population totals | 436 | 1.6% | 1.3% |
-| `irs_soi` state counts | 2,088 | 41.1% | 31.6% |
-| `cms_medicaid` state enrollment | 51 | 1.9% | 1.5% |
-| `usda_snap` state counts | 51 | 1.1% | 0.8% |
-| `irs_soi` state amounts | 2,139 | 49.5% | 49.5% |
-| `usda_snap` state amounts | 51 | 0.5% | 0.5% |
+| State age groups | 765 | — | 11.2% |
+| State population totals | 51 | 4.1% | 3.2% |
+| District population totals | 436 | 1.6% | 1.2% |
+| `irs_soi` state counts | 2,190 | 41.4% | 32.1% |
+| `cms_medicaid` state enrollment | 51 | 1.9% | 1.4% |
+| `usda_snap` state counts | 51 | 1.0% | 0.8% |
+| `irs_soi` state amounts | 2,241 | 49.6% | 49.6% |
+| `usda_snap` state amounts | 51 | 0.4% | 0.4% |
 
 The compiled rows are the pinned feed's. The 487 population totals come from
 the PUMA ladder, and this measurement had no ladder: each state total is the

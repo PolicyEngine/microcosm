@@ -70,7 +70,7 @@ US_PACKAGE_DIR = (
 MANIFEST_PATH = US_PACKAGE_DIR / "target_parity_manifest.json"
 FEED_FAMILIES_PATH = US_PACKAGE_DIR / "target_parity_feed_families.json"
 
-DEFAULT_FEED_NAME = "consumer_facts_us_e86a83b.jsonl"
+DEFAULT_FEED_NAME = "consumer_facts_us_13294b9.jsonl"
 DEFAULT_FEED_PATH = (
     Path.home() / "PolicyEngine" / "_buildh-runtime" / "inputs" / DEFAULT_FEED_NAME
 )
@@ -627,7 +627,7 @@ _FAMILY_EXCLUSIONS: dict[str, tuple[str, str, str, dict[str, str]]] = {
     # microcosm#451 item 3), at every vintage since decision d179
     # (US_FISCAL_TARGET_ALL_VINTAGE_SUPPORT_EXCLUSIONS, microcosm#956).
     # microcosm#1528: Census Vintage 2025 state population by age group
-    # (chronicle#417) enters the feed at e86a83bb. The ACS local-area release
+    # (chronicle#417) is in the feed's scope at 13294b93. The ACS local-area release
     # binds it (its default ``age`` family sets state_age_band_targets=True);
     # the default compile drops those facts before it selects references.
     "census_pep.v2025": (
@@ -641,16 +641,16 @@ _FAMILY_EXCLUSIONS: dict[str, tuple[str, str, str, dict[str, str]]] = {
         "by its default age family); the default compile, which this "
         "manifest describes, turns none of them into a target.",
         "compile_us_fiscal_target_registry(age_targets=True) + "
-        "apply_us_medicaid_enrollment_substitutions on the e86a83bb feed: "
-        "31,697 targets, none from the feed's 816 census_pep.v2025 facts; "
-        "with state_age_band_targets=True the ACS local-area release's "
-        "compile adds 765 targets, one per age-group fact, and changes no "
-        "other (31,801 to 32,566); sample fact "
+        "apply_us_medicaid_enrollment_substitutions on the 13294b93 feed: "
+        "28,048 targets, none from the feed's 816 census_pep.v2025 facts; "
+        "with state_age_band_targets=True the same compile adds 765 "
+        "targets, one per age-group fact, and changes no other (28,048 to "
+        "28,813); sample fact "
         "census_pep.v2025.cy2024.state_resident_population_age_bands.18."
         "age_0.population",
         _fence(
             origin=(
-                "microcosm#1528 (re-pin to chronicle#417's package): a Census "
+                "microcosm#1528 (the scope takes chronicle#417's package): a Census "
                 "vintage new to the feed, bound by the ACS local-area release "
                 "to hold each state's age mix to Census. This re-pin did not "
                 "search the retired us-data pipeline for a state single-year "
@@ -658,7 +658,7 @@ _FAMILY_EXCLUSIONS: dict[str, tuple[str, str, str, dict[str, str]]] = {
             ),
             purpose=(
                 "the opt-in leaves the default registry every other US release "
-                "compiles exactly as it was (the same 31,697 targets) while "
+                "compiles exactly as it was (the same 28,048 targets) while "
                 "the ACS local-area release binds the new groups."
             ),
             verdict_basis=(

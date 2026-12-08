@@ -1,8 +1,8 @@
 {
  "compare_report": "compare.json",
  "new_feed": {
-  "name": "consumer_facts_us_e86a83b.jsonl",
-  "sha256": "24c64c99159bf517e41c66bc2de2ea84d1f84a998fcd7b4f650f5320e2f443f5"
+  "name": "consumer_facts_us_13294b9.jsonl",
+  "sha256": "9a5b1f9652fbef115e416cee9c263f9a0dff205fc7bad51e16758bb9ed29fac2"
  },
  "row_count": 816,
  "by_source": {

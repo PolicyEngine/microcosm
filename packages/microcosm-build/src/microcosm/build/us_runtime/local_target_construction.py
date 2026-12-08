@@ -17,7 +17,7 @@ from __future__ import annotations
 from functools import lru_cache
 from importlib.resources import files
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from microcosm.build.declared_registers import read_strict_json
 from microcosm.build.ladder_population_targets import (
@@ -32,12 +32,16 @@ from microcosm.build.target_holdouts import (
     load_target_holdouts,
 )
 
+if TYPE_CHECKING:
+    from microcosm.calibrate.target_sets import TargetSetDeclarations
+
 __all__ = [
     "COUNTY_HOLDOUT",
     "DISTRICT_HOLDOUT",
     "US_DISTRICT_LABEL",
     "US_LOCAL_TARGET_CONSTRUCTION_RESOURCE",
     "US_STATE_LABEL",
+    "require_declared_built_levels",
     "us_holdout_pass",
     "us_holdout_scoring",
     "us_ladder_population",
@@ -115,11 +119,89 @@ def us_holdout_scoring(pass_id: str) -> HoldoutScoring:
     return scoring
 
 
+def require_declared_built_levels(
+    ladder: LadderPopulation, declarations: TargetSetDeclarations
+) -> None:
+    """Refuse a ladder level that the declared target sets do not hold.
+
+    A ladder level names the geography level that its built rows carry
+    (``geography_level``). The level check of the compile reads compiled
+    targets only, so nothing held a built row's level (review of
+    microcosm#1755). This holds each level, when the file loads and before
+    any compute, to two declarations of the target sets:
+
+    - the level rule: with a closed rule, the level is one of its values;
+    - the built rows: each mode that declares built rows of the ladder's
+      family declares this geography, at this level.
+
+    A mode may declare the family in more than one built entry: the local
+    modes also declare the state totals of the feed, which ``--families``
+    turns on (``state_population``, microcosm#1528). The entries of a mode
+    are read together. One of them declares the geography, and none gives it
+    another level. An entry need not name a geography that is not its own.
+
+    It reads the two packaged declarations only, never a build's rows.
+
+    Raises:
+        ValueError: With every disagreement, if there is one or more.
+    """
+
+    problems: list[str] = []
+    values = declarations.level_rule.values
+    for level in ladder.levels:
+        if values is not None and level.level not in values:
+            problems.append(
+                f"geography {level.geography!r} names the level {level.level!r}, "
+                f"which the level rule does not declare ({sorted(values)})"
+            )
+    for product_name, product in declarations.products.items():
+        for mode in product.mode_names:
+            family_rows = [
+                built
+                for built in declarations.declaration(product_name, mode).built
+                if built.family == ladder.spec_family
+            ]
+            if not family_rows:
+                continue
+            for level in ladder.levels:
+                declared = [
+                    built.levels[level.geography]
+                    for built in family_rows
+                    if level.geography in built.levels
+                ]
+                if not declared:
+                    problems.append(
+                        f"{product_name}/{mode} declares no built "
+                        f"{ladder.spec_family} row for geography {level.geography!r}"
+                    )
+                for other in dict.fromkeys(declared):
+                    if other != level.level:
+                        problems.append(
+                            f"{product_name}/{mode} declares the level {other!r} "
+                            f"for geography {level.geography!r}, not {level.level!r}"
+                        )
+    if problems:
+        raise ValueError(
+            f"{US_LOCAL_TARGET_CONSTRUCTION_RESOURCE} ladder_population levels do "
+            "not agree with the declared target sets: " + "; ".join(problems) + "."
+        )
+
+
 @lru_cache(maxsize=1)
 def us_ladder_population() -> LadderPopulation:
-    """The US ladder population levels, read and checked once."""
+    """The US ladder population levels, read and checked once.
 
-    return load_ladder_population(us_local_target_construction()["ladder_population"])
+    The levels are held to the declared target sets
+    (:func:`require_declared_built_levels`) here, when the file loads.
+    """
+
+    # Imported here: the target sets module reaches the country spec, whose
+    # own imports reach this package.
+    from microcosm.build.us_runtime.target_sets import us_target_set_declarations
+
+    ladder = load_ladder_population(us_local_target_construction()["ladder_population"])
+    require_declared_built_levels(ladder, us_target_set_declarations())
+    return ladder
 
 
 def _state_label(code: str, geography_id: str) -> str | None:

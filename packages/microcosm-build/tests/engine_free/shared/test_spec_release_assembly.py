@@ -168,6 +168,14 @@ def test_the_build_manifest_records_what_the_build_ran_on(
         "filename": "populace_be_2026.h5",
         "sha256": _sha256(build.path / EXPORT_FILENAME),
     }
+    # The assembly ran the release contract's data checks and recorded that it
+    # did, so upload checks only the files, their digests and the manifests.
+    assert manifest["build_checks"] == {
+        "schema_version": 1,
+        "build": assembled.build,
+        "command": "tools/assemble_spec_release_dir.py",
+        "overrides": [],
+    }
 
 
 @pytest.fixture
@@ -345,7 +353,7 @@ def test_a_refusal_by_the_release_contract_leaves_nothing_behind(
     def refuse(release_dir, **_options):
         raise ReleaseContractError(Path(release_dir), ["fixture refusal"])
 
-    monkeypatch.setattr(spec_release_assembly, "validate_release_dir", refuse)
+    monkeypatch.setattr(spec_release_assembly, "complete_build_checks", refuse)
 
     with pytest.raises(SpecReleaseAssemblyError, match="fixture refusal"):
         assemble_spec_release(build.path, country="be", out_dir=releases)

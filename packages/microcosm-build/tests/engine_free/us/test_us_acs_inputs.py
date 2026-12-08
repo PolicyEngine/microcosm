@@ -88,6 +88,25 @@ def _hours_frame(**columns) -> Frame:
     )
 
 
+@pytest.mark.parametrize(
+    ("relationship", "partner"),
+    [(21, False), (22, True), (23, False), (24, True), (25, False), (34, False)],
+)
+def test_acs_unmarried_partner_is_native_relshipp(
+    relationship: int, partner: bool
+) -> None:
+    # PUMS RELSHIPP 22 and 24: opposite-sex and same-sex unmarried partner of
+    # the reference person (20); 21 and 23 are spouses, 34 a roommate.
+    result = map_acs_native_inputs(_hours_frame(RELSHIPP=[20, relationship]))
+    person = result.frame.table("person")
+    column = "is_unmarried_partner_of_household_head"
+
+    assert person[column].tolist() == [False, partner]
+    assert person[column].dtype == bool
+    assert result.native_inputs[column]["source_columns"] == ["RELSHIPP"]
+    assert result.native_inputs[column]["transformation"] == "RELSHIPP in {22, 24}"
+
+
 def test_acs_native_work_experience_preserves_source_rows_and_records_provenance():
     before = _hours_frame(
         OCCP=[1010, np.nan], INDP=[7380, np.nan], WKWN=[13, np.nan], ESR=[1, np.nan]

@@ -3,7 +3,45 @@
 # ruff: noqa: F403, F405
 import dataclasses
 
+from microcosm.build.ledger_cells import (
+    LedgerCellConflictError,
+    LedgerRowConflictError,
+)
+from microcosm.build.us_runtime import (
+    congressional_district_vintage,
+    source_vintage,
+    target_loss_weights,
+)
 from test_support.microcosm_build.us_fiscal_targets import *
+from test_support.microcosm_build.us_restamp_register_c5e5bf8 import (
+    REVIEWED_AT_C5E5BF8,
+)
+
+
+@pytest.fixture
+def reviewed_restamps(monkeypatch):
+    """The restamp register last reviewed (against c5e5bf8), in force.
+
+    The feed re-pin to Chronicle 13294b93 emptied the register in production
+    (microcosm#1760); these tests exercise the machinery on restamped facts.
+    """
+
+    monkeypatch.setattr(
+        source_vintage, "US_RESTAMPED_SOURCE_PACKAGES", REVIEWED_AT_C5E5BF8
+    )
+
+
+@pytest.fixture
+def no_deferred_district_measures(monkeypatch):
+    """The source-column guard on its own.
+
+    Since the feed re-pin the compile defers the district SALT and PTC
+    measures it reads (microcosm#1760), which would hide the guard.
+    """
+
+    monkeypatch.setattr(
+        fiscal_targets, "US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES", {}
+    )
 
 
 def test_packaged_us_fiscal_resources_are_value_free() -> None:
@@ -267,9 +305,20 @@ def test_soi_congressional_district_targets_are_always_compiled() -> None:
     assert eitc_three_plus.value == 45_678_901
 
 
-def test_soi_congressional_district_targets_reconcile_to_state_parent() -> None:
-    facts = [
-        *packaged_reference_facts(),
+def test_soi_congressional_district_rows_keep_the_files_values() -> None:
+    """Row 4 retired with the feed re-pin (microcosm#1760).
+
+    The compile scaled a district row to the district file's own state row.
+    Since PolicyEngine/chronicle#451 the file has no state row of its own, and
+    the state-to-district nesting divides the Historic Table 2 state row among
+    the district rows on every surface that binds them. So the compile keeps
+    each district row at the file's value and writes no ``hierarchy_*`` key,
+    beside either state row. The two state rows go in two compiles: together
+    they would give the Hawaii state cell two values, which the compile
+    refuses (:mod:`microcosm.build.ledger_cells`).
+    """
+
+    districts = [
         _soi_congressional_district_fact(
             "adjusted_gross_income",
             30_000_000_000,
@@ -282,113 +331,52 @@ def test_soi_congressional_district_targets_reconcile_to_state_parent() -> None:
             groupby_value_id="hi_02",
             geography_id="5001700US1502",
         ),
-        _soi_congressional_district_fact(
-            "adjusted_gross_income",
-            200_000_000_000,
-            groupby_value_id="hi_total",
-            geography_level="state",
-            geography_id="0400000US15",
-        ),
-        _soi_capital_gains_fact(
-            2022,
-            source_record_id=(
-                "irs_soi.ty2022.historic_table_2.state_broad.hi.all."
-                "adjusted_gross_income"
-            ),
-            measure_id="adjusted_gross_income",
-            value=400_000_000_000,
-            geography_level="state",
-            geography_id="0400000US15",
-            layout_record_set_id="irs_soi.ty2022.historic_table_2.state_broad.hi",
-        ),
     ]
-
-    registry = compile_us_fiscal_target_registry(
-        facts,
-        allow_unaged_dollar_targets=True,
+    file_state_row = _soi_congressional_district_fact(
+        "adjusted_gross_income",
+        200_000_000_000,
+        groupby_value_id="hi_total",
+        geography_level="state",
+        geography_id="0400000US15",
+    )
+    ht2_state_row = _soi_capital_gains_fact(
+        2022,
+        source_record_id=(
+            "irs_soi.ty2022.historic_table_2.state_broad.hi.all.adjusted_gross_income"
+        ),
+        measure_id="adjusted_gross_income",
+        value=400_000_000_000,
+        geography_level="state",
+        geography_id="0400000US15",
+        layout_record_set_id="irs_soi.ty2022.historic_table_2.state_broad.hi",
     )
 
-    cd_specs = {
-        spec.metadata["congressional_district_geoid"]: spec
-        for spec in registry.specs
-        if spec.metadata.get("source_measure_id") == "adjusted_gross_income"
-        and spec.metadata.get("ledger_geography_level") == "congressional_district"
-    }
-    assert cd_specs["1501"].value == 60_000_000_000
-    assert cd_specs["1502"].value == 140_000_000_000
-    assert (
-        cd_specs["1501"].metadata["hierarchy_reconciliation_rule"]
-        == "congressional_district_children_scale_to_state_parent"
-    )
-    assert cd_specs["1501"].metadata["hierarchy_parent_geography_id"] == "0400000US15"
-    assert (
-        cd_specs["1501"].metadata["hierarchy_parent_target_name"]
-        == "irs_soi.ty2023.congressional_district_2022.all_returns.hi_total."
-        "adjusted_gross_income"
-    )
-    assert cd_specs["1501"].metadata["hierarchy_expected_child_count"] == "2"
-    assert cd_specs["1501"].metadata["hierarchy_observed_child_count"] == "2"
-    assert cd_specs["1501"].metadata["hierarchy_reconciliation_factor"] == "2"
+    for state_row in (file_state_row, ht2_state_row):
+        registry = compile_us_fiscal_target_registry(
+            [*packaged_reference_facts(), *districts, state_row],
+            allow_unaged_dollar_targets=True,
+        )
 
-
-def test_soi_congressional_district_hierarchy_uses_current_vintage_counts() -> None:
+        cd_specs = {
+            spec.metadata["congressional_district_geoid"]: spec
+            for spec in registry.specs
+            if spec.metadata.get("source_measure_id") == "adjusted_gross_income"
+            and spec.metadata.get("ledger_geography_level") == "congressional_district"
+        }
+        assert cd_specs["1501"].value == 30_000_000_000
+        assert cd_specs["1502"].value == 70_000_000_000
+        assert not [
+            key
+            for spec in cd_specs.values()
+            for key in spec.metadata
+            if key.startswith("hierarchy_")
+        ]
     payload = json.loads(
         files("microcosm.build.us")
         .joinpath("fiscal_target_references.json")
         .read_text()
     )
-    counts = payload["target_profile"]["hierarchy_reconciliations"][0][
-        "child_completeness"
-    ]["expected_child_count_by_parent_key"]
-
-    assert counts["06"] == 52
-    assert counts["08"] == 8
-    assert counts["12"] == 28
-    assert counts["02"] == 1
-    assert counts["11"] == 1
-    assert counts["30"] == 2
-    assert counts["36"] == 26
-    assert counts["48"] == 38
-    assert counts["56"] == 1
-    assert {key for key, count in counts.items() if count == 1} == {
-        "02",
-        "10",
-        "11",
-        "38",
-        "46",
-        "50",
-        "56",
-    }
-    assert sum(counts.values()) == 436
-
-
-def test_soi_congressional_district_reconciliation_requires_complete_children() -> None:
-    facts = [
-        *packaged_reference_facts(),
-        _soi_congressional_district_fact(
-            "adjusted_gross_income",
-            30_000_000_000,
-            groupby_value_id="hi_01",
-            geography_id="5001700US1501",
-        ),
-        _soi_congressional_district_fact(
-            "adjusted_gross_income",
-            200_000_000_000,
-            groupby_value_id="hi_total",
-            geography_level="state",
-            geography_id="0400000US15",
-        ),
-    ]
-
-    try:
-        compile_us_fiscal_target_registry(
-            facts,
-            allow_unaged_dollar_targets=True,
-        )
-    except ValueError as exc:
-        assert "expected 2 child target" in str(exc)
-    else:
-        raise AssertionError("Expected incomplete CD hierarchy to fail.")
+    assert payload["target_profile"]["hierarchy_reconciliations"] == []
 
 
 def test_acs_congressional_district_age_targets_are_always_compiled() -> None:
@@ -764,9 +752,13 @@ def test_exclusion_receipt_lists_the_ids_each_rule_acts_on(monkeypatch) -> None:
         "reviewed_exclusion": "dropped",
         "all_vintage_reviewed_exclusion": "dropped",
         "source_column_concept_exclusion": "dropped",
+        "deferred_district_measure": "dropped",
         "m_chip_state_chip_enrollment": "dropped",
         "allowlisted_vintage_bypass": "allowed",
     }
+    assert rules["deferred_district_measure"]["entries"] == dict(
+        sorted(fiscal_targets.US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES.items())
+    )
     for name, ids in expected.items():
         assert rules[name]["source_record_ids"] == ids, name
     assert rules["all_vintage_reviewed_exclusion"]["entries"] == sorted(
@@ -781,7 +773,9 @@ def test_exclusion_receipt_lists_the_ids_each_rule_acts_on(monkeypatch) -> None:
     ] == sorted(US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS)
 
 
-def test_source_column_exclusion_drops_only_the_mislabeled_column() -> None:
+def test_source_column_exclusion_drops_only_the_mislabeled_column(
+    no_deferred_district_measures,
+) -> None:
     """A congressional-district fact labelled limited_state_local_taxes but read
     from N18425/A18425 (state and local income taxes, Schedule A line 5a), or
     labelled premium_tax_credit but read from N85530 (additional Medicare
@@ -940,7 +934,9 @@ def _hi_salt_district_fact(number: int, column: str | None, value: float):
     [("A18460", "A18425"), ("A18425", "A18460")],
     ids=["kept-first", "excluded-first"],
 )
-def test_source_column_exclusion_runs_before_the_crosswalk_merges(columns) -> None:
+def test_source_column_exclusion_runs_before_the_crosswalk_merges(
+    columns, no_deferred_district_measures
+) -> None:
     """The crosswalk sums source districts into one current district under one
     contributor's layout, so the column check runs on each source fact first.
     In either order the A18425 contribution never reaches the merged target,
@@ -1098,12 +1094,14 @@ def test_exclusion_vintage_scope_fails_closed_for_any_vintage_pair(
 
 def test_pinned_feed_exclusion_receipt(pinned_feed_national_state_surface) -> None:
     """On the pinned feed the receipt names the 40 M-CHIP CHIP ids (20 states
-    x 2 CMS months), the 16 other-income ids (ty2020-ty2023), the ty2020 and
-    ty2023 tips return counts, and the 1,920 congressional-district SALT and
-    premium-tax-credit facts read from the wrong IRS column, as the feed
-    carries them before the district crosswalk (480 per measure: the US row,
-    51 states, 428 source districts), and allows no vintage bypass (decision
-    d179, microcosm#1038)."""
+    x 2 CMS months), the 16 other-income ids (ty2020-ty2023) and the ty2020
+    tips return count, and allows no vintage bypass (decision d179).
+
+    Since the re-pin to Chronicle 13294b93 (microcosm#1760): the feed holds no
+    ty2023 copy of the tips table; the district file reads the right IRS
+    columns for SALT and the premium tax credit, so the source-column guard
+    drops no fact (microcosm#1038); and the 14 deferred district measures
+    drop 436 translated district facts each."""
     _, _, receipt = pinned_feed_national_state_surface
     rules = receipt["rules"]
     m_chip_ids = rules["m_chip_state_chip_enrollment"]["source_record_ids"]
@@ -1124,19 +1122,20 @@ def test_pinned_feed_exclusion_receipt(pinned_feed_national_state_surface) -> No
                 for measure in _OTHER_INCOME_TABLE_1_4_MEASURES
             ),
             _W2_TIPS_RETURN_COUNT.format(year=2020),
-            _W2_TIPS_RETURN_COUNT.format(year=2023),
         ]
     )
     assert rules["allowlisted_vintage_bypass"]["source_record_ids"] == []
-    column_ids = rules["source_column_concept_exclusion"]["source_record_ids"]
-    assert all(".congressional_district_2022." in i for i in column_ids)
+    assert rules["source_column_concept_exclusion"]["source_record_ids"] == []
+    deferred = rules["deferred_district_measure"]["source_record_ids"]
+    measures = fiscal_targets.US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES
+    assert len(measures) == 14
     assert {
         measure: sum(
-            f".{measure}" in source_record_id for source_record_id in column_ids
+            f".{measure}." in source_record_id for source_record_id in deferred
         )
-        for measure, _ in US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS
-    } == {measure: 480 for measure, _ in US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS}
-    assert len(column_ids) == 4 * 480
+        for measure in measures
+    } == dict.fromkeys(measures, 436)
+    assert len(deferred) == 14 * 436
 
 
 def test_pinned_feed_national_state_surface_restores_the_fences(
@@ -1173,16 +1172,47 @@ def test_pinned_feed_national_state_surface_restores_the_fences(
     5,694 at d315c75804ef on the c5e5bf8 feed; before microcosm#956 it was
     32,867 / 5,719 at d5f9d854fe11, and before decision d179 dropped the
     ty2020 tips return count it was 32,843 / 5,695 at 386fac439e77
-    (docs/us-chronicle-feed-repin.md, docs/us-soi-capital-gains-concepts.md)."""
+    (docs/us-chronicle-feed-repin.md, docs/us-soi-capital-gains-concepts.md).
+
+    The re-pin to Chronicle 13294b93 (microcosm#1760) took it to 28,116
+    compiled targets (full b7c55cc9d809) and 6,316 national_state targets
+    (bfd10d9474d8): the district file lost its own state and US rows, its
+    newly read measures are deferred, the Historic Table 2 state package
+    carries charitable contributions and the QBI deduction (+204 state rows,
+    +2 US QBI rows), Table 1.4 gained eight partnership and S corporation rows,
+    and the source revisions of chronicle#449 move values. The tips amount is
+    the truthfully stamped ty2020 row.
+
+    Decision 2 of microcosm#1760 took it to 28,101 compiled targets (full
+    47d0fdda6c12) and 6,301 national_state targets (66fca9192006): fourteen
+    Historic Table 2 US rows and the second copy of the US return count stop
+    binding beside a newer Publication 1304 row (microcosm#1243), and the
+    state rows of those quantities take the level of the newer row.
+
+    A known gap then holds 102 rows out of national_state, 6,199 targets
+    (2d99e5fddc8a): the Historic Table 2 state rows of the charitable
+    deduction, which cannot be met together with the only national row of
+    that quantity. The compiled registry keeps them.
+
+    The shared rule of one target for each calibration cell (review of
+    microcosm#1791) took it to 28,099 (full e630858e12b1) and 6,197
+    (0bf9adfacd17): Table 1.2 gives the TY2023 national return count and
+    adjusted gross income with the values of Table 1.1, so those two cells
+    keep one target each.
+
+    The merge of microcosm#1905 took it to 28,048 (full 129b1df58dee) and
+    6,146 (5d9b9a958936): 53 CMS ACA rows come in (2 US, 51 state), and the
+    104 stale SOI premium tax credit rows that the newer CMS ACA rows replace
+    go out (2 US, 102 state)."""
     from microcosm.calibrate import TargetRegistry
 
     registry, surface, _ = pinned_feed_national_state_surface
-    assert len(registry.specs) == 31_697
+    assert len(registry.specs) == 28_048
     builder = _load_repo_tool("build_us_fiscal_refresh_release")
     full, _ = builder._select_target_surface(registry.specs, "full")
-    assert TargetRegistry(full, country="us").version == "4df6b4c2b982"
-    assert len(surface.specs) == 6_051
-    assert surface.version == "3158ca832ba8"
+    assert TargetRegistry(full, country="us").version == "129b1df58dee"
+    assert len(surface.specs) == 6_146
+    assert surface.version == "5d9b9a958936"
     chip = [
         spec
         for spec in surface.specs
@@ -1204,7 +1234,7 @@ def test_pinned_feed_national_state_surface_restores_the_fences(
     # The fence drops the return count only: the tips amount row of the same
     # record set still calibrates.
     assert (
-        "irs_soi.ty2023.form_w2_social_security_tips.box_7_social_security_tips.amount"
+        "irs_soi.ty2020.form_w2_social_security_tips.box_7_social_security_tips.amount"
         in {spec.name for spec in surface.specs}
     )
 
@@ -1385,7 +1415,10 @@ def test_pinned_feed_no_soi_state_family_sums_past_its_national_target(
     other areas and Puerto Rico), so on national_state no SOI state family may
     sum past every national target of the same model quantity and filters.
     Before microcosm#1035 the capital_gains_gross return counts, one of the 63
-    compared families, summed to 2.39x theirs. Some quantities still carry
+    compared families, summed to 2.39x theirs. The re-pin to Chronicle
+    13294b93 adds the QBI deduction's two families (Historic Table 2 US and
+    state rows), so 65 are compared; the merge of microcosm#1905 takes the two
+    premium tax credit families out, so 63 are. Some quantities still carry
     both a stale HT2 US row and a newer Table 1.x row, a few percent apart, so
     the bound is the larger of them."""
     _, surface, _ = pinned_feed_national_state_surface
@@ -1401,7 +1434,7 @@ def test_pinned_feed_no_soi_state_family_sums_past_its_national_target(
         else:
             national.setdefault(quantity(spec), []).append(spec.value)
     compared = {key: total for key, total in states.items() if key in national}
-    assert len(compared) == 61
+    assert len(compared) == 63
     assert {
         key[:2]: total / max(national[key])
         for key, total in compared.items()
@@ -1442,26 +1475,29 @@ def _is_congressional_district_file_spec(spec) -> bool:
 def test_pinned_feed_congressional_district_capital_gains_take_the_table_1_4_level(
     pinned_feed_national_state_surface,
 ) -> None:
-    """On the full surface the congressional-district file's 51 state and 436
-    district capital-gains rows per measure are shares of that file's US row
-    times the Table 1.4 ty2023 level, and the US row retires
-    (microcosm#1038). The states, and the districts, each sum to the national
-    target: 12,392,020 returns, where the line-7 levels summed to 29,845,710
-    (2.41x), and the aged Table 1.4 amount, where they summed to $1,522.2B
-    (1.198x)."""
+    """On the full surface the congressional-district file's 436 district
+    capital-gains rows per measure are shares of that file's US total times
+    the Table 1.4 ty2023 level (microcosm#1038). Since the re-pin to Chronicle
+    13294b93 the file has no state or US row of its own (chronicle#451), so its
+    US total is the sum of its district rows (microcosm#1760). The districts
+    sum to the national target: 12,392,020 returns, where the line-7 levels
+    summed to 29,845,710 (2.41x), and the aged Table 1.4 amount, where they
+    summed to $1,522.2B (1.198x)."""
     registry, _, _ = pinned_feed_national_state_surface
     specs = {spec.name: spec for spec in registry.specs}
     for measure, control_id, cd_us_id, total in (
         (
             "net_capital_gains_returns",
             "irs_soi.ty2023.table_1_4.all.net_capital_gains_returns",
-            f"{_CG_CD_RECORD_SET}.us.net_capital_gains_returns",
+            "sum_of_436_district_rows:irs_soi.congressional_district_2022."
+            "all_returns.net_capital_gains_returns",
             12_392_020.0,
         ),
         (
             "net_capital_gains_amount",
             "irs_soi.ty2023.table_1_4.all.net_capital_gains_amount",
-            f"{_CG_CD_RECORD_SET}.us.net_capital_gains_amount",
+            "sum_of_436_district_rows:irs_soi.congressional_district_2022."
+            "all_returns.net_capital_gains_amount",
             None,
         ),
     ):
@@ -1475,7 +1511,6 @@ def test_pinned_feed_congressional_district_capital_gains_take_the_table_1_4_lev
         for spec in rows:
             levels.setdefault(spec.metadata["ledger_geography_level"], []).append(spec)
         assert {level: len(group) for level, group in levels.items()} == {
-            "state": 51,
             "congressional_district": 436,
         }
         assert cd_us_id not in specs
@@ -1491,7 +1526,7 @@ def test_pinned_feed_congressional_district_capital_gains_take_the_table_1_4_lev
             assert spec.metadata["soi_control_concept"] == (
                 "schedule_d_taxable_net_gain"
             )
-        for level in ("state", "congressional_district"):
+        for level in ("congressional_district",):
             level_total = sum(spec.value for spec in levels[level])
             assert math.isclose(level_total, national.value, rel_tol=1e-12)
             if total is not None:
@@ -1510,14 +1545,15 @@ def test_pinned_feed_no_congressional_district_family_sums_past_its_national_tar
     (read from the uncapped income-tax column A18425) and the capital-gains
     amount at 1.198x.
 
-    The band is two-sided. Coverage (0.92-0.99 of Historic Table 2) and one
-    year less of aging keep every compared family above 0.85 of its national
-    target on this feed (lowest: the taxable Social Security amount, 0.855),
-    so a family below that has lost rows or reads another concept; each
-    compared family must also keep its state and district rows. 35 of the 52
-    families have a national comparator on this surface; the rest (EITC by
-    children, charitable, interest paid, QBI deduction, taxable interest,
-    filer individuals) are compared under other keys or not at all."""
+    The band is two-sided. Coverage (0.92-0.99 of Historic Table 2) keeps
+    every compared family above 0.85 of its national target on this feed
+    (lowest: the taxable Social Security amount, 0.881), so a family below
+    that has lost rows or reads another concept; each compared family must
+    also keep its district rows. 37 of the 50 families have a national
+    comparator on this surface; the rest are compared under other keys or not
+    at all. Since the re-pin to Chronicle 13294b93 the file has no state or US
+    rows of its own (chronicle#451), and its newly read measures are deferred
+    (microcosm#1760)."""
     registry, _, _ = pinned_feed_national_state_surface
     builder = _load_repo_tool("build_us_fiscal_refresh_release")
     full, _ = builder._select_target_surface(registry.specs, "full")
@@ -1534,12 +1570,10 @@ def test_pinned_feed_no_congressional_district_family_sums_past_its_national_tar
         elif level == "country":
             national.setdefault(_soi_quantity(spec), []).append(spec.value)
     compared = {key: sums for key, sums in district_file.items() if key in national}
-    assert (len(district_file), len(compared)) == (52, 35)
-    assert not [
-        key[:2]
-        for key, sums in compared.items()
-        if not {"state", "congressional_district"} <= set(sums)
-    ]
+    assert (len(district_file), len(compared)) == (50, 37)
+    assert {level for sums in district_file.values() for level in sums} == {
+        "congressional_district"
+    }
     assert {
         (key[:2], level): round(total / max(national[key]), 4)
         for key, sums in compared.items()
@@ -1555,49 +1589,28 @@ _W2_TIPS_AMOUNT = (
 
 def test_pinned_feed_restamp_register_matches_the_feed(pinned_feed_facts) -> None:
     """Every observation fact the pinned feed stamps later than its artifact's
-    year belongs to a reviewed register entry, with that entry's stamp and
-    data year, and every entry still matches the feed. A re-pin on a
-    Chronicle commit that fixes the stamp (chronicle#117) fails here until
-    the stale entries are deleted."""
-    from collections import Counter
-
+    year belongs to a reviewed register entry, and every entry still matches
+    the feed. The re-pin to Chronicle 13294b93 (microcosm#1760), where every
+    package stamps its own tax year (chronicle#117), left no restamped fact,
+    so the register is empty."""
     from microcosm.build.us_runtime.source_vintage import (
         US_RESTAMPED_SOURCE_PACKAGES,
         detect_restamped_facts,
         source_vintage_corrections,
     )
 
-    detected = detect_restamped_facts(pinned_feed_facts)
-    assert Counter(package_id for _, package_id, _, _ in detected) == {
-        "soi-congressional-district-2022": 26_880,
-        "soi-w2-statistics-2020": 5,
-        "soi-state-2022": 4,
-        "soi-ira-roth-contributions-2022": 2,
-        "soi-ira-traditional-contributions-2022": 2,
-    }
-    assert set(US_RESTAMPED_SOURCE_PACKAGES) == {
-        package_id for _, package_id, _, _ in detected
-    }
-    for fact, package_id, artifact_year, stamped_year in detected:
-        entry = US_RESTAMPED_SOURCE_PACKAGES[package_id]
-        assert artifact_year == entry.data_year
-        assert stamped_year in entry.stamped_periods
-        # Both detection rules agree on every row: the key names the file's
-        # year and the digest is the registered file.
-        assert fact["source"]["raw_r2_key"].split("/")[2:4] == [
-            package_id,
-            str(entry.data_year),
-        ]
-        assert fact["source"]["source_sha256"] == entry.source_sha256
-    assert len(source_vintage_corrections(pinned_feed_facts)) == 26_893
+    assert detect_restamped_facts(pinned_feed_facts) == ()
+    assert US_RESTAMPED_SOURCE_PACKAGES == {}
+    assert len(source_vintage_corrections(pinned_feed_facts)) == 0
 
 
 def test_pinned_feed_w2_tips_amount_ages_from_tax_year_2020(
     pinned_feed_facts, pinned_feed_national_state_surface
 ) -> None:
-    """The route-A tips target is the ty2023 row, which is the TY2020 cell
-    restamped. It ages from 2020 on the chained SOI wages bridge, so it
-    equals what its honest ty2020 twin would compile to. Aged from the stamp
+    """The route-A tips target is the ty2020 row. It ages from 2020 on the
+    chained SOI wages bridge. Until the re-pin to Chronicle 13294b93 the feed
+    held it as a ty2023 row, the TY2020 cell restamped, and the compile read
+    it at 2020 (microcosm#1030); the value is the same. Aged from the stamp
     (the direct 2023 CBO ratio) it was $28.28B, 17.5% lower."""
     from microcosm.build.us_runtime.target_aging import (
         _cbo_projection_series,
@@ -1605,15 +1618,15 @@ def test_pinned_feed_w2_tips_amount_ages_from_tax_year_2020(
     )
 
     _, surface, _ = pinned_feed_national_state_surface
-    spec = _aged_spec_by_source_record_id(surface, _W2_TIPS_AMOUNT.format(year=2023))
+    spec = _aged_spec_by_source_record_id(surface, _W2_TIPS_AMOUNT.format(year=2020))
     wages = _cbo_projection_series(pinned_feed_facts)["wages_and_salaries"]
     soi_wages = _soi_national_chain_series(pinned_feed_facts)["wages_and_salaries"]
     factor = (soi_wages[2023][0] / soi_wages[2020][0]) * (
         wages[2024][0] / wages[2023][0]
     )
-    assert spec.metadata["ledger_fact_period"] == "2023"
+    assert spec.metadata["ledger_fact_period"] == "2020"
     assert spec.metadata["source_period"] == "2020"
-    assert spec.metadata["source_vintage_stamped_period"] == "2023"
+    assert "source_vintage_stamped_period" not in spec.metadata
     assert spec.metadata["aging_factor_source"].startswith(
         "chained:irs_soi.ty2023.table_1_4.all.wages_salaries_amount+"
     )
@@ -1625,35 +1638,24 @@ def test_pinned_feed_w2_tips_amount_ages_from_tax_year_2020(
 def test_pinned_feed_corrects_the_translated_congressional_district_specs(
     pinned_feed_national_state_surface,
 ) -> None:
-    """Most corrections land on congressional-district facts that the vintage
-    crosswalk re-keys (``current_cd.*``). Detection runs on the translated
-    facts, so every translated spec carries the correction, and the dollar
-    ones age on the chained bridge from TY2022."""
-    from collections import Counter
-
+    """Until the re-pin to Chronicle 13294b93 most source-vintage corrections
+    landed on congressional-district facts that the vintage crosswalk re-keys
+    (``current_cd.*``), which the feed stamped ty2023. The feed there stamps
+    them TY2022, so no spec carries a correction, and every district spec
+    reads TY2022 or, as an aged share, the control's period (microcosm#1040,
+    microcosm#1760)."""
     registry, _, _ = pinned_feed_national_state_surface
-    corrected = Counter(
-        (
-            spec.metadata["source_vintage_correction"].split(":")[0],
-            ".current_cd." in spec.metadata["ledger_source_record_id"],
-            spec.metadata["aging_factor_source"].startswith("chained:"),
-        )
+    assert not [
+        spec.name
         for spec in registry.specs
         if "source_vintage_correction" in spec.metadata
-    )
-    # microcosm#1038 drops the district file's SALT and premium-tax-credit rows
-    # and its capital-gains US rows, so fewer corrected specs remain.
-    assert corrected == {
-        ("soi-congressional-district-2022", True, True): 10_900,
-        ("soi-congressional-district-2022", True, False): 11_772,
-        ("soi-congressional-district-2022", False, True): 1_300,
-        ("soi-congressional-district-2022", False, False): 1_350,
-        ("soi-state-2022", False, False): 2,
-        ("soi-w2-statistics-2020", False, True): 1,
-    }
-    # Every corrected congressional-district spec reads TY2022, except an
-    # aged share (microcosm#1040), whose source_period records where its
-    # aging starts: the control's period.
+    ]
+    assert not [
+        spec.name
+        for spec in registry.specs
+        if "uprating_from_period_vintage_stamped_period" in spec.metadata
+        or "uprating_index_source_vintage_correction" in spec.metadata
+    ]
     assert all(
         spec.metadata["source_period"] == "2022"
         or (
@@ -1661,25 +1663,7 @@ def test_pinned_feed_corrects_the_translated_congressional_district_specs(
             and spec.metadata["source_period"] == spec.metadata["uprating_to_period"]
         )
         for spec in registry.specs
-        if spec.metadata.get("source_vintage_correction", "").startswith(
-            "soi-congressional-district-2022"
-        )
-    )
-    # No spec is rebased onto a restamped control: since microcosm#1035 the
-    # Historic Table 2 capital-gains return counts take the Table 1.4 control,
-    # not the congressional-district US row. The 974 district capital-gains
-    # shares of microcosm#1038 are admitted restamped shares.
-    assert not [
-        spec.name
-        for spec in registry.specs
-        if "uprating_index_source_vintage_correction" in spec.metadata
-    ]
-    assert (
-        sum(
-            "uprating_from_period_vintage_stamped_period" in spec.metadata
-            for spec in registry.specs
-        )
-        == 974
+        if ".current_cd." in spec.metadata["ledger_source_record_id"]
     )
 
 
@@ -1695,7 +1679,9 @@ def test_pinned_feed_rebased_specs_read_restamped_inputs_at_their_data_year(
     counts never age, so no value moves. The test names no control, so it
     holds whichever control the capital-gains rebase picks, including a
     concept rule that never picks the district row (microcosm#1036), and with
-    district rows rebased as shares of that row (microcosm#1040)."""
+    district rows rebased as shares of that row (microcosm#1040). Since the
+    re-pin to Chronicle 13294b93 no fact is restamped, so it holds with no
+    correction to read (microcosm#1760)."""
     from microcosm.build.us_runtime.source_vintage import source_vintage_corrections
 
     registry, _, _ = pinned_feed_national_state_surface
@@ -1925,7 +1911,7 @@ def test_jct_tax_expenditure_references_are_simple_income_tax_reforms() -> None:
 
 def test_jct_mortgage_reform_neutralizes_only_the_mortgage_component() -> None:
     mortgage_target = (
-        "jct.tax_expenditures.cy2024.deductible_mortgage_interest.revenue_loss"
+        "jct.tax_expenditures.fy2024.deductible_mortgage_interest.revenue_loss"
     )
     reform = next(
         spec
@@ -5242,13 +5228,22 @@ def test_stale_soi_taxable_interest_never_uses_congressional_district_controls()
         layout_record_set_id=("irs_soi.ty2023.congressional_district_2022.all_returns"),
     )
 
+    # Without a Pub 1304 control the CD aggregate and the Historic Table 2 US
+    # row would both stay as national levels of one quantity, with two values,
+    # so the compile refuses: the CD aggregate is neither the control nor a
+    # second national level (one value for each calibration cell).
+    with pytest.raises(LedgerCellConflictError, match="taxable_interest_amount"):
+        compile_us_fiscal_target_registry(
+            [*packaged_reference_facts(), *ht2_facts, cd_fact],
+            target_period=2024,
+            allow_unaged_dollar_targets=True,
+        )
     registry = compile_us_fiscal_target_registry(
-        [*packaged_reference_facts(), *ht2_facts, cd_fact],
+        [*packaged_reference_facts(), *ht2_facts],
         target_period=2024,
         allow_unaged_dollar_targets=True,
     )
     specs = {spec.name: spec for spec in registry.specs}
-    assert cd_fact["lineage"]["source_record_id"] in specs
     us_bin = specs[
         "irs_soi.ty2022.historic_table_2.us.200k_to_500k.taxable_interest_amount"
     ]
@@ -5268,16 +5263,18 @@ def test_stale_soi_taxable_interest_never_uses_congressional_district_controls()
             *packaged_reference_facts(),
             *ht2_facts,
             cd_fact,
-            _soi_taxable_interest_fact(
-                2023,
-                source_record_id=(
-                    "irs_soi.ty2023.table_4_3.all_returns_excluding_dependents."
-                    "all.taxable_interest_amount"
-                ),
-                value=235_000_000_000,
-                layout_record_set_id=(
-                    "irs_soi.ty2023.table_4_3.all_returns_excluding_dependents"
-                ),
+            _with_feed_universe(
+                _soi_taxable_interest_fact(
+                    2023,
+                    source_record_id=(
+                        "irs_soi.ty2023.table_4_3.all_returns_excluding_dependents."
+                        "all.taxable_interest_amount"
+                    ),
+                    value=235_000_000_000,
+                    layout_record_set_id=(
+                        "irs_soi.ty2023.table_4_3.all_returns_excluding_dependents"
+                    ),
+                )
             ),
         ],
         target_period=2024,
@@ -5385,14 +5382,18 @@ def test_stale_soi_taxable_interest_ignores_itemized_universe_controls() -> None
                 ),
                 value=300_000_000_000,
             ),
-            _soi_taxable_interest_fact(
-                2023,
-                source_record_id=(
-                    "irs_soi.ty2023.table_2_1.itemized_all_returns.all."
-                    "taxable_interest_amount"
-                ),
-                value=165_000_000_000,
-                layout_record_set_id=("irs_soi.ty2023.table_2_1.itemized_all_returns"),
+            _with_feed_universe(
+                _soi_taxable_interest_fact(
+                    2023,
+                    source_record_id=(
+                        "irs_soi.ty2023.table_2_1.itemized_all_returns.all."
+                        "taxable_interest_amount"
+                    ),
+                    value=165_000_000_000,
+                    layout_record_set_id=(
+                        "irs_soi.ty2023.table_2_1.itemized_all_returns"
+                    ),
+                )
             ),
             _soi_taxable_interest_fact(
                 2022,
@@ -5746,28 +5747,31 @@ def test_stale_soi_taxable_interest_never_reverse_bridges() -> None:
         "taxable_interest_amount"
     )
     excl_dep_ht2_facts = [
-        _soi_taxable_interest_fact(
-            2022,
-            source_record_id=(
-                "irs_soi.ty2022.historic_table_2.us.excl_dep.all."
-                "taxable_interest_amount"
+        _with_feed_universe(fact)
+        for fact in (
+            _soi_taxable_interest_fact(
+                2022,
+                source_record_id=(
+                    "irs_soi.ty2022.historic_table_2.us.excl_dep.all."
+                    "taxable_interest_amount"
+                ),
+                value=100_000_000_000,
+                layout_record_set_id=(
+                    "irs_soi.ty2022.historic_table_2.all_returns_excluding_dependents.us"
+                ),
             ),
-            value=100_000_000_000,
-            layout_record_set_id=(
-                "irs_soi.ty2022.historic_table_2.all_returns_excluding_dependents.us"
+            _soi_taxable_interest_fact(
+                2022,
+                source_record_id=stale_bin,
+                value=20_000_000_000,
+                income_range="200k_to_500k",
+                lower=200_000,
+                upper=500_000,
+                layout_record_set_id=(
+                    "irs_soi.ty2022.historic_table_2.all_returns_excluding_dependents.us"
+                ),
             ),
-        ),
-        _soi_taxable_interest_fact(
-            2022,
-            source_record_id=stale_bin,
-            value=20_000_000_000,
-            income_range="200k_to_500k",
-            lower=200_000,
-            upper=500_000,
-            layout_record_set_id=(
-                "irs_soi.ty2022.historic_table_2.all_returns_excluding_dependents.us"
-            ),
-        ),
+        )
     ]
     # Only an all-returns control in the feed: the excluding-dependents
     # family must NOT reverse-bridge onto it.
@@ -6147,13 +6151,15 @@ def test_stale_soi_capital_gains_state_rows_rebase_to_newer_national_total() -> 
             layout_record_set_id="irs_soi.ty2023.table_1_4",
             value=800.0,
         ),
-        _soi_capital_gains_fact(
-            2023,
-            source_record_id=(
-                "irs_soi.ty2023.itemized_all_returns.all.net_capital_gains_amount"
-            ),
-            layout_record_set_id="irs_soi.ty2023.itemized_all_returns",
-            value=600.0,
+        _with_feed_universe(
+            _soi_capital_gains_fact(
+                2023,
+                source_record_id=(
+                    "irs_soi.ty2023.itemized_all_returns.all.net_capital_gains_amount"
+                ),
+                layout_record_set_id="irs_soi.ty2023.itemized_all_returns",
+                value=600.0,
+            )
         ),
         _soi_capital_gains_fact(
             2023,
@@ -6961,10 +6967,10 @@ def test_congressional_district_capital_gains_rows_are_shares_of_table_1_4() -> 
         children = [cd[f"{_CG_CD_RECORD_SET}.hi_0{n}.{measure}"] for n in (1, 2)]
         assert math.isclose(state.value, hawaii * factor, rel_tol=1e-12)
         for child, raw in zip(children, districts, strict=True):
+            # One factor scales the state and its districts, so the
+            # state-to-district nesting keeps the proportions.
             assert math.isclose(child.value, raw * factor, rel_tol=1e-12)
-            # One factor scales the state and its districts, so the hierarchy
-            # reconciliation that follows leaves the proportions alone.
-            assert child.metadata["hierarchy_reconciliation_factor"] == "1"
+            assert not [key for key in child.metadata if key.startswith("hierarchy_")]
         for spec in (state, *children):
             assert spec.metadata["uprating_factor"] == fiscal_targets._format_float(
                 factor
@@ -7028,7 +7034,9 @@ def _capital_gains_cd_package_at(stamp: int) -> list[dict[str, object]]:
     return facts
 
 
-def test_congressional_district_capital_gains_ignore_the_package_stamp() -> None:
+def test_congressional_district_capital_gains_ignore_the_package_stamp(
+    reviewed_restamps,
+) -> None:
     """Differential: a congressional-district capital-gains row is its share of
     the same package's US row times the Table 1.4 level, so the package's
     period stamp cancels. Compiled and aged to 2024, the package stamped
@@ -7095,11 +7103,13 @@ def test_congressional_district_capital_gains_rows_without_a_control_are_dropped
     assert _congressional_district_capital_gains_specs(registry) == {}
 
 
-def test_capital_gains_share_row_without_its_family_total_is_dropped() -> None:
-    """A congressional-district row with a Schedule D control but no US row of
-    its own family has no defined share: it is dropped, never divided by the
-    Historic Table 2 US row and never shipped as a line-7 level. The HT2 rows
-    beside it keep their own denominator (microcosm#1038)."""
+def test_a_district_file_without_its_us_row_divides_by_its_district_rows() -> None:
+    """A congressional-district file with no US row of its own (Chronicle
+    removed it, PolicyEngine/chronicle#451) takes the sum of its district rows
+    as its US total: its rows ship as shares of that sum times the Schedule D
+    control, never divided by the Historic Table 2 US row and never as line-7
+    levels. The HT2 rows beside them keep their own denominator
+    (microcosm#1038, microcosm#1760)."""
     facts = [
         *packaged_reference_facts(),
         *(
@@ -7115,12 +7125,720 @@ def test_capital_gains_share_row_without_its_family_total_is_dropped() -> None:
         facts, allow_unaged_dollar_targets=True
     )
 
-    assert _congressional_district_capital_gains_specs(registry) == {}
+    cd = _congressional_district_capital_gains_specs(registry)
+    for measure, control, districts in (
+        ("net_capital_gains_returns", 40.0, (1.5, 2.5)),
+        ("net_capital_gains_amount", 800.0, (10.0, 30.0)),
+    ):
+        total = math.fsum(districts)
+        for number, raw in enumerate(districts, start=1):
+            child = cd[f"{_CG_CD_RECORD_SET}.hi_0{number}.{measure}"]
+            assert math.isclose(child.value, raw / total * control, rel_tol=1e-12)
+            assert child.metadata["soi_share_total_source_record_id"] == (
+                f"sum_of_2_district_rows:irs_soi.congressional_district_2022."
+                f"all_returns.{measure}"
+            )
+    assert not [
+        spec
+        for spec in cd.values()
+        if spec.metadata["ledger_geography_level"] == "country"
+    ]
     specs = {spec.metadata["ledger_source_record_id"]: spec for spec in registry.specs}
     assert specs[_CG_HT2_CA_RETURNS].value == 10.0
     assert specs[_CG_HT2_CA_RETURNS].metadata["soi_share_total_source_record_id"] == (
         "irs_soi.ty2022.historic_table_2.us.all.net_capital_gains_returns"
     )
+
+
+_CG_MEASURES = ("net_capital_gains_returns", "net_capital_gains_amount")
+#: The Table 1.4 controls of ``_capital_gains_t14_facts``, by measure.
+_CG_CONTROLS = {"net_capital_gains_returns": 40.0, "net_capital_gains_amount": 800.0}
+#: The Historic Table 2 US rows of ``_capital_gains_ht2_facts``, by measure.
+_CG_HT2_US = {"net_capital_gains_returns": 100.0, "net_capital_gains_amount": 1_000.0}
+
+# A toy district feed: two district files, Hawaii's two seats and the one
+# seat of the District of Columbia, which the IRS numbers 98 and the
+# crosswalk 00.
+_TOY_FILES = ("congressional_district_2022", "congressional_district_2024")
+_TOY_SEATS = ("01", "02")
+#: The source districts of both crosswalks.
+_TOY_PLAN = frozenset({"5001700US1501", "5001700US1502", "5001700US1100"})
+_TOY_DC_SOURCE = "5001700US1100"
+_TOY_CROSSWALKS = {
+    "one_to_one": [
+        *(
+            {
+                "source_geography_id": f"5001700US15{seat}",
+                "target_geography_id": f"5001900US15{seat}",
+                "weight": 1.0,
+            }
+            for seat in _TOY_SEATS
+        ),
+        {
+            "source_geography_id": _TOY_DC_SOURCE,
+            "target_geography_id": "5001900US1100",
+            "weight": 1.0,
+        },
+    ],
+    # Each Hawaii seat of the old plan splits evenly across both new ones.
+    "even_split": [
+        *(
+            {
+                "source_geography_id": f"5001700US15{source}",
+                "target_geography_id": f"5001900US15{target}",
+                "weight": 1.0,
+            }
+            for source in _TOY_SEATS
+            for target in _TOY_SEATS
+        ),
+        {
+            "source_geography_id": _TOY_DC_SOURCE,
+            "target_geography_id": "5001900US1100",
+            "weight": 1.0,
+        },
+    ],
+}
+
+
+@dataclasses.dataclass(frozen=True)
+class _ToyRows:
+    """One district file's rows of one measure at one tax year.
+
+    ``hi[i]`` holds the values of the rows of Hawaii seat ``_TOY_SEATS[i]``:
+    none, one, or two (one source row twice, under two fact ids). ``dc`` is
+    how the file gives the D.C. seat: ``"district"`` (a row at seat 98),
+    ``"state"`` (the state total), ``"both"`` or ``"none"``. With
+    ``dc_twin`` each D.C. row has a copy under a second fact id. ``us`` is the
+    file's own US row, or ``None``. ``bare`` says which rows leave
+    ``income_range`` out of their dimensions, which the compile reads as
+    ``all``: every row (``True``), none, or the rows that it names
+    (``_TOY_ROWS``).
+    """
+
+    hi: tuple[tuple[int, ...], tuple[int, ...]] = ((), ())
+    dc: str = "none"
+    dc_value: int = 1
+    dc_twin: bool = False
+    us: int | None = None
+    bare: bool | frozenset[str] = False
+
+    def leaves_out(self, row: str) -> bool:
+        """Whether a row leaves ``income_range`` out."""
+
+        return self.bare is True or (self.bare is not False and row in self.bare)
+
+
+#: The rows that a toy file can hold, as ``_ToyRows.bare`` names them.
+_TOY_ROWS = (
+    *(f"hi_{seat}{twin}" for seat in _TOY_SEATS for twin in ("", ".twin")),
+    *(f"{row}{twin}" for row in ("dc_98", "dc_total") for twin in ("", ".twin")),
+    "us",
+)
+
+
+def _toy_record_set(file: str, year: int) -> str:
+    return f"irs_soi.ty{year}.{file}.all_returns"
+
+
+def _toy_fact(entry, row, value, level, geography_id, *, copy=0, bare=False):
+    """One row of a toy file: ``entry`` is ``(file, year, measure)``.
+
+    ``copy`` 1 gives the same row under a second fact id. ``bare`` leaves
+    ``income_range`` out of the dimensions.
+    """
+
+    file, year, measure = entry
+    record_set = _toy_record_set(file, year)
+    dimensions = (
+        {"filing_status": "all"}
+        if bare
+        else {
+            "income_range": "all",
+            "filing_status": "all",
+        }
+    )
+    return _dynamic_ledger_fact(
+        source_record_id=f"{record_set}.{row}.{measure}" + ".twin" * copy,
+        source_name="irs_soi",
+        measure_id=measure,
+        value=float(value),
+        period_value=year,
+        geography_level=level,
+        geography_id=geography_id,
+        dimensions=dimensions,
+        layout_record_set_id=record_set,
+        groupby_dimension="irs_soi.congressional_district",
+        groupby_value_id=row,
+    )
+
+
+def _toy_district_feed(entries, *, ht2_dc: bool) -> list[dict[str, object]]:
+    """The feed of ``entries`` (``{(file, year, measure): _ToyRows}``).
+
+    With ``ht2_dc``, Historic Table 2 gives a D.C. state total of 5 for each
+    measure, beside its own US and California rows. A count of returns has
+    the unit ``count``, as in the feed; the shared builders give ``usd``.
+    """
+
+    facts = [
+        *packaged_reference_facts(),
+        *_capital_gains_ht2_facts(),
+        *_capital_gains_t14_facts(),
+    ]
+    for entry, rows in entries.items():
+        for seat, values in zip(_TOY_SEATS, rows.hi, strict=True):
+            facts += [
+                _toy_fact(
+                    entry,
+                    f"hi_{seat}",
+                    value,
+                    "congressional_district",
+                    f"5001700US15{seat}",
+                    copy=copy,
+                    bare=rows.leaves_out(f"hi_{seat}" + ".twin" * copy),
+                )
+                for copy, value in enumerate(values)
+            ]
+        for row, kinds, level, place in (
+            ("dc_98", ("district", "both"), "congressional_district", "5001700US1198"),
+            ("dc_total", ("state", "both"), "state", "0400000US11"),
+        ):
+            if rows.dc in kinds:
+                facts += [
+                    _toy_fact(
+                        entry,
+                        row,
+                        rows.dc_value,
+                        level,
+                        place,
+                        copy=copy,
+                        bare=rows.leaves_out(row + ".twin" * copy),
+                    )
+                    for copy in range(1 + rows.dc_twin)
+                ]
+        if rows.us is not None:
+            facts.append(
+                _toy_fact(
+                    entry,
+                    "us",
+                    rows.us,
+                    "country",
+                    "0100000US",
+                    bare=rows.leaves_out("us"),
+                )
+            )
+    if ht2_dc:
+        facts += [
+            _soi_capital_gains_fact(
+                2022,
+                source_record_id=f"irs_soi.ty2022.historic_table_2.dc.all.{measure}",
+                measure_id=measure,
+                geography_level="state",
+                geography_id="0400000US11",
+                value=5.0,
+            )
+            for measure in _CG_MEASURES
+        ]
+    for fact in facts:
+        if fact["observed_measure"]["source_measure_id"] == _CG_MEASURES[0]:
+            fact["observed_measure"]["unit"] = "count"
+    return facts
+
+
+def _toy_district_outcome(entries, *, crosswalk: str | None, ht2_dc: bool):
+    """What the compile makes of a toy feed: an error class, or its targets.
+
+    The targets are the capital-gains targets at the district level,
+    ``{(measure, district): (value, denominators)}``, with the denominator
+    names that the kept target may carry. The rule, in the compile's order:
+
+    0. A file's rows of one seat at one tax year are one row. Rows that give
+       one value are copies and count one time; rows that give two values
+       refuse (``LedgerRowConflictError``). Each step that reads the rows
+       holds to it: the crosswalk, the selection, and a sum of the file's
+       district rows. So a copy of a row changes no target, and the rule
+       does not read ``_ToyRows.dc_twin``: the copy of a D.C. row (the seat
+       row, or the state total that fills the seat) is the same row.
+    1. The crosswalk fills the D.C. seat for each source of district rows (a
+       file at one tax year) that gives no row there: from each D.C. state
+       total of a measure that the source gives district rows of, whichever
+       file or table holds that total, but never from a file at a tax year
+       that gives the D.C. seat row itself. It adds the rows of a quantity
+       that it sends to one current district, one row for each source seat.
+    2. Each source keeps the latest tax year of its row at each place.
+    3. A file's row at a tax year is its share of the file's own total at
+       that year, times the Table 1.4 control: the file's US row, or else
+       the sum of its district rows, which with a crosswalk must hold each
+       source district of the plan (``IncompleteSoiDistrictFileError``). A
+       row with no total does not bind. A Historic Table 2 row is its share
+       of the HT2 US row.
+    4. One target for each cell, a measure at a place: targets of two values
+       refuse (``LedgerCellConflictError``), and targets of one value are one
+       target, one that the solve filters keep where there is one (a
+       Historic Table 2 row before a district file's row).
+
+    A row that leaves ``income_range`` out states it as ``all``, at each
+    step, so the rule does not read ``_ToyRows.bare``.
+    """
+
+    shares = None
+    if crosswalk is not None:
+        shares = {}
+        for row in _TOY_CROSSWALKS[crosswalk]:
+            shares.setdefault(row["source_geography_id"], []).append(
+                row["target_geography_id"]
+            )
+    # Step 0, before any row is added, chosen or divided.
+    if any(len({*values}) > 1 for rows in entries.values() for values in rows.hi):
+        return LedgerRowConflictError
+    with_seat = {
+        (file, year)
+        for (file, year, _), rows in entries.items()
+        if rows.dc in ("district", "both")
+    }
+    filled: set[str] = set()
+    if shares is not None:
+        for source in {(file, year) for file, year, _ in entries} - with_seat:
+            filled |= {
+                m
+                for (f, y, m), rows in entries.items()
+                if (f, y) == source and any(rows.hi)
+            }
+
+    def places(source: str) -> list[str]:
+        if shares is not None:
+            return shares[source]
+        return ["5001700US1198" if source == _TOY_DC_SOURCE else source]
+
+    # Each entry's rows at the places of the compile, and its total.
+    rows_of: dict[tuple, dict[str, float]] = {}
+    total_of: dict[tuple, tuple[float, str]] = {}
+    for (file, year, measure), rows in entries.items():
+        # The rows of a seat are one row (step 0).
+        sources = [
+            (f"5001700US15{seat}", value)
+            for seat, values in zip(_TOY_SEATS, rows.hi, strict=True)
+            for value in values[:1]
+        ]
+        if rows.dc in ("district", "both") or (
+            rows.dc == "state" and measure in filled and (file, year) not in with_seat
+        ):
+            sources.append((_TOY_DC_SOURCE, rows.dc_value))
+        ids = [source for source, _ in sources]
+        if rows.us is None and ids and shares is not None and set(ids) != _TOY_PLAN:
+            return fiscal_targets.IncompleteSoiDistrictFileError
+        districts: dict[str, float] = {}
+        for source, value in sources:
+            seats = places(source)
+            for seat in seats:
+                districts[seat] = districts.get(seat, 0.0) + value / len(seats)
+        rows_of[(file, year, measure)] = districts
+        if rows.us is not None:
+            total_of[(file, year, measure)] = (
+                float(rows.us),
+                f"{_toy_record_set(file, year)}.us.{measure}",
+            )
+        elif districts:
+            total_of[(file, year, measure)] = (
+                math.fsum(districts.values()),
+                f"sum_of_{len(districts)}_district_rows:"
+                f"irs_soi.{file}.all_returns.{measure}",
+            )
+
+    by_source: dict[tuple[str, str, str], tuple[float, str]] = {}
+    for (file, year, measure), districts in sorted(rows_of.items()):
+        # Sorted by year, so a later year replaces an earlier one at a place.
+        for district, value in districts.items():
+            total, name = total_of[(file, year, measure)]
+            by_source[(file, measure, district)] = (
+                value / total * _CG_CONTROLS[measure],
+                name,
+            )
+    # The targets of the D.C. state cell, by measure: (value, denominator,
+    # kept by every solve filter). A district file's row is dropped by
+    # ``national_state``; a Historic Table 2 row is not.
+    state_targets: dict[str, list[tuple[float, str, bool]]] = {}
+    for file in _TOY_FILES:
+        for measure in _CG_MEASURES:
+            years = [
+                year
+                for (f, year, m), rows in entries.items()
+                if (f, m) == (file, measure) and rows.dc in ("state", "both")
+            ]
+            latest = (file, max(years), measure) if years else None
+            if latest in total_of:
+                total, name = total_of[latest]
+                state_targets.setdefault(measure, []).append(
+                    (
+                        entries[latest].dc_value / total * _CG_CONTROLS[measure],
+                        name,
+                        False,
+                    )
+                )
+    if ht2_dc:
+        dc_seat = "5001700US1198" if shares is None else "5001900US1100"
+        for measure in _CG_MEASURES:
+            share = 5.0 / _CG_HT2_US[measure] * _CG_CONTROLS[measure]
+            state_targets.setdefault(measure, []).append(
+                (share, f"irs_soi.ty2022.historic_table_2.us.all.{measure}", True)
+            )
+            if measure in filled:
+                by_source[("historic_table_2", measure, dc_seat)] = (
+                    share,
+                    f"irs_soi.ty2022.historic_table_2.us.all.{measure}",
+                )
+    cells: dict[tuple[str, str], list[tuple[float, str]]] = {}
+    for (_source, measure, district), target in by_source.items():
+        cells.setdefault((measure, district), []).append(target)
+    values = [[value for value, _ in targets] for targets in cells.values()]
+    values += [[value for value, _, _ in targets] for targets in state_targets.values()]
+    if any(not math.isclose(min(cell), max(cell), rel_tol=1e-9) for cell in values):
+        return LedgerCellConflictError
+    expected = {
+        cell: (targets[0][0], {name for _, name in targets})
+        for cell, targets in cells.items()
+    }
+    for measure, targets in state_targets.items():
+        # Targets of one value are one target: one that the solve filters
+        # keep, where one of them does.
+        kept = {name for _, name, kept in targets if kept}
+        expected[(measure, "0400000US11")] = (
+            targets[0][0],
+            kept or {name for _, name, _ in targets},
+        )
+    return expected
+
+
+def _toy_district_targets(registry) -> dict[tuple[str, str], tuple[float, str]]:
+    """The capital-gains targets of a registry at the districts and at the D.C.
+    state.
+
+    One target for each measure and place, or the test fails.
+    """
+
+    targets = [
+        spec
+        for spec in registry.specs
+        if spec.metadata.get("source_measure_id") in _CG_MEASURES
+        and (
+            spec.metadata.get("ledger_geography_level") == "congressional_district"
+            or spec.metadata.get("ledger_geography_id") == "0400000US11"
+        )
+    ]
+    found = {
+        (spec.metadata["source_measure_id"], spec.metadata["ledger_geography_id"]): (
+            spec.value,
+            spec.metadata["soi_share_total_source_record_id"],
+        )
+        for spec in targets
+    }
+    assert len(found) == len(targets)
+    return found
+
+
+_R, _A = _CG_MEASURES
+_F22, _F24 = _TOY_FILES
+#: The cases of the reviews of microcosm#1791, as examples of the rule.
+_TOY_REVIEW_CASES = {
+    "each file divides by its own total (round 1, C1)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(hi=((2,), ()), us=10),
+            (_F24, 2022, _R): _ToyRows(hi=((), (3,))),
+        },
+    },
+    "a source seat twice with one value is one row (round 1, C2)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(hi=((2, 2), (3,)), dc="district", dc_value=5)
+        },
+        "crosswalk": "one_to_one",
+    },
+    "a source seat twice with two values (round 1, C2)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(hi=((2, 4), (3,)), dc="district", dc_value=5)
+        },
+        "crosswalk": "one_to_one",
+    },
+    "a missing source seat that an even split hides (round 1, C2)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(hi=((2,), ()), dc="district", dc_value=5)
+        },
+        "crosswalk": "even_split",
+    },
+    "a one-shot crosswalk (round 1, A1)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(hi=((2,), (3,)), dc="district", dc_value=5)
+        },
+        "crosswalk": "one_to_one",
+        "one_shot": True,
+    },
+    "two files of one quantity (round 2, C3)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(hi=((2,), (3,)), us=10),
+            (_F24, 2022, _R): _ToyRows(hi=((2,), (3,)), us=20),
+        },
+    },
+    "one file at two tax years is one source (round 2)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(hi=((2,), (3,))),
+            (_F22, 2023, _R): _ToyRows(hi=((1,), (3,))),
+        },
+    },
+    "the D.C. seat from the file's state total (round 2, A2)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(hi=((1,), (3,)), dc="state", dc_value=4)
+        },
+        "crosswalk": "one_to_one",
+    },
+    "a second file's D.C. row beside that fill (round 2, A2)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(hi=((1,), (3,)), dc="state", dc_value=4),
+            (_F24, 2022, _R): _ToyRows(dc="district", dc_value=4, us=10),
+        },
+        "crosswalk": "one_to_one",
+    },
+    "a file with only a D.C. state total and a US row (round 3, C3)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(hi=((1,), (3,)), dc="state", dc_value=4),
+            (_F24, 2022, _R): _ToyRows(dc="state", dc_value=6, us=10),
+        },
+        "crosswalk": "one_to_one",
+    },
+    "a Historic Table 2 state total that fills the D.C. seat (round 3, C3)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(hi=((1,), (3,)), dc="state", dc_value=4)
+        },
+        "crosswalk": "one_to_one",
+        "ht2_dc": True,
+    },
+    "one file leaves income_range=all out (round 4, C3)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(hi=((2,), (3,)), us=10),
+            (_F24, 2022, _R): _ToyRows(hi=((2,), (3,)), us=20, bare=True),
+        },
+    },
+    "a gap of one file never copies another file's own seat (round 4, C4)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(dc="both", dc_value=5, us=10),
+            (_F24, 2022, _R): _ToyRows(hi=((1,), (3,)), us=4),
+        },
+        "crosswalk": "one_to_one",
+    },
+    "two files of one value are one target (round 4, A3)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(hi=((2,), (3,)), us=10),
+            (_F24, 2022, _R): _ToyRows(hi=((2,), (3,)), us=10),
+        },
+    },
+    "the copy that national_state keeps stays (round 5, C5)": {
+        "entries": {(_F22, 2022, _R): _ToyRows(dc="state", dc_value=1, us=20)},
+        "ht2_dc": True,
+    },
+    "a newer year that leaves income_range out wins (round 5, C6)": {
+        "entries": {
+            (_F22, 2022, _A): _ToyRows(dc="district", dc_value=1),
+            (_F22, 2023, _A): _ToyRows(dc="district", dc_value=1, us=2, bare=True),
+        },
+    },
+    "the newer year wins with one value too (round 5, C6)": {
+        "entries": {
+            (_F22, 2022, _A): _ToyRows(dc="district", dc_value=1),
+            (_F22, 2023, _A): _ToyRows(dc="district", dc_value=1, us=1, bare=True),
+        },
+    },
+    "the rows of one file write all income two ways (round 6, C7)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(
+                hi=((2,), (3,)), us=10, bare=frozenset({"hi_02"})
+            )
+        },
+        "crosswalk": "even_split",
+    },
+    "one seat twice, written two ways, with two values (round 6)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(
+                hi=((2, 5), ()), us=10, bare=frozenset({"hi_01.twin"})
+            )
+        },
+    },
+    "one seat twice, written two ways, with one value (round 6)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(
+                hi=((2, 2), ()), us=10, bare=frozenset({"hi_01.twin"})
+            )
+        },
+    },
+    "a copy of a source seat under a published total (round 7, C8)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(
+                hi=((2, 2), (3,)),
+                dc="district",
+                dc_value=5,
+                us=10,
+                bare=frozenset({"hi_01.twin"}),
+            )
+        },
+        "crosswalk": "one_to_one",
+    },
+    "two values of a source seat under a published total (round 7)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(
+                hi=((2, 4), (3,)), dc="district", dc_value=5, us=10
+            )
+        },
+        "crosswalk": "even_split",
+    },
+    "a copy of the state total that fills the D.C. seat (round 7)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(
+                hi=((1,), (3,)),
+                dc="state",
+                dc_value=4,
+                dc_twin=True,
+                us=10,
+                bare=frozenset({"dc_total.twin"}),
+            )
+        },
+        "crosswalk": "one_to_one",
+    },
+    "an older year with two values of a seat (round 7)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(hi=((2, 4), (3,)), us=10),
+            (_F22, 2023, _R): _ToyRows(hi=((2,), (3,)), us=10),
+        },
+    },
+}
+
+
+def test_district_capital_gains_give_each_cell_one_target() -> None:
+    """Property: one or two district files, at one or two tax years, with
+    either measure; each gives Hawaii's two seats none, one or two rows (the
+    second row under another fact id: a copy, or another value), the D.C.
+    seat as a district row, a state total, both or nothing, each with or
+    without a copy, and a US row or none; each row states
+    ``income_range=all`` or leaves it out; Historic
+    Table 2 may give a D.C. state total. The compile runs with no crosswalk
+    or with one of two, read from a list or a one-shot iterator. It gives one
+    target for each measure and place, with the values, or the refusal, that
+    ``_toy_district_outcome`` states, and the loss of the local release
+    takes the district targets of each share total. A copy of a row changes
+    no target, and two values of one row refuse, with or without a crosswalk
+    and with or without a published total. The examples are the cases of the
+    reviews of microcosm#1791."""
+
+    pytest.importorskip("hypothesis")
+    from hypothesis import example, given, settings
+    from hypothesis import strategies as st
+
+    values = st.integers(min_value=1, max_value=1_000)
+    # The rows of a seat: none, one, a row and its copy, or two values (less
+    # often, since two values refuse the compile).
+    seat = st.builds(
+        lambda kind, value, other: {
+            "none": (),
+            "one": (value,),
+            "copy": (value, value),
+            "two": (value, other),
+        }[kind],
+        st.sampled_from(("none", "one", "one", "copy", "copy", "two")),
+        values,
+        values,
+    )
+    rows = st.builds(
+        _ToyRows,
+        hi=st.tuples(*(seat for _ in _TOY_SEATS)),
+        dc=st.sampled_from(("none", "district", "state", "both")),
+        dc_value=values,
+        dc_twin=st.booleans(),
+        us=st.none() | values,
+        bare=st.booleans() | st.frozensets(st.sampled_from(_TOY_ROWS)),
+    )
+    keys = st.tuples(
+        st.sampled_from(_TOY_FILES),
+        st.sampled_from((2022, 2023)),
+        st.sampled_from(_CG_MEASURES),
+    )
+
+    @settings(max_examples=60, deadline=None)
+    @given(
+        entries=st.dictionaries(keys, rows, min_size=1, max_size=3),
+        crosswalk=st.sampled_from((None, "one_to_one", "even_split")),
+        one_shot=st.booleans(),
+        ht2_dc=st.booleans(),
+    )
+    def check(entries, crosswalk, one_shot, ht2_dc):
+        expected = _toy_district_outcome(entries, crosswalk=crosswalk, ht2_dc=ht2_dc)
+        rows = None if crosswalk is None else _TOY_CROSSWALKS[crosswalk]
+
+        def compiled():
+            return compile_us_fiscal_target_registry(
+                _toy_district_feed(entries, ht2_dc=ht2_dc),
+                congressional_district_vintage_crosswalk=(
+                    iter(rows) if rows is not None and one_shot else rows
+                ),
+                allow_unaged_dollar_targets=True,
+            )
+
+        if isinstance(expected, type):
+            with pytest.raises(expected):
+                compiled()
+            return
+        registry = compiled()
+        found = _toy_district_targets(registry)
+        assert found.keys() == expected.keys()
+        for cell, (value, names) in expected.items():
+            assert found[cell][0] == pytest.approx(value, rel=1e-9), cell
+            assert found[cell][1] in names, cell
+        # The loss of the local release keeps the districts of one concept and
+        # one share total in one group, whatever facts a kept target stands
+        # for (round 5, A3). The districts of one state from two share totals
+        # carry two of them and two uprating factors, so that loss refuses
+        # them; a pinned feed has one district file.
+        by_total: dict[str, list] = {}
+        for spec in registry.specs:
+            if spec.metadata.get("ledger_geography_level") == "congressional_district":
+                total = spec.metadata["soi_share_total_source_record_id"]
+                by_total.setdefault(total, []).append(spec)
+        for specs in by_total.values():
+            target_loss_weights.us_acs_local_target_loss_weights(specs)
+
+    for case in _TOY_REVIEW_CASES.values():
+        check = example(
+            **{"crosswalk": None, "one_shot": False, "ht2_dc": False, **case}
+        )(check)
+    check()
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        fiscal_targets._dynamic_target_key,
+        congressional_district_vintage._proxy_shape_key,
+        lambda fact: congressional_district_vintage._translated_quantity_key(
+            fact, target_geography_id="5001900US1501"
+        ),
+    ],
+    ids=["latest-vintage selection", "fill of a one-seat state", "crosswalk"],
+)
+@pytest.mark.parametrize("unrestricted", ["all", "All", " ALL ", "", None])
+def test_each_step_reads_a_dimension_that_restricts_nothing_as_no_dimension(
+    key, unrestricted
+) -> None:
+    """Each step of the compile that compares two facts as one quantity
+    compares them as the cell rule does: a dimension that restricts nothing
+    is no dimension, and a dimension that restricts is one. A step that
+    compared the dimensions as written would split a quantity that the next
+    step joins, and a part of it would drop (review of microcosm#1791)."""
+
+    entry = (_F22, 2022, _R)
+    bare = _toy_fact(
+        entry, "hi_01", 2, "congressional_district", "5001700US1501", bare=True
+    )
+
+    def with_income_range(value):
+        return {**bare, "dimensions": {**bare["dimensions"], "income_range": value}}
+
+    assert key(with_income_range(unrestricted)) == key(bare)
+    assert key(with_income_range("under_25k")) != key(bare)
 
 
 def test_capital_gains_share_family_refuses_two_national_totals() -> None:
@@ -7209,12 +7927,14 @@ def test_congressional_district_capital_gains_shares_conserve_the_control() -> N
     """Property: whatever the congressional-district package, the Table 1.4
     level and the feed order, no congressional-district capital-gains row
     ships at the country level or without the Schedule D bridge; each state
-    row is its share of the file's US row times the control; each state's
-    districts sum to that state row; and the states, and the districts, sum
-    to the control times the states' share of the US row, so never past the
-    control. Historic Table 2 rows drawn beside them divide by their own US
-    row, and every row names the denominator it used. The order is part of the
-    draw, so the result is order-free."""
+    row and each district row is its share of the file's US row times the
+    control, by one factor (the district rows nest in a state row on the
+    local surfaces, not in the compile, since row 4 retired with the feed
+    re-pin, microcosm#1760); and the states, and the districts, sum to the
+    control times their share of the US row, so never past the control. A
+    Historic Table 2 row drawn beside them, in a state that the file does not
+    give, divides by its own US row, and every row names the denominator it
+    used. The order is part of the draw, so the result is order-free."""
     pytest.importorskip("hypothesis")
     from hypothesis import given, settings
     from hypothesis import strategies as st
@@ -7250,7 +7970,7 @@ def test_congressional_district_capital_gains_shares_conserve_the_control() -> N
         ht2_state, ht2_rest = ht2
         ht2_us_id = "irs_soi.ty2022.historic_table_2.us.all.net_capital_gains_returns"
         ht2_state_id = (
-            "irs_soi.ty2022.historic_table_2.state_broad.hi.all."
+            "irs_soi.ty2022.historic_table_2.state_broad.ca.all."
             "net_capital_gains_returns"
         )
         facts = [
@@ -7265,8 +7985,8 @@ def test_congressional_district_capital_gains_shares_conserve_the_control() -> N
                 source_record_id=ht2_state_id,
                 measure_id=measure,
                 geography_level="state",
-                geography_id="0400000US15",
-                layout_record_set_id="irs_soi.ty2022.historic_table_2.state_broad.hi",
+                geography_id="0400000US06",
+                layout_record_set_id="irs_soi.ty2022.historic_table_2.state_broad.ca",
                 value=float(ht2_state),
             ),
         ]
@@ -7327,17 +8047,17 @@ def test_congressional_district_capital_gains_shares_conserve_the_control() -> N
             [*packaged_reference_facts(), *facts], allow_unaged_dollar_targets=True
         )
 
-        hawaii_ht2 = next(
+        california_ht2 = next(
             spec
             for spec in registry.specs
             if spec.metadata["ledger_source_record_id"] == ht2_state_id
         )
         assert math.isclose(
-            hawaii_ht2.value,
+            california_ht2.value,
             ht2_state * control / (ht2_state + ht2_rest),
             rel_tol=1e-12,
         )
-        assert hawaii_ht2.metadata["soi_share_total_source_record_id"] == ht2_us_id
+        assert california_ht2.metadata["soi_share_total_source_record_id"] == ht2_us_id
 
         cd = _congressional_district_capital_gains_specs(registry).values()
         by_level: dict[str, list] = {}
@@ -7363,12 +8083,19 @@ def test_congressional_district_capital_gains_shares_conserve_the_control() -> N
         state_by_fips = {
             spec.metadata["state_fips"]: spec.value for spec in by_level["state"]
         }
+        raw_districts = {
+            f"5001700US{fips}0{number}": float(value)
+            for (_postal, fips), pair in zip(
+                two_district_states, districts, strict=True
+            )
+            for number, value in enumerate(pair, start=1)
+        }
         district_totals: dict[str, float] = {}
         for spec in by_level["congressional_district"]:
             fips = spec.metadata["state_fips"]
+            raw = raw_districts[spec.metadata["ledger_geography_id"]]
+            assert math.isclose(spec.value, raw * factor, rel_tol=1e-12)
             district_totals[fips] = district_totals.get(fips, 0.0) + spec.value
-        for fips, total in district_totals.items():
-            assert math.isclose(total, state_by_fips[fips], rel_tol=1e-12)
 
         expected = control * sum(state_values.values()) / cd_us
         states_total = sum(state_by_fips.values())
@@ -7986,7 +8713,9 @@ _W2_RAW_R2_KEY = (
 )
 
 
-def test_age_targets_reads_a_restamped_w2_tips_amount_at_its_data_year() -> None:
+def test_age_targets_reads_a_restamped_w2_tips_amount_at_its_data_year(
+    reviewed_restamps,
+) -> None:
     # chronicle#117: the feed's ty2023 tips amount is the TY2020 workbook
     # cell stamped 2023. Its raw key names the 2020 artifact, so it must age
     # exactly as its honest ty2020 twin does (differential), not from 2023.
@@ -8066,7 +8795,9 @@ def test_restamp_shadow_guard_compares_state_agi_bands_per_state_and_measure() -
         )
 
 
-def test_compile_refuses_a_restamp_that_would_outrank_newer_data() -> None:
+def test_compile_refuses_a_restamp_that_would_outrank_newer_data(
+    reviewed_restamps,
+) -> None:
     # A truthful TY2021 tips fact would lose latest-vintage selection to the
     # TY2020 cell stamped 2023; the compile refuses rather than drop it.
     from microcosm.build.us_runtime.source_vintage import (
@@ -8582,7 +9313,11 @@ def test_soi_itemized_return_universe_sets_itemized_filter_for_income_targets() 
             assert specs[source_record_id].metadata["itemized_only"] == "true"
 
 
-def test_soi_qbi_historic_table_2_measures_are_not_direct_targets() -> None:
+def test_soi_qbi_historic_table_2_measures_bind_the_qbi_variable() -> None:
+    """Historic Table 2 names the QBI deduction qbi_amount/qbi_claims; since the
+    feed re-pin they bind the variable of the district file's QBI ids, so the
+    Historic Table 2 state row can be the parent of the district rows
+    (microcosm#1760)."""
     registry = compile_us_fiscal_target_registry(
         [
             *packaged_reference_facts(),
@@ -8608,12 +9343,14 @@ def test_soi_qbi_historic_table_2_measures_are_not_direct_targets() -> None:
         allow_unaged_dollar_targets=True,
     )
 
-    assert "irs_soi.ty2022.historic_table_2.us.all.qbi_amount" not in {
-        spec.name for spec in registry.specs
-    }
-    assert "irs_soi.ty2022.historic_table_2.us.all.qbi_claims" not in {
-        spec.name for spec in registry.specs
-    }
+    by_name = {spec.name: spec for spec in registry.specs}
+    for name, mode in (
+        ("irs_soi.ty2022.historic_table_2.us.all.qbi_amount", "sum"),
+        ("irs_soi.ty2022.historic_table_2.us.all.qbi_claims", "indicator_sum"),
+    ):
+        spec = by_name[name]
+        assert spec.metadata["source_variable"] == "qualified_business_income_deduction"
+        assert spec.metadata["measure_mode"] == mode
 
 
 def test__given_stale_soi_eitc_agi_bucket__then_it_is_not_a_hard_target() -> None:

@@ -1,17 +1,17 @@
 {
  "feeds": {
   "old": {
-   "name": "consumer_facts_us_41b2fb2.jsonl",
-   "sha256": "1d45a89c28177a95371b4cc4068d3657c7bf12bd8edad7c82fe25bf453f9ea07"
+   "name": "consumer_facts_us_13294b9.jsonl",
+   "sha256": "2e880fd33d8c6d0d96785552ccb92d4413ec6b0271ebe4bd01363a425c27720c"
   },
   "new": {
-   "name": "consumer_facts_us_e86a83b.jsonl",
-   "sha256": "24c64c99159bf517e41c66bc2de2ea84d1f84a998fcd7b4f650f5320e2f443f5"
+   "name": "consumer_facts_us_13294b9.jsonl",
+   "sha256": "9a5b1f9652fbef115e416cee9c263f9a0dff205fc7bad51e16758bb9ed29fac2"
   }
  },
  "rows": {
-  "old_rows": 40642,
-  "new_rows": 41458,
+  "old_rows": 62268,
+  "new_rows": 63084,
   "keys_only_in_old": [],
   "keys_only_in_new": [
    "ledger.aggregate_fact.v2:00465943105772041721a82a",
@@ -837,30 +837,12 @@
   "record_set_spec_hash_changes": {}
  },
  "feed_label_variants": {
-  "old": {
-   "age=age_20": {
-    "Age 20": 1,
-    "Female 20 years": 52
-   },
-   "age=age_21": {
-    "Age 21": 1,
-    "Female 21 years": 52
-   }
-  },
-  "new": {
-   "age=age_20": {
-    "Age 20": 1,
-    "Female 20 years": 52
-   },
-   "age=age_21": {
-    "Age 21": 1,
-    "Female 21 years": 52
-   }
-  }
+  "old": {},
+  "new": {}
  },
  "targets": {
-  "old_count": 33250,
-  "new_count": 33250,
+  "old_count": 28048,
+  "new_count": 28048,
   "same_order": true,
   "names_only_in_old": [],
   "names_only_in_new": [],
@@ -869,17 +851,17 @@
   "differences": []
  },
  "registry_version": {
-  "old": "b8d571e91c22",
-  "new": "b8d571e91c22"
+  "old": "129b1df58dee",
+  "new": "129b1df58dee"
  },
  "national_state_surface": {
   "old": {
-   "targets": 6102,
-   "version": "3aa2a0830e7d"
+   "targets": 6146,
+   "version": "5d9b9a958936"
   },
   "new": {
-   "targets": 6102,
-   "version": "3aa2a0830e7d"
+   "targets": 6146,
+   "version": "5d9b9a958936"
   }
  },
  "target_label_variants": {

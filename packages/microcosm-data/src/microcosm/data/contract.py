@@ -1090,9 +1090,17 @@ _UK_CERTIFICATION_PART_EVIDENCE_FILES: Mapping[str, str] = {
 #: Only new builds are validated (the assemblers call this contract), at the
 #: spec they are assembled under, so schema 1 has no path here.
 _UK_CERTIFICATION_SCORE_RECEIPT_FILE = "score_vs_reference.json"
-#: Schema 3 drops schema 2's HMAC-SHA256 ``attestation`` block; only new
-#: builds are validated, so schema 2 has no path here.
-_UK_RELEASE_CERTIFICATION_SCHEMA_VERSION = 3
+#: HMRC's ready-reckoner changes scored on the candidate
+#: (``microcosm.build.uk_runtime.reform_validation``), which certification
+#: schema 4 checked and records by digest.
+_UK_CERTIFICATION_REFORM_VALIDATION_FILE = "reform_validation.json"
+_UK_CERTIFICATION_REFORM_VALIDATION_FIELDS = frozenset(
+    {"filename", "sha256", "reform_ids"}
+)
+#: Schema 4 adds ``reform_validation``; schema 3 dropped schema 2's
+#: HMAC-SHA256 ``attestation`` block. Only new builds are validated, so
+#: earlier schemas have no path here.
+_UK_RELEASE_CERTIFICATION_SCHEMA_VERSION = 4
 _UK_CERTIFICATION_REFERENCE_FIELDS = frozenset(
     {"release", "build", "filename", "sha256", "built_with_model_package", "selection"}
 )
@@ -1371,6 +1379,8 @@ _UK_CERTIFICATION_REQUIRED_FIELDS = frozenset(
         "doctrine",
         "diagnostics_sha256",
         "score_receipt",
+        # The reform validation the certification checked (schema 4).
+        "reform_validation",
         "exclusions_evaluated_on",
         "shippable",
     }
@@ -3718,6 +3728,26 @@ def _check_uk_release_certification(
     _check_uk_certification_since_baseline(
         certification.get("since_baseline"), file=file, failures=failures
     )
+    reform_validation = certification.get("reform_validation")
+    reform_ids = (
+        reform_validation.get("reform_ids")
+        if isinstance(reform_validation, Mapping)
+        else None
+    )
+    if (
+        not isinstance(reform_validation, Mapping)
+        or set(reform_validation) != _UK_CERTIFICATION_REFORM_VALIDATION_FIELDS
+        or reform_validation.get("filename") != _UK_CERTIFICATION_REFORM_VALIDATION_FILE
+        or not isinstance(reform_ids, list)
+        or not reform_ids
+        or not all(isinstance(reform_id, str) and reform_id for reform_id in reform_ids)
+        or len(set(reform_ids)) != len(reform_ids)
+    ):
+        failures.append(
+            f"{file} reform_validation must name "
+            f"{_UK_CERTIFICATION_REFORM_VALIDATION_FILE!r}, its sha256 digest "
+            "and the ids of the reforms it scored, and nothing else."
+        )
     parent_spine = certification.get("parent_spine")
     parent_sha = (
         parent_spine.get("sha256") if isinstance(parent_spine, Mapping) else None
@@ -3865,9 +3895,10 @@ def _check_uk_certification_evidence_binding(
 ) -> None:
     """Bind every recorded evidence digest to the local file's actual bytes.
 
-    The certification records the part-report and score-receipt digests; a
-    release directory whose copies were removed or rewritten must refuse
-    here, not validate on the digest fields alone.
+    The certification records the part-report, score-receipt and
+    reform-validation digests; a release directory whose copies were
+    removed or rewritten must refuse here, not validate on the digest
+    fields alone.
     """
 
     parts = certification.get("parts")
@@ -3887,6 +3918,16 @@ def _check_uk_certification_evidence_binding(
             score_receipt.get("sha256") if isinstance(score_receipt, Mapping) else None,
         )
     )
+    reform_validation = certification.get("reform_validation")
+    bindings.append(
+        (
+            "reform_validation",
+            _UK_CERTIFICATION_REFORM_VALIDATION_FILE,
+            reform_validation.get("sha256")
+            if isinstance(reform_validation, Mapping)
+            else None,
+        )
+    )
     for owner, filename, recorded_sha in bindings:
         path = release_dir / filename
         if not path.is_file():
@@ -3897,8 +3938,9 @@ def _check_uk_certification_evidence_binding(
             continue
         if not isinstance(recorded_sha, str) or not _SHA256_RE.fullmatch(recorded_sha):
             # Refuse, never skip: the parts block is shape-checked elsewhere
-            # but score_receipt.sha256 is not, and a malformed digest must
-            # not leave its evidence file unbound.
+            # but the score receipt's and reform validation's digests are
+            # not, and a malformed digest must not leave its evidence file
+            # unbound.
             failures.append(
                 f"{_UK_RELEASE_CERTIFICATION_FILE} {owner}.sha256 is not a "
                 f"sha256 digest; {filename!r} cannot be bound."
@@ -3936,6 +3978,7 @@ def _check_uk_certification_manifest_binding(
         _UK_RELEASE_CERTIFICATION_FILE,
         *_UK_CERTIFICATION_PART_EVIDENCE_FILES.values(),
         _UK_CERTIFICATION_SCORE_RECEIPT_FILE,
+        _UK_CERTIFICATION_REFORM_VALIDATION_FILE,
     ):
         listed = _artifact_by_path(release_manifest, filename)
         if listed is None or not (
@@ -5016,7 +5059,9 @@ def _check_local_area_donor_reference(donor: Mapping, failures: list[str]) -> No
         )
 
 
-def _validate_local_area_release_dir(release_dir: Path, release_id: str) -> None:
+def _validate_local_area_release_dir(
+    release_dir: Path, release_id: str, *, data_checks: bool = True
+) -> None:
     """The non-default local-area release contract (microcosm#398).
 
     The artifact is calibrated to a local surface (population marginals +
@@ -5033,6 +5078,9 @@ def _validate_local_area_release_dir(release_dir: Path, release_id: str) -> None
     no revision. A US release must also record the package stage's
     stored-input check (its ``stored_inputs`` entry in ``gate_summary.json``),
     bound to its built-with engine and its microdata bytes (microcosm#1034).
+    Without ``data_checks`` the check results in ``gate_summary.json`` (that
+    each passed, and the US stored-input and SPM measurement checks) are left
+    to the build, which ran them when it finished.
     """
 
     failures: list[str] = []
@@ -5080,7 +5128,7 @@ def _validate_local_area_release_dir(release_dir: Path, release_id: str) -> None
     gate_path = release_dir / "gate_summary.json"
     if gate_path.is_file():
         gate_summary = _load_json(gate_path, failures)
-        if gate_summary is not None:
+        if gate_summary is not None and data_checks:
             _check_local_area_gates(gate_summary, failures)
             # The shared gate check above reads only the gates a summary
             # lists; the US lane must list these two (microcosm#1034, #1263).
@@ -7256,6 +7304,7 @@ def validate_release_dir(
     parent_h5: Path | str | None = None,
     artifact_root: Path | str | None = None,
     compatibility_wheels: tuple[Path | str, ...] = (),
+    data_checks: bool = True,
 ) -> list[str]:
     """Check a local release directory against its dataset-role contract.
 
@@ -7288,6 +7337,19 @@ def validate_release_dir(
     loader checks. It requires ``parent_h5``, ``artifact_root``, and the tested
     ``compatibility_wheels``. Pending local candidates have a separate validator
     and cannot pass this publication gate. Ordinary calibration stays on schema 6.
+
+    ``data_checks`` false leaves the checks of what the data shows to the
+    build, which ran them when it finished and recorded that it did
+    (:mod:`microcosm.data.build_checks`): the US critical-target set, the US
+    source-coverage diagnostics, the US stored-input check
+    (:func:`_check_us_stored_input_evidence`, which also holds the two
+    manifests' ``gate_evidence`` and ``stored_inputs`` blocks equal and the
+    build manifest's policyengine-us runtime to the built-with engine), and
+    a local-area release's check results in ``gate_summary.json``. The
+    upload checks run either way: the required files, both manifests and
+    the agreement the rest of the contract checks, and each file's SHA-256
+    value. A source enrichment, a compatibility recertification and a UK
+    dense release run their own contracts in full either way.
 
     TODO(#578 H5 household-count reconciliation): when the first modern UK
     exact-k release is actually cut, bind these manifest/diagnostic counts to
@@ -7412,7 +7474,9 @@ def validate_release_dir(
     if role == NON_DEFAULT_LOCAL_AREA_DATASET_ROLE:
         if release_id == _UK_DENSE_RELEASE_ID:
             return _validate_uk_dense_release_dir(release_dir, release_id)
-        _validate_local_area_release_dir(release_dir, release_id)
+        _validate_local_area_release_dir(
+            release_dir, release_id, data_checks=data_checks
+        )
         return []
 
     build_manifest: Mapping | None = None
@@ -7476,7 +7540,7 @@ def validate_release_dir(
                 _check_uk_exact_k_diagnostics_identity(
                     diagnostics, release_id, failures
                 )
-            if is_us_release(release_id):
+            if data_checks and is_us_release(release_id):
                 _check_us_critical_target_fit(diagnostics, failures)
 
     terminal_gate_path = release_dir / _UK_TERMINAL_GATE_REPORT_FILE
@@ -7570,7 +7634,7 @@ def validate_release_dir(
         failures,
     )
     _check_local_artifact_hashes(release_dir, release_manifest, failures)
-    if is_us_release(release_id):
+    if data_checks and is_us_release(release_id):
         _check_us_stored_input_evidence(
             release_dir,
             build_manifest=build_manifest,
@@ -7580,7 +7644,7 @@ def validate_release_dir(
         )
 
     source_coverage_path = release_dir / US_SOURCE_COVERAGE_DIAGNOSTICS_FILE
-    if is_us_release(release_id) and source_coverage_path.is_file():
+    if data_checks and is_us_release(release_id) and source_coverage_path.is_file():
         diagnostics = _load_json(source_coverage_path, failures)
         if diagnostics is not None:
             source_coverage_diagnostics = diagnostics
@@ -7811,7 +7875,9 @@ def _check_evidence_release_manifest(manifest: Mapping, failures: list[str]) -> 
             )
 
 
-def validate_evidence_release_dir(release_dir: Path | str) -> None:
+def validate_evidence_release_dir(
+    release_dir: Path | str, *, data_checks: bool = True
+) -> None:
     """Check a local EVIDENCE-tier release directory against its contract.
 
     The sibling of :func:`validate_release_dir` for the best-available
@@ -7833,6 +7899,13 @@ def validate_evidence_release_dir(release_dir: Path | str) -> None:
       everything that makes the artifact *auditable* (required files, build
       provenance with a clean git commit, artifact hashes, cross-manifest
       agreement) is enforced unchanged.
+
+    ``data_checks`` false leaves to the build, which ran them when it
+    finished (:mod:`microcosm.data.build_checks`), the critical-target fit
+    recomputed for the ``known_failures`` binding, the stored-input check
+    (with the manifests' agreement on the blocks it reads) and the
+    source-coverage diagnostics. ``known_failures`` must still carry
+    every failure the build manifest and the calibration diagnostics record.
 
     Scope (microcosm#506, "dense first"): the tier exists for the US
     national artifact. Non-default local-area releases and UK exact-k
@@ -8002,7 +8075,7 @@ def validate_evidence_release_dir(release_dir: Path | str) -> None:
             # never silently. Recompute the certified verdicts into a scratch
             # list and require each breach to be acknowledged in
             # known_failures (binding check below).
-            if us_checks:
+            if data_checks and us_checks:
                 _check_us_critical_target_fit(diagnostics, recomputed_critical_failures)
 
     if build_folder:
@@ -8014,7 +8087,7 @@ def validate_evidence_release_dir(release_dir: Path | str) -> None:
         failures,
     )
     _check_local_artifact_hashes(release_dir, release_manifest, failures)
-    if us_checks:
+    if data_checks and us_checks:
         _check_us_stored_input_evidence(
             release_dir,
             build_manifest=build_manifest,
@@ -8024,7 +8097,7 @@ def validate_evidence_release_dir(release_dir: Path | str) -> None:
         )
 
     source_coverage_path = release_dir / US_SOURCE_COVERAGE_DIAGNOSTICS_FILE
-    if us_checks and source_coverage_path.is_file():
+    if data_checks and us_checks and source_coverage_path.is_file():
         diagnostics = _load_json(source_coverage_path, failures)
         if diagnostics is not None:
             source_coverage_diagnostics = diagnostics

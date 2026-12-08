@@ -80,7 +80,8 @@ starts, since the emitter uploads the bundle. Before it starts the emitter,
 the build reads its version from `microcosm-emitter version` and does not
 start one older than 0.17.0. That release includes
 `parent_build_manifest.json` and `reform_validation.json`, which a release
-publication hands over when the release has them (only some US releases do),
+publication hands over when the release has them (some US releases, the UK
+national release and BE builds do),
 in the build's `calibration-diagnostics` submission to the collector; 0.16.0
 leaves both out. 0.16.0 added collector provenance
 on a promotion or withdrawal, so the emitter submits the `releases.json` the
@@ -190,9 +191,13 @@ checks refuse stays in the build directory, with a warning.
 The build manifest records the run's version 2 delivery summary: the run id,
 the destination, how many files the emitter attempted and committed, and the
 last error, or a disabled summary with its reason for a declared opt-out.
-`microcosm-publish-release-build` **refuses** a build that
-meant to stage and delivered nothing (`--allow-missing-staging` overrides); a
-declared `--no-staging` build publishes without the flag:
+The step that finishes a build (US certification, or the UK assemblers)
+**refuses** a build that meant to stage and delivered nothing; that step's
+`--allow-missing-staging` overrides it, and the build manifest records the
+override. `microcosm-publish-release-build` takes the same flag only for a
+build without that record: one made before builds recorded their checks, or
+a US certification whose final checks refused it after scoring. A declared
+`--no-staging` build needs no flag:
 
 ```bash
 python tools/build_us_fiscal_refresh_release.py \
@@ -516,7 +521,11 @@ the state population targets to the same estimates (microcosm#1528); see
 `--l2-basis chi_square` and `--mass-parametrization softmax` options (defaults:
 the historical `record` and `projection`) penalize distance from the design
 weights; see [penalized calibration toward the design weights](docs/calibration-l2-basis.md)
-for the algebra, the evidence and the measured frontier.
+for the algebra, the evidence and the measured frontier. The chain needs a
+donor release that carries `employer_sponsored_insurance_premiums`: its
+staging build transfers the column onto the ACS spine, and finalize grades it
+on the calibrated artifact with both ESI premium gates. See
+[ACS local releases](docs/us-esi-employer-premiums.md#acs-local-releases).
 
 National and ACS local-area builds now use the same typed calibration
 diagnostics writer, which publishes schema 9: the schema-8 document builders

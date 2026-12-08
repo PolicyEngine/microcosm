@@ -324,7 +324,7 @@ class TestShippedManifest:
         )
         assert len(manifest.compiled_families) == 32
         # 53, plus the 11 ed_fsa families of the 41b2fb2b feed (microcosm#1074),
-        # plus census_pep.v2025 of the e86a83bb feed (microcosm#1528).
+        # plus census_pep.v2025, the state age rows (microcosm#1528).
         assert len(manifest.reviewed_exclusions) == 65
 
     def test_wired_nipa_and_liheap_families_are_compiled(self) -> None:

@@ -1,6 +1,6 @@
 {
- "feed": "consumer_facts_us_e86a83b.jsonl",
- "feed_sha256": "24c64c99159bf517e41c66bc2de2ea84d1f84a998fcd7b4f650f5320e2f443f5",
+ "feed": "consumer_facts_us_13294b9.jsonl",
+ "feed_sha256": "9a5b1f9652fbef115e416cee9c263f9a0dff205fc7bad51e16758bb9ed29fac2",
  "families": {
   "bea_nipa.business_current_transfer_receipts": 1,
   "bea_nipa.defined_contribution_actual_contributions": 1,
@@ -43,7 +43,7 @@
   "census.popproj2023": 86,
   "census_acs.acs1_2023": 468,
   "census_pep.national_resident_population_age": 19,
-  "census_pep.v2024": 969,
+  "census_pep.v2024": 918,
   "census_pep.v2025": 816,
   "census_stc.individual_income_tax_collections": 46,
   "cms_aca.oep2024": 153,
@@ -68,17 +68,17 @@
   "hhs_acf_tanf.average_monthly_families": 55,
   "hhs_acf_tanf.average_monthly_recipients": 3,
   "hhs_acf_tanf.cash_assistance": 52,
-  "irs_soi.congressional_district_2022": 26880,
+  "irs_soi.congressional_district_2022": 46652,
   "irs_soi.filing_season_week47": 34,
   "irs_soi.form_w2_401k_elective_deferrals": 1,
   "irs_soi.form_w2_designated_roth_401k_contributions": 1,
-  "irs_soi.form_w2_social_security_tips": 6,
-  "irs_soi.historic_table_2": 6674,
+  "irs_soi.form_w2_social_security_tips": 3,
+  "irs_soi.historic_table_2": 8102,
   "irs_soi.roth_ira_contributions": 2,
   "irs_soi.state_2022": 4,
   "irs_soi.table_1_1": 160,
   "irs_soi.table_1_2": 7,
-  "irs_soi.table_1_4": 2320,
+  "irs_soi.table_1_4": 2800,
   "irs_soi.table_2_1": 39,
   "irs_soi.table_2_5": 472,
   "irs_soi.table_4_3": 18,
@@ -97,16 +97,5 @@
   "usda_snap.state_average_monthly_persons": 106,
   "usda_snap.state_benefits": 53
  },
- "dimension_value_label_variants": {
-  "age": {
-   "age_20": [
-    "Age 20",
-    "Female 20 years"
-   ],
-   "age_21": [
-    "Age 21",
-    "Female 21 years"
-   ]
-  }
- }
+ "dimension_value_label_variants": {}
 }

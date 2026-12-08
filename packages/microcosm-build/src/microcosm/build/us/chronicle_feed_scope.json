@@ -2,9 +2,9 @@
  "version": 1,
  "country": "us",
  "source_repo": "PolicyEngine/chronicle",
- "source_commit": "e86a83bbdb6194b7d871171005ce8c80cba6ebce",
- "rule": "The (record_set_id, period) pairs of the pinned feed consumer_facts_buildn_v9_4.jsonl, plus the 51 TY2023 Historic Table 2 state AGI-band record sets (irs_soi.ty2023.historic_table_2.state_agi.<st>, microcosm#940), plus the three BEA NIPA Table 7.8 line 17 (B4923C) record sets (bea_nipa.cy<year>.private_group_health_insurance, 2023 to 2025, microcosm#454), plus the 66 Federal Student Aid loan portfolio record sets of the six packages/ed_fsa packages (ed_fsa.*, chronicle#347, microcosm#1357), each one quarter-end month from 2025-12 to 2026-06 and built at 2026, the only year their manifests carry a file for, plus the 51 Census PEP Vintage 2025 state age-group record sets (census_pep.v2025.cy2024.state_resident_population_age_bands.<ff>, chronicle#417, microcosm#1528), each the July 1, 2024 estimate and built at 2024; each built from the named package with `chronicle build-bundle --year <build_year> --source <package>`.",
- "pair_count": 757,
+ "source_commit": "13294b93baf9f18d347312827de2f95e8c14a62d",
+ "rule": "The (record_set_id, period) pairs of the pinned feed consumer_facts_buildn_v9_4.jsonl, plus the 51 TY2023 Historic Table 2 state AGI-band record sets (irs_soi.ty2023.historic_table_2.state_agi.<st>, microcosm#940), plus the three BEA NIPA Table 7.8 line 17 (B4923C) record sets (bea_nipa.cy<year>.private_group_health_insurance, 2023 to 2025, microcosm#454), plus the 66 Federal Student Aid loan portfolio record sets of the six packages/ed_fsa packages (ed_fsa.*, chronicle#347, microcosm#1357), each one quarter-end month from 2025-12 to 2026-06 and built at 2026, the only year their manifests carry a file for, plus the 51 Census PEP Vintage 2025 state age-group record sets (census_pep.v2025.cy2024.state_resident_population_age_bands.<ff>, chronicle#417, microcosm#1528), each the July 1, 2024 estimate and built at 2024; each built from the named package with `chronicle build-bundle --year <build_year> --source <package>`. Re-pinned to Chronicle 13294b93 (chronicle#451, microcosm#1760): nine record sets carry their true tax year there, so their pairs take it (the congressional-district file, the four state_2022 US rows and the two IRA tables to TY2022, the W-2 401(k) and designated Roth tables to TY2020); the TY2023 copy of the W-2 tips table goes, because its TY2020 pair is in the scope; and the JCT tax expenditures for 2024 are the fiscal-year record set jct.tax_expenditures.fy2024. The 51 Census PEP Vintage 2025 pairs joined the scope at the same commit (microcosm#1528).",
+ "pair_count": 756,
  "runs": {
   "2020": [
    "packages/bea/nipa_total_wages_salaries",
@@ -3982,6 +3982,22 @@
    "build_year": 2024
   },
   {
+   "record_set_id": "irs_soi.ty2020.form_w2_401k_elective_deferrals",
+   "period_type": "tax_year",
+   "period_value": "2020",
+   "package_id": "soi-w2-statistics-2020",
+   "package": "packages/irs_soi/w2_statistics_2020",
+   "build_year": 2023
+  },
+  {
+   "record_set_id": "irs_soi.ty2020.form_w2_designated_roth_401k_contributions",
+   "period_type": "tax_year",
+   "period_value": "2020",
+   "package_id": "soi-w2-statistics-2020",
+   "package": "packages/irs_soi/w2_statistics_2020",
+   "build_year": 2023
+  },
+  {
    "record_set_id": "irs_soi.ty2020.form_w2_social_security_tips",
    "period_type": "tax_year",
    "period_value": "2020",
@@ -4004,6 +4020,14 @@
    "package_id": "soi-table-1-4",
    "package": "packages/irs_soi/table_1_4",
    "build_year": 2021
+  },
+  {
+   "record_set_id": "irs_soi.ty2022.congressional_district_2022.all_returns",
+   "period_type": "tax_year",
+   "period_value": "2022",
+   "package_id": "soi-congressional-district-2022",
+   "package": "packages/irs_soi/congressional_district_2022",
+   "build_year": 2023
   },
   {
    "record_set_id": "irs_soi.ty2022.historic_table_2.state_agi.ak",
@@ -5238,6 +5262,46 @@
    "build_year": 2022
   },
   {
+   "record_set_id": "irs_soi.ty2022.roth_ira_contributions.all_taxpayers",
+   "period_type": "tax_year",
+   "period_value": "2022",
+   "package_id": "soi-ira-roth-contributions-2022",
+   "package": "packages/irs_soi/ira_roth_contributions_2022",
+   "build_year": 2023
+  },
+  {
+   "record_set_id": "irs_soi.ty2022.state_2022.us.adjusted_gross_income",
+   "period_type": "tax_year",
+   "period_value": "2022",
+   "package_id": "soi-state-2022",
+   "package": "packages/irs_soi/state_2022",
+   "build_year": 2023
+  },
+  {
+   "record_set_id": "irs_soi.ty2022.state_2022.us.eitc_three_or_more_children_amount",
+   "period_type": "tax_year",
+   "period_value": "2022",
+   "package_id": "soi-state-2022",
+   "package": "packages/irs_soi/state_2022",
+   "build_year": 2023
+  },
+  {
+   "record_set_id": "irs_soi.ty2022.state_2022.us.eitc_three_or_more_children_returns",
+   "period_type": "tax_year",
+   "period_value": "2022",
+   "package_id": "soi-state-2022",
+   "package": "packages/irs_soi/state_2022",
+   "build_year": 2023
+  },
+  {
+   "record_set_id": "irs_soi.ty2022.state_2022.us.return_count",
+   "period_type": "tax_year",
+   "period_value": "2022",
+   "package_id": "soi-state-2022",
+   "package": "packages/irs_soi/state_2022",
+   "build_year": 2023
+  },
+  {
    "record_set_id": "irs_soi.ty2022.table_1_1",
    "period_type": "tax_year",
    "period_value": "2022",
@@ -5286,35 +5350,11 @@
    "build_year": 2022
   },
   {
-   "record_set_id": "irs_soi.ty2023.congressional_district_2022.all_returns",
+   "record_set_id": "irs_soi.ty2022.traditional_ira_contributions.all_taxpayers",
    "period_type": "tax_year",
-   "period_value": "2023",
-   "package_id": "soi-congressional-district-2022",
-   "package": "packages/irs_soi/congressional_district_2022",
-   "build_year": 2023
-  },
-  {
-   "record_set_id": "irs_soi.ty2023.form_w2_401k_elective_deferrals",
-   "period_type": "tax_year",
-   "period_value": "2023",
-   "package_id": "soi-w2-statistics-2020",
-   "package": "packages/irs_soi/w2_statistics_2020",
-   "build_year": 2023
-  },
-  {
-   "record_set_id": "irs_soi.ty2023.form_w2_designated_roth_401k_contributions",
-   "period_type": "tax_year",
-   "period_value": "2023",
-   "package_id": "soi-w2-statistics-2020",
-   "package": "packages/irs_soi/w2_statistics_2020",
-   "build_year": 2023
-  },
-  {
-   "record_set_id": "irs_soi.ty2023.form_w2_social_security_tips",
-   "period_type": "tax_year",
-   "period_value": "2023",
-   "package_id": "soi-w2-statistics-2020",
-   "package": "packages/irs_soi/w2_statistics_2020",
+   "period_value": "2022",
+   "package_id": "soi-ira-traditional-contributions-2022",
+   "package": "packages/irs_soi/ira_traditional_contributions_2022",
    "build_year": 2023
   },
   {
@@ -5726,46 +5766,6 @@
    "build_year": 2023
   },
   {
-   "record_set_id": "irs_soi.ty2023.roth_ira_contributions.all_taxpayers",
-   "period_type": "tax_year",
-   "period_value": "2023",
-   "package_id": "soi-ira-roth-contributions-2022",
-   "package": "packages/irs_soi/ira_roth_contributions_2022",
-   "build_year": 2023
-  },
-  {
-   "record_set_id": "irs_soi.ty2023.state_2022.us.adjusted_gross_income",
-   "period_type": "tax_year",
-   "period_value": "2023",
-   "package_id": "soi-state-2022",
-   "package": "packages/irs_soi/state_2022",
-   "build_year": 2023
-  },
-  {
-   "record_set_id": "irs_soi.ty2023.state_2022.us.eitc_three_or_more_children_amount",
-   "period_type": "tax_year",
-   "period_value": "2023",
-   "package_id": "soi-state-2022",
-   "package": "packages/irs_soi/state_2022",
-   "build_year": 2023
-  },
-  {
-   "record_set_id": "irs_soi.ty2023.state_2022.us.eitc_three_or_more_children_returns",
-   "period_type": "tax_year",
-   "period_value": "2023",
-   "package_id": "soi-state-2022",
-   "package": "packages/irs_soi/state_2022",
-   "build_year": 2023
-  },
-  {
-   "record_set_id": "irs_soi.ty2023.state_2022.us.return_count",
-   "period_type": "tax_year",
-   "period_value": "2023",
-   "package_id": "soi-state-2022",
-   "package": "packages/irs_soi/state_2022",
-   "build_year": 2023
-  },
-  {
    "record_set_id": "irs_soi.ty2023.table_1_1",
    "period_type": "tax_year",
    "period_value": "2023",
@@ -5846,14 +5846,6 @@
    "build_year": 2023
   },
   {
-   "record_set_id": "irs_soi.ty2023.traditional_ira_contributions.all_taxpayers",
-   "period_type": "tax_year",
-   "period_value": "2023",
-   "package_id": "soi-ira-traditional-contributions-2022",
-   "package": "packages/irs_soi/ira_traditional_contributions_2022",
-   "build_year": 2023
-  },
-  {
    "record_set_id": "irs_soi.ty2024.filing_season_week47.eitc_all_returns.amount",
    "period_type": "tax_year",
    "period_value": "2024",
@@ -5918,8 +5910,8 @@
    "build_year": 2029
   },
   {
-   "record_set_id": "jct.tax_expenditures.cy2024",
-   "period_type": "calendar_year",
+   "record_set_id": "jct.tax_expenditures.fy2024",
+   "period_type": "fiscal_year",
    "period_value": "2024",
    "package_id": "jct-tax-expenditures-2024",
    "package": "packages/jct/tax_expenditures_2024",
