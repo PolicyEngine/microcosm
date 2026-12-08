@@ -24523,21 +24523,32 @@ def test_each_release_solve_reads_the_stored_target_rows() -> None:
         and isinstance(node.func, ast.Name)
         and node.func.id == "_sample_supported_targets"
     ]
+    # One wrapper, built in a statement of its own: a solve call whose result
+    # _main keeps past the constraint-matrix drop names no function that
+    # reads the matrix (test_us_release_frees_after_last_use).
+    wrappers_built = [
+        node
+        for node in ast.walk(main_fn)
+        if isinstance(node, ast.Assign)
+        and ast.unparse(node) == "stored_target_rows = _stored_target_rows(target_rows)"
+    ]
 
+    assert len(wrappers_built) == 1
+    [wrapper_built] = wrappers_built
     assert len(solves) == 3
     for solve in solves:
         keywords = {
             keyword.arg: ast.unparse(keyword.value) for keyword in solve.keywords
         }
-        assert keywords.get("target_rows") == "_stored_target_rows(target_rows)", (
-            solve.func.id
-        )
+        assert keywords.get("target_rows") == "stored_target_rows", solve.func.id
+        assert "_stored_target_rows" not in ast.unparse(solve), solve.func.id
     assert [ast.unparse(target) for target in rows_loaded.targets] == [
         "(target_frame, target_rows, registry, compilation)"
     ]
     assert (
         rows_loaded.lineno
         < sample_narrowing.lineno
+        < wrapper_built.lineno
         < min(solve.lineno for solve in solves)
     )
     sample_keywords = {
