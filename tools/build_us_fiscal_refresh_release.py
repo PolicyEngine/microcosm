@@ -11211,7 +11211,9 @@ def _materialize_target_frame(
 
     With ``target_rows``, every household column written here is also added
     to it as a sparse row, in write order: the base pass's columns batch by
-    batch, then one row per requested JCT reform, in the reform loop's order.
+    batch (all households in one batch when the pool compiled them), then one
+    row per requested JCT reform, in the reform loop's order. The rows are the
+    same either way.
     """
     if (
         target_materialization_cache_dir is not None
@@ -11318,15 +11320,23 @@ def _materialize_target_frame(
             entity: base_frame.table(entity).copy() for entity in base_frame.entities
         }
         hh = materialized["household"]
+        if target_rows is not None:
+            # The pool placed every household's base columns, so they go to
+            # the rows as one batch, in the serial loop's column order.
+            target_rows.add_batch(np.arange(n_households), base_columns)
         for column in tuple(base_columns):
             hh[column] = base_columns.pop(column)
         del base_columns
         base_income_tax_household = hh["income_tax"].to_numpy(dtype=np.float64)
         # In the serial loop's order, which is the columns' order.
         for reform_spec in requested_reforms:
-            hh[reform_spec.measure] = (
+            jct_values = (
                 reform_values.pop(reform_spec.measure) - base_income_tax_household
             )
+            hh[reform_spec.measure] = jct_values
+            if target_rows is not None:
+                target_rows.add_row(reform_spec.measure, jct_values)
+            del jct_values
         jct_reform_families_simulated = len(to_compile)
 
     target_frame = Frame(
