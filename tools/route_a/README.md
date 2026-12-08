@@ -125,7 +125,6 @@ Its settings:
 | --- | --- |
 | `SAMPLE_BASE_H5`, `SAMPLE_BASE_SHA` | The base H5 to sample and its sha256, both required. The input check hashes it before any stage. |
 | `SAMPLE_FRACTION`, `SAMPLE_SEED` | The fraction of source households drawn (default `0.05`) and the draw's seed (default `0`). |
-| `SAMPLE_RAM_GIB` | The free memory the sampler, the dry run and the release wait for, in GiB: 8 by default, from 1 to 28. It replaces `RELEASE_RAM_GIB`, which the example sets for full builds. The prefetch waits for the smaller of 12 GiB and this. |
 | `SAMPLE_DRAWN_RECEIPT`, `SAMPLE_DRAWN_SHA` | Together, a sample another run drew: its `sample_receipt.json` and the sha256 of the sampled H5 beside it. The run then draws none and builds on that sample (see "Comparing two commits"). |
 
 The run:
@@ -153,7 +152,10 @@ The run:
   other build's, and the dry run reads the release's own ID;
 - runs no base preflight, never stages (it sets `ROUTE_A_STAGING=0`, whatever
   the settings say) and refuses `ROUTE_A_CERTIFY=1`;
-- stops every stage whose processes' resident memory passes 28 GiB;
+- stops each stage at the memory budget, as a full build does (24 GiB on a
+  32 GiB machine by default), and waits for free memory only before a stage
+  that runs a pooled stage, as a full build does (none does in a sample run
+  today);
 - keeps its stages in `sample-<12-character-commit>` beside the full build's
   `run-<12-character-commit>`, so the two never share an accepted stage;
 - stops at the build record with `ROUTE_A_SAMPLED.json`, which names the
@@ -161,9 +163,9 @@ The run:
   receipt with their sha256, the build directory and record, whether the
   build failed its release gates, the result of the dry run that checked the
   build, as recorded in `<run>/release-dry-run.result` when its release
-  started (or that none did, with `ROUTE_A_DRY_RUN=0`), the memory
-  settings, and `sample_drawn_by_this_run`, false when the run built on a
-  sample another run drew. It exits 0, or 3 when the build failed its release
+  started (or that none did, with `ROUTE_A_DRY_RUN=0`), and
+  `sample_drawn_by_this_run`, false when the run built on a sample another
+  run drew. The build record holds the memory budget the release read. It exits 0, or 3 when the build failed its release
   gates.
 
 The release records the sample in its build record, and certification refuses
@@ -195,7 +197,8 @@ the diagnostic values:
 ```
 
 Each side is a 5% national run, a data build: it reads the inputs the
-settings name, uses up to 28 GiB of memory, and takes hours. The command:
+settings name, uses up to the memory budget (24 GiB on a 32 GiB machine by
+default), and takes hours. The command:
 
 - runs the before commit in `<out>/before`: the worktree route_a.sh uses for
   that commit (`$WT_ROOT/microcosm-route-a-<12 digits>`, made if missing),
@@ -470,36 +473,63 @@ rule](../../docs/us-release-build-rule.md#target-compilation-in-the-worker-pool)
 and runs each of its five population-wide input runs in a pool sized when
 the run starts ([the same rule](../../docs/us-release-build-rule.md#input-runs-in-the-worker-pool));
 `MICROCOSM_BUILD_ENGINE_WORKERS` in `route_a.env` (a number of workers, or
-`serial`) overrides both, and the driver exports it. The stage's
-110 GiB RSS cap counts the workers too. The formula keeps the release
-process's footprint when compilation starts, the base target columns it
-fills, 1 GiB for results waiting and the workers' caps within the memory
-budget, and for an input run the release process's footprint when the run
-starts, 1 GiB for the run's results and the workers' caps. The budget is
-75% of the machine's memory by default (96 GiB on the 128 GiB build Mac);
-on a machine over about 147 GiB, `MICROCOSM_MEMORY_BUDGET=100GiB` keeps
-that within the limit, as for certification below. A count set in the
-variable is not held to the budget, with each worker capped at 6 GiB or
-more, so it can plan past it. Target compilation starts no more workers
-than units may run at once (10 at 2,000-household batches), whatever the
-count; an input run starts as many workers as the count, up to its number
-of household batches, so a count above what the budget fits can take an
-input run past the stage's 110 GiB cap.
+`serial`) overrides both, and the driver exports it. The supervisor stops
+the stage when its processes' footprint, the workers' included, passes the
+memory budget (below). The formula keeps the release process's footprint
+when compilation starts, the base target columns it fills, 1 GiB for results
+waiting and the workers' caps within the memory budget, and for an input run
+the release process's footprint when the run starts, 1 GiB for the run's
+results and the workers' caps. A count set in the variable is not held to the
+budget, with each worker capped at 6 GiB or more, so it can plan past it.
+Target compilation starts no more workers than units may run at once (10 at
+2,000-household batches), whatever the count; an input run starts as many
+workers as the count, up to its number of household batches, so a count above
+what the budget fits can take an input run past the budget, and the
+supervisor then stops the stage.
 
-Every stage runs through the supervisor's admission check and limits:
+Every stage runs through the supervisor's admission check and limits. No
+stage has a memory figure of its own (tracker task 2.6 · 4):
 
-| Stage | RSS cap (GiB) | RAM admission (GiB) | Disk admission (GiB) | Wall limit (seconds) | CPU limit (seconds) |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| prefetch | 16 | 12 (with `--sample`, at most `SAMPLE_RAM_GIB`) | 26 | 10800 | 20000 |
-| base | 100 | 80 | max(26, 70 − checkpoint GiB) | 21600 | 64800 |
-| sample | 28 | `SAMPLE_RAM_GIB` (default: 8) | 10 | 7200 | 14400 |
-| gate preflights | 24 | 16 | 22 | 3600 | 7200 |
-| release-dry-run | 110 (28 with `--sample`) | `RELEASE_RAM_GIB` (example: 50; `SAMPLE_RAM_GIB` with `--sample`) | 22 | 14400 | 50000 |
-| release | 110 (28 with `--sample`) | `RELEASE_RAM_GIB` (example: 50; `SAMPLE_RAM_GIB` with `--sample`) | 45 | `RELEASE_WALL_SECONDS` (example: 345600) | 2000000 |
-| probe-sample | 16 | 8 | 10 | 7200 | 14400 |
-| probe | 64 | 32 | 10 | 172800 | 800000 |
-| certify | 110 | `RELEASE_RAM_GIB` (example: 50) | 45 | `CERTIFY_WALL_SECONDS` (default: 345600) | 2000000 |
-| publisher preflight | 24 | 16 | 22 | 7200 | 14400 |
+- The supervisor reads the memory budget, `MICROCOSM_MEMORY_BUDGET` (75% of
+  memory by default; 96 GiB on the 128 GiB build Mac, 24 GiB on a 32 GiB
+  machine), from the stage's environment when the stage starts, and stops the
+  stage (refusal `MEMORY_BUDGET`) when its processes' memory footprints,
+  summed, pass it. Each process's footprint is what the worker pool's own
+  caps read (`worker_pool.process_memory_bytes`: on macOS the physical
+  footprint, which counts compressed pages; on Linux resident memory plus
+  swap), or its resident memory where that cannot be read. A budget setting
+  that is not one stops the stage before it starts (refusal
+  `MEMORY_BUDGET_SETTING`).
+- A stage whose command runs a pooled stage on the pool planner
+  (`microcosm.build.pool_planner`) first waits for free memory for that
+  pool's main process and one worker, as the planner plans them, at most the
+  budget: today certify and the probe, for post-export scoring. The pool
+  starts its other workers as memory frees up. Every other stage starts
+  without waiting for memory. `tools/route_a/stage_memory.py` gives the
+  figure, from the build worktree's planner and cost model: certification
+  is planned at the batch size its build recorded, the probe at its own
+  2,000, and the release and its dry run at `RELEASE_EXTRA_ARGS`'s
+  `--maximum-microsim-batch-size`. A pooled stage the planner adds to a
+  command's run (by its telemetry pipeline and run kind) makes that stage wait
+  with no change to the driver.
+- Before its first stage, the driver plans every pooled stage the run will
+  start, logs the budget and each plan, and refuses the run with the
+  planner's refusal when the planner refuses one.
+- A settings file that sets `RELEASE_RAM_GIB` or `SAMPLE_RAM_GIB`, the free
+  memory earlier drivers waited for, is refused.
+
+| Stage | Disk admission (GiB) | Wall limit (seconds) | CPU limit (seconds) |
+| --- | ---: | ---: | ---: |
+| prefetch | 26 | 10800 | 20000 |
+| base | max(26, 70 − checkpoint GiB) | 21600 | 64800 |
+| sample | 10 | 7200 | 14400 |
+| gate preflights | 22 | 3600 | 7200 |
+| release-dry-run | 22 | 14400 | 50000 |
+| release | 45 | `RELEASE_WALL_SECONDS` (example: 345600) | 2000000 |
+| probe-sample | 10 | 7200 | 14400 |
+| probe | 10 | 172800 | 800000 |
+| certify | 45 | `CERTIFY_WALL_SECONDS` (default: 345600) | 2000000 |
+| publisher preflight | 22 | 7200 | 14400 |
 
 The certify stage runs the post-export stages' baseline passes itself and
 their reform passes in a pool of worker processes, which the pooled-stage
@@ -510,23 +540,18 @@ planner plans a measured peak 25% above it; until a certification measures poole
 it plans 6 GiB for the certifying process and, per worker, 6 GiB for the
 2,000-household batches this config sets (`--maximum-microsim-batch-size
 2000`) and 8 GiB for larger ones. With those figures, on a machine under
-16 GiB certification of such a build refuses to start without the variable.
-The stage's 110 GiB RSS cap counts the workers too, and the worker plan is
-not sized to it. With those figures the plan's peak is 6 GiB for the
-certifying process plus 6 GiB per worker (96 GiB for 15 workers on the
-128 GiB build Mac; 16 workers plan 102 GiB, 17 plan 108 GiB). Each worker's
-cap, though, is (memory budget − 6 GiB) ÷ workers, at least 6 GiB, so the
-certifying process's 6 GiB and the workers' caps together come to the memory
-budget, 75% of the machine's memory by default, whatever the worker count. On
-a machine over about 147 GiB the default is more than 110 GiB (144 GiB on a
-192 GiB machine); `MICROCOSM_MEMORY_BUDGET=100GiB` in `route_a.env` keeps it
-within the limit. Setting
-`MICROCOSM_POST_EXPORT_WORKERS` to 16 or fewer where the planner gives more
-(about 144 GiB and 18 usable cores or more) keeps the plan at 102 GiB or
-less, leaving 8 GiB of the limit for what the plan does not count (17
-workers, at 108 GiB, would leave 2 GiB); workers that grow toward their caps
-can still reach the limit, and the supervisor then stops the stage. Sizing the plan to the stage's limit is
-task 2.6 · 4. The 6 GiB for the certifying process is a plan, not a
+16 GiB certification of such a build refuses to start without the variable,
+and the driver refuses a run that would certify before its first stage. The
+stage waits for 12 GiB of free memory, the certifying process and one
+worker. The plan's peak is 6 GiB for the certifying process plus 6 GiB per
+worker (96 GiB for 15 workers on the 128 GiB build Mac). Each worker's cap is
+(memory budget − 6 GiB) ÷ workers, at least 6 GiB, so the certifying
+process's 6 GiB and the workers' caps together come to the memory budget, the
+supervisor's limit for the stage, whatever the worker count the planner
+chooses. A count set in `MICROCOSM_POST_EXPORT_WORKERS` above what the budget
+fits plans past it, and a certifying process that grows past its planned
+6 GiB while the workers near their caps can pass the budget; the supervisor
+then stops the stage. The 6 GiB for the certifying process is a plan, not a
 full-size measurement (a 12% subsample at 5,000-household batches gave 4.05
 GiB): the certifying process runs every
 baseline pass before the workers start, and nothing has yet measured what
@@ -535,20 +560,25 @@ it also holds every stage's own baseline values). Each run's manifests record
 it: the `post_export_scoring` `execution` record holds the process's
 footprint when the workers started.
 
-The driver waits up to `RESOURCE_WAIT_HOURS` (example: 12) for admission and
-retries a supervisor admission race every five minutes. Every config includes
-a 20 GiB disk floor that must persist for 180 seconds before `DISK_FLOOR` kills
-the process group. The supervisor also enforces RSS, wall, CPU, a 2 GiB size
-limit for its own output directory and a 512 MiB child-log limit. The output
+The driver waits up to `RESOURCE_WAIT_HOURS` (example: 12) for the free
+memory and disk a stage's config names, and retries a supervisor admission
+race every five minutes. Every config includes a 20 GiB disk floor that must
+persist for 180 seconds before `DISK_FLOOR` kills the process group. The
+supervisor also enforces the memory budget, wall, CPU, a 2 GiB size limit for
+its own output directory and a 512 MiB child-log limit. The output
 directory limit does not count the build's separate artifacts/checkpoints.
 
 For each local attempt, the driver writes `<stage>-config.json` and the
-supervisor records admission. Admitted launches also record `COMMAND.json`,
-`PID.json`, heartbeat, result and child-log files under `<stage>-sup/`;
-refused admission writes a result without launching the command.
-The sampler appends process-tree RSS/CPU,
-available RAM, swap and disk to `<stage>.series.csv` every 30 seconds until a
-result appears or the supervisor disappears. These resource records stay local.
+supervisor records admission, with the memory budget it read. Admitted
+launches also record `COMMAND.json`, `PID.json`, heartbeat, result and
+child-log files under `<stage>-sup/`; the heartbeat and the result hold the
+peak footprint (`peak_footprint_bytes`), the peak resident memory
+(`peak_rss_bytes`) and the budget (`memory_budget_bytes`). Refused admission
+writes a result without launching the command. The sampler appends the
+process tree's resident memory, footprint and CPU, available RAM, swap and
+disk to `<stage>.series.csv` every 30 seconds until a result appears or the
+supervisor disappears; a series an earlier sampler wrote with other columns
+is moved aside first. These resource records stay local.
 
 On restart, accepted stages are skipped; a result with `refusal: null` and an
 allowed return code can be accepted without rerunning. A live prior supervisor

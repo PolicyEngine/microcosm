@@ -65,6 +65,8 @@ def _stage_memory() -> types.ModuleType:
     )
     assert specification is not None and specification.loader is not None
     module = importlib.util.module_from_spec(specification)
+    # Dataclasses look their module up in sys.modules while they are made.
+    sys.modules[specification.name] = module
     specification.loader.exec_module(module)
     return module
 
@@ -155,8 +157,7 @@ def test_certification_plans_at_the_batch_size_its_build_recorded(
         "certify",
         "--build-record",
         str(record),
-        "--release-args",
-        "--maximum-microsim-batch-size 1000",
+        "--release-args=--maximum-microsim-batch-size 1000",
     )
     assert returncode == 0, err
     expected = _parent_and_one_worker(_planned(maximum_batch_size=maximum_batch_size))
@@ -185,7 +186,7 @@ def test_without_a_build_record_the_release_arguments_give_the_batch_size(
     the release will record: the last --maximum-microsim-batch-size in
     RELEASE_EXTRA_ARGS, split into words as the driver splits it."""
     returncode, out, err = _run(
-        capsys, "admission", "certify", "--release-args", release_arguments
+        capsys, "admission", "certify", f"--release-args={release_arguments}"
     )
     assert returncode == 0, err
     expected = _parent_and_one_worker(_planned(maximum_batch_size=maximum_batch_size))
@@ -197,8 +198,7 @@ def test_a_batch_size_that_is_not_a_whole_number_is_refused(capsys) -> None:
         capsys,
         "admission",
         "certify",
-        "--release-args",
-        "--maximum-microsim-batch-size lots",
+        "--release-args=--maximum-microsim-batch-size lots",
     )
     assert returncode == 1
     assert out == ""
@@ -210,8 +210,7 @@ def test_the_probe_plans_at_its_own_batch_size(capsys) -> None:
         capsys,
         "admission",
         "probe",
-        "--release-args",
-        "--maximum-microsim-batch-size 5000",
+        "--release-args=--maximum-microsim-batch-size 5000",
     )
     assert returncode == 0, err
     expected = _parent_and_one_worker(_planned(maximum_batch_size=2_000))
@@ -247,8 +246,7 @@ def test_a_pooled_stage_of_a_stage_s_run_makes_it_wait(capsys, monkeypatch) -> N
         capsys,
         "admission",
         "release",
-        "--release-args",
-        "--maximum-microsim-batch-size 2000",
+        "--release-args=--maximum-microsim-batch-size 2000",
     )
     assert returncode == 0, err
     # No run has measured it, so the planner plans its interim figures.
@@ -329,8 +327,7 @@ def test_the_check_prints_the_budget_and_each_pooled_stage_s_plan(capsys) -> Non
         "release-dry-run",
         "release",
         "certify",
-        "--release-args",
-        "--maximum-microsim-batch-size 2000",
+        "--release-args=--maximum-microsim-batch-size 2000",
     )
     assert returncode == 0, err
     assert out.splitlines() == [

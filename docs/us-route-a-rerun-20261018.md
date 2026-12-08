@@ -150,10 +150,14 @@ that decision is outstanding.
   whole-base, national/state target surface and batch size 2000. The original
   d122 text described the first release; confirm this remains the intended
   configuration for the rerun.
-- `RELEASE_RAM_GIB=50`, `RELEASE_WALL_SECONDS=345600`,
-  `RESOURCE_WAIT_HOURS=12` and batch size 2000: inherited admission/budget
-  settings, unmeasured on the new commit and current load. The 110 GiB RSS
-  cap remains enforced.
+- `RELEASE_WALL_SECONDS=345600`, `RESOURCE_WAIT_HOURS=12` and batch size
+  2000: inherited settings, unmeasured on the new commit and current load.
+  The template no longer sets `RELEASE_RAM_GIB`, the free memory the release
+  waited for (50 GiB then), which the driver now refuses: since tracker task
+  2.6 · 4 the release waits for no free memory of its own, and the supervisor
+  stops every stage at the memory budget, `MICROCOSM_MEMORY_BUDGET` (75% of
+  memory by default), where it stopped the release at 110 GiB of resident
+  memory then.
 - Staging: `ROUTE_A_STAGING=1`; destination explicitly
   `policyengine/populace-us-staging`. Check runtime helper access and dashboard
   delivery on launch day. Do not fetch/store credentials during preparation.

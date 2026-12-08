@@ -152,8 +152,13 @@ def _write_configs(
         "RELEASE_EXTRA_ARGS": "--maximum-microsim-batch-size 5000",
         "STAGE_MEMORY": str(ROUTE_A_TOOLS / "stage_memory.py"),
     }
+    source = _driver_source()
     script = "set -u\n" + _shell_settings(settings) + _driver_helpers()
-    script += _function("stage_memory_bytes") + "\n" + _function("write_config") + "\n"
+    # write_config's own Python has lines that start with a brace, so it is
+    # read from the line that starts stage_memory_bytes to stage_done.
+    script += source[
+        source.index("stage_memory_bytes() {") : source.index("stage_done() {")
+    ]
     script += calls
     return _run_script(script, {**BUILD_MAC, **(environment or {})}), run
 
@@ -318,8 +323,7 @@ def test_the_driver_plans_every_pooled_stage_the_run_will_start(
         "/fixture/worktree",
         "check",
         *stages,
-        "--release-args",
-        "--maximum-microsim-batch-size 2000",
+        "--release-args=--maximum-microsim-batch-size 2000",
     ]
     assert "certify: a plan" in (tmp_path / "route_a.log").read_text()
 

@@ -469,7 +469,8 @@ offline, and leaves publication to Max.
 `route_a.sh --sample` builds no base: it draws a household sample of the base
 H5 `SAMPLE_BASE_H5` names (`SAMPLE_BASE_SHA` pins it) and builds the release
 on it with `--sample-receipt`, without staging and with every stage stopped
-above 28 GiB of memory, then stops at the build record with
+at the memory budget (24 GiB on a 32 GiB machine by default), then stops at
+the build record with
 `ROUTE_A_SAMPLED.json`. The build's ID begins `populace-us-2024-sample-`, as
 the release requires of a sample build. Certification refuses such a build.
 To check that a change leaves the 5% national run's outputs byte-identical,

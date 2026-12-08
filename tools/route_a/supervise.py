@@ -3,12 +3,25 @@
     python supervise.py <new-output-dir> <config.json>
 
 The config names ``argv``, ``cwd``, ``env`` and ``limits`` (wall_seconds,
-cpu_seconds, rss_bytes, output_bytes, log_bytes, disk_floor_bytes,
-disk_admission_bytes, available_ram_admission_bytes). The output directory must
-not exist. The child runs in its own process group; on a breached limit the
-supervisor kills exactly that group. It writes ADMISSION.json, COMMAND.json, a
-HEARTBEAT.json every 15 seconds and RESULT.json; it never prints or records
-row values, and the child's log is capped, not parsed.
+cpu_seconds, output_bytes, log_bytes, disk_floor_bytes,
+disk_floor_persist_seconds, disk_admission_bytes,
+available_ram_admission_bytes). The output directory must not exist. The child
+runs in its own process group; on a breached limit the supervisor kills
+exactly that group. It writes ADMISSION.json, COMMAND.json, a HEARTBEAT.json
+every 15 seconds and RESULT.json; it never prints or records row values, and
+the child's log is capped, not parsed.
+
+Its memory limit is the build's memory budget (tracker task 2.6 · 4): what
+``microcosm.build.host_resources.resource_budget`` reads from
+``MICROCOSM_MEMORY_BUDGET`` in the child's environment when the stage starts,
+75% of memory by default. The supervisor stops the stage when its processes'
+memory footprints, summed, pass it: each process's footprint as the worker
+pool's own caps read it (``microcosm.build.worker_pool.process_memory_bytes``:
+on macOS the physical footprint, which counts compressed pages; on Linux
+resident memory plus swap), or its resident memory where that cannot be read.
+Resident memory alone falls when the system compresses or swaps pages out, so
+it would let a stage pass the budget. The heartbeat and the result record the
+peak footprint and, beside it, the peak resident memory.
 """
 
 from __future__ import annotations
@@ -24,15 +37,22 @@ from pathlib import Path
 
 import psutil
 
-# Free memory is read the build's one way (microcosm.build.host_resources),
-# loaded from its file rather than through the microcosm.build package, which
-# would load numpy and pandas into a process that runs beside every stage
+# Free memory, the memory budget and each process's footprint are read the
+# build's way (microcosm.build.host_resources and worker_pool), loaded from
+# their files rather than through the microcosm.build package, which would
+# load numpy and pandas into a process that runs beside every stage
 # (tools/load_host_resources.py).
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from load_host_resources import load_host_resources  # noqa: E402
+from load_host_resources import load_build_module  # noqa: E402
 
 del sys.path[0]
-host_resources = load_host_resources()
+host_resources = load_build_module("host_resources")
+worker_pool = load_build_module("worker_pool")
+
+#: The refusal for a stage whose processes pass the memory budget.
+MEMORY_BUDGET = "MEMORY_BUDGET"
+#: The refusal for a budget setting that is not one.
+MEMORY_BUDGET_SETTING = "MEMORY_BUDGET_SETTING"
 
 
 def _tree_size(root: Path) -> int:
@@ -46,11 +66,51 @@ def _tree_size(root: Path) -> int:
     return total
 
 
+def _tree_memory(members: list[psutil.Process]) -> tuple[int, int, float]:
+    """The processes' summed memory footprint and resident memory, in bytes,
+    and their CPU seconds; a process that has gone counts nothing."""
+    footprint = 0
+    resident = 0
+    cpu = 0.0
+    for member in members:
+        try:
+            member_resident = member.memory_info().rss
+            times = member.cpu_times()
+        except psutil.Error:
+            continue
+        member_footprint = worker_pool.process_memory_bytes(member.pid)
+        footprint += member_resident if member_footprint is None else member_footprint
+        resident += member_resident
+        cpu += times.user + times.system
+    return footprint, resident, cpu
+
+
 def main() -> int:
     out = Path(sys.argv[1])
     config = json.loads(Path(sys.argv[2]).read_text())
     limits = config["limits"]
     out.mkdir(parents=True, exist_ok=False)
+    env = {**os.environ, **config.get("env", {})}
+    env.pop("UV_FROZEN", None)
+
+    try:
+        budget = host_resources.resource_budget(env)
+    except host_resources.HostResourcesError as error:
+        (out / "RESULT.json").write_text(
+            json.dumps(
+                {
+                    "status": "FAIL",
+                    "returncode": None,
+                    "refusal": MEMORY_BUDGET_SETTING,
+                    "error": str(error),
+                    "release_acceptance": False,
+                },
+                indent=1,
+            )
+            + "\n"
+        )
+        return 1
+    budget_bytes = budget.memory_budget_bytes
 
     available = host_resources.available_memory_bytes()
     free = shutil.disk_usage(out).free
@@ -65,6 +125,7 @@ def main() -> int:
                 "observed_available_ram_bytes": available,
                 "observed_free_disk_bytes": free,
                 "limits": limits,
+                "memory_budget": budget.record(),
                 "authorization": config.get("authorization"),
                 "automatic_retry": False,
             },
@@ -91,9 +152,8 @@ def main() -> int:
         )
         + "\n"
     )
-    env = {**os.environ, **config.get("env", {})}
-    env.pop("UV_FROZEN", None)
     start = time.monotonic()
+    peak_footprint = 0
     peak_rss = 0
     cpu = 0.0
     reason = None
@@ -117,16 +177,10 @@ def main() -> int:
             while child.poll() is None:
                 try:
                     root = psutil.Process(child.pid)
-                    members = [root, *root.children(recursive=True)]
-                    rss = 0
-                    cpu_now = 0.0
-                    for member in members:
-                        try:
-                            rss += member.memory_info().rss
-                            times = member.cpu_times()
-                            cpu_now += times.user + times.system
-                        except psutil.Error:
-                            pass
+                    footprint, rss, cpu_now = _tree_memory(
+                        [root, *root.children(recursive=True)]
+                    )
+                    peak_footprint = max(peak_footprint, footprint)
                     peak_rss = max(peak_rss, rss)
                     cpu = max(cpu, cpu_now)
                 except psutil.Error:
@@ -139,8 +193,8 @@ def main() -> int:
                     reason = "WALL"
                 elif cpu > limits["cpu_seconds"]:
                     reason = "CPU"
-                elif peak_rss > limits["rss_bytes"]:
-                    reason = "RSS"
+                elif peak_footprint > budget_bytes:
+                    reason = MEMORY_BUDGET
                 elif output_bytes > limits["output_bytes"]:
                     reason = "OUTPUT"
                 elif log_bytes > limits["log_bytes"]:
@@ -162,7 +216,9 @@ def main() -> int:
                                 "pid": child.pid,
                                 "wall_seconds": wall,
                                 "cpu_seconds": cpu,
+                                "peak_footprint_bytes": peak_footprint,
                                 "peak_rss_bytes": peak_rss,
+                                "memory_budget_bytes": budget_bytes,
                                 "output_bytes": output_bytes,
                                 "log_bytes": log_bytes,
                                 "free_disk_bytes": free_now,
@@ -186,7 +242,9 @@ def main() -> int:
                 "refusal": reason,
                 "wall_seconds": time.monotonic() - start,
                 "cpu_seconds": cpu,
+                "peak_footprint_bytes": peak_footprint,
                 "peak_rss_bytes": peak_rss,
+                "memory_budget_bytes": budget_bytes,
                 "output_bytes": _tree_size(out),
                 "release_acceptance": False,
             },

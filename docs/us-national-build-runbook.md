@@ -42,11 +42,12 @@ hosts, staging and publication she ruled on 18 November:
 | --- | --- | --- |
 | OS | Linux or macOS | The driver uses GNU or BSD `stat` and `df -P` |
 | Tools | bash, git, openssl, pgrep, uv, CPython 3.14 | `UV_SYNC_PYTHON=3.14`: the lock's torch wheels stop at cp314 |
-| Base stage | 80 GiB free RAM to start; RSS cap 100 GiB; 6 h wall cap | `route_a.sh` base config |
-| Release stage | 50 GiB free RAM to start; RSS cap 110 GiB; 45 GiB free disk to start; 96 h wall cap | `route_a.sh` release config |
-| Release-gate dry run | The release stage's RAM admission; about 35 minutes | `route_a.sh` release-dry-run config |
-| Probe (step 5) | About 21 GiB peak; about 10 hours; RSS cap 64 GiB | The 2 October probe of the published export ([evidence](evidence/us-export-subsample-design/route-a-p005/README.md)) |
-| Certify stage | The release stage's limits (`CERTIFY_WALL_SECONDS` sets its wall cap) | `route_a.sh` certify config |
+| Memory | Every stage is stopped when its processes' memory footprint passes the memory budget, `MICROCOSM_MEMORY_BUDGET` (75% of memory by default: 96 GiB on the 128 GiB build Mac). Only a stage that runs a pooled stage waits for free memory first: certify and the probe, for the post-export pool's main process and one worker as the pool planner plans them (12 GiB at 2,000-household batches with its interim figures) | `tools/route_a/supervise.py`, `tools/route_a/stage_memory.py` |
+| Base stage | 6 h wall cap | `route_a.sh` base config |
+| Release stage | 45 GiB free disk to start; 96 h wall cap | `route_a.sh` release config |
+| Release-gate dry run | About 35 minutes | `route_a.sh` release-dry-run config |
+| Probe (step 5) | About 21 GiB peak; about 10 hours | The 2 October probe of the published export ([evidence](evidence/us-export-subsample-design/route-a-p005/README.md)) |
+| Certify stage | 45 GiB free disk to start; `CERTIFY_WALL_SECONDS` sets its wall cap | `route_a.sh` certify config |
 | Disk | About 50 GiB for the base (44 GB of frame checkpoints and a 2.35 GB H5 on 16 September), plus the release's checkpoints | `route_a.sh` base notes |
 | Telemetry | `microcosm-emitter` 0.17.0 or newer on `PATH` (or `MICROCOSM_EMITTER_COMMAND`) | `minimum_emitter_version.json` |
 | Secret | `AGENT_SECRET`: an executable that prints the Hugging Face token for `get HUGGING_FACE_TOKEN_MAX` | `with_hf_token.sh` (only with staging on) |
