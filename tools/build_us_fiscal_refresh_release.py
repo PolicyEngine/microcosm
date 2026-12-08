@@ -2954,8 +2954,11 @@ def _certification_checks_failed(release_dir: Path) -> bool:
     That certification keeps both manifests (review of #1882), without the
     record that the checks ran, and adds a :data:`US_BUILD_CHECKS_STEP`
     attempt to :data:`US_CERTIFICATION_FAILURES_FILENAME` beside the build's
-    record. A build certified before certification ran these checks has
-    neither and counts as certified, as before. A record of the checks that
+    record. Upload runs the checks again and, once they pass, writes their
+    record (``microcosm.data.release.complete_build_checks_at_upload``), so
+    the build counts as certified from then on. A build certified before
+    certification ran these checks has neither and counts as certified, as
+    before. A record of the checks that
     does not read counts as failed, and so does a failure register that does
     not read, as :func:`_recorded_certification_failures` counts it.
     """
@@ -24146,9 +24149,10 @@ def _certify_us_build(
     except BaseException as stopped:
         # The scored build keeps its manifests, without the record that its
         # checks ran: upload runs them again for it (review of #1882), so a
-        # fix or an override needs no new scoring. The attempt joins the
-        # build's certification failures, so the kept manifests make its
-        # files no reference (_certification_checks_failed).
+        # fix or an override needs no new scoring, and records them once
+        # they pass. The attempt joins the build's certification failures,
+        # so the kept manifests make its files no reference until then
+        # (_certification_checks_failed).
         failures = (
             list(stopped.failures)
             if isinstance(stopped, ReleaseContractError)
@@ -24198,7 +24202,9 @@ def _certify_us_build(
             "publishes the build, once the file or the release contract at "
             f"fault is fixed, and takes {ALLOW_INCOMPLETE_REFORM_VALIDATION} "
             f"and {ALLOW_MISSING_STAGING} for its reform-validation and "
-            f"staging refusals: {publication['publish_command']}. To certify "
+            "staging refusals; it records the checks in the build manifest, "
+            "with those overrides and the ones given here: "
+            f"{publication['publish_command']}. To certify "
             "the build again instead, at the same tier (the other tier "
             "refuses it), remove both manifests deliberately; that scores it "
             "again."

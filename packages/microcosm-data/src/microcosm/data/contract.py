@@ -4368,6 +4368,46 @@ def _check_certified_dataset_filename(
         )
 
 
+def _check_build_checks_list_the_record_s_overrides(
+    record: Mapping, build_manifest: Mapping | None, failures: list[str]
+) -> None:
+    """The build checks' record lists every override the certification
+    record lists.
+
+    Certification gives the build checks the overrides it records, and
+    upload, which runs those checks for a US certification whose own run of
+    them refused the build, records them beside its own
+    (``microcosm.data.release.complete_build_checks_at_upload``), so the
+    build manifest's ``build_checks.overrides`` lists every override the
+    build was given. The build checks run this contract before they write
+    their record, so a build manifest without one, or with another build's,
+    is not compared; ``microcosm.data.build_checks.recorded_build_checks``
+    refuses a malformed one.
+    """
+
+    if not isinstance(build_manifest, Mapping):
+        return
+    build_checks = build_manifest.get("build_checks")
+    if (
+        not isinstance(build_checks, Mapping)
+        or build_checks.get("build") != build_manifest.get("build")
+        or not isinstance(build_checks.get("overrides"), list)
+    ):
+        return
+    missing = [
+        override
+        for override in record["overrides"]
+        if override not in build_checks["overrides"]
+    ]
+    if missing:
+        failures.append(
+            "build_manifest.json build_checks.overrides lacks "
+            f"{', '.join(missing)}, which {RELEASE_CERTIFICATION_FILENAME} "
+            "lists: the build checks are given every override certification "
+            "was given, so their record lists all of the build's overrides."
+        )
+
+
 def _check_release_certification(
     record: Mapping,
     *,
@@ -4388,9 +4428,11 @@ def _check_release_certification(
     release). It must certify the release manifest's national dataset, and
     the manifest must list the record and every file the record names, each
     with the digest the record records; each such file must be in the
-    release directory with those bytes. Then the country's part gets its own
-    checks: a US record names every check report of the US check set and
-    the reform validation that the manifest lists.
+    release directory with those bytes. The build manifest's record of the
+    build checks, once written, must list every override the record lists
+    (:func:`_check_build_checks_list_the_record_s_overrides`). Then the
+    country's part gets its own checks: a US record names every check report
+    of the US check set and the reform validation that the manifest lists.
     """
 
     file = RELEASE_CERTIFICATION_FILENAME
@@ -4474,6 +4516,7 @@ def _check_release_certification(
         _check_certified_dataset_filename(
             record["dataset"]["filename"], release_manifest, failures
         )
+    _check_build_checks_list_the_record_s_overrides(record, build_manifest, failures)
     if record["country"] != release_country:
         return
     if release_country == "us":

@@ -881,7 +881,7 @@ def test_a_local_annual_build_is_handed_over_only_once_its_local_base_is_publish
         assert hub.requests == [request("release_manifest.json")]
 
 
-class _StopBeforeHandOver(Exception):
+class _StopBeforeHandOverError(Exception):
     """Raised in place of listing a build's files, once the test has seen
     what ran before."""
 
@@ -906,18 +906,19 @@ def test_publication_records_the_build_checks_before_it_lists_the_files(
     monkeypatch.setattr(
         release_publication,
         "complete_build_checks_at_upload",
-        lambda path, **kwargs: steps.append(("build checks", {"path": path, **kwargs}))
-        or True,
+        lambda path, **kwargs: (
+            steps.append(("build checks", {"path": path, **kwargs})) or True
+        ),
     )
 
     def prepare(path, **_kwargs):
         steps.append(("list files", {"path": path}))
-        raise _StopBeforeHandOver
+        raise _StopBeforeHandOverError
 
     monkeypatch.setattr(release_publication, "prepare_build_folder_release", prepare)
     artifact_root = tmp_path / "artifacts"
 
-    with pytest.raises(_StopBeforeHandOver):
+    with pytest.raises(_StopBeforeHandOverError):
         release_publication.publish_release_build(
             release_dir,
             artifact_root=artifact_root,
@@ -951,11 +952,11 @@ def test_the_command_gives_publication_the_overrides_it_was_given(
 
     def publish(_path, **kwargs):
         passed.update(kwargs)
-        raise _StopBeforeHandOver
+        raise _StopBeforeHandOverError
 
     monkeypatch.setattr(release_publication, "publish_release_build", publish)
 
-    with pytest.raises(_StopBeforeHandOver):
+    with pytest.raises(_StopBeforeHandOverError):
         release_publication.main(
             [
                 str(release_dir),

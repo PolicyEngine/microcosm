@@ -11,6 +11,11 @@ and the overrides
 of the build's checks certification was given, ``overrides``: options of
 :mod:`microcosm.data.build_checks`, in the order the build manifest's
 ``build_checks`` record lists them (:data:`RELEASE_CERTIFICATION_OVERRIDES`).
+Overrides given to upload are not in the record: upload writes the
+``build_checks`` record of a US build whose final checks refused it after
+scoring, listing them with the record's, and the release contract requires
+``build_checks`` to list every override the record lists, so that record
+holds all of a build's overrides.
 It ends with the country's own part, ``us`` or ``uk``: exactly one, matching
 ``country``. The record never names the manifests; the release manifest
 lists the record as the artifact :data:`RELEASE_CERTIFICATION_ARTIFACT_KEY`.
