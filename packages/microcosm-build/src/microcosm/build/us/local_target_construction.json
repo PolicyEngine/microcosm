@@ -44,7 +44,7 @@
             "value": "congressional_district"
           },
           {
-            "key": "state_cd_parent_target_name",
+            "key": "cross_grain_parent",
             "kind": "truthy"
           }
         ],
@@ -64,7 +64,7 @@
           "level": "congressional_district",
           "child_label": "district",
           "parent_label": "state",
-          "parent_name_field": "state_cd_parent_target_name",
+          "parent_name_field": "cross_grain_parent",
           "child_population_field": "cd_population",
           "parent_population_field": "state_population",
           "population_check": "nonzero",
@@ -103,7 +103,7 @@
         ],
         "eligible": [
           {
-            "key": "state_county_parent_target_name",
+            "key": "cross_grain_parent",
             "kind": "truthy"
           }
         ],
@@ -122,7 +122,7 @@
           "level": "county",
           "child_label": "county",
           "parent_label": "state",
-          "parent_name_field": "state_county_parent_target_name",
+          "parent_name_field": "cross_grain_parent",
           "child_population_field": "county_population",
           "parent_population_field": "state_population",
           "population_check": "finite_positive",

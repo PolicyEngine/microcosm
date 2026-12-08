@@ -100,7 +100,11 @@ from microcosm.build.program_telemetry import (
     program_telemetry,
     telemetry_recorded_by_parent,
 )
-from microcosm.build.resource_plan import InvocationPlans, resource_plan
+from microcosm.build.resource_plan import (
+    HouseholdLimit,
+    InvocationPlans,
+    resource_plan,
+)
 from microcosm.build.source_manifest import (
     SupportSpineSpec,
     load_support_spine_manifest,
@@ -149,6 +153,7 @@ from microcosm.build.us_runtime import (
     fetch_asec_2023_weeks_unemployed_source,
     fill_asec_2022_weeks_unemployed_source,
     fill_asec_education_assistance_source,
+    fill_asec_pension_source,
     fill_asec_public_assistance_type_source,
     finalize_puf_e01000_reconciliation,
     impute_us_housing_assistance_to_puf_support,
@@ -156,6 +161,7 @@ from microcosm.build.us_runtime import (
     load_acs_2022_rent_donor,
     load_asec_2023_weeks_unemployed_source,
     load_asec_education_assistance_sources,
+    load_asec_pension_sources,
     load_asec_public_assistance_type_sources,
     load_asec_raw_stage_checkpoint,
     load_congressional_district_vintage_crosswalk,
@@ -1009,7 +1015,17 @@ def main(argv: list[str] | None = None) -> None:
     # run's first event carries it, and --out keeps it, with the steps this
     # invocation finished, beside the summary, which the resume check hashes
     # and so must not hold it. A child stage leaves it to its parent.
-    plan = resource_plan(budget, options=args)
+    # A smoke run's --asec-max-households cap goes in the plan, so the
+    # per-stage cost model leaves its figures out (tracker task 2.6 · 1).
+    plan = resource_plan(
+        budget,
+        options=args,
+        household_limit=(
+            None
+            if args.asec_max_households is None
+            else HouseholdLimit("--asec-max-households", args.asec_max_households)
+        ),
+    )
     with program_telemetry(
         pipeline=TELEMETRY_PIPELINE, resource_plan=plan
     ) as telemetry:
@@ -2603,9 +2619,14 @@ def _run_all(
         _asec_education_source_paths(args),
         income_years=_pooled_income_years(args),
     )
+    pension_source = load_asec_pension_sources(
+        _asec_education_source_paths(args),
+        income_years=_pooled_income_years(args),
+    )
     base = derive_us_cps_carried_inputs(
         raw_base,
         public_assistance_type_source=public_assistance_type_source,
+        pension_source=pension_source,
     )
     base = with_us_prior_year_income_inputs(
         base,
@@ -3359,6 +3380,10 @@ def _run_all(
             "income_years": [int(year) for year in _pooled_income_years(args)],
             "audit": dict(public_assistance_type_source.attrs.get("source_audit", {})),
         },
+        "pension_source": {
+            "income_years": [int(year) for year in _pooled_income_years(args)],
+            "audit": dict(pension_source.attrs.get("source_audit", {})),
+        },
         "output_h5": str(output_h5),
         "output_sha256": _sha256(output_h5),
         "seed": args.seed,
@@ -4032,6 +4057,14 @@ def _asec_raw_source_mapping_frame(
         person,
         public_assistance_type_source,
     )
+    pension_source = load_asec_pension_sources(
+        _asec_education_source_paths(args),
+        income_years=_pooled_income_years(args),
+    )
+    person = fill_asec_pension_source(
+        person,
+        pension_source,
+    )
     tables["person"] = person
     raw_frame = Frame(
         tables,
@@ -4098,6 +4131,24 @@ def _asec_raw_source_mapping_frame(
             "operation": "exact_source_join",
             "source_pins": education_pins,
         },
+        # PEN_VAL1 and PEN_VAL2 live in the same pinned survey-year person
+        # members as ED_VAL (microcosm#1068).
+        "PEN_VAL1": {
+            "audit": dict(pension_source.attrs.get("source_audit", {})),
+            "column": "PEN_VAL1",
+            "entity": "person",
+            "join_keys": ["source_year", "PERIDNUM"],
+            "operation": "exact_source_join",
+            "source_pins": education_pins,
+        },
+        "PEN_VAL2": {
+            "audit": dict(pension_source.attrs.get("source_audit", {})),
+            "column": "PEN_VAL2",
+            "entity": "person",
+            "join_keys": ["source_year", "PERIDNUM"],
+            "operation": "exact_source_join",
+            "source_pins": education_pins,
+        },
     }
 
 
@@ -4112,9 +4163,14 @@ def _pre_clone_enrichment_stage(
         _asec_education_source_paths(args),
         income_years=_pooled_income_years(args),
     )
+    pension_source = load_asec_pension_sources(
+        _asec_education_source_paths(args),
+        income_years=_pooled_income_years(args),
+    )
     base = derive_us_cps_carried_inputs(
         raw_base,
         public_assistance_type_source=public_assistance_type_source,
+        pension_source=pension_source,
     )
     base = with_us_prior_year_income_inputs(
         base,

@@ -897,6 +897,9 @@ def calibration_nodes(
         )
         for entry in [*prep["columns"], *prep.get("roster_counts", ())]
     ]
+    for entry in prep.get("census_family_counts", ()):
+        for column_name in entry["outputs"].values():
+            outputs.append(owned(entry["entity"], column_name, "int64"))
     # Interval outputs read their table's income and universe columns.
     interval_inputs = [
         MEASURE_OUTPUTS["measure"],
@@ -1103,6 +1106,7 @@ def documents():
                 "country": "nz",
                 "concept_schema_sha256": concept_schema_sha256(),
                 "seed_stream": "nz:takeup:v0",
+                "weight_initialization": "uniform_source_household",
             },
         ),
         node(

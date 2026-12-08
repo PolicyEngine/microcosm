@@ -133,6 +133,58 @@ def test_a_plan_carries_the_post_export_workers_it_is_given() -> None:
     assert plan.get("post_export_workers") == workers
 
 
+def test_a_sample_runs_plan_records_its_sample_fraction_and_households() -> None:
+    """Tracker task 2.6 · 1: the per-stage cost model keeps a run on a
+    sample apart from full-size runs, so the run says that it is one."""
+    plan = resource_plan.resource_plan(
+        _budget({}),
+        environment={},
+        sample=resource_plan.SampleSize(fraction=0.05, households=17_646),
+    )
+    assert plan.get("sample") == {"fraction": 0.05, "households": 17_646}
+    reduced = resource_plan.resource_plan(
+        _budget({}), environment={}, sample=resource_plan.SampleSize(fraction=0.04)
+    )
+    assert reduced.get("sample") == {"fraction": 0.04, "households": None}
+    # A full-size run records no sample, as every run before it did.
+    assert "sample" not in resource_plan.resource_plan(_budget({}), environment={})
+
+
+@pytest.mark.parametrize(
+    ("fraction", "households"),
+    [(1.0, None), (0.0, None), (1.5, None), (True, None), (0.05, -1), (0.05, 1.5)],
+)
+def test_a_sample_size_is_a_fraction_below_one_and_a_count(
+    fraction, households
+) -> None:
+    with pytest.raises(ValueError):
+        resource_plan.SampleSize(fraction=fraction, households=households)
+
+
+def test_a_smoke_runs_plan_records_its_household_limit() -> None:
+    """Tracker task 2.6 · 1: a run capped at a number of households is not a
+    full build, so the per-stage cost model leaves it out; the run says that
+    it is one, with the option that capped it."""
+    plan = resource_plan.resource_plan(
+        _budget({}),
+        environment={},
+        household_limit=resource_plan.HouseholdLimit("--asec-max-households", 1_000),
+    )
+    assert plan.get("household_limit") == {
+        "option": "--asec-max-households",
+        "households": 1_000,
+    }
+    assert "household_limit" not in resource_plan.resource_plan(
+        _budget({}), environment={}
+    )
+
+
+@pytest.mark.parametrize("households", [True, 1.5, "1000", None])
+def test_a_household_limit_is_a_whole_number(households) -> None:
+    with pytest.raises(ValueError):
+        resource_plan.HouseholdLimit("--max-households", households)
+
+
 def test_the_thread_variables_are_the_ones_the_build_commands_fill(
     monkeypatch,
 ) -> None:
