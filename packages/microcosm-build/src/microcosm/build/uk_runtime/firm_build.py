@@ -130,6 +130,10 @@ from microcosm.build.uk_runtime.firm_paybill_anchor import (
     read_uk_firm_paybill_anchors,
     uk_firm_paybill_anchor_ratios,
 )
+from microcosm.build.uk_runtime.firm_paye_rti_check import (
+    check_uk_firm_paye_rti_check,
+    uk_firm_paye_rti_check_record,
+)
 from microcosm.build.uk_runtime.firm_profit import (
     UK_FIRM_PROFIT_METHOD,
     UK_FIRM_PROFIT_STATUS,
@@ -329,6 +333,7 @@ def build_uk_firm_dataset(
     turnover_first: bool = False,
     abs_check_dir: str | Path | None = None,
     headcount_coverage: bool = False,
+    paye_rti_check: bool = False,
 ) -> dict[str, Any]:
     """Build the UK firm table and its receipt into ``output_dir``.
 
@@ -421,6 +426,12 @@ def build_uk_firm_dataset(
     ``vat_mix`` reads no ABS file, but passing
     ``vat_composition_dir`` as well switches on #1786's report columns,
     which do.
+    ``paye_rti_check`` (needs ``paybill_anchor_dir`` and Table 12 in
+    ``attributes_dir``; tier 2 step 6a, ``firm_paye_rti_check.py``) adds the
+    report-only ``uk_firm_paye_rti_check``: weighted paybill and headcount
+    against the paybill anchors in four groups, and in-frame firm counts by
+    ONS employment band and legal status group against ONS Table 12. It runs
+    after the solve and changes no weight or column.
     Returns ``table`` (the
     validated policyengine-uk firm table), ``receipt`` (the dict written as
     JSON), ``result`` (the ``UKFirmGenerationResult``), ``table_path`` and
@@ -472,6 +483,10 @@ def build_uk_firm_dataset(
         )
         bpe_mid_headcount = True
         bpe_large_headcount = True
+    if paye_rti_check:
+        check_uk_firm_paye_rti_check(
+            paybill_anchor_dir=paybill_anchor_dir, attributes_dir=attributes_dir
+        )
     if vat_mix != (vat_mix_dir is not None):
         raise ValueError("vat_mix and vat_mix_dir go together.")
     if vat_mix and not (
@@ -973,6 +988,15 @@ def build_uk_firm_dataset(
             weight,
             anchors,
         )
+        if paye_rti_check:
+            rti_record = uk_firm_paye_rti_check_record(
+                table,
+                anchors,
+                paybill_anchor_dir=paybill_anchor_dir,
+                attributes_dir=attributes_dir,
+            )
+            receipt["inputs"]["paye_rti_check"] = dict(rti_record["files_sha256"])
+            receipt["uk_firm_paye_rti_check"] = rti_record
     if takeup_source is not None:
         receipt["inputs"]["employment_allowance_takeup"] = dict(takeup_source.sha256)
         receipt["uk_firm_employment_allowance_takeup"] = {
