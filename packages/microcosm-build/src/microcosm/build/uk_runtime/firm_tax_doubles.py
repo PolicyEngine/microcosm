@@ -1,7 +1,7 @@
-"""Rule doubles for the seven UK firm taxes (policyengine-uk caaf7e11e, period 2024).
+"""Rule doubles for the seven UK firm taxes (policyengine-uk 32c8e0a37, period 2024).
 
 Tier 2 step T2. Pure numpy copies of policyengine-uk's firm tax formulas at
-commit caaf7e11e (PR PolicyEngine/policyengine-uk#2940), for period 2024
+commit 32c8e0a37 (PR PolicyEngine/policyengine-uk#2940), for period 2024
 (tax year 2024-25): VAT, employer Class 1 NIC with the Employment Allowance,
 the apprenticeship levy, business rates in England, corporation tax with the
 R&D expenditure credit, and the bank surcharge. They read the exported firm
@@ -22,8 +22,10 @@ runs in float64 are marked ``# float64 in pe-uk``.
 
 A table that sets an input the doubles do not model (any row different from
 policyengine-uk's default) is refused with a ``ValueError`` naming the
-column, as is a table with more than 235,987 employees in a firm, where
-policyengine-uk's int32 product ``employees x 9,100`` would wrap.
+column. So is a head count above int32 range (2**31 - 1), which policyengine-uk
+cannot store. Head-count products are float64, as in policyengine-uk
+32c8e0a37, which casts head counts to float before multiplying by the
+threshold.
 
 Parity with policyengine-uk is shown by the committed fixture
 ``tests/fixtures/uk/firm_tax_parity_2024`` (synthetic rows evaluated by
@@ -43,13 +45,14 @@ F = np.float32
 D = np.float64
 I = np.int32  # noqa: E741 - int32, policyengine-uk's int dtype
 
-UK_FIRM_TAX_DOUBLES_POLICYENGINE_UK_COMMIT = "caaf7e11e"
+UK_FIRM_TAX_DOUBLES_POLICYENGINE_UK_COMMIT = "32c8e0a37"
 UK_FIRM_TAX_DOUBLES_PERIOD = 2024
 #: sha256 of the parity fixture's inputs (``tests/fixtures/uk/firm_tax_parity_2024``),
-#: frozen before any policyengine-uk output existed; the doubles equal
-#: policyengine-uk on its rows.
+#: frozen before any policyengine-uk output existed (re-frozen on 8 December with
+#: three rows above int32 head-count range); the doubles equal policyengine-uk
+#: on its rows.
 UK_FIRM_TAX_DOUBLES_PARITY_INPUTS_SHA256 = (
-    "1e348d6d65d7826539b33f0b14ab88ab1ab77e44fe9a9dbe75e641477ed3eb43"
+    "cb782b7cc643c6f0afc86fb0368c8d66c78bff7ead8e3a993044c641c42c8f09"
 )
 
 # --- parameters at period 2024, as the formulas receive them (Python scalars) ---
@@ -157,10 +160,8 @@ UK_FIRM_TAX_DOUBLES_PARAMETERS: Mapping[str, object] = MappingProxyType(
     }
 )
 
-#: int32 bound: employees x 9,100 must not exceed 2**31 - 1.
-UK_FIRM_TAX_DOUBLES_MAX_EMPLOYEES = (2**31 - 1) // (
-    NIC_SECONDARY_THRESHOLD_WEEKLY * WEEKS_IN_YEAR
-)
+#: Head counts are stored as int32 in policyengine-uk (and cast to int32 here).
+UK_FIRM_TAX_DOUBLES_MAX_EMPLOYEES = 2**31 - 1
 
 # Inputs the doubles read, with policyengine-uk's default and stored dtype.
 _FLOAT_INPUTS = {
@@ -353,8 +354,8 @@ def check_uk_firm_tax_doubles_inputs(table: pd.DataFrame) -> None:
         if np.any(heads > UK_FIRM_TAX_DOUBLES_MAX_EMPLOYEES):
             raise ValueError(
                 f"UK firm tax doubles refuse {name} above "
-                f"{UK_FIRM_TAX_DOUBLES_MAX_EMPLOYEES:,}: policyengine-uk's int32 "
-                "product with the weekly threshold x 52 would wrap"
+                f"{UK_FIRM_TAX_DOUBLES_MAX_EMPLOYEES:,}: policyengine-uk stores "
+                "head counts as int32"
             )
 
 
@@ -445,22 +446,30 @@ def _labour(x: dict) -> dict[str, np.ndarray]:
     # so firm_paybill_after_minimum_wage (adds) is paybill + 0 in float32.
     paybill_after = np.add(paybill, zeros, dtype=F)
 
-    # firm_class_1_earnings_above_secondary_threshold.
+    # firm_class_1_earnings_above_secondary_threshold (32c8e0a37): head counts
+    # are cast to float64 before anything multiplies them by the threshold.
     threshold = NIC_SECONDARY_THRESHOLD_WEEKLY * WEEKS_IN_YEAR  # Python int 9,100
+    heads = employees.astype(D)  # float64 in pe-uk
     below_n = np.minimum(
-        np.maximum(x["firm_employees_below_secondary_threshold"], I(0)), employees
-    )  # int32
-    below_cap = np.multiply(below_n, I(threshold), dtype=I)  # int32 in pe-uk
-    # float64 in pe-uk: min_(float32, int32) promotes to float64.
+        np.maximum(x["firm_employees_below_secondary_threshold"].astype(D), D(0)),
+        heads,
+    )  # float64 in pe-uk
+    below_cap = np.multiply(below_n, D(threshold), dtype=D)  # float64 in pe-uk
+    # float64 in pe-uk: the float32 paybills meet float64 head terms.
     paybill_below = np.minimum(
         np.maximum(x["firm_paybill_below_secondary_threshold"], F(0)).astype(D),
-        np.minimum(paybill_after.astype(D), below_cap.astype(D)),
+        np.minimum(paybill_after.astype(D), below_cap),
     )
     head_term = np.multiply(
-        np.subtract(employees, below_n, dtype=I), I(threshold), dtype=I
-    )  # int32 in pe-uk
+        np.subtract(heads, below_n, dtype=D), D(threshold), dtype=D
+    )  # float64 in pe-uk
     above = np.maximum(
-        (paybill_after.astype(D) - paybill_below) - head_term.astype(D), D(0)
+        np.subtract(
+            np.subtract(paybill_after.astype(D), paybill_below, dtype=D),
+            head_term,
+            dtype=D,
+        ),
+        D(0),
     ).astype(F)  # float64 in pe-uk, then stored
 
     # firm_employer_ni_before_allowance: rate * max_(above - zero_rated, 0).

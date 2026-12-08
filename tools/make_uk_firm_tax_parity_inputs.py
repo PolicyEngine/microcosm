@@ -39,7 +39,8 @@ import numpy as np
 FIXTURE = Path("packages/microcosm-build/tests/fixtures/uk/firm_tax_parity_2024")
 INPUTS = "parity_inputs.csv"
 
-# Every input the doubles read, with policyengine-uk's default (caaf7e11e).
+# Every input the doubles read, with policyengine-uk's default (32c8e0a37;
+# unchanged from caaf7e11e).
 DEFAULTS: dict[str, object] = {
     "firm_employees": 0,
     "firm_employees_below_secondary_threshold": 0,
@@ -948,6 +949,33 @@ def _rows() -> list[dict]:
         }
         inputs.update(extra)
         add("X", f"whole firm {i}", **inputs)
+
+    # ---------------- N, appended (pe-uk 32c8e0a37, Fable 8 Dec) ----------------
+    # Headcount products above int32 range: pe-uk 32c8e0a37 casts headcounts to
+    # float64 before multiplying by the threshold. Appended so no earlier id
+    # moves; heads stay under 16,777,216 (read back through float32).
+    add(
+        "N",
+        "235,988 heads, none below: heads x 9,100 is above int32 range",
+        firm_employees=235_988,
+        firm_paybill=8_000_000_000.0,
+    )
+    add(
+        "N",
+        "900,000 heads, 300,000 below: the supplied pay below binds",
+        firm_employees=900_000,
+        firm_employees_below_secondary_threshold=300_000,
+        firm_paybill=20_000_000_000.0,
+        firm_paybill_below_secondary_threshold=1_500_000_000.0,
+    )
+    add(
+        "N",
+        "500,000 heads, 400,000 below: the cap heads below x 9,100 binds",
+        firm_employees=500_000,
+        firm_employees_below_secondary_threshold=400_000,
+        firm_paybill=12_000_000_000.0,
+        firm_paybill_below_secondary_threshold=5_000_000_000.0,
+    )
 
     for i, row in enumerate(rows, start=1):
         row["row_id"] = f"{row['family']}{i:03d}"

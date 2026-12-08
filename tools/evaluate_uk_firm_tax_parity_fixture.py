@@ -6,7 +6,7 @@ microcosm's venv. It imports policyengine-uk and nothing from microcosm:
     python -I tools/evaluate_uk_firm_tax_parity_fixture.py \
         --inputs <microcosm>/packages/microcosm-build/tests/fixtures/uk/firm_tax_parity_2024/parity_inputs.csv \
         --policyengine-uk-root /Users/vahid/firm-engine-plan/policyengine-uk \
-        --expected-commit caaf7e11e \
+        --expected-commit 32c8e0a37 \
         --out-dir <new empty directory>
 
 Before computing anything it refuses unless:
@@ -18,6 +18,13 @@ Before computing anything it refuses unless:
   same set of such files (``__pycache__`` ignored);
 - ``--inputs`` has the sha256 given by ``--expected-inputs-sha256`` (if set).
 
+After computing, it refuses (writing nothing) unless every input reads back
+equal to the file in its variable's stored dtype, and every output is in its
+variable's stored dtype (float32 for floats). An enum input is decoded by its
+variable's own ``possible_values`` whatever form ``calculate`` returns (an
+``EnumArray``, or integer codes as policyengine-core 3.34.9's cache can give);
+the form is recorded.
+
 It writes into ``--out-dir`` (which must be empty or absent):
 
 - ``parity_outputs.csv``: ``row_id`` and each output variable at period 2024,
@@ -25,8 +32,10 @@ It writes into ``--out-dir`` (which must be empty or absent):
   booleans as True/False;
 - ``parity_parameters.json``: the 2024 value of every parameter the doubles
   copy, read with the same call the formulas make;
-- ``provenance.json``: the commit, versions, input and output sha256s and the
-  command line.
+- ``provenance.json``: the commit, versions, where policyengine-core is
+  installed from and the sha256 of its ``simulations/simulation.py`` (a version
+  string does not identify a fork), the enum read-back forms, input and output
+  sha256s and the command line.
 
 Tier 2 step T2 pre-registration, section 5, layer 2, hand-off H1.
 """
@@ -279,6 +288,54 @@ def _value(column: str, text: str):
     return float(text)
 
 
+def _enum_names(raw, variable) -> tuple[list[str], str]:
+    """Member names of an enum input, and the form ``calculate`` returned."""
+    import numpy as np
+    from policyengine_core.enums import Enum, EnumArray
+
+    if isinstance(raw, EnumArray):
+        return [str(v) for v in raw.decode_to_str()], "EnumArray"
+    arr = np.asarray(raw)
+    kind = arr.dtype.kind
+    if kind in "iu":
+        decoded = EnumArray(arr, variable.possible_values).decode_to_str()
+        return [str(v) for v in decoded], f"integer codes ({arr.dtype})"
+    if kind in "US":
+        return [str(v) for v in arr], f"strings ({arr.dtype})"
+    if kind == "O":
+        names = []
+        for v in arr:
+            if isinstance(v, Enum):
+                names.append(v.name)
+            elif isinstance(v, str):
+                names.append(v)
+            else:
+                raise RefusalError(
+                    f"enum {variable.name}: object value of type {type(v).__name__}"
+                )
+        return names, "objects"
+    raise RefusalError(f"enum {variable.name}: unexpected dtype {arr.dtype}")
+
+
+def _core_install(module) -> dict:
+    """Where policyengine-core comes from: path, dist metadata, a file hash."""
+    from importlib import metadata
+
+    package = Path(module.__file__).resolve().parent
+    record = {
+        "package_dir": str(package),
+        "simulation_py_sha256": _sha256(package / "simulations" / "simulation.py"),
+    }
+    try:
+        dist = metadata.distribution("policyengine-core")
+        record["dist_version"] = dist.version
+        direct = dist.read_text("direct_url.json")
+        record["direct_url"] = json.loads(direct) if direct else None
+    except metadata.PackageNotFoundError:
+        record["dist_version"] = None
+    return record
+
+
 def _format(value) -> str:
     import numpy as np
 
@@ -337,13 +394,14 @@ def main(argv: list[str] | None = None) -> int:
     # Read every input back and compare it with the file, so a row order
     # change or an input silently left at its default refuses.
     readback = {}
+    enum_forms = {}
+    system = simulation.tax_benefit_system
     for column in input_columns:
-        got = np.asarray(simulation.calculate(column, PERIOD))
+        variable = system.get_variable(column)
+        raw = simulation.calculate(column, PERIOD)  # once per column
+        got = np.asarray(raw)
         if column in ENUM_COLUMNS:
-            # EnumArray.decode_to_str gives the member names.
-            got_names = [
-                str(v) for v in simulation.calculate(column, PERIOD).decode_to_str()
-            ]
+            got_names, enum_forms[column] = _enum_names(raw, variable)
             want = [row[column] for row in rows]
         elif column in BOOL_COLUMNS:
             got_names = [bool(v) for v in got]
@@ -360,11 +418,24 @@ def main(argv: list[str] | None = None) -> int:
             raise RefusalError(
                 f"input {column} reads back differently on rows {bad[:5]}"
             )
+        if column not in ENUM_COLUMNS and got.dtype != np.dtype(variable.dtype):
+            raise RefusalError(
+                f"input {column} reads back as {got.dtype}, stored dtype is "
+                f"{np.dtype(variable.dtype)}"
+            )
         readback[column] = str(got.dtype)
 
     results = {}
     for name in OUTPUTS:
         values = np.asarray(simulation.calculate(name, PERIOD))
+        stored = np.dtype(system.get_variable(name).dtype)
+        if values.dtype != stored or (
+            values.dtype.kind == "f" and values.dtype != np.float32
+        ):
+            raise RefusalError(
+                f"output {name} is {values.dtype}; stored dtype is {stored}, "
+                "and floats must be float32"
+            )
         results[name] = values
     dtypes = {name: str(values.dtype) for name, values in results.items()}
 
@@ -421,6 +492,7 @@ def main(argv: list[str] | None = None) -> int:
             "version": getattr(policyengine_uk, "__version__", None),
         },
         "policyengine_core_version": getattr(policyengine_core, "__version__", None),
+        "policyengine_core_install": _core_install(policyengine_core),
         "numpy_version": np.__version__,
         "python": platform.python_version(),
         "inputs": {"file": args.inputs.name, "sha256": inputs_sha, "rows": len(rows)},
@@ -429,6 +501,7 @@ def main(argv: list[str] | None = None) -> int:
             "variables": OUTPUTS,
             "dtypes": dtypes,
             "input_readback_dtypes": readback,
+            "enum_readback_forms": enum_forms,
         },
         "parity_parameters.json": {
             "sha256": hashlib.sha256(parameters_bytes).hexdigest()

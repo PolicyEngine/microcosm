@@ -278,3 +278,6 @@ X276,X,condition,,whole firm 9,60,4,2100000.0,20000.0,True,False,False,False,COM
 X277,X,condition,,whole firm 10,300,25,9000000.0,100000.0,True,True,False,False,COMPANY,LONDON,True,260000.0,True,3200000.0,2400000.0,False,False,0.0,0.0,0.0,30000000.0,900000.0,False
 X278,X,condition,,whole firm 11,20,1,700000.0,5000.0,True,False,False,False,PARTNERSHIP,NORTH_WEST,True,14000.0,False,230000.0,260000.0,False,False,1000000.0,60000.0,200000.0,800000.0,120000.0,False
 X279,X,condition,,whole firm 12,12000,900,600000000.0,6000000.0,True,False,False,False,COMPANY,LONDON,True,3500000.0,False,140000000.0,52000000.0,False,True,1400000000.0,0.0,60000000.0,300000000.0,230000000.0,False
+N280,N,condition,,"235,988 heads, none below: heads x 9,100 is above int32 range",235988,0,8000000000.0,0.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N281,N,condition,,"900,000 heads, 300,000 below: the supplied pay below binds",900000,300000,20000000000.0,1500000000.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False
+N282,N,condition,,"500,000 heads, 400,000 below: the cap heads below x 9,100 binds",500000,400000,12000000000.0,5000000000.0,True,False,False,False,COMPANY,LONDON,True,0.0,False,0.0,0.0,False,False,0.0,0.0,0.0,0.0,0.0,False

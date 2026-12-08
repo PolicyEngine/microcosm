@@ -54,9 +54,10 @@ PAYBILL = FIXTURES / "firm_paybill_2024"
 TAX_TOTALS = FIXTURES / "firm_tax_totals_2024_25"
 PARITY = FIXTURES / "firm_tax_parity_2024"
 KEY = "uk_firm_tax_totals"
-#: Frozen before any policyengine-uk output existed (notes, 8 December).
+#: Frozen before any policyengine-uk output existed; re-frozen with three rows
+#: appended for pe-uk 32c8e0a37 (notes, 8 December).
 PARITY_INPUTS_SHA256 = (
-    "1e348d6d65d7826539b33f0b14ab88ab1ab77e44fe9a9dbe75e641477ed3eb43"
+    "cb782b7cc643c6f0afc86fb0368c8d66c78bff7ead8e3a993044c641c42c8f09"
 )
 PARITY_META = ("row_id", "family", "role", "edge", "note")
 #: The doubles' multiplier is England's; pe-uk's on these rows is the
@@ -233,16 +234,18 @@ def test_the_doubles_refuse_inputs_they_do_not_model() -> None:
         uk_firm_tax_doubles(
             pd.DataFrame({"firm_region": ["WALES"], "firm_rateable_value": [10.0]})
         )
+    # pe-uk 32c8e0a37 multiplies head counts in float64, so the only bound is
+    # int32 storage itself.
     bound = UK_FIRM_TAX_DOUBLES_MAX_EMPLOYEES
-    assert bound == 235_987 and bound * 9_100 <= 2**31 - 1 < (bound + 1) * 9_100
-    uk_firm_tax_doubles(pd.DataFrame({"firm_employees": [bound]}))
-    with pytest.raises(ValueError, match="int32 product"):
+    assert bound == 2**31 - 1
+    uk_firm_tax_doubles(pd.DataFrame({"firm_employees": [235_988]}))
+    with pytest.raises(ValueError, match="head counts as int32"):
         uk_firm_tax_doubles(pd.DataFrame({"firm_employees": [bound + 1]}))
-    with pytest.raises(ValueError, match="int32 product"):
+    with pytest.raises(ValueError, match="head counts as int32"):
         uk_firm_tax_doubles(
             pd.DataFrame(
                 {
-                    "firm_employees": [bound + 1],
+                    "firm_employees": [1],
                     "firm_employees_below_secondary_threshold": [bound + 1],
                 }
             )
@@ -316,7 +319,7 @@ def test_the_record_adds_up(pair) -> None:
         "check",
         "none",
     )
-    assert record["rules"]["policyengine_uk_commit"] == "caaf7e11e"
+    assert record["rules"]["policyengine_uk_commit"] == "32c8e0a37"
     assert record["rules"]["period"] == 2024
     assert record["rules"]["parity_inputs_sha256"] == PARITY_INPUTS_SHA256
     w = written["firm_weight"].to_numpy(np.float64)
@@ -451,6 +454,19 @@ def test_labour_kinks_by_hand() -> None:
         out["firm_class_1_earnings_above_secondary_threshold"],
         (50_000 - 9_100) - 2 * 9_100,
     )
+    # Head counts above int32 range for heads x 9,100 (float64 in pe-uk 32c8e0a37).
+    out = _row(firm_employees=235_988, firm_paybill=8_000_000_000.0)
+    above = 8_000_000_000 - 235_988 * 9_100
+    assert _within(out["firm_class_1_earnings_above_secondary_threshold"], above)
+    assert _within(out["firm_employer_ni_before_allowance"], 0.138 * above)
+    out = _row(
+        firm_employees=500_000,
+        firm_employees_below_secondary_threshold=400_000,
+        firm_paybill=12_000_000_000.0,
+        firm_paybill_below_secondary_threshold=5_000_000_000.0,
+    )
+    above = (12_000_000_000 - 400_000 * 9_100) - 100_000 * 9_100
+    assert _within(out["firm_class_1_earnings_above_secondary_threshold"], above)
     # Levy either side of paybill £3,000,000.
     for paybill, levy in ((2_999_999.0, 0.0), (3_000_000.0, 0.0), (3_000_001.0, 0.005)):
         assert _within(_row(firm_paybill=paybill)["apprenticeship_levy"], levy)
@@ -649,8 +665,14 @@ def test_the_doubles_constants_equal_policyengine_uk_parameters() -> None:
         # The Python type decides float32 arithmetic; a mismatch is S1.
         assert entry["type"] == f"builtins.{type(value).__name__}", name
     provenance = json.loads((PARITY / "provenance.json").read_text())
-    assert provenance["policyengine_uk_commit"].startswith("caaf7e11e")
-    assert provenance["inputs_sha256"] == PARITY_INPUTS_SHA256
+    assert provenance["policyengine_uk"]["commit"].startswith("32c8e0a37")
+    assert provenance["inputs"]["sha256"] == PARITY_INPUTS_SHA256
+    assert provenance["parity_outputs.csv"]["sha256"] == sha256_file(
+        PARITY / "parity_outputs.csv"
+    )
+    assert provenance["parity_parameters.json"]["sha256"] == sha256_file(
+        PARITY / "parity_parameters.json"
+    )
 
 
 # --- R8, R9: the copied constants and the solve-side doubles ----------------------
