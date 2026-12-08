@@ -55,7 +55,9 @@ How it works:
   workers before new workers start; an idle worker keeps the memory it holds,
   which the reading already counts. A hold starts at the first check that
   finds too little room and ends when the parent next checks and finds room
-  for everything it was about to hand out or start, or when the run ends.
+  for everything it was about to hand out or start, or when the run ends,
+  so its time includes any time at the end of a run when nothing was waiting
+  to go out (the last units running, or the caller holding a result).
   The pool's report counts the holds, the time held, the lowest reading and
   the units sent while holding, and ``report_hold``, called in the parent,
   is told when a hold starts and ends (tracker task 2.6 · 3).
@@ -279,7 +281,9 @@ class WorkerPoolReport:
             memory cap after returning a result, without a unit being charged.
         holds: Times the pool started holding new work because free memory,
             less the growth still to come, was below the planned worker peak.
-        held_seconds: Seconds spent holding, the current hold included.
+        held_seconds: Seconds spent holding, the current hold included. A
+            hold ends only when a check finds room or the run ends, so this
+            includes time at the end of a run when nothing was waiting.
         lowest_free_memory_bytes: The lowest reading of the machine's free
             memory taken to decide whether to hold; ``None`` without a planned
             worker peak or before the first.
@@ -840,7 +844,8 @@ class WorkerPool:
     ``describe_unit(index, unit)`` labels a unit in errors; it runs only in the
     parent. ``report_hold(hold)`` is called in the parent when a hold for lack
     of free memory starts and when it ends (see the module docstring); an error
-    it raises stops the map. ``map`` may be called again once the previous
+    it raises stops the map, and a hold it was told had started is then
+    reported as ended. ``map`` may be called again once the previous
     ``map`` has handed back its last result, and reuses the live workers. A
     ``map`` stopped before its last result, because a unit failed or the caller
     stopped iterating, closes the pool.
@@ -1127,8 +1132,12 @@ class WorkerPool:
         check.in_flight = in_flight
 
     def _growth_still_to_come(self, worker: _Worker | None, planned_peak: int) -> int:
-        """What ``worker`` may still grow by to reach the planned peak; for a
-        worker about to start (``None``), the whole peak."""
+        """What ``worker`` may still grow by to reach the planned peak: the
+        peak less its footprint now, never below zero.
+
+        ``worker`` is ``None`` for a worker not started yet, which counts the
+        whole peak, as does a worker whose footprint cannot be read.
+        """
         if worker is None:
             return planned_peak
         with self._shared.lock:
@@ -1139,12 +1148,16 @@ class WorkerPool:
         return max(0, planned_peak - (footprint or 0))
 
     def _admit(self, check: _RoomCheck | None, worker: _Worker | None) -> _Admission:
-        """Whether a unit may go to the idle ``worker``, or a new worker may
-        start (``None``), now."""
+        """Whether a unit may go to ``worker`` now.
+
+        ``worker`` is the idle worker the unit would go to, or ``None`` when
+        the question is whether one more worker may start.
+        """
         if check is None:
             return _Admission.ROOM
         if check.free is None:
             self._read_room(check)
+        assert check.free is not None
         check.checked = True
         if check.free - check.growth >= check.planned_peak:
             admission = _Admission.ROOM

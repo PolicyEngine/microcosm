@@ -729,7 +729,9 @@ one Microsimulation over the whole file.
     worker is starting or running a unit, the next unit goes out anyway,
     so scoring never stalls: at worst it runs one unit at a time. Units go
     to idle workers before new workers start. Certification prints one
-    line when a hold starts and one when it ends, and the `execution`
+    line when a hold starts and one when it ends (a hold ends when the pool
+    next finds room or when the run ends, so its time can include the last
+    units running with nothing waiting), and the `execution`
     record holds `planned_worker_peak_bytes` (W) and, in its `report`, the
     holds, the seconds held, the lowest free-memory reading and the units
     sent while held.

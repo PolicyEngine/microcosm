@@ -1052,6 +1052,55 @@ def test_a_worker_already_at_its_planned_peak_counts_no_further_growth(
     assert report.max_live_workers == 2
 
 
+def test_growth_still_to_come_is_never_below_zero(monkeypatch) -> None:
+    """A worker already above the planned peak frees no room for another: with
+    free memory below the peak, one worker runs the units one at a time."""
+    _free_memory(monkeypatch, lambda: 4 * MIB)
+    with WorkerPool(
+        WorkerPoolSettings(workers=2, planned_worker_peak_bytes=8 * MIB),
+        unit_function=units.record_run_times,
+    ) as pool:
+        results = list(pool.map([(index, 0.3) for index in range(4)]))
+        report = pool.report()
+
+    assert [value for value, _, _ in results] == list(range(4))
+    assert _never_overlap(results)
+    assert report.max_live_workers == 1
+    assert report.units_sent_while_held == 4
+
+
+def test_an_idle_worker_waits_while_another_runs_without_room_for_both(
+    monkeypatch, tmp_path
+) -> None:
+    """Unit 1 lowers free memory below room for two workers at their planned
+    peak while unit 0 runs: the worker that ran unit 1 is given unit 2 only
+    once unit 0 has finished."""
+    unit_zero_started, memory_low = tmp_path / "unit-0-started", tmp_path / "low"
+    _free_memory(
+        monkeypatch,
+        lambda: PLANNED_PEAK * 3 // 2 if memory_low.exists() else 100 * GIB,
+    )
+    work = [
+        (0, 2.0, str(unit_zero_started), None, None),
+        (1, 0.0, None, str(unit_zero_started), str(memory_low)),
+        (2, 0.2, None, None, None),
+        (3, 0.2, None, None, None),
+    ]
+    with WorkerPool(
+        WorkerPoolSettings(workers=2, planned_worker_peak_bytes=PLANNED_PEAK),
+        unit_function=units.run_after_marker,
+    ) as pool:
+        results = list(pool.map(work))
+        report = pool.report()
+
+    assert [value for value, _, _ in results] == [0, 1, 2, 3]
+    (_, _, unit_zero_ended), _, (_, unit_two_started, _), _ = results
+    assert unit_two_started >= unit_zero_ended
+    assert report.max_live_workers == 2
+    assert report.holds >= 1
+    assert report.units_sent_while_held == 0
+
+
 def test_a_hold_ends_when_free_memory_rises(monkeypatch) -> None:
     free = [1 * GIB]
     _free_memory(monkeypatch, lambda: free[0])

@@ -220,3 +220,26 @@ def run_or_die_once(state, unit):
     started = time.monotonic()
     time.sleep(seconds)
     return value, started, time.monotonic()
+
+
+def run_after_marker(state, unit):
+    """Wait for a marker, write markers, sleep, then report when the unit ran.
+
+    ``unit`` is ``(value, seconds, start_marker, wait_for, then_mark)``. A
+    ``start_marker`` is written as the unit starts; the unit then waits until
+    ``wait_for`` exists, if given, writes ``then_mark``, if given, and sleeps
+    ``seconds``.
+    """
+    value, seconds, start_marker, wait_for, then_mark = unit
+    if start_marker:
+        Path(start_marker).write_text(str(os.getpid()))
+    deadline = time.monotonic() + 60
+    while wait_for and not Path(wait_for).exists():
+        if time.monotonic() > deadline:
+            raise TimeoutError(f"{wait_for} was never written")
+        time.sleep(0.01)
+    if then_mark:
+        Path(then_mark).write_text(str(os.getpid()))
+    started = time.monotonic()
+    time.sleep(seconds)
+    return value, started, time.monotonic()
