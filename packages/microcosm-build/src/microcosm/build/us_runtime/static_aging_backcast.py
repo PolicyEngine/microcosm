@@ -210,16 +210,20 @@ _BUILDER_DEFAULTS = inspect.signature(build_annual_static_aging).parameters
 #: ``static_aging`` method uses. ``epochs``, ``seed`` and ``max_weight_ratio``
 #: are the builder's defaults, read from its signature. ``anchor``,
 #: ``learning_rate`` and ``l2_lambda`` are literals the builder passes inline
-#: and exports nowhere, so they are copied here; a test reads the builder's
-#: ``static_aging`` call and fails if any setting differs.
-STATIC_AGING_SETTINGS: Mapping[str, Any] = {
-    "anchor": "frame",
-    "epochs": _BUILDER_DEFAULTS["epochs"].default,
-    "learning_rate": 0.02,
-    "l2_lambda": 0.0,
-    "max_weight_ratio": _BUILDER_DEFAULTS["max_weight_ratio"].default,
-    "seed": _BUILDER_DEFAULTS["seed"].default,
-}
+#: and exports nowhere, so they are copied here until the builder exports them
+#: (microcosm#1950: ``us_annual_static_aging`` is another change's file). A
+#: test reads the builder's ``static_aging`` call and its command-line
+#: defaults, and fails if any setting differs.
+STATIC_AGING_SETTINGS: Mapping[str, Any] = MappingProxyType(
+    {
+        "anchor": "frame",
+        "epochs": _BUILDER_DEFAULTS["epochs"].default,
+        "learning_rate": 0.02,
+        "l2_lambda": 0.0,
+        "max_weight_ratio": _BUILDER_DEFAULTS["max_weight_ratio"].default,
+        "seed": _BUILDER_DEFAULTS["seed"].default,
+    }
+)
 
 #: Statistical series identifiers. Each is one series across years and
 #: editions; an actual and the input a method fits must name the same one for
@@ -241,20 +245,22 @@ SOCIAL_SECURITY_COLUMNS = SOCIAL_SECURITY_COMPONENTS
 
 #: SSA snapshot Table 2 rows, grouped as the release's SSA payment targets
 #: group them (as in ``population_structure_holdout``).
-SSA_TABLE_2_ROWS: Mapping[str, str] = {
-    "Total": "total",
-    "Retired workers": "retired_workers",
-    "Spouses of retired workers": "spouses_of_retired_workers",
-    "Children of retired workers": "children_of_retired_workers",
-    "Children of deceased workers": "children_of_deceased_workers",
-    "Widowed mothers and fathers": "widowed_mothers_and_fathers",
-    "Nondisabled widow(er)s": "nondisabled_widowers",
-    "Disabled widow(er)s": "disabled_widowers",
-    "Parents of deceased workers": "parents_of_deceased_workers",
-    "Disabled workers": "disabled_workers",
-    "Spouses of disabled workers": "spouses_of_disabled_workers",
-    "Children of disabled workers": "children_of_disabled_workers",
-}
+SSA_TABLE_2_ROWS: Mapping[str, str] = MappingProxyType(
+    {
+        "Total": "total",
+        "Retired workers": "retired_workers",
+        "Spouses of retired workers": "spouses_of_retired_workers",
+        "Children of retired workers": "children_of_retired_workers",
+        "Children of deceased workers": "children_of_deceased_workers",
+        "Widowed mothers and fathers": "widowed_mothers_and_fathers",
+        "Nondisabled widow(er)s": "nondisabled_widowers",
+        "Disabled widow(er)s": "disabled_widowers",
+        "Parents of deceased workers": "parents_of_deceased_workers",
+        "Disabled workers": "disabled_workers",
+        "Spouses of disabled workers": "spouses_of_disabled_workers",
+        "Children of disabled workers": "children_of_disabled_workers",
+    }
+)
 #: The snapshot's rows by Social Security type, as the release's SSA payment
 #: targets group them: the grouping ``population_structure_holdout`` holds.
 SSA_COMPONENT_ROWS: Mapping[str, tuple[str, ...]] = MappingProxyType(
@@ -266,25 +272,29 @@ SSA_COMPONENT_ROWS: Mapping[str, tuple[str, ...]] = MappingProxyType(
 
 #: CBO baseline rows (table, heading, label) grouped as ``SSA_COMPONENT_ROWS``
 #: groups the snapshot's rows.
-CBO_COMPONENT_ROWS: Mapping[str, tuple[tuple[str, str, str], ...]] = {
-    "social_security_retirement": (
-        ("oasi", "Retired Workers and Families", "Retired workers"),
-    ),
-    "social_security_disability": (("di", "Disabled Workers", "All Disabled Workers"),),
-    "social_security_survivors": (
-        ("oasi", "Survivors", "Children"),
-        ("oasi", "Survivors", "Mothers and fathers of surviving children"),
-        ("oasi", "Survivors", "Aged widows and widowers"),
-        ("oasi", "Survivors", "Disabled widows and widowers"),
-        ("oasi", "Survivors", "Parents of deceased workers"),
-    ),
-    "social_security_dependents": (
-        ("oasi", "Retired Workers and Families", "Wives and husbands"),
-        ("oasi", "Retired Workers and Families", "Children"),
-        ("di", "Disabled Workers", "Spouses"),
-        ("di", "Disabled Workers", "Children"),
-    ),
-}
+CBO_COMPONENT_ROWS: Mapping[str, tuple[tuple[str, str, str], ...]] = MappingProxyType(
+    {
+        "social_security_retirement": (
+            ("oasi", "Retired Workers and Families", "Retired workers"),
+        ),
+        "social_security_disability": (
+            ("di", "Disabled Workers", "All Disabled Workers"),
+        ),
+        "social_security_survivors": (
+            ("oasi", "Survivors", "Children"),
+            ("oasi", "Survivors", "Mothers and fathers of surviving children"),
+            ("oasi", "Survivors", "Aged widows and widowers"),
+            ("oasi", "Survivors", "Disabled widows and widowers"),
+            ("oasi", "Survivors", "Parents of deceased workers"),
+        ),
+        "social_security_dependents": (
+            ("oasi", "Retired Workers and Families", "Wives and husbands"),
+            ("oasi", "Retired Workers and Families", "Children"),
+            ("di", "Disabled Workers", "Spouses"),
+            ("di", "Disabled Workers", "Children"),
+        ),
+    }
+)
 
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}\Z")
@@ -1781,7 +1791,12 @@ class EngineOutturn:
 #: The outturns each policyengine-us version's uprating parameters hold, read
 #: from that version's parameter files, not inferred from the actuals scored.
 #: A run on a version not listed here is refused, since which of its totals
-#: are outturns is then unknown.
+#: are outturns is then unknown. Every entry is listed, reachable or not: in
+#: 2.145.3 no frame column follows ``calibration.gov.cbo.social_security``
+#: directly (the first entry), and no actual is of
+#: :data:`SOI_SOCIAL_SECURITY_SERIES` (the second), so those two name nothing
+#: in today's runs; they say what the files hold for a column or actual that
+#: later does.
 ENGINE_OUTTURNS: Mapping[str, tuple[EngineOutturn, ...]] = MappingProxyType(
     {
         "2.145.3": (
@@ -1792,8 +1807,9 @@ ENGINE_OUTTURNS: Mapping[str, tuple[EngineOutturn, ...]] = MappingProxyType(
                 last_year=2023,
                 note=(
                     "calibration/gov/cbo/social_security.yaml holds SSA Table "
-                    "4.A3 calendar-year payments through 2023 and CBO "
-                    "projections after"
+                    "4.A3 calendar-year payments through 2023, a 2024 value "
+                    "that is not Table 4.A3's, then CBO's February 2026 "
+                    "projections"
                 ),
             ),
             EngineOutturn(

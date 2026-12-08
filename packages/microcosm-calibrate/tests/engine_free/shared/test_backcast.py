@@ -419,6 +419,72 @@ def test_a_shared_series_targets_only_the_sum_of_its_columns():
         assert alone["growth_ratio"] == pytest.approx(1.1 / 1.02, rel=1e-3)
 
 
+def test_part_of_a_shared_total_is_targeted_only_when_it_grows_as_the_total():
+    """Uniform growth per capita and static aging grow each column by its
+    total's growth, so part of a total is predicted at the total's growth.
+    When its actual grows exactly so, the row's error is zero by construction
+    and it is targeted (SOI wages under the engine's series: one of several
+    columns that follow SOI's wage total). When its actual grows otherwise it
+    measures another statistic of the series (one benefit type) and is held
+    out. Aggregate growth keeps neither, so it holds out both."""
+    frame = _frame()
+    person = frame.person.copy()
+    person["benefit_b"] = 0.5 * person["benefit"]
+    frame = Frame(
+        {"person": person, "household": frame.table("household")},
+        SCHEMA,
+        {"household": frame.weights_for("household")},
+    )
+    demographics = _demographics(frame, {lambda r: r["age"] == 70: 1.1})
+    total = float(
+        (
+            frame.resolve_weights("person").values
+            * (person["benefit"] + person["benefit_b"])
+        ).sum()
+    )
+    inputs = ProjectionInputs(
+        demographics=demographics,
+        population={BASE: 1_000.0, TARGET: 1_040.0},
+        series=SeriesProjection(totals={"all": {BASE: total, TARGET: total * 1.1}}),
+        column_series={"benefit": "all", "benefit_b": "all"},
+        vintage=REALIZED,
+        demographics_series=SYNTHETIC,
+        population_series=SYNTHETIC,
+        series_ids={"all": SYNTHETIC},
+    )
+    type_a = Quantity("type_a", "synthetic", "person", (AMOUNT,), ("benefit",))
+    type_b = Quantity("type_b", "synthetic", "person", (AMOUNT,), ("benefit_b",))
+    growth = {("type_a", AMOUNT): 1.02, ("type_b", AMOUNT): 1.1}
+    actuals = _actuals(frame, (type_a, type_b), growth)
+    methods = (
+        uniform_growth(),
+        uniform_growth(per_capita=False),
+        static_aging_method(),
+    )
+    result = _run(frame, inputs, actuals, methods=methods, quantities=(type_a, type_b))
+    for method in ("uniform_per_capita", "static_aging"):
+        fitted = _row(result, method, "type_b", AMOUNT)
+        assert fitted["role"] == TARGETED
+        assert fitted["log_growth_error"] == pytest.approx(0.0, abs=1e-9)
+        assert _row(result, method, "type_a", AMOUNT)["role"] == HELD_OUT
+    for quantity in ("type_a", "type_b"):
+        row = _row(result, "uniform_aggregate", quantity, AMOUNT)
+        assert row["role"] == HELD_OUT
+    # The same part under another identifier is evidence, however alike.
+    other = _actuals(frame, (type_b,), growth, series="synthetic.other")
+    row = _row(
+        _run(frame, inputs, other, methods=methods[:1], quantities=(type_b,)),
+        "uniform_per_capita",
+        "type_b",
+        AMOUNT,
+    )
+    assert row["role"] == HELD_OUT
+    # A projected total that grows exactly as an outturn part is that outturn.
+    projected = replace(inputs, vintage=MIXED, projected_inputs=frozenset({"all"}))
+    with pytest.raises(BackcastInputError, match="grows exactly as the actual"):
+        _run(frame, projected, actuals, methods=methods[:1], quantities=(type_b,))
+
+
 def test_factor_absorbs_recipient_growth_within_cells():
     """No demographic change; recipients grow 20% by take-up and the average
     benefit grows 5%. A demographics-only reweight hits the total, but its
@@ -983,6 +1049,23 @@ def test_inputs_and_methods_must_name_their_series():
             reweights_to=("age",),
             cell_series=SYNTHETIC,
         )
+    # Without the projection behind its cells, no count can be shown to be
+    # one fitted cell, so a fitted cell would score as held-out evidence.
+    with pytest.raises(ValueError, match="pass the projection behind them"):
+        ProjectionMethod(
+            name="own",
+            project=lambda *a: a[0],
+            reweights_to=("age",),
+            cell_series=SYNTHETIC,
+            cells_projected=False,
+        )
+    with pytest.raises(ValueError, match="each column's total but not"):
+        ProjectionMethod(
+            name="each", project=lambda *a: a[0], preserves_each_column=True
+        )
+    assert uniform_growth().preserves_each_column
+    assert not uniform_growth(per_capita=False).preserves_each_column
+    assert static_aging_method().preserves_each_column
 
 
 # --------------------------------------------------------------------------
@@ -1296,9 +1379,43 @@ def test_a_projected_input_never_fits_the_outturn():
     projected_total = replace(
         inputs, vintage=MIXED, projected_inputs=frozenset({"benefit_total"})
     )
+    forecast = replace(inputs, vintage=FORECAST)
     assert amount_row(inputs)["role"] == TARGETED
-    assert amount_row(replace(inputs, vintage=FORECAST))["role"] == HELD_OUT
-    assert amount_row(projected_total)["role"] == HELD_OUT
+    # A projection that grows otherwise than the outturn is scored on it.
+    revised = _actuals(
+        frame,
+        (RECIPIENTS,),
+        {
+            **growth,
+            (RECIPIENTS.name, AMOUNT): 1.12,
+            (RECIPIENTS.name, AVERAGE): 1.12,
+        },
+    )
+    assert amount_row(forecast, revised)["role"] == HELD_OUT
+    assert amount_row(projected_total, revised)["role"] == HELD_OUT
+    # One that grows exactly as the outturn is the outturn, mislabelled: held
+    # out it would score a fitted row as evidence with no error.
+    for mislabelled in (forecast, projected_total):
+        with pytest.raises(BackcastInputError, match="grows exactly as the actual"):
+            amount_row(mislabelled)
+    # A forecast names every input as projected, or none; naming some calls
+    # the rest outturns, which it is refused rather than relabelled.
+    with pytest.raises(BackcastInputError, match=r"leaves out \['benefit_total'"):
+        replace(
+            inputs,
+            vintage=FORECAST,
+            projected_inputs=frozenset({DEMOGRAPHICS_INPUT, POPULATION_INPUT}),
+        )
+    assert (
+        replace(
+            inputs,
+            vintage=FORECAST,
+            projected_inputs=frozenset(
+                {DEMOGRAPHICS_INPUT, POPULATION_INPUT, "benefit_total"}
+            ),
+        ).projected_inputs
+        == forecast.projected_inputs
+    )
     # A projected population from the same series leaves the realized total
     # fitted: one identifier, two vintages.
     projected_population = replace(
@@ -1318,7 +1435,10 @@ def test_a_projected_input_never_fits_the_outturn():
     fitted = amount_row(projected_total, projections)
     assert fitted["role"] == TARGETED
     assert fitted["actual_kind"] == PROJECTION
-    assert amount_row(inputs, projections)["role"] == HELD_OUT
+    with pytest.raises(BackcastInputError, match="grows exactly as the actual"):
+        amount_row(inputs, projections)
+    revised_projections = ActualSet(replace(a, kind=PROJECTION) for a in revised)
+    assert amount_row(inputs, revised_projections)["role"] == HELD_OUT
     with pytest.raises(BackcastInputError, match="must name their projected"):
         replace(inputs, vintage=MIXED)
     with pytest.raises(BackcastInputError, match="Realized inputs are outturns"):
@@ -1338,7 +1458,8 @@ def test_a_projected_input_never_fits_the_outturn():
 
 def test_method_owned_cells_carry_their_own_vintage():
     """A method that brings its own projected cells does not fit the outturn
-    of the same series; the same cells as outturns do."""
+    of the same series; the same cells as outturns do. Projected cells that
+    grow exactly as the outturn are the outturn, mislabelled, and refused."""
     frame, inputs, _ = _small_case()
     columns = ("age", "is_female", "receives_benefit")
     cells = _demographics(
@@ -1369,17 +1490,21 @@ def test_method_owned_cells_carry_their_own_vintage():
         )
 
     result = _run(
-        frame,
-        inputs,
-        actuals,
-        methods=(method(True), method(False)),
-        quantities=(one_cell,),
+        frame, inputs, actuals, methods=(method(False),), quantities=(one_cell,)
     )
     assert _row(result, "outturn", one_cell.name, COUNT)["role"] == TARGETED
+    assert backcast_report(result)["method_inputs"]["outturn"]["cell_series"] == (
+        SYNTHETIC
+    )
+    with pytest.raises(BackcastInputError, match="grows exactly as the actual"):
+        _run(frame, inputs, actuals, methods=(method(True),), quantities=(one_cell,))
+    otherwise = _actuals(frame, (one_cell,), {(one_cell.name, COUNT): 1.15})
+    result = _run(
+        frame, inputs, otherwise, methods=(method(True),), quantities=(one_cell,)
+    )
     assert _row(result, "projected", one_cell.name, COUNT)["role"] == HELD_OUT
     report = backcast_report(result)
     assert report["method_inputs"]["projected"]["cells_projected"] is True
-    assert report["method_inputs"]["outturn"]["cell_series"] == SYNTHETIC
     with pytest.raises(ValueError, match="names margins"):
         ProjectionMethod(
             name="margins",
@@ -1547,11 +1672,12 @@ def test_projected_comparators_are_summarized_apart():
     growth = {(OLD.name, COUNT): 1.1, (EVERYONE.name, COUNT): 1.04}
     actuals = list(_actuals(frame, (OLD, EVERYONE), growth))
     projected = [
-        replace(a, kind=PROJECTION)
-        if a.quantity == OLD.name and a.year == TARGET
-        else a
-        for a in actuals
+        replace(a, kind=PROJECTION) if a.quantity == OLD.name else a for a in actuals
     ]
+    outturns_only = _run(frame, inputs, actuals, quantities=(OLD, EVERYONE))
+    assert outturns_only.projection_summary().empty
+    assert backcast_report(outturns_only)["projection_summary"] == []
+    assert "## Comparisons with projections" not in backcast_markdown(outturns_only)
     result = _run(frame, inputs, projected, quantities=(OLD, EVERYONE))
     row = _row(result, "uniform_per_capita", OLD.name, COUNT)
     assert row["actual_kind"] == PROJECTION
@@ -1559,10 +1685,23 @@ def test_projected_comparators_are_summarized_apart():
     assert _row(result, "uniform_per_capita", EVERYONE.name, COUNT)["role"] == TARGETED
     summary = result.summary().set_index(["method", "metric"])
     assert summary.loc[("uniform_per_capita", COUNT), "n_held_out"] == 0
+    assert summary.loc[("uniform_per_capita", COUNT), "n_targeted"] == 1
     assert not bool(summary.loc[("uniform_per_capita", COUNT), "complete"])
     against = result.projection_summary().set_index(["method", "metric"])
     assert against.loc[("uniform_per_capita", COUNT), "n_held_out"] == 1
+    # The outturn row the method fits is not counted against projections.
+    assert against.loc[("uniform_per_capita", COUNT), "n_targeted"] == 0
     assert bool(against.loc[("uniform_per_capita", COUNT), "complete"])
+    # A quantity whose actuals change kind between the years has no growth:
+    # a projected year cannot score against an outturn of another.
+    changed = [
+        replace(a, kind=PROJECTION)
+        if a.quantity == OLD.name and a.year == TARGET
+        else a
+        for a in actuals
+    ]
+    with pytest.raises(BackcastInputError, match="mix outturns and projections"):
+        _run(frame, inputs, changed, quantities=(OLD, EVERYONE))
     report = backcast_report(result)
     assert report["projection_summary"][0]["n_held_out"] == 1
     assert {a["kind"] for a in report["actuals"]} == {OUTTURN, PROJECTION}
@@ -1607,17 +1746,19 @@ def test_static_aging_fitted_to_target_levels_does_not_target_cell_growth():
 
 
 def test_a_margin_set_from_several_sources_names_a_series_per_margin():
+    frame, inputs, _ = _small_case()
+    columns = ("age", "is_female", "receives_benefit")
     margin = ProjectionMethod(
         name="margins",
         project=_carry_forward,
-        reweights_to=("age", "is_female", "receives_benefit"),
+        reweights_to=columns,
         cell_series={
             ("age", "is_female"): "census.like",
             ("receives_benefit",): "ssa.like",
         },
         cells_projected=False,
+        cell_projection=_demographics(frame, {}, columns=columns),
     )
-    frame, inputs, _ = _small_case()
     assert margin.fitted_cell_series(inputs, ("age", "is_female")) == "census.like"
     assert margin.fitted_cell_series(inputs, ("age",)) == "census.like"
     assert margin.fitted_cell_series(inputs, ("receives_benefit",)) == "ssa.like"

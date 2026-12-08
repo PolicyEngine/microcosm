@@ -55,6 +55,13 @@ such as bounded raking or added margins, plug in the same way.
     broadcast to its persons counts as preserved only when, in both frames,
     each group's summed person weights are one constant multiple of its
     group weight;
+  - an unfiltered amount over only some of those columns, under a method
+    that grows each column by its total's growth (uniform growth per capita,
+    and static aging, which solves one factor per column), when the actual
+    grows exactly as the total does. The row's error is then zero whatever
+    the method does. When the actual grows otherwise, the row measures
+    another statistic of the series, such as one type of a Social Security
+    total, and it is held out;
   - the total person count under uniform growth, scored against the
     population's series.
 
@@ -72,7 +79,10 @@ such as bounded raking or added margins, plug in the same way.
   input never fits a projection. When a row would be targeted, the input
   must grow as the actual does (relative tolerance 1e-9); otherwise the run
   is refused, since an input and an actual of one series that disagree are
-  two vintages.
+  two vintages. An input of one kind that grows exactly as an actual of the
+  other kind is refused too: a projection equal to the outturn is the
+  outturn, mislabelled, and would score a fitted row as held-out evidence
+  with no error. A quantity's actuals must be of one kind in both years.
 
   `--series-from-engine` names engine totals from `ENGINE_OUTTURNS`, a
   registry by policyengine-us version of which parameter holds which outturn
@@ -106,9 +116,11 @@ such as bounded raking or added margins, plug in the same way.
   rows".
 - **Vintage.** `realized` inputs (the target year's actual demographics and
   series) score the method alone. `forecast` inputs (projections made by the
-  base year) score the method and the forecast together. `mixed` inputs
-  (outturns beside projections made later) do neither cleanly; the engine's
-  parameters are mixed.
+  base year) score the method and the forecast together; every input is
+  then a projection, and inputs that name some as projected and leave others
+  out are refused, not relabelled. `mixed` inputs (outturns beside
+  projections made later) do neither cleanly; the engine's parameters are
+  mixed.
 
 The harness fails closed. It refuses a missing or non-positive actual, a
 period type or series that changes between the two years, a frame for the
@@ -202,7 +214,8 @@ Notes:
   after December 2023 ([SSA](https://www.ssa.gov/benefits/retirement/social-security-fairness-act.html)).
   No committed capture separates those amounts, so their presence in the
   2025 figures is inferred, not measured.
-- What is not covered: SSA's Annual Statistical Supplement (Table 5.A1)
+- What is not covered: SSA's Annual Statistical Supplement (Table 5.A1,
+  [2025 edition](https://www.ssa.gov/policy/docs/statcomps/supplement/2025/5a.html))
   publishes December beneficiaries and average benefits by type. It is not
   captured here, and the snapshot stands in for it; that the two agree is
   inferred, not checked. SOI covers wages only; another Table 1.4 measure
@@ -249,7 +262,10 @@ uv run python tools/report_us_static_aging_backcast.py --base-h5 BASE.h5 --base-
 - `--vintage` is checked where the inputs settle it: Census demographics are
   outturns and refuse `forecast`, engine series require `mixed`, a Trustees
   population refuses `realized`, and a `forecast` needs a Trustees report
-  published by the base year. `mixed` needs some input named a projection.
+  published by the base year. Under `forecast`, a series file must list
+  every total, and its population when it gives one, in `projected_inputs`;
+  one it leaves out would be an outturn, and the run is refused. `mixed`
+  needs some input named a projection.
 - With no `--quantities`, every scorable quantity is scored, and the rest are
   listed in the report with the reason. Named quantities must all score.
 - The tool writes `backcast.json` (rows, both summaries, input series,
@@ -275,7 +291,17 @@ any frame:
   realized inputs from the same series as the actuals, so the rows they fit
   are tagged `targeted`, as they should be. A count over several cells, such
   as people 65 and over by sex, stays held out with `constituents_fitted`
-  set, since its growth also depends on the base composition.
+  set, since its growth also depends on the base composition. Social
+  Security by type, when every type column follows the one total, is held
+  out under every method: each type is predicted at the total's growth, and
+  its actual grows otherwise. That prediction is the same under uniform
+  growth per capita and static aging, so the amounts by type cannot tell
+  those two apart; their counts and averages can.
+- A targeted row whose fit misses (a cell static aging could not reach
+  within its weight bounds) shows its growth ratio under "Targeted rows",
+  but does not make the summary incomplete. No quantity the gate plans to
+  score is a single cell, so none is targeted through the cells; a gate that
+  registers one needs a tolerance on targeted rows first.
 
 The planned gate:
 
@@ -317,8 +343,9 @@ different frame.
   aging sums cells the method fits (held out, with `constituents_fitted`
   set). Under `--series-from-engine` the rows that stay held out are SSA's
   counts, amounts and averages by type and in total, the OASDI payments total
-  (the engine's 2025 value is CBO's fiscal-year figure from its February 2026
-  baseline, not SSA's calendar-year payments), and the Census population
+  (the engine's 2025 value is CBO's February 2026 baseline figure, which the
+  parameter file cites to Table 3-1, row 11, of CBO's fiscal-year budget
+  projections, not SSA's calendar-year payments), and the Census population
   total (the engine grows weights by its own population). One year of growth
   separates the methods only weakly (inferred).
   Use a base whose CPS ASEC pool leaves out income year 2025; the 2025 file was
@@ -334,8 +361,10 @@ different frame.
   Per-stage list prices in `docs/us-modal-stage-runbook.md` sum to about
   $2.73 at locally measured wall time (materialize 1.71, calibrate 0.14, qa
   to package 0.04, PUF-support base 0.84; inferred, 1.71 + 0.14 + 0.04 +
-  0.84). At the runbook's 3.3 to 7.6 times Modal slowdown, that is about $9
-  to $21 (2.73 × 3.3 = 9.0 and 2.73 × 7.6 = 20.7; inferred). The sum leaves
+  0.84). The runbook measured Modal 3.3 to 7.6 times slower per chunk, and
+  3.93 times over chunks 1 to 29. Applied to the whole run, that is about $9
+  to $21 at the per-chunk range (2.73 × 3.3 = 9.0 and 2.73 × 7.6 = 20.7;
+  inferred), or about $10.73 at the 3.93 figure (2.73 × 3.93; inferred). The sum leaves
   out ACS multispine staging, whose output the materialize stage reads. If a
   new-period base reruns it, add the runbook's $2.79 at local wall time, or
   about $9 to $21 at the same slowdown (2.79 × 3.3 = 9.2 and 2.79 × 7.6 =

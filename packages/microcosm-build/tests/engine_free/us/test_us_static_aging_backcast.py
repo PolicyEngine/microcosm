@@ -872,12 +872,20 @@ def test_static_aging_settings_are_the_annual_builders():
     """Every keyword the annual builder passes to ``static_aging``, other than
     the inputs the harness supplies, is in STATIC_AGING_SETTINGS with the
     builder's value: a literal there, or the default of the builder parameter
-    it passes through."""
+    it passes through unchanged. The builder's command line passes those
+    parameters explicitly, so its defaults must agree too."""
     from microcosm.build import us_annual_static_aging as builder_module
 
     builder = builder_module.build_annual_static_aging
     defaults = inspect.signature(builder).parameters
     tree = ast.parse(inspect.getsource(builder))
+    assigned = {
+        target.id
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign | ast.AugAssign | ast.AnnAssign)
+        for target in (node.targets if isinstance(node, ast.Assign) else [node.target])
+        if isinstance(target, ast.Name)
+    }
     calls = [
         node
         for node in ast.walk(tree)
@@ -899,8 +907,13 @@ def test_static_aging_settings_are_the_annual_builders():
         else:
             assert isinstance(value, ast.Name), ast.unparse(value)
             assert value.id in defaults, ast.unparse(value)
+            assert value.id not in assigned, f"the builder reassigns {value.id}"
             settings[keyword.arg] = defaults[value.id].default
+            parser_default = builder_module.command_parser().get_default(value.id)
+            assert parser_default == defaults[value.id].default, value.id
     assert settings == dict(us.STATIC_AGING_SETTINGS)
+    with pytest.raises(TypeError):
+        us.STATIC_AGING_SETTINGS["epochs"] = 1  # type: ignore[index]
 
 
 def test_engine_totals_holding_ssa_payments_are_named_by_them(monkeypatch, tmp_path):
@@ -1219,6 +1232,52 @@ def test_a_trustees_forecast_must_be_published_by_the_base_year(monkeypatch, tmp
                     str(tmp_path / "unused"),
                 ]
             )
+
+
+def test_a_forecast_series_file_names_every_total_projected(monkeypatch, tmp_path):
+    """Under --vintage forecast every input is a projection made from the
+    base year. A series file that leaves a total out of projected_inputs
+    calls it an outturn, so the run is refused instead of relabelling it. A
+    total listed as projected that grows exactly as SSA's outturn is that
+    outturn, and is refused too: held out, it would score the fitted payments
+    row as evidence with no error."""
+    _write_base(tmp_path / "base.h5", year=2024)
+    _write_trustees(tmp_path / "population.csv")
+    _register_trustees(monkeypatch, tmp_path / "population.csv", report_year=2024)
+    series = {
+        "source": "SSA OACT Table 4.A3",
+        "totals": {"oasdi": {"2024": 1_471_373e6, "2025": 1_596_519e6}},
+        "column_series": {column: "oasdi" for column in us.SOCIAL_SECURITY_COLUMNS},
+        "series_ids": {"oasdi": us.SSA_PAYMENTS_SERIES},
+    }
+    path = tmp_path / "series.json"
+    arguments = [
+        "--base-h5",
+        str(tmp_path / "base.h5"),
+        "--base-year",
+        "2024",
+        "--target-year",
+        "2025",
+        "--demographics",
+        str(tmp_path / "population.csv"),
+        "--vintage",
+        "forecast",
+        "--series",
+        str(path),
+        "--methods",
+        "uniform_per_capita,static_aging",
+        "--quantities",
+        "ssa_oasdi_benefit_payments",
+        "--output-dir",
+        str(tmp_path / "out"),
+    ]
+    path.write_text(json.dumps(series))
+    with pytest.raises(BackcastInputError, match=r"leaves out \['oasdi'\]"):
+        us.main(arguments)
+    path.write_text(json.dumps({**series, "projected_inputs": ["oasdi"]}))
+    with pytest.raises(BackcastInputError, match="grows exactly as the actual"):
+        us.main(arguments)
+    assert not (tmp_path / "out").exists()
 
 
 def test_quantities_the_base_frame_measures_at_zero_are_skipped(tmp_path):

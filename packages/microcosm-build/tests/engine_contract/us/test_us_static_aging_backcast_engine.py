@@ -8,9 +8,12 @@ break.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
+import yaml
 
 from microcosm.build.us_runtime import static_aging_backcast as us
 from microcosm.calibrate.backcast import BackcastInputError
@@ -144,7 +147,11 @@ def test_engine_outturns_registry_matches_the_installed_parameters(system) -> No
     assert value(cbo, after) != 1e6 * payments[after]
 
     # The SOI parameters hold their own Table 1.4 values, one per tax year of
-    # the span, each cited to that year's table.
+    # the span, each cited to that year's table. The authored years are the
+    # file's own keys: policyengine-core extends a parameter with uprating
+    # metadata to 2100 at load, so the runtime values_list holds projections
+    # too. policyengine-us's get_parameter_last_year reads the file for the
+    # same reason.
     for path, measure, series in (
         (
             "calibration.gov.irs.soi.social_security",
@@ -159,7 +166,8 @@ def test_engine_outturns_registry_matches_the_installed_parameters(system) -> No
     ):
         (entry,) = [e for e in entries if e.parameter == path and e.series == series]
         parameter = get_parameter(system.parameters, path)
-        explicit = sorted(int(at.instant_str[:4]) for at in parameter.values_list)
+        authored = yaml.safe_load(Path(parameter.file_path).read_text())["values"]
+        explicit = sorted(int(str(key)[:4]) for key in authored)
         assert explicit == list(range(entry.first_year, entry.last_year + 1))
         titles = [reference["title"] for reference in parameter.metadata["reference"]]
         for year in explicit:
@@ -177,5 +185,5 @@ def test_engine_outturns_registry_matches_the_installed_parameters(system) -> No
     start = extended.first_year
     for year in range(start + 1, extended.last_year + 1):
         assert value(soi, year) / value(soi, start) == pytest.approx(
-            payments[year] / payments[start], rel=1e-12
+            payments[year] / payments[start], rel=us.SAME_GROWTH_RTOL
         ), year
