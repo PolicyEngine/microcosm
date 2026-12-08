@@ -301,11 +301,15 @@ each registry has one entry per pooled year pinning that year's digest. A
 digest left in a comment, under another year or outside the registry does not
 pass. The checker reads a registry only in the shapes those modules use (a
 dict of keyword `ENTRY(...)` calls keyed by literal years, or a comprehension
-keyed by each entry's `income_year`, optionally in `MappingProxyType`), and
-refuses any other statement that assigns or changes it. It exits 3 for a
-registry problem; any other failure blocks with "the check ... failed"
-instead of blaming the commit. It runs under `PYTHON`, so it keeps to
-Python 3.9. `test_route_a_asec_pool.py` fails when the pooled years leave the
+keyed by each entry's `income_year`, optionally in `MappingProxyType`). It
+also refuses a statement in the module that rebinds the registry or changes it
+in place; its docstring lists the forms it reads and what it does not follow
+(an alias, a call that receives the registry, another module). A registry
+problem exits 3. A source the running Python cannot parse exits 4, because a
+broken file and newer syntax look the same; that and any other failure block
+as "the check ... failed (exit N)" rather than as the commit's problem. It runs
+under `PYTHON`, so it keeps to Python 3.9; a `PYTHON` at least as new as the
+pin modules' syntax tells a broken file from newer syntax. `test_route_a_asec_pool.py` fails when the pooled years leave the
 default pool or a pin leaves its registry, so the PR that pins a newer year
 moves Route A too. Builds through the November 2026 certified build pooled
 2022-2024. Each keeps the driver of its own commit, and main keeps their Modal

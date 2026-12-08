@@ -416,7 +416,7 @@ _REGISTRY_CHECKS = (
             year: ASEC_SOURCE_ARTIFACTS[year].sha256
             for year in ASEC_DEFAULT_POOL_INCOME_YEARS
         },
-        "the base would refuse the CLI pin",
+        "the base refuses a CLI pin its registry does not hold",
     ),
     (
         EDU_PIN_REL,
@@ -427,7 +427,7 @@ _REGISTRY_CHECKS = (
             year: ASEC_EDUCATION_ASSISTANCE_ARCHIVES[year].zip_sha256
             for year in ASEC_DEFAULT_POOL_INCOME_YEARS
         },
-        "the base would refuse that year's archive",
+        "the base refuses an archive its registry does not pin",
     ),
 )
 _ZERO_PIN = "0" * 64
@@ -460,19 +460,6 @@ def _mutated(
     return text, pinned
 
 
-@pytest.mark.parametrize(
-    ("kind", "year"),
-    [
-        ("intact", None),
-        *[("zeroed", year) for year in ASEC_DEFAULT_POOL_INCOME_YEARS],
-        # The round-1 review of #1559: income-2025's pin changed, with its old
-        # digest left in a comment.
-        ("commented", 2025),
-        ("outside", 2024),
-        # 2024's entry pins 2023's digest and 2023's pins 2024's.
-        ("misplaced", 2024),
-    ],
-)
 def _registry_commit_lines(
     tmp_path: Path, texts: dict[str, str], *, checker: bool = True
 ) -> tuple[str, list[str]]:
@@ -586,7 +573,7 @@ def test_check_commit_refuses_registries_that_do_not_pin_each_pooled_year(
 
 
 _EDU_REGISTRY = "ASEC_EDUCATION_ASSISTANCE_ARCHIVES"
-_EDU_CONSEQUENCE = "the base would refuse that year's archive"
+_EDU_CONSEQUENCE = "the base refuses an archive its registry does not pin"
 
 
 def _registry_texts() -> dict[str, str]:
@@ -657,7 +644,7 @@ def test_check_commit_does_not_blame_the_commit_when_the_check_fails(
             f"{head} failed (exit 2): "
         ), blocker
         assert "check_registry_pins.py" in blocker
-        assert "(the base would refuse" not in blocker
+        assert "(the base refuses" not in blocker
     assert _registry_lines(lines, "NOTE") == []
 
 
@@ -711,7 +698,10 @@ _COMPREHENSION = (
             "def f(year):\n    return PINS.get(year), PINS[year], sorted(PINS)",
             [],
         ),
-        (f"PINS = {{2024: {_A}}}", ["PINS has no income_year 2023 entry pinning b"]),
+        (
+            f"PINS = {{2024: {_A}}}",
+            ["PINS has no readable income_year 2023 entry pinning b"],
+        ),
         (
             f"PINS = {{2024: {_A}, 2023: {_pin(2023, 'c')}}}",
             ["PINS[2023] pins c, not b"],
@@ -760,7 +750,7 @@ _COMPREHENSION = (
             [
                 f"PINS's Pin at line {_TOY_LINE + 1} has no literal income_year "
                 "and sha256",
-                "PINS has no income_year 2023 entry pinning b",
+                "PINS has no readable income_year 2023 entry pinning b",
             ],
         ),
         (
@@ -768,7 +758,7 @@ _COMPREHENSION = (
             [
                 f"PINS's Pin at line {_TOY_LINE} passes positional or unpacked "
                 "arguments; this check reads keywords only",
-                "PINS has no income_year 2024 entry pinning a",
+                "PINS has no readable income_year 2024 entry pinning a",
             ],
         ),
         (
@@ -788,13 +778,67 @@ _COMPREHENSION = (
             f"PINS = {{2024: {_A}, 2023: {_B}}}\nfrom elsewhere import PINS",
             [f"PINS is also assigned or changed at line {_TOY_LINE + 1}, {_CHANGED}"],
         ),
+        # The comprehension's value must be the entry it is keyed by.
+        (
+            f"PINS = {{p.income_year: replace(p, sha256='z') for p in ({_A}, {_B})}}",
+            [f"PINS's comprehension at line {_TOY_LINE} {_COMPREHENSION}"],
+        ),
+        (
+            f"YEAR = 2024\nPINS = {{YEAR: {_A}, 2023: {_B}}}",
+            [f"PINS's key at line {_TOY_LINE + 1} is not a literal year"],
+        ),
+        (
+            f"PINS = {{True: {_A}, 2023: {_B}}}",
+            [f"PINS's key at line {_TOY_LINE} is not a literal year"],
+        ),
+        # Entries are bare calls of the named class.
+        (
+            f"PINS = {{2024: pins.{_A}, 2023: {_B}}}",
+            [f"PINS's value at line {_TOY_LINE} is not a Pin(...) call"],
+        ),
+        # Statements that rebind the registry without an assignment.
+        (
+            f"PINS = {{2024: {_A}, 2023: {_B}}}\n@_repin\ndef PINS():\n    pass",
+            [f"PINS is also assigned or changed at line {_TOY_LINE + 2}, {_CHANGED}"],
+        ),
+        (
+            f"PINS = {{2024: {_A}, 2023: {_B}}}\nclass PINS:\n    pass",
+            [f"PINS is also assigned or changed at line {_TOY_LINE + 1}, {_CHANGED}"],
+        ),
+        (
+            f"PINS = {{2024: {_A}, 2023: {_B}}}\n"
+            "try:\n    pass\nexcept KeyError as PINS:\n    pass",
+            [f"PINS is also assigned or changed at line {_TOY_LINE + 3}, {_CHANGED}"],
+        ),
+        (
+            f"PINS = {{2024: {_A}, 2023: {_B}}}\n"
+            "match 0:\n    case PINS:\n        pass",
+            [f"PINS is also assigned or changed at line {_TOY_LINE + 2}, {_CHANGED}"],
+        ),
+        (
+            f"PINS = {{2024: {_A}, 2023: {_B}}}\n"
+            "def repin():\n    global PINS\n    PINS = {}",
+            [
+                f"PINS is also assigned or changed at line {_TOY_LINE + 2}, {_CHANGED}",
+                f"PINS is also assigned or changed at line {_TOY_LINE + 3}, {_CHANGED}",
+            ],
+        ),
+        (
+            f"PINS = {{2024: {_A}, 2023: {_B}}}\nfrom elsewhere import *",
+            [f"PINS is also assigned or changed at line {_TOY_LINE + 1}, {_CHANGED}"],
+        ),
+        # A store through an entry changes what the registry holds.
+        (
+            f"PINS = {{2024: {_A}, 2023: {_B}}}\nPINS[2023].__dict__['sha256'] = 'z'",
+            [f"PINS is also assigned or changed at line {_TOY_LINE + 1}, {_CHANGED}"],
+        ),
         # The last top-level assignment is the registry; the first is flagged.
         (
             f"PINS = {{2024: {_A}, 2023: {_B}}}\nPINS = {{}}",
             [
                 f"PINS is also assigned or changed at line {_TOY_LINE}, {_CHANGED}",
-                "PINS has no income_year 2024 entry pinning a",
-                "PINS has no income_year 2023 entry pinning b",
+                "PINS has no readable income_year 2024 entry pinning a",
+                "PINS has no readable income_year 2023 entry pinning b",
             ],
         ),
         # A change outside the entries is reported with an unreadable shape too.
@@ -823,8 +867,22 @@ def test_the_registry_checker_refuses_unreadable_sources_and_bad_usage() -> None
     missing = _check_registry("x = 1\n", *arguments)
     assert (missing.returncode, missing.stdout) == (3, "defines no module-level PINS\n")
     broken = _check_registry("PINS = {\n", *arguments)
-    assert broken.returncode == 3
-    assert broken.stdout.startswith("does not parse as Python (")
+    assert broken.returncode == 4
+    assert broken.stdout.startswith(
+        f"does not parse under Python {sys.version_info[0]}.{sys.version_info[1]}."
+    )
+    assert broken.stdout.rstrip().endswith(
+        "a broken file, or syntax newer than this Python"
+    )
+    # An invalid escape is a SyntaxWarning, not a registry problem.
+    warned = _check_registry(
+        _TOY_ENTRY + 'X = "\\d"\n' + f"PINS = {{2024: {_A}}}\n",
+        "PINS",
+        "Pin",
+        "sha256",
+        "2024=a",
+    )
+    assert (warned.returncode, warned.stdout, warned.stderr) == (0, "", "")
     for usage in (
         ("PINS", "Pin"),
         ("PINS", "Pin", "sha256", "2024"),

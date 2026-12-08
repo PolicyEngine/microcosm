@@ -366,22 +366,28 @@ COMMIT_NOTES=()
 # entry per pooled year, pinning that year's digest. check_registry_pins.py
 # parses the registry, so a digest left in a comment, under another year or
 # outside the registry does not pass (round-1 review of #1559). It exits 3 for
-# a registry problem; any other failure is the check's own, not the commit's.
-check_registry_pins() {  # $1 = commit, $2 = file, $3 = registry, $4 = entry class, $5 = digest field, $6 = what the base does otherwise, then YEAR=SHA256...
-  local full=$1 rel=$2 registry=$3 entry=$4 field=$5 consequence=$6 file problems problem rc
+# a registry problem; anything else is the check failing (a source the running
+# Python cannot parse exits 4), not the commit.
+check_registry_pins() {  # $1 = commit, $2 = file, $3 = registry, $4 = entry class, $5 = digest field, $6 = why the base needs the pin, then YEAR=SHA256...
+  local full=$1 rel=$2 registry=$3 entry=$4 field=$5 why=$6 file text problems problem rc
   shift 6
   file=${rel##*/}
   if ! git -C "$MAIN" cat-file -e "$full:$rel" 2>/dev/null; then
-    COMMIT_BLOCKERS+=("$file is absent at $full ($consequence)")
+    COMMIT_BLOCKERS+=("$file is absent at $full ($why)")
     return
   fi
-  problems=$(git -C "$MAIN" show "$full:$rel" | \
+  # Read first, so a git failure is not reported as the registry's problem.
+  if ! text=$(git -C "$MAIN" show "$full:$rel" 2>&1); then
+    COMMIT_BLOCKERS+=("could not read $rel at $full: ${text//$'\n'/ | }")
+    return
+  fi
+  problems=$(printf '%s\n' "$text" | \
     "$PYTHON" -I "$SCRIPT_DIR/check_registry_pins.py" "$registry" "$entry" "$field" "$@" 2>&1)
   rc=$?
   case $rc in
     0) COMMIT_NOTES+=("$registry in $file at $full pins income years ${*%%=*} as the driver does") ;;
     3) while IFS= read -r problem; do
-         COMMIT_BLOCKERS+=("$file at $full: $problem ($consequence)")
+         COMMIT_BLOCKERS+=("$file at $full: $problem ($why)")
        done <<< "$problems" ;;
     *) [ -n "$problems" ] || problems="no output"
        COMMIT_BLOCKERS+=("the check of $registry in $file at $full failed (exit $rc): ${problems//$'\n'/ | }") ;;
@@ -433,10 +439,10 @@ check_commit() {  # $1 = build ref, $2 = preflight ref; fills COMMIT_BLOCKERS/CO
     COMMIT_BLOCKERS+=("us/chronicle_feed.json at $full does not pin facts_sha256 $FEED_SHA (the release tool would refuse the feed); it pins ${pinned_feed:-no readable facts_sha256}: set FEED to that feed's file, FEED_SHA to its digest and FEED_BYTES to its size")
   fi
   check_registry_pins "$full" "$ASEC_PIN_REL" ASEC_SOURCE_ARTIFACTS AsecSourceArtifact sha256 \
-    "the base would refuse the CLI pin" \
+    "the base refuses a CLI pin its registry does not hold" \
     "2025=$ASEC_2025_SHA" "2024=$ASEC_2024_SHA" "2023=$ASEC_2023_SHA"
   check_registry_pins "$full" "$EDU_PIN_REL" ASEC_EDUCATION_ASSISTANCE_ARCHIVES AsecEducationArchive zip_sha256 \
-    "the base would refuse that year's archive" \
+    "the base refuses an archive its registry does not pin" \
     "2025=$ASEC_EDU_2025_SHA" "2024=$ASEC_EDU_2024_SHA" "2023=$ASEC_EDU_2023_SHA"
   local crosswalk
   if ! git -C "$MAIN" cat-file -e "$full:$CROSSWALK_REL" 2>/dev/null; then

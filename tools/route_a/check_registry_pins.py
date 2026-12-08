@@ -11,19 +11,27 @@ the registry only in the shapes the pin modules use, each entry an
   ``{e.income_year: e for e in (ENTRY(...), ...)}``, with no ``if`` clause;
 - either one wrapped in ``MappingProxyType(...)``.
 
-It prints one line per problem and exits 3 when a ``YEAR`` has no entry, has
-more than one, or pins a digest other than ``SHA256``. It also exits 3 when the
-registry has another shape, an entry passes positional or unpacked arguments or
-a non-literal year or digest, a key differs from its entry's ``income_year``,
-or any other statement assigns, deletes, changes or re-imports ``REGISTRY``:
-each could hide which entry a pooled year resolves to. It exits 2 on a usage
-error. Any other non-zero exit is the checker failing, not the registry.
+It prints one line per problem and exits 3 when a ``YEAR`` has no readable
+entry, has more than one, or pins a digest other than ``SHA256``. It also exits
+3 when the registry has another shape, an entry passes positional or unpacked
+arguments or a non-literal year or digest, a key differs from its entry's
+``income_year``, or another statement in the module rebinds ``REGISTRY`` (by
+assignment, ``del``, ``def``, ``class``, ``except ... as``, a ``match``
+capture, ``global``, an import or a star import) or changes it in place (an
+item or attribute store through it or one of its entries, or a call of one of
+its methods other than ``get``, ``keys``, ``values``, ``items`` and ``copy``).
+Each could hide which entry a pooled year resolves to. It exits 4 when the
+source does not parse under the running Python, because a broken file and
+syntax newer than that Python look the same, and 2 on a usage error. Any other
+non-zero exit is the checker failing.
 
-It reads source, not the imported module, so it does not follow an alias of the
-registry or a change made through ``globals()``, ``setattr`` or ``exec``; the
-base's own pin check still refuses such an input when it runs. It runs under
-route_a.sh's ``PYTHON``, which may be the system ``python3`` (3.9 on macOS), so
-it uses nothing newer.
+It reads this module's source, not the imported registry, and trusts that
+``ENTRY(FIELD=X)`` stores ``X`` and that ``MappingProxyType`` is the standard
+one. It does not follow the registry through an alias, a call that receives
+it or one of its entries, ``globals()``, ``setattr``, ``exec`` or another
+module; the base's own pin check still refuses such an input when it runs. It
+runs under route_a.sh's ``PYTHON``, which may be the system ``python3`` (3.9
+on macOS), so it uses nothing newer.
 
 ``route_a.sh``'s build-commit check used to search each registry's text for
 the digests, so a digest left in a comment, under another year or outside the
@@ -36,11 +44,14 @@ from __future__ import annotations
 
 import ast
 import sys
+import warnings
 from collections.abc import Sequence
 
 USAGE = "usage: check_registry_pins.py REGISTRY ENTRY FIELD YEAR=SHA256..."
 #: Exit status for a registry that does not pin each pooled year.
 PROBLEMS = 3
+#: Exit status for a source the running Python cannot parse.
+UNPARSED = 4
 #: Methods that only read a mapping; a call to any other method of the
 #: registry may change it.
 _READ_ONLY_METHODS = frozenset({"copy", "get", "items", "keys", "values"})
@@ -51,11 +62,35 @@ class UnreadableRegistryError(Exception):
 
 
 def _called_name(node: ast.expr) -> str | None:
-    if isinstance(node, ast.Name):
-        return node.id
-    if isinstance(node, ast.Attribute):
-        return node.attr
-    return None
+    """The callee's name when it is a bare name, as the pin modules call it."""
+
+    return node.id if isinstance(node, ast.Name) else None
+
+
+def _rooted_at(node: ast.expr, registry: str) -> bool:
+    """Whether ``node`` is ``registry`` or an item or attribute chain from it."""
+
+    while isinstance(node, (ast.Attribute, ast.Subscript)):
+        node = node.value
+    return isinstance(node, ast.Name) and node.id == registry
+
+
+def _bound_names(node: ast.AST) -> list[str]:
+    """Names a statement or pattern binds without an ``ast.Name`` node."""
+
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return [node.name]
+    if isinstance(node, ast.ExceptHandler):
+        return [node.name] if node.name else []
+    if isinstance(node, (ast.Global, ast.Nonlocal)):
+        return list(node.names)
+    # Match patterns arrived in 3.10; read them by name so 3.9 still runs.
+    kind = type(node).__name__
+    if kind in ("MatchAs", "MatchStar"):
+        return [node.name] if node.name else []
+    if kind == "MatchMapping":
+        return [node.rest] if node.rest else []
+    return []
 
 
 def _registry_assignment(tree: ast.Module, registry: str) -> ast.stmt | None:
@@ -87,16 +122,13 @@ def _other_writes(tree: ast.Module, registry: str, assignment: ast.stmt) -> list
     }
     lines = set()
     for node in ast.walk(tree):
+        if registry in _bound_names(node):
+            lines.add(node.lineno)
         if isinstance(node, ast.Name) and node.id == registry:
             if not isinstance(node.ctx, ast.Load) and id(node) not in own:
                 lines.add(node.lineno)
         elif isinstance(node, (ast.Subscript, ast.Attribute)):
-            value = node.value
-            if (
-                isinstance(value, ast.Name)
-                and value.id == registry
-                and not isinstance(node.ctx, ast.Load)
-            ):
+            if not isinstance(node.ctx, ast.Load) and _rooted_at(node.value, registry):
                 lines.add(node.lineno)
         elif isinstance(node, ast.Call):
             method = node.func
@@ -109,7 +141,8 @@ def _other_writes(tree: ast.Module, registry: str, assignment: ast.stmt) -> list
                 lines.add(node.lineno)
         elif isinstance(node, (ast.Import, ast.ImportFrom)):
             for alias in node.names:
-                if (alias.asname or alias.name.split(".")[0]) == registry:
+                bound = alias.asname or alias.name.split(".")[0]
+                if bound in (registry, "*"):
                     lines.add(node.lineno)
     return [
         f"{registry} is also assigned or changed at line {line}, so one "
@@ -206,7 +239,10 @@ def registry_pins(
     :class:`UnreadableRegistryError` when the registry has another shape.
     """
 
-    tree = ast.parse(source)
+    with warnings.catch_warnings():
+        # A SyntaxWarning in the module is not a registry problem.
+        warnings.simplefilter("ignore")
+        tree = ast.parse(source)
     assignment = _registry_assignment(tree, registry)
     if assignment is None:
         raise LookupError(f"defines no module-level {registry}")
@@ -253,7 +289,7 @@ def pooled_year_problems(
         found = pins.get(year, [])
         if not found:
             problems.append(
-                f"{registry} has no income_year {year} entry pinning {digest}"
+                f"{registry} has no readable income_year {year} entry pinning {digest}"
             )
         elif len(found) > 1:
             problems.append(
@@ -280,7 +316,12 @@ def main(argv: Sequence[str]) -> int:
     try:
         pins, problems = registry_pins(sys.stdin.read(), registry, entry, field)
     except SyntaxError as error:
-        problems = [f"does not parse as Python ({error.msg}, line {error.lineno})"]
+        version = ".".join(str(part) for part in sys.version_info[:3])
+        print(
+            f"does not parse under Python {version} ({error.msg}, line "
+            f"{error.lineno}): a broken file, or syntax newer than this Python"
+        )
+        return UNPARSED
     except LookupError as error:
         problems = [error.args[0]]
     except UnreadableRegistryError as error:
