@@ -751,6 +751,15 @@ def _donor_extras(person: pd.DataFrame, household: pd.DataFrame) -> dict:
 #: The profile document's format tag.
 DONOR_PROFILE_FORMAT = "microcosm.donor-profile/1"
 
+_ASEC_PROFILE_NAME = "populace-us-cps-asec"
+_ASEC_PROFILE_V1_CHOICES = MappingProxyType(
+    {
+        "assisted_renter_tenure": ("rented_public_authority", "rented_private"),
+        "blank_full_time_study": ("refuse", "read_false"),
+        "housing_cost_contradicting_tenure": ("tenure_wins", "refuse"),
+    }
+)
+
 #: Every declared profile, by name and version, with each choice field it
 #: declares and that field's closed value set. These are the only values a
 #: profile document may carry; a new value is a new shared release.
@@ -770,17 +779,27 @@ DONOR_PROFILE_FORMAT = "microcosm.donor-profile/1"
 #:   or mortgage interest or principal outside ``owned_with_mortgage``.
 #:   ``tenure_wins`` sets the amount to zero and records the counts and
 #:   amounts; ``refuse`` refuses the donor with the counts.
-_ASEC_PROFILE_NAME = "populace-us-cps-asec"
-_ASEC_PROFILE_V1_CHOICES = MappingProxyType(
-    {
-        "assisted_renter_tenure": ("rented_public_authority", "rented_private"),
-        "blank_full_time_study": ("refuse", "read_false"),
-        "housing_cost_contradicting_tenure": ("tenure_wins", "refuse"),
-    }
-)
-
-# BE-MC9 choice 7, ruled by Max on 2026-12-07 (d3517).
-# Version 2 adds closed choices so a sensitivity run can change the mappings.
+#:
+#: Version 2 declares the same three choices and also stages person
+#: ``education_enrollment`` from ``A_HSCOL`` (0 not in universe, 1 high
+#: school, 2 college or university) and age. Code 0 stages ``not_enrolled``;
+#: every code is checked, including where the age rule below replaces it.
+#: Each choice is closed, so a sensitivity run changes a value in the
+#: document, not this module:
+#:
+#: - ``school_enrollment_college``: the level code 2 stages, ``tertiary`` or
+#:   ``post_secondary_non_tertiary``.
+#: - ``school_enrollment_high_school``: the level code 1 stages,
+#:   ``upper_secondary`` or ``lower_secondary``.
+#: - ``school_enrollment_under_16``: the value for a person under 16, whose
+#:   code it replaces. ``assumed_universal_schooling`` is an assumption, not
+#:   a survey answer: ages 0-2 ``not_enrolled``, 3-5 ``early_childhood``,
+#:   6-11 ``primary`` and 12-15 ``lower_secondary``. ``not_enrolled`` stages
+#:   every person under 16 as not enrolled.
+#:
+#: The record counts the staged values, the persons under 16 and the
+#: under-16 codes 1 and 2 the age rule replaced. A full-time person staged
+#: ``not_enrolled`` fails the reader's final concept validation.
 DONOR_PROFILE_CHOICES: Mapping[tuple[str, int], Mapping[str, tuple[str, ...]]] = (
     MappingProxyType(
         {
@@ -788,17 +807,14 @@ DONOR_PROFILE_CHOICES: Mapping[tuple[str, int], Mapping[str, tuple[str, ...]]] =
             (_ASEC_PROFILE_NAME, 2): MappingProxyType(
                 {
                     **_ASEC_PROFILE_V1_CHOICES,
-                    # BE-MC9 choice 2, ruled by Max on 2026-12-07 (d3517).
                     "school_enrollment_college": (
                         "tertiary",
                         "post_secondary_non_tertiary",
                     ),
-                    # BE-MC9 choice 3, ruled by Max on 2026-12-07 (d3517).
                     "school_enrollment_high_school": (
                         "upper_secondary",
                         "lower_secondary",
                     ),
-                    # BE-MC9 choice 4, ruled by Max on 2026-12-07 (d3517).
                     "school_enrollment_under_16": (
                         "assumed_universal_schooling",
                         "not_enrolled",
@@ -989,8 +1005,12 @@ _A_MARITL = MappingProxyType(
 #: CPS ASEC ``A_ENRLW`` (enrolled last week) and ``A_FTPT`` (full or part
 #: time): 0 not in universe, 1 yes or full time, 2 no or part time.
 _ENROLLMENT_CODES = frozenset({0, 1, 2})
-# BE-MC9 choice 1, ruled by Max on 2026-12-07 (d3517).
+#: CPS ASEC ``A_HSCOL`` (enrolled in high school or college), which profile
+#: version 2 reads: 0 not in universe, 1 high school, 2 college or
+#: university. Kept apart from ``_ENROLLMENT_CODES`` so neither column's
+#: code set can widen the other's.
 _SCHOOL_ENROLLMENT_SOURCE = "A_HSCOL"
+_SCHOOL_ENROLLMENT_CODES = frozenset({0, 1, 2})
 #: The raw columns the profile reads, by donor table.
 _PROFILE_COLUMNS = MappingProxyType(
     {
@@ -1157,10 +1177,9 @@ def _stage_donor_profile(
     full_time, full_time_blank = _profile_codes(
         person["A_FTPT"], _ENROLLMENT_CODES, missing_ok=True
     )
-    # BE-MC9 choice 6, ruled by Max on 2026-12-07 (d3517).
-    # Validate every survey code even where age bands override it.
+    # Every survey code is checked, even where the age rule replaces it.
     school_codes = (
-        _profile_codes(person[_SCHOOL_ENROLLMENT_SOURCE], _ENROLLMENT_CODES)[0]
+        _profile_codes(person[_SCHOOL_ENROLLMENT_SOURCE], _SCHOOL_ENROLLMENT_CODES)[0]
         if school_enrollment
         else None
     )
@@ -1311,21 +1330,22 @@ def _aligned_rows(
 
 def _education_enrollment(
     codes: np.ndarray, age: pd.Series, choices: Mapping[str, str]
-) -> np.ndarray:
-    # BE-MC9 choice 5, ruled by Max on 2026-12-07 (d3517).
-    by_code = np.asarray(
-        [
-            "not_enrolled",
-            choices["school_enrollment_high_school"],
-            choices["school_enrollment_college"],
-        ],
-        dtype=object,
-    )
-    enrollment = by_code[codes]
+) -> tuple[np.ndarray, np.ndarray]:
+    """Each person's staged enrollment, and which persons are under 16."""
+    by_code = {
+        0: "not_enrolled",
+        1: choices["school_enrollment_high_school"],
+        2: choices["school_enrollment_college"],
+    }
+    if (
+        set(by_code) != _SCHOOL_ENROLLMENT_CODES
+        or not np.isin(codes, list(by_code)).all()
+    ):
+        raise ValueError(f"{_SCHOOL_ENROLLMENT_SOURCE} has codes outside {by_code}.")
+    enrollment = np.asarray([by_code[0], by_code[1], by_code[2]], dtype=object)[codes]
     ages = age.to_numpy(dtype=np.int64)
     under_16 = ages < 16
-    # BE-MC9 choice 4, ruled by Max on 2026-12-07 (d3517).
-    # Assume universal schooling in age bands 3–5, 6–11 and 12–15.
+    # Universal schooling is assumed in the bands 3-5, 6-11 and 12-15.
     if choices["school_enrollment_under_16"] == "assumed_universal_schooling":
         by_age = np.asarray(
             ["not_enrolled", "early_childhood", "primary", "lower_secondary"],
@@ -1335,7 +1355,7 @@ def _education_enrollment(
         enrollment[under_16] = by_age[band]
     else:
         enrollment[under_16] = "not_enrolled"
-    return enrollment
+    return enrollment, under_16
 
 
 def _attach_donor_profile(
@@ -1428,8 +1448,9 @@ def _attach_donor_profile(
     person_table["enrolled_full_time"] = staged["enrolled_full_time"][person_rows]
     record = staged["record"]
     if school_codes is not None:
-        enrollment = _education_enrollment(
-            school_codes[person_rows], person_table["age"], profile.choices
+        codes = school_codes[person_rows]
+        enrollment, under_16 = _education_enrollment(
+            codes, person_table["age"], profile.choices
         )
         person_table["education_enrollment"] = enrollment
         record = {
@@ -1440,9 +1461,10 @@ def _attach_donor_profile(
                     value: int((enrollment == value).sum())
                     for value in ENROLLMENT_DOMAIN
                 },
+                "under_16_persons": int(under_16.sum()),
+                "under_16_codes_replaced": int((under_16 & (codes != 0)).sum()),
             },
         }
-    # BE-MC9 choice 8, ruled by Max on 2026-12-07 (d3517).
     # The reader's final concept validation refuses full time with not_enrolled.
     return {
         "profile": profile.name,
