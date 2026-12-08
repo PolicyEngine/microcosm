@@ -267,8 +267,6 @@ def _decode_strings(values: np.ndarray) -> np.ndarray:
 
 
 def _decode_text_value(value: object, *, strict_utf8: bool) -> str | None:
-    if pd.isna(value):
-        return None
     if isinstance(value, (bytes, np.bytes_)):
         raw = bytes(value)
         try:
@@ -279,6 +277,16 @@ def _decode_text_value(value: object, *, strict_utf8: bool) -> str | None:
                     f"US housing text column contains invalid UTF-8 bytes: {raw!r}."
                 ) from exc
             return f"<invalid-utf8:{raw!r}>"
+    if isinstance(value, str):
+        return value
+    if value is None or (np.isscalar(value) and bool(pd.isna(value))):
+        return None
+    if not np.isscalar(value):
+        if strict_utf8:
+            raise ValueError(
+                f"US housing text column contains non-scalar value: {value!r}."
+            )
+        return f"<non-scalar:{type(value).__name__}>"
     return str(value)
 
 
@@ -526,6 +534,7 @@ def derive_us_housing_inputs(frame: Frame) -> Frame:
 
     if frame.schema != US_SCHEMA:
         raise ValueError("US housing inputs require the US schema.")
+    us_housing_inputs_stage_spec()
     person = frame.table("person")
     household = frame.table("household")
     spm_unit = frame.table("spm_unit")
@@ -928,31 +937,41 @@ def impute_us_pre_subsidy_rent(
     return person_rent
 
 
-def _person_puf_predictors(frame: Frame) -> pd.DataFrame:
-    """Build the retired eight CPS-to-PUF receiver predictors on people."""
+def _person_puf_predictors(
+    frame: Frame,
+    *,
+    row_positions: np.ndarray | None = None,
+) -> pd.DataFrame:
+    """Build the retired eight CPS-to-PUF receiver predictors on people.
+
+    When ``row_positions`` is supplied, person-level predictor extraction and
+    finiteness checks run strictly on those rows while ``tax_unit_count_dependents``
+    retains full tax-unit membership across all people in ``frame``.
+    """
 
     person = frame.table("person")
     tax_unit = frame.table("tax_unit")
-    predictors = pd.DataFrame(index=person.index)
-    predictors["age"] = _person_numeric(person, "age", "A_AGE")
-    if "is_male" in person:
+    selected = person if row_positions is None else person.iloc[row_positions]
+    predictors = pd.DataFrame(index=selected.index)
+    predictors["age"] = _person_numeric(selected, "age", "A_AGE")
+    if "is_male" in selected:
         predictors["is_male"] = (
-            person["is_male"].fillna(False).astype(bool).to_numpy(dtype=bool)
+            selected["is_male"].fillna(False).astype(bool).to_numpy(dtype=bool)
         )
-    elif "is_female" in person:
+    elif "is_female" in selected:
         predictors["is_male"] = (
-            ~person["is_female"].fillna(False).astype(bool).to_numpy(dtype=bool)
+            ~selected["is_female"].fillna(False).astype(bool).to_numpy(dtype=bool)
         )
-    elif "A_SEX" in person:
-        predictors["is_male"] = _person_numeric(person, "A_SEX") == 1
+    elif "A_SEX" in selected:
+        predictors["is_male"] = _person_numeric(selected, "A_SEX") == 1
     else:
         raise ValueError(
             "US housing PUF imputation requires is_male, is_female, or A_SEX."
         )
-    if "has_esi" not in person:
+    if "has_esi" not in selected:
         raise ValueError("US housing PUF imputation requires person.has_esi.")
     predictors["has_esi"] = (
-        person["has_esi"].fillna(False).astype(bool).to_numpy(dtype=bool)
+        selected["has_esi"].fillna(False).astype(bool).to_numpy(dtype=bool)
     )
 
     filing_status_column = next(
@@ -975,7 +994,7 @@ def _person_puf_predictors(frame: Frame) -> pd.DataFrame:
         index=tax_unit["tax_unit_id"].to_numpy(),
     )
     predictors["tax_unit_is_joint"] = (
-        person["person_tax_unit_id"]
+        selected["person_tax_unit_id"]
         .map(joint_by_id)
         .fillna(False)
         .astype(bool)
@@ -995,16 +1014,19 @@ def _person_puf_predictors(frame: Frame) -> pd.DataFrame:
         )
         .eq("DEPENDENT")
     )
-    predictors["tax_unit_count_dependents"] = (
+    full_dependents = (
         dependent.groupby(person["person_tax_unit_id"])
         .transform("sum")
         .to_numpy(dtype=np.float64)
     )
+    predictors["tax_unit_count_dependents"] = (
+        full_dependents if row_positions is None else full_dependents[row_positions]
+    )
     predictors["employment_income"] = _person_numeric(
-        person, "employment_income_before_lsr", "WSAL_VAL"
+        selected, "employment_income_before_lsr", "WSAL_VAL"
     )
     predictors["self_employment_income"] = _person_numeric(
-        person, "self_employment_income_before_lsr", "SEMP_VAL"
+        selected, "self_employment_income_before_lsr", "SEMP_VAL"
     )
     social_security_columns = (
         "social_security_retirement",
@@ -1012,10 +1034,10 @@ def _person_puf_predictors(frame: Frame) -> pd.DataFrame:
         "social_security_dependents",
         "social_security_survivors",
     )
-    if all(column in person for column in social_security_columns):
-        predictors["social_security"] = _person_sum(person, social_security_columns)
+    if all(column in selected for column in social_security_columns):
+        predictors["social_security"] = _person_sum(selected, social_security_columns)
     else:
-        predictors["social_security"] = _person_numeric(person, "SS_VAL")
+        predictors["social_security"] = _person_numeric(selected, "SS_VAL")
     return predictors
 
 
@@ -1039,6 +1061,7 @@ def impute_us_housing_assistance_to_puf_support(
 
     if frame.schema != US_SCHEMA:
         raise ValueError("US housing inputs require the US schema.")
+    us_housing_inputs_stage_spec()
     person = frame.table("person")
     spm_unit = frame.table("spm_unit")
     _required_columns(
@@ -1160,11 +1183,12 @@ def impute_us_housing_assistance_to_puf_support(
                 "US housing PUF imputation requires nonempty ASEC renter "
                 "training rows."
             )
-        predictors = _person_puf_predictors(frame)
-        predictor_names = tuple(predictors.columns)
         asec_renter_positions = np.flatnonzero(asec_renter_mask)
         puf_renter_positions = np.flatnonzero(puf_renter_mask)
-        training = predictors.iloc[asec_renter_positions].copy()
+        training = _person_puf_predictors(
+            frame, row_positions=asec_renter_positions
+        )
+        predictor_names = tuple(training.columns)
         training["receives_housing_assistance"] = person_target.to_numpy(
             dtype=np.float64
         )[asec_renter_positions]
@@ -1190,7 +1214,7 @@ def impute_us_housing_assistance_to_puf_support(
                 raise ValueError(
                     "US housing PUF QRF sampled person weights sum to zero."
                 )
-        test = predictors.iloc[puf_renter_positions].copy()
+        test = _person_puf_predictors(frame, row_positions=puf_renter_positions)
         for column in (*predictor_names, "receives_housing_assistance"):
             training[column] = pd.to_numeric(training[column], errors="coerce")
             if not np.isfinite(training[column].to_numpy(dtype=np.float64)).all():
