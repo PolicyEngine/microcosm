@@ -279,9 +279,9 @@ def _decode_text_value(value: object, *, strict_utf8: bool) -> str | None:
             return f"<invalid-utf8:{raw!r}>"
     if isinstance(value, str):
         return value
-    if value is None or (np.isscalar(value) and bool(pd.isna(value))):
+    if value is None or (pd.api.types.is_scalar(value) and bool(pd.isna(value))):
         return None
-    if not np.isscalar(value):
+    if not pd.api.types.is_scalar(value):
         if strict_utf8:
             raise ValueError(
                 f"US housing text column contains non-scalar value: {value!r}."
@@ -951,7 +951,31 @@ def _person_puf_predictors(
 
     person = frame.table("person")
     tax_unit = frame.table("tax_unit")
-    selected = person if row_positions is None else person.iloc[row_positions]
+    social_security_columns = (
+        "social_security_retirement",
+        "social_security_disability",
+        "social_security_dependents",
+        "social_security_survivors",
+    )
+    needed_columns: list[str] = ["person_tax_unit_id"]
+    for candidates in (
+        ("age", "A_AGE"),
+        ("is_male", "is_female", "A_SEX"),
+        ("has_esi",),
+        ("employment_income_before_lsr", "WSAL_VAL"),
+        ("self_employment_income_before_lsr", "SEMP_VAL"),
+    ):
+        chosen = next((col for col in candidates if col in person.columns), None)
+        if chosen is not None and chosen not in needed_columns:
+            needed_columns.append(chosen)
+    if all(column in person.columns for column in social_security_columns):
+        needed_columns.extend(
+            col for col in social_security_columns if col not in needed_columns
+        )
+    elif "SS_VAL" in person.columns and "SS_VAL" not in needed_columns:
+        needed_columns.append("SS_VAL")
+    projected = person.loc[:, needed_columns]
+    selected = projected if row_positions is None else projected.iloc[row_positions]
     predictors = pd.DataFrame(index=selected.index)
     predictors["age"] = _person_numeric(selected, "age", "A_AGE")
     if "is_male" in selected:
@@ -1027,12 +1051,6 @@ def _person_puf_predictors(
     )
     predictors["self_employment_income"] = _person_numeric(
         selected, "self_employment_income_before_lsr", "SEMP_VAL"
-    )
-    social_security_columns = (
-        "social_security_retirement",
-        "social_security_disability",
-        "social_security_dependents",
-        "social_security_survivors",
     )
     if all(column in selected for column in social_security_columns):
         predictors["social_security"] = _person_sum(selected, social_security_columns)

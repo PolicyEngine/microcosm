@@ -635,18 +635,28 @@ def test_signal_gate_rejects_missing_tenure_and_invalid_utf8_bytes(
         _frame(), seed=0, time_period=2024, acs_rent_donor=_donor()
     )
 
-    # Null SPM tenure on an unassisted unit must fail even when all 3 categories
-    # still appear elsewhere.
-    null_spm = Frame(
-        {entity: base.table(entity).copy() for entity in base.entities},
-        base.schema,
-        {entity: base.weights_for(entity) for entity in base.weighted_entities},
-    )
-    null_spm.table("spm_unit").loc[19, "spm_unit_tenure_type"] = None
-    null_spm_gate = us_housing_inputs_signal_gate(null_spm)
-    assert not null_spm_gate.passed
-    assert null_spm_gate.details["missing_spm_tenure"] == 1
-    assert any("missing SPM tenure values: 1." in f for f in null_spm_gate.failures)
+    # Null SPM tenure (None, pd.NA, pd.NaT) on an unassisted unit must fail as
+    # missing even when all 3 categories still appear elsewhere.
+    for sentinel in (None, pd.NA, pd.NaT):
+        null_spm = Frame(
+            {entity: base.table(entity).copy() for entity in base.entities},
+            base.schema,
+            {entity: base.weights_for(entity) for entity in base.weighted_entities},
+        )
+        null_spm.table("spm_unit")["spm_unit_tenure_type"] = null_spm.table("spm_unit")[
+            "spm_unit_tenure_type"
+        ].astype(object)
+        null_spm.table("spm_unit").at[19, "spm_unit_tenure_type"] = sentinel
+        null_spm_gate = us_housing_inputs_signal_gate(null_spm)
+        assert not null_spm_gate.passed
+        assert null_spm_gate.details["missing_spm_tenure"] == 1
+        assert null_spm_gate.details["unknown_spm_tenure_values"] == []
+        assert any(
+            "missing SPM tenure values: 1." in f for f in null_spm_gate.failures
+        )
+        expanded_null = clone_us_frame_for_puf_support(null_spm)
+        with pytest.raises(ValueError, match="non-null spm_unit_tenure_type"):
+            impute_us_housing_assistance_to_puf_support(expanded_null, seed=7)
 
     # Null household tenure on a zero-rent household must also fail.
     null_hh = Frame(

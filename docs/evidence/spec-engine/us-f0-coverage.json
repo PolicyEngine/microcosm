@@ -1655,13 +1655,13 @@
           "compiler_ir.node_slices"
         ],
         "expected": {
-          "map_sha256": "ed7f2b4753d94b235cfa7faa70300659549de5b3df84920f1f15510fecb842d9",
-          "protocol_sha256": "1679a121a359d927ed4136a65ead36fa5ce9a9f900c0424bc649c742ac6e39fe"
+          "map_sha256": "caa486651d250f0190927c99e33b4b8a94ae825eeb2ee3e4e05969db7b3cd3a8",
+          "protocol_sha256": "3fcd69e9d0963122c4d387e510bc37ff285738ff09b9a42cc3a5c1df947db0b9"
         },
         "failures": [],
         "observed": {
-          "map_sha256": "ed7f2b4753d94b235cfa7faa70300659549de5b3df84920f1f15510fecb842d9",
-          "protocol_sha256": "1679a121a359d927ed4136a65ead36fa5ce9a9f900c0424bc649c742ac6e39fe"
+          "map_sha256": "caa486651d250f0190927c99e33b4b8a94ae825eeb2ee3e4e05969db7b3cd3a8",
+          "protocol_sha256": "3fcd69e9d0963122c4d387e510bc37ff285738ff09b9a42cc3a5c1df947db0b9"
         },
         "status": "covered"
       },
@@ -1676,7 +1676,7 @@
           "compiler_ir.seed_stream_map"
         ],
         "expected": {
-          "implementation_sha256": "1679a121a359d927ed4136a65ead36fa5ce9a9f900c0424bc649c742ac6e39fe",
+          "implementation_sha256": "3fcd69e9d0963122c4d387e510bc37ff285738ff09b9a42cc3a5c1df947db0b9",
           "protocol": "legacy-v1.1",
           "streams": [
             "build_model",
@@ -1697,7 +1697,7 @@
         },
         "failures": [],
         "observed": {
-          "implementation_sha256": "1679a121a359d927ed4136a65ead36fa5ce9a9f900c0424bc649c742ac6e39fe",
+          "implementation_sha256": "3fcd69e9d0963122c4d387e510bc37ff285738ff09b9a42cc3a5c1df947db0b9",
           "protocol": "legacy-v1.1",
           "streams": [
             "build_model",
@@ -2686,7 +2686,7 @@
       "country": "us",
       "schema_id": "country_spec",
       "schema_version": 1,
-      "spec_sha256": "3c49c56d6f22f2113fcf27344d51a6379b331c585e7065835de7f6df4cd4ca36"
+      "spec_sha256": "9a97aa82f2cc23057e27e114112a69daa8088acef25cf8d14f2cb9aad2d57a13"
     }
   },
   "report_schema_version": 3,
@@ -2696,7 +2696,7 @@
     "country": "us",
     "schema_id": "country_spec",
     "schema_version": 1,
-    "spec_sha256": "3c49c56d6f22f2113fcf27344d51a6379b331c585e7065835de7f6df4cd4ca36"
+    "spec_sha256": "9a97aa82f2cc23057e27e114112a69daa8088acef25cf8d14f2cb9aad2d57a13"
   },
   "status": "pass"
 }
