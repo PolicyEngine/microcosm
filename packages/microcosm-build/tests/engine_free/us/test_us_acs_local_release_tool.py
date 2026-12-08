@@ -175,6 +175,25 @@ def _spm_measurement_gate_passes(monkeypatch):
     )
 
 
+@pytest.fixture(autouse=True)
+def _release_contract_calls(monkeypatch) -> list[tuple[Path, Path | None]]:
+    """The package stage ends with the build's own checks, which run the
+    release contract on the packaged directory and record that they ran. Most
+    package tests here package placeholder bytes the contract would refuse, so
+    the contract passes by default and each call is recorded here."""
+
+    from microcosm.data import contract
+
+    calls: list[tuple[Path, Path | None]] = []
+
+    def recording_contract(release_dir, *, artifact_root=None):
+        calls.append((Path(release_dir), artifact_root))
+        return []
+
+    monkeypatch.setattr(contract, "validate_release_dir", recording_contract)
+    return calls
+
+
 def _writer_code(module) -> dict:
     """This checkout's code identity, as the calibrate stage records it."""
 
@@ -3488,6 +3507,37 @@ def test_package_binds_the_hours_gate_to_the_packaged_bytes(
     assert build_manifest["staging_orchestration"]["max_households"] is None
 
 
+def test_the_package_stage_runs_the_release_contract_and_records_that_it_did(
+    tmp_path: Path, monkeypatch, _release_contract_calls
+) -> None:
+    """The release contract's data checks (the local-area check results and
+    stored inputs among them) run when the build is packaged, so upload checks
+    only the files, their digests and the manifests of a build that records
+    them."""
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module,
+        tmp_path,
+        monkeypatch,
+        hours_report={"passed": True, "failures": [], "detail": {}},
+    )
+
+    result = module.do_package(args)
+
+    release_dir = Path(result["release_dir"])
+    assert _release_contract_calls == [(release_dir, Path(result["artifact_root"]))]
+    build_manifest = json.loads((release_dir / "build_manifest.json").read_text())
+    assert build_manifest["build_checks"] == {
+        "schema_version": 1,
+        "build": result["build"],
+        "command": "tools/build_us_acs_local_release.py",
+        "overrides": [],
+    }
+    ledger = (release_dir / "sha256sums.txt").read_text().splitlines()
+    digest = module._sha256(release_dir / "build_manifest.json")
+    assert f"{digest}  build_manifest.json" in ledger
+
+
 def test_package_writes_every_invocation_s_resource_plan_into_both_manifests(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -3941,8 +3991,10 @@ def test_package_records_the_materialized_soi_mode_not_the_parser_default(
 def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
     """On the real feed: the default ``state`` surface is Build O/P's
     3,972-spec admin contract plus the 408 state AGI-band rows of
-    microcosm#940 (4,380 specs), built only from the Historic Table 2 state
-    tables at state geography; ``totals`` holds no
+    microcosm#940 and, since the feed re-pin to Chronicle 13294b93
+    (microcosm#1760), the Historic Table 2 state rows of charitable
+    contributions and the QBI deduction (4,584 specs), built only from the
+    Historic Table 2 state tables at state geography; ``totals`` holds no
     ``soi_fiscal_distribution`` spec; ``full`` adds exactly those specs to
     ``totals`` and contains ``state``.
 
@@ -3971,29 +4023,30 @@ def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
     # specs (4,459 with the 487 population marginals); Build O's 4,461 plus the
     # Vermont under-$1 taxable-interest pair the compiler now excludes. The
     # TY2023 state AGI bands (#940: 51 states x 4 bands x 2 measures, same
-    # record-set spec) add 408 SOI specs.
+    # record-set spec) add 408 SOI specs, and the re-pin 204 broad state rows
+    # (charitable and QBI, amount and returns, 51 states).
     families_count = {}
     for spec in state_specs:
         families_count[spec.family] = families_count.get(spec.family, 0) + 1
-    assert families_count == {"usda_snap": 102, "cms_medicaid": 51, "irs_soi": 4227}
+    assert families_count == {"usda_snap": 102, "cms_medicaid": 51, "irs_soi": 4431}
     soi = [spec for spec in state_specs if spec.family == "irs_soi"]
     record_sets = {}
     for spec in soi:
         key = spec.metadata["ledger_layout_record_set_spec_id"]
         record_sets[key] = record_sets.get(key, 0) + 1
     assert record_sets == {
-        "irs_soi.historic_table_2.state_broad_totals.v1": 2397,
+        "irs_soi.historic_table_2.state_broad_totals.v1": 2601,
         "irs_soi.historic_table_2.state_agi_counts_and_amounts.v1": 1320,
         "irs_soi.historic_table_2.state_eitc.v1": 510,
     }
     assert {spec.metadata["ledger_geography_level"] for spec in soi} == {"state"}
     assert {spec.name for spec in state_specs} <= set(full_by_name)
-    # The compiler drops the district file's SALT and premium-tax-credit facts
-    # read from the wrong IRS column (microcosm#1038), so `totals` keeps only
-    # the 51 states' Historic Table 2 premium-tax-credit rows, returns and
-    # amounts, and `full` 29,824 SOI specs. With no such district rows left,
-    # the crosswalk no longer copies those Historic Table 2 rows to the nine
-    # at-large districts (each copy repeated its state row).
+    # The compiler defers the district file's SALT and premium-tax-credit
+    # measures (they read the right IRS column since the re-pin, and would be
+    # new district targets), so `totals` keeps only the 51 states' Historic
+    # Table 2 premium-tax-credit rows, returns and amounts. `full` nests its
+    # district rows in the Historic Table 2 state row, as `state_cd` does:
+    # 25,310 SOI specs.
     totals_soi = [spec for spec in totals_registry.specs if spec.family == "irs_soi"]
     assert len(totals_soi) == 102
     assert {spec.metadata["ledger_geography_level"] for spec in totals_soi} == {"state"}
@@ -4006,7 +4059,7 @@ def test_pinned_feed_soi_surfaces_match_their_contracts() -> None:
         for spec in totals_soi
         if ".congressional_district_" in spec.metadata["ledger_layout_record_set_id"]
     ]
-    assert sum(spec.family == "irs_soi" for spec in full_registry.specs) == 29_824
+    assert sum(spec.family == "irs_soi" for spec in full_registry.specs) == 25_310
 
     assert not [
         spec

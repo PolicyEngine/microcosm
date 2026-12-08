@@ -54,7 +54,8 @@ transfer's draws are unchanged for every other caller.
     transfer's own retirement predictor is untouched (aligning it is
     microcosm#1065).
 - **No double counting.** The shared plan already transfers
-  ``taxable_private_pension_income``, ``tax_exempt_private_pension_income``
+  ``taxable_private_pension_income``, ``tax_exempt_private_pension_income``,
+  ``taxable_public_pension_income``, ``tax_exempt_public_pension_income``
   and ``taxable_ira_distributions`` onto ACS rows, so this pass transfers only
   the account types it does not: 401(k), 403(b), SEP, Keogh and Roth-IRA
   (``tax_exempt_ira_distributions``). :func:`acs_local_income_transfer_target_families`
@@ -155,6 +156,8 @@ ACS_LOCAL_INCOME_TRANSFER_COLUMNS: tuple[str, ...] = tuple(
 ACS_LOCAL_INCOME_SHARED_RETIREMENT_COMPONENTS: tuple[str, ...] = (
     "taxable_private_pension_income",
     "tax_exempt_private_pension_income",
+    "taxable_public_pension_income",
+    "tax_exempt_public_pension_income",
     "taxable_ira_distributions",
 )
 #: Informational ACS/donor ratio band for the weighted recipient share and
@@ -204,14 +207,16 @@ ACS_LOCAL_RETIREMENT_SOURCE = "acs_retirement_income"
 ACS_LOCAL_ALIGNED_RETIREMENT_FEATURE = "__acs_transfer_retirement_income_acs_aligned"
 #: ACS RETP counts pensions and annuities, every retirement-account
 #: distribution (IRA, Roth IRA, 401(k), 403(b), SEP, Keogh), survivor income
-#: and disability pensions. The shared analog is the first three leaves
-#: (pensions and annuities, regular-IRA distributions); this adds the five
-#: account-distribution leaves and non-SSA, non-workers'-compensation
+#: and disability pensions. The shared analog is the first five leaves
+#: (private and public pensions and annuities, regular-IRA distributions); this
+#: adds the five account-distribution leaves and non-SSA, non-workers'-compensation
 #: disability benefits. Survivor income (``SUR_VAL``) and other-account
 #: distributions (``DST`` code 7) are not carried by the pinned donor.
 ACS_LOCAL_ALIGNED_RETIREMENT_DONOR_COMPONENTS: tuple[str, ...] = (
     "taxable_private_pension_income",
     "tax_exempt_private_pension_income",
+    "taxable_public_pension_income",
+    "tax_exempt_public_pension_income",
     "taxable_ira_distributions",
     "taxable_401k_distributions",
     "taxable_403b_distributions",
@@ -286,10 +291,10 @@ def acs_local_income_predictor_extension_receipt() -> list[dict[str, Any]]:
                 "disability income (the shared recipient source, unchanged)"
             ),
             "donor_definition": (
-                "the shared analog (private pensions and annuities, regular-IRA "
-                "distributions) plus 401(k), 403(b), SEP, Keogh and Roth-IRA "
-                "distributions and non-SSA, non-workers'-compensation "
-                "disability benefits"
+                "the shared analog (private and public pensions and annuities, "
+                "regular-IRA distributions) plus 401(k), 403(b), SEP, Keogh "
+                "and Roth-IRA distributions and non-SSA, "
+                "non-workers'-compensation disability benefits"
             ),
             "not_carried_by_donor": {
                 "SUR_VAL": "survivor income",

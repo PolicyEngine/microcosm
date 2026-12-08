@@ -85,6 +85,7 @@ from .entitlement import money_node_factor_entries
 from .population_kernels import (
     TRANSPORT_CREATE,
     TRANSPORT_CREATE_DECLARED,
+    validate_weight_initialization,
 )
 from .registry import TransportRegistry, build_transport_registry
 from .terminal_kernels import materialize_export, validate_export
@@ -216,6 +217,10 @@ def prepare_create_outputs(
     missing = sorted(set(declaration.sources) - set(sources))
     if missing:
         raise ValueError(f"CREATE needs local paths for sources {missing}.")
+    if "weight_initialization" in declaration.params:
+        validate_weight_initialization(
+            declaration.kernel, declaration.params["weight_initialization"]
+        )
     inventory_key = None
     if inventory_store is not None:
         inventory_key = sha256_domain(

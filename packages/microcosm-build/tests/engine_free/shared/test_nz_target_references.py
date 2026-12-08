@@ -207,7 +207,7 @@ def test_residual_profiles_have_exact_recipient_rosters_and_preserve_other_targe
         effective = _effective_rows(profile)
         assert (
             sum(row["metadata"]["activation_status"] == "active" for row in effective)
-            == 109
+            == 157
         )
         assert {
             row["ledger_selector"]["geography_id"]
@@ -223,11 +223,14 @@ def test_residual_profiles_have_exact_recipient_rosters_and_preserve_other_targe
             if "families_by_type" in before["name"]:
                 assert after["ledger_selector"] == before["ledger_selector"]
                 assert after["value_operation"] == "allocated_residual_by_ratio"
-                assert (
-                    after["metadata"]["activation_status"]
-                    == "requires_census_family_nucleus_standard"
-                )
-                assert "G8-r3b" in after["metadata"]["parking_reason"]
+                if before["ledger_selector"]["geography_id"] == "99":
+                    assert (
+                        after["metadata"]["activation_status"]
+                        == "requires_region_99_release_evidence"
+                    )
+                    assert "G8-w4" in after["metadata"]["parking_reason"]
+                else:
+                    assert after["metadata"]["activation_status"] == "active"
                 continue
             status = before["metadata"]["activation_status"]
             if status not in {
@@ -318,8 +321,8 @@ def test_full_nz_resource_resolves_directly_to_the_strict_compiler_document(prof
     parked = [
         row for row in references if row.metadata["activation_status"] != "active"
     ]
-    assert len(active) == 109
-    assert len(parked) == 214
+    assert len(active) == 157
+    assert len(parked) == 166
     assert receipt["base_references_sha256"] == reference_document_sha256(raw)
     assert receipt["effective_references_sha256"] == reference_document_sha256(
         effective
@@ -715,9 +718,10 @@ def test_grouped_tenure_family_multiplicities_and_parked_definitions():
                 "census_families_type_3",
             }
             assert row["filter"] == f"region_{selector['geography_id']}_indicator"
-            assert (
-                row["metadata"]["activation_status"]
-                == "requires_census_family_nucleus_standard"
+            assert row["metadata"]["activation_status"] == (
+                "requires_region_99_release_evidence"
+                if selector["geography_id"] == "99"
+                else "requires_reference_profile_resolution"
             )
         if "households_by_size" in row["name"]:
             assert "G8-w4" in row["metadata"]["parking_reason"]

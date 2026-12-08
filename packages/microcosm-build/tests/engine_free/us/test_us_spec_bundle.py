@@ -95,12 +95,12 @@ def test_constant_derived_domain_counts_are_complete(
         "late_producer_dag": 19,
     }
     assert target_counts == {
-        "gap_fill_stacked_spine": 48,
-        "primary_puf_qrf": 64,
+        "gap_fill_stacked_spine": 50,
+        "primary_puf_qrf": 65,
         "late_producer_dag": 71,
     }
     assert "primary_effective_predictor_tuples" not in imputation["chaining"]
-    assert len(derive_primary_effective_predictor_tuples(imputation)) == 64
+    assert len(derive_primary_effective_predictor_tuples(imputation)) == 65
     itemization_batches = [
         family for family in families if "puf_tax_itemization__batch_" in family["id"]
     ]
@@ -115,7 +115,7 @@ def test_constant_derived_domain_counts_are_complete(
         for stage in ("primary_puf_qrf", "late_producer_dag")
     }
     assert modeled_output_scopes == {
-        "primary_puf_qrf": {"puf_clone": 64},
+        "primary_puf_qrf": {"puf_clone": 65},
         "late_producer_dag": {"whole_pool": 71},
     }
     assert all(
@@ -167,11 +167,11 @@ def test_constant_derived_domain_counts_are_complete(
     assert len(compiled_schedule["waves"]) == 6
     assert (
         compiled_schedule["schedule_sha256"]
-        == "9f06e7710b13fa858aa73f5ac1af4424bc6bc5bd579e6a9e22933c4281207bbb"
+        == '6f390fdda44eeb529d7b7069fbc7aa000649e435cbf28752c0acb7521b6c8f1d'
     )
     assert (
         compiled_schedule["payload_sha256"]
-        == "7528964c40f6be7fd987690df60775fc7d76e3ef1d7684aa0247dc5396e99a53"
+        == '21ce834a7af6a61181f44136c3dc5d97aa9c32d9b4efc7f4b19ddb1a1985d937'
     )
 
     assert len(take_up["programs"]) == 21
@@ -224,7 +224,7 @@ def test_constant_derived_domain_counts_are_complete(
         for step in local_steps
     )
     assert all(step["kernel"].startswith("kernel:") for step in take_up_steps)
-    assert len(battery["metric_registry"]) == 139
+    assert len(battery["metric_registry"]) == 141
     assert len(battery["joint_metric_registry"]) == 1
     assert "metric_counts" not in battery
     assert "declared_surface" not in battery
@@ -233,7 +233,7 @@ def test_constant_derived_domain_counts_are_complete(
     assert battery_views["metric_counts"] == {
         "boolean_incidence": 55,
         "categorical_tvd": 4,
-        "monetary_sign_separated": 80,
+        "monetary_sign_separated": 82,
     }
     assert set(calibration["targets"]) == {
         "cd_policy",
@@ -257,8 +257,8 @@ def test_constant_derived_domain_counts_are_complete(
     for knob in ("k", "pi_hi", "seed"):
         assert selection["exact_k"][knob]["required"] is True
         assert selection["exact_k"][knob]["default"] is None
-    assert len(catalogs["columns"]) == 179
-    assert len(resolved_us_spec.columns) == 179
+    assert len(catalogs["columns"]) == 181
+    assert len(resolved_us_spec.columns) == 181
     assert Counter(artifact.kind for artifact in resolved_us_spec.artifacts) == {
         "producer_node": 38,
         "virtual_output": 18,
