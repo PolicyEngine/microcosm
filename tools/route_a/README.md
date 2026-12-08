@@ -316,8 +316,11 @@ with string keys, or all of any other `**` unpacking; a raise of a call whose ca
 (`raise ValueError(f"... {sorted(REGISTRY)}")`) counts only as that call. An
 attribute with the registry's name (`sys.modules[__name__].REGISTRY`) names
 it, and `len(REGISTRY)` does not, unless a scope the call looks `len` up in
-binds it (its own, an enclosing function's or the module's) or the module
-stores an attribute named `len` (`builtins.len = ...`). The index
+binds it (its own, an enclosing function's or the module's; a function that
+declares `global len` and binds it binds the module's), the module stores an
+attribute named `len` (`builtins.len = ...`; an annotation with no value
+stores nothing), or a type parameter is named `len`, since the checker does
+not model type-parameter scopes. The index
 of the item stored into goes to the target's `__setitem__` as an argument, so
 the checker trusts it as any call's argument (`seen[REGISTRY[2025]] = 1`
 passes). It does not work out which expressions yield the registry, so a

@@ -38,10 +38,10 @@ arguments or a non-literal year or digest, a key differs from its entry's
   registry's bare name or on the new dict ``REGISTRY.copy()`` returns. Python
   calls a decorator with what it decorates, a class's metaclass to build the
   class, and a raised exception or cause that is a class, so each of those
-  that names the registry counts as a callee too. A metaclass is the value
-  of ``metaclass=``, the ``"metaclass"`` value of a ``**`` dict display with
-  string keys, or all of any other ``**`` unpacking (``@REGISTRY.update``,
-  ``raise REGISTRY[2025]``). A raise of a call whose callee does not name the
+  that names the registry counts as a callee too (``@REGISTRY.update``,
+  ``raise REGISTRY[2025]``). A metaclass is the value of ``metaclass=``, the
+  ``"metaclass"`` value of a ``**`` dict display with string keys, or all of
+  any other ``**`` unpacking. A raise of a call whose callee does not name the
   registry, such as ``raise ValueError(f"... {sorted(REGISTRY)}")``, counts
   only as that call.
 
@@ -49,9 +49,12 @@ An attribute with the registry's name names it, as in
 ``sys.modules[__name__].REGISTRY.clear()``. ``len(REGISTRY)`` does not, since
 the builtin returns an integer (``@lru_cache(maxsize=len(REGISTRY))``
 passes), unless a scope the call looks ``len`` up in binds it (its own, an
-enclosing function's or the module's), or the module stores an attribute
-named ``len`` anywhere (``builtins.len = ...``). A ``len`` bound in another
-function or in a class body elsewhere leaves the call to the builtin. The
+enclosing function's or the module's; a function that declares ``global len``
+and binds it binds the module's), the module stores an attribute named ``len``
+anywhere (``builtins.len = ...``; an annotation with no value stores
+nothing), or a type parameter is named ``len``, since the checker does not
+model type-parameter scopes. A ``len`` bound in another function or in a
+class body elsewhere leaves the call to the builtin. The
 checker does not work out
 which expressions yield the registry or an entry. A view, an iterator, a
 conditional, an operator, a container, a lambda or a call built from the
@@ -204,13 +207,16 @@ def _mentions(
 class _Scope:
     """A namespace Python looks ``len`` up in, and whether it binds ``len``."""
 
-    __slots__ = ("kind", "parent", "binds_len")
+    __slots__ = ("kind", "parent", "binds_len", "global_len")
 
     def __init__(self, kind: str, parent: _Scope | None) -> None:
         # "module", "class", "function" or "comprehension".
         self.kind = kind
         self.parent = parent
         self.binds_len = False
+        # Whether ``global len`` sends this scope's bindings of ``len`` to
+        # the module.
+        self.global_len = False
 
     def binding_scope(self) -> _Scope:
         """Where a ``:=`` here binds: the nearest scope not a comprehension."""
@@ -265,8 +271,10 @@ def _binds_len_in(node: ast.AST, scope: _Scope, module: _Scope, bare: set[int]) 
         ):
             scope.binds_len = True
     elif isinstance(node, ast.Global):
+        # The declaration binds nothing; a store it redirects does (see
+        # :func:`_builtin_lens`).
         if "len" in node.names:
-            module.binds_len = True
+            scope.global_len = True
     # Match patterns arrived in 3.10; read them by name so 3.9 still runs.
     elif type(node).__name__ in ("MatchAs", "MatchStar"):
         if getattr(node, "name", None) == "len":
@@ -281,8 +289,10 @@ def _builtin_lens(tree: ast.Module, registry: str) -> set[int]:
 
     A call does when no scope it looks ``len`` up in binds the name (see
     :meth:`_Scope.finds_len`) and the module stores no attribute named
-    ``len`` anywhere, which could be ``builtins.len``, or names a type
-    parameter ``len``. A decorator, default,
+    ``len`` anywhere, which could be ``builtins.len`` (an annotation with no
+    value stores nothing), or names a type parameter ``len``. ``global len``
+    sends a scope's own bindings of ``len`` to the module; the declaration
+    alone binds nothing. A decorator, default,
     annotation, base or class keyword runs in the scope around its function
     or class, as does a comprehension's first iterable; the rest of a
     function, class body or comprehension runs in its own scope.
@@ -294,6 +304,7 @@ def _builtin_lens(tree: ast.Module, registry: str) -> set[int]:
         if isinstance(node, ast.AnnAssign) and node.value is None
     }
     module = _Scope("module", None)
+    scopes = [module]
     calls: list[tuple[ast.Call, _Scope]] = []
     work: list[tuple[ast.AST, _Scope]] = [(tree, module)]
     while work:
@@ -302,6 +313,8 @@ def _builtin_lens(tree: ast.Module, registry: str) -> set[int]:
             isinstance(node, ast.Attribute)
             and node.attr == "len"
             and not isinstance(node.ctx, ast.Load)
+            # An annotation with no value stores nothing.
+            and id(node) not in bare
         ) or (
             # A type parameter binds in a scope of its own, which this walk
             # does not model, so one named ``len`` counts everywhere.
@@ -312,6 +325,7 @@ def _builtin_lens(tree: ast.Module, registry: str) -> set[int]:
         _binds_len_in(node, scope, module, bare)
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
             inner = _Scope("function", scope)
+            scopes.append(inner)
             arguments = node.args
             outside: list[ast.AST] = [
                 *getattr(node, "decorator_list", []),
@@ -345,6 +359,7 @@ def _builtin_lens(tree: ast.Module, registry: str) -> set[int]:
             continue
         if isinstance(node, ast.ClassDef):
             inner = _Scope("class", scope)
+            scopes.append(inner)
             if node.name == "len":
                 scope.binds_len = True
             work.extend(
@@ -362,6 +377,7 @@ def _builtin_lens(tree: ast.Module, registry: str) -> set[int]:
             node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
         ):
             inner = _Scope("comprehension", scope)
+            scopes.append(inner)
             first, *rest = node.generators
             work.append((first.iter, scope))
             work.append((first.target, inner))
@@ -375,6 +391,9 @@ def _builtin_lens(tree: ast.Module, registry: str) -> set[int]:
         if isinstance(node, ast.Call) and _is_len_of(node, registry):
             calls.append((node, scope))
         work.extend((child, scope) for child in ast.iter_child_nodes(node))
+    # A scope that declares ``global len`` and binds it binds the module's.
+    if any(scope.global_len and scope.binds_len for scope in scopes):
+        module.binds_len = True
     return {id(call) for call, scope in calls if not scope.finds_len()}
 
 

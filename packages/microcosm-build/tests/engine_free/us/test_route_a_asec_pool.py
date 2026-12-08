@@ -884,6 +884,8 @@ _COMPREHENSION = (
     "is not {e.income_year: e for e in (Pin(...), ...)} with no if clause, " + _UNREAD
 )
 _TOY_REGISTRY = f"PINS = {{2024: {_A}, 2023: {_B}}}"
+#: A stand-in for ``len`` that returns 2023's entry.
+_LEN = "lambda mapping: mapping[2023]"
 #: Statements after the registry that move 2023's pin when the module runs.
 _PIN_MOVES = (
     f"PINS[2023] = {_pin(2023, 'z')}",
@@ -1035,8 +1037,33 @@ _TOY_CASES = [
             "def count(values):\n    len = 0\n    for _ in values:\n"
             "        len += 1\n    return len",
             "_ = [len for len in (1, 2)]",
+            # An annotation with no value stores nothing, and a global
+            # declaration with no store binds nothing (round-5 Sol review of
+            # #1953).
+            "from types import SimpleNamespace\nnotes = SimpleNamespace()\n"
+            "notes.len: int",
+            "def size():\n    global len\n    return len(PINS)",
+            # A method skips its class's namespace; a comprehension's first
+            # iterable, a default, an annotation, a base and a class keyword
+            # run in the scope around them.
+            f"class Limits:\n    len = {_LEN}\n\n    def size(self):\n"
+            "        @functools.lru_cache(maxsize=len(PINS))\n"
+            "        def pinned(year):\n            return PINS[year].sha256\n\n"
+            "        return pinned",
+            "_ = [len for len in (functools.lru_cache(maxsize=len(PINS))(str),)]",
+            "def measure(len=0, cached=functools.lru_cache(maxsize=len(PINS))(str)):\n"
+            "    return len",
+            "def measure(len: functools.lru_cache(maxsize=len(PINS))(str)):\n"
+            "    return len",
+            "class Sized(functools.lru_cache(maxsize=len(PINS))(lambda: object)()):\n"
+            "    len = 3",
+            "class Typed(\n"
+            "    metaclass=functools.lru_cache(maxsize=len(PINS))(lambda: type)()\n"
+            "):\n    len = 3",
         )
     ),
+    # Over a list of entries too (round-5 Sol review of #1953).
+    (f"PINS = {{p.income_year: p for p in [{_A}, {_B}]}}", []),
     (
         f"{_TOY_REGISTRY}\nclass Base:\n"
         "    def __init_subclass__(cls, **options):\n        cls.options = options\n"
@@ -1256,7 +1283,7 @@ _TOY_CASES = [
             # One loop each, so only the guard on the target, the key, the
             # key's receiver or the iterable refuses them (round-3 Sol review
             # of #1953).
-            f"p.income_year: p for (p, q) in (({_A}, {_B}),)",
+            f"p.income_year: p for (p, q) in ({_A}, {_B})",
             f"2023: p for p in ({_A}, {_B})",
             f"own(p).income_year: p for p in ({_A}, {_B})",
             "p.income_year: p for p in ENTRIES",
@@ -1350,6 +1377,9 @@ def test_each_statement_the_checker_refuses_moves_a_pin_when_run(move: str) -> N
         # Any other unpacking may hold one (round-4 Sol review of #1953).
         "class Hook(**dict(metaclass=PINS[2023])):\n    pass",
         "class Hook(**{'digest': 'x', 'metaclass': PINS[2023]}):\n    pass",
+        # A key that is not a string literal may be "metaclass" (round-5 Sol
+        # review of #1953).
+        "class Hook(**{('meta' + 'class'): PINS[2023]}):\n    pass",
     ],
 )
 def test_a_call_of_an_entry_is_refused_and_can_move_its_pin(call: str) -> None:
@@ -1458,9 +1488,6 @@ def test_raising_an_exception_built_by_a_call_counts_only_as_that_call() -> None
     assert _run_toy(source) == {2024: (2024, "a"), 2023: (2023, "b")}
 
 
-_LEN = "lambda mapping: mapping[2023]"
-
-
 @pytest.mark.parametrize(
     ("rebinding", "run"),
     [
@@ -1498,6 +1525,38 @@ _LEN = "lambda mapping: mapping[2023]"
             f"_ = [(len := {_LEN}) for _ in (0,)]\n@len(PINS)\ndef hook():\n    pass",
             True,
         ),
+        # A parameter binds in its function's scope, as does a
+        # comprehension's target in its own; a match capture, an except
+        # target and an import bind too (round-5 Sol review of #1953).
+        (
+            f"def install(len={_LEN}):\n    @len(PINS)\n"
+            "    def hook():\n        pass\n\ninstall()",
+            True,
+        ),
+        (f"_ = (lambda len: len(PINS)())({_LEN})", True),
+        (f"_ = [len(PINS)() for len in ({_LEN},)]", True),
+        (
+            f"match ({_LEN}):\n    case len:\n        @len(PINS)\n"
+            "        def hook():\n            pass",
+            True,
+        ),
+        # Not run: Python raises before any pin moves.
+        (
+            "try:\n    raise ValueError\nexcept ValueError as len:\n"
+            "    @len(PINS)\n    def hook():\n        pass",
+            False,
+        ),
+        (
+            "from operator import itemgetter as len\n@len(PINS)\ndef hook():\n    pass",
+            False,
+        ),
+        # The checker does not model type-parameter scopes, so a type
+        # parameter named len counts everywhere. Not run: the builtin is
+        # still what the module finds.
+        (
+            "def helper[len]():\n    pass\n\n@len(PINS)\ndef hook():\n    pass",
+            False,
+        ),
     ],
 )
 def test_len_of_the_registry_counts_where_its_scope_rebinds_len(
@@ -1511,7 +1570,7 @@ def test_len_of_the_registry_counts_where_its_scope_rebinds_len(
     )
     source = entry + f"{_TOY_REGISTRY}\n{rebinding}\n"
     line = 1 + next(
-        index for index, text in enumerate(source.splitlines()) if "@len(PINS)" in text
+        index for index, text in enumerate(source.splitlines()) if "len(PINS)" in text
     )
     result = _check_registry(source, "PINS", "Pin", "sha256", "2024=a", "2023=b")
     assert (result.returncode, result.stdout) == (
