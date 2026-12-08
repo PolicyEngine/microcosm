@@ -149,9 +149,12 @@ command that publishes a build runs it, or its evidence-tier sibling
 `prepare_build_folder_release` for every build it publishes except a build of
 `microcosm-us-2024-evidence`, which answers to the evidence contract instead.
 No other command publishes a build. Promotion
-(`microcosm-publish-release-build --promote`, through `promote_release_build`)
-uploads no file and runs no contract: it reads the release and the build that
-the local release manifest names.
+(`microcosm-promote-release-build`, or `microcosm-publish-release-build
+--promote` with a release directory, through `promote_build`) uploads no file
+and runs no contract: it downloads the named build's manifests and dataset
+files from its folder, checks the files' SHA-256 values against the release
+manifest and runs the build's baseline simulation
+(`microcosm.build.release_simulation`) before it hands the promotion over.
 
 The step that finishes a build runs the contract first, data checks included,
 and records in `build_manifest.json` that it did: `complete_build_checks`

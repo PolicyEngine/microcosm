@@ -274,6 +274,8 @@ def _publication_checks_pass(
     def simulate_published(_published, *, skip_reason):
         return release_simulation.skipped(skip_reason) if skip_reason else passed
 
+    # No test depends on uv being installed.
+    monkeypatch.setattr(release_simulation, "find_uv", lambda: "uv")
     monkeypatch.setattr(release_publication, "_simulate_upload", simulate_upload)
     monkeypatch.setattr(release_publication, "_published_build", unread_build)
     monkeypatch.setattr(release_publication, "_simulate_published", simulate_published)

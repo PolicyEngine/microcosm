@@ -348,7 +348,7 @@ def test_the_simulation_refuses_an_error_a_missing_value_or_a_nonpositive_total(
     assert report.status == "refused"
     assert "snap" in report.reason
     assert problem in report.reason
-    with pytest.raises(release_simulation.SimulationRefused, match="snap"):
+    with pytest.raises(release_simulation.SimulationRefusedError, match="snap"):
         release_simulation.require_passed(report)
 
 
