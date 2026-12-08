@@ -11376,13 +11376,15 @@ def _materialize_target_frame_and_rows(
     target_materialization_cache_context: Mapping[str, object] | None = None,
     gate_congressional_district_targets: bool = False,
     refuse_population_aggregates: bool | None = None,
+    target_compilation_workers: _TargetCompilationPooling | None = None,
 ) -> tuple[Frame, TargetRows, TargetRegistry, dict[str, object]]:
     """:func:`_materialize_target_frame`, plus its columns as sparse rows.
 
     The target frame, registry and compilation record are the ones
-    :func:`_materialize_target_frame` returns. The rows hold every household
-    column it writes, in write order, each without its zeros, as float64
-    values with int32 indices (decision 1.1 · 3).
+    :func:`_materialize_target_frame` returns, in this process or in the
+    shared worker pool as ``target_compilation_workers`` asks. The rows hold
+    every household column it writes, in write order, each without its zeros,
+    as float64 values with int32 indices (decision 1.1 · 3).
     """
 
     assembler = TargetRowAssembler(
@@ -11396,6 +11398,7 @@ def _materialize_target_frame_and_rows(
         target_materialization_cache_context=target_materialization_cache_context,
         gate_congressional_district_targets=gate_congressional_district_targets,
         refuse_population_aggregates=refuse_population_aggregates,
+        target_compilation_workers=target_compilation_workers,
         target_rows=assembler,
     )
     return target_frame, assembler.finish(), registry, compilation
