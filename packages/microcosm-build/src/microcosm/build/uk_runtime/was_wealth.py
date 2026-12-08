@@ -39,7 +39,10 @@ from microcosm.build.uk_runtime.national_frame import (
     uk_time_period,
     validate_uk_national_frame,
 )
-from microcosm.build.uk_runtime.property_localisation import RANK_BASIS_COLUMN
+from microcosm.build.uk_runtime.property_localisation import (
+    RANK_BASIS_COLUMN,
+    SLICE_POINT_COLUMN,
+)
 from microcosm.build.uk_runtime.qrf_gates import (
     UK_DEFAULT_GATE_CALIBRATION,
     UK_GATE_OUTCOMES_EVIDENCE,
@@ -279,16 +282,24 @@ UK_WAS_WEALTH_NONNEGATIVE_OUTPUT_COLUMNS = tuple(
 
 
 def _with_rank_basis(columns: tuple[str, ...]) -> tuple[str, ...]:
-    """``columns`` with the kept draw after the main residence it draws."""
+    """``columns`` with the kept draw, then the kept slice point, after the
+    main residence they belong to."""
 
     after = columns.index("main_residence_value") + 1
-    return (*columns[:after], RANK_BASIS_COLUMN, *columns[after:])
+    return (
+        *columns[:after],
+        RANK_BASIS_COLUMN,
+        SLICE_POINT_COLUMN,
+        *columns[after:],
+    )
 
 
 #: Every column a stage that declares the area home values emits, and the
 #: nonnegative ones: the chain's, with the segment-2 draw the step keeps after
 #: the main residence it is the draw of, which the regional property uprating
-#: divides by and the release boundary drops (``area_home_values``,
+#: divides by, and the point each owner read its constituency's knots at,
+#: which a moved high-value support copy reads its home at again
+#: (microcosm#1815). The release boundary drops both (``area_home_values``,
 #: microcosm#931). The packaged stage declares them.
 UK_WAS_WEALTH_LOCALISED_OUTPUT_COLUMNS = _with_rank_basis(
     UK_WAS_WEALTH_STAGE_OUTPUT_COLUMNS
@@ -1174,6 +1185,7 @@ def impute_was_wealth(
                 "in recipient row order."
             )
         raw[RANK_BASIS_COLUMN] = drawn
+        raw[SLICE_POINT_COLUMN] = np.asarray(localisation.slice_point, dtype=float)
         raw["main_residence_value"] = np.asarray(localisation.value, dtype=float)
     if segments == 2:
         return _partial_result(raw, fit_records, segment_seeds, outcomes, localisation)
@@ -1308,7 +1320,11 @@ def impute_was_wealth(
                 *UK_WAS_WEALTH_OUTPUT_COLUMNS,
                 *UK_WAS_DRAWN_ONLY_COLUMNS,
                 *UK_WAS_APPENDED_DRAWN_COLUMNS,
-                *((RANK_BASIS_COLUMN,) if localisation is not None else ()),
+                *(
+                    (RANK_BASIS_COLUMN, SLICE_POINT_COLUMN)
+                    if localisation is not None
+                    else ()
+                ),
             ),
         ],
         fit_weight_records=tuple(fit_records),
@@ -1353,6 +1369,7 @@ def _partial_result(
             *UK_WAS_DRAWN_ONLY_COLUMNS,
             *UK_WAS_APPENDED_DRAWN_COLUMNS,
             RANK_BASIS_COLUMN,
+            SLICE_POINT_COLUMN,
         )
         if column in raw
     ]

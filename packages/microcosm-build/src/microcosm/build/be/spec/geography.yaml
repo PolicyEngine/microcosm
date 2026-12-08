@@ -7,8 +7,7 @@ status: Contract-only declaration for household assignment to NIS 2025 communes 
   existing kernel ids and generation-0 method are compatibility vocabulary only. The 565
   commune support rows and the assignment, METHOD-CARD-BE row BE-MC12 (adopted by Max under
   d1902), are declared in transport_atomic_geography_support.json and
-  geography_assignment.json and wait for Belgium's graph. This declaration supplies no
-  executable support rows or graph.
+  geography_assignment.json and used by the inactive transport_graph.json skeleton.
 assignment:
   anchor: commune
   order: before_gap_fill

@@ -2,11 +2,20 @@
 
 from __future__ import annotations
 
+import json
 import re
+from importlib.resources import files
+from pathlib import Path
 
+import numpy as np
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from microcosm.build.uk_runtime.receipt_counts import (
+    UK_DISCLOSURE_FLOOR,
+    UK_WITHHELD,
+    ReceiptCells,
     distinct_carriers,
     distinct_count,
     extreme_count,
@@ -727,3 +736,183 @@ def test_the_static_scan_passes_counts_of_other_keys(source) -> None:
     import ast
 
     assert _row_identity_counts(ast.parse(source)) == []
+
+
+# --- a receipt after the clones never rounds a sum of frame rows ---------------------
+
+#: The printers of a count: each takes the count as its first argument.
+_COUNT_PRINTERS = frozenset({"rounded_count", "support_band", "extreme_count"})
+#: Per module of a stage that runs after the geographic clones, how many times
+#: it prints ``int(<mask>.sum())`` directly, and what those rows are. Donor
+#: records are a survey's own rows, which the clones do not multiply.
+_KEPT_ROW_SUMS: dict[str, tuple[int, str]] = {
+    "aps_occupation.py": (6, "APS donor records"),
+    "etb_vat.py": (2, "ETB donor records"),
+    "gambling_participation.py": (2, "donor records the models train on"),
+    "isa_subscriptions.py": (2, "WAS donor households"),
+    "lcfs_consumption.py": (5, "LCFS and NTS donor records"),
+    "spi_income.py": (2, "SPI donor frame records"),
+}
+
+
+def _printed_row_sums(tree) -> int:
+    """The calls of a count printer on ``int(<expression>.sum())``."""
+
+    import ast
+
+    found = 0
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not node.args:
+            continue
+        if _call_name(node) not in _COUNT_PRINTERS:
+            continue
+        counted = node.args[0]
+        if not (
+            isinstance(counted, ast.Call)
+            and isinstance(counted.func, ast.Name)
+            and counted.func.id == "int"
+            and counted.args
+        ):
+            continue
+        summed = counted.args[0]
+        if (
+            isinstance(summed, ast.Call)
+            and isinstance(summed.func, ast.Attribute)
+            and summed.func.attr == "sum"
+        ):
+            found += 1
+    return found
+
+
+def test_no_stage_after_the_clones_prints_a_sum_of_frame_rows() -> None:
+    """After ``geographic_expand`` a frame holds each source household once
+    per clone, so a sum of frame rows grows with the clone count. A receipt
+    there counts distinct source households among clone 0's rows
+    (``record_source_households``, ``record_clone_zero_rows``,
+    ``distinct_count``; microcosm#931, microcosm#1815).
+
+    Over the modules of the stages from ``geographic_expand`` on, and the UK
+    runtime modules they compute through, every direct
+    ``printer(int(<mask>.sum()))`` must be named in ``_KEPT_ROW_SUMS`` with
+    the rows it counts. The scan reads that one form: a sum bound to a name
+    first is not seen, so it is a net for the common slip, not a proof.
+    """
+
+    import ast
+
+    from microcosm.build.uk_runtime import graph_kernels
+
+    roster = [
+        stage["stage"]
+        for stage in json.loads(
+            files("microcosm.build.uk")
+            .joinpath("source_stages.json")
+            .read_text(encoding="utf-8")
+        )["stages"]
+    ]
+    after = roster[roster.index("geographic_expand") :]
+    runtime = paths_for("microcosm-build").package / "src/microcosm/build/uk_runtime"
+
+    def stage_files(stages) -> set[Path]:
+        """Each stage's module and the UK runtime modules it computes through."""
+
+        paths: set[Path] = set()
+        for stage in stages:
+            paths.add(runtime / f"{graph_kernels._STAGE_MODULES[stage]}.py")
+            for helper in graph_kernels._STAGE_HELPER_MODULES.get(stage, ()):
+                path = Path(helper.__file__)
+                if path.parent == runtime:
+                    paths.add(path)
+        return paths
+
+    # A module a stage before the clones also computes through counts that
+    # stage's rows, which are sources.
+    paths = stage_files(after) - stage_files(set(roster) - set(after))
+    found: dict[str, int] = {}
+    for path in sorted(paths):
+        count = _printed_row_sums(ast.parse(path.read_text(encoding="utf-8")))
+        if count:
+            found[path.name] = count
+    assert found == {name: count for name, (count, _) in _KEPT_ROW_SUMS.items()}
+
+
+@settings(max_examples=200, deadline=None)
+@given(data=st.data())
+def test_a_receipts_cells_count_sources_once_whatever_the_clone_count(data) -> None:
+    """Invented rows only. The receipts' cells (``ReceiptCells``) over one
+    clone and over K clones of the same rows at 1/K of the weight:
+
+    - a cell's count is the same, the rounded count of its distinct source
+      households, however many rows a source has and whatever each later
+      clone's own rows are;
+    - a weighted figure is withheld exactly where one or two source
+      households carry it on rows of positive weight, at every K.
+    """
+
+    rows = data.draw(st.integers(min_value=1, max_value=40))
+    sources = np.asarray(
+        data.draw(
+            st.lists(
+                st.integers(min_value=1, max_value=12), min_size=rows, max_size=rows
+            )
+        ),
+        dtype=np.int64,
+    )
+    weights = np.asarray(
+        data.draw(
+            st.lists(st.sampled_from((0.0, 1.0, 2.5)), min_size=rows, max_size=rows)
+        )
+    )
+    mask = np.asarray(
+        data.draw(st.lists(st.booleans(), min_size=rows, max_size=rows)), dtype=bool
+    )
+    clone_count = data.draw(st.integers(min_value=1, max_value=6))
+    # Each later clone draws its own flags, so its rows of the cell differ.
+    later = [
+        np.asarray(
+            data.draw(st.lists(st.booleans(), min_size=rows, max_size=rows)), dtype=bool
+        )
+        for _ in range(clone_count - 1)
+    ]
+
+    once = ReceiptCells(
+        sources=sources, counted=np.ones(rows, dtype=bool), weights=weights
+    )
+    cloned = ReceiptCells(
+        sources=np.tile(sources, clone_count),
+        counted=np.repeat(np.arange(clone_count) == 0, rows),
+        weights=np.tile(weights / clone_count, clone_count),
+    )
+    cell = np.concatenate([mask, *later])
+
+    distinct = len(set(sources[mask].tolist()))
+    assert once.count(mask) == rounded_count(distinct)
+    assert cloned.count(cell) == once.count(mask)
+
+    for cells, rows_of_cell in ((once, mask), (cloned, cell)):
+        carriers = len(set(cells.sources[rows_of_cell & (cells.weights > 0)].tolist()))
+        assert cells.support(rows_of_cell) == carriers
+        printed = cells.weighted(0.25, rows_of_cell)
+        if 0 < carriers < UK_DISCLOSURE_FLOOR:
+            assert printed == UK_WITHHELD
+        else:
+            assert printed == 0.25
+
+
+def test_a_receipts_cells_refuse_arrays_that_do_not_align() -> None:
+    with pytest.raises(ValueError, match="must align"):
+        ReceiptCells(
+            sources=np.arange(3), counted=np.ones(2, dtype=bool), weights=np.ones(3)
+        )
+
+
+def test_the_row_sum_scan_sees_the_form_it_names() -> None:
+    import ast
+
+    seen = ast.parse(
+        "a = rounded_count(int(mask.sum()))\n"
+        "b = support_band(int((left & right).sum()))\n"
+        "c = rounded_count(distinct_count(sources, mask & counted))\n"
+        "d = rounded_count(len(table))\n"
+    )
+    assert _printed_row_sums(seen) == 2

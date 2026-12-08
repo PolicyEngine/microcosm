@@ -48,7 +48,7 @@ import pandas as pd
 from microcosm.build.country_spec import load_country_spec
 from microcosm.build.gate_battery import (
     EvidenceContext,
-    _gates_manifest_payload,
+    _gates_binding_payload,
     _json_safe,
     evaluate_phase,
     gate_phase_report_payload,
@@ -396,9 +396,7 @@ def uk_national_graph(
                 # The scope the kernel evaluates is the posture's, read from
                 # the node; the manifest digest below pins its compilation.
                 "gate_scope": canonical_json(list(posture.gate_scope)).decode(),
-                "gate_manifest": canonical_json(
-                    _gates_manifest_payload(gates)
-                ).decode(),
+                "gate_manifest": canonical_json(_gates_binding_payload(gates)).decode(),
                 "doctrine": canonical_json(
                     national_doctrine_payload(doctrine)
                 ).decode(),
@@ -1262,7 +1260,7 @@ class UKNationalGateKernel(_NationalKernel):
             policy_suffix=str(context.params["gate_policy_suffix"]),
         )
         if (
-            canonical_json(_gates_manifest_payload(gates)).decode()
+            canonical_json(_gates_binding_payload(gates)).decode()
             != context.params["gate_manifest"]
         ):
             raise ValueError(
