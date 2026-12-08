@@ -4,9 +4,9 @@
 quantile-forest 1.5 stores, for every tree, the training rows each leaf holds
 one after another (``y_train_indices``), with each node's start in
 ``leaf_offsets`` and each tree's in ``tree_offsets``. quantile-forest 1.4 stored
-them in one zero-padded int64 array as wide as the widest leaf
-(zillow/quantile-forest#201), which ``microcosm.fit.qrf`` filled in place until
-it moved to 1.5. This script fits one synthetic forest through microcosm's
+them in one zero-padded int64 array as wide as the widest leaf, or as the leaf
+cap (``max_samples_leaf``) when one was set (zillow/quantile-forest#201), which
+``microcosm.fit.qrf`` filled in place until it moved to 1.5. This script fits one synthetic forest through microcosm's
 ``_fit_forest`` (the weighted resample, the near-discrete cap and the forest)
 in a fresh Python process, which reports its peak memory just before and just
 after the fit, so the fit's own peak growth is the difference. It also reports

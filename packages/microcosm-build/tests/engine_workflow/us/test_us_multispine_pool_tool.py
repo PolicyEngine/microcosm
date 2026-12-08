@@ -387,7 +387,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # the installed scikit-learn.
             # microcosm#1691's lock move to quantile-forest 1.5.0 moves it again
             # the same way, and through microcosm.fit.qrf's attested bytes.
-            "spec_sha256": "e2df3717552486ae0f4280179de6355818e2608bbf728c39058b4c62e7b9012c",
+            "spec_sha256": "226703487464358ec5a6c632dbcbdde7b94f5b2d4b973857e6dc345d82248a02",
         },
     }
 

@@ -3,14 +3,15 @@
 This is Microcosm's from-scratch regime-gated QRF imputer, implemented against
 the :class:`~microcosm.frame.Frame`. Three ideas combine:
 
-**Weighted bootstrap (forests only).** ``quantile_forest`` (and random forests
-generally) cannot honor a ``sample_weight`` in their *predictive* distribution:
-a fully-grown leaf holds one training row, so weighting impurity does not move
-the value a draw reads out. So the forests get no ``sample_weight``; weights
-are materialized *into the data* instead: before each forest is grown, training rows are drawn with replacement
-with probability proportional to weight (:func:`_weighted_bootstrap`). The leaf
-distributions then reflect the weighted population. This is the weighting fix
-that makes a weighted fit actually shift the draws.
+**Weighted bootstrap (forests only).** The forests get no ``sample_weight``;
+weights are materialized *into the data* instead. Before each forest is grown,
+training rows are drawn with replacement with probability proportional to
+weight (:func:`_weighted_bootstrap`), so the leaf distributions reflect the
+weighted population and a weighted fit shifts the draws. quantile-forest 1.4
+used a ``sample_weight`` only to grow the trees and to leave zero-weight rows
+out of the leaves, so passing one would not have shifted the draws.
+quantile-forest 1.5 can weight the draws itself, but the forests keep this
+resample, whose draws the recorded output digests and parity fixtures pin.
 
 **Regime gates.** A numeric target's sign support — which of
 {negative, zero, positive} appear in training — defines its *regime*. A single
@@ -1501,7 +1502,8 @@ def _refuse_missing_predictors(x: np.ndarray, columns: tuple[str, ...]) -> None:
 
     Raises:
         ValueError: Naming the first predictor column with a missing value and
-            how many it has.
+            how many resampled rows hold one; a donor row drawn twice counts
+            twice.
     """
     missing_per_column = np.isnan(x).sum(axis=0)
     if missing_per_column.any():
@@ -1509,7 +1511,8 @@ def _refuse_missing_predictors(x: np.ndarray, columns: tuple[str, ...]) -> None:
         raise ValueError(
             f"QRF predictor {columns[first]!r} has "
             f"{int(missing_per_column[first])} missing (NaN) values among the "
-            "rows the forest is fitted on; fit on complete donor rows."
+            "resampled rows the forest is grown on (a donor row counts once per "
+            "draw); fit on complete donor rows."
         )
 
 
@@ -2413,8 +2416,10 @@ class RegimeGatedQRF:
             ValueError: If predictors/targets are empty, span more than one
                 entity (Frame) or are missing from the columns, request a
                 weight spec the input cannot resolve, a target column
-                contains non-finite (NaN/inf) values, or ``groups`` does not
-                name a group for every row. Messages name the culprits.
+                contains non-finite (NaN/inf) values, the rows a forest is
+                grown on hold a missing (NaN) predictor value, or ``groups``
+                does not name a group for every row. Messages name the
+                culprits.
         """
         predictors = list(predictors)
         targets = list(targets)
