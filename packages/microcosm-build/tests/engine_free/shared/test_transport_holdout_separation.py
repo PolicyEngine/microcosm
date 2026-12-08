@@ -12,7 +12,7 @@ Invariants:
 - Examples: a calibration row on the holdout's column, the same measure on
   another entity, a pre-calibration row, a mass row and a pre-calibration
   stage output on another entity each refuse with both rows named.
-- No packaged spec (AM, BE, NZ, UK, US) trips the guard, over every packaged
+- No packaged spec (AM, BE, CA, NZ, UK, US) trips the guard, over every packaged
   reference document. The guard leaves each packaged activation outcome
   unchanged. Belgium refuses on the missing receipt contract.
   A separate test runs the stage guard on each country's real
@@ -64,7 +64,7 @@ from test_support.microcosm_build.transport_composed import (
 from test_support.microcosm_build.transport_graph import reference_row
 from test_support.paths import paths_for
 
-PACKAGED_COUNTRIES = ("am", "be", "nz", "uk", "us")
+PACKAGED_COUNTRIES = ("am", "be", "ca", "nz", "uk", "us")
 SEPARATION = "holdout separation"
 #: Belgium's reference sets and the documents that hold them.
 BE_SETS = {

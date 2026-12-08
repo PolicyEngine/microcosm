@@ -1,0 +1,51 @@
+{
+  "country": "ca",
+  "fingerprint": "6b7924fde2131ef1ba3f567f5cca37d7fc01dfc4ca27edcc55ed25c53e50c97f",
+  "gate_ids": [
+    "weight_effective_sample_size",
+    "weight_max_to_median_ratio",
+    "calibration_per_family_fit",
+    "demography_per_family_fit",
+    "reported_cell_support"
+  ],
+  "geography_spine_stage": "assign_ca_provinces",
+  "release": null,
+  "resource_hashes": {
+    "country_package.json": "3854ccd1d3d0112bc745055aa126c1acd6fa0df17be055d8f972d78d2542493f",
+    "gates.json": "54deab75e54d1a8f1a1e07abcf1e010b2f45bd15e1a220d90b4c2a3aaeafa471",
+    "geography_spine.json": "d1b891f4d86c285722bb5d4ae4ab4f290c260043cf1e587548fba8f966747140",
+    "mass_references.json": "27a837ef139d4c4150ca1bb96feaf87bd0415226f4eb0289f66ec3499b246d91",
+    "source_stages.json": "999ca63258acd73ab90c9e516f93984dd0caa33f71c7b5c074e58ba6d85aa485",
+    "spec/bundle.yaml": "d2513b1e04ac2ce44580dbf372095efc9bf1473f5f96d03af248ea310a74d46d",
+    "spec/catalogs.yaml": "c97dd4b3f22b501c500f53d59f2d54a95c98098caa417995ebaf3af34b9b3699",
+    "spec/geography.yaml": "53af5f85d3d394d13d320d4024897ec028714971548d05c202cf3b128b22c4d0",
+    "spec/sources.yaml": "d27b2621752fba2d21182e76a4bd9674fdf5cc624b7c2d24b84de2080081b467",
+    "spec/spine.yaml": "634c4b3eaad1e07296b3463d94f5b9f78a18d22bdd3f2055080b23f68c7626a4",
+    "spec/vintages.yaml": "01f2e0b055ea6effedef66e650a95fa82baf77125e6c2e037b35da04285d8beb",
+    "target_references.json": "56d39cb5be34387332d3e3d31fb43aac625e707e7ea956ffffa9747b38881e32"
+  },
+  "resources": [
+    "spec/bundle.yaml",
+    "spec/catalogs.yaml",
+    "spec/geography.yaml",
+    "spec/sources.yaml",
+    "spec/spine.yaml",
+    "spec/vintages.yaml",
+    "gates.json",
+    "geography_spine.json",
+    "mass_references.json",
+    "source_stages.json",
+    "target_references.json"
+  ],
+  "stage_names": [
+    "load_populace_us_support_pool"
+  ],
+  "target_reference_names": [
+    "ca22_statcan_17100005_population_age_0_14_gender_province",
+    "ca22_statcan_14100327_lfs_population_15plus_age_gender_province",
+    "ca22_statcan_11100239_employment_income_number_with_income_age_gender_province",
+    "ca22_statcan_11100239_employment_income_aggregate_income_age_gender_province",
+    "ca22_statcan_11100239_investment_income_number_with_income_age_gender_province",
+    "ca22_statcan_46100083_households_by_tenure_province"
+  ]
+}
