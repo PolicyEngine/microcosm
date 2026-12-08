@@ -1,7 +1,7 @@
-"""Belgium's declared family benefit unit (W3-R1), still inactive.
+"""Belgium's declared family benefit unit (W3-R1).
 
 ``build/be/unit_declarations.json`` is a ``microcosm.multi_unit_rule.v1``
-document selected by ``transport.create@2`` in Belgium's inactive graph.
+document that ``transport.create@2`` selects in Belgium's family-benefit graph.
 These tests pin its schema, the bindings' matching ``entity_names``, the
 CREATE node's selection, and the unit construction on a few households.
 They also check the closure's income comments. A property over generated

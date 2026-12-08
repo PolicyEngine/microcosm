@@ -1,12 +1,12 @@
-"""Belgium's atomic geography support and assignment, both inactive.
+"""Belgium's atomic geography support and assignment.
 
 ``be/transport_atomic_geography_support.json`` has one row per NIS 2025 commune
 that the 565 ``atomic_geography_support`` pre-calibration rows name, and
 ``be/geography_assignment.json`` draws one commune per household nationally by
 Statbel population, then derives the four layers geography.yaml lists. The
 package and transport spec loaders read and hash both files, and Belgium's
-inactive graph selects them. Every number-shaping choice is in METHOD-CARD-BE
-row BE-MC12, adopted by Max under d1902
+family-benefit graph selects them. Every number-shaping choice is in
+METHOD-CARD-BE row BE-MC12, adopted by Max under d1902
 (2026-11-28) with NGI's 2025 language file as the language-region source.
 
 The documents, their source strings and the NIS-code hierarchy are literals

@@ -19,7 +19,7 @@
     "manifest_sha256": "e40d48b4157473e2aa454bac08a2815c04d165c906c8f3e515c6d461f1c119b3"
   },
   "policy_year": 2026,
-  "method_card_status": "BE-MC0 and BE-MC12 adopted under d1902. BE-MC6 adopted (Max, 2026-12-07, d3517). BE-MC3 to BE-MC5 are proposed and still pending.",
+  "method_card_status": "BE-MC0 and BE-MC12 adopted under d1902. BE-MC6 adopted (Max, 2026-12-07, d3517); its four parked administrative rows stay pending because their selection, ageing and measures are open under d3846. BE-MC3 to BE-MC5 are proposed and still pending.",
   "reference_counts": {
     "target_references.json": {
       "total": 60,

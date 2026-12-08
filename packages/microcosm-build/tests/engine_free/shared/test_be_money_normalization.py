@@ -1,8 +1,8 @@
 """Belgium's proposed donor money normalization (B4b, proposed pending d1902).
 
 The declaration is generated spec data (tools/generate_be_target_references.py).
-The Belgian transport skeleton omits money normalization and Belgium stays
-inactive. These checks pin its routes against d1902 items 18 to 20, the concept
+Belgium's family-benefit graph omits money normalization while it stays
+pending. These checks pin its routes against d1902 items 18 to 20, the concept
 schema and the columns the shared US
 mapping can decode from the donor; tie the feed-selected rate to the donor
 period, its unit, the reviewed fact and the pinned feed (the shared validator

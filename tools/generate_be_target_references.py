@@ -2833,8 +2833,11 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
             "fact to 2026 by a "
             "declared FPB June 2026 ratio pair or stays parked with a named reason. "
             "The roll-forward to the 2026 policy year is BE-MC0, adopted by Max under "
-            "d1902. The open choices (BE-MC3 to BE-MC5) keep their proposed "
-            "pending d1902 labels."
+            "d1902. BE-MC6 also sets the 5% tolerance of four parked administrative "
+            "rows, whose selection, ageing and measures (d1902-choices items 2, 3, "
+            "5, 8 and 15) are open under d3846; those four rows keep the proposed "
+            "pending d1902 label. So do the rows of BE-MC3 to BE-MC5, which stay "
+            "open under d3846 with the 26 money and reference choices."
         ),
         "precal": "Belgian pre-calibration references: Statbel commune population on 1 January 2025 as the atomic geography support mass, unaged (support shares), and BE-MC3's two quantile surfaces (B4a, quantile_surfaces.json). The wage surface is RSZ/ONSS T17's five known-pay daily-wage classes of employees at the end of 2026-Q1, each the sum of its 24 age and sex cells, parked until a wage quantile map reads them. The legal-pension surface is SFPD's 26 amount bands of January 2025, parked until shared rank_only support lands. Identity and sums only; no observation is carried.",
         "holdout": "Belgian held-out references: compared with the model, never fitted. No calibration-side node may read this resource. Every row is parked until its measure has a producer; JRC's EUROMOD-BE statistics are deferred while d1822 is open.",
@@ -3055,7 +3058,7 @@ def _inventory(inventory, pairs, documents, feed_pin, members, communes, surface
         "generated_by": "tools/generate_be_target_references.py",
         "feed_identity": feed_pin,
         "policy_year": POLICY_YEAR,
-        "method_card_status": "BE-MC0 and BE-MC12 adopted under d1902. BE-MC6 adopted (Max, 2026-12-07, d3517). BE-MC3 to BE-MC5 are proposed and still pending.",
+        "method_card_status": "BE-MC0 and BE-MC12 adopted under d1902. BE-MC6 adopted (Max, 2026-12-07, d3517); its four parked administrative rows stay pending because their selection, ageing and measures are open under d3846. BE-MC3 to BE-MC5 are proposed and still pending.",
         "reference_counts": counts,
         "regions": list(REGIONS),
         "age_bands": list(AGE_BANDS),
