@@ -317,26 +317,48 @@ Tax units come from `microunit.construct_tax_units` in its `policyengine`
 mode. It is the constructor `microcosm.frame.units` already uses, and a
 refactor of the construction the loader called. Within each household, it
 forms married spouse-present pairs and a unit for each other person 18 or
-older or ever married, then assigns dependents to those units. The qualifying-relative gross income limit is the IRS exemption
-amount for the income year. The builder refuses a year for which microunit
+older or ever married, then assigns dependents to those units. The
+qualifying-relative gross income limit is the IRS exemption amount for the
+income year. The builder refuses a year for which microunit
 publishes no amount: $5,050 for 2024, $5,200 for 2025 and $5,300 for 2026 are
 published.
 
-The construction has three preconditions it does not check. Breaking any of
-them leaves a unit without a head, so it drops a person or raises
-`StopIteration`:
+The construction assumes four things it does not check:
 
-1. Line numbers are unique within a household.
-2. No person is in two married pairs. A married spouse-present person is
-   paired with the member their `A_SPOUSE` names if that member is married
-   spouse-present too, whether or not the pointer is returned. A chain (A
-   names B, B names C) therefore puts B in two pairs.
-3. No person names their own line as a parent.
+1. **Integer structure columns.** The columns it reads are numbers, and the
+   structure columns (household, line, age, marital status, spouse, parents,
+   relationship) hold integers. It truncates them with `int()`, so lines 1.1
+   and 1.2 would become one line. A text flag reads differently from the
+   loader's construction: `"1"` counts as disabled in one and not the other.
+2. **Unique lines.** Line numbers are unique within a household.
+3. **One pair per person.** No person is in two married pairs. A married
+   spouse-present person is paired with the member their `A_SPOUSE` names if
+   that member is married spouse-present too, whether or not the pointer is
+   returned. A chain (A names B, B names C) therefore puts B in two pairs.
+4. **No self parent.** No person names their own line as a parent.
 
-The builder checks all three first (`audit_tax_unit_inputs`) and refuses
-records that fail, naming the households. Every pinned Census year satisfies
-them, with no one-sided spouse pointer and no pointer to an absent line. The
-audit is recorded in each build receipt.
+A repeated line or a person in two pairs can leave a unit without a head, as
+can a self parent pointer when that person also passes the qualifying-child
+age test. The construction then drops a person from a unit or raises
+`StopIteration`. The builder checks all four first (`audit_tax_unit_inputs`)
+and refuses records that fail, naming the households. It refuses every self
+parent pointer, a broader rule than that case needs.
+
+The audit also counts two things it does not refuse:
+
+- **Interleaved households.** Households whose rows are not contiguous. There
+  the loader's construction attached unit ids to the wrong rows, while
+  microunit gives each row its own unit; this is the one place their results
+  differ on accepted input.
+- **Reference persons.** Households without exactly one reference person. With
+  two, both constructions depend on row order.
+
+Every pinned Census year (income 2022-2025) has:
+- none of the refused structures;
+- each household in contiguous rows, with exactly one reference person;
+- no one-sided spouse pointer and no pointer to an absent line.
+
+The audit is recorded in each build receipt.
 
 ### pandas 3
 
@@ -359,14 +381,25 @@ SHA-256. `compare_asec_processed_stores` (and `--compare-to` or
 1. **As frames.** `assert_frame_equal(check_exact=True)`, plus per-column
    dtype and value checks.
 2. **As HDF5 storage, column by column.** Each column must have the same
-   atom, dataset attributes, block dimensions and bit-identical values. The
-   column labels, the index and the frame attributes must also be identical.
+   atom, dataset attributes, block dimensions and bit-identical values.
+   Numeric data compares byte for byte. Each value in an object column
+   compares by its type and every bit, so a float's sign counts and a NaN
+   equals itself. The column labels, the index and the frame attributes must
+   also be identical.
+
+Attributes here are the user attributes pandas writes and reads. PyTables'
+own system attributes (`CLASS`, `VERSION`, `TITLE`) are not compared.
 
 How pandas groups same-dtype columns into blocks is reported, not required:
 readers place columns by label, and pandas 3 groups household and SPM-unit
-columns in a different order from pandas 2.3. The tool exits with status 1
-when the stores differ. It refuses to overwrite a file that holds a pinned
-input's bytes.
+columns in a different order from pandas 2.3.
+
+The tool exits with status 1 when the stores differ. It refuses:
+- to overwrite a file that holds a pinned input's bytes;
+- an output that is the archive or the comparison reference (it would
+  replace the reference, then compare it with itself);
+- a receipt that is the output, the archive, the reference or a pinned
+  input.
 
 ### Evidence
 
@@ -386,6 +419,9 @@ For 2022 and 2023:
 - The rebuild adds the columns the older list lacked.
 - The pinned `tax_unit` is the older loader's per-Census-tax-unit sum of the
   ten tax columns.
+- The rebuild's own tax units are sound: re-running the construction on its
+  person table reproduces its `TAX_ID`, its `tax_unit` table lists exactly
+  those ids, and each unit lies in one household.
 
 The pins stay the build inputs. A rebuild of either year is a newer-schema
 file, not a replacement.
@@ -394,8 +430,10 @@ On 20,000 seeded synthetic households, the builder's tax units equal the
 archived construction's, run in its own environment, person by person for
 income years 2022-2025. The synthetic households cover one-sided spouse
 pointers, pointers to absent lines, invalid relationship codes and incomes
-on both sides of each year's limit. CI checks the first 400 of them as golden
-cases.
+on both sides of each year's limit. CI checks 400 of them as golden cases:
+- every household whose units change with the income limit;
+- up to 20 households with each kind of spouse-pointer anomaly;
+- the lowest-numbered households, to make up the 400.
 
 ### Adding an ASEC year
 

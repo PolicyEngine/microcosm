@@ -470,6 +470,10 @@ def test_tables_follow_the_loader_schema(archive_2024) -> None:
         "spouse_not_married_spouse_present": 0,
         "one_sided_spouse_pointer": 0,
         "parent_line_absent": 0,
+        "households_not_contiguous": 0,
+        "households_without_one_reference_person": 0,
+        "non_integral_structure_columns": [],
+        "non_numeric_input_columns": [],
         "persons_in_several_pairs": 0,
         "self_parent_pointer": 0,
         "duplicate_person_lines": 0,
@@ -591,7 +595,10 @@ def test_empty_fields_are_filled_with_zero(tmp_path: Path) -> None:
 _INCOMES = st.sampled_from(
     [0, 0, 0, 1, 4_699, 4_700, 5_049, 5_050, 5_199, 5_200, 12_000, 90_000, -2_500]
 )
-_RELATIONSHIPS = st.sampled_from([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 99])
+# Every Census household has exactly one reference person (A_EXPRRP 1 or 2),
+# and with two the construction depends on row order, so the strategy gives
+# each household at most one.
+_RELATIONSHIPS = st.sampled_from([0, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 99])
 _FLAGS = st.sampled_from([0, 1, 2])
 
 
@@ -680,6 +687,9 @@ def _households(draw, *, repair: bool = True) -> pd.DataFrame:
             people[first]["A_MARITL"] = people[second]["A_MARITL"] = draw(
                 st.sampled_from([1, 2])
             )
+        reference = draw(st.one_of(st.none(), st.integers(0, size - 1)))
+        if reference is not None:
+            people[reference]["A_EXPRRP"] = draw(st.sampled_from([1, 2]))
         if repair:
             _repair(people)
         rows.extend(people)
@@ -810,7 +820,9 @@ def test_partition_is_local_and_independent_of_row_order(frame, data) -> None:
 
 @_PROPERTY_SETTINGS
 @given(frame=_households(repair=False))
-def test_construction_refuses_exactly_the_structures_it_would_mishandle(frame) -> None:
+def test_construction_refuses_what_the_audit_flags_and_completes_otherwise(
+    frame,
+) -> None:
     audit = aps.audit_tax_unit_inputs(frame)
     if audit["persons_in_several_pairs"] or audit["self_parent_pointer"]:
         with pytest.raises(ValueError, match="cannot be constructed"):
@@ -882,6 +894,68 @@ def test_benign_spouse_pointer_anomalies_are_counted_not_refused() -> None:
     assert len(tax_ids) == len(frame)
 
 
+def test_columns_the_construction_truncates_must_hold_integers() -> None:
+    """The construction reads structure columns with int(): lines 1.1 and 1.2
+    would become one line, and marital status 1.5 would count as married."""
+
+    frame = _cases().astype({"A_LINENO": float, "A_MARITL": float})
+    # Integral floats (an empty field filled with 0 makes a column float).
+    tax_ids, _, _ = construct_asec_tax_units(frame.copy(), 2024)
+    assert len(tax_ids) == len(frame)
+    roommates = frame.index[frame["PH_SEQ"] == 44][:2]
+    frame.loc[roommates, "A_LINENO"] = [1.1, 1.2]
+    with pytest.raises(
+        ValueError, match=r"must hold integers but do not \['A_LINENO'\]"
+    ):
+        construct_asec_tax_units(frame.copy(), 2024)
+    frame = _cases().astype({"A_MARITL": float})
+    frame.loc[frame.index[0], "A_MARITL"] = 1.5
+    assert aps.audit_tax_unit_inputs(frame)["non_integral_structure_columns"] == [
+        "A_MARITL"
+    ]
+    with pytest.raises(ValueError, match="cannot be constructed"):
+        construct_asec_tax_units(frame, 2024)
+
+
+def test_text_inputs_are_refused() -> None:
+    """A text flag reads differently in microunit and the loader's
+    construction ("1" is disabled in one, not the other)."""
+
+    frame = _cases()
+    frame["PEDISPHY"] = ["x", "1"] + ["0"] * (len(frame) - 2)
+    assert aps.audit_tax_unit_inputs(frame)["non_numeric_input_columns"] == ["PEDISPHY"]
+    with pytest.raises(ValueError, match=r"not numeric \['PEDISPHY'\]"):
+        construct_asec_tax_units(frame, 2024)
+
+
+def test_interleaved_households_are_counted_and_keep_their_own_units() -> None:
+    """The loader's construction attached unit ids to the wrong rows when
+    households interleave; microunit keeps each row's own unit."""
+
+    frame = _cases()
+    contiguous_ids, _, _ = construct_asec_tax_units(frame.copy(), 2024)
+    first = list(frame.index[frame["PH_SEQ"] == 11])
+    second = list(frame.index[frame["PH_SEQ"] == 22])
+    rest = [index for index in frame.index if index not in first + second]
+    order = [first[0], second[0], first[1], second[1], *first[2:], *rest]
+    interleaved = frame.loc[order].reset_index(drop=True)
+    audit = aps.audit_tax_unit_inputs(interleaved)
+    assert audit["households_not_contiguous"] == 2
+    interleaved_ids, _, _ = construct_asec_tax_units(interleaved.copy(), 2024)
+    assert _partition(interleaved, interleaved_ids) == _partition(frame, contiguous_ids)
+
+
+def test_households_without_one_reference_person_are_counted() -> None:
+    frame = _cases()
+    frame.loc[(frame["PH_SEQ"] == 44) & (frame["A_LINENO"] == 2), "A_EXPRRP"] = 2
+    frame.loc[frame["PH_SEQ"] == 33, "A_EXPRRP"] = 10
+    assert (
+        aps.audit_tax_unit_inputs(frame)["households_without_one_reference_person"] == 2
+    )
+    tax_ids, _, _ = construct_asec_tax_units(frame, 2024)
+    assert len(tax_ids) == len(frame)
+
+
 def test_construction_does_not_modify_the_person_frame() -> None:
     frame = _cases()
     for column in ("SS_VAL", "PTOTVAL", *_DISABILITY_COLUMNS, "A_ENRLW", "A_FTPT"):
@@ -893,11 +967,13 @@ def test_construction_does_not_modify_the_person_frame() -> None:
 
 def test_golden_cases_match_the_archived_construction() -> None:
     """Households whose tax units the archived construction (loader commit
-    40314a75) assigned, in its own environment: every household of the
-    20,000-household differential whose units change with the income limit
-    or that carries a tolerated spouse-pointer anomaly, then the
-    lowest-numbered households up to 400. See
-    experiments/us-asec-processed-source-builder."""
+    40314a75) assigned, in its own environment. From the 20,000-household
+    differential they are:
+    - every household whose units change with the income limit;
+    - up to 20 of the lowest-numbered households with each tolerated
+      spouse-pointer anomaly;
+    - then the lowest-numbered households, up to 400.
+    See experiments/us-asec-processed-source-builder."""
 
     golden = pd.read_csv(_GOLDEN_CASES)
     expected_columns = [c for c in golden.columns if c.startswith("EXPECTED_")]
@@ -1105,6 +1181,60 @@ def test_comparator_ignores_only_how_columns_are_grouped_into_blocks(
     assert not storage["block_layout_equal"]
 
 
+def test_comparator_reads_object_values_bit_for_bit(
+    tmp_path: Path, archive_2024
+) -> None:
+    """Object columns compare by type and bits: -0.0 differs from +0.0
+    (pandas equality cannot see it), and a NaN equals itself."""
+
+    tables, _ = _store_pair(tmp_path, archive_2024)
+    tables["household"]["HOBJECT"] = pd.Series(
+        ["a", 0.0, 1.5, 2], dtype=object, index=tables["household"].index
+    )
+    reference = _write_tables(tmp_path / "positive_zero.h5", tables)
+    tables["household"].loc[tables["household"].index[1], "HOBJECT"] = -0.0
+    candidate = _write_tables(tmp_path / "negative_zero.h5", tables)
+    report = compare_asec_processed_stores(candidate, reference)
+    household = report["tables"]["household"]
+    assert not report["equal"]
+    assert household["frame_equal_exact"]
+    assert household["hdf5"]["mismatched_columns"] == ["HOBJECT"]
+
+    tables["household"].loc[tables["household"].index[1], "HOBJECT"] = float("nan")
+    with_nan = _write_tables(tmp_path / "nan.h5", tables)
+    assert compare_asec_processed_stores(with_nan, with_nan)["equal"]
+
+
+def test_comparator_compares_attribute_arrays_in_full(
+    tmp_path: Path, archive_2024
+) -> None:
+    """An attribute array that differs in one element is a difference, even
+    where NumPy's repr elides it. PyTables' system attributes (here TITLE) are
+    outside the comparison; no pandas reader sees them."""
+
+    import shutil
+
+    import tables as pytables
+
+    _, reference = _store_pair(tmp_path, archive_2024)
+    candidate = tmp_path / "candidate.h5"
+    shutil.copyfile(reference, candidate)
+    for path, value in ((reference, np.arange(2_000)), (candidate, np.arange(2_000))):
+        if path == candidate:
+            value[1_000] = -1
+        with pytables.open_file(path, mode="a") as handle:
+            handle.get_node("/person")._v_attrs.extra = value
+    report = compare_asec_processed_stores(candidate, reference)
+    assert not report["equal"]
+    assert report["tables"]["person"]["hdf5"]["group_attrs_equal"] is False
+
+    retitled = tmp_path / "retitled.h5"
+    shutil.copyfile(reference, retitled)
+    with pytables.open_file(retitled, mode="a") as handle:
+        handle.get_node("/person")._v_attrs.TITLE = "right"
+    assert compare_asec_processed_stores(retitled, reference)["equal"]
+
+
 # ---------------------------------------------------------------------------
 # Determinism
 # ---------------------------------------------------------------------------
@@ -1253,3 +1383,55 @@ def test_tool_refuses_an_existing_output_and_an_unpinned_year(
         tool.main(["--income-year=2024", f"--archive={path}", f"--output={output}"])
     with pytest.raises(SystemExit, match="No pinned Census ASEC archive"):
         tool.main(["--income-year=1999", f"--output={tmp_path / 'y.h5'}"])
+
+
+def test_tool_refuses_paths_that_alias_its_inputs(
+    archive_2024, tmp_path: Path, monkeypatch
+) -> None:
+    """The output must not be the archive or the comparison reference, and
+    the receipt none of those, the output or a pinned input. Each refusal
+    comes before the build, and leaves the aliased file's bytes alone."""
+
+    path, pins, _ = archive_2024
+    monkeypatch.setitem(ASEC_EDUCATION_ASSISTANCE_ARCHIVES, 2024, pins)
+    tool = _load_tool()
+    tables = build_asec_processed_tables(path, 2024, pins=pins)
+    reference = write_asec_processed_store(tables, tmp_path / "reference.h5")
+    pinned = tmp_path / "pinned.json"
+    pinned.write_bytes(b"pinned bytes")
+    artifact = asec_sources.AsecSourceArtifact(
+        income_year=2024,
+        filename=pinned.name,
+        sha256=hashlib.sha256(b"pinned bytes").hexdigest(),
+        size_bytes=len(b"pinned bytes"),
+    )
+    monkeypatch.setattr(asec_sources, "ASEC_SOURCE_ARTIFACTS", {2024: artifact})
+    monkeypatch.setattr(
+        tool,
+        "build_asec_processed_source",
+        lambda *a, **k: pytest.fail("built before refusing aliased paths"),
+    )
+    output = tmp_path / "out.h5"
+    before = {item: item.read_bytes() for item in (path, reference, pinned)}
+    cases = [
+        (
+            [f"--output={reference}", f"--compare-to={reference}", "--overwrite"],
+            "is the comparison reference",
+        ),
+        ([f"--output={path}", "--overwrite"], "is the archive"),
+        ([f"--output={output}", f"--receipt={output}"], "is the output"),
+        ([f"--output={output}", f"--receipt={path}"], "is the archive"),
+        (
+            [
+                f"--output={output}",
+                f"--compare-to={reference}",
+                f"--receipt={reference}",
+            ],
+            "is the comparison reference",
+        ),
+        ([f"--output={output}", f"--receipt={pinned}"], "pinned bytes"),
+    ]
+    for extra, message in cases:
+        with pytest.raises(SystemExit, match=message):
+            tool.main(["--income-year=2024", f"--archive={path}", *extra])
+    assert {item: item.read_bytes() for item in before} == before

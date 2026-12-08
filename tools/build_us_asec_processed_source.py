@@ -20,7 +20,9 @@ with status 1, after the receipt is written.
 
 Rebuilds reproduce tables, not bytes: HDF5 files are not byte-deterministic.
 Write rebuilds to a new path. The tool refuses to replace a file holding a
-pinned input's bytes, even with ``--overwrite``.
+pinned input's bytes, even with ``--overwrite``. It also refuses an output
+that is the archive or the comparison reference, and a receipt that is the
+output, the archive, the reference or a pinned input.
 """
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import platform
 import subprocess
 import sys
@@ -40,6 +43,7 @@ from microcosm.build.us_runtime import asec_processed_source
 from microcosm.build.us_runtime.asec_processed_source import (
     build_asec_processed_source,
     compare_asec_processed_stores,
+    refuse_overwriting_pinned_input,
 )
 from microcosm.build.us_runtime.asec_sources import (
     asec_source_artifact,
@@ -183,9 +187,49 @@ def _comparison_summary(report: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _same_file(first: Path, second: Path) -> bool:
+    first, second = Path(first).expanduser(), Path(second).expanduser()
+    if first.exists() and second.exists():
+        return os.path.samefile(first, second)
+    return first.resolve() == second.resolve()
+
+
+def _refuse_aliased_paths(args: argparse.Namespace, reference: Path | None) -> None:
+    """Refuse paths that would make the build overwrite its own inputs.
+
+    The output must not be the archive or the comparison reference (a build
+    would replace the reference, then compare it with itself). The receipt
+    must be none of the output, the archive and the reference, and must not
+    hold a pinned input's bytes.
+    """
+
+    inputs = {"archive": args.archive, "comparison reference": reference}
+    for label, path in inputs.items():
+        if path is not None and _same_file(args.output, path):
+            raise SystemExit(f"error: --output {args.output} is the {label}.")
+    if args.receipt is None:
+        return
+    for label, path in {"output": args.output, **inputs}.items():
+        if path is not None and _same_file(args.receipt, path):
+            raise SystemExit(f"error: --receipt {args.receipt} is the {label}.")
+    try:
+        refuse_overwriting_pinned_input(args.receipt)
+    except FileExistsError as error:
+        raise SystemExit(f"error: {error}") from error
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     started = time.monotonic()
+    reference_path: Path | None = args.compare_to
+    reference_pin: str | None = None
+    if args.compare_to_pinned:
+        try:
+            reference_path = fetch_asec_source(args.income_year)
+        except ValueError as error:
+            raise SystemExit(f"error: {error}") from error
+        reference_pin = asec_source_artifact(args.income_year).sha256
+    _refuse_aliased_paths(args, reference_path)
     try:
         summary = build_asec_processed_source(
             args.income_year,
@@ -201,14 +245,6 @@ def main(argv: list[str] | None = None) -> int:
     summary["output"]["path"] = _display_path(summary["output"]["path"])
     receipt: dict[str, Any] = {"schema": RECEIPT_SCHEMA, **summary}
 
-    reference_path: Path | None = args.compare_to
-    reference_pin: str | None = None
-    if args.compare_to_pinned:
-        try:
-            reference_path = fetch_asec_source(args.income_year)
-        except ValueError as error:
-            raise SystemExit(f"error: {error}") from error
-        reference_pin = asec_source_artifact(args.income_year).sha256
     equal = True
     if reference_path is not None:
         report = compare_asec_processed_stores(args.output, reference_path)

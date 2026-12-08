@@ -7,7 +7,7 @@
 The pinned 2022 and 2023 files predate loader commit ``40314a75`` (#824): they
 were written with an older person column list and Census's own tax units. A
 rebuild follows ``40314a75`` and so differs by design. This script checks, and
-records, that the difference is exactly that:
+records, that the difference is confined to that:
 
 * ``family``, ``household`` and ``spm_unit`` are equal (the tool's comparison);
 * every person column the pinned file carries is equal, except ``TAX_ID``;
@@ -16,7 +16,11 @@ records, that the difference is exactly that:
   rebuild's extra columns are listed;
 * the pinned ``tax_unit`` table equals the pre-#824 loader's rule, applied to
   the pinned person table: ``person[TAX_UNIT_COLUMNS].groupby(TAX_ID).sum()``
-  with the ``TAX_ID`` index copied into a column.
+  with the ``TAX_ID`` index copied into a column;
+* the rebuild's own tax units are sound: re-running the construction on the
+  rebuilt person table reproduces its ``TAX_ID``, the rebuilt ``tax_unit``
+  table lists exactly those ids (1 to K, ascending), and each unit lies in
+  one household.
 """
 
 from __future__ import annotations
@@ -31,6 +35,7 @@ import pandas as pd
 from microcosm.build.us_runtime.asec_processed_source import (
     TAX_UNIT_COLUMNS,
     compare_asec_processed_stores,
+    construct_asec_tax_units,
     read_asec_processed_store,
 )
 
@@ -78,6 +83,20 @@ def main(argv: list[str] | None = None) -> int:
     except AssertionError:
         legacy_rule_holds = False
 
+    reconstructed, _, _ = construct_asec_tax_units(new.copy(), args.year)
+    rebuilt_ids = new["TAX_ID"].to_numpy()
+    rebuilt_units = {
+        "reconstruction_equals_rebuilt_tax_id": bool(
+            (reconstructed == rebuilt_ids).all()
+        ),
+        "tax_unit_table_lists_person_ids": rebuilt["tax_unit"]["TAX_ID"].tolist()
+        == list(range(1, int(rebuilt_ids.max()) + 1))
+        == sorted(set(rebuilt_ids.tolist())),
+        "units_within_one_household": bool(
+            (new["PH_SEQ"].groupby(rebuilt_ids).nunique() == 1).all()
+        ),
+    }
+
     receipt = {
         "income_year": args.year,
         "pinned_sha256": _sha256(args.pinned),
@@ -112,6 +131,7 @@ def main(argv: list[str] | None = None) -> int:
             "pinned_shape": list(pinned["tax_unit"].shape),
             "rebuilt_shape": list(rebuilt["tax_unit"].shape),
             "pinned_equals_pre_824_rule_on_pinned_person": legacy_rule_holds,
+            "rebuilt": rebuilt_units,
         },
     }
     receipt["explained"] = bool(
@@ -122,6 +142,7 @@ def main(argv: list[str] | None = None) -> int:
         and receipt["person"]["census_tax_id_equals_pinned_tax_id"]
         and receipt["person"]["pinned_column_order_kept"]
         and legacy_rule_holds
+        and all(rebuilt_units.values())
     )
     args.receipt.parent.mkdir(parents=True, exist_ok=True)
     args.receipt.write_text(json.dumps(receipt, indent=1) + "\n", encoding="utf-8")

@@ -40,8 +40,12 @@ order:
 
 Tax units come from :func:`microunit.construct_tax_units` in its
 ``policyengine`` mode: the constructor :mod:`microcosm.frame.units` already
-uses, and a behavior-preserving refactor of the construction the loader
-called. Within each household it forms married spouse-present pairs and a
+uses, and a refactor of the construction the loader called. On the input the
+builder accepts, with each household's rows contiguous as in every Census
+file, the two assign the same units: the pinned 2024 and 2025 files rebuild
+exactly and 20,000 synthetic households agree. Where households interleave,
+the loader's construction attached unit ids to the wrong rows and microunit
+does not. Within each household it forms married spouse-present pairs and a
 unit for each other person 18 or older or ever married, then assigns
 dependents to those units. The qualifying-relative gross income limit is the
 IRS exemption amount for the income year. Records that break the
@@ -68,6 +72,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import pickle
 import warnings
 import zipfile
 from collections.abc import Iterator, Mapping, Sequence
@@ -93,6 +98,8 @@ __all__ = [
     "SPM_UNIT_COLUMNS",
     "TAX_UNIT_COLUMNS",
     "TAX_UNIT_CONSTRUCTION_MODE",
+    "TAX_UNIT_NUMERIC_COLUMNS",
+    "TAX_UNIT_STRUCTURE_COLUMNS",
     "TEXT_IDENTIFIER_COLUMNS",
     "AsecProcessedTables",
     "asec_archive_members",
@@ -104,6 +111,7 @@ __all__ = [
     "construct_asec_tax_units",
     "dependent_gross_income_limit_for_year",
     "read_asec_processed_store",
+    "refuse_overwriting_pinned_input",
     "resolve_asec_archive",
     "spm_unit_columns_for_year",
     "verify_asec_archive",
@@ -119,7 +127,8 @@ ASEC_PROCESSED_TABLE_KEYS: tuple[str, ...] = (
     "spm_unit",
 )
 
-#: The constructor mode the loader used for every pinned file.
+#: The constructor mode of loader commit 40314a75, which wrote the 2024 and
+#: 2025 pins. The 2022 and 2023 pins keep Census's own tax units.
 TAX_UNIT_CONSTRUCTION_MODE = "policyengine"
 
 #: Census publishes the SPM unit's broadband subsidy, ``SPM_BBSUBVAL``, only
@@ -563,29 +572,109 @@ def dependent_gross_income_limit_for_year(income_year: int) -> float:
     return limit
 
 
+#: Columns the construction reads to form units. It truncates each with
+#: ``int()``, so each must hold integers.
+TAX_UNIT_STRUCTURE_COLUMNS: tuple[str, ...] = (
+    "PH_SEQ",
+    "A_LINENO",
+    "A_AGE",
+    "A_MARITL",
+    "A_SPOUSE",
+    "PEPAR1",
+    "PEPAR2",
+    "A_EXPRRP",
+)
+
+#: The other columns the construction reads (incomes, disability, enrollment
+#: and school level). Each must be numeric where present.
+TAX_UNIT_NUMERIC_COLUMNS: tuple[str, ...] = (
+    "WSAL_VAL",
+    "SEMP_VAL",
+    "FRSE_VAL",
+    "INT_VAL",
+    "DIV_VAL",
+    "RNT_VAL",
+    "CAP_VAL",
+    "UC_VAL",
+    "OI_VAL",
+    "ANN_VAL",
+    "PNSN_VAL",
+    "SS_VAL",
+    "PTOTVAL",
+    "PEDISDRS",
+    "PEDISEAR",
+    "PEDISEYE",
+    "PEDISOUT",
+    "PEDISPHY",
+    "PEDISREM",
+    "A_ENRLW",
+    "A_FTPT",
+    "A_HSCOL",
+)
+
+
+def _holds_integers(values: pd.Series) -> bool:
+    if values.dtype.kind in "iu":
+        return True
+    if values.dtype.kind != "f":
+        return False
+    numbers = values.to_numpy()
+    return bool(np.isfinite(numbers).all() and (numbers == np.round(numbers)).all())
+
+
 def audit_tax_unit_inputs(person: pd.DataFrame) -> dict[str, Any]:
     """Count the record structures tax-unit construction depends on.
 
     The construction (microunit's ``policyengine`` mode, as in the loader)
-    has three preconditions that it does not check:
+    assumes, without checking:
 
+    * The columns it reads are numbers, and :data:`TAX_UNIT_STRUCTURE_COLUMNS`
+      hold integers. It truncates them with ``int()``, so lines 1.1 and 1.2
+      would become one line. It reads text flags differently from the loader's
+      construction (``"1"`` counts as 1 in one and not in the other).
     * Line numbers are unique within a household.
     * No person is in two married pairs. A person is married spouse-present
       when ``A_MARITL`` is 1 or 2 and ``A_SPOUSE`` is positive, and is paired
       with the member on line ``A_SPOUSE`` if that member is married
       spouse-present too. The pointer need not be returned, so a chain (A
       names B, B names C) puts B in two pairs.
-    * No person names their own line as a parent (``PEPAR1``/``PEPAR2``). An
-      adult who does, and who passes the qualifying-child age test, claims
-      their own unit.
+    * No person names their own line as a parent (``PEPAR1``/``PEPAR2``).
 
-    Each violation leaves a unit without a head: the construction then drops
-    a person from a unit or raises ``StopIteration`` partway through. Every
-    pinned Census year satisfies all three, and has no one-sided spouse
-    pointer and no pointer to an absent line either. The other counts are
-    diagnostics the construction tolerates.
+    The builder refuses records that break any of these. A repeated line or a
+    person in two pairs can leave a unit without a head, as can a self parent
+    pointer whose owner also passes the qualifying-child age test (that
+    person claims their own unit). The construction then drops a person from
+    a unit or raises ``StopIteration``. The builder refuses every self parent
+    pointer, a broader rule than that case needs; no Census file has one.
+
+    Two diagnostics are counted but not refused, because the construction
+    still completes there; they mark where its result can depend on more than
+    each household's records:
+
+    * ``households_not_contiguous``: households whose rows are interleaved
+      with another household's. The loader's construction attached unit ids
+      to the wrong rows there; microunit gives each row its own unit.
+    * ``households_without_one_reference_person``: households with no
+      ``A_EXPRRP`` of 1 or 2, or more than one. With more than one, both
+      constructions depend on row order.
+
+    Every pinned Census year (income 2022-2025) has:
+    - none of the refused structures;
+    - households in contiguous rows, each with exactly one reference person;
+    - no one-sided spouse pointer and no pointer to an absent line.
+    The other counts are diagnostics the construction tolerates.
     """
 
+    non_integral = [
+        column
+        for column in TAX_UNIT_STRUCTURE_COLUMNS
+        if column in person and not _holds_integers(person[column])
+    ]
+    non_numeric = [
+        column
+        for column in TAX_UNIT_NUMERIC_COLUMNS
+        if column in person and not pd.api.types.is_numeric_dtype(person[column])
+    ]
     frame = person[["PH_SEQ", "A_LINENO", "A_MARITL", "A_SPOUSE", "PEPAR1", "PEPAR2"]]
     duplicated = frame.duplicated(["PH_SEQ", "A_LINENO"], keep=False)
     lines = frame[["PH_SEQ", "A_LINENO"]].drop_duplicates()
@@ -641,6 +730,11 @@ def audit_tax_unit_inputs(person: pd.DataFrame) -> dict[str, Any]:
         indicator=True,
     )["_merge"].eq("both")
 
+    sequence = person["PH_SEQ"].to_numpy()
+    starts = np.r_[True, sequence[1:] != sequence[:-1]] if len(sequence) else []
+    runs = pd.Series(sequence[starts]).value_counts()
+    references = person["A_EXPRRP"].isin([1, 2]).groupby(person["PH_SEQ"]).sum()
+
     refused = {
         *map(int, several_pairs["PH_SEQ"]),
         *map(int, parents.loc[self_parent, "PH_SEQ"]),
@@ -662,6 +756,10 @@ def audit_tax_unit_inputs(person: pd.DataFrame) -> dict[str, Any]:
             ).sum()
         ),
         "parent_line_absent": int((~parent_present.to_numpy()).sum()),
+        "households_not_contiguous": int((runs > 1).sum()),
+        "households_without_one_reference_person": int((references != 1).sum()),
+        "non_integral_structure_columns": non_integral,
+        "non_numeric_input_columns": non_numeric,
         "persons_in_several_pairs": int(len(several_pairs)),
         "self_parent_pointer": int(self_parent.sum()),
         "duplicate_person_lines": int(duplicated.sum()),
@@ -670,6 +768,8 @@ def audit_tax_unit_inputs(person: pd.DataFrame) -> dict[str, Any]:
 
 
 _REFUSED_STRUCTURES = {
+    "non_integral_structure_columns": "column(s) that must hold integers but do not",
+    "non_numeric_input_columns": "input column(s) that are not numeric",
     "persons_in_several_pairs": "person(s) in several married pairs",
     "self_parent_pointer": "self parent pointer(s)",
     "duplicate_person_lines": "row(s) repeating a household line number",
@@ -701,7 +801,9 @@ def construct_asec_tax_units(
     dependent_gross_income_limit_for_year(income_year)
     audit = audit_tax_unit_inputs(person)
     violations = [
-        f"{audit[key]} {label}"
+        f"{label} {audit[key]}"
+        if isinstance(audit[key], list)
+        else f"{audit[key]} {label}"
         for key, label in _REFUSED_STRUCTURES.items()
         if audit[key]
     ]
@@ -831,11 +933,14 @@ def build_asec_processed_tables(
     )
 
 
-def _refuse_pinned_overwrite(path: Path) -> None:
+def refuse_overwriting_pinned_input(path: str | Path) -> None:
     """Refuse to replace a file whose bytes are a pinned processed ASEC input."""
 
     from microcosm.build.us_runtime.asec_sources import ASEC_SOURCE_ARTIFACTS
 
+    path = Path(path).expanduser()
+    if not path.is_file():
+        return
     size = path.stat().st_size
     candidates = [
         artifact
@@ -878,7 +983,7 @@ def write_asec_processed_store(
             raise FileExistsError(
                 f"{output} exists; pass overwrite=True to replace it."
             )
-        _refuse_pinned_overwrite(output)
+        refuse_overwriting_pinned_input(output)
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = output.with_name(output.name + ".part")
     temporary.unlink(missing_ok=True)
@@ -905,13 +1010,21 @@ def read_asec_processed_store(path: str | Path) -> dict[str, pd.DataFrame]:
         return {key.lstrip("/"): store[key] for key in store.keys()}
 
 
-def _attributes(node: Any, *, skip: frozenset[str] = frozenset()) -> dict[str, str]:
+def _exact(value: Any) -> bytes:
+    """Encode a value's type and every bit of its content.
+
+    Pickling keeps a float's bits (so +0.0 and -0.0 differ and a NaN equals
+    itself) and a NumPy array's dtype, shape and full data.
+    """
+
+    return pickle.dumps(value, protocol=5)
+
+
+def _attributes(node: Any) -> dict[str, bytes]:
+    """A node's user attributes, the ones pandas writes and reads."""
+
     attrs = node._v_attrs
-    return {
-        name: f"{type(attrs[name]).__name__}:{attrs[name]!r}"
-        for name in sorted(attrs._f_list("user"))
-        if name not in skip
-    }
+    return {name: _exact(attrs[name]) for name in sorted(attrs._f_list("user"))}
 
 
 def _labels(values: np.ndarray) -> list[str]:
@@ -924,7 +1037,7 @@ def _labels(values: np.ndarray) -> list[str]:
 def _column_bits(values: np.ndarray) -> tuple[str, Any]:
     column = np.ascontiguousarray(values)
     if column.dtype == object:
-        return "object", [(type(value).__name__, value) for value in column.tolist()]
+        return "object", [_exact(value) for value in column]
     return column.dtype.str, column.tobytes()
 
 
@@ -994,12 +1107,16 @@ def _compare_hdf5_storage(
 ) -> dict[str, Any]:
     """Compare two stores' HDF5 storage of one frame, column by column.
 
-    Every column must be stored with the same atom, the same dataset
-    attributes and bit-identical values, and the two axes (column labels and
-    index) and the frame's group attributes must be identical. How pandas
-    groups same-dtype columns into blocks is reported, not required: it is an
-    internal memory layout that differs between pandas versions and that no
-    reader depends on, since every reader places columns by label.
+    Every column must be stored with the same atom, the same dataset user
+    attributes and bit-identical values: numeric data byte for byte, and
+    each value of an object column with its type and every bit (a float's
+    sign and NaN included). The two axes (column labels and index) and the
+    frame's group user attributes must be identical. User attributes are the
+    ones pandas writes and reads; PyTables' own system attributes (``CLASS``,
+    ``VERSION``, ``TITLE`` and the like) are not compared, since no pandas
+    reader sees them. How pandas groups same-dtype columns into blocks is
+    reported, not required: it is an internal memory layout that differs
+    between pandas versions, and readers place columns by label.
     """
 
     import tables

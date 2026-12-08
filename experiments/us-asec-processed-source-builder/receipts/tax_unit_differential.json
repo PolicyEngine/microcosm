@@ -7,6 +7,10 @@
  "archived": {
   "pandas": "2.3.3",
   "policyengine_us": "1.729.0",
+  "policyengine_us_files_sha256": {
+   "tools/tax_unit_construction.py": "9b2b5faf474db5a5810a438070d408ee267bb9088dbf6fdd65bd7f465368331c",
+   "parameters/gov/irs/income/exemption/amount.yaml": "e009a376e60dc4be2089c6c63db6dd3f5ba3bb88d1e5b2ebafc0bc0ef2edfaa4"
+  },
   "helpers_module": "policyengine_us.tools.tax_unit_construction",
   "limits": {
    "2022": 4400.0,
