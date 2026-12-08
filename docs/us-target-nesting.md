@@ -1,0 +1,723 @@
+# US target nesting across geography levels
+
+A target for a small area must agree with the target of the area that
+contains it. This page says how the US build makes the rows of a lower
+geography level from a control at a higher level, and where each choice is
+declared. The tracking issue is microcosm#1760. Since the feed re-pin to
+Chronicle 13294b93 (30 Nov 2026) the ruled changes of the targets apply.
+
+## What is decided, and what the code applies
+
+- **Ruled, 27 Nov 2026.** The Historic Table 2 state row is the state parent
+  of a district row on every surface, and a parent that it does not contain
+  is not removed. The nine decisions of
+  [US target nesting rule: design and rulings](us-target-nesting-rule-design.md)
+  are accepted. The declaration is one general model in the shared operator,
+  with no construct for one country only.
+- **In the code.** The US nests its rows on that model: one operator, one
+  declaration in the UK's key names, one set of metadata keys, one receipt
+  format. Since the feed re-pin, the ruled target changes too: the Historic
+  Table 2 state row is the parent of every district row, on `state_cd` and on
+  `full`; the operator's own rule divides every control; row 4 is retired.
+  Decision 2 is in the code too: the state rows of fourteen SOI quantities
+  take the level of the newer national row (see "National to state" below).
+- **Not in the code yet.** The passes on one joint surface (a follow-up PR,
+  ruled 1 December 2026), and decisions 4 and 7 (their own PRs). See "Not
+  done yet" below.
+
+## One operator, one declaration
+
+The US uses the cross-grain operator that the UK uses,
+`microcosm.build.cross_grain`. The operator groups the rows of one quantity,
+finds the control of each lower leg, divides the control among the leg's rows,
+checks that the rows sum to the control, and writes a receipt. It changes
+target values only, never loss weights.
+
+| Part | Where | What it holds |
+|---|---|---|
+| The operator | `microcosm.build.cross_grain` | Grouping, the control of each leg, bridges and bridge selectors, the bound of a bridge, the members of a leg, the division, the sum check, the receipt, and the metadata keys of a reconciled row. Shared with the UK |
+| The row-level pass | `microcosm.build.cross_grain_controls` | `reconcile_rows` runs the operator on target rows and says what it did with each row. It refuses two shapes for which that answer would be wrong: a row under two controls, and a leg id that holds `+`. `sum_of_lower_rows` is the arithmetic of a derived control. No country in it |
+| The US declaration | `us/cross_grain_declarations.json` | The US choices, under the key names of `uk/cross_grain_declarations.json` |
+| The reader | `us_runtime/cross_grain_declarations.py` | Typed views of the declaration, and the coverage check |
+| The US adapter | `us_runtime/target_nesting.py` | Which specs or facts are the rows of each pass, the checks that are US rules, and the specs made from the operator's answer |
+
+The US levels are the feed's own geography levels: `country`, `state`,
+`congressional_district`, `county`. Districts and counties both divide a
+state. They do not nest in each other, and only `country` and `state` hold
+controls.
+
+## The model
+
+The model has six things, and each one is general: no construct is for one
+country only. The shared operator runs the first five. The sixth, the pairs
+that are not reconciled, is read only by the coverage check (a test and a
+receipt); no build acts on it.
+
+| Thing | What it is | In the US declaration |
+|---|---|---|
+| Measurement | Two targets with the same measurement at two levels are one quantity. Nothing else is declared | `same_measurement`: the ladder population of a state and of its counties |
+| Bridge | Two targets with different measurements that measure one quantity. A bridge names its sides by id, or by a selector that makes one bridge for each pair of targets | `bridge_selectors`: Historic Table 2 state rows over district-file rows; state SOI rows over county-file rows |
+| Derived control | A control that no source publishes as one row. Two kinds: the `sum` of the lower rows, and `scaled`, a value times the lower rows' share of their own source's total | `derived_controls`: a state's households are the sum of its county estimates (`sum_of_lower_rows`); the national level of the state rows of fourteen SOI quantities (`scaled`) |
+| Bound | The limits on the factor of a bridge, around one or around the median factor across the legs, and the action out of bound: `refuse` the pass or `unbind` the leg | Both selectors: +0.25 and -0.20 around the median, `unbind` |
+| Members | The members that each leg must hold. A member can stand for two geographies | `members`: the districts of the current plan; the counties of the ladder, with one combined cell |
+| Not reconciled | A pair of levels that is not scaled, with a reason | `relations` (ten `subset` pairs) and `local_routes` (three families with rows that have no higher control) |
+
+`bridges` (by id) and `partitions` are empty in the US file.
+
+### What the bound of a bridge does
+
+The district bridge and the county bridge declare the same bound.
+
+The factor of a leg is its control over the sum of its rows. A factor mixes a
+part that every state shares (coverage, aging) with a part of one state. The
+median across states takes the shared part out. A state whose factor is more
+than 1.25 times the median, or less than 0.8 times it, is one where the two
+publications disagree about that state. The operator unbinds that leg: its
+district or county rows leave the surface, the receipt names the leg, and its
+state row stays. On the pinned inputs that is five district legs and no
+county leg.
+
+## The passes
+
+Four passes run in the local tools. A fifth runs in the compile, so every
+build has it: see "National to state" below.
+
+| Row of the issue | Declared pass | Tool function | The control | The rows |
+|---|---|---|---|---|
+| 5 | `historic_table_2_state_vs_district_file` | `us_acs_local_cd_surface.state_cd_soi_surface` | The Historic Table 2 state row | District-file rows of the state |
+| 6 | `state_soi_vs_county_file` | `us_acs_local_county_surface.state_county_soi_surface` | The broad state SOI row that exists | County facts of the state. One declared combined cell covers a county with no IRS row |
+| 7 | `acs_households_state_is_the_county_sum` | `us_acs_local_county_surface.acs_household_surface` | The sum of the county estimates. It is a new state target | The county estimates |
+| 8 | `ladder_population_state_vs_county` | `us_acs_local_county_surface.with_county_populations` | The state total of the 2020 PUMA ladder | The ladder's county overlaps, summed by county |
+
+Each tool function keeps its name and signature. Each one calls the adapter,
+and the adapter calls one function, `run_pass`, which builds the rule from
+the declaration and runs the row-level pass.
+
+Every pass divides a control by the operator's own rule. The passes do not
+yet run on one joint surface: the national pass runs in the compile before
+aging, the district pass when the local tool selects its surface, and the
+county passes at a later stage.
+
+### What the operator checks
+
+- **Members.** A leg must hold each of its declared members one time: the
+  districts of the current plan, or the counties of the ladder (less a county
+  that a combined cell covers). A member that is absent, a row of another
+  area, and a member that two rows hold are refused. A declared leg with no
+  row is refused in the same way.
+- **The bound** of a bridge, as above. A band of 2.0 or more cannot be
+  declared: the highest shift of a bound is below one.
+- **Arithmetic.** A total that is not finite, a lower sum below `1e-9` of the
+  control, a control and rows of opposite sign, and rows that do not sum to
+  the control within `1e-9` are refused.
+
+### What the adapter checks
+
+These are US rules, with US texts.
+
+- **District SOI.**
+  - The registers of unparented and excluded district measures
+    (`registers` in the declaration).
+  - A state with one district on the source plan has no district rows.
+  - The rows of a block and their parent must materialize in the same way.
+  - A concept takes its state parent from one source in every state. A
+    concept that Historic Table 2 lacks in every state keeps the district
+    file's own state row as its parent; none does on the pinned feed.
+  - The selector pairs a Historic Table 2 row with district rows on the
+    fields of the concept identity (`pair_on`). Where the two files name one
+    IRS column differently, `paired_values` maps the Historic Table 2 id to
+    the district file's: the QBI deduction (`qbi_amount` and `qbi_claims`).
+  - A district-file target that the selector pairs with no Historic Table 2
+    target, and that no state row of its own measurement controls, is
+    refused.
+  - The surface is checked again after the pass: each district block must add
+    up to a bound state parent (`closure_rtol`).
+- **County population.** The operator refuses a county with no state and a
+  state with no positive county population.
+- **County SOI.** Each fact is an all-return fact of a tax year, finite and
+  not negative, with the unit of its parent. Return count and adjusted gross
+  income need a state parent in every state. A block needs a positive sum.
+  A combined cell joins two counties of one state. A county that no row
+  covers is refused, unless its leg is unbound and the receipt names it.
+- **County households.** Every county of the ladder must carry an estimate,
+  each state needs a Census name and a positive sum.
+
+### One target for each calibration cell
+
+The compile ends with a shared rule, for any country and any level
+(`microcosm.build.ledger_cells`). A cell is one quantity at one geography for
+one target period: the concept, unit, entity, aggregation and period type of
+the fact, its universe, each filter that restricts it, the geography level
+and id, and the target's entity and period. The source is not part of a
+cell. Two publishers of one quantity, one district file read on two plans or
+at two tax years, and a row that the crosswalk makes from a state total beside
+a row of another source can all bind one cell. The rule gives each cell one
+target:
+
+- **Two values refuse.** The calibration would take two levels for one
+  quantity and could meet neither.
+- **One value is one target.** A pass that divides a parent among its
+  members needs each member one time, and a cell bound twice weighs one
+  quantity twice in the loss. The target that stays is one that the solve
+  filters of the declared target sets keep: `national_state` drops a row of
+  the district file and a row that a known gap holds out, so a Historic Table
+  2 row stays before an equal row of the district file. Among the rest, the
+  target of the smallest fact id stays, so feed order does not choose. Its
+  metadata `ledger_cell_also_given_by` names the other facts; the
+  concept-budget key of the target-loss weights leaves that key out, since it
+  is provenance, and the US spec bundle lists it with the other keys that
+  the concept key leaves out (`us/spec/calibration.yaml`).
+
+Two spellings of one population are one cell. A filter whose value restricts
+nothing (`all`, or empty) is not part of a cell: a fact that states
+`income_range=all` and a fact that leaves the dimension out are one cell, as
+the US compile reads them. A universe of a domain alone is that domain,
+whether or not the fact also carries the publisher's universe key; a
+universe with constraint rows is its key. The rule reads only the metadata
+that the shared Ledger compile writes. It runs on the compiled registry,
+after every pass, so it sees what the calibration reads.
+
+The steps before the rule compare facts in the same way, through one shared
+function (`restricting` of `microcosm.build.ledger_cells`). If one step
+compared the dimensions as written, it would split a quantity that the next
+step joins, and a part of the quantity would drop:
+
+- **The district crosswalk** adds the rows of a quantity that it sends to
+  one current district, whichever way each source row writes the dimension.
+- **The latest-vintage selection** replaces the older year of a file with
+  its newer year, whichever way each year writes the dimension. The period
+  is the only thing that it chooses by. Facts of one target shape at its
+  latest period that give different values refuse the compile
+  (`ConflictingLatestFactsError`); facts that give one value are one fact,
+  the one of the smallest id. Before, the selection kept the first such fact
+  in feed order. The pinned feed has no such facts.
+- **The fill of one-seat states** matches a state total to the district rows
+  of its quantity.
+
+Those steps read rows before a target exists, and the same rule holds for
+their rows, through one shared function (`one_row_per_cell` of
+`microcosm.build.ledger_cells`). A step that adds rows, or that keeps one of
+them, says which rows are one row for it: one quantity at one source place
+and period, from one source. Rows that give one value are copies of one row.
+They count one time, and the row of the smallest fact id stands for them.
+Rows that give different values refuse the compile
+(`LedgerRowConflictError`). The result is the same with and without a
+crosswalk, and with and without a published total of the file:
+
+- **The district crosswalk** reads the rows of one quantity at one source
+  district as one row before it adds them, and the translated fact names the
+  copies in its lineage. Before, it added each of them: a copy of a row
+  under a second fact id gave its current districts two times the value, and
+  a file with a published total takes no check of its district rows that
+  could see it.
+- **The latest-vintage selection** held to the rule already
+  (`ConflictingLatestFactsError` is a `LedgerRowConflictError`).
+- **A sum of a district file's rows** reads the rows of one district as one
+  row. Before, it refused a district with two rows, also when they gave one
+  value.
+
+On the pinned feed the rule finds no cell of two values. Table 1.2 gives the
+TY2023 national return count and adjusted gross income with the values of
+Table 1.1, so the Table 1.1 targets stay and the Table 1.2 copies stop
+binding: the compile has 28,099 targets, and `national_state` 6,197.
+
+A limit: when two district files give the districts of one state, their
+targets carry two share totals and two uprating factors, so the group check
+of the ACS local loss refuses that state. It refuses; it does not bind a
+wrong value. A pinned feed has one district file.
+
+## What changed at the feed re-pin
+
+The feed re-pin to Chronicle 13294b93 (30 Nov 2026, after
+PolicyEngine/chronicle#451) brought the ruled target changes. The district
+file there has no state or US row of its own, and Historic Table 2 carries
+every concept that the district file's bound rows measure.
+
+- **The allocators went.** Until the re-pin each pass named an allocator
+  that kept the values of the code before bit for bit
+  (`CrossGrainRule.allocator`, and three allocators in
+  `cross_grain_controls`). The operator's own rule,
+  `row x control / numpy sum of the rows`, now divides every control, as in
+  the UK. District and county values moved in the last bits. No reader needs
+  rows that sum to their control exactly: every closure check has a
+  tolerance.
+- **The level bridges went.** Six concepts (charitable contributions, the
+  interest paid deduction, the QBI deduction; amount and returns) had their
+  parent in the district file's own state row, lifted by a sibling concept's
+  ratio of the two files. Historic Table 2 holds their state rows now. The
+  QBI deduction pairs through `paired_values`. The district file's mortgage
+  interest has a new id (`mortgage_interest_paid_*`, column A19300) that binds
+  no variable, so its district rows are deferred (below).
+- **`full` nests its district rows** in the Historic Table 2 state row, with
+  the rule of `state_cd`. The two modes now give the same SOI rows; they
+  differ in the hold-out draw only.
+- **District capital gains** keep their share of the district file's US
+  total times the Table 1.4 control (row 1). A district row divides within its
+  own file only: by the file's own US row, or, when the file has none (as on
+  the pinned feed), by the sum of the file's own district rows. One file's
+  total is never the denominator of another file's rows. Where two sources
+  give one district two values (two district files of one quantity, or a
+  file's row beside a row that the crosswalk made from another source's state
+  total), the shared rule of one target for each calibration cell refuses the
+  compile ([above](#one-target-for-each-calibration-cell)). In a one-seat
+  state the state and its district are one area. The crosswalk fills the seat
+  for each source that gives no district row there, so one source's rows do
+  not hide another source's gap. A state total never fills the seat where its
+  own file gives the seat's row: that would be a second copy of the file's
+  row. The state rows stay and bind at their own level. One file at
+  two tax years is one source: selection keeps its latest year. The rows of
+  one district are one row
+  ([above](#one-target-for-each-calibration-cell)): copies count one time,
+  and two values refuse the compile. A sum must hold each district of the
+  plan, or the compile refuses. When
+  the compile translates the district facts onto the current plan, the check
+  runs on both plans. Before the crosswalk, the rows hold each source district
+  of the crosswalk, the state-total proxies included, as the lineage
+  of each translated row records them. After it, they hold each district of
+  the current plan. The crosswalk adds the source rows of one current
+  district into one row, so a missing source row whose current
+  districts also take other source districts cannot be seen after it. The
+  nesting then divides the Historic Table 2 state row among the district rows.
+- **Row 4 is retired.** It scaled the district rows to the district file's
+  own state row, which is gone. Its completeness check is the members check
+  of the district pass.
+- **The defective-column register went** from the declaration. The district
+  file reads SALT and the premium tax credit from the right IRS columns at
+  13294b93. Their district rows would be new targets, so the compile defers
+  them (`deferred_district_measures` in `us/fiscal_target_registers.json`),
+  with the other district measures that are new in the file; microcosm#1731
+  binds new district families.
+- **What stays in the compile** is declared under `compile_rules`: rows 1 and 2
+  (capital gains, taxable interest: each row multiplied by one factor,
+  `control / published national total`) and row 3 (state AGI bands, a
+  partition inside one area). The known gaps (`known_gaps`) are the state age
+  rows against state totals (microcosm#1528, #1526, #1531), and SOI
+  quantities whose rows cannot be met together at the national level (see
+  "Known gaps at the national level" below).
+
+## National to state: the fourteen quantities of microcosm#1243
+
+Decision 2 of the design page, ruled 27 Nov 2026 and built on 1 Dec 2026.
+
+**The defect.** For fourteen SOI quantities the national surface bound two
+national rows of two tax years: the Historic Table 2 US row (tax year 2022),
+which is the total of the state rows' own file, and a newer row of
+Publication 1304 (Table 1.1, 1.2 or 1.4, tax year 2023). No weight vector
+meets both. For two of them the state rows summed to more than the smaller
+national row.
+
+**The rule.** The newer row is the national control. Each state row takes
+one factor, the newer national value over the Historic Table 2 US total. So a
+state row keeps its share of the total of its own file. The state rows are
+not scaled to sum to the national row: the Historic Table 2 US total also
+counts returns of other areas, so the states sum to 99.2% to 99.8% of the
+control. The Historic Table 2 US row stops binding. The return count has a
+second copy of that total (`state_2022`), which stops binding too.
+
+**In the model.** The pass is a derived control of the kind `scaled`
+(`newer_national_soi_control_vs_historic_table_2_states`): the newer national
+value times the state rows' share of their own file's total. The shared
+`cross_grain_controls.scaled_control` holds the arithmetic, and the operator
+divides the control among the state rows. A state is a control level too (it
+controls its districts), so each state is a leg of its own and the country
+covers them all. Each quantity is a pass of its own on the operator: a state
+with no row of one quantity takes no share there, and the other quantities do
+not need it.
+
+**Where it runs.** In the compile
+(`fiscal_targets._nest_soi_state_rows_in_newer_national_controls`), after rows
+1 and 2 and before the state AGI bands, so that every build has it and the
+rows that depend on a state total follow it:
+
+- a state AGI band is a share of the state total that binds, so it follows;
+- a state row lands at the control's period, and aging completes the
+  remaining links from there, as for rows 1 and 2. A state row and its
+  control then age by one factor;
+- the district pass and the county passes read the compiled state rows, so
+  district and county rows follow. The county pass pairs a state row with the
+  county file by the tax year of the row's own data
+  (`uprating_from_period`), not by the period its value sits at;
+- a district-file row of a paired measure takes the same factor in the
+  compile. Its relation to its Historic Table 2 state row stays as it was,
+  so the factors and the bound of the district bridge do not move, and the
+  district file stays a part of the national row on a surface that holds raw
+  district rows (the national tool's `full` mode). It names no parent there:
+  its parent is its state row, which the district pass gives it. A district
+  row is matched by its measure id, as the district bridge matches it: the
+  two files name some IRS columns by two publisher concepts. So the compile
+  refuses a district row of a paired measure that is of another tax year
+  than the state rows, or that binds another quantity.
+
+**The keys.** A state row of a paired quantity carries the operator's keys:
+`cross_grain_parent` is the newer national row, `cross_grain_control` is
+`<pass id>:<measure>`, and `cross_grain_factor` and
+`cross_grain_value_before` are those of the pass, before aging. So a parent
+key is not only on district and county rows. A reader that wants the rows
+under a state parent must also read the level, and the readers in the tree
+do (the hold-out rules, the loss weights, the closure check).
+
+**The guard.** A pair is on the declared list only after its concept match
+is checked, and the compile holds each pair to it: the newer row, the US
+total and the state rows must bind one quantity and each carry the declared
+publisher concept (`ledger_source_concept`), or the compile refuses. A row
+with no concept is refused too. The pass has no bound on its factor: the
+factor is the change of the quantity between two tax years, which can be
+large in a real year. It refuses a factor that is zero or negative.
+
+**What the pass leaves, and what it refuses.** The pass plans each pair into
+one shape, then applies the plans
+(`fiscal_targets._plan_national_soi_pair`, `_NationalSoiShape`):
+
+| Shape | What the registry holds for the pair | What the pass does |
+|---|---|---|
+| Absent | No row | Nothing |
+| No control | Rows of the pair, and no newer national row | Leaves them, and records it |
+| Control only | The newer row, and no row of the own file or of the district file | Leaves it, and records it |
+| Older control | A control older than the state rows' own file | Leaves the rows, and records it |
+| Scale | The newer row and the US total of the own file | The US total stops binding. Every row below the control, the state rows and the district-file rows, takes the pair's factor in one step |
+
+Where the newer row binds beside rows below it (state rows or district-file
+rows), the pass needs the US total of the state rows' own file and tax year.
+Without one the compile refuses: those rows would keep the level of their own
+year under a control of another. With no state row, the factor is the newer
+row over the US total, the ratio that the operator gives state rows, so the
+district-file rows of a pair with no state rows take it too.
+
+**The record.** Each state row names the total it is a share of
+(`soi_share_total_source_record_id`) and its control
+(`uprating_index_source_record_id`), so the registry itself says which US
+total stopped binding. The pass also writes a receipt of its own where a
+stage keeps the nesting receipts (the local tool's `target_nesting.json`):
+the factor of each pair, the rows that stopped binding, the district rows
+that followed, and the pairs it left with the reason. The national tool
+keeps no nesting receipts, so a national build has the metadata only.
+
+| Quantity (Historic Table 2 measure) | Control | Factor | Historic Table 2 US over the control's table, tax year 2022 | States over the control, after |
+|---|---|---:|---:|---:|
+| `adjusted_gross_income` | Table 1.1 | 1.0341 | 0.9965 | 0.9928 |
+| `return_count` | Table 1.1 | 1.0060 | 0.9896 | 0.9941 |
+| `wages_salaries_amount` | Table 1.4 | 1.0510 | 0.9969 | 0.9921 |
+| `wages_salaries_returns` | Table 1.4 | 1.0069 | 0.9947 | 0.9947 |
+| `taxable_ira_distributions_amount` | Table 1.4 | 1.0080 | 0.9929 | 0.9967 |
+| `taxable_ira_distributions_returns` | Table 1.4 | 1.0161 | 1.0091 | 0.9973 |
+| `taxable_pension_income_amount` | Table 1.4 | 1.0373 | 0.9857 | 0.9950 |
+| `taxable_pension_income_returns` | Table 1.4 | 0.9863 | 0.9977 | 0.9956 |
+| `taxable_social_security_amount` | Table 1.4 | 1.1561 | 0.9943 | 0.9977 |
+| `taxable_social_security_returns` | Table 1.4 | 1.0507 | 0.9922 | 0.9968 |
+| `unemployment_compensation_amount` | Table 1.4 | 1.0334 | 0.9898 | 0.9966 |
+| `unemployment_compensation_returns` | Table 1.4 | 1.0107 | 0.9829 | 0.9979 |
+| `itemized_deductions_amount` | Table 1.2 | 1.0620 | 0.9738 | 0.9967 |
+| `taxable_income_amount` | Table 1.2 | 1.0227 | 0.9970 | 0.9919 |
+
+The factor is on the published values (tax year 2023 over tax year 2022). At
+the build year an amount moves by less, because the old rows were aged one
+year more: the state rows of an amount move by 0.978 to 1.122, and a count
+moves by its factor.
+
+**The concept check of each pair** (the fourth column is its second half):
+
+- on the pinned feed, the Historic Table 2 US row and the newer row of each
+  pair carry the same publisher concept and the same return universe, with
+  no other filter;
+- in the same tax year (2022) the two tables agree within 2.7% for every
+  pair. Twelve come from the feed (Table 1.1 and Table 1.4 of tax year 2022).
+  The two Table 1.2 pairs come from the IRS file `22in12ms.xls` as Chronicle
+  pins it at `13294b93` (sha256 `ffc483e1…`), which the feed's scope does not
+  hold. This is the range that microcosm#1243 gives (0.974 to 1.009).
+
+**On the pinned feed:** 714 state rows take a factor (14 quantities, 51
+states), 15 national rows stop binding, 408 state AGI band rows follow, and
+4,796 district-file rows (11 measures, 436 districts) take the factor of
+their quantity. The compile goes from 28,116 to 28,101 targets and
+`national_state` from 6,316 to 6,301.
+
+## Known gaps at the national level
+
+The defect of microcosm#1243 is also in three quantities outside its list of
+fourteen. A second review of this work found them (1 December 2026). They are
+two declared known gaps, and the first holds its rows out of the national
+solve. The numbers are on the pinned feed at the build year 2024.
+
+| Quantity | What the compile holds | The gap | In the national solve |
+|---|---|---|---|
+| Charitable deduction | 102 Historic Table 2 state rows (tax year 2022, new with the feed re-pin) and the Table 2.1 national row (tax year 2023) | The states sum to 1.069 of the national row (amount) and to 1.028 (returns). As published, the 2022 state sum is 3.7% above the 2023 national value, and the state rows are aged one year more | **The 102 state rows are held out** |
+| SALT deduction, real estate taxes deduction | The Historic Table 2 US row (2022), the Table 2.1 row (2023) and the state rows | The two national rows differ by 4.4% and 0.8%. The states sum to 1.043 and 1.006 of the Table 2.1 row | Every row binds, as on main before this work |
+
+**Why the pass does not take them yet.**
+
+- The charitable deduction has no Historic Table 2 US row in the feed:
+  Chronicle's package of the US row does not read the column. The pass gives
+  a state row its share of the US total of its own file, so it cannot run.
+- The SALT and real estate taxes deductions are pairs for the pass. The two
+  tables name the return universe in two ways (all returns with an itemizer
+  filter, and itemized returns), and their concept match is not checked yet.
+
+**How a row is held out.** A known gap names the rows
+(`held_out_of_national_solve`: a level, a record set family and measures).
+The production national mode, `national_state`, excludes them by the
+predicate `held_out_known_gap` of [the target sets](us-target-sets.md), which
+`us_runtime.fiscal_targets.us_target_is_held_out_known_gap` implements. The
+receipt of the selection counts them apart (`held_out_known_gap_targets`,
+102 rows). The compiled registry keeps them: the gates of a release run on
+all of it, `full` binds them, and the local surfaces bind the state rows,
+which are the parents of the district rows there. No national row binds on a
+local surface, so nothing conflicts there.
+
+A feed re-pin that brings the Historic Table 2 US row of the charitable
+deduction moves a pinned test
+(`test_pinned_feed_holds_out_the_rows_of_a_known_gap`), so the gap is
+looked at again.
+
+**Not a gap: partnership and S corporation income.** The feed re-pin also
+brought the 8 Table 1.4 rows of partnership and S corporation net income and
+net loss (tax year 2023), beside the Historic Table 2 combined row (tax year
+2022). The combined row is 7.4% above the income rows less the loss rows.
+That is no conflict: a row binds the positive part of its variable on each
+return, so the combined row binds the positive part of each return's sum of
+the two. The four parts hold that quantity between their net ($1,078bn) and
+the sum of the two income rows ($1,358bn), and the combined target ($1,158bn)
+is inside that range. Every one of these rows binds.
+
+## Metadata keys and receipts
+
+A row that the operator reconciles keeps the operator's keys. A UK row and a
+US row have the same ones.
+
+| Key | What it holds | The key before |
+|---|---|---|
+| `cross_grain_parent` | The name of the control row | `state_cd_parent_target_name`, `state_county_parent_target_name` |
+| `cross_grain_value_before` | The row's value before the pass | `state_cd_cd_file_value`, `state_county_source_value` |
+| `cross_grain_factor` | The factor of the row's leg | `state_cd_rebase_factor`, `state_cd_level_bridge_factor` |
+| `cross_grain_control` | What reconciled the row: a bridge id, or `exact_signature` | `state_cd_parent_basis`, `state_cd_level_bridge_sibling` |
+| `cross_grain_members` | The counties that a combined cell stands for | `state_county_cell_members` |
+
+These old keys have no new one, because another place holds the value: the
+parent's value and the sum of the rows (the parent row, and the operator's
+receipt), the share of a county row (its value over its parent's), the
+vintage rule and the basis of a combined cell (the declaration and the
+receipt).
+
+The readers of the keys read the new ones: the loss weights
+(`us_runtime/target_loss_weights.py`), the hold-outs and their pro-rata
+baselines, and the county reports. The dated runs under `experiments/` read
+registries of their own date and are not changed.
+
+Receipts:
+
+- **The surface receipts** (`soi_surface` in `materialize_rss.json`, and
+  `county_surface.json`) keep their counts, drops and summaries. Each one
+  names its bridge under `bridge`, with the bound and the legs that the
+  bound unbound. The district receipt also gives the factors under
+  `factor_by_measure` and the paired ids under `paired_measure_ids`.
+- **The operator's receipt** goes to `target_nesting.json`, which the
+  materialize stage writes beside its other files. It holds one entry for
+  each pass: the pass id and the operator's receipt (each
+  group and each leg with its control, its old and new totals and its
+  factor). No stage reads the file, and it is not in the run identity.
+
+## What differs from the code before
+
+This section is about the move to the operator (Stage A, steps 1 and 2),
+which kept every value. The feed re-pin then changed values by design: see
+"What changed at the feed re-pin". On valid data the rows of the move and
+their values were the same. These things differ.
+
+1. **Keys and receipt fields**, as above. So the bytes of the `state_cd`
+   registry, roles and receipts moved, and their pins were measured again.
+   `test_us_target_nesting_district.py` holds each row of that surface on the
+   pinned feed to the bits of its old value.
+2. **Refusal texts.** A refusal that the operator makes has the operator's
+   text: a leg that does not hold its members, a sum of zero under a control,
+   opposite signs, a county with no state.
+3. **One check is gone:** that the district file's own state row is the sum
+   of its district rows within `1e-6`. Row 4 of the compile scales the
+   district rows to that state row before this pass runs, so the sum holds.
+   What this leaves open: for the six concepts that only the district file
+   has, the district file's state row is the control (2,562 district rows on
+   the pinned feed). This pass does not check that row 4 ran. If it did not,
+   district rows that do not sum to their state row would be divided from it
+   without a refusal. On the pinned feed 22,236 district-file district rows
+   carry row 4's marker; the 436 that do not are a measure that is never
+   bound. After the feed re-pin those six concepts take a Historic Table 2
+   parent, and the bound of the bridge then guards them.
+4. **One refusal is new:** a concept that takes its state parent from
+   Historic Table 2 in some states and from the district file in others. The
+   old code accepted that. It does not occur on the pinned feed.
+5. **With the bound turned off** (only tests do that), a concept whose
+   Historic Table 2 level is zero in every state keeps district rows of
+   zero. The old code dropped them, because such a concept has no median
+   factor.
+6. **One rule is new for the county SOI rows:** the bound of the county
+   bridge. The code before had none. It unbinds no leg on the pinned inputs.
+7. **Three cases that the oldest code computed are refused**, as since the
+   first move to the operator: a block whose rows sum to a value that is not
+   zero but is below `1e-9` of its control, a county SOI block under a
+   negative state row, and a control of `-0.0`. None occurs on the pinned
+   feed.
+8. **A band of 2.0 or more is refused.** The old code accepted any band.
+   No command-line flag sets the band, so only a test or a direct caller can
+   meet this.
+
+Two refusals of the old code were lost when the passes moved, and came back
+with the operator's text: a district block that lacked a district while its
+level bridge was distrusted, and a district row that appears two times. The
+first went with the level bridges at the feed re-pin; the second stays.
+
+## A run that is resumed across this change
+
+A materialize stage of older code wrote targets with the old keys. A later
+stage of this code would read no parent, no value before and no factor from
+them, without an error. So a later stage refuses such files and names the
+cure: run `--stage materialize` again.
+
+- The checkpoint loader refuses a `target_registry.json` or a
+  `target_roles.json` that holds a key with the prefix `state_cd_` or
+  `state_county_`.
+- The finalize stage refuses a district receipt in `materialize_rss.json`
+  that holds `rebase_factor_by_measure`, `factor_band` or
+  `internal_consistency`.
+
+## What runs in CI, and what does not
+
+CI has no feed, no ladder and no county facts file. So these proofs run only
+on a machine where `MICROCOSM_US_CHRONICLE_FACTS`,
+`MICROCOSM_US_PUMA_LADDER_ARTIFACT` and `MICROCOSM_US_CHRONICLE_COUNTY_FACTS`
+name the pinned files, and they skip in CI:
+
+- the pinned bytes of the four surfaces (`test_us_acs_local_surface_bytes.py`);
+- the district rows of the pinned feed against the rule, with their counts
+  (`test_us_target_nesting_district.py`);
+- the county rows of the pinned inputs against the old code, to the last
+  bits, and their pins (`test_us_target_nesting_county.py`);
+- the coverage of the pinned feed's compiled registry
+  (`test_us_cross_grain_coverage.py`);
+- the fourteen pairs of the national-to-state pass on the pinned feed, with
+  their factors (`test_us_national_soi_nesting.py`);
+- the counts and the versions of the compiled registry and of each target set
+  (`test_us_fiscal_targets.py`, `test_us_fiscal_target_registers.py`,
+  `test_us_target_sets.py`), and the state bands of the pinned feed
+  (`test_us_soi_state_agi_bands.py`).
+
+A commit that breaks one of them keeps CI green. Run these nine files with
+the three variables set before a merge. CI does run the old code against the
+new code on seeded random county inputs, the district rule on seeded random
+district inputs, the bit-for-bit tests of the operator, and the
+national-to-state pass on small registries: the pass alone, the pass in the
+whole compile with a band and aging, and a county block under a state row
+that took a newer national level.
+
+## The county rows on the pinned inputs
+
+`test_us_target_nesting_county.py` reads the real inputs when three
+environment variables name them: `MICROCOSM_US_CHRONICLE_FACTS` (the pinned
+feed), `MICROCOSM_US_PUMA_LADDER_ARTIFACT` (the pinned PUMA ladder) and
+`MICROCOSM_US_CHRONICLE_COUNTY_FACTS` (the pinned county facts file of
+`us/chronicle_county_facts.json`, 922 MB). Without them the two tests skip.
+
+On those inputs the three county passes give the rows of the code before,
+with the same values to the last bits (the operator's own rule replaced the
+allocators at the feed re-pin):
+
+| Pass | Rows |
+|---|---|
+| County population, 2020 counties | 3,143 |
+| County population, 2023 county-equivalents | 3,144 |
+| County SOI (return count, adjusted gross income) | 6,286: two for each of 3,143 cells. One cell stands for Kalawao and Maui |
+| County households | 51 state rows and 3,144 county rows |
+
+The same test file pins the bytes of those rows.
+
+The county SOI bridge declares the bound of the district bridge (ruled 27 Nov
+2026). Its factors (the state row over the sum of the county facts) were
+measured on those inputs:
+
+| Measure | Legs | Median factor | Lowest and highest, as a ratio to the median | Legs outside 0.8 to 1.25 |
+|---|---:|---:|---|---:|
+| `adjusted_gross_income` | 51 | 1.1246 | 0.998 to 1.052 | 0 |
+| `return_count` | 51 | 1.0059 | 0.9997 to 1.0005 | 0 |
+
+The medians are gaps that every state has. A state row now carries the factor
+of the national-to-state pass (1.0341 for adjusted gross income and 1.0060
+for the return count), and an amount is then aged from tax year 2023 to the
+target year; a count is not aged. Before that pass the medians were 1.1207
+and 1.0000, and the ratios to the median were the same. The states farthest
+from the median are Montana (1.052) and Wyoming (1.038). So the bound unbinds
+no county leg on these inputs, and it changes no county value.
+
+## The coverage test
+
+`test_us_cross_grain_coverage.py` reads the declaration. With the pinned feed
+it compiles the registry and checks these things:
+
+- each family at a level below `country` is covered by a selector, a derived
+  control, a same-measurement entry, a relation, a local route, a compile
+  rule or a known gap;
+- each role that the top level and a lower level both hold is named: by a
+  relation of its own, or by a derived control, a compile rule or a known gap
+  that lists the role. A family is covered as a whole, so without this a new
+  role in a covered family would pass unseen. On the pinned feed twelve roles
+  are at two levels: ten have a relation (SNAP, Medicaid, CHIP, TANF, the
+  two premium tax credit roles of Historic Table 2 and the two roles of the
+  CMS Marketplace file), the national-to-state pass lists one (the general
+  SOI role), and a known gap lists one (the Census age rows). The two
+  CMS Marketplace roles came with microcosm#1905, which makes a US row as
+  the sum of the 51 state rows: this test found them as roles with no
+  relation, and the declaration now names them;
+- no declaration names rows that are gone;
+- each compile rule's marker is on a row of its family and levels;
+- no `subset` part is larger than its whole beyond the declared
+  `max_excess`, and each whole is one positive row.
+
+What it does not prove: that a compile rule marks every row it should (it
+asks for one marked row), and anything about a row with no ledger level in
+its metadata. The rows that a pass makes are such rows, and their pass
+declares them.
+
+The test reads one compile: that of the ACS local release, which keeps the
+premium tax credit rows of Historic Table 2. The national compile drops those
+rows where the CMS Marketplace rows replace them (microcosm#1905). So in the
+national compile the two Historic Table 2 relations have no rows, and this
+test does not read that compile.
+
+It is a test of the declaration. It refuses nothing in a build and it is not
+a release gate.
+
+## The UK
+
+The UK graph hashes `cross_grain.py`. The edits to that file make the UK
+target nodes, and every node after them, compute again on the next UK run.
+The outputs are the same: `test_cross_grain_reference.py` compares the
+operator with the file on main, bit for bit, on 400 seeded surfaces and on
+every call of the operator's own tests, and it pins the list of definitions
+that the branch changed or added. The UK declares none of the new options. No UK kernel
+reads `cross_grain_controls`.
+
+One UK node is keyed more widely: the gate battery. Its implementation hash
+covers every module that its bindings reach by an import statement, and that
+closure already holds the US compile (`us_runtime.fiscal_targets`) through the
+package's imports. Since decision 2 the US compile imports the operator, its
+row-level pass, the US declaration reader and the US adapter, so the closure
+holds those four modules too (243 to 247 modules). An edit of one of them makes
+the gate battery compute again on the next UK run, as an edit of the US compile
+already does. Its outputs do not change.
+`test_the_batterys_binding_identity_adds_only_the_leaf_and_its_imports` lists
+the four.
+
+## Not done yet
+
+- the passes on one joint surface. The operator can already do it: it
+  rescales a middle level to its control first, and that row then controls
+  the levels below it. The obstacle is in the US tools: the national pass
+  runs in the compile, the district pass when the local tool selects its
+  surface, and the county passes after the engine pass. The clean form moves
+  the district pass into the compile too. That changes the registry on which
+  the national release runs its gates (its district rows would be nested, and
+  about 900 would leave). It goes in a follow-up PR (ruled 1 December 2026);
+- the known gaps at the national level (above). Each needs its own step:
+  the Historic Table 2 US row of the charitable deduction from Chronicle and
+  a feed re-pin, and the concept check of the SALT and real estate taxes
+  pairs. They go in the follow-up PR with the joint surface (ruled 1 December
+  2026); the held-out rows stay out until then;
+- the district mortgage interest rows: which variable column A19300 binds;
+- the ACS district rows (decision 7) and the ladder under the state estimate
+  (decision 4), each in its own PR.

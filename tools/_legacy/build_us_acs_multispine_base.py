@@ -82,7 +82,12 @@ from microcosm.build import (
     weights_audit_gate,
 )
 from microcosm.build.program_telemetry import program_telemetry
-from microcosm.build.resource_plan import BatchSize, InvocationPlans, resource_plan
+from microcosm.build.resource_plan import (
+    BatchSize,
+    HouseholdLimit,
+    InvocationPlans,
+    resource_plan,
+)
 from microcosm.build.telemetry_emitter import LocalTelemetryEmitter
 from microcosm.build.us_runtime import acs_sources
 from microcosm.build.us_runtime.acs_inputs import acs_self_employment_identity_gate
@@ -572,11 +577,17 @@ def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     # The run's resource plan (tracker task 1.8 · 4): its telemetry run's
     # first event carries it, and a file beside the summary keeps it once the
-    # run has finished.
+    # run has finished. A smoke run's --max-households cap goes in it, so the
+    # per-stage cost model leaves its figures out (tracker task 2.6 · 1).
     plan = resource_plan(
         host_resources.report_resource_budget(args),
         options=args,
         batch_size=BatchSize("--chunksize", args.chunksize),
+        household_limit=(
+            None
+            if args.max_households is None
+            else HouseholdLimit("--max-households", args.max_households)
+        ),
     )
     with program_telemetry(
         pipeline=TELEMETRY_PIPELINE, resource_plan=plan
@@ -2021,7 +2032,44 @@ def _reviewed_limitations(
     dropped = result.provenance.get("acs_group_quarters_children")
     if isinstance(dropped, dict):
         limitations.append(_group_quarters_children_limitation(dropped))
+    withheld = result.provenance.get("withheld_native_inputs")
+    if isinstance(withheld, dict) and withheld:
+        limitation = _withheld_native_inputs_limitation(withheld)
+        if limitation is not None:
+            limitations.append(limitation)
     return limitations
+
+
+def _withheld_native_inputs_limitation(
+    withheld: Mapping[str, object],
+) -> dict[str, object] | None:
+    """Disclose withheld native inputs when the donor base lacks them."""
+
+    if "is_unmarried_partner_of_household_head" not in withheld:
+        return None
+    return {
+        "id": "acs_unmarried_partner_flag_withheld",
+        "status": "reviewed_inherited_absence",
+        "issue": "microcosm#38",
+        "column": "is_unmarried_partner_of_household_head",
+        "affected_spines": ["asec_puf", ACS_2024_1YR_SPINE],
+        "withheld_native_inputs": dict(withheld),
+        "reason": (
+            "The donor base carries no is_unmarried_partner_of_household_head "
+            "column (built before microcosm#38), so ACS staging withholds its "
+            "native RELSHIPP 22/24 unmarried-partner flag and leaves the "
+            "column off both spines. Consumer simulations therefore take the "
+            "engine default False across both spines, affecting "
+            "spm_unit_head_spouse_earned_cap and unmarried-partner head/spouse "
+            "checks."
+        ),
+        "treatment": (
+            "Recorded in orchestration.provenance.withheld_native_inputs and "
+            "withheld_native_inputs when present. Re-staging against a "
+            "post-#38 donor base restores Census PERRP / ACS RELSHIPP."
+        ),
+        "calibration_blocker": False,
+    }
 
 
 def _group_quarters_children_limitation(

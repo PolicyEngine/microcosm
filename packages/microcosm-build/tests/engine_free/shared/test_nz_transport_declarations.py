@@ -262,7 +262,7 @@ def test_settings_export_and_receipt_profiles_declare_the_reviewed_scope():
         "epochs": 3000,
         "learning_rate": 0.15,
         "mass": "free",
-        "max_weight_ratio": 5,
+        "max_weight_ratio": 4,
         "weight_anchor": "design",
     }
     assert "time_period" not in settings

@@ -40,6 +40,7 @@ import os
 import numpy as np
 import pandas as pd
 
+from microcosm.build.cross_grain import PARENT_KEY
 from microcosm.build.us_runtime.local_materialize_pool import (
     LOCAL_MATERIALIZE_WORKERS_VARIABLE,
     plan_local_materialize_workers,
@@ -195,15 +196,13 @@ def _specs() -> tuple:
             _soi(
                 f"cd_{district}_agi",
                 "adjusted_gross_income",
-                state_cd_parent_target_name=f"state_{state}_agi",
-                state_cd_vintage_rule="fixture",
+                **{PARENT_KEY: f"state_{state}_agi"},
                 **located,
             ),
             _soi(
                 f"cd_{district}_returns",
                 "count",
-                state_cd_parent_target_name=f"state_{state}_returns",
-                state_cd_vintage_rule="fixture",
+                **{PARENT_KEY: f"state_{state}_returns"},
                 **located,
             ),
             _soi(

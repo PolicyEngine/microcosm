@@ -275,13 +275,26 @@ def fact_artifact_year(fact: object) -> tuple[str, int] | None:
     return parts[2], int(year)
 
 
+def _in_force(
+    register: Mapping[str, RestampedSourcePackage] | None,
+    exemptions: Mapping[str, LaterPeriodObservationExemption] | None,
+) -> tuple[
+    Mapping[str, RestampedSourcePackage],
+    Mapping[str, LaterPeriodObservationExemption],
+]:
+    """The registers a caller names, else the module's, read at call time."""
+
+    return (
+        US_RESTAMPED_SOURCE_PACKAGES if register is None else register,
+        US_LATER_PERIOD_OBSERVATION_EXEMPTIONS if exemptions is None else exemptions,
+    )
+
+
 def detect_restamped_facts(
     facts: Iterable[object],
     *,
-    register: Mapping[str, RestampedSourcePackage] = US_RESTAMPED_SOURCE_PACKAGES,
-    exemptions: Mapping[
-        str, LaterPeriodObservationExemption
-    ] = US_LATER_PERIOD_OBSERVATION_EXEMPTIONS,
+    register: Mapping[str, RestampedSourcePackage] | None = None,
+    exemptions: Mapping[str, LaterPeriodObservationExemption] | None = None,
 ) -> tuple[tuple[object, str, int, int], ...]:
     """Every observation fact stamped later than its source file's year.
 
@@ -296,8 +309,12 @@ def detect_restamped_facts(
     projection that Chronicle types as an observation is flagged like a
     restamp, so the compile refuses until Chronicle types it
     ``source_projection``.
+
+    ``register`` and ``exemptions`` default to the registers in force when
+    the function is called.
     """
 
+    register, exemptions = _in_force(register, exemptions)
     by_sha = {entry.source_sha256: entry for entry in register.values()}
     detected: list[tuple[object, str, int, int]] = []
     for fact in facts:
@@ -327,12 +344,13 @@ def detect_restamped_facts(
 def source_vintage_corrections(
     facts: Iterable[object],
     *,
-    register: Mapping[str, RestampedSourcePackage] = US_RESTAMPED_SOURCE_PACKAGES,
-    exemptions: Mapping[
-        str, LaterPeriodObservationExemption
-    ] = US_LATER_PERIOD_OBSERVATION_EXEMPTIONS,
+    register: Mapping[str, RestampedSourcePackage] | None = None,
+    exemptions: Mapping[str, LaterPeriodObservationExemption] | None = None,
 ) -> Mapping[str, SourceVintageCorrection]:
     """Map each restamped fact's ``source_record_id`` to its correction.
+
+    ``register`` and ``exemptions`` default to the registers in force when
+    the function is called.
 
     Raises:
         UnreviewedRestampError: A detected restamp has no register entry, or
@@ -341,6 +359,7 @@ def source_vintage_corrections(
             stamps or data years.
     """
 
+    register, exemptions = _in_force(register, exemptions)
     corrections: dict[str, SourceVintageCorrection] = {}
     problems: list[str] = []
     for fact, package_id, file_year, stamped_year in detect_restamped_facts(
