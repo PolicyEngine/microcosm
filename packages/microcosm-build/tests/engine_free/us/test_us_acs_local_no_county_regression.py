@@ -40,7 +40,6 @@ _SOI_INPUTS = (
 _EXPECTED_ADMIN_NAMES = {
     "state": ("snap", "medicaid", "state_returns", "state_agi", "state_ptc"),
     "totals": ("snap", "medicaid", "state_ptc"),
-    "full": ("snap", "medicaid", *(row[0] for row in _SOI_INPUTS)),
     "state_cd": (
         "snap",
         "medicaid",
@@ -53,6 +52,10 @@ _EXPECTED_ADMIN_NAMES = {
         "cd_0601_agi",
     ),
 }
+# ``full`` nests its district rows in the Historic Table 2 state row, as
+# ``state_cd`` does (microcosm#1760): the district file's own state rows have
+# a Historic Table 2 twin, so they leave as a second vintage.
+_EXPECTED_ADMIN_NAMES["full"] = _EXPECTED_ADMIN_NAMES["state_cd"]
 
 # Household order is [0602, 0601, 0101, 0602], sizes [2, 1, 3, 1].
 # The signed AGI row catches accidental clipping or county masking.
@@ -209,20 +212,29 @@ def _expected_admin_record(name, mode):
         "role": "train",
         "holdout_unit": None,
     }
-    if mode == "state_cd" and district:
+    if mode in ("state_cd", "full") and district:
         parent = "state_returns" if measure == "return_count" else "state_agi"
         record.update(
             {
                 "value": value * 2,
-                "state_cd_parent_target_name": parent,
-                "state_cd_parent_basis": "historic_table_2",
-                "state_cd_rebase_factor": "2.0",
-                "state_cd_cd_file_value": repr(value),
-                "cd_population": 40.0 if district == "0601" else 60.0,
-                "state_population": 100.0,
+                "cross_grain_parent": parent,
+                # The bridge that the selector makes for this measure.
+                "cross_grain_control": (
+                    "historic_table_2_state_vs_district_file:"
+                    f"lower_file|{measure}|-inf|inf|all|None"
+                ),
+                "cross_grain_factor": "2.0",
+                "cross_grain_value_before": repr(value),
                 "holdout_unit": "06|return"
                 if measure == "return_count"
                 else "06|adjusted_gross_income",
+            }
+        )
+    if mode == "state_cd" and district:
+        record.update(
+            {
+                "cd_population": 40.0 if district == "0601" else 60.0,
+                "state_population": 100.0,
             }
         )
         # Historical default 10% CD holdout: the AGI block hashes below .1,

@@ -1312,15 +1312,27 @@ class TestBaseStageSourceClosure:
 
     #: Raw columns restored from pinned official sidecars because the frozen
     #: census_cps inputs never carried them (LKWEEKS only for income year
-    #: 2022; ED_VAL and PAW_TYP for every pooled year).
-    SIDECAR_RESTORED_COLUMNS = frozenset({"LKWEEKS", "ED_VAL", "PAW_TYP"})
+    #: 2022; ED_VAL, PAW_TYP, PEN_VAL1, and PEN_VAL2 for every pooled year).
+    SIDECAR_RESTORED_COLUMNS = frozenset(
+        {"LKWEEKS", "ED_VAL", "PAW_TYP", "PEN_VAL1", "PEN_VAL2"}
+    )
 
     #: Census person columns asec_census_person_columns restores into every
     #: pooled vintage, by exact PERIDNUM identity, that NO frozen input carries
     #: (microcosm #454): the meps_esi_premiums stage's coverage, employment
-    #: and employer-size fields.
+    #: and employer-size fields; and PERRP (microcosm #38), the
+    #: relationship_inputs stage's expanded relationship to the reference
+    #: person.
     CENSUS_PERSON_RESTORED_COLUMNS = frozenset(
-        {"NOW_OWNGRP", "NOW_HIPAID", "NOW_GRPFTYP", "NOW_GRPFTYP2", "PEMLR", "NOEMP"}
+        {
+            "NOW_OWNGRP",
+            "NOW_HIPAID",
+            "NOW_GRPFTYP",
+            "NOW_GRPFTYP2",
+            "PEMLR",
+            "NOEMP",
+            "PERRP",
+        }
     )
 
     #: Release-time stage constants whose inputs are produced inside the

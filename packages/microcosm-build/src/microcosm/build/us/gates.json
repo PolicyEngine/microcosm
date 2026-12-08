@@ -27,6 +27,10 @@
         "surviving_spouse_share_band": [
           0.02,
           0.08
+        ],
+        "unmarried_partner_share_band": [
+          0.01,
+          0.05
         ]
       },
       "notes": "Route A base (tools/build_us_puf_support_base.py): relationship inputs on the ASEC frame before support cloning. Raises at once today, in the single-process run and in the checkpointed stage alike."
@@ -1481,6 +1485,10 @@
         "surviving_spouse_share_band": [
           0.02,
           0.08
+        ],
+        "unmarried_partner_share_band": [
+          0.01,
+          0.05
         ]
       },
       "notes": "US national release (tools/build_us_fiscal_refresh_release.py): relationship inputs after their stage. Raises at once today."

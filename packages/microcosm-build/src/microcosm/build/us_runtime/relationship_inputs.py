@@ -1,16 +1,30 @@
-"""Measured CPS ASEC household-head and marital-status input leaves.
+"""Measured CPS ASEC household-head, marital-status and partner input leaves.
 
 The archived eCPS construction at commit
 ``42ed5d45c56df80d754fbe24cce21cfeb8d05cbe`` derives these inputs directly
 in ``datasets/cps/cps.py``:
 
 - line 1074: ``is_household_head = P_SEQ == 1``;
-- line 1212: ``is_surviving_spouse = A_MARITL == 4``; and
-- line 1213: ``is_separated = A_MARITL == 6``.
+- line 1212: ``is_surviving_spouse = A_MARITL == 4``;
+- line 1213: ``is_separated = A_MARITL == 6``; and
+- lines 1214-1221: ``is_unmarried_partner_of_household_head = PERRP in
+  {43, 44, 46, 47}``, the opposite-sex and same-sex unmarried partners of the
+  reference person, with and without relatives (codes listed at lines
+  188-195 of the same file).
 
-All three SHA-locked ASEC vintages retain the required raw columns. Nothing is
-imputed, and the stage fails closed if a source column is missing, malformed,
-or does not identify exactly one household head per source household.
+Every pinned ASEC H5 carries ``PH_SEQ``, ``P_SEQ`` and ``A_MARITL``. None
+carries ``PERRP``; the pooling tools restore it for every vintage from that
+vintage's pinned Census person file
+(:data:`.asec_census_person_columns.ASEC_CENSUS_PERSON_COLUMNS`, microcosm
+#38). Census codes 40 and 41 are the reference person, so ``PERRP`` must mark
+exactly the ``P_SEQ == 1`` person of each household, and the stage checks
+this. That check catches a ``PERRP`` column joined to the wrong people only
+where the mis-join moves a 40 or 41. The restore's exact ``PERIDNUM`` join and
+its ``PH_SEQ``/``P_SEQ``/``A_LINENO``/``A_AGE`` checks guard the rest. Nothing
+is imputed, and the stage fails closed if a source column is missing,
+malformed, or does not identify exactly one household head per source
+household. Unlike the retired construction, a missing ``PERRP`` is refused,
+never read as "no partner".
 """
 
 from __future__ import annotations
@@ -32,6 +46,10 @@ from microcosm.build.source_runtime import (
     SourceRuntimeError,
     run_source_stage,
 )
+from microcosm.build.us_runtime.support_provenance import (
+    has_assembled_support_metadata,
+    support_gate_source_channel_series,
+)
 from microcosm.frame import Frame
 from microcosm.frame.units import US_SCHEMA
 
@@ -41,6 +59,7 @@ __all__ = [
     "US_RELATIONSHIP_INPUTS_REQUIRED_SOURCE_COLUMNS",
     "US_RELATIONSHIP_INPUTS_STAGE_NAME",
     "US_MARITAL_STATUS_INPUT_A_MARITL_CODES",
+    "US_UNMARRIED_PARTNER_FLAG",
     "derive_us_relationship_inputs_from_manifest",
     "us_marital_status_inputs",
     "us_relationship_inputs_signal_gate",
@@ -51,10 +70,14 @@ __all__ = [
 
 US_RELATIONSHIP_INPUTS_STAGE_NAME = "relationship_inputs"
 
+#: Read from Census PERRP here and from ACS RELSHIPP on ACS spines (#38).
+US_UNMARRIED_PARTNER_FLAG = "is_unmarried_partner_of_household_head"
+
 US_RELATIONSHIP_INPUTS_OUTPUT_COLUMNS: tuple[str, ...] = (
     "is_household_head",
     "is_separated",
     "is_surviving_spouse",
+    US_UNMARRIED_PARTNER_FLAG,
 )
 
 US_RELATIONSHIP_INPUTS_NONCONSTANT_PERSON_COLUMNS = (
@@ -65,13 +88,27 @@ US_RELATIONSHIP_INPUTS_REQUIRED_SOURCE_COLUMNS: tuple[str, ...] = (
     "PH_SEQ",
     "P_SEQ",
     "A_MARITL",
+    "PERRP",
 )
 
 _PERSON_WEIGHT_COLUMN = "person_weight"
 _HOUSEHOLD_HEAD_SHARE_BAND = (0.30, 0.55)
 _SEPARATED_SHARE_BAND = (0.003, 0.04)
 _SURVIVING_SPOUSE_SHARE_BAND = (0.02, 0.08)
+#: Person-weighted share of PERRP 43/44/46/47 in the pinned Census person
+#: files: 2.80%, 2.86%, 2.75% and 2.64% for income years 2022-2025
+#: (MARSUPWT, 2026-12-01). The band brackets those with room for pooling.
+_UNMARRIED_PARTNER_SHARE_BAND = (0.01, 0.05)
 _VALID_A_MARITL_CODES = frozenset(range(1, 8))
+#: PERRP, "Expanded relationship categories": codes 40-59 in the Census API
+#: codebooks for survey years 2023-2026 (identical in all four).
+_VALID_PERRP_CODES = frozenset(range(40, 60))
+#: PERRP 40 and 41: reference person with and without relatives.
+_PERRP_REFERENCE_PERSON_CODES = frozenset({40, 41})
+#: PERRP 43, 44, 46, 47: opposite-sex and same-sex unmarried partner of the
+#: reference person, with and without relatives (the archived derivation's
+#: ``PERRP_UNMARRIED_PARTNER_OF_HOUSEHOLD_HEAD_CODES``).
+_PERRP_UNMARRIED_PARTNER_CODES = frozenset({43, 44, 46, 47})
 _DERIVE_RELATIONSHIP_INPUTS_PARAMETER_KEYS = frozenset()
 #: The CPS ``A_MARITL`` code of each marital-status leaf (the archived eCPS
 #: rule, ``datasets/cps/cps.py`` lines 1212-1213): 4 is widowed, 6 separated.
@@ -155,7 +192,14 @@ def derive_us_relationship_inputs_from_manifest(
     operation: SourceOperationSpec,
     _context: SourceRuntimeContext | None,
 ) -> pd.DataFrame:
-    """Map exact ASEC head and marital codes to PolicyEngine input leaves."""
+    """Map exact ASEC head, marital and relationship codes to input leaves.
+
+    ``is_unmarried_partner_of_household_head`` is ``PERRP`` in {43, 44, 46,
+    47}. ``PERRP`` must be a Census code 40-59 on every row, its reference
+    person codes 40 and 41 must fall on exactly the ``P_SEQ == 1`` rows, and
+    no household may hold more than one unmarried partner of its reference
+    person; anything else is refused.
+    """
 
     if operation.kind != "derive_relationship_inputs":
         raise SourceRuntimeError(
@@ -208,11 +252,52 @@ def derive_us_relationship_inputs_from_manifest(
             f"person per frame household; invalid household(s): {examples}."
         )
 
+    relationship = _strict_integer_source(
+        frame,
+        "PERRP",
+        minimum=min(_VALID_PERRP_CODES),
+        allowed=_VALID_PERRP_CODES,
+    )
+    reference_person = np.isin(relationship, sorted(_PERRP_REFERENCE_PERSON_CODES))
+    disagree = np.flatnonzero(reference_person != is_head)
+    if len(disagree):
+        raise SourceRuntimeError(
+            "US relationship-input derivation requires PERRP reference-person "
+            "codes 40/41 on exactly the P_SEQ == 1 rows; they disagree on "
+            f"{len(disagree)} row(s), e.g. {disagree[:5].tolist()}."
+        )
+    is_partner = np.isin(relationship, sorted(_PERRP_UNMARRIED_PARTNER_CODES))
+    partner_counts = pd.Series(is_partner).groupby(grouping_household, sort=False).sum()
+    crowded = partner_counts.index[partner_counts.to_numpy() > 1]
+    if len(crowded):
+        raise SourceRuntimeError(
+            "US relationship-input derivation allows at most one PERRP "
+            "43/44/46/47 unmarried partner of the reference person per frame "
+            f"household; invalid household(s): {crowded[:5].tolist()}."
+        )
+
     result = frame.copy(deep=True)
     result["is_household_head"] = is_head
     for column, values in us_marital_status_inputs(marital_status).items():
         result[column] = values
+    result["is_unmarried_partner_of_household_head"] = is_partner
     return result
+
+
+def _has_non_boolean_values(series: pd.Series) -> bool:
+    """True when any non-null value in ``series`` is not a strict Boolean."""
+
+    if pd.api.types.is_bool_dtype(series.dtype):
+        return False
+    return any(not isinstance(value, (bool, np.bool_)) for value in series.dropna())
+
+
+def _is_complete_boolean(series: pd.Series) -> bool:
+    """True when ``series`` has no nulls and every value is Boolean."""
+
+    if series.isna().any():
+        return False
+    return not _has_non_boolean_values(series)
 
 
 def _relationship_surface_carries_signal(frame: Frame) -> bool:
@@ -220,7 +305,7 @@ def _relationship_surface_carries_signal(frame: Frame) -> bool:
     if any(column not in person for column in US_RELATIONSHIP_INPUTS_OUTPUT_COLUMNS):
         return False
     return all(
-        person[column].dropna().nunique() > 1
+        _is_complete_boolean(person[column]) and person[column].nunique() > 1
         for column in US_RELATIONSHIP_INPUTS_OUTPUT_COLUMNS
     )
 
@@ -270,6 +355,66 @@ def with_us_relationship_inputs(
     )
 
 
+def _verified_acs_group_quarters_households(
+    frame: Frame,
+    person: pd.DataFrame,
+    *,
+    household_column: str,
+    household_index: pd.Index,
+) -> pd.Series:
+    """Return a boolean Series indexed by household id for verified ACS GQ units.
+
+    A unit qualifies only when ``RELSHIPP`` is present, it holds a single person
+    with ``RELSHIPP`` in {37, 38}, assembled person support provenance is
+    present on channel ``'acs'``, and every other provenance column present
+    (``A_EXPRRP == 14``, ``TYPEHUGQ`` in {2, 3}, and null ``PERIDNUM``) agrees.
+    """
+
+    verified = pd.Series(False, index=household_index, dtype=bool)
+    if "RELSHIPP" not in person or not has_assembled_support_metadata(
+        person, entity="person"
+    ):
+        return verified
+    is_acs_channel = (
+        support_gate_source_channel_series(person, entity="person")
+        .eq("acs")
+        .reindex(person.index, fill_value=False)
+    )
+    relshipp = pd.to_numeric(person["RELSHIPP"], errors="coerce")
+    gq_person = is_acs_channel & relshipp.isin((37.0, 38.0))
+    if "A_EXPRRP" in person:
+        gq_person = gq_person & (
+            pd.to_numeric(person["A_EXPRRP"], errors="coerce") == 14.0
+        )
+    if "PERIDNUM" in person:
+        gq_person = gq_person & person["PERIDNUM"].isna()
+    sizes = (
+        person.groupby(person[household_column], sort=False)
+        .size()
+        .reindex(household_index, fill_value=0)
+    )
+    by_hh = (
+        gq_person.fillna(False)
+        .astype(bool)
+        .groupby(person[household_column], sort=False)
+        .all()
+        .reindex(household_index, fill_value=False)
+    )
+    verified = by_hh & (sizes == 1)
+    if "household" in frame.entities:
+        household_table = frame.table("household")
+        if {"household_id", "TYPEHUGQ"}.issubset(household_table.columns):
+            hh_type = (
+                household_table.drop_duplicates(subset=["household_id"])
+                .set_index("household_id")["TYPEHUGQ"]
+                .reindex(household_index)
+            )
+            verified = verified & pd.to_numeric(hh_type, errors="coerce").isin(
+                (2.0, 3.0)
+            )
+    return verified
+
+
 def us_relationship_inputs_summary(frame: Frame) -> dict[str, object]:
     """Return weighted relationship shares and one-head invariants."""
 
@@ -277,35 +422,96 @@ def us_relationship_inputs_summary(frame: Frame) -> dict[str, object]:
     weights = np.asarray(frame.resolve_weights("person").values, dtype=np.float64)
     total_weight = float(weights.sum())
 
+    null_counts = {
+        column: int(person[column].isna().sum())
+        for column in US_RELATIONSHIP_INPUTS_OUTPUT_COLUMNS
+    }
+    non_boolean_columns = [
+        column
+        for column in US_RELATIONSHIP_INPUTS_OUTPUT_COLUMNS
+        if _has_non_boolean_values(person[column])
+    ]
+    unique_counts = {
+        column: int(person[column].dropna().nunique())
+        for column in US_RELATIONSHIP_INPUTS_OUTPUT_COLUMNS
+    }
+    invalid_output_columns = [
+        column
+        for column in US_RELATIONSHIP_INPUTS_OUTPUT_COLUMNS
+        if null_counts[column] > 0 or column in non_boolean_columns
+    ]
+    if invalid_output_columns:
+        return {
+            "household_head_share_band": list(_HOUSEHOLD_HEAD_SHARE_BAND),
+            "separated_share_band": list(_SEPARATED_SHARE_BAND),
+            "surviving_spouse_share_band": list(_SURVIVING_SPOUSE_SHARE_BAND),
+            "unmarried_partner_share_band": list(_UNMARRIED_PARTNER_SHARE_BAND),
+            "invalid_output_columns": invalid_output_columns,
+            "null_counts": null_counts,
+            "non_boolean_columns": non_boolean_columns,
+            "unique_counts": unique_counts,
+        }
+
+    bool_values = {
+        column: person[column].to_numpy(dtype=bool, copy=False)
+        for column in US_RELATIONSHIP_INPUTS_OUTPUT_COLUMNS
+    }
+
     def _share(column: str) -> float:
-        values = person[column].fillna(False).astype(bool).to_numpy()
-        return float(weights[values].sum()) / total_weight if total_weight > 0 else 0.0
+        return (
+            float(weights[bool_values[column]].sum()) / total_weight
+            if total_weight > 0
+            else 0.0
+        )
 
     household_column = (
         "person_household_id" if "person_household_id" in person else "PH_SEQ"
     )
+    head = bool_values["is_household_head"]
+    separated = bool_values["is_separated"]
+    surviving = bool_values["is_surviving_spouse"]
+    partner = bool_values["is_unmarried_partner_of_household_head"]
     head_counts = (
-        person["is_household_head"]
-        .fillna(False)
-        .astype(bool)
+        pd.Series(head, index=person.index)
         .groupby(person[household_column], sort=False)
         .sum()
     )
-    separated = person["is_separated"].fillna(False).astype(bool).to_numpy()
-    surviving = person["is_surviving_spouse"].fillna(False).astype(bool).to_numpy()
+    partner_counts = (
+        pd.Series(partner, index=person.index)
+        .groupby(person[household_column], sort=False)
+        .sum()
+    )
+    verified_acs_gq = _verified_acs_group_quarters_households(
+        frame,
+        person,
+        household_column=household_column,
+        household_index=head_counts.index,
+    )
+    invalid_head_households = ((head_counts != 1) & ~verified_acs_gq) | (
+        verified_acs_gq & (head_counts != 0)
+    )
     return {
         "household_head_share": _share("is_household_head"),
         "separated_share": _share("is_separated"),
         "surviving_spouse_share": _share("is_surviving_spouse"),
+        "unmarried_partner_share": _share("is_unmarried_partner_of_household_head"),
         "household_head_share_band": list(_HOUSEHOLD_HEAD_SHARE_BAND),
         "separated_share_band": list(_SEPARATED_SHARE_BAND),
         "surviving_spouse_share_band": list(_SURVIVING_SPOUSE_SHARE_BAND),
-        "households_without_exactly_one_head": int((head_counts != 1).sum()),
+        "unmarried_partner_share_band": list(_UNMARRIED_PARTNER_SHARE_BAND),
+        "households_without_exactly_one_head": int(invalid_head_households.sum()),
+        "verified_acs_group_quarters_households": int(verified_acs_gq.sum()),
+        "group_quarters_with_unmarried_partner": int(
+            (verified_acs_gq & (partner_counts > 0)).sum()
+        ),
         "separated_and_surviving": int(np.count_nonzero(separated & surviving)),
-        "unique_counts": {
-            column: int(person[column].dropna().nunique())
-            for column in US_RELATIONSHIP_INPUTS_OUTPUT_COLUMNS
-        },
+        "head_and_unmarried_partner": int(np.count_nonzero(head & partner)),
+        "households_with_more_than_one_unmarried_partner": int(
+            (partner_counts > 1).sum()
+        ),
+        "null_counts": null_counts,
+        "non_boolean_columns": non_boolean_columns,
+        "unique_counts": unique_counts,
     }
 
 
@@ -328,6 +534,24 @@ def us_relationship_inputs_signal_gate(frame: Frame) -> GateResult:
 
     summary = us_relationship_inputs_summary(frame)
     failures: list[str] = []
+    for column, null_count in summary["null_counts"].items():
+        if int(null_count) > 0:
+            failures.append(
+                f"{column} contains {int(null_count)} null value(s) without completeness."
+            )
+    for column in summary["non_boolean_columns"]:
+        failures.append(f"{column} must contain Boolean values.")
+    for column, count in summary["unique_counts"].items():
+        if int(count) < 2:
+            failures.append(f"{column} is degenerate with {count} distinct value(s).")
+    if "invalid_output_columns" in summary:
+        return GateResult(
+            name="relationship_inputs_signal",
+            passed=False,
+            failures=tuple(failures),
+            details=summary,
+        )
+
     for share_key, band_key, label in (
         (
             "household_head_share",
@@ -339,6 +563,11 @@ def us_relationship_inputs_signal_gate(frame: Frame) -> GateResult:
             "surviving_spouse_share",
             "surviving_spouse_share_band",
             "surviving-spouse weighted share",
+        ),
+        (
+            "unmarried_partner_share",
+            "unmarried_partner_share_band",
+            "unmarried-partner weighted share",
         ),
     ):
         share = float(summary[share_key])
@@ -354,9 +583,24 @@ def us_relationship_inputs_signal_gate(frame: Frame) -> GateResult:
     overlap = int(summary["separated_and_surviving"])
     if overlap:
         failures.append(f"{overlap} person(s) are both separated and surviving spouse.")
-    for column, count in summary["unique_counts"].items():
-        if int(count) < 2:
-            failures.append(f"{column} is degenerate with {count} distinct value(s).")
+    head_partner = int(summary["head_and_unmarried_partner"])
+    if head_partner:
+        failures.append(
+            f"{head_partner} household head(s) are also marked as the unmarried "
+            "partner of the household head."
+        )
+    crowded = int(summary["households_with_more_than_one_unmarried_partner"])
+    if crowded:
+        failures.append(
+            f"{crowded} household(s) carry more than one unmarried partner of "
+            "the household head."
+        )
+    gq_partner = int(summary["group_quarters_with_unmarried_partner"])
+    if gq_partner:
+        failures.append(
+            f"{gq_partner} ACS group-quarters household(s) carry an unmarried "
+            "partner of the household head."
+        )
     return GateResult(
         name="relationship_inputs_signal",
         passed=not failures,
