@@ -500,8 +500,11 @@ uv run --no-sync python tools/run_uk_cut.py dense-spine --label k15
 # a pushed commit not on main also takes --allow-off-main '<who agreed and why>'
 ```
 
-It first refuses a host with less than 72 GiB of physical memory, before
-it fetches anything; `--min-memory-gib` lowers that floor. It fetches every
+It first refuses a host that may use less than 72 GiB of memory, before
+it fetches anything; `--min-memory-gib` lowers that floor. The figure is the
+machine's physical memory, or a container's or control group's limit where
+that is lower, and the check says which. The spine build holds the same
+floor itself. It fetches every
 input but the Chronicle artifact. Then it checks the checkout, the
 environment, the registers' expiries and the host: 400 GB of free disk by
 default, which `--min-free-gb` changes, and the memory floor again. It
@@ -544,8 +547,8 @@ and its H5 is 6.9 GB. So build it on a machine with more than 64 GiB of RAM;
 96 GiB or more leaves room for the rest of the system. For scale, the
 one-clone full-sample spine took 46 minutes, 21 GB of peak memory and a 15
 GB checkpoint store (17 Nov). The command checks for 400 GB of free disk
-(`--min-free-gb` sets another floor). It refuses a host with less than 72
-GiB of physical memory, so a 64 GiB host stops before it fetches the inputs
+(`--min-free-gb` sets another floor). It refuses a host that may use less than
+72 GiB of memory, so a 64 GiB host stops before it fetches the inputs
 (`--min-memory-gib` lowers the floor). The profile records each build's own
 figures.
 
