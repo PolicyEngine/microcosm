@@ -99,7 +99,7 @@ sources:
 stage_asset:
   id: source_stages
   path: microcosm.build.us/source_stages.json
-  sha256: 95e8d6a085a374ce288f0cccf67ae4d08a4307abfd7b506ae1ddf53ed0f68a99
+  sha256: 63aa8a8cdaf86d5d8ec5c28de8bc2a33e927ce33634f272e2248874bcee7a409
 stage_manifest:
   version: 1
   country: us
@@ -272,6 +272,7 @@ stages:
   - unrecaptured_section_1250_gain
   - non_sch_d_capital_gains
   - taxable_private_pension_income
+  - taxable_public_pension_income
   - taxable_ira_distributions
   - social_security_retirement
   - social_security_disability
@@ -335,6 +336,7 @@ stages:
   - long_term_capital_gains_on_collectibles
   - unrecaptured_section_1250_gain
   - taxable_private_pension_income
+  - taxable_public_pension_income
   - taxable_ira_distributions
   - social_security_retirement
   - social_security_disability

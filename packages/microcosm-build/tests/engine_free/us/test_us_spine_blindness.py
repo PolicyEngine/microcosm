@@ -413,6 +413,8 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # and the reforms they carry; reads no frame and treats no population.
         "post_export_requests.py",
         "pregnancy.py",
+        # Pinned-archive sidecar restore (PEN_VAL1/PEN_VAL2); no population treatment.
+        "pension_source.py",
         # Pinned-archive sidecar restore (PAW_TYP); no population treatment.
         "public_assistance_type_source.py",
         "puf_aggregate_records.py",
@@ -3920,8 +3922,11 @@ def test_pool_build_tool_import_graph_is_source_spine_blind() -> None:
         # battery the pool runs in shadow beside its gates (#1585 item 11).
         # 87 adds sipp_december_person_rows.py, the shared SIPP person-file
         # read that sipp_financial_assets.py now builds its donor from.
-        assert len(runtime_graph) == 87, (
-            f"{tool.name} must reach the pinned 87-module runtime graph; "
+        # 88 adds pension_source.py, the ASEC PEN_SC1/2 + PEN_VAL1/2 pension
+        # sidecar that cps_carried.py splits public and private pensions from
+        # (#1068).
+        assert len(runtime_graph) == 88, (
+            f"{tool.name} must reach the pinned 88-module runtime graph; "
             f"reached {len(runtime_graph)}"
         )
         assert not missing_modules, (
