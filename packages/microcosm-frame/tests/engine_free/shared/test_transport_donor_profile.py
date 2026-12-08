@@ -302,16 +302,35 @@ def test_a_profile_built_directly_is_held_to_the_same_closed_sets():
         DonorProfile("populace-us-cps-asec-nz", VERSION, "a" * 64, CHOICES)
 
 
+BASE_2 = _document("c" * 64, version=2)
+
+
 @pytest.mark.parametrize(
     ("document", "message"),
     [
         (_with(BASE, 2, "version"), "requires choice field"),
+        *(
+            (_with(BASE, values[0], "choices", field), "declares no choice field")
+            for field, values in SCHOOL_OFFERED.items()
+        ),
+        *(
+            (
+                _without(BASE_2, "choices", field),
+                rf"requires choice field\(s\) \['{field}'\]",
+            )
+            for field in SCHOOL_OFFERED
+        ),
+        *(
+            (_with(BASE_2, "guess", "choices", field), "must be one of")
+            for field in SCHOOL_OFFERED
+        ),
+        # A value another field offers is still outside this field's set.
         (
-            _with(BASE, "tertiary", "choices", "school_enrollment_college"),
-            "declares no choice field",
+            _with(BASE_2, "tertiary", "choices", "school_enrollment_high_school"),
+            "must be one of",
         ),
         (
-            _document("c" * 64, version=2, school_enrollment_under_16="guess"),
+            _with(BASE_2, "lower_secondary", "choices", "school_enrollment_under_16"),
             "must be one of",
         ),
     ],
@@ -429,6 +448,47 @@ def _school_tables(ages, school_codes):
                 "not_enrolled",
             ],
         ),
+        # Each choice alone: the under-16 choice leaves adults as they were,
+        # and an adult choice leaves the age rule as it was.
+        (
+            [0, 15, 16, 16, 16, 78],
+            [2, 1, 0, 1, 2, 0],
+            {"school_enrollment_under_16": "not_enrolled"},
+            [
+                "not_enrolled",
+                "not_enrolled",
+                "not_enrolled",
+                "upper_secondary",
+                "tertiary",
+                "not_enrolled",
+            ],
+        ),
+        (
+            [0, 15, 16, 16, 16, 78],
+            [2, 1, 0, 1, 2, 0],
+            {"school_enrollment_high_school": "lower_secondary"},
+            [
+                "not_enrolled",
+                "lower_secondary",
+                "not_enrolled",
+                "lower_secondary",
+                "tertiary",
+                "not_enrolled",
+            ],
+        ),
+        (
+            [0, 15, 16, 16, 16, 78],
+            [2, 1, 0, 1, 2, 0],
+            {"school_enrollment_college": "post_secondary_non_tertiary"},
+            [
+                "not_enrolled",
+                "lower_secondary",
+                "not_enrolled",
+                "upper_secondary",
+                "post_secondary_non_tertiary",
+                "not_enrolled",
+            ],
+        ),
     ],
 )
 def test_stages_school_enrollment_with_version_2(
@@ -483,6 +543,28 @@ def test_version_2_refuses_full_time_without_enrollment(tmp_path):
     tables["person"].loc[0, ["A_ENRLW", "A_FTPT"]] = 1
     with pytest.raises(ValueError, match="Full time needs an enrollment"):
         _read(tmp_path, tables=tables, version=2)
+
+
+def test_version_2_stages_a_full_time_child_only_with_an_enrollment(tmp_path):
+    """A full-time 14-year-old stages under the age rule, and refuses when
+    the under-16 choice stages every child as not enrolled."""
+    tables = _school_tables([14, 3, 5, 6, 11, 40], [1, 0, 0, 0, 0, 0])
+    tables["person"].loc[0, ["A_ENRLW", "A_FTPT"]] = 1
+    donor = _read(tmp_path, tables=tables, version=2)
+    person = donor.tables["person"].set_index("person_id")
+    child = tables["person"].loc[0, "person_id"]
+    assert person.loc[child, "education_enrollment"] == "lower_secondary"
+    assert person.loc[child, "enrolled_full_time"]
+    assert person["enrolled_full_time"].sum() == 1
+    assert validate_concept_tables(donor.tables) == ()
+    assert donor.donor_profile["education_enrollment"]["under_16_codes_replaced"] == 1
+    with pytest.raises(ValueError, match="Full time needs an enrollment"):
+        _read(
+            tmp_path,
+            tables=tables,
+            version=2,
+            school_enrollment_under_16="not_enrolled",
+        )
 
 
 def test_a_profile_stages_reconciles_and_records(tmp_path):
@@ -1241,10 +1323,12 @@ def _stage(households, units, persons, profile, decoded_order=None):
     )
     order = list(range(len(households))) if decoded_order is None else decoded_order
     decoded = households.iloc[order].reset_index(drop=True)
+    # Version 2 reads age from the decoded persons.
+    person_columns = ["person_id", "person_household_id"]
+    if "age" in persons:
+        person_columns.append("age")
     tables = {
-        "person": persons[["person_id", "person_household_id"]]
-        .iloc[::-1]
-        .reset_index(drop=True),
+        "person": persons[person_columns].iloc[::-1].reset_index(drop=True),
         "household": decoded[["household_id", "rent", "mortgage_interest"]].copy(),
     }
     weights = households["weight"].to_numpy(dtype=np.float64)
@@ -1270,8 +1354,8 @@ def _pays(tenure: str, column: str) -> bool:
     return tenure == "owned_with_mortgage"
 
 
-def test_weighted_record_values_follow_decoded_rows_not_raw_rows():
-    """Decoded rows in another order than the raw rows, unequal weights."""
+def _three_households():
+    """Three households, one SPM unit and one person each."""
     households = pd.DataFrame(
         {
             "household_id": [100, 101, 102],
@@ -1304,6 +1388,12 @@ def test_weighted_record_values_follow_decoded_rows_not_raw_rows():
             "A_FTPT": [1.0, 2.0, 1.0],
         }
     )
+    return households, units, persons
+
+
+def test_weighted_record_values_follow_decoded_rows_not_raw_rows():
+    """Decoded rows in another order than the raw rows, unequal weights."""
+    households, units, persons = _three_households()
     # Decoded rows 102, 100, 101 against raw weights 0.5, 4.0, 1.0.
     tables, record = _stage(households, units, persons, _profile("f" * 64), [2, 0, 1])
     household = tables["household"]
@@ -1356,6 +1446,33 @@ def test_weighted_record_values_follow_decoded_rows_not_raw_rows():
         "married",
     ]
     assert person["enrolled_full_time"].tolist() == [False, False, True]
+
+
+def test_version_2_enrollment_follows_decoded_person_rows_not_raw_rows():
+    """Persons reach the attach step in reverse order. A code read in raw
+    order would give person 1 code 0 and person 3 code 1."""
+    households, units, persons = _three_households()
+    persons["age"] = [17, 30, 9]
+    persons["A_HSCOL"] = [1, 2, 0]
+    profile = _profile("f" * 64, version=2)
+    tables, record = _stage(households, units, persons, profile, [2, 0, 1])
+    person = tables["person"]
+    assert person["person_id"].tolist() == [3, 2, 1]
+    assert dict(
+        zip(person["person_id"], person["education_enrollment"], strict=True)
+    ) == {1: "upper_secondary", 2: "tertiary", 3: "primary"}
+    assert dict(
+        zip(person["person_id"], person["enrolled_full_time"], strict=True)
+    ) == {1: True, 2: False, 3: False}
+    assert record["education_enrollment"] == {
+        "source_column": "A_HSCOL",
+        "count_by_enrollment": {
+            value: int(value in {"upper_secondary", "tertiary", "primary"})
+            for value in ENROLLMENT_DOMAIN
+        },
+        "under_16_persons": 1,
+        "under_16_codes_replaced": 0,
+    }
 
 
 @PROPERTY

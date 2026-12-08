@@ -782,10 +782,13 @@ _ASEC_PROFILE_V1_CHOICES = MappingProxyType(
 #:
 #: Version 2 declares the same three choices and also stages person
 #: ``education_enrollment`` from ``A_HSCOL`` (0 not in universe, 1 high
-#: school, 2 college or university) and age. Code 0 stages ``not_enrolled``;
-#: every code is checked, including where the age rule below replaces it.
-#: Each choice is closed, so a sensitivity run changes a value in the
-#: document, not this module:
+#: school, 2 college or university) and age. From age 16, code 0 stages
+#: ``not_enrolled`` and codes 1 and 2 stage the values the first two choices
+#: below name; under 16, the third choice replaces every code. Every code is
+#: checked, including where the age rule replaces it. Each choice is closed,
+#: so a sensitivity run changes a value in the document, not this module. A
+#: choice maps every person aged 16 or over who has its code, so staging one
+#: code two ways, by age or otherwise, would need a new choice:
 #:
 #: - ``school_enrollment_college``: the level code 2 stages, ``tertiary`` or
 #:   ``post_secondary_non_tertiary``.
