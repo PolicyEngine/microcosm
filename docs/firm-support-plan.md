@@ -311,11 +311,13 @@ On seeds 42-44:
 - Retail (group 47) is 2.02 times ONS and health (86-88) is 0.15 times. The
   distance between the two group shares is 0.12.
 - The base frame equals ONS in every group to within 0.1%, and the company
-  share within a group is within 0.035 of ONS, so the weights cause the gap.
-- The solve meets HMRC's sector rows to within 0.5% in every group. Its
-  registration propensity is set by turnover band, the same in every
-  sector, so it meets them by scaling whole groups (its one other route is
-  the out-of-frame rows).
+  share within a group is within 0.035 of ONS, so the gap arises in the
+  solve's weights, not in the frame or the legal-status draw.
+- The solve meets HMRC's sector rows, summed to each group, to within 0.5%.
+  Its registration propensity is set by turnover band, the same in every
+  sector, so it meets them by moving each group's total weight; the
+  registered share is 0.68-0.78 in every group (its one other route is the
+  out-of-frame rows).
 
 The gate for T9b (firm weights moved so groups match ONS while traders by
 sector are held) is shut. The arithmetic leaves retail as a named residual

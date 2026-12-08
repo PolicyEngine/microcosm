@@ -496,6 +496,19 @@ def main(argv: list[str] | None = None) -> int:
         after = sha256_file(Path(p1["folder"]) / "uk_firms.parquet")
         p1["sha_after"] = after
         p1["holds_after"] = after == p1["sha_before"] == receipt["output"]["sha256"]
+    if not all(p1["holds_after"] for _, _, p1 in loaded.values()):
+        say("")
+        say(
+            "P1 after the run: "
+            + ", ".join(
+                f"seed {s} " + ("holds" if loaded[s][2]["holds_after"] else "FAILS")
+                for s in loaded
+            )
+        )
+        say("**A class R or P condition fails: no figure is read (stop and report).**")
+        _write(args.out, lines, {"runs": False, "p": _jsonable(p_rows)})
+        print("\n".join(lines))
+        return 2
 
     surprises: list[str] = []
     unexpected: list[str] = []

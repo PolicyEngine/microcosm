@@ -20,7 +20,8 @@ HMRC_SECTORS = FIXTURES / "firm_2024_25" / "hmrc_vat_population_by_sector.csv"
 GROUPS = ("01-02", "03", "04")
 
 # Group 01-02 is residual (rr 8 > nn 6), 03 grows (m 19/6), 04 shrinks (m 1/2).
-# Row 6 has legal status 4 (a public corporation); rows 7 and 10 are out of frame.
+# Row 6 has legal status 4 (a public corporation); rows 7 and 10 are out of frame,
+# and row 7 is unregistered, so G and E must not move it.
 ROWS = [
     # division, in_frame, registered, weight, base, status, form, employees, paybill, section
     (1, True, True, 5.0, 2.5, 1, "COMPANY", 2, 40.0, "A"),
@@ -29,7 +30,7 @@ ROWS = [
     (3, True, True, 4.0, 4.0, 1, "COMPANY", 3, 60.0, "K"),
     (3, True, False, 2.0, 1.0, 3, "PARTNERSHIP", 1, 10.0, "K"),
     (3, True, False, 4.0, 4.0, 4, "COMPANY", 2, 30.0, "K"),
-    (3, False, True, 3.0, 3.0, 1, "COMPANY", 0, 0.0, "K"),
+    (3, False, False, 3.0, 3.0, 1, "COMPANY", 0, 0.0, "K"),
     (4, True, True, 1.0, 1.0, 1, "COMPANY", 1, 5.0, "Q"),
     (4, True, False, 8.0, 4.0, 1, "COMPANY", 2, 8.0, "Q"),
     (1, False, True, 2.0, 2.0, 1, "COMPANY", 0, 0.0, "A"),
