@@ -478,9 +478,13 @@ def test_other_health_insurance_stage_writes_mains_tables(builder, monkeypatch) 
             maximum_microsim_batch_size=5,
         )
 
-    def main_premium_loop(frame, *, refuse_population_aggregates, **options):
-        # Main's loop has no refusal; the stage passes its default through.
+    def main_premium_loop(
+        frame, *, refuse_population_aggregates, run_batches, **options
+    ):
+        # Main's loop has no refusal and no batch runner; the stage passes its
+        # defaults through.
         assert refuse_population_aggregates is None
+        assert run_batches is None
         return main_baseline.main_materialize_modeled_premiums(frame, **options)
 
     actual = run_stage()
