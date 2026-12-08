@@ -24,6 +24,12 @@ spine is done it links the files a dense build binds, and the profile, into
 the build-inputs repository; like publication, that upload is a separate,
 deliberate call.
 
+After the comparison with the reference, the ``reform-validation`` step
+scores HMRC's ready-reckoner changes on the candidate
+(``tools/validate_uk_reforms.py``) into ``reform_validation.json``, as a US
+build scores its reforms; the certification refuses a candidate whose file
+is missing or incomplete, and the assembled release carries it.
+
 ``all`` is resumable: each step first checks whether its outputs already
 exist and verify (the done-check), and skips if so. A step that fails leaves
 its outputs for inspection; nothing here deletes a spine, a calibration run
@@ -91,6 +97,10 @@ from microcosm.build.uk_runtime.cut_reference import (
     uk_cut_reference_withdrawal,
     verify_uk_cut_reference_file,
     write_uk_cut_reference_evidence,
+)
+from microcosm.build.uk_runtime.reform_validation import (
+    UK_REFORM_VALIDATION_FILENAME,
+    uk_reform_validation_failures,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -749,6 +759,10 @@ class CutPaths:
         return self.run_dir / "score_vs_reference.json"
 
     @property
+    def reform_validation(self) -> Path:
+        return self.run_dir / UK_REFORM_VALIDATION_FILENAME
+
+    @property
     def candidate_h5(self) -> Path:
         return self.run_dir / f"{CANDIDATE_NAME}.h5"
 
@@ -902,6 +916,19 @@ def score_argv(
     ]  # fmt: skip
 
 
+def reform_validation_argv(
+    paths: CutPaths, *, python: str, candidate_sha256: str
+) -> list[str]:
+    return [
+        python,
+        str(REPO_ROOT / "tools/validate_uk_reforms.py"),
+        "--candidate-h5", str(paths.candidate_h5),
+        "--candidate-sha256", candidate_sha256,
+        "--release-id", RELEASE_ID,
+        "--output-json", str(paths.reform_validation),
+    ]  # fmt: skip
+
+
 def certify_argv(
     paths: CutPaths,
     *,
@@ -930,6 +957,7 @@ def certify_argv(
         "--input-mass-reference", str(paths.reference_input_mass),
         "--reference-surface", str(paths.reference_surface),
         "--score-receipt", str(paths.score_receipt),
+        "--reform-validation-json", str(paths.reform_validation),
         "--reference-record", str(paths.reference_record),
         "--release-id", RELEASE_ID,
     ]  # fmt: skip
@@ -966,6 +994,7 @@ def assemble_argv(paths: CutPaths, *, python: str) -> list[str]:
         "--release-cut-gate-json",
         str(paths.run_dir / f"{CANDIDATE_NAME}.release_cut_gates.json"),
         "--score-receipt", str(paths.score_receipt),
+        "--reform-validation-json", str(paths.reform_validation),
         "--out-dir", "releases",
     ]  # fmt: skip
 
@@ -1118,6 +1147,21 @@ def score_done(paths: CutPaths) -> tuple[bool, str]:
     return True, f"compared with {reference.label}"
 
 
+def reform_validation_done(paths: CutPaths) -> tuple[bool, str]:
+    """Every configured reform scored on this candidate: the check the
+    certifier makes, so a file that passes here certifies."""
+
+    payload = _read_json(paths.reform_validation)
+    if payload is None:
+        return False, "no reform validation"
+    failures = uk_reform_validation_failures(
+        payload, dataset_sha256=candidate_sha256(paths), release_id=RELEASE_ID
+    )
+    if failures:
+        return False, failures[0]
+    return True, f"{len(payload['reforms'])} reforms scored on the candidate"
+
+
 def certify_done(paths: CutPaths) -> tuple[bool, str]:
     cert = _read_json(paths.run_dir / f"{CANDIDATE_NAME}.release_certification.json")
     if cert is None:
@@ -1128,6 +1172,13 @@ def certify_done(paths: CutPaths) -> tuple[bool, str]:
         return False, "certification names another candidate"
     if not _names_the_reference(cert.get("reference"), cut_reference(paths)):
         return False, "certification names another reference"
+    # A reform validation redone since names other bytes than the ones the
+    # certification checked, and assembly would refuse the pair.
+    checked = (cert.get("reform_validation") or {}).get("sha256")
+    if not paths.reform_validation.is_file() or checked != _sha256_file(
+        paths.reform_validation
+    ):
+        return False, "certification names another reform validation"
     return True, "certified shippable"
 
 
@@ -1900,6 +1951,25 @@ def run_score(runner: Runner) -> None:
         raise CutError(f"the comparison with the reference is not usable: {detail}")
 
 
+def run_reform_validation(runner: Runner) -> None:
+    paths = runner.paths
+    done, detail = reform_validation_done(paths)
+    if done:
+        runner.log(f"[reform-validation] done: {detail}")
+        return
+    runner.log(f"[reform-validation] scoring the reforms ({detail})")
+    _set_aside(runner, "reform-validation", paths.reform_validation)
+    runner.run(
+        "reform-validation",
+        reform_validation_argv(
+            paths, python=runner.python, candidate_sha256=candidate_sha256(paths)
+        ),
+    )
+    done, detail = reform_validation_done(paths)
+    if not done:
+        raise CutError(f"the reform validation is not complete: {detail}")
+
+
 def national_logbook_row(paths: CutPaths) -> str:
     """The digest of the national build's own Logbook row.
 
@@ -2403,6 +2473,7 @@ def status(paths: CutPaths, *, check_current=None, check_withdrawal=None) -> Non
         ("spine", spine_done),
         ("national", national_done),
         ("score", score_done),
+        ("reform-validation", reform_validation_done),
         ("certify", certify_done),
         ("assemble", assemble_done),
     ):
@@ -2516,6 +2587,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             logbook_prev_row_digest=args.logbook_prev_row_digest,
         )
         run_score(runner)
+        run_reform_validation(runner)
         run_certify(runner)
         run_stage1(runner, args.previous_h5)
         summary = run_assemble(runner)

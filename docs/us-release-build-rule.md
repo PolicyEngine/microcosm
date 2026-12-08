@@ -570,6 +570,94 @@ and size and fetches them as it fetches the SIPP donor; the base stage verifies
 the digest it is given. `us/spec/sources.yaml` is generated from a sealed
 six-role receipt and does not change until a real build re-cuts it.
 
+## Target compilation in the worker pool
+
+The release build compiles its targets with one base pass of policyengine-us
+over the staged frame's household batches, which computes one household
+column per target, and one pass per JCT tax-expenditure reform the reform
+cache does not hold, which computes household `income_tax` with the reform's
+variable set to zero (11 reforms, so 12 passes). The build, and its export
+audit (`--audit-export-targets`), run these passes in the shared worker pool
+(`microcosm.build.worker_pool`, tracker task 2.3 · 1) when the machine has
+room; every other caller of `_materialize_target_frame` runs them in its own
+process, as before.
+
+- The build process writes each household batch once to its own file, with
+  the SHA-256 of its bytes (`microcosm.build.us_runtime.household_batch_files`,
+  which post-export scoring uses too), in a directory of its own inside
+  `target_compilation_batches/` in the build's `--out`. It removes the
+  directory when compilation ends or raises, or when the interpreter exits.
+  The next compilation in the same `--out` removes a directory that an
+  attempt that was killed left there, and nothing else.
+- The units are each base batch, then each run of 8 consecutive batches of
+  one reform (`target_compilation_units` in
+  `microcosm.build.us_runtime.target_compilation_pool`). A worker reads each
+  batch from its file and runs the serial loop's own per-batch code on it.
+  It builds policyengine-us's baseline system once, and keeps the rules of
+  the last reform it built until it gets a unit of another reform. It checks
+  a reform's behavioral-response parameters where it builds the reform's
+  rules, as the serial pass does.
+- The build process places each unit's values at its households' positions,
+  in unit order, as the serial loop does, and writes a reform's values to
+  the reform cache when the reform's last unit is placed. Reform values the
+  cache holds run no unit. A unit that fails on every attempt stops the pool
+  at once, so a reform whose last units finished but were not yet placed is
+  not written to the cache, where the serial loop would have written every
+  reform before the failing one; the next attempt compiles it again. The
+  target frame, the registry and the
+  compilation record are byte-identical to the serial loop's, apart from the
+  record's `target_compilation_workers` block.
+- An exception in a unit is returned to the build process with the unit's
+  result. The build process raises the first one in unit order with the
+  serial loop's exception class and message, chained to the worker's
+  traceback; a class it cannot rebuild becomes a `RuntimeError` naming it.
+  A worker that runs out of memory raises `MemoryError`, and its unit runs
+  again in a fresh worker; a unit that fails on every attempt raises
+  `WorkerPoolUnitError`.
+- Workers inherit the build process's environment, its thread variables
+  included; the pool adds the build process's policyengine-us lock-check
+  record, as post-export scoring's does. A worker is replaced only when its
+  memory footprint goes over its cap.
+- `MICROCOSM_TARGET_COMPILATION_WORKERS` sets the workers
+  (`plan_target_compilation_workers`, Anthony's decisions of 5 December
+  2026, until task 2.6 · 2's planner replaces them):
+  - Unset, blank or `auto`: when compilation starts, room is the memory
+    budget less the build process's memory footprint, the base target
+    columns it fills (targets × households × 8 bytes) and 1 GiB for results
+    waiting. Workers are min(cores − 1, ⌊room ÷ W⌋, the units whose results
+    fit in that 1 GiB), at least one, with W post-export scoring's figure:
+    6 GiB for batches of up to 2,000 households and 8 GiB for larger ones.
+    A base unit's result is targets × the batch's households × 8 bytes,
+    about 98 MB for 6,102 targets at 2,000 households, so at most 10 units
+    run or wait with a result at once at that batch size (4 at 5,000), and
+    no more workers start than that. The build process frees each unit's
+    result before it asks the pool for the next, so the results it holds
+    are only those waiting. A batch whose one result is over 1 GiB (above
+    about 22,000 households at 6,102 targets) still runs one unit at a time,
+    and that result is held beyond the 1 GiB. With no room for one worker,
+    or a footprint that cannot be read, compilation runs in the build
+    process, as before, and the build prints why.
+  - A positive whole number: up to that many workers, whatever the formula
+    gives. The limit on units at once above still holds, so no more workers
+    start than it allows: a count of 12 runs at most 10 workers at
+    2,000-household batches. `serial`: every pass in the build process, as
+    before. Anything else stops the build as it starts, before it
+    compiles any target.
+  - Each worker is capped at max(W, room ÷ workers) of memory footprint.
+    Cores and the budget are post-export scoring's: the usable cores, at
+    most `--max-cores` (`MICROCOSM_MAX_CORES`), and `--memory-budget`
+    (`MICROCOSM_MEMORY_BUDGET`), 0.75 of memory by default.
+- The build prints the plan and sends it to telemetry as the
+  `target_compilation` stage's details (the export audit's as
+  `post_export_audit`'s). `calibration_diagnostics.json` records it under
+  `build.target_compilation.target_compilation_workers`, with the units and
+  what the pool did: worker starts, units completed, failed attempts, the
+  most live workers, the peak worker memory and the workers stopped over
+  their cap. The build record (`manifest.dropped`) and the build manifest
+  (`gates.target_compilation`) hold copies of the same record;
+  `tools/compare_us_sample_builds.py` ignores the block in all three as run
+  metadata.
+
 ## Post-export scoring
 
 The reform-coverage smoke, reform validation and demographics score the written
@@ -735,7 +823,7 @@ one Microsimulation over the whole file.
     process raises it when the stage asks for that pass, where the serial
     scorer would have raised, as an error with the worker's exception's class
     name and message, so a held-out report that records the error records the
-    same text. A changed batch file raises `PostExportBatchFileError`. A unit
+    same text. A changed batch file raises `HouseholdBatchFileError`. A unit
     that failed on every attempt (its worker ran out of memory, went over its
     cap or died) raises `WorkerPoolUnitError` in the stage that asks for it,
     even when it failed while workers were still running an earlier stage's

@@ -47,6 +47,7 @@ from pathlib import Path
 import pytest
 
 from microcosm.build.termination import BuildTerminatedError
+from microcosm.build.us_runtime.household_batch_files import HouseholdBatchFileError
 from microcosm.build.us_runtime.post_export_requests import (
     RECORDS_REQUESTS_ONLY,
     ParameterChangesReform,
@@ -611,7 +612,7 @@ def test_a_changed_batch_file_stops_pooled_scoring(
     try:
         path, _ = scorer._batches().files[1]
         Path(path).write_bytes(Path(path).read_bytes() + b"changed")
-        with pytest.raises(builder.PostExportBatchFileError, match="has SHA-256"):
+        with pytest.raises(HouseholdBatchFileError, match="has SHA-256"):
             scorer.open_consumer(
                 "reform_coverage_smoke", plan.baseline_plan("reform_coverage_smoke")
             )
@@ -631,11 +632,11 @@ def test_a_worker_batch_file_failure_is_raised_as_the_tools_own_error(builder) -
     from microcosm.build.us_runtime.post_export_pool import PostExportUnitFailure
 
     try:
-        raise builder.PostExportBatchFileError("batch 2 changed")
-    except builder.PostExportBatchFileError as error:
+        raise HouseholdBatchFileError("batch 2 changed")
+    except HouseholdBatchFileError as error:
         failure = builder._post_export_unit_failure("scoring", error)
     assert failure.batch_file_error
-    with pytest.raises(builder.PostExportBatchFileError, match="batch 2 changed"):
+    with pytest.raises(HouseholdBatchFileError, match="batch 2 changed"):
         builder._raise_post_export_worker_failure(failure)
     other = PostExportUnitFailure.from_exception("scoring", KeyError("snap"))
     with pytest.raises(KeyError) as raised:

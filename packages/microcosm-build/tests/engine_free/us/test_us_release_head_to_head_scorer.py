@@ -14,6 +14,10 @@ import weakref
 from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 
+from microcosm.build.us_runtime.household_batch_files import (
+    HouseholdBatchFileError,
+    HouseholdBatchFiles,
+)
 from microcosm.build.worker_pool import (
     WorkerPool,
     WorkerPoolError,
@@ -366,21 +370,35 @@ def test_the_parent_holds_no_build_frame_while_its_workers_score(monkeypatch) ->
     assert incumbent["fiscal"]["household_count"] == 3
 
 
-def test_a_changed_slice_file_is_refused_as_a_household_slice_file(tmp_path) -> None:
+def _slice_files(module, directory: Path, frames) -> tuple[tuple[str, str], ...]:
+    """The paths and digests of ``frames`` written as the scoring tool writes
+    its household slices."""
+    return HouseholdBatchFiles(
+        directory,
+        frames,
+        label=module._SLICE_FILE_LABEL,
+        writer=module._SLICE_FILE_WRITER,
+    ).files
+
+
+def test_a_changed_slice_file_is_refused_naming_the_scoring_tool(tmp_path) -> None:
     module = _load_head_to_head_module()
     frame = _three_household_fixture_artifact(
         module, sha256="a" * 64, measure_values=(100.0, 300.0)
     ).frame
-    [(slice_path, sha256)] = module._HouseholdSliceFiles(tmp_path, [frame]).files
+    [(slice_path, sha256)] = _slice_files(module, tmp_path, [frame])
     Path(slice_path).write_bytes(b"changed")
+    state = module._initialize_slice_worker(
+        [(slice_path, sha256)], (), np.array([]), "fixture", ((0, 0),), None
+    )
 
-    with pytest.raises(module.release.PostExportBatchFileError) as refused:
-        module._HouseholdSliceFiles.written([(slice_path, sha256)])[0]
+    with pytest.raises(HouseholdBatchFileError) as refused:
+        state.slices[0]
 
     assert str(refused.value) == (
-        f"Household slice file {slice_path} has SHA-256 "
-        f"{hashlib.sha256(b'changed').hexdigest()}, not the {sha256} the scorer "
-        "wrote; the slice is refused."
+        f"Head-to-head batch file {slice_path} has SHA-256 "
+        f"{hashlib.sha256(b'changed').hexdigest()}, not the {sha256} the scoring "
+        "tool wrote; the batch is refused."
     )
 
 
@@ -860,7 +878,7 @@ def test_worker_full_household_slice_matches_sequential(monkeypatch, tmp_path) -
         module.release, "_materialize_target_frame", assert_full_slice_guard
     )
     # A worker reads its slice from the file the parent wrote for it.
-    slice_files = module.release._PostExportBatchFiles(tmp_path, [frame]).files
+    slice_files = _slice_files(module, tmp_path, [frame])
     state = module._initialize_slice_worker(
         slice_files,
         yardstick.registry.specs,

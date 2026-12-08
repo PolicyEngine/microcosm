@@ -99,6 +99,11 @@ from microcosm.build.us_runtime.h5_io import (
     load_authenticated_us_multispine_pool_for_scoring,
     read_nullable_us_h5_metadata,
 )
+from microcosm.build.us_runtime.household_batch_files import (
+    HouseholdBatchFiles,
+    new_household_batch_directory,
+    remove_household_batch_directory,
+)
 from microcosm.build.us_runtime.household_batches import (
     assert_group_entities_nest_in_households,
     assert_medicaid_claiming_tax_units_local,
@@ -331,7 +336,7 @@ class ScoredSlice:
 @dataclass(frozen=True)
 class _SliceWorkerState:
     #: The household slices, read one at a time from the files the parent
-    #: wrote (:class:`_HouseholdSliceFiles`), each refused unless its bytes
+    #: wrote (:class:`HouseholdBatchFiles`), each refused unless its bytes
     #: have the SHA-256 the parent recorded.
     slices: Sequence[Frame]
     specs: Sequence
@@ -1113,7 +1118,9 @@ def _initialize_slice_worker(
     """
 
     state = _SliceWorkerState(
-        slices=_HouseholdSliceFiles.written(slice_files),
+        slices=HouseholdBatchFiles.written(
+            slice_files, label=_SLICE_FILE_LABEL, writer=_SLICE_FILE_WRITER
+        ),
         specs=specs,
         loss_weights=loss_weights,
         artifact_name=artifact_name,
@@ -1294,13 +1301,11 @@ def _spec_chunk_ranges(specs: Sequence) -> tuple[tuple[int, int], ...]:
     return tuple(ranges)
 
 
-class _HouseholdSliceFiles(release._PostExportBatchFiles):
-    """A build's household slices, each kept in its own file with the SHA-256
-    of its bytes, as the post-export checks keep their household batches; a
-    refused file is named as a household slice file."""
-
-    file_description = "Household slice file"
-    unit_description = "slice"
+#: How the scoring tool names itself in a refused slice file's message
+#: (``HouseholdBatchFiles``), so it is not taken for post-export scoring's:
+#: "Head-to-head batch file ... the scoring tool wrote".
+_SLICE_FILE_LABEL = "Head-to-head"
+_SLICE_FILE_WRITER = "scoring tool"
 
 
 def _score_chunks_parallel(
@@ -1346,13 +1351,17 @@ def _score_chunks_parallel(
         assert_medicaid_claiming_tax_units_local(
             base_frame, work=release.TARGET_MATERIALIZATION_PASS
         )
-    slice_directory, made_parent = release._new_post_export_batch_directory(
-        slice_batch_parent
+    # Named as the post-export scorer names its directories, so placing a
+    # build for certification removes one an attempt that was killed left.
+    slice_directory, made_parent = new_household_batch_directory(
+        slice_batch_parent, prefix=release._POST_EXPORT_BATCH_DIRECTORY_PREFIX
     )
     try:
-        slice_files = _HouseholdSliceFiles(
+        slice_files = HouseholdBatchFiles(
             slice_directory,
             _household_slices(base_frame, maximum_microsim_batch_size),
+            label=_SLICE_FILE_LABEL,
+            writer=_SLICE_FILE_WRITER,
         ).files
         del base_frame
         yield from _score_slice_files_in_pool(
@@ -1366,7 +1375,7 @@ def _score_chunks_parallel(
             worker_memory_cap_bytes=worker_memory_cap_bytes,
         )
     finally:
-        release._remove_post_export_batch_files(slice_directory, made_parent)
+        remove_household_batch_directory(slice_directory, made_parent)
 
 
 def _household_slices(
