@@ -240,8 +240,9 @@ PAYE RTI check (national). Tier 2 step 6a (opt-in, `--paye-rti-check` with
 PAYE RTI and D.11 anchors after the solve, in four groups, and in-frame firm
 counts by ONS employment band and legal status group against ONS Table 12.
 It runs: on step 1 alone with the paper targets (thinned builds, seeds
-42-44), every weight and score equals cell A. The frame holds 0.832-0.835 of
-RTI payrolled employees, 0.854-0.860 of RTI pay and 0.874-0.880 of D.11
+42-44), every weight and score equals cell A. The frame's headcount is
+0.832-0.835 of RTI payrolled employees, and its paybill is 0.854-0.860 of
+RTI pay and 0.874-0.880 of D.11
 (0.775-0.777, 0.793-0.798 and 0.812-0.817 on in-frame rows only). These net
 offsetting gaps (jobs and proprietors against persons, a public sector at
 0.08-0.10 of ONS's, out-of-frame rows in, private 1000+ firms short of
