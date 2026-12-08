@@ -902,10 +902,12 @@ def test_raw_stage_copy_adds_only_exact_source_mappings(
 
 # SHA-256 of what checkpoints of the frames these steps build from the
 # fixtures below hold once read back (`_decoded_checkpoint_sha256`), recorded
-# with the steps as they were on main at 5842909 (merge of #1887), before they
-# stopped copying every table. Both H5 formats give the loader the same data.
+# with the steps as they were on main before they stopped copying every table:
+# the raw ASEC step at 794611a (merge of #1929), which has the pension join,
+# and the base H5 loader at 5842909 (merge of #1887). Both H5 formats give the
+# loader the same data.
 _RAW_STAGE_CHECKPOINT_SHA256 = (
-    "b5da29369d950ad12ad474784e554bc395a7b846a70f6ac7875a28e7032788cf"
+    "afd5cce26f879df4cf8eadfca1eeee84c4e157ecf1644e8fe36b6971f51a8d66"
 )
 _LOADED_BASE_CHECKPOINT_SHA256 = (
     "49fccc0927e192335ae49774af361723702353ac68f4adad11d948fa4197bf8d"
@@ -949,6 +951,11 @@ def _patch_raw_stage_source_files(monkeypatch: pytest.MonkeyPatch, builder) -> N
         builder,
         "load_asec_public_assistance_type_sources",
         lambda _paths, *, income_years: _public_assistance_type_source(),
+    )
+    monkeypatch.setattr(
+        builder,
+        "load_asec_pension_sources",
+        lambda _paths, *, income_years: _pension_source(),
     )
 
 
@@ -1006,7 +1013,7 @@ def test_raw_stage_copy_shares_every_table_the_source_joins_leave_alone(
         weeks_path=tmp_path / "asec_weeks.zip",
     )
 
-    # The three joins write a new person table; every other table, and the
+    # The four joins write a new person table; every other table, and the
     # weights, are the source's own memory.
     group_entities = [entity for entity in source.entities if entity != "person"]
     assert {
