@@ -378,12 +378,19 @@ record lists them (`RELEASE_CERTIFICATION_OVERRIDES`):
 `--allow-incomplete-reform-validation` and `--allow-missing-staging` for a US
 build, `--allow-missing-staging` alone for a UK build. US certification writes
 the record before its final build checks run, so when those checks refuse a
-scored build, the record still lists the overrides its earlier checks were
-given while the build manifest carries no `build_checks` record; the overrides
-`microcosm-publish-release-build` is later given for that build are added to
-neither. The UK assembler refuses to be given other overrides than the record
-lists. The contract does not compare the record's `overrides` with
-`build_checks.overrides`.
+scored build, the record lists the overrides its earlier checks were given
+while the build manifest carries no `build_checks` record.
+`microcosm-publish-release-build` then runs those checks for the build and,
+once they pass, writes the `build_checks` record
+(`complete_build_checks_at_upload` in `microcosm/data/release.py`): its
+command is `microcosm-publish-release-build`, and its overrides are the ones
+upload was given together with the ones the record lists. The record's own
+`overrides` stay certification's. The UK assembler refuses to be given other
+overrides than the record lists. Once a build manifest carries `build_checks`
+for its build, the contract requires `build_checks.overrides` to include every
+override the record lists, so `build_checks.overrides` lists all of the
+build's overrides; before the build checks write that record, nothing is
+compared.
 `_check_uk_part_of_release_certification` then checks a UK record's content.
 Its `checks` are exactly the three parts' reports, `spine`
 (`spine_gates.json`), `calibration_seam` (`terminal_gates.json`) and
@@ -831,9 +838,16 @@ unchanged.
   certification refuses it), each unless `microcosm-publish-release-build`
   was given its override flag. That covers
   an older build and a US certification whose final checks refused it after
-  scoring, which keeps its manifests, so neither is scored again. For a build
+  scoring, which keeps its manifests, so neither is scored again. For that US
+  certification, publication (not `--preflight-only`) then runs the build
+  checks itself and writes their `build_checks` record before it lists the
+  files (`complete_build_checks_at_upload`), with the overrides it was given
+  and the ones the certification record lists, so the published build
+  manifest lists every override. For a build
   that records its checks, either flag is refused: its overrides are in its
-  `build_checks` record. A compatibility recertification records none but
+  `build_checks` record. A retry after a hand-over that failed may be given
+  the overrides a `build_checks` record written by
+  `microcosm-publish-release-build` lists. A compatibility recertification records none but
   carries its parent's release files, which passed those refusals when the
   parent was published, so it is not refused for them, and an override is
   refused for it too.
@@ -1047,11 +1061,15 @@ reads nor writes one (microcosm#1794).
      and one repository (`build_folder_identity`);
   6. any `latest*.json` pointer file in the repository
      (`_refuse_pointer_files`);
-  7. a build that breaks its release contract, names a repository other than
+  7. for a build whose certification record certifies it but whose build
+     manifest records no checks, the build checks, which it then records in
+     the build manifest with every override given
+     (`complete_build_checks_at_upload`);
+  8. a build that breaks its release contract, names a repository other than
      `--repo-id`, declares a role other than its US release's role in
      `US_RELEASES`, or ships a file whose SHA-256 differs from its manifest
      (`prepare_build_folder_release`);
-  8. a recertification whose parent the Hub does not serve as the child
+  9. a recertification whose parent the Hub does not serve as the child
      carries it (`require_parent_publication`), and an annual build whose
      base build the Hub does not serve as the annual build carries it
      (`require_base_publication`; for a local-annual build, every carried
@@ -1060,7 +1078,7 @@ reads nor writes one (microcosm#1794).
      do not declare); for either, a build-folder parent or base build that
      `releases.json` has withdrawn or does not list, or a repository with no
      `releases.json` (`require_offered_build`);
-  9. an emitter whose credential cannot write the repository
+  10. an emitter whose credential cannot write the repository
      (`write_access_problem`).
 
   `prepare_build_folder_release` ties no UK release to a role: it hands the

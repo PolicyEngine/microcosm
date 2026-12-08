@@ -171,9 +171,12 @@ A US national build and its certification are two steps (microcosm#1585 item
   again: `microcosm-publish-release-build` runs those checks again for it,
   after a fix to the file or the contract at fault, and takes
   `--allow-incomplete-reform-validation` and `--allow-missing-staging`.
-  Certification adds that attempt to `certification_failures.json`, so the
-  kept manifests certify nothing for a later build: its files are no
-  reference. If that file cannot be written, certification removes the
+  Once they pass, it writes their record into the build manifest before it
+  uploads the build, naming itself as the command and listing the overrides
+  it was given with the ones certification was given.
+  Certification adds that attempt to `certification_failures.json`, so until
+  then the kept manifests certify nothing for a later build: its files are
+  no reference. If that file cannot be written, certification removes the
   release manifest instead, so the certification is unfinished and may run
   again; if the removal fails too, its warning says to remove the release
   manifest by hand. An unfinished certification's build counts as one
@@ -183,10 +186,11 @@ A US national build and its certification are two steps (microcosm#1585 item
   finishes. Removing both manifests by hand is the only way to certify the
   build again, and that scores it again; it works only at the same tier,
   since an evidence certification needs a build whose release checks failed
-  and the certified tier refuses such a build. Upload writes nothing into
-  the build's directory, so the attempt stays after the build is published,
-  and the files in its `--out` stay no reference: a later build takes the
-  published copy of a file it needs as a reference.
+  and the certified tier refuses such a build. The attempt stays in
+  `certification_failures.json` after the build is published, but the
+  record of the checks that upload wrote makes the build count as certified,
+  so the files in its `--out` are a reference again, as the published copies
+  are.
   A build refuses an `--out` that holds a build awaiting
   certification or a certified build, and checks for a certified one again
   just before it writes the H5; a failed build's `--out` may be built into
