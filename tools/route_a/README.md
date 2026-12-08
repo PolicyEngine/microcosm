@@ -302,15 +302,23 @@ digest left in a comment, under another year or outside the registry does not
 pass. The checker reads a registry only in the shapes those modules use (a
 dict of keyword `ENTRY(...)` calls keyed by literal years, or a comprehension
 keyed by each entry's `income_year`, optionally in `MappingProxyType`), and
-it trusts `ENTRY(income_year=Y, FIELD=X)` to store Y and X. It also refuses a
-module-level statement that rebinds the registry, and a statement anywhere that
-changes it in place or through an entry, or that reaches the module's name
-(`global`, `:=`, a star import). A name a function, class or comprehension
-binds for itself is another variable, but a store or method call through the
-name counts in every scope, and so does a method call on anything reached
-through an entry, even a read such as `REGISTRY[2025].sha256.upper()`. Its
-docstring lists the forms it reads and what it does not follow (an alias, a
-call that receives the registry or an entry, another module). It reads the
+it trusts `ENTRY(income_year=Y, FIELD=X)` to store Y and X. It also refuses
+the statements it recognizes as able to change the registry: a module-level
+statement that rebinds it, a statement that reaches the module's name
+(`global`, `:=`, a star import), and anywhere a store or `del` into an
+expression that names the registry, or a call whose callee names it, other
+than the five read methods on the registry's bare name. It does not work out
+which expressions yield the registry, so a conditional, a view or an iterator
+built from it counts as the registry, and a method call on anything reached
+through it counts even when it only reads, such as
+`REGISTRY[2025].sha256.upper()`. A name a function, class or comprehension
+binds for itself is another variable, but these stores and calls count in
+every scope. Its docstring lists the forms it reads and what it does not
+follow: an alias, the arguments of a call whose callee does not name the
+registry, `setattr`, `exec` and another module. A change made that way reaches
+the base, which compares each ASEC CLI digest with the registry's entry for its
+year when there is one and refuses an education-archive year its registry does
+not pin. It reads the
 blob's bytes as Python compiles them, so a byte-order mark and a coding line
 count. A registry problem exits 3. A source the running Python will not compile
 exits 4: a broken file, newer syntax, a NUL byte or an unknown encoding. That

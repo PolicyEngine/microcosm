@@ -21,36 +21,45 @@ arguments or a non-literal year or digest, a key differs from its entry's
   ``def``, ``class``, ``except ... as``, a ``match`` capture or an import;
 - a star import, or ``global`` or ``:=`` naming it anywhere (a ``:=`` in a
   module-level decorator, default or comprehension binds the module's name);
-- an item or attribute store or ``del`` through the registry, one of its
-  entries or what a method call on them returns, such as
-  ``REGISTRY.get(2025).__dict__["sha256"] = ...``;
-- a call of any method on those, except ``get``, ``keys``, ``values``,
-  ``items`` and ``copy`` called on the registry itself.
+- an item or attribute store or ``del`` into an expression that names the
+  registry anywhere, such as ``REGISTRY.get(2025).__dict__["sha256"] = ...``
+  or ``(REGISTRY if x else {})[2025].__dict__["sha256"] = ...`` (a
+  subscript's index is only read, so it may name it);
+- a call whose callee names the registry anywhere, such as
+  ``REGISTRY[2025]()`` or ``next(iter(REGISTRY.values())).__dict__.update()``,
+  except ``get``, ``keys``, ``values``, ``items`` and ``copy`` called on the
+  registry's bare name.
+
+The checker does not work out which expressions yield the registry or an
+entry. A view, an iterator, a conditional, an operator, a container, a
+lambda or a call built from the registry counts the same as the registry
+itself once it is written into or called through.
 
 A name bound inside a function, a class body, a lambda or a comprehension is
 local to it, ``nonlocal`` names a function's variable, and an annotation with
-no value binds nothing, so none of these counts. Stores and method calls
-count in every scope, though: one through the registry's name counts even
-where a function binds that name for itself, and a method call on anything
-reached through the registry or an entry counts even when it only reads, such
-as ``REGISTRY[2025].sha256.upper()``, because the checker cannot tell a read
-from a write. Each refused form could hide which entry a pooled year resolves
-to.
+no value binds and stores nothing (``REGISTRY[2025].sha256: str``), so none
+of these counts. Stores and calls count in every scope, though: one naming
+the registry counts even where a function binds that name for itself, and a
+method call on anything reached through the registry counts even when it only
+reads, such as ``REGISTRY[2025].sha256.upper()``, because the checker cannot
+tell a read from a write. Each refused form could hide which entry a pooled
+year resolves to.
 
 It exits 4 when Python would not compile the source: a broken file, syntax
 newer than the running Python, a NUL byte and an unknown encoding look the
-same. It exits 2 on a usage error, a repeated ``YEAR`` included. Any other
-non-zero exit is the checker failing. Problem lines escape every character
+same. It exits 2 on a usage error, including a repeated ``YEAR`` or one of
+more than four digits. Any other non-zero exit is the checker failing. Problem lines escape every character
 outside printable ASCII, so each problem prints as one line.
 
 It decodes the source as Python would (a byte-order mark or a coding line
 included) and reads that source, not the imported registry. It trusts that
 ``ENTRY(income_year=Y, FIELD=X)`` builds an entry whose ``income_year`` is
 ``Y`` and whose ``FIELD`` is ``X``, and that ``MappingProxyType`` is the
-standard one. It does not follow the registry through an alias, a call that
-receives it or one of its entries (``object.__setattr__(entry, ...)``),
-``globals()``, ``setattr``, ``exec`` or another module. A change made that way
-still reaches the base. The base compares each ASEC CLI digest with the
+standard one. It does not follow the registry through an alias (a name bound
+to it, an entry, a view or an iterator), the arguments of a call whose callee
+does not name it (``object.__setattr__(entry, ...)``), ``globals()``,
+``setattr``, ``exec`` or another module. A change made that way still reaches
+the base. The base compares each ASEC CLI digest with the
 registry's entry for its year when there is one. It refuses an education-
 archive year that the registry does not pin, and it checks the bytes it reads
 against a digest. The checker runs under route_a.sh's ``PYTHON``, which may be
@@ -58,8 +67,10 @@ the system ``python3`` (3.9 on macOS), so it uses nothing newer.
 
 ``route_a.sh``'s build-commit check used to search each registry's text for
 the digests, so a digest left in a comment, under another year or outside the
-registry passed it, and the base refused the input later. Parsing the
-registry closes that (round-1 review of microcosm#1559, Subfleet job
+registry passed it, and the mismatch could reach the base. The base refuses
+an education-archive year its registry does not pin, but compares an ASEC CLI
+digest only with an entry the registry has. Parsing the registry closes that
+gap (round-1 review of microcosm#1559, Subfleet job
 20261109-141302-pr1559-review-r1).
 """
 
@@ -78,6 +89,8 @@ UNPARSED = 4
 #: Methods that only read a mapping; a call to any other method of the
 #: registry may change it.
 _READ_ONLY_METHODS = frozenset({"copy", "get", "items", "keys", "values"})
+#: Most digits a ``YEAR`` argument may have.
+_YEAR_DIGITS = 4
 #: Nodes whose own names are local: a name bound inside one does not rebind
 #: the module's.
 _SCOPES = (
@@ -106,17 +119,19 @@ def _called_name(node: ast.expr) -> str | None:
     return node.id if isinstance(node, ast.Name) else None
 
 
-def _rooted_at(node: ast.expr, registry: str) -> bool:
-    """Whether ``node`` is ``registry`` or reached from it through items,
-    attributes and method calls, as ``registry.get(2025).sha256`` is."""
+def _mentions(node: ast.AST, registry: str) -> bool:
+    """Whether ``registry``'s name appears anywhere in ``node``.
 
-    while True:
-        if isinstance(node, (ast.Attribute, ast.Subscript)):
-            node = node.value
-        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-            node = node.func.value
-        else:
-            return isinstance(node, ast.Name) and node.id == registry
+    Any expression can carry the registry or an entry to where it is written
+    or called, as ``(registry if x else {})[2025]`` or
+    ``next(iter(registry.values()))`` does, so the checker does not model
+    which ones do: it refuses the name anywhere in a write's target or a call's
+    callee.
+    """
+
+    return any(
+        isinstance(child, ast.Name) and child.id == registry for child in ast.walk(node)
+    )
 
 
 def _module_level(tree: ast.Module) -> Iterator[ast.AST]:
@@ -163,8 +178,12 @@ def _binds_registry(node: ast.AST, registry: str, exempt: set[int]) -> bool:
     return False
 
 
-def _changes_anywhere(node: ast.AST, registry: str) -> bool:
-    """Whether ``node``, at any level, may rebind or change ``registry``."""
+def _changes_anywhere(node: ast.AST, registry: str, unstored: set[int]) -> bool:
+    """Whether ``node``, at any level, may rebind or change ``registry``.
+
+    ``unstored`` holds the ids of the targets of annotations with no value,
+    which Python reads but does not store into.
+    """
 
     if isinstance(node, ast.Global):
         return registry in node.names
@@ -175,12 +194,24 @@ def _changes_anywhere(node: ast.AST, registry: str) -> bool:
     if isinstance(node, ast.ImportFrom):
         return any(alias.name == "*" for alias in node.names)
     if isinstance(node, (ast.Subscript, ast.Attribute)):
-        return not isinstance(node.ctx, ast.Load) and _rooted_at(node.value, registry)
-    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-        receiver = node.func.value
-        if isinstance(receiver, ast.Name) and receiver.id == registry:
-            return node.func.attr not in _READ_ONLY_METHODS
-        return _rooted_at(receiver, registry)
+        # A store or del into whatever an expression naming the registry
+        # yields. The index of a subscript is only read, so it may name it.
+        return (
+            not isinstance(node.ctx, ast.Load)
+            and id(node) not in unstored
+            and _mentions(node.value, registry)
+        )
+    if isinstance(node, ast.Call):
+        callee = node.func
+        if (
+            isinstance(callee, ast.Attribute)
+            and isinstance(callee.value, ast.Name)
+            and callee.value.id == registry
+        ):
+            return callee.attr not in _READ_ONLY_METHODS
+        # The arguments are outside the callee, so a call that receives the
+        # registry or an entry is not refused (see the module docstring).
+        return _mentions(callee, registry)
     return False
 
 
@@ -203,7 +234,11 @@ def _registry_assignment(tree: ast.Module, registry: str) -> ast.stmt | None:
 
 
 def _other_writes(tree: ast.Module, registry: str, assignment: ast.stmt) -> list[str]:
-    """One problem per line, outside ``assignment``, that may change ``registry``."""
+    """One problem per line that may rebind or change ``registry``.
+
+    ``assignment``'s own binding of the name is not one, but the expressions
+    in it are checked like any others.
+    """
 
     exempt = {
         id(target)
@@ -211,19 +246,23 @@ def _other_writes(tree: ast.Module, registry: str, assignment: ast.stmt) -> list
             assignment, "targets", [getattr(assignment, "target", None)]
         )
     }
-    # An annotation with no value binds nothing.
-    exempt.update(
+    # An annotation with no value binds nothing and stores nothing. Its
+    # target's parts are still read, so they are still walked.
+    unstored = {
         id(node.target)
         for node in ast.walk(tree)
         if isinstance(node, ast.AnnAssign) and node.value is None
-    )
+    }
+    exempt |= unstored
     lines = {
         node.lineno
         for node in _module_level(tree)
         if _binds_registry(node, registry, exempt)
     }
     lines.update(
-        node.lineno for node in ast.walk(tree) if _changes_anywhere(node, registry)
+        node.lineno
+        for node in ast.walk(tree)
+        if _changes_anywhere(node, registry, unstored)
     )
     return [
         f"{registry} may be rebound or changed at line {line}, so one "
@@ -421,10 +460,13 @@ def main(argv: Sequence[str]) -> int:
     wanted: dict[int, str] = {}
     for pair in pairs:
         year, separator, digest = pair.partition("=")
+        # Income years have four digits; a longer string is a usage error
+        # before int() sees it, which refuses over 4,300 digits from 3.11.
         if not (
             separator
             and year.isascii()
             and year.isdigit()
+            and len(year) <= _YEAR_DIGITS
             and digest
             and int(year) not in wanted
         ):

@@ -675,6 +675,8 @@ def test_check_commit_streams_the_registry_s_bytes_to_the_checker(
         "BLOCKER the check of ASEC_SOURCE_ARTIFACTS in asec_sources.py at "
         f"{head} failed (exit 4): does not parse under Python "
     ), blockers[0]
+    # The checker's final newline is not joined in as a trailing " | ".
+    assert blockers[0].endswith("a broken file, or syntax newer than this Python")
     assert "(the base " not in blockers[0]
     assert _registry_lines(lines, "NOTE") == [
         _registry_note(EDU_PIN_REL, _EDU_REGISTRY, head)
@@ -756,6 +758,90 @@ def test_the_registry_check_tells_an_absent_file_from_a_failed_read(
     assert "(why)" not in unread
 
 
+def test_the_registry_check_reports_each_way_it_can_fail(tmp_path: Path) -> None:
+    """Each failure gets its own message, and none blames the commit (round-2
+    Sol review of #1953): a GIT_TRACE line on ls-tree's stderr leaves an absent
+    file absent, a blob git cannot read after listing it is a failed read,
+    and a checker that stops early or prints nothing is the check failing."""
+
+    shutil.copy(
+        ROUTE_A_TOOLS / "check_registry_pins.py",
+        tmp_path / "check_registry_pins.py",
+    )
+    registry = _TOY_ENTRY + f"PINS = {{2024: {_pin(2024, 'a')}}}\n"
+    repo = tmp_path / "main-repo"
+    (repo / "pins").mkdir(parents=True)
+    (repo / "pins" / "registry.py").write_text(registry, encoding="utf-8")
+    (repo / "pins" / "lost.py").write_text(registry + "# lost\n", encoding="utf-8")
+    # Larger than a pipe's buffer, so git can be writing when the checker exits.
+    (repo / "pins" / "big.py").write_text(
+        registry + "# padding\n" * 200_000, encoding="utf-8"
+    )
+    _git(tmp_path, "init", "--quiet", str(repo))
+    _git(repo, "add", ".")
+    _git(
+        repo,
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.com",
+        "commit",
+        "--quiet",
+        "-m",
+        "registries",
+    )
+    head = _git(repo, "rev-parse", "HEAD")
+    lost = _git(repo, "rev-parse", "HEAD:pins/lost.py")
+    (repo / ".git" / "objects" / lost[:2] / lost[2:]).unlink()
+    silent = tmp_path / "python-silent-3"
+    silent.write_text("#!/bin/sh\ncat >/dev/null\nexit 3\n", encoding="utf-8")
+    early = tmp_path / "python-early-127"
+    early.write_text("#!/bin/sh\necho boom >&2\nexit 127\n", encoding="utf-8")
+    for script in (silent, early):
+        script.chmod(0o755)
+    check = f"check_registry_pins {head} pins/{{}} PINS Pin sha256 why 2024=a"
+    result = run_driver_settings(
+        tmp_path,
+        {"MAIN": str(repo)},
+        "\nexport GIT_TRACE=1\n"
+        + check.format("absent.py")
+        + "\n"
+        + check.format("registry.py")
+        + "\nunset GIT_TRACE\n"
+        + f"TMPDIR={tmp_path / 'no-such-dir'} "
+        + check.format("registry.py")
+        + "\n"
+        + check.format("lost.py")
+        + f"\nPYTHON={silent} "
+        + check.format("registry.py")
+        + f"\nPYTHON={early} "
+        + check.format("big.py")
+        + '\nprintf "BLOCKER %s\\n" "${COMMIT_BLOCKERS[@]}"'
+        + '\nprintf "NOTE %s\\n" "${COMMIT_NOTES[@]}"\n',
+    )
+    assert result.returncode == 0, result.stderr.decode()
+    lines = result.stdout.decode().splitlines()
+    blockers = [line for line in lines if line.startswith("BLOCKER ")]
+    assert [line for line in lines if line.startswith("NOTE ")] == [
+        f"NOTE PINS in registry.py at {head} pins income years 2024 as the driver does"
+    ]
+    assert len(blockers) == 5, blockers
+    assert blockers[0] == f"BLOCKER absent.py is absent at {head} (why)"
+    assert blockers[1] == (
+        f"BLOCKER the check of PINS in registry.py at {head} could not start: "
+        "mktemp -d failed"
+    )
+    assert blockers[2].startswith(f"BLOCKER could not read pins/lost.py at {head}: ")
+    assert "(why)" not in blockers[2]
+    assert blockers[3] == (
+        f"BLOCKER the check of PINS in registry.py at {head} failed (exit 3) with "
+        "no problem lines"
+    )
+    assert blockers[4] == (
+        f"BLOCKER the check of PINS in big.py at {head} failed (exit 127): boom"
+    )
+
+
 def _check_registry(source: str, *arguments: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [
@@ -813,6 +899,17 @@ _PIN_MOVES = (
     "_ = [(PINS := {}) for _ in (0,)]",
     "PINS.get(2023).__dict__['sha256'] += 'z'",
     "PINS.pop(2023)",
+    # Through any expression that carries the registry or an entry, with no
+    # alias (round-2 Sol review of #1953).
+    "(PINS if True else {})[2023].__dict__['sha256'] = 'z'",
+    "(PINS.get(2023) or None).__dict__.update(sha256='z')",
+    "(PINS,)[0][2023].__dict__['sha256'] = 'z'",
+    "(PINS | {})[2023].__dict__['sha256'] = 'z'",
+    "list(PINS.values())[1].__dict__.update(sha256='z')",
+    "(lambda: PINS)()[2023].__dict__['sha256'] = 'z'",
+    "vars(PINS[2023])['sha256'] = 'z'",
+    # A default is evaluated where the function is defined.
+    "def audit(_m=(PINS.get(2023) or None).__dict__.update(sha256='z')):\n    pass",
 )
 #: Statements after the registry that rebind it or change it in place, each
 #: refused at the line after the registry.
@@ -826,6 +923,11 @@ _REBINDS = (
     f"PINS.setdefault(2022, {_B})",
     "del PINS[2023].__dict__['sha256']",
     "PINS[2023].__dict__.clear()",
+    # A call of an entry itself, or of the registry (round-2 Sol review).
+    "PINS[2023]()",
+    "PINS(2023)",
+    # Its target stores nothing, but := in its index rebinds the registry.
+    "PINS[(PINS := {})]: Pin",
 )
 
 _TOY_CASES = [
@@ -850,6 +952,13 @@ _TOY_CASES = [
     ),
     (f"PINS = {{PINS.income_year: PINS for PINS in ({_A}, {_B})}}", []),
     (f"{_TOY_REGISTRY}\nf = lambda PINS: PINS", []),
+    # An annotation with no value stores nothing, whatever its target
+    # (round-2 Sol review of #1953).
+    (f"{_TOY_REGISTRY}\nPINS[2023].sha256: str", []),
+    (f"{_TOY_REGISTRY}\nPINS[2023].__dict__['sha256']: str", []),
+    # A subscript's index is only read, and a call may receive an entry.
+    (f"{_TOY_REGISTRY}\n_SEEN = {{}}\n_SEEN[PINS[2023]] = 1", []),
+    (f"{_TOY_REGISTRY}\n_YEARS = sorted(PINS)", []),
     # Stores and method calls through the name count in every scope, and a
     # method call through an entry counts even when it only reads.
     *(
@@ -1032,6 +1141,9 @@ _TOY_CASES = [
         for wrapped in (
             f"mapping={{2024: {_A}, 2023: {_B}}}",
             f"{{2024: {_A}, 2023: {_B}}}, {{}}",
+            # One positional dict plus a keyword, so only the keyword guard
+            # refuses it.
+            f"{{2024: {_A}, 2023: {_B}}}, extra=1",
         )
     ),
     *(
@@ -1043,6 +1155,10 @@ _TOY_CASES = [
             f"p.income_year: p for p in ({_A}, {_B}) for q in (0,)",
             f"q.income_year: p for p in ({_A}, {_B}) for q in (p,)",
             f"p.income_year: {_A} for p in ({_A}, {_B})",
+            # One loop each, so only the key's or the value's name guard
+            # refuses them.
+            f"q.income_year: p for p in ({_A}, {_B})",
+            f"p.income_year: q for p in ({_A}, {_B})",
         )
     ),
     # The last top-level assignment is the registry; the first is flagged.
@@ -1098,12 +1214,30 @@ def test_each_toy_registry_the_checker_accepts_holds_its_pins(registry: str) -> 
 
 @pytest.mark.parametrize("move", _PIN_MOVES)
 def test_each_statement_the_checker_refuses_moves_a_pin_when_run(move: str) -> None:
-    """Each refused statement really changes 2023's pin, so the table's
-    refusals are not of harmless code."""
+    """Each statement in ``_PIN_MOVES``, which the checker refuses, really
+    changes 2023's pin, so those refusals are not of harmless code. The rest
+    of the refusal table holds forms refused for what they could do."""
 
     held = _run_toy(_TOY_ENTRY + f"{_TOY_REGISTRY}\n{move}\n")
     assert held.get(2023) != (2023, "b")
     assert held.get(2024) in (None, (2024, "a"))
+
+
+def test_a_call_of_an_entry_is_refused_and_can_move_its_pin() -> None:
+    """An entry whose class defines ``__call__`` can change itself when called,
+    with no method name in the call (round-2 Sol review of #1953)."""
+
+    entry = _TOY_ENTRY + (
+        "\n    def __call__(self):\n        self.__dict__['sha256'] = 'z'\n"
+    )
+    source = entry + f"{_TOY_REGISTRY}\nPINS[2023]()\n"
+    line = entry.count("\n") + 2
+    result = _check_registry(source, "PINS", "Pin", "sha256", "2024=a", "2023=b")
+    assert (result.returncode, result.stdout) == (
+        3,
+        f"PINS may be rebound or changed at line {line}, {_CHANGED}\n",
+    )
+    assert _run_toy(source)[2023] == (2023, "z")
 
 
 def _check_registry_bytes(
@@ -1151,9 +1285,20 @@ def test_the_registry_checker_reads_the_source_as_python_compiles_it(
     assert result.stderr == b""
     if held is None:
         with pytest.raises((SyntaxError, ValueError, LookupError)):
-            _run_toy(source)
+            compile(source, "<toy registry>", "exec", dont_inherit=True)
     else:
         assert _run_toy(source) == held
+
+
+def test_the_registry_checker_keeps_a_latin_1_digest_as_python_reads_it() -> None:
+    """The digest's own character shows the source was decoded as declared."""
+
+    source = b"# coding: latin-1\n" + _TOY_BYTES.replace(
+        b"sha256='a'", b"sha256='\xe9'"
+    )
+    result = _check_registry_bytes(source, "PINS", "Pin", "sha256", "2024=\u00e9")
+    assert (result.returncode, result.stdout, result.stderr) == (0, b"", b"")
+    assert _run_toy(source) == {2024: (2024, "\u00e9")}
 
 
 def test_the_registry_checker_refuses_unreadable_sources_and_bad_usage() -> None:
@@ -1179,7 +1324,12 @@ def test_the_registry_checker_refuses_unreadable_sources_and_bad_usage() -> None
     assert (warned.returncode, warned.stdout, warned.stderr) == (0, "", "")
     for usage in (
         ("PINS", "Pin"),
+        # The three fixed arguments and no year.
+        arguments[:3],
         ("PINS", "Pin", "sha256", "2024"),
+        # Income years have four digits; int() refuses over 4,300 from 3.11.
+        (*arguments[:3], "20240=a"),
+        (*arguments[:3], "3" * 4301 + "=a"),
         (*arguments[:3], "y=a"),
         # A digit that int() cannot read.
         (*arguments[:3], "²=a"),

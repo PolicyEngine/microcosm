@@ -362,12 +362,13 @@ PY
 
 COMMIT_BLOCKERS=()
 COMMIT_NOTES=()
-# Adds a blocker unless the registry in the file at the build commit has one
-# entry per pooled year, pinning that year's digest. check_registry_pins.py
-# parses the registry, so a digest left in a comment, under another year or
+# Adds a blocker unless check_registry_pins.py reads, in the file at the build
+# commit, one registry entry per pooled year pinning that year's digest and no
+# statement it recognizes as changing the registry (its docstring lists them).
+# It parses the registry, so a digest left in a comment, under another year or
 # outside the registry does not pass (round-1 review of #1559). It exits 3 for
-# a registry problem; anything else is the check failing (a source Python would
-# not compile exits 4), not the commit. git streams the blob's bytes straight to
+# a registry problem; other nonzero exits are the check failing (a source
+# Python would not compile exits 4), not the commit. git streams the blob's bytes straight to
 # the checker, because $(...) would drop a NUL byte, and each one's stderr goes
 # to its own file, so neither is read as a registry problem (review of #1953).
 check_registry_pins() {  # $1 = commit, $2 = file, $3 = registry, $4 = entry class, $5 = digest field, $6 = why the base needs the pin, then YEAR=SHA256...
@@ -375,17 +376,23 @@ check_registry_pins() {  # $1 = commit, $2 = file, $3 = registry, $4 = entry cla
   local file listed tmp out status git_rc rc problems problem rest git_errors errors added
   shift 6
   file=${rel##*/}
-  # ls-tree prints nothing for an absent file and fails when git cannot read.
-  if ! listed=$(git -C "$MAIN" ls-tree "$full" -- "$rel" 2>&1); then
-    COMMIT_BLOCKERS+=("could not read $rel at $full: ${listed//"$nl"/ | }")
+  if ! tmp=$(mktemp -d "${TMPDIR:-/tmp}/route_a_pins.XXXXXX"); then
+    COMMIT_BLOCKERS+=("the check of $registry in $file at $full could not start: mktemp -d failed")
+    return
+  fi
+  # ls-tree prints nothing on stdout for an absent file and fails when git
+  # cannot read. Its stderr (a GIT_TRACE line, a warning) goes to its own file,
+  # so only stdout decides whether the file is there (review of #1953).
+  if ! listed=$(git -C "$MAIN" ls-tree "$full" -- "$rel" 2>"$tmp/list"); then
+    git_errors=$(cat "$tmp/list" 2>/dev/null)
+    rm -f "$tmp/list"; rmdir "$tmp" 2>/dev/null
+    [ -n "$git_errors" ] || git_errors="git ls-tree failed"
+    COMMIT_BLOCKERS+=("could not read $rel at $full: ${git_errors//"$nl"/ | }")
     return
   fi
   if [ -z "$listed" ]; then
+    rm -f "$tmp/list"; rmdir "$tmp" 2>/dev/null
     COMMIT_BLOCKERS+=("$file is absent at $full ($why)")
-    return
-  fi
-  if ! tmp=$(mktemp -d "${TMPDIR:-/tmp}/route_a_pins.XXXXXX"); then
-    COMMIT_BLOCKERS+=("the check of $registry in $file at $full could not start: mktemp -d failed")
     return
   fi
   out=$(git -C "$MAIN" show "$full:$rel" 2>"$tmp/git" |
@@ -393,11 +400,14 @@ check_registry_pins() {  # $1 = commit, $2 = file, $3 = registry, $4 = entry cla
     printf '\n%s %s' "${PIPESTATUS[0]}" "${PIPESTATUS[1]}")
   status=${out##*"$nl"}
   problems=${out%"$nl"*}
+  # The checker ends its output with a newline; drop it so a joined message
+  # does not end in " | ".
+  problems=${problems%"$nl"}
   git_rc=${status% *}
   rc=${status#* }
   git_errors=$(cat "$tmp/git" 2>/dev/null)
   errors=$(cat "$tmp/check" 2>/dev/null)
-  rm -f "$tmp/git" "$tmp/check"
+  rm -f "$tmp/list" "$tmp/git" "$tmp/check"
   rmdir "$tmp" 2>/dev/null
   # A failed read gave the checker partial input, so its verdict says nothing.
   # A checker that stopped before reading can make git fail on the closed pipe,
