@@ -158,6 +158,17 @@ def test_compose_green_certification(green_certification_inputs):
     certification = compose_uk_release_certification(**green_certification_inputs)
     assert certification["shippable"] is True
     assert certification["kind"] == "uk_release_certification"
+    # Schema 4 adds the reform validation the certification checked.
+    assert certification["schema_version"] == 4
+    validation = green_certification_inputs["reform_validation_path"]
+    assert certification["reform_validation"] == {
+        "filename": "reform_validation.json",
+        "sha256": _sha(validation),
+        "reform_ids": [
+            row["id"] for row in json.loads(validation.read_text())["reforms"]
+        ],
+    }
+    assert len(certification["reform_validation"]["reform_ids"]) == 7
     assert set(certification["parts"]) == {"spine", "calibration_seam", "release_cut"}
     declared = {entry.id for entry in load_country_spec("uk").gates.gates}
     union = set()
@@ -331,6 +342,58 @@ def test_compose_refuses_foreign_release_id(green_certification_inputs):
     green_certification_inputs["release_id"] = "uk-some-other-cut"
     with pytest.raises(UKReleaseCertificationError, match="release id"):
         compose_uk_release_certification(**green_certification_inputs)
+
+
+def _without_a_reform(payload: dict) -> None:
+    payload["reforms"] = payload["reforms"][:-1]
+
+
+def _without_an_effect(payload: dict) -> None:
+    payload["reforms"][0]["microcosm"]["budget_effect"] = None
+
+
+def _on_another_dataset(payload: dict) -> None:
+    payload["dataset"]["sha256"] = "0" * 64
+
+
+def _out_of_sample_skipped(payload: dict) -> None:
+    payload["out_of_sample_simulated"] = False
+
+
+def _for_another_release(payload: dict) -> None:
+    payload["release_id"] = "another-release"
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (_without_a_reform, "uk_vat_standard_rate_plus_1pp"),
+        (_without_an_effect, "no finite simulated budget effect"),
+        (_on_another_dataset, "0" * 64),
+        (_out_of_sample_skipped, "out_of_sample_simulated"),
+        (_for_another_release, "another-release"),
+    ],
+)
+def test_compose_refuses_an_incomplete_reform_validation(
+    green_certification_inputs, change, message
+):
+    path = green_certification_inputs["reform_validation_path"]
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    change(payload)
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(
+        UKReleaseCertificationError, match="reform validation"
+    ) as raised:
+        compose_uk_release_certification(**green_certification_inputs)
+    assert message in str(raised.value)
+    assert not green_certification_inputs["certification_path"].exists()
+
+
+def test_compose_refuses_a_missing_reform_validation(green_certification_inputs):
+    green_certification_inputs["reform_validation_path"].unlink()
+    with pytest.raises(UKReleaseCertificationError, match="reform validation"):
+        compose_uk_release_certification(**green_certification_inputs)
+    assert not green_certification_inputs["certification_path"].exists()
 
 
 def test_compose_refuses_unpinned_score_receipt(green_certification_inputs):
@@ -509,7 +572,7 @@ def test_certification_names_its_reference_and_summarises_the_comparison(
     green_certification_inputs,
 ):
     certification = compose_uk_release_certification(**green_certification_inputs)
-    assert certification["schema_version"] == 3
+    assert certification["schema_version"] == 4
     assert certification["reference"] == {
         "release": GREEN_REFERENCE_RECORD["release"],
         "build": GREEN_REFERENCE_RECORD["build"],
@@ -541,7 +604,7 @@ def test_the_certification_records_each_report_digest_and_no_signature(
     written = json.loads(
         green_certification_inputs["certification_path"].read_text(encoding="utf-8")
     )
-    assert written["schema_version"] == 3
+    assert written["schema_version"] == 4
     assert "attestation" not in written
     assert (
         written["candidate"]["sha256"]

@@ -441,8 +441,10 @@ EXPECTED_HASHES = {
     # Frame.with_columns and Frame.replace_tables, in place of copying every
     # table, move both again: the attested us_runtime modules' bytes change; no
     # draw, RNG rule or QRF target does, and the stage outputs are unchanged.
-    "seed_map": '20aca3ae7c8bf6f0dac48b7fb0d4f51c7c2f0d1f1aeac62e9fb897e1804b6621',
-    "seed_protocol": '817381f3b2816d55e43191934c30a2388484ff44219188257f9ed55a78cca411',
+    # The QRF draw filling its grid from a forest trained on a single value, in
+    # place of querying it, moves both again: the draws are byte-identical.
+    "seed_map": '09a2efe5a7e3ca60ee1d1cc751c56ff7185de2308e5fd57bd50ac8034c011573',
+    "seed_protocol": '4105c3aef3712fe208c7866fae9343892d90a888a53f07b49708b48a7420034e',
     "source_manifest": 'e37a05791d20a03a337f55a967da9ffbe85b283ee4da282b1f010f4c7f553b47',
     "take_up": "ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c",
     "tail": 'ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04',
