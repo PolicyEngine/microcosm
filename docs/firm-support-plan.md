@@ -394,8 +394,9 @@ weights are unchanged, and it adds no target. Columns that read status change
 with it: the status flags, public-sector headcounts (rescaled), the mid-band
 headcount remap, paybill, the Employment Allowance flags, profit, R&D and
 rateable value. On thinned builds of seeds 42-44 it relabels 4,357-4,551 rows
-(25,800-30,300 weighted firms) and passes its pre-registered pass line, with
-the policyengine-uk check pending:
+(25,800-30,300 weighted firms) and passes its pre-registered pass line. The
+policyengine-uk check holds: the rule doubles match policyengine-uk to within
+1.2e-8, and only the 19 pre-registered columns change. On those builds:
 
 - private firms with 250 or more employees fall by 296-351, from 1.12-1.13 to
   1.08-1.09 times Table 12's 8,365;
