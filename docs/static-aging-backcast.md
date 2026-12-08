@@ -63,9 +63,17 @@ such as bounded raking or added margins, plug in the same way.
     uprating and two by the engine's dataset overrides; it measures
     `employment_income_before_lsr` alone), the method must also grow each
     column by the total's growth, as uniform growth per capita and
-    static aging (one factor per column) do. A group amount broadcast to its
-    persons counts as preserved only when, in both frames, each group's
-    summed person weights are one constant multiple of its group weight;
+    static aging (one factor per column) do. Aggregated to another entity,
+    a column keeps its growth when the weights fix the multiplier: a person
+    amount summed to groups whose persons carry the group's weight, or a
+    group amount broadcast to persons when, in both frames, each group's
+    summed person weights are one constant multiple of its group weight.
+    Otherwise it keeps it only under a method that scales every weight by
+    one factor and every column by one factor on every record (uniform
+    growth): equal weight growth alone lets a method move amounts between
+    groups of different sizes and keep their group total. A method that
+    keeps only the total's combined growth needs one multiplier across all
+    the quantity's columns;
   - the total person count under uniform growth, scored against the
     population's series.
 
@@ -78,9 +86,11 @@ such as bounded raking or added margins, plug in the same way.
   such rows in `n_constituents_fitted`.
 
   Part of a total's statistic is held out whatever its growth. Under a
-  method that grows each column by the total, a part whose actual grows
-  exactly as the total (relative 1e-9, same kind) scores zero error by the
-  method's algebra. That is evidence if the total measures every column,
+  method that grows each column by the total, and aggregated where the
+  method keeps each column's growth, the part is predicted at the total's
+  growth, so a part whose actual grows as the total (within a
+  relative 1e-9, same kind) scores an error of about zero by the method's
+  algebra. That is evidence if the total measures every column,
   and a fit if it measures that part alone and its statistic was not
   declared, so the row is flagged (`same_growth_part_of_total`, and a
   section of the Markdown) for the declaration to be checked. The role and
@@ -94,10 +104,10 @@ such as bounded raking or added margins, plug in the same way.
   be targeted, the input must grow as the actual does (relative tolerance
   1e-9), or the run is refused, since an input and an actual that claim one
   statistic but disagree are two vintages. When the input a method grows a
-  row by is of one kind and grows exactly as an actual of the other, the
-  row stays held out and is flagged
+  row by is of one kind and grows as an actual of the other (within a
+  relative 1e-9), the row stays held out and is flagged
   (`same_growth_other_kind`, and a section of the Markdown): an independent
-  forecast can be exactly right, and an outturn mislabelled as a forecast
+  forecast can be right, and an outturn mislabelled as a forecast
   looks the same, so the flag asks the reader to check its provenance. A
   quantity's actuals must be of one kind in both years.
 
@@ -113,17 +123,22 @@ such as bounded raking or added margins, plug in the same way.
   four types, though the engine also uprates `social_security` and
   `employment_income` by them. A total that does not drive every named
   column, because one is missing from the frame or follows another total,
-  keeps the engine's name. The captured payments corroborate the registry and never extend it: if they grow
+  keeps the engine's name, so no row is scored against it, but it is
+  still an outturn over the pair, not a projected input. The captured
+  payments corroborate the registry and never extend it: if they grow
   otherwise the run is refused, and an engine total the registry does not
   list stays a projection however closely it matches an actual. A version
   not in the registry is refused.
   Census estimates scored under SSA Trustees projections, or under the
   engine's own population, are held out the same way. When several columns
   follow one total, as the four Social Security columns do, only the
-  statistic the total declares can be targeted, by default their sum. Each
-  type's amount grows at the total's rate by construction, not by a fit to
-  its own actual, so each type is held out, even when its actual happens to
-  grow exactly at that rate.
+  statistic the total declares can be targeted, by default their sum.
+  Under a method that grows each column by the total (uniform growth per
+  capita, static aging), each type's amount grows at the total's rate by
+  construction, not by a fit to its own actual, so each type is held out,
+  even when its actual happens to grow exactly at that rate. Uniform
+  aggregate growth predicts each type at the total's growth times
+  population growth, and targets none of these rows.
 - **Projections are compared apart.** Rows scored against a projection, such
   as CBO's baseline, carry `actual_kind: projection`. `summary()` and
   `common_summary()` cover rows scored against outturns only;
@@ -333,10 +348,12 @@ any frame:
   set, since its growth also depends on the base composition. Social
   Security by type, when every type column follows the one total, is held
   out under every method: the total measures the sum of the types, so each
-  type is another statistic, whatever its growth. Each type is predicted at
-  the total's growth, the same under uniform growth per capita and static
-  aging, so the amounts by type cannot tell those two apart; their counts
-  and averages can.
+  type is another statistic, whatever its growth. Uniform growth per
+  capita and static aging both predict each type at the total's growth, so
+  the amounts by type cannot tell those two apart; their counts and
+  averages can. Uniform aggregate growth, which also grows every weight by
+  population growth, predicts each at the total's growth times population
+  growth.
 - A targeted row whose fit misses (a cell static aging could not reach
   within its weight bounds) shows its growth ratio under "Targeted rows",
   but does not make the summary incomplete. No quantity the gate plans to
@@ -382,7 +399,8 @@ different frame.
   (the feed ends at tax year 2023), and each Census age-sex group under static
   aging sums cells the method fits (held out, with `constituents_fitted`
   set). Under `--series-from-engine` the rows that stay held out are SSA's
-  counts, amounts and averages by type and in total, the OASDI payments total
+  counts, amounts and averages by type, its count of all beneficiaries, the
+  OASDI payments total
   (the engine's 2025 value is CBO's February 2026 baseline figure, which the
   parameter file cites to Table 3-1, row 11, of CBO's fiscal-year budget
   projections, not SSA's calendar-year payments), and the Census population

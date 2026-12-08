@@ -54,9 +54,10 @@ Three rules shape the scorecard:
   only when it sums exactly those columns. Part of a total (one benefit
   type of several that follow the total) is another statistic and held
   out, whatever its growth: a role never depends on the outcome scored.
-  When such a part grows exactly as the total under a method that grows
-  each column by it, its zero error may be a fit to a total that measures
-  that part alone, undeclared, so the row is flagged
+  When such a part grows as the total (within a relative
+  :data:`SAME_SERIES_GROWTH_RTOL`) under a method that grows each column by
+  it, its error of about zero may be a fit to a total that measures that
+  part alone, undeclared, so the row is flagged
   (``same_growth_part_of_total``) for the declaration to be checked.
   Targeted rows are left out of the summary. Only ``held_out`` rows count.
 * **A projection is not an outturn.** An actual says whether it is a
@@ -79,9 +80,9 @@ fit a row by an input, it refuses an input and an actual of the same kind
 that measure one statistic of one series but grow apart; it also refuses a
 quantity whose actuals change kind between the years. Growth corroborates a
 declared identity and never establishes one: when the input a method would
-fit is of one kind (outturn or projection) and grows exactly as an actual
-of the other, the row stays held out and is flagged, since an independent
-forecast can be exactly right. A method that cannot predict a row (a zero
+fit is of one kind (outturn or projection) and grows as an actual of the
+other (within a relative :data:`SAME_SERIES_GROWTH_RTOL`), the row stays
+held out and is flagged, since an independent forecast can be right. A method that cannot predict a row (a zero
 prediction), targeted or not, leaves its summaries incomplete: it is never
 ranked on fewer rows than the others.
 """
@@ -242,6 +243,11 @@ class Filter:
         if self.values is None and self.low is None and self.high is None:
             raise ValueError(f"Filter on {self.column!r} sets no condition.")
         if self.values is not None:
+            if isinstance(self.values, str):
+                raise ValueError(
+                    f"Filter on {self.column!r} values is a collection of allowed "
+                    "values, not one string."
+                )
             object.__setattr__(self, "values", tuple(self.values))
         if self.low is not None and self.high is not None and self.low > self.high:
             raise ValueError(f"Filter on {self.column!r} has low above high.")
@@ -306,21 +312,49 @@ class Quantity:
     def __post_init__(self) -> None:
         if not self.name:
             raise ValueError("Quantity.name must be non-empty.")
+        # Each sequence is read once, so a one-shot iterable is checked as
+        # what is stored. A bare string would read as its characters.
+        for label in ("metrics", "amount_columns", "filters", "count_margin"):
+            if isinstance(getattr(self, label), str):
+                raise ValueError(
+                    f"Quantity {self.name!r} {label} is a sequence, not one string."
+                )
         metrics = tuple(self.metrics)
+        amount_columns = tuple(self.amount_columns)
+        filters = tuple(self.filters)
+        count_margin = tuple(self.count_margin)
+        object.__setattr__(self, "metrics", metrics)
+        object.__setattr__(self, "amount_columns", amount_columns)
+        object.__setattr__(self, "filters", filters)
+        object.__setattr__(self, "count_margin", count_margin)
         if not metrics or len(set(metrics)) != len(metrics):
             raise ValueError(f"Quantity {self.name!r} needs distinct metrics.")
         unknown = sorted(set(metrics) - set(METRICS))
         if unknown:
             raise ValueError(f"Quantity {self.name!r} has unknown metrics {unknown}.")
-        if not self.amount_columns and set(metrics) - {COUNT}:
+        for label, columns in (
+            ("amount_columns", amount_columns),
+            ("count_margin", count_margin),
+        ):
+            if not all(isinstance(column, str) and column for column in columns):
+                raise ValueError(
+                    f"Quantity {self.name!r} {label} holds a value that is not a "
+                    f"column name: {list(columns)}."
+                )
+            # The amount sums each column as often as it is named, while a
+            # total's statistic is a set of columns: a repeat would measure
+            # another statistic under the same names.
+            repeated = sorted({c for c in columns if columns.count(c) > 1})
+            if repeated:
+                raise ValueError(
+                    f"Quantity {self.name!r} names {repeated} more than once in "
+                    f"{label}."
+                )
+        if not amount_columns and set(metrics) - {COUNT}:
             raise ValueError(
                 f"Quantity {self.name!r} scores an amount or average but names "
                 "no amount columns."
             )
-        object.__setattr__(self, "metrics", metrics)
-        object.__setattr__(self, "amount_columns", tuple(self.amount_columns))
-        object.__setattr__(self, "filters", tuple(self.filters))
-        object.__setattr__(self, "count_margin", tuple(self.count_margin))
         if self.count_margin:
             if self.amount_columns:
                 raise ValueError(
@@ -452,6 +486,14 @@ class Source:
             raise BackcastInputError(f"Archive URL {self.archive_url!r} is not https.")
 
 
+def _is_number(value: Any) -> bool:
+    """A real number, not a string or a boolean, which ``float`` would
+    silently accept."""
+    return isinstance(value, (int, float, np.number)) and not isinstance(
+        value, (bool, np.bool_)
+    )
+
+
 def _is_identifier(value: Any) -> bool:
     """A series identifier: a non-empty string with no surrounding spaces,
     never coerced, so a padded copy cannot pass for another series."""
@@ -515,6 +557,20 @@ class Actual:
         object.__setattr__(self, "year", int(self.year))
         if not self.period:
             raise BackcastInputError(f"Actual for {self.quantity!r} has no period.")
+        if not isinstance(self.level_comparable, bool):
+            raise BackcastInputError(
+                f"Actual for {self.quantity!r} has level_comparable "
+                f"{self.level_comparable!r}, not True or False."
+            )
+        if not isinstance(self.values, Mapping):
+            raise BackcastInputError(
+                f"Actual for {self.quantity!r} values maps metrics to numbers."
+            )
+        if not all(_is_number(value) for value in self.values.values()):
+            raise BackcastInputError(
+                f"Actual for {self.quantity!r} {self.year} has a value that is not "
+                "a number (a string or a boolean)."
+            )
         values = {str(metric): float(value) for metric, value in self.values.items()}
         unknown = sorted(set(values) - set(METRICS))
         if unknown:
@@ -594,6 +650,8 @@ def actuals_from_frame(
     declares a year must declare ``year``, and a projected frame (one that
     carries a projection year) is refused: a projection is not an observation.
     """
+    if isinstance(year, bool) or not isinstance(year, (int, np.integer)):
+        raise BackcastInputError(f"The observed year must be an integer: {year!r}.")
     year = int(year)
     projected = [key for key in PROJECTION_YEAR_KEYS if key in frame.metadata]
     if projected:
@@ -713,11 +771,33 @@ class ProjectionInputs:
                     f"ProjectionInputs.{label} is empty or not a series identifier "
                     f"(a non-empty string with no surrounding spaces): {value!r}."
                 )
+        if not all(
+            isinstance(value, Mapping)
+            for value in (self.population, self.column_series, self.series_ids)
+        ):
+            raise BackcastInputError(
+                "population maps years to totals, column_series maps columns "
+                "to series names, and series_ids maps totals to identifiers."
+            )
+        if not all(_is_number(value) for value in self.population.values()):
+            raise BackcastInputError(
+                "Population totals must be numbers, not strings or booleans."
+            )
+        if any(
+            isinstance(year, bool) or not isinstance(year, (int, np.integer))
+            for year in self.population
+        ):
+            raise BackcastInputError(
+                f"Population years must be integers: {sorted(map(repr, self.population))}."
+            )
         population = {
             int(year): float(value) for year, value in self.population.items()
         }
         if any(not math.isfinite(v) or v <= 0 for v in population.values()):
             raise BackcastInputError("Population totals must be finite and positive.")
+        object.__setattr__(
+            self, "column_series", MappingProxyType(dict(self.column_series))
+        )
         series_ids = dict(self.series_ids)
         if any(
             not isinstance(name, str) or not _is_identifier(value)
@@ -747,13 +827,17 @@ class ProjectionInputs:
                 "names are the demographic and population input slots."
             )
         total_columns = self._total_columns(totals)
-        if isinstance(self.projected_inputs, str) or not isinstance(
+        if isinstance(self.projected_inputs, (str, Mapping)) or not isinstance(
             self.projected_inputs, Iterable
         ):
+            # A mapping of flags would read as its keys, its False values
+            # ignored.
             raise BackcastInputError("projected_inputs is a set of input slots.")
-        if not all(isinstance(value, str) for value in self.projected_inputs):
+        # Read once: a one-shot iterable is validated as what is stored.
+        named = tuple(self.projected_inputs)
+        if not all(isinstance(value, str) for value in named):
             raise BackcastInputError("projected_inputs holds a non-string slot.")
-        projected = frozenset(self.projected_inputs)
+        projected = frozenset(named)
         slots = {DEMOGRAPHICS_INPUT, POPULATION_INPUT, *totals, *self.series.indices}
         unknown = sorted(projected - slots)
         if unknown:
@@ -783,9 +867,6 @@ class ProjectionInputs:
         object.__setattr__(self, "population", MappingProxyType(population))
         object.__setattr__(self, "series_ids", MappingProxyType(series_ids))
         object.__setattr__(self, "total_columns", MappingProxyType(total_columns))
-        object.__setattr__(
-            self, "column_series", MappingProxyType(dict(self.column_series))
-        )
 
     def _total_columns(self, totals: set[str]) -> dict[str, frozenset[str]]:
         declared: dict[str, frozenset[str]] = {}
@@ -798,17 +879,25 @@ class ProjectionInputs:
                 raise BackcastInputError(
                     f"total_columns names {name!r}, which is not a total in series."
                 )
-            if (
-                isinstance(columns, str)
-                or not isinstance(columns, Iterable)
-                or not all(isinstance(column, str) for column in columns)
-            ):
+            if isinstance(columns, str) or not isinstance(columns, Iterable):
                 raise BackcastInputError(
                     f"total_columns[{name!r}] is a list of column names."
                 )
-            chosen = frozenset(columns)
-            if not chosen:
+            # Read once: a one-shot iterable is validated as what is stored.
+            listed = tuple(columns)
+            if not all(isinstance(column, str) for column in listed):
+                raise BackcastInputError(
+                    f"total_columns[{name!r}] is a list of column names."
+                )
+            if not listed:
                 raise BackcastInputError(f"total_columns[{name!r}] is empty.")
+            repeated = sorted({c for c in listed if listed.count(c) > 1})
+            if repeated:
+                raise BackcastInputError(
+                    f"total_columns[{name!r}] names {repeated} more than once; a "
+                    "total's statistic sums each column once."
+                )
+            chosen = frozenset(listed)
             strays = sorted(c for c in chosen if self.column_series.get(c) != name)
             if strays:
                 raise BackcastInputError(
@@ -923,9 +1012,20 @@ class ProjectionMethod:
             identifier`` (``{("age", "is_female"): census, ("receives",): ssa}``).
             A count margin takes the series of the smallest margin that
             contains it, and none when those disagree.
-        scales_weights_uniformly: True when every weight grows by one factor.
-            A preserved total then stays preserved under any aggregation (a
-            household amount broadcast to persons), not only its own entity's.
+        scales_weights_uniformly: True when every stored weight, of every
+            entity, grows by the same one factor.
+        scales_columns_uniformly: True when, further, each column mapped to a
+            total is multiplied by one factor on every record, and every
+            record keeps its identity and every person their groups, so no
+            amount moves between records. With ``scales_weights_uniformly``,
+            each column then grows by the same factor under any aggregation
+            (a household amount broadcast to persons) as on its own entity.
+            Uniform weights alone do not ensure that: a method can move
+            amounts, or persons, between households of different sizes and
+            keep their household total. The harness relies on the two only
+            where the weights fix no aggregation multiplier, and then checks
+            them against the base and projected frames; a declaration the
+            frames contradict fits nothing.
         fits_cell_growth: True when the method fits each cell's growth from
             the frame's own base count. False when it fits target-year levels
             (static aging's ``anchor="projection"``): a cell count's growth
@@ -952,8 +1052,49 @@ class ProjectionMethod:
     cells_projected: bool | Mapping[tuple[str, ...], bool] | None = None
     cell_projection: DemographicProjection | None = None
     preserves_each_column: bool = False
+    scales_columns_uniformly: bool = False
 
     def __post_init__(self) -> None:
+        flags = (
+            "preserves_series_totals",
+            "targets_population",
+            "scales_weights_uniformly",
+            "fits_cell_growth",
+            "preserves_each_column",
+            "scales_columns_uniformly",
+        )
+        coerced = [name for name in flags if not isinstance(getattr(self, name), bool)]
+        if coerced:
+            raise ValueError(
+                f"Method {self.name!r} declares {coerced} with values that are not "
+                "True or False; a declaration is never read by truthiness."
+            )
+        if self.reweights_to is not None:
+            if isinstance(self.reweights_to, str):
+                raise ValueError(
+                    f"Method {self.name!r} reweights_to is a sequence of cell "
+                    "columns, not one string."
+                )
+            # Read once: a one-shot iterable is validated as what is stored.
+            cells = tuple(self.reweights_to)
+            if not all(isinstance(cell, str) and cell for cell in cells):
+                raise ValueError(
+                    f"Method {self.name!r} reweights_to holds a value that is not "
+                    f"a column name: {list(cells)}."
+                )
+            repeated = sorted({cell for cell in cells if cells.count(cell) > 1})
+            if repeated:
+                raise ValueError(
+                    f"Method {self.name!r} names cells {repeated} more than once."
+                )
+            object.__setattr__(self, "reweights_to", cells)
+        if self.cells_projected is not None and not isinstance(
+            self.cells_projected, (bool, Mapping)
+        ):
+            raise ValueError(
+                f"Method {self.name!r} cells_projected is True, False or a "
+                f"mapping of margins to them: {self.cells_projected!r}."
+            )
         if self.preserves_each_column and not self.preserves_series_totals:
             raise ValueError(
                 f"Method {self.name!r} preserves each column's total but not "
@@ -991,7 +1132,7 @@ class ProjectionMethod:
         if isinstance(self.cell_series, Mapping):
             margins = {}
             for margin, series in self.cell_series.items():
-                key = (margin,) if isinstance(margin, str) else tuple(margin)
+                key = self._margin(margin, "cell_series", margins)
                 outside = sorted(set(key) - set(self.reweights_to or ()))
                 if not key or outside:
                     raise ValueError(
@@ -1006,27 +1147,74 @@ class ProjectionMethod:
                 margins[key] = series
             object.__setattr__(self, "cell_series", MappingProxyType(margins))
         if isinstance(self.cells_projected, Mapping):
-            flags = {
-                ((key,) if isinstance(key, str) else tuple(key)): bool(flag)
-                for key, flag in self.cells_projected.items()
-            }
-            margins = (
-                set(self.cell_series)
-                if isinstance(self.cell_series, Mapping)
-                else set()
-            )
-            if set(flags) != margins:
+            if not isinstance(self.cell_series, Mapping):
+                raise ValueError(
+                    f"Method {self.name!r} gives cells_projected by margin, but "
+                    "its cell_series names one series for every cell; give one "
+                    "flag."
+                )
+            flags = {}
+            for margin, flag in self.cells_projected.items():
+                key = self._margin(margin, "cells_projected", flags)
+                if not isinstance(flag, bool):
+                    raise ValueError(
+                        f"Method {self.name!r} cells_projected[{key}] is "
+                        f"{flag!r}, not True or False."
+                    )
+                flags[frozenset(key)] = flag
+            margins = {frozenset(key): key for key in self.cell_series}
+            if set(flags) != set(margins):
                 raise ValueError(
                     f"Method {self.name!r} cells_projected names margins "
-                    f"{sorted(flags)}; its cell_series names {sorted(margins)}."
+                    f"{sorted(sorted(key) for key in flags)}; its cell_series "
+                    f"names {sorted(sorted(key) for key in margins)}."
                 )
-            object.__setattr__(self, "cells_projected", MappingProxyType(flags))
+            # Keyed as cell_series names each margin, in whatever order the
+            # flags named its columns.
+            object.__setattr__(
+                self,
+                "cells_projected",
+                MappingProxyType({margins[key]: flags[key] for key in margins}),
+            )
         if self.reweights_to and self.cell_projection is None:
             raise ValueError(
                 f"Method {self.name!r} reweights to its own cells "
                 f"{list(self.reweights_to)}; pass the projection behind them in "
                 "cell_projection, so a count can be shown to be one fitted cell."
             )
+
+    def _margin(
+        self, margin: Any, label: str, seen: Mapping[tuple[str, ...], Any]
+    ) -> tuple[str, ...]:
+        """A margin key as a tuple of column names, refusing one that repeats
+        a column or names the same margin as an earlier key: a margin is a
+        set of columns, so ``"age"`` and ``("age",)``, or ``("age", "sex")``
+        and ``("sex", "age")``, name one margin, and a second key would
+        silently overwrite or contradict the first."""
+        if isinstance(margin, str):
+            key = (margin,)
+        elif isinstance(margin, Iterable):
+            key = tuple(margin)
+        else:
+            raise ValueError(
+                f"Method {self.name!r} names a {label} margin that is not a "
+                f"tuple of column names: {margin!r}."
+            )
+        if not all(isinstance(column, str) and column for column in key):
+            raise ValueError(
+                f"Method {self.name!r} names a {label} margin that is not a "
+                f"tuple of column names: {margin!r}."
+            )
+        if len(set(key)) != len(key):
+            raise ValueError(
+                f"Method {self.name!r} names a {label} margin {key} that repeats "
+                "a column."
+            )
+        if frozenset(key) in {frozenset(other) for other in seen}:
+            raise ValueError(
+                f"Method {self.name!r} names the {label} margin {key} twice."
+            )
+        return key
 
     def cells(self, inputs: ProjectionInputs) -> tuple[str, ...]:
         if self.reweights_to is None:
@@ -1067,6 +1255,7 @@ class ProjectionMethod:
     def _projected(self, margin: tuple[str, ...] | None) -> bool:
         if isinstance(self.cells_projected, Mapping):
             return True if margin is None else self.cells_projected[margin]
+        # A flag, never None, once the method reweights to its own cells.
         return bool(self.cells_projected)
 
     def projection(self, inputs: ProjectionInputs) -> DemographicProjection | None:
@@ -1161,6 +1350,7 @@ def uniform_growth(
         preserves_each_column=per_capita,
         targets_population=True,
         scales_weights_uniformly=True,
+        scales_columns_uniformly=True,
         description=(
             "Weights times total population growth; amounts times series growth"
             + (" per person." if per_capita else " (full aggregate growth).")
@@ -1595,38 +1785,165 @@ def _member_weight_ratio(frame: Frame, group: str) -> float | None:
     return float(ratios[0])
 
 
+def _aggregation_multiplier(
+    frames: Sequence[Frame], quantity: Quantity, column: str
+) -> float | None:
+    """The one factor k by which ``column``'s total on the quantity's entity
+    is k times its total on its own entity, the same in every frame, from the
+    weights alone, or ``None`` when the weights fix none.
+
+    A column on the quantity's own entity has k = 1. A person column summed
+    to a group has k = 1 when, in every frame, each person carries their
+    group's weight. A group column broadcast to persons has k equal to each
+    group's summed person weights over its own weight, when that is one
+    ratio for every group and the same in every frame (single-person groups,
+    say); with groups of varying size there is none. Each frame is measured
+    on its own weights and membership, so a method that moves persons
+    between groups changes k, not the rule. A column that lives on another
+    entity in another frame has none.
+    """
+    owners = {each.column_entity(column) for each in frames}
+    if len(owners) != 1:
+        return None
+    (owner,) = owners
+    person = frames[0].schema.person_entity
+    if owner == quantity.entity:
+        return 1.0
+    if owner == person and all(_weights_nest(each, quantity.entity) for each in frames):
+        return 1.0
+    if quantity.entity == person and owner != person:
+        ratios = [_member_weight_ratio(each, owner) for each in frames]
+        if None not in ratios and all(
+            math.isclose(ratio, ratios[0], rel_tol=1e-9, abs_tol=0.0)
+            for ratio in ratios
+        ):
+            return ratios[0]
+    return None
+
+
+def _one_ratio(old: np.ndarray, new: np.ndarray) -> float | None:
+    """The one factor r with ``new == r * old`` row by row (relative 1e-9),
+    or ``None``. Rows where ``old`` is zero must stay zero; all-zero ``old``
+    fixes no factor and gives ``nan``."""
+    old, new = np.asarray(old, dtype=float), np.asarray(new, dtype=float)
+    if old.shape != new.shape or not np.array_equal(old == 0, new == 0):
+        return None
+    moving = old != 0
+    if not moving.any():
+        return math.nan
+    ratios = new[moving] / old[moving]
+    if not np.allclose(ratios, ratios[0], rtol=1e-9, atol=0.0):
+        return None
+    return float(ratios[0])
+
+
+def _scales_uniformly(frames: Sequence[Frame], column: str) -> bool:
+    """Whether the projected frame is the base frame with every stored weight
+    of every entity times one factor and ``column`` times one factor on
+    every record: the same rows of every entity in the same order, every
+    person in the same groups, ``column`` on the same entity.
+
+    Then any aggregation of the column (a group amount broadcast to its
+    persons, a person amount summed to its groups) grows by the product of
+    the two factors, as its own-entity total does. Equal weight growth alone
+    does not ensure that: a method can move amounts, or persons, between
+    groups of different sizes and keep every own-entity total.
+    """
+    base = frames[0]
+    schema = base.schema
+    owner = base.column_entity(column)
+    for each in frames[1:]:
+        if each.column_entity(column) != owner:
+            return False
+        try:
+            for entity in schema.entities:
+                key = schema.entity_id_column(entity)
+                if not np.array_equal(
+                    base.table(entity)[key].to_numpy(),
+                    each.table(entity)[key].to_numpy(),
+                ):
+                    return False
+            for group in schema.group_entities:
+                key = schema.membership_column(group)
+                if not np.array_equal(
+                    base.person[key].to_numpy(), each.person[key].to_numpy()
+                ):
+                    return False
+        except (KeyError, ValueError):
+            return False
+        if set(base.weighted_entities) != set(each.weighted_entities):
+            return False
+        factors = [
+            _one_ratio(base.weights_for(entity).values, each.weights_for(entity).values)
+            for entity in base.weighted_entities
+        ]
+        if None in factors:
+            return False
+        fixed = [factor for factor in factors if not math.isnan(factor)]
+        if fixed and not all(
+            math.isclose(factor, fixed[0], rel_tol=1e-9, abs_tol=0.0)
+            for factor in fixed
+        ):
+            return False
+        if (
+            _one_ratio(
+                base.table(owner)[column].to_numpy(),
+                each.table(owner)[column].to_numpy(),
+            )
+            is None
+        ):
+            return False
+    return True
+
+
 def _aggregation_preserves(
     method: ProjectionMethod, quantity: Quantity, frames: Sequence[Frame]
 ) -> bool:
-    """Whether summing the quantity's columns to its entity keeps their totals.
+    """Whether the quantity's amount, aggregated to its entity, grows as the
+    preserved total does.
 
-    A column on the quantity's own entity does. A person column summed to a
-    group does when, in the base and the projected frame, every person
-    carries their group's weight. A group column broadcast to persons does
-    under a uniform weight factor, or when every group's person weights sum
-    to one multiple of its weight, the same in both frames (single-person
-    groups, say); with groups of varying size it does not.
+    The method keeps the total on each column's own entity. Aggregation
+    multiplies a column's total by a factor the weights fix
+    (:func:`_aggregation_multiplier`); a factor the same in both frames
+    leaves that column's growth unchanged. Without one, a column keeps its
+    growth only under a method that declares it scales every weight by one
+    factor and every column by one factor on every record
+    (``scales_weights_uniformly`` and ``scales_columns_uniformly``), and
+    whose frames show it (:func:`_scales_uniformly`): uniform weights alone
+    let a method move amounts or persons between groups of different sizes
+    and keep their own-entity totals, while the broadcast total moves. A
+    declaration the frames contradict fits nothing.
+
+    Each column keeping its growth keeps the sum's growth when every column
+    grows by the total (``preserves_each_column``) or the quantity has one
+    column. A method that preserves only the columns' combined total keeps
+    an aggregated sum's growth only when every column carries the same
+    multiplier, which the weights must fix; otherwise columns growing at
+    different rates are reweighted by the aggregation, and the row is held
+    out.
     """
-    if method.scales_weights_uniformly:
-        return True
-    frame = frames[0]
-    person = frame.schema.person_entity
-    for column in quantity.amount_columns:
-        owner = frame.column_entity(column)
-        if owner == quantity.entity:
-            continue
-        if owner == person and all(
-            _weights_nest(each, quantity.entity) for each in frames
-        ):
-            continue
-        if quantity.entity == person and owner != person:
-            ratios = [_member_weight_ratio(each, owner) for each in frames]
-            if None not in ratios and math.isclose(
-                ratios[0], ratios[-1], rel_tol=1e-9, abs_tol=0.0
-            ):
-                continue
+    multipliers = [
+        _aggregation_multiplier(frames, quantity, column)
+        for column in quantity.amount_columns
+    ]
+    unfixed = [
+        column
+        for column, multiplier in zip(quantity.amount_columns, multipliers, strict=True)
+        if multiplier is None
+    ]
+    if unfixed and not (
+        method.scales_weights_uniformly
+        and method.scales_columns_uniformly
+        and all(_scales_uniformly(frames, column) for column in unfixed)
+    ):
         return False
-    return True
+    if method.preserves_each_column or len(multipliers) == 1:
+        return True
+    if unfixed:
+        return False
+    return all(
+        math.isclose(k, multipliers[0], rel_tol=1e-9, abs_tol=0.0) for k in multipliers
+    )
 
 
 def _single_cell(
@@ -1646,6 +1963,35 @@ def _single_cell(
     if int(keep.sum()) != 1:
         return None
     return tuple(cells.loc[keep, list(projection.cells)].iloc[0])
+
+
+def _only_cell_persons(
+    frames: Sequence[Frame],
+    projection: DemographicProjection,
+    quantity: Quantity,
+    cell: tuple[Any, ...],
+) -> bool:
+    """Whether every weighted person the count's filters pass, in every
+    frame, carries ``cell``'s values: then the count is the cell's count.
+
+    The filters select one cell of the projection, but on a frame they can
+    also pass persons whose values are in no projection cell (an age the
+    cells leave out), whose weights a cell fit does not fix. Static aging
+    refuses such a frame (:func:`require_cell_coverage`); another method
+    may not.
+    """
+    columns = list(projection.cells)
+    for frame in frames:
+        person = frame.person
+        if any(column not in person.columns for column in columns):
+            return False
+        keep = frame.resolve_weights(frame.schema.person_entity).values > 0
+        for condition in quantity.filters:
+            keep &= condition.mask(person[condition.column].to_numpy())
+        for column, value in zip(columns, cell, strict=True):
+            if not (person.loc[keep, column].to_numpy() == value).all():
+                return False
+    return True
 
 
 def _cell_growth(
@@ -1688,7 +2034,8 @@ def _fits_input(
     what: str,
 ) -> tuple[bool, bool]:
     """Whether a row whose statistic is an input's own fits its actual, and
-    whether, not fitting, it grows exactly as an input of the other kind.
+    whether, not fitting, it grows as an input of the other kind (within a
+    relative :data:`SAME_SERIES_GROWTH_RTOL`).
 
     Called only once the row is shown to measure the input's statistic: the
     same series, and the population, one fitted cell or exactly the columns
@@ -1728,9 +2075,10 @@ def _role(
 ) -> tuple[str, bool, bool, bool]:
     """Whether ``method`` fits this row by construction, whether it fits the
     row's constituent cells without fitting the row, whether the row, held
-    out, grows exactly as an input of the other kind that it measures, and
-    whether the row, held out as part of a total's statistic, grows exactly
-    as the total under a method that grows each column by it.
+    out, grows as an input of the other kind that it measures, and whether
+    the row, held out as part of a total's statistic, grows as the total
+    under a method that grows each column by it (both within a relative
+    :data:`SAME_SERIES_GROWTH_RTOL`).
 
     It fits the row only when the statistic it fits is the one the row
     scores, and that is decided from declarations, never from the actual's
@@ -1745,12 +2093,14 @@ def _role(
     growth carries the frame's own base composition. An amount is fitted
     when it is the unfiltered sum of exactly the columns a preserved total
     measures (:meth:`ProjectionInputs.statistic_columns`), aggregated to an
-    entity whose weights keep that total; when other columns follow the
-    total too, the method must also grow each column by the total. Part of a
+    entity on which the method keeps the sum's growth
+    (:func:`_aggregation_preserves`); when other columns follow the total
+    too, the method must also grow each column by the total. Part of a
     total's statistic is another statistic, held out; when its actual grows
-    exactly as the total, of the same kind, under such a method, its error
-    is zero by the method's algebra, so it is flagged: the total may measure
-    that part alone, undeclared. ``actuals`` are the
+    as the total (within :data:`SAME_SERIES_GROWTH_RTOL`), of the same kind,
+    under such a method, its error is about zero by the method's algebra, so
+    it is flagged: the total may measure that part alone, undeclared.
+    ``actuals`` are the
     base- and target-year actuals, ``frames`` the base and the projected
     frame.
     """
@@ -1794,6 +2144,10 @@ def _role(
         )
         if cell is None:
             return False, same_kind, alike
+        if not _only_cell_persons(frames, projection, quantity, cell):
+            # The count also takes in persons outside the fitted cell, whose
+            # weights the cell fit does not fix.
+            return False, False, alike
         fitted, cell_alike = _fits_input(
             projected,
             kind,
@@ -1827,8 +2181,9 @@ def _role(
         if set(quantity.amount_columns) != statistic:
             # Part of the total's statistic: another statistic, held out. A
             # method that grows each column by the total predicts the part
-            # at the total's growth, so a part whose actual grows exactly so
-            # scores zero error. That is evidence when the total measures
+            # at the total's growth, so a part whose actual grows so (within
+            # the tolerance) scores an error of about zero. That is evidence
+            # when the total measures
             # every column, and a fit when it measures this part alone and
             # its statistic is undeclared; growth cannot say which, so the
             # row is flagged for the declaration to be checked.
@@ -1981,7 +2336,16 @@ def backcast(
             the wrong year, inputs that miss a year, a quantity column the
             frame lacks, or a filter column with missing values.
     """
+    if any(
+        isinstance(year, bool) or not isinstance(year, (int, np.integer))
+        for year in (base_year, target_year)
+    ):
+        raise BackcastInputError(
+            f"Base and target years must be integers: {base_year!r}, {target_year!r}."
+        )
     base_year, target_year = int(base_year), int(target_year)
+    # Read once: a one-shot iterable is checked and then scored as stored.
+    methods, quantities = tuple(methods), tuple(quantities)
     if target_year <= base_year:
         raise BackcastInputError(
             f"Target year {target_year} must follow base year {base_year}."
@@ -2217,10 +2581,11 @@ def backcast_report(result: BackcastResult) -> dict[str, Any]:
                 "only when it sums "
                 "exactly the columns the total measures (input_series."
                 "total_columns), never by its growth; same_growth_other_kind "
-                "flags a held-out row that grows exactly as an input of the "
-                "other kind that the method grows it by; "
+                "flags a held-out row that grows as an input of the "
+                "other kind that the method grows it by (relative 1e-9); "
                 "same_growth_part_of_total flags a held-out part of a total's "
-                "statistic that grows exactly as the total under a method that "
+                "statistic that grows as the total (relative 1e-9) under a "
+                "method that "
                 "grows each column by it; any unscorable row "
                 "makes the "
                 "method's summaries incomplete"
@@ -2363,13 +2728,13 @@ def backcast_markdown(result: BackcastResult) -> str:
     if len(alike):
         lines += [
             "",
-            "## Held out, growing exactly as an input of the other kind",
+            "## Held out, growing as an input of the other kind",
             "",
             "Each row measures an input's own statistic, but one is an outturn "
             "and the other a projection, so the row is held out. Its actual "
-            "grows exactly as that input: an independent forecast that was "
-            "exactly right, or an input whose vintage is mislabelled. Check its "
-            "provenance before reading the row as evidence.",
+            "grows as that input does (within a relative 1e-9): an independent "
+            "forecast that was right, or an input whose vintage is mislabelled. "
+            "Check its provenance before reading the row as evidence.",
         ]
         for kind, heading, actual in (
             (OUTTURN, "Against outturns", "Actual growth"),
@@ -2382,12 +2747,13 @@ def backcast_markdown(result: BackcastResult) -> str:
     if len(parts):
         lines += [
             "",
-            "## Held out, part of a total growing exactly as the total",
+            "## Held out, part of a total growing as the total",
             "",
             "Each row sums some of the columns that one input total measures, "
             "so it is another statistic and held out. The method grows each "
-            "column by the total, and the actual grows exactly as the total, "
-            "so the error is zero by construction. That is evidence if the "
+            "column by the total, and the actual grows as the total (within a "
+            "relative 1e-9), so the error is about zero by construction. That "
+            "is evidence if the "
             "total measures every column, and a fit if it measures only this "
             "row's: then declare its columns in total_columns.",
         ]

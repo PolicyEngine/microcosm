@@ -1881,6 +1881,21 @@ class EngineOutturn:
     note: str
     columns: tuple[str, ...] = ()
 
+    def __post_init__(self) -> None:
+        if isinstance(self.columns, str):
+            raise ValueError(
+                f"EngineOutturn {self.parameter} columns is a sequence, not one string."
+            )
+        columns = tuple(self.columns)
+        if not all(isinstance(column, str) and column for column in columns):
+            raise ValueError(f"EngineOutturn {self.parameter} names a non-column.")
+        if len(set(columns)) != len(columns):
+            raise ValueError(
+                f"EngineOutturn {self.parameter} names a column more than once; "
+                "a series' statistic sums each column once."
+            )
+        object.__setattr__(self, "columns", columns)
+
     def holds(self, base_year: int, target_year: int) -> bool:
         return self.first_year <= base_year and target_year <= self.last_year
 
@@ -1967,12 +1982,16 @@ def engine_outturn_identities(
     :data:`ENGINE_OUTTURNS` for the installed policyengine-us version (or
     ``engine_version``). An engine total (series identifier under
     :data:`ENGINE_SERIES_PREFIX`) whose parameter holds an outturn over both
-    years takes that series' identifier and leaves ``projected_inputs``: a
-    method grown by it is fitted to the outturn, and its rows are targeted.
-    An entry that names its ``columns`` also declares them as the total's
-    statistic (``total_columns``); a total that does not drive every one of
-    them (one is missing from the frame or follows another total) is not
-    renamed, since no quantity on that frame measures the statistic.
+    years leaves ``projected_inputs``: its values over the pair are that
+    outturn, whatever the frame holds. It also takes the series' identifier,
+    so a method grown by it is fitted to the outturn and its rows are
+    targeted, when the frame binds the series' statistic to it. An entry
+    that names its ``columns`` declares them as the total's statistic
+    (``total_columns``); a total that does not drive every one of them (one
+    is missing from the frame or follows another total) keeps its engine
+    identifier, since no set of columns that follow it on that frame sums
+    the statistic, so it fits no row; it is reported as an outturn all the
+    same.
     Every other engine total stays a projection, however closely its growth
     matches an actual's.
 
@@ -2006,6 +2025,7 @@ def engine_outturn_identities(
             "series."
         )
     renamed: dict[str, EngineOutturn] = {}
+    unbound: dict[str, tuple[EngineOutturn, list[str]]] = {}
     for name, parameter in sorted(engine.items()):
         held = [
             outturn
@@ -2024,7 +2044,13 @@ def engine_outturn_identities(
         follows = {c for c, s in chosen.column_series.items() if s == name}
         if set(outturn.columns) <= follows:
             renamed[name] = outturn
-    if not renamed:
+        else:
+            # The parameter holds the outturn whatever this frame holds, so
+            # the total is an outturn; with the columns that follow it on
+            # this frame not summing the series' statistic, it keeps its
+            # engine identifier and fits no row.
+            unbound[name] = (outturn, sorted(set(outturn.columns) - follows))
+    if not renamed and not unbound:
         return chosen
     statistics = {
         name: frozenset(outturn.columns)
@@ -2080,7 +2106,7 @@ def engine_outturn_identities(
             name: renamed[name].series if name in renamed else series_id
             for name, series_id in chosen.series_ids.items()
         },
-        projected_inputs=chosen.projected_inputs - set(renamed),
+        projected_inputs=chosen.projected_inputs - set(renamed) - set(unbound),
         total_columns=MappingProxyType(
             {
                 **chosen.total_columns,
@@ -2094,9 +2120,18 @@ def engine_outturn_identities(
         source=chosen.source
         + "; "
         + "; ".join(
-            f"{name} holds {outturn.series} over {base_year}-{target_year} "
-            f"(policyengine-us {version}: {outturn.note})"
-            for name, outturn in sorted(renamed.items())
+            [
+                f"{name} holds {outturn.series} over {base_year}-{target_year} "
+                f"(policyengine-us {version}: {outturn.note})"
+                for name, outturn in sorted(renamed.items())
+            ]
+            + [
+                f"{name} holds {outturn.series} over {base_year}-{target_year} "
+                f"(policyengine-us {version}: {outturn.note}), an outturn kept "
+                f"under its engine identifier: {missing}, which its statistic "
+                "sums, do not follow it on this frame, so it fits no row"
+                for name, (outturn, missing) in sorted(unbound.items())
+            ]
         ),
     )
 
@@ -2142,10 +2177,18 @@ def us_methods(
                 f"Variant {spec!r} must read NAME:key=value[,key=value]."
             )
         settings = dict(STATIC_AGING_SETTINGS)
+        given: set[str] = set()
         for option in options.split(","):
             key, equals, value = option.partition("=")
-            if not equals or not key:
+            if not equals or not key.strip():
                 raise BackcastInputError(f"Variant option {option!r} is not key=value.")
+            if key.strip() in given:
+                # A repeat would keep the last value silently; ``anchor``
+                # decides whether cell counts are targeted.
+                raise BackcastInputError(
+                    f"Variant {spec!r} sets {key.strip()!r} more than once."
+                )
+            given.add(key.strip())
             settings[key.strip()] = _option_value(value.strip())
         methods.append(static_aging_method(name, **settings))
     return methods

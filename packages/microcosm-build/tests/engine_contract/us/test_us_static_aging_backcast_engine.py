@@ -176,10 +176,13 @@ def test_engine_outturns_registry_matches_the_installed_parameters(system) -> No
             ), year
 
     # An entry that declares the columns its series measures names engine
-    # variables that uprate by its parameter (the dataset's override first,
-    # as the engine extends a dataset), so those columns follow the total the
-    # entry renames.
-    from microcosm.frame.adapters.policyengine_us import _dataset_uprating_path
+    # variables that follow its parameter, so those columns follow the total
+    # the entry renames. They are resolved as the engine series are
+    # (uprating_series: the dataset's override first, as the engine extends
+    # a dataset, then a per-capita path to the total it derives from), since
+    # per-capita uprating rewrites each variable's uprating path to
+    # ``<total>_per_capita`` when the system loads.
+    from microcosm.frame.adapters.policyengine_us import uprating_series
 
     declared = [entry for entry in entries if entry.columns]
     assert {entry.parameter for entry in declared} == {
@@ -187,9 +190,12 @@ def test_engine_outturns_registry_matches_the_installed_parameters(system) -> No
         "calibration.gov.irs.soi.employment_income",
     }
     for entry in declared:
-        for column in entry.columns:
-            path = _dataset_uprating_path(system, column)
-            assert path == entry.parameter, (column, path)
+        _, _, mapping = uprating_series(
+            entry.columns, (entry.first_year,), system=system
+        )
+        assert {
+            column: mapping.get(column) for column in entry.columns
+        } == dict.fromkeys(entry.columns, entry.parameter), entry
 
     # After its last SOI year, the SOI Social Security total grows by the CBO
     # parameter, so over the registered span it grows as SSA's payments.

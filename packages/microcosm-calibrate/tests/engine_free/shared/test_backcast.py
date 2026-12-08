@@ -483,7 +483,7 @@ def test_part_of_a_total_is_held_out_whatever_its_growth():
         row = _row(result, "uniform_aggregate", quantity, AMOUNT)
         assert not row["same_growth_part_of_total"]
     markdown = backcast_markdown(result)
-    section = markdown.split("## Held out, part of a total growing exactly", 1)[1]
+    section = markdown.split("## Held out, part of a total growing as the total", 1)[1]
     assert "| type_b |" in section.split("\n## ")[0]
     assert "| type_a |" not in section.split("\n## ")[0]
     # Declared to measure type_b alone, the total fits it: targeted, unflagged.
@@ -497,7 +497,7 @@ def test_part_of_a_total_is_held_out_whatever_its_growth():
     row = _row(declared, "uniform_per_capita", "type_b", AMOUNT)
     assert row["role"] == TARGETED
     assert not row["same_growth_part_of_total"]
-    assert "part of a total growing exactly" not in backcast_markdown(declared)
+    assert "part of a total growing as the total" not in backcast_markdown(declared)
     assert inputs.statistic_columns("all") == {"benefit", "benefit_b"}
     assert inputs.described()["total_columns"] == {"all": ["benefit", "benefit_b"]}
 
@@ -1178,6 +1178,373 @@ def test_a_group_total_broadcast_to_persons_is_fitted_when_group_sizes_agree(
     assert _row(result, "uniform_per_capita", "per_household", AMOUNT)["role"] == (
         TARGETED
     )
+    # Uniform growth scales every weight by one factor and every column by
+    # one factor on every record, so the broadcast amount keeps the total's
+    # growth whatever the sizes.
+    uniform = _row(result, "uniform_per_capita", "per_person", AMOUNT)
+    assert uniform["role"] == TARGETED
+    assert uniform["log_growth_error"] == pytest.approx(0.0, abs=1e-9)
+
+
+def _project_household_benefit(values, person_factor=1.0):
+    """A method that keeps every weight and sets the household benefit to
+    ``values``, scaling the person benefit by ``person_factor``."""
+
+    def project(frame, base_year, target_year, inputs):  # noqa: ARG001
+        household = frame.table("household").copy()
+        household["household_benefit"] = values(household["household_benefit"])
+        person = frame.person.copy()
+        person["benefit"] = person["benefit"] * person_factor
+        return Frame(
+            {"person": person, "household": household},
+            frame.schema,
+            {"household": frame.weights_for("household")},
+            metadata={**frame.metadata, "projection_year": target_year},
+        )
+
+    return project
+
+
+def _broadcast_case(sizes, benefits, person_benefit=0.0):
+    frame = _household_frame(sizes)
+    household = frame.table("household").copy()
+    household["household_benefit"] = np.asarray(benefits, dtype=float)
+    person = frame.person.copy()
+    person["benefit"] = person_benefit
+    frame = Frame(
+        {"person": person, "household": household},
+        SCHEMA,
+        {
+            "household": Weights(
+                values=np.ones(len(household)), kind=WeightKind.CALIBRATED
+            )
+        },
+    )
+    return frame
+
+
+def test_uniform_weights_alone_do_not_keep_a_broadcast_amount():
+    """Round six's counterexample. Two households, of one and two persons,
+    each get 100; a method keeps every weight and moves the second
+    household's benefit to the first. The household total stays 200, so the
+    method preserves it, and its weights grow by one factor (1). Broadcast
+    to persons, the amount falls from 300 to 200: a real prediction error,
+    which only a method that also scales each column by one factor on every
+    record rules out. So the row is held out unless the method says it
+    does, and the error is scored."""
+    frame = _broadcast_case([1, 2], [100.0, 100.0])
+    inputs = ProjectionInputs(
+        demographics=_demographics(frame, {}),
+        population={BASE: 1_000.0, TARGET: 1_000.0},
+        series=SeriesProjection(totals={"hh": {BASE: 200.0, TARGET: 200.0}}),
+        column_series={"household_benefit": "hh"},
+        vintage=REALIZED,
+        demographics_series=SYNTHETIC,
+        population_series=SYNTHETIC,
+        series_ids={"hh": SYNTHETIC},
+    )
+    per_person = Quantity(
+        "per_person", "synthetic", "person", (AMOUNT,), ("household_benefit",)
+    )
+    per_household = Quantity(
+        "per_household", "synthetic", "household", (AMOUNT,), ("household_benefit",)
+    )
+    moves = ProjectionMethod(
+        name="moves",
+        project=_project_household_benefit(lambda b: pd.Series([200.0, 0.0])),
+        preserves_series_totals=True,
+        preserves_each_column=True,
+        scales_weights_uniformly=True,
+    )
+    actuals = _actuals(
+        frame,
+        (per_person, per_household),
+        {("per_person", AMOUNT): 1.0, ("per_household", AMOUNT): 1.0},
+    )
+    result = _run(
+        frame,
+        inputs,
+        actuals,
+        methods=(moves, uniform_growth()),
+        quantities=(per_person, per_household),
+    )
+    held = _row(result, "moves", "per_person", AMOUNT)
+    assert held["role"] == HELD_OUT
+    assert held["predicted_growth"] == pytest.approx(2 / 3)
+    assert held["log_growth_error"] == pytest.approx(math.log(2 / 3))
+    assert not held["same_growth_part_of_total"]
+    assert _row(result, "moves", "per_household", AMOUNT)["role"] == TARGETED
+    # Uniform growth scales each column on every record: targeted.
+    assert _row(result, "uniform_per_capita", "per_person", AMOUNT)["role"] == (
+        TARGETED
+    )
+    assert uniform_growth().scales_columns_uniformly
+    assert not static_aging_method().scales_columns_uniformly
+
+
+def _moved_case():
+    """Households of one and two persons with household benefits 50 and
+    100, both in one total ``hh``; unit household weights."""
+    frame = _broadcast_case([1, 2], [50.0, 100.0])
+    inputs = ProjectionInputs(
+        demographics=_demographics(frame, {}),
+        population={BASE: 1_000.0, TARGET: 1_000.0},
+        series=SeriesProjection(totals={"hh": {BASE: 150.0, TARGET: 150.0}}),
+        column_series={"household_benefit": "hh"},
+        vintage=REALIZED,
+        demographics_series=SYNTHETIC,
+        population_series=SYNTHETIC,
+        series_ids={"hh": SYNTHETIC},
+    )
+    return frame, inputs
+
+
+def _claims_uniform(name, project):
+    return ProjectionMethod(
+        name=name,
+        project=project,
+        preserves_series_totals=True,
+        preserves_each_column=True,
+        scales_weights_uniformly=True,
+        scales_columns_uniformly=True,
+    )
+
+
+def test_the_uniform_scaling_shortcut_is_checked_against_the_frames():
+    """Where the weights fix no aggregation multiplier, the harness relies
+    on a method's word that it scales every weight and every column by one
+    factor, and checks it: a method that keeps every weight and every
+    household's benefit but moves a person into the other household, one
+    that grows person and household weights by different factors, or one
+    that moves the column to another entity, keeps its own-entity total and
+    still changes the aggregated amount. Each row is held out with its real
+    error; uniform growth passes the check and stays targeted."""
+    frame, inputs = _moved_case()
+    per_person = Quantity(
+        "per_person", "synthetic", "person", (AMOUNT,), ("household_benefit",)
+    )
+    per_household = Quantity(
+        "per_household", "synthetic", "household", (AMOUNT,), ("household_benefit",)
+    )
+
+    def moves_person(frame, base_year, target_year, inputs):  # noqa: ARG001
+        person = frame.person.copy()
+        person.loc[2, "person_household_id"] = 0
+        return Frame(
+            {"person": person, "household": frame.table("household")},
+            frame.schema,
+            {"household": frame.weights_for("household")},
+            metadata={**frame.metadata, "projection_year": target_year},
+        )
+
+    def weights_by_entity(frame, base_year, target_year, inputs):  # noqa: ARG001
+        return Frame(
+            {entity: frame.table(entity) for entity in frame.entities},
+            frame.schema,
+            {
+                "household": frame.weights_for("household"),
+                "person": Weights(
+                    values=1.5 * frame.resolve_weights("person").values,
+                    kind=WeightKind.CALIBRATED,
+                ),
+            },
+            metadata={**frame.metadata, "projection_year": target_year},
+        )
+
+    def moves_column(frame, base_year, target_year, inputs):  # noqa: ARG001
+        person = frame.person.copy()
+        person["household_benefit"] = [50.0, 50.0, 50.0]
+        household = frame.table("household").drop(columns="household_benefit")
+        return Frame(
+            {"person": person, "household": household},
+            frame.schema,
+            {"household": frame.weights_for("household")},
+            metadata={**frame.metadata, "projection_year": target_year},
+        )
+
+    two_weights = Frame(
+        {entity: frame.table(entity) for entity in frame.entities},
+        frame.schema,
+        {
+            "household": frame.weights_for("household"),
+            "person": frame.resolve_weights("person"),
+        },
+    )
+    for base, method, quantity, growth in (
+        (frame, _claims_uniform("moves_person", moves_person), per_person, 200 / 250),
+        (
+            two_weights,
+            _claims_uniform("weights_by_entity", weights_by_entity),
+            per_person,
+            1.5,
+        ),
+        (frame, _claims_uniform("moves_column", moves_column), per_household, 1.0),
+    ):
+        ran = _run(
+            base,
+            inputs,
+            _actuals(base, (quantity,), {(quantity.name, AMOUNT): 1.0}),
+            methods=(method, uniform_growth()),
+            quantities=(quantity,),
+        )
+        row = _row(ran, method.name, quantity.name, AMOUNT)
+        # Moved to persons, the column sums back to 50 + 100 per household,
+        # as before: no error this time, but nothing in the method fixed it.
+        assert row["role"] == HELD_OUT, method.name
+        assert row["predicted_growth"] == pytest.approx(growth)
+        assert _row(ran, "uniform_per_capita", quantity.name, AMOUNT)["role"] == (
+            TARGETED
+        )
+
+
+def test_a_cell_count_takes_in_no_person_outside_the_cell():
+    """A count whose filters select one projection cell is fitted only when
+    every person it counts is in that cell. Here the cells are ages 30 and
+    70 and the frame also holds persons aged 50, whom the filter "40 and
+    over" counts; a method that fits each cell's growth from the frame's
+    own count and doubles the 50-year-olds' weights predicts the count to
+    grow by (4 + 3.9) / 5 = 1.58, not the cell's 1.3, so the row is held out
+    with that error. "60 and over" counts only the cell and is fitted."""
+    ages = np.array([30, 30, 50, 50, 70, 70, 70])
+    person = pd.DataFrame(
+        {
+            "person_id": np.arange(len(ages), dtype="int64"),
+            "person_household_id": np.arange(len(ages), dtype="int64"),
+            "age": ages,
+            "is_female": np.zeros(len(ages), dtype=bool),
+            "benefit": np.zeros(len(ages)),
+        }
+    )
+    household = pd.DataFrame({"household_id": np.arange(len(ages), dtype="int64")})
+    frame = Frame(
+        {"person": person, "household": household},
+        SCHEMA,
+        {"household": Weights(values=np.ones(len(ages)), kind=WeightKind.CALIBRATED)},
+    )
+    counts = pd.DataFrame(
+        {
+            "age": [30, 70, 30, 70],
+            "count": [2.0, 3.0, 2.0, 3.9],
+            "year": [BASE, BASE, TARGET, TARGET],
+        }
+    )
+    projection = DemographicProjection(
+        counts=counts, cells=("age",), source="synthetic"
+    )
+    inputs = ProjectionInputs(
+        demographics=projection,
+        population={BASE: 1_000.0, TARGET: 1_000.0},
+        vintage=REALIZED,
+        demographics_series=SYNTHETIC,
+        population_series=SYNTHETIC,
+    )
+
+    def fits_cells(frame, base_year, target_year, inputs):  # noqa: ARG001
+        factor = np.select([ages == 70, ages == 50], [1.3, 2.0], 1.0)
+        return Frame(
+            {entity: frame.table(entity) for entity in frame.entities},
+            frame.schema,
+            {
+                "household": Weights(
+                    values=frame.weights_for("household").values * factor,
+                    kind=WeightKind.CALIBRATED,
+                )
+            },
+            metadata={**frame.metadata, "projection_year": target_year},
+        )
+
+    method = ProjectionMethod(name="fits_cells", project=fits_cells, reweights_to=None)
+    over_40 = Quantity(
+        "over_40",
+        "synthetic",
+        "person",
+        (COUNT,),
+        filters=(Filter("age", low=40),),
+        count_margin=("age",),
+    )
+    over_60 = replace(over_40, name="over_60", filters=(Filter("age", low=60),))
+    quantities = (over_40, over_60)
+    actuals = _actuals(
+        frame, quantities, {("over_40", COUNT): 1.3, ("over_60", COUNT): 1.3}
+    )
+    result = _run(frame, inputs, actuals, methods=(method,), quantities=quantities)
+    held = _row(result, "fits_cells", "over_40", COUNT)
+    assert held["role"] == HELD_OUT
+    assert held["predicted_growth"] == pytest.approx((4 + 3.9) / 5)
+    assert not held["constituents_fitted"]
+    fitted = _row(result, "fits_cells", "over_60", COUNT)
+    assert fitted["role"] == TARGETED
+    assert fitted["log_growth_error"] == pytest.approx(0.0, abs=1e-9)
+
+
+@pytest.mark.parametrize(
+    ("sizes", "role"),
+    [([1, 1, 1, 1], TARGETED), ([2, 2, 2, 2], HELD_OUT)],
+    ids=["single_person", "all_pairs"],
+)
+def test_a_totals_only_method_needs_one_multiplier_across_columns(sizes, role):
+    """A method that keeps only a total's combined growth can grow its
+    columns at different rates. Summed on one entity, a person column counts
+    once and a household column broadcast to persons once per member, so
+    the aggregation reweights the columns and the sum's growth moves away
+    from the total's unless every column carries the same multiplier (single
+    persons). With pairs the row is held out, and its error is real."""
+    frame = _broadcast_case(sizes, [100.0, 100.0, 100.0, 100.0], person_benefit=50.0)
+    person_total = 50.0 * sum(sizes)
+    household_total = 400.0
+    total = person_total + household_total
+    # Persons grow 1.2; households so that the total grows 1.1.
+    household_factor = (1.1 * total - 1.2 * person_total) / household_total
+    inputs = ProjectionInputs(
+        demographics=_demographics(frame, {}),
+        population={BASE: 1_000.0, TARGET: 1_000.0},
+        series=SeriesProjection(totals={"all": {BASE: total, TARGET: 1.1 * total}}),
+        column_series={"benefit": "all", "household_benefit": "all"},
+        vintage=REALIZED,
+        demographics_series=SYNTHETIC,
+        population_series=SYNTHETIC,
+        series_ids={"all": SYNTHETIC},
+    )
+    both = Quantity(
+        "both", "synthetic", "person", (AMOUNT,), ("benefit", "household_benefit")
+    )
+    totals_only = ProjectionMethod(
+        name="totals_only",
+        project=_project_household_benefit(
+            lambda b: b * household_factor, person_factor=1.2
+        ),
+        preserves_series_totals=True,
+        scales_weights_uniformly=True,
+        scales_columns_uniformly=True,
+    )
+    actuals = _actuals(frame, (both,), {("both", AMOUNT): 1.1})
+    row = _row(
+        _run(frame, inputs, actuals, methods=(totals_only,), quantities=(both,)),
+        "totals_only",
+        "both",
+        AMOUNT,
+    )
+    assert row["role"] == role
+    if role == TARGETED:
+        assert row["log_growth_error"] == pytest.approx(0.0, abs=1e-9)
+    else:
+        assert abs(row["log_growth_error"]) > 1e-3
+    # Growing each column by the total, the same method keeps the sum's
+    # growth under any multipliers.
+    each = replace(
+        totals_only,
+        name="each",
+        preserves_each_column=True,
+        project=_project_household_benefit(lambda b: b * 1.1, person_factor=1.1),
+    )
+    fitted = _row(
+        _run(frame, inputs, actuals, methods=(each,), quantities=(both,)),
+        "each",
+        "both",
+        AMOUNT,
+    )
+    assert fitted["role"] == TARGETED
+    assert fitted["log_growth_error"] == pytest.approx(0.0, abs=1e-9)
 
 
 def test_inputs_and_methods_must_name_their_series():
@@ -1257,6 +1624,232 @@ def test_inputs_and_methods_must_name_their_series():
     assert uniform_growth().preserves_each_column
     assert not uniform_growth(per_capita=False).preserves_each_column
     assert static_aging_method().preserves_each_column
+
+
+def test_declarations_are_read_once_and_never_by_truthiness():
+    """A one-shot iterable is validated as what is stored, not consumed by
+    the check and stored empty; a flag is True or False, never a truthy
+    string; and a margin named twice ("age" and ("age",)) is refused, not
+    overwritten."""
+    frame, inputs, _ = _small_case()
+    with pytest.raises(BackcastInputError, match="Realized inputs are outturns"):
+        replace(inputs, projected_inputs=iter([DEMOGRAPHICS_INPUT]))
+    with pytest.raises(BackcastInputError, match="leaves out"):
+        replace(inputs, vintage=FORECAST, projected_inputs=iter([DEMOGRAPHICS_INPUT]))
+    mixed = replace(inputs, vintage=MIXED, projected_inputs=iter([DEMOGRAPHICS_INPUT]))
+    assert mixed.projected_inputs == {DEMOGRAPHICS_INPUT}
+    declared = replace(inputs, total_columns={"benefit_total": iter(["benefit"])})
+    assert declared.statistic_columns("benefit_total") == {"benefit"}
+    with pytest.raises(BackcastInputError, match="more than once"):
+        replace(inputs, total_columns={"benefit_total": ["benefit", "benefit"]})
+    for year in (2023.0, "2023", True):
+        with pytest.raises(BackcastInputError, match="must be integers"):
+            replace(inputs, population={year: 1_000.0, TARGET: 1_000.0})
+    with pytest.raises(BackcastInputError, match="level_comparable"):
+        Actual(
+            "people",
+            BASE,
+            "calendar_year",
+            {COUNT: 1.0},
+            SOURCE,
+            level_comparable="false",
+            series=SYNTHETIC,
+            kind=OUTTURN,
+        )
+    for flag in (
+        "preserves_series_totals",
+        "targets_population",
+        "scales_weights_uniformly",
+        "fits_cell_growth",
+        "preserves_each_column",
+        "scales_columns_uniformly",
+    ):
+        for value in ("false", 1, None):
+            with pytest.raises(ValueError, match="not True or False"):
+                ProjectionMethod(name="flag", project=lambda *a: a[0], **{flag: value})
+    cells = _demographics(frame, {}, ("age",))
+    own = {
+        "name": "own",
+        "project": lambda *a: a[0],
+        "reweights_to": ("age",),
+        "cell_projection": cells,
+    }
+    for bad, message in (
+        ({"cell_series": SYNTHETIC, "cells_projected": "false"}, "True, False or"),
+        (
+            {"cell_series": {("age",): SYNTHETIC}, "cells_projected": {"age": "no"}},
+            "not True or False",
+        ),
+        (
+            {
+                "cell_series": {"age": SYNTHETIC, ("age",): "synthetic.other"},
+                "cells_projected": {"age": False},
+            },
+            "margin \\('age',\\) twice",
+        ),
+        (
+            {
+                "cell_series": {("age",): SYNTHETIC},
+                "cells_projected": {"age": False, ("age",): True},
+            },
+            "margin \\('age',\\) twice",
+        ),
+        (
+            {"cell_series": {("age", "age"): SYNTHETIC}, "cells_projected": True},
+            "repeats a column",
+        ),
+        (
+            {
+                "reweights_to": ("age", "age"),
+                "cell_series": SYNTHETIC,
+                "cells_projected": False,
+            },
+            "more than once",
+        ),
+    ):
+        with pytest.raises(ValueError, match=message):
+            ProjectionMethod(**{**own, **bad})
+    method = ProjectionMethod(
+        **{
+            **own,
+            "reweights_to": iter(["age"]),
+            "cell_series": SYNTHETIC,
+            "cells_projected": False,
+        }
+    )
+    assert method.reweights_to == ("age",)
+    assert method.fitted_cells(inputs, ("age",)) == (SYNTHETIC, False)
+
+
+def test_a_repeated_column_is_another_statistic_and_refused():
+    """A quantity summing ("benefit", "benefit_b", "benefit_b") counts
+    ``benefit_b`` twice, while the total's statistic is the set of its
+    columns: compared as sets the two would look alike, and the repeat could
+    be targeted, or refused for disagreeing with the total. Repeats are
+    refused wherever columns are named, iterators included."""
+    for columns in (
+        ("benefit", "benefit_b", "benefit_b"),
+        iter(["benefit", "benefit_b", "benefit_b"]),
+    ):
+        with pytest.raises(ValueError, match="more than once in amount_columns"):
+            Quantity("twice", "synthetic", "person", (AMOUNT,), columns)
+    with pytest.raises(ValueError, match="more than once in count_margin"):
+        Quantity("twice", "synthetic", "person", (COUNT,), count_margin=("age", "age"))
+    with pytest.raises(ValueError, match="names no amount columns"):
+        Quantity("empty", "synthetic", "person", (AMOUNT,), iter([]))
+    assert Quantity(
+        "once", "synthetic", "person", (AMOUNT,), iter(["benefit", "benefit_b"])
+    ).amount_columns == ("benefit", "benefit_b")
+    # A bare string would read as its characters.
+    for label in ("amount_columns", "metrics"):
+        given = {"amount_columns": ("benefit",), "metrics": (AMOUNT,), label: "ab"}
+        with pytest.raises(ValueError, match=f"{label} is a sequence, not one"):
+            Quantity("bare", "synthetic", "person", **given)
+    with pytest.raises(ValueError, match="count_margin is a sequence, not one"):
+        Quantity("bare", "synthetic", "person", (COUNT,), count_margin="age")
+    with pytest.raises(ValueError, match="not a column name"):
+        Quantity("odd", "synthetic", "person", (AMOUNT,), ("benefit", 3))
+    with pytest.raises(ValueError, match="not one string"):
+        Filter("state", values="CA")
+    assert Filter("state", values=iter(["CA"])).values == ("CA",)
+
+
+def test_margins_are_sets_of_columns_in_any_order():
+    """A method's margin is a set of columns: ("age", "is_female") and
+    ("is_female", "age") name one margin, so naming both is refused, and a
+    flag keyed in the other order is matched to the margin its cell_series
+    names. A flag mapping needs a series mapping, and a margin key must be
+    column names."""
+    frame, inputs, _ = _small_case()
+    cells = ("age", "is_female")
+    own = {
+        "name": "own",
+        "project": lambda *a: a[0],
+        "reweights_to": cells,
+        "cell_projection": _demographics(frame, {}, cells),
+    }
+    with pytest.raises(ValueError, match="twice"):
+        ProjectionMethod(
+            **own,
+            cell_series={cells: SYNTHETIC, ("is_female", "age"): "synthetic.other"},
+            cells_projected=True,
+        )
+    with pytest.raises(ValueError, match="twice"):
+        ProjectionMethod(
+            **own,
+            cell_series={cells: SYNTHETIC},
+            cells_projected={cells: True, ("is_female", "age"): False},
+        )
+    method = ProjectionMethod(
+        **own,
+        cell_series={cells: SYNTHETIC},
+        cells_projected={("is_female", "age"): True},
+    )
+    assert dict(method.cells_projected) == {cells: True}
+    assert method.fitted_cells(inputs, ("age",)) == (SYNTHETIC, True)
+    with pytest.raises(ValueError, match="cells_projected by margin"):
+        ProjectionMethod(**own, cell_series=SYNTHETIC, cells_projected={cells: True})
+    with pytest.raises(ValueError, match="not a tuple of column names"):
+        ProjectionMethod(**own, cell_series={5: SYNTHETIC}, cells_projected=True)
+    with pytest.raises(ValueError, match="reweights_to is a sequence of cell"):
+        ProjectionMethod(
+            **{**own, "reweights_to": "age"},
+            cell_series=SYNTHETIC,
+            cells_projected=False,
+        )
+
+
+def test_inputs_actuals_and_years_are_typed_not_coerced():
+    """A string, a boolean or a float is not read as a number or a year: a
+    total of "1000" or True, a year of 2023.9, a mapping of flags where a set
+    of slots belongs, or a list where a mapping belongs is refused, not
+    coerced. One-shot iterables of methods and quantities are scored as
+    given."""
+    frame, inputs, actuals = _small_case()
+    for slots in ({DEMOGRAPHICS_INPUT: True}, DEMOGRAPHICS_INPUT, 3):
+        with pytest.raises(BackcastInputError, match="set of input slots"):
+            replace(inputs, projected_inputs=slots)
+    for total in ("1000", True):
+        with pytest.raises(BackcastInputError, match="must be numbers"):
+            replace(inputs, population={BASE: total, TARGET: 1_000.0})
+    with pytest.raises(BackcastInputError, match="series_ids maps totals"):
+        replace(inputs, series_ids=[("benefit_total", SYNTHETIC)])
+    with pytest.raises(BackcastInputError, match="column_series maps columns"):
+        replace(inputs, column_series=[("benefit", "benefit_total")])
+    actual = {
+        "quantity": "people",
+        "year": BASE,
+        "period": "calendar_year",
+        "source": SOURCE,
+        "series": SYNTHETIC,
+        "kind": OUTTURN,
+    }
+    for values in ({COUNT: "1"}, {COUNT: True}):
+        with pytest.raises(BackcastInputError, match="not a number"):
+            Actual(**actual, values=values)
+    with pytest.raises(BackcastInputError, match="maps metrics to numbers"):
+        Actual(**actual, values=[1.0])
+    for year in (2023.9, True, "2023"):
+        with pytest.raises(BackcastInputError, match="must be an integer"):
+            actuals_from_frame(
+                frame,
+                (OLD,),
+                year=year,
+                period="calendar_year",
+                series=SYNTHETIC,
+                source=SOURCE,
+            )
+        with pytest.raises(BackcastInputError, match="must be integers"):
+            _run(frame, inputs, actuals, base_year=year)
+    given = _run(frame, inputs, actuals)
+    once = _run(
+        frame,
+        inputs,
+        actuals,
+        methods=iter([uniform_growth()]),
+        quantities=iter([OLD]),
+    )
+    pd.testing.assert_frame_equal(once.table, given.table)
 
 
 # --------------------------------------------------------------------------
@@ -1596,18 +2189,20 @@ def test_a_projected_input_never_fits_the_outturn():
         assert row["same_growth_other_kind"]
         assert row["log_growth_error"] == pytest.approx(0.0, abs=1e-9)
     flagged = _run(frame, forecast, actuals, quantities=(RECIPIENTS,))
-    assert "## Held out, growing exactly as an input of the other kind" in (
+    assert "## Held out, growing as an input of the other kind" in (
         backcast_markdown(flagged)
     )
 
     def flagged_section(result):
         markdown = backcast_markdown(result)
-        return markdown.split("## Held out, growing exactly", 1)[1].split("\n## ")[0]
+        return markdown.split("## Held out, growing as an input", 1)[1].split("\n## ")[
+            0
+        ]
 
     # Flagged rows are listed by comparator kind, as targeted rows are.
     assert "### Against outturns" in flagged_section(flagged)
     assert "### Against projections" not in flagged_section(flagged)
-    assert "growing exactly as an input" not in backcast_markdown(
+    assert "growing as an input of the other kind" not in backcast_markdown(
         _run(frame, forecast, revised, quantities=(RECIPIENTS,))
     )
     # The population branch alike: a projected population that grows exactly
@@ -1799,7 +2394,7 @@ def test_a_targeted_row_is_never_flagged():
     row = _row(result, "population_and_cell", "people", COUNT)
     assert row["role"] == TARGETED
     assert not row["same_growth_other_kind"]
-    assert "growing exactly as an input" not in backcast_markdown(result)
+    assert "growing as an input of the other kind" not in backcast_markdown(result)
 
 
 def test_method_owned_cells_carry_their_own_vintage():

@@ -696,6 +696,38 @@ def test_methods_and_variants_are_named_and_checked():
         us.us_methods([], ["tight"])
     with pytest.raises(BackcastInputError, match="not key=value"):
         us.us_methods([], ["tight:max_weight_ratio"])
+    # A repeat would keep the last value silently, and ``anchor`` decides
+    # whether cell counts are targeted.
+    with pytest.raises(BackcastInputError, match="'anchor' more than once"):
+        us.us_methods([], ['tight:anchor="frame",anchor="projection"'])
+    with pytest.raises(BackcastInputError, match="not key=value"):
+        us.us_methods([], ["tight: =2"])
+
+
+def test_an_engine_outturn_names_each_column_once():
+    """An outturn's columns are its statistic, a set: a bare string would
+    read as its characters, and a repeat or a non-column would measure
+    something else."""
+    given = {
+        "parameter": SS_PATH,
+        "series": "synthetic.series",
+        "first_year": 2022,
+        "last_year": 2023,
+        "note": "synthetic",
+    }
+    for columns, message in (
+        ("social_security_retirement", "not one string"),
+        (
+            ("social_security_retirement", "social_security_retirement"),
+            "more than once",
+        ),
+        (("social_security_retirement", ""), "non-column"),
+        (("social_security_retirement", 3), "non-column"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            us.EngineOutturn(**given, columns=columns)
+    once = us.EngineOutturn(**given, columns=iter(["social_security_retirement"]))
+    assert once.columns == ("social_security_retirement",)
 
 
 def test_series_files_need_a_source_year_keys_and_series_ids(tmp_path):
@@ -1110,9 +1142,11 @@ def test_engine_identities_come_from_the_versioned_registry(monkeypatch, tmp_pat
 
 def test_soi_wages_name_the_one_column_they_measure():
     """In 2.145.3, 24 variables follow SOI's wage total, which measures
-    ``employment_income_before_lsr`` alone. The registry entry declares that column, so the
-    renamed total's statistic is that column; a frame without it measures no
-    SOI wages, and the total is not renamed. The actuals corroborate the
+    ``employment_income_before_lsr`` alone. The registry entry declares that
+    column, so the renamed total's statistic is that column. A frame without
+    it measures no SOI wages: the total keeps its engine identifier, so no
+    row is scored against it, but its values over the pair are still the
+    outturn, so it is not a projected input. The actuals corroborate the
     declared statistic only: a revised SOI wage outturn is refused."""
     wages = "calibration.gov.irs.soi.employment_income"
     (entry,) = [
@@ -1143,11 +1177,33 @@ def test_soi_wages_name_the_one_column_they_measure():
     assert dict(named.total_columns) == {wages: ("employment_income_before_lsr",)}
     assert named.projected_inputs == frozenset()
     tips_only = engine(("tip_income",))
+    kept = us.engine_outturn_identities(
+        tips_only, ActualSet([]), years, [], engine_version=ENGINE_VERSION
+    )
+    assert kept.series_ids == tips_only.series_ids
+    assert dict(kept.total_columns) == {}
+    assert kept.column_series == tips_only.column_series
+    assert kept.projected_inputs == frozenset()
+    assert (
+        f"{wages} holds {us.SOI_WAGES_SERIES} over 2020-2021" in kept.source
+        and "['employment_income_before_lsr'], which its statistic sums, do not "
+        "follow it on this frame"
+        in kept.source
+    )
+    # The same holds when the declared column is on the frame but follows
+    # another total.
+    split = replace(
+        engine(("employment_income_before_lsr", "tip_income")),
+        column_series={
+            "employment_income_before_lsr": "other",
+            "tip_income": wages,
+        },
+    )
     assert (
         us.engine_outturn_identities(
-            tips_only, ActualSet([]), years, [], engine_version=ENGINE_VERSION
-        )
-        == tips_only
+            split, ActualSet([]), years, [], engine_version=ENGINE_VERSION
+        ).projected_inputs
+        == frozenset()
     )
     soi = us.us_quantity("soi_wages")
     source = us.Source(
@@ -1301,8 +1357,9 @@ def test_engine_outturns_must_agree_with_the_captured_outturn(monkeypatch, tmp_p
     )
     # One column follows a total the registry does not list. The SOI Social
     # Security entry declares all four types as its statistic, so the total
-    # now drives three of them and measures nothing a quantity scores: it is
-    # not renamed, and the revision passes unexamined.
+    # now drives three of them and measures nothing a quantity scores: it
+    # keeps its engine name, and the revision passes unexamined. Its values
+    # over the pair are still the outturn, so it is not a projected input.
     other = "calibration.gov.example.survivors"
     partial = replace(
         chosen,
@@ -1319,9 +1376,11 @@ def test_engine_outturns_must_agree_with_the_captured_outturn(monkeypatch, tmp_p
         series_ids={**chosen.series_ids, other: us.ENGINE_SERIES_PREFIX + other},
         projected_inputs=chosen.projected_inputs | {other},
     )
-    assert us.engine_outturn_identities(partial, revised, years, [payments]) == (
-        partial
-    )
+    kept = us.engine_outturn_identities(partial, revised, years, [payments])
+    assert kept.series_ids == partial.series_ids
+    assert kept.total_columns == partial.total_columns
+    assert kept.projected_inputs == partial.projected_inputs - {SS_PATH}
+    assert "['social_security_survivors'], which its statistic sums" in kept.source
 
 
 def test_engine_comparator_fits_ssa_payments_where_the_engine_holds_them(
@@ -1564,7 +1623,7 @@ def test_a_forecast_series_file_names_every_total_projected(monkeypatch, tmp_pat
         assert row["role"] == HELD_OUT
         assert row["same_growth_other_kind"]
     markdown = (tmp_path / "out" / "backcast.md").read_text()
-    assert "growing exactly as an input of the other kind" in markdown
+    assert "growing as an input of the other kind" in markdown
     # A total_columns declaration reaches the run: declared to measure
     # retirement alone, the total's statistic is not the payments row, which
     # is then another statistic, neither fitted nor flagged.
