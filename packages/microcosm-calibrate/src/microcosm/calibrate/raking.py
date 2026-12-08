@@ -33,6 +33,14 @@ With household weights and person margins, row ``h`` of the constraint matrix
 counts household ``h``'s persons in each cell (integrative calibration), so
 person and household totals stay consistent.
 
+``distance_scale`` weights each record's term of the distance:
+``sum_h c_h d_h G(w_h / d_h)``. The solution becomes
+``w_h = d_h clip(exp(x_h' lambda / c_h), L, U)``. With ``c_h`` a household's
+person count, the distance is summed over persons rather than households, and
+a household moves on the mean of its members' cell multipliers (in logs)
+rather than their sum. The dual is the same problem with constraint rows
+``x_h / c_h`` and starting weights ``c_h d_h``, so the solver is unchanged.
+
 A margin set the bounds cannot meet fails closed. :class:`RakingInfeasibleError`
 names the margins, and the bounds are never loosened.
 """
@@ -150,7 +158,10 @@ def kl_distance(weights: np.ndarray, anchor: np.ndarray) -> float:
 
 def _as_matrix(matrix: object) -> sparse.csr_matrix:
     if sparse.issparse(matrix):
-        csr = sparse.csr_matrix(matrix, dtype=np.float64)
+        # A copy, made canonical (sorted indices, duplicates summed), so sums
+        # run in one order whatever the caller's storage and match dense input.
+        csr = sparse.csr_matrix(matrix, dtype=np.float64, copy=True)
+        csr.sum_duplicates()
     else:
         dense = np.asarray(matrix, dtype=np.float64)
         if dense.ndim != 2:
@@ -311,6 +322,7 @@ def bounded_raking(
     tolerance: float = DEFAULT_MARGIN_TOLERANCE,
     max_iterations: int = DEFAULT_MAX_ITERATIONS,
     names: Sequence[str] | None = None,
+    distance_scale: np.ndarray | None = None,
 ) -> RakingResult:
     """The weights nearest ``base_weights`` in KL distance that meet ``targets``.
 
@@ -327,6 +339,9 @@ def bounded_raking(
         tolerance: The largest relative margin error the solution may leave.
         max_iterations: The cap on Newton iterations.
         names: Optional margin names for error messages.
+        distance_scale: Optional ``n`` positive weights ``c_h`` on each
+            record's distance term (see the module docstring). Unset, every
+            ``c_h`` is 1.
 
     Returns:
         A :class:`RakingResult` whose weights meet every margin to
@@ -355,6 +370,14 @@ def bounded_raking(
         raise ValueError("base_weights must be finite and non-negative.")
     if names is not None and len(names) != k:
         raise ValueError(f"names must have {k} entries, got {len(names)}.")
+    if distance_scale is not None:
+        distance_scale = np.asarray(distance_scale, dtype=np.float64)
+        if distance_scale.shape != (n,):
+            raise ValueError(
+                f"distance_scale must have shape ({n},), got {distance_scale.shape}."
+            )
+        if not np.isfinite(distance_scale).all() or (distance_scale <= 0.0).any():
+            raise ValueError("distance_scale must be finite and positive.")
     lower, upper = _check_bounds(lower, upper)
     tolerance = float(tolerance)
     if not (math.isfinite(tolerance) and tolerance > 0.0):
@@ -393,6 +416,14 @@ def bounded_raking(
             "raking never loosens them."
         )
 
+    starting = base_active
+    if distance_scale is not None:
+        # Minimizing sum c d G(w / d) is the unit-scale problem on rows x / c
+        # and starting weights c d: its estimates (x / c)' (c d r) = x' (d r)
+        # are the margins' own, and its LP over [c d L, c d U] is the same.
+        scale_active = distance_scale[active]
+        matrix_active = (sparse.diags(1.0 / scale_active) @ matrix_active).tocsr()
+        base_active = scale_active * base_active
     dual = _Dual(matrix_active, base_active, targets, lower, upper)
     multipliers = np.zeros(k)
     u = np.zeros(active.shape[0])
@@ -479,7 +510,7 @@ def bounded_raking(
         )
 
     weights = np.zeros(n)
-    weights[active] = base_active * ratio
+    weights[active] = starting * ratio
     return RakingResult(
         weights=weights,
         multipliers=multipliers,

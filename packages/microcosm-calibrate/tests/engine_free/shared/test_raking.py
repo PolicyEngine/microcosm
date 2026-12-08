@@ -33,14 +33,18 @@ def _overlapping_problem(seed: int = 0, n: int = 12, k: int = 4):
     return matrix, matrix.T @ reachable, base
 
 
-def _primal(matrix, targets, base, lower, upper):
-    """The bounded KL problem solved directly in the primal (SLSQP)."""
+def _primal(matrix, targets, base, lower, upper, scale=None):
+    """The bounded KL problem solved directly in the primal (SLSQP).
+
+    ``scale`` weights each record's distance term (``distance_scale``).
+    """
+    weight = base if scale is None else scale * base
 
     def objective(ratio):
-        return float(np.sum(base * (special_xlogy(ratio) - ratio + 1.0)))
+        return float(np.sum(weight * (special_xlogy(ratio) - ratio + 1.0)))
 
     def gradient(ratio):
-        return base * np.log(ratio)
+        return weight * np.log(ratio)
 
     constraints = {
         "type": "eq",
@@ -242,6 +246,117 @@ def test_invalid_inputs_are_refused() -> None:
         bounded_raking(matrix, targets, -base)
     with pytest.raises(ValueError, match="shape"):
         bounded_raking(matrix, targets[:-1], base)
+
+
+@pytest.mark.parametrize("seed", [0, 5])
+@pytest.mark.parametrize("bounded", [False, True])
+def test_a_distance_scale_gives_the_scaled_primal_minimum(seed, bounded) -> None:
+    """``distance_scale`` minimizes ``sum c d G(w / d)``: checked in the primal."""
+    matrix, targets, base = _overlapping_problem(seed)
+    scale = matrix.sum(axis=1)  # each record's member count: the mean form
+    lower, upper = (0.0, math.inf)
+    if bounded:
+        free = bounded_raking(matrix, targets, base, distance_scale=scale)
+        ratios = free.weights / base
+        lower = 1.0 - 0.9 * (1.0 - ratios.min())
+        upper = 1.0 + 0.9 * (ratios.max() - 1.0)
+    result = bounded_raking(
+        matrix, targets, base, lower=lower, upper=upper, distance_scale=scale
+    )
+    primal = _primal(matrix, targets, base, lower, upper, scale=scale)
+    np.testing.assert_allclose(result.weights, primal, rtol=1e-5)
+    np.testing.assert_allclose(matrix.T @ result.weights, targets, rtol=1e-9)
+    # The certificate with scaled rows: an interior record has
+    # log(w / d) = x' lambda / c.
+    u = (matrix @ result.multipliers) / scale
+    ratio = result.weights / base
+    interior = ~(np.isclose(ratio, lower, rtol=1e-12) | np.isclose(ratio, upper))
+    np.testing.assert_allclose(np.log(ratio[interior]), u[interior], atol=1e-12)
+    # A different distance: the unscaled solution is not this one.
+    plain = bounded_raking(matrix, targets, base, lower=lower, upper=upper)
+    assert not np.allclose(plain.weights, result.weights, rtol=1e-6)
+
+
+def test_a_unit_distance_scale_changes_nothing() -> None:
+    matrix, targets, base = _overlapping_problem(2)
+    plain = bounded_raking(matrix, targets, base, lower=0.5, upper=2.0)
+    unit = bounded_raking(
+        matrix, targets, base, lower=0.5, upper=2.0, distance_scale=np.ones(len(base))
+    )
+    np.testing.assert_array_equal(unit.weights, plain.weights)
+    assert unit.iterations == plain.iterations
+
+
+def test_the_mean_form_moves_a_household_on_its_members_mean_multiplier() -> None:
+    """Finding W2's case: a cell held by a couple's household and a single's.
+
+    Summed over households (the count form), a household moves on the sum of
+    its members' log multipliers, so the couple's household moves by the
+    square of the single's ratio. Summed over persons (the mean form, scale =
+    persons per household), each household moves on its members' mean, so
+    every household whose members all sit in the cell moves by its growth.
+    """
+    #          cell A  cell B
+    matrix = np.array(
+        [
+            [2.0, 0.0],  # a couple, both in A
+            [1.0, 0.0],  # a single in A
+            [0.0, 1.0],  # a single in B
+        ]
+    )
+    base = np.array([1.0, 2.0, 3.0])
+    growth = 1.75
+    targets = np.array([growth * 4.0, 3.0])
+    persons = matrix.sum(axis=1)
+    mean = bounded_raking(matrix, targets, base, distance_scale=persons)
+    np.testing.assert_allclose(mean.weights / base, [growth, growth, 1.0], rtol=1e-12)
+    count = bounded_raking(matrix, targets, base)
+    ratio = count.weights / base
+    np.testing.assert_allclose(ratio[0], ratio[1] ** 2, rtol=1e-12)
+    assert ratio[0] > growth > ratio[1]
+    np.testing.assert_allclose(matrix.T @ count.weights, targets, rtol=1e-9)
+
+
+def test_invalid_distance_scales_are_refused() -> None:
+    matrix, targets, base = _overlapping_problem(0)
+    for scale, match in (
+        (np.ones(len(base) - 1), "distance_scale must have shape"),
+        (np.zeros(len(base)), "finite and positive"),
+        (np.full(len(base), np.nan), "finite and positive"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            bounded_raking(matrix, targets, base, distance_scale=scale)
+
+
+@pytest.mark.parametrize("layout", ["reversed", "duplicated"])
+def test_non_canonical_sparse_input_matches_dense_exactly(layout) -> None:
+    """Unsorted indices or duplicate entries leave the answer bit-identical."""
+    matrix, targets, base = _overlapping_problem(7, n=40, k=6)
+    dense = bounded_raking(matrix, targets, base, lower=0.3, upper=3.0)
+    rows, cols = np.nonzero(matrix)
+    values = matrix[rows, cols]
+    indptr = np.concatenate([[0], np.cumsum(np.bincount(rows, minlength=len(base)))])
+    if layout == "reversed":
+        indices = np.concatenate(
+            [cols[indptr[r] : indptr[r + 1]][::-1] for r in range(len(base))]
+        )
+        data = np.concatenate(
+            [values[indptr[r] : indptr[r + 1]][::-1] for r in range(len(base))]
+        )
+    else:
+        indices = np.repeat(cols, 2)
+        data = np.repeat(values / 2.0, 2)
+        indptr = indptr * 2
+    stored = sparse.csr_matrix((data, indices, indptr), shape=matrix.shape)
+    assert not stored.has_canonical_format
+    copy = (stored.data.copy(), stored.indices.copy(), stored.indptr.copy())
+    result = bounded_raking(stored, targets, base, lower=0.3, upper=3.0)
+    np.testing.assert_array_equal(result.weights, dense.weights)
+    # The caller's matrix is left as it was.
+    for kept, before in zip(
+        (stored.data, stored.indices, stored.indptr), copy, strict=True
+    ):
+        np.testing.assert_array_equal(kept, before)
 
 
 def test_kl_distance() -> None:
