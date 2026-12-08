@@ -24,7 +24,7 @@ the pool runs the unit again in a fresh worker.
 
 :func:`plan_target_compilation_workers` chooses how many workers start and
 the limits each runs under, from the machine, the build process's memory and
-the operator's ``MICROCOSM_TARGET_COMPILATION_WORKERS`` (Anthony's decisions
+the operator's ``MICROCOSM_BUILD_ENGINE_WORKERS`` (Anthony's decisions
 of 5 December 2026, until tracker task 2.6 · 2's planner replaces them).
 
 The worker entry points (:func:`start_release_tool_worker`,
@@ -48,22 +48,24 @@ from typing import Any
 from microcosm.build import host_resources
 from microcosm.build.pool_planner import POST_EXPORT_SCORING
 from microcosm.build.stage_cost_model import batch_band
+from microcosm.build.us_runtime.build_engine_workers import (
+    BUILD_ENGINE_WORKERS_VARIABLE,
+    BuildEngineWorkersError,
+    requested_build_engine_workers,
+)
 from microcosm.build.us_runtime.post_export_pool import release_tool
 from microcosm.build.worker_pool import WorkerPoolReport, WorkerPoolSettings
 
 __all__ = [
     "REFORM_UNIT_BATCHES",
     "RESULTS_WAITING_BYTES",
-    "TARGET_COMPILATION_WORKERS_VARIABLE",
     "TargetCompilationUnit",
     "TargetCompilationUnitResult",
     "TargetCompilationWorkerPlan",
-    "TargetCompilationWorkersError",
     "WorkerFailure",
     "WorkerTracebackError",
     "plan_target_compilation_workers",
     "pool_report_record",
-    "requested_target_compilation_workers",
     "run_release_tool_unit",
     "start_release_tool_worker",
     "target_compilation_units",
@@ -83,11 +85,6 @@ REFORM_UNIT_BATCHES = 8
 #: batches, so the pool keeps at most this many bytes' worth of units running
 #: or waiting (``max_units_ahead``).
 RESULTS_WAITING_BYTES = _GIB
-
-#: The variable an operator sets: unset, blank or ``auto`` for the formula, a
-#: positive whole number for that many pool workers, or ``serial`` to compile
-#: in the build process alone, as before.
-TARGET_COMPILATION_WORKERS_VARIABLE = "MICROCOSM_TARGET_COMPILATION_WORKERS"
 
 
 def _gib(count: int | float) -> str:
@@ -384,11 +381,6 @@ def pool_report_record(report: WorkerPoolReport) -> dict[str, object]:
 # ---------------------------------------------------------------------------
 
 
-class TargetCompilationWorkersError(ValueError):
-    """``MICROCOSM_TARGET_COMPILATION_WORKERS`` or a resource setting is not a
-    setting."""
-
-
 @dataclass(frozen=True)
 class TargetCompilationWorkerPlan:
     """How target compilation runs on this machine.
@@ -397,7 +389,7 @@ class TargetCompilationWorkerPlan:
         serial: Compile in the build process alone: the operator's
             ``serial``, or no room for one worker under the formula.
         chosen_by: ``"formula"``, or
-            ``MICROCOSM_TARGET_COMPILATION_WORKERS=<value>``.
+            ``MICROCOSM_BUILD_ENGINE_WORKERS=<value>``.
         reason: Why the formula compiles in the build process; ``None``
             otherwise.
         budget: The machine's memory and cores and the operator's
@@ -516,34 +508,6 @@ class TargetCompilationWorkerPlan:
         )
 
 
-def requested_target_compilation_workers(
-    environment: Mapping[str, str] = os.environ,
-) -> int | str | None:
-    """What ``MICROCOSM_TARGET_COMPILATION_WORKERS`` in ``environment`` asks
-    for: ``None`` for the formula (unset, blank or ``auto``), ``"serial"``,
-    or a number of workers.
-
-    Raises:
-        TargetCompilationWorkersError: For a value that is not a setting.
-    """
-    value = environment.get(TARGET_COMPILATION_WORKERS_VARIABLE, "")
-    if value in ("", "auto"):
-        return None
-    if value == "serial":
-        return "serial"
-    if value.isascii() and value.isdigit():
-        try:
-            count = int(value)
-        except ValueError:  # longer than int() will parse
-            count = 0
-        if count > 0:
-            return count
-    raise TargetCompilationWorkersError(
-        f"{TARGET_COMPILATION_WORKERS_VARIABLE} must be auto, serial or a "
-        f"positive whole number of target compilation workers, got {value!r}."
-    )
-
-
 def plan_target_compilation_workers(
     environment: Mapping[str, str] = os.environ,
     *,
@@ -569,7 +533,7 @@ def plan_target_compilation_workers(
       twice the workers, run or wait with a result at once, so the results
       waiting stay within what the room sets aside.
     - Workers: ``min(cores - 1, floor(room / W), that number of units)``, at
-      least one, unless ``MICROCOSM_TARGET_COMPILATION_WORKERS`` names a
+      least one, unless ``MICROCOSM_BUILD_ENGINE_WORKERS`` names a
       count or ``serial``. The budget is ``--memory-budget``
       (``MICROCOSM_MEMORY_BUDGET``), 75% of memory by default, and the cores
       are the usable cores, at most ``--max-cores`` (``MICROCOSM_MAX_CORES``).
@@ -586,10 +550,10 @@ def plan_target_compilation_workers(
     ``usable_cores`` replace the machine's readings, for tests.
 
     Raises:
-        TargetCompilationWorkersError: For a value that is not a setting, or a
+        BuildEngineWorkersError: For a value that is not a setting, or a
             budget the machine cannot give.
     """
-    requested = requested_target_compilation_workers(environment)
+    requested = requested_build_engine_workers(environment)
     try:
         budget = host_resources.resource_budget(
             environment,
@@ -597,7 +561,7 @@ def plan_target_compilation_workers(
             usable_cores=usable_cores,
         )
     except host_resources.HostResourcesError as error:
-        raise TargetCompilationWorkersError(str(error)) from None
+        raise BuildEngineWorkersError(str(error)) from None
     # Post-export scoring's interim figure for the batch band (the
     # pooled-stage planner's stage table).
     per_worker = POST_EXPORT_SCORING.interim_worker_peak_bytes[
@@ -645,14 +609,14 @@ def plan_target_compilation_workers(
         )
 
     if requested == "serial":
-        return serial(f"{TARGET_COMPILATION_WORKERS_VARIABLE}=serial", None)
+        return serial(f"{BUILD_ENGINE_WORKERS_VARIABLE}=serial", None)
     if requested is None:
         if room is None:
             return serial(
                 "formula",
                 "this process's memory footprint cannot be read here, so no "
                 "room for pool workers can be planned. Set "
-                f"{TARGET_COMPILATION_WORKERS_VARIABLE} to a number of workers "
+                f"{BUILD_ENGINE_WORKERS_VARIABLE} to a number of workers "
                 "to use the pool anyway.",
             )
         memory_term = room // per_worker
@@ -667,7 +631,7 @@ def plan_target_compilation_workers(
                 f"{_gib(footprint_bytes)}, {_gib(base_column_bytes)} for the base "
                 f"target columns and {_gib(RESULTS_WAITING_BYTES)} for results "
                 f"waiting leave {_gib(room)}. Set "
-                f"{TARGET_COMPILATION_WORKERS_VARIABLE} to a number of workers "
+                f"{BUILD_ENGINE_WORKERS_VARIABLE} to a number of workers "
                 f"to use the pool anyway, or give a larger "
                 f"{host_resources.MEMORY_BUDGET_OPTION}.",
             )
@@ -675,7 +639,7 @@ def plan_target_compilation_workers(
         chosen_by = "formula"
     else:
         workers = requested
-        chosen_by = f"{TARGET_COMPILATION_WORKERS_VARIABLE}={requested}"
+        chosen_by = f"{BUILD_ENGINE_WORKERS_VARIABLE}={requested}"
     return TargetCompilationWorkerPlan(
         serial=False,
         chosen_by=chosen_by,

@@ -2137,6 +2137,11 @@ def _certify_with(builder, monkeypatch, make_scorer, record, certification, open
         return opened[-1]
 
     monkeypatch.setattr(builder, "_open_post_export_scorer", open_scorer)
+    # The comparison with the national release reads the Hub; these tests
+    # end before it is scored (microcosm#1889).
+    monkeypatch.setattr(
+        builder, "_prepare_certification_comparison", lambda record, certification: None
+    )
     builder._certify_us_build(record, certification=certification, telemetry=None)
 
 

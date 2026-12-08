@@ -71,8 +71,16 @@ def uk_spine_transferred_only_code_hash() -> str:
     (``stochastic_assignment``); the band donor check's copy-id fields,
     through which it reads a capped seating's seats from the frame
     (``copy_id_table``; microcosm#931); the copy area check's agreement of
-    each copy with its parent (``copy_agreement``; microcosm#931); and the
-    council-tax check's reductions held within each household's bill
+    each copy with its parent (``copy_agreement``; microcosm#931), with its
+    two holds on the copies placed again (microcosm#1815): their council tax
+    carried to their own authority (``spine_council_tax`` at
+    ``council_tax_band_d``'s Band D) and each England and Wales owner's home
+    read off its constituency's knots (``property_localisation`` and the
+    owner tenures of ``tenure_constants``); the float tolerance its exact
+    identities are held to (``float_tolerance``) and the band donor stage's
+    seating names and columns it reads (``support_channel_names``,
+    microcosm#1815);
+    and the council-tax check's reductions held within each household's bill
     (``bounded_amounts``; microcosm#931). Its enum gate also checks the CGT
     asset type domain (``cgt_asset_type``), and its geography ladder gate
     (``uk_geography_ladder``, microcosm#931) computes through the ladder's
@@ -98,8 +106,8 @@ def uk_spine_transferred_only_code_hash() -> str:
     local-authority stage before ``area_brma`` binds (``local_authority``;
     microcosm#931). So an edit to any of the nine re-keys every spine node
     from the first stage that hashes it onwards, the assembled gate
-    included. No stage before that gate hashes the other fifteen, so an edit
-    to one of those re-keys the stages that hash it, those after them and the
+    included. No stage before that gate hashes the other twenty-one, so an
+    edit to one of those re-keys the stages that hash it, those after them and the
     transferred gate, never the assembled gate. Hashed once per process, as
     the assembled phase's own code is.
     """
@@ -119,9 +127,11 @@ def uk_spine_transferred_only_code_hash() -> str:
         cgt_asset_type,
         chronicle_feed,
         copy_id_table,
+        council_tax_band_d,
         donor_uprating,
         energy_pricing,
         etb_services,
+        float_tolerance,
         frs_annual_income,
         gambling_participation,
         geography_ladder,
@@ -129,7 +139,11 @@ def uk_spine_transferred_only_code_hash() -> str:
         ledger_fact_vendoring,
         local_authority_input,
         nts_bus_travel,
+        property_localisation,
+        spine_council_tax,
+        support_channel_names,
         take_up_contract,
+        tenure_constants,
         terminal_gates,
     )
 
@@ -158,6 +172,12 @@ def uk_spine_transferred_only_code_hash() -> str:
         local_authority_input,
         terminal_gates,
         frame_materialize,
+        spine_council_tax,
+        council_tax_band_d,
+        property_localisation,
+        tenure_constants,
+        float_tolerance,
+        support_channel_names,
     )
 
 
