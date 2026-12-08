@@ -384,7 +384,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # microcosm#1883's two exact-k target-set inputs move it again.
             # microcosm#1943's per-batch premium function in
             # other_health_insurance moves it again through the seed protocol.
-            "spec_sha256": '835d424977e949002919d7d678ca91ff96b634ed68f9736cb149b335a9de552a',
+            "spec_sha256": 'f58cea34a80d66689139a03e0b0ba8699823ea3f445570110b7f3599800b0919',
         },
     }
 

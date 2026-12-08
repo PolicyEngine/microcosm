@@ -55,7 +55,7 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # microcosm#1943's per-batch premium function in other_health_insurance,
     # for the input runs' worker pool, moves it again through the seed protocol.
     assert first.spec_sha256 == (
-        '98f20d2e47668732321a462cc4ed2b650c3392be84814a6eeb10b1869ce5e42c'
+        'bf54200971f5716829f22bb2446255857d5298a38664e854c9059929cca3e5b0'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")
