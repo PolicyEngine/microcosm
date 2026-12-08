@@ -696,13 +696,13 @@ _UK_GATE_BATTERY_SHIPPABLE_STATUSES = frozenset({"passed", "not_applicable"})
 # fingerprint derives from the manifest digest. Editing the spec moves all
 # three here in the same reviewed change.
 _UK_GATE_BATTERY_POLICY_SHA256 = (
-    "428d83b4e0c6c67b23efeb7b26c5df974d1dfae49742d51f192c2dcccba5e090"
+    "ffeb1c0b532f91fa0dd8f2a7ef39231e6913c44a67620047e31489a1bd93ea20"
 )
 _UK_GATE_BATTERY_GATES_MANIFEST_SHA256 = (
-    "ae360b0faaa5d79298286dfee6942791d596c716fff9208a5c3653183859165b"
+    "db0ebcf6d760669ef95c45ba99076684123e9151b8843bc9d0cdf4f8147e008c"
 )
 _UK_GATE_BATTERY_SPEC_FINGERPRINT = (
-    "53132051d2c2a2c407790567c35bf214200f6c7bc10dfe566e90febe74750cc0"
+    "71fc7329c1e0abd8ddea9bf64725a33fea18d6cc4e5f470fa6c7a525f7aa7630"
 )
 #: Spec entry id -> the legacy gate name whose observable detail checks
 #: apply unchanged (the battery re-keys the report by entry id; the gate
@@ -1337,10 +1337,10 @@ _UK_CERTIFICATION_PART_SCOPES: Mapping[str, frozenset[str]] = {
 _UK_CERTIFICATION_PART_DIGESTS: Mapping[str, Mapping[str, str]] = {
     "spine": {
         "gates_manifest_sha256": (
-            "01455c9b551106847d19a45ac9d338d71e0925cf17f0b09690a17ca0c2472b71"
+            "cadea561fa37937588bd7e7ffbcac669b1a560e9c76932d22e564ce8184c553d"
         ),
         "policy_sha256": (
-            "7749b423484bc4953b88d386f8c220a2ae7ff46fcc8c5cf3f022d977b4e96792"
+            "a46739d9ab8aef032b885ca2aab528c4e53f90b2a803efe2a9702a0264e10783"
         ),
     },
     "calibration_seam": {
@@ -1353,10 +1353,10 @@ _UK_CERTIFICATION_PART_DIGESTS: Mapping[str, Mapping[str, str]] = {
     },
     "release_cut": {
         "gates_manifest_sha256": (
-            "a1fc92804f4613ce29ae0334f68ece82273960d4cb432a38fdb44a2191ddeeff"
+            "0b3f74c90ce3fd9468eaad397bb71260050e63576c0dc517e69ad260027ff91d"
         ),
         "policy_sha256": (
-            "c5228ffee556e0366e32697561462c223ae186f9589b670e17b63dcb59bd4a96"
+            "f6f0c45cafe802882b176ee3f93c609beeeef76c8b6ea0d1ab3f24ceb356a64f"
         ),
     },
 }

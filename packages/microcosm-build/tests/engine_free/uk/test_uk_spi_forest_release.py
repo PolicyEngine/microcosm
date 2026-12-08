@@ -115,18 +115,21 @@ from test_support.microcosm_build.uk_spi_forest_release import (
 # ---------------------------------------------------------------------------
 
 #: Recorded from the geography-first spine's SPI stage (microcosm#931); the
-#: receipts' digests again with the employed-income floor's receipt. Linux
-#: x86_64 is not recorded yet for its keyed draws: that needs Docker's x86_64
-#: emulation, which the machine that recorded these lacks.
+#: receipts' digests again with the employed-income floor's receipt, and again
+#: with the gift anchor's basis text, which says that its factors are clone
+#: 0's (microcosm#1815): of the result's fields only ``gift_anchor`` moved, and
+#: the person table did not. Linux x86_64 is not recorded yet for its keyed
+#: draws: that needs Docker's x86_64 emulation, which the machine that recorded
+#: these lacks.
 _RECORDED_DIGESTS: dict[tuple[str, str], dict[str, dict[str, str]]] = {
     ("Darwin", "arm64"): {
         "in_sample": {
             "person": "313f72f7b916b599549f2f6c6df60badac007ac58c67b03269b81146c19ef7f2",
-            "receipts": "669ce54678fc00d1bd6150df1dd3fcbd9d523438494653c7642bc29ddb0c63eb",
+            "receipts": "bf56ec2d8951cf8f8a0cf068704d9bb3bde4635771d081b57597a56a00c42900",
         },
         "cross_fitted_levels": {
             "person": "7d606fd83ea8ec045c61f7400ac0f944940d57e38cfd4812358eef6403f56741",
-            "receipts": "e1784a6082f070a9c01ccaea067412e9c76d29c0619c9cfb0dbb35dd3893c948",
+            "receipts": "353ecc0cb0f35a3a0de86e52c49da1b03129d9f665d92da93b5ae6aca458dabc",
         },
     },
 }
