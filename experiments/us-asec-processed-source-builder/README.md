@@ -1,30 +1,133 @@
 # Processed ASEC builder: differential receipts
 
-Receipts for `microcosm.build.us_runtime.asec_processed_source` and
+These receipts cover `microcosm.build.us_runtime.asec_processed_source` and
 `tools/build_us_asec_processed_source.py`, Microcosm's builder for the
 processed CPS ASEC inputs (`census_cps_YYYY.h5`). The builder replaces the
-archived US data package's `CensusCPS` loader, at the loader revision that
-produced the pinned 2024 file (`40314a75`, #824) plus the income-year 2025
-patch (`9f177ddd`). `docs/us-asec-source-pins.md` describes the builder. This
-folder holds the evidence that it reproduces the pinned files.
+archived US data package's `CensusCPS` loader, at the revision that wrote the
+pinned 2024 file (`40314a75`, #824) plus the income-year 2025 patch
+(`9f177ddd`). `docs/us-asec-source-pins.md` describes the builder; this folder
+shows that it reproduces the pinned files.
 
-Everything here needs the gated local inputs listed below, so none of it runs
-in CI. CI runs `test_us_asec_processed_source.py` on synthetic archives,
-including the golden cases this folder generates.
+Everything here needs gated local inputs, so none of it runs in CI. CI runs
+`test_us_asec_processed_source.py` on synthetic archives, including the golden
+cases generated here.
 
 ## Inputs
 
-All inputs were hashed before use, and each equals its pin.
+Each input was hashed before use and matched its pin.
 
 | Input | SHA-256 | Pin |
 |---|---|---|
 | `asecpub23csv.zip` (income 2022) | `d2e00025…` | `ASEC_EDUCATION_ASSISTANCE_ARCHIVES[2022]` |
 | `asecpub24csv.zip` (income 2023) | `cdb39cda…` | `[2023]` |
 | `asecpub25csv.zip` (income 2024) | `318845a2…` | `[2024]` |
-| `asecpub26csv.zip` (income 2025) | `fe819d0d…` | `[2025]`, added by #1044 |
+| `asecpub26csv.zip` (income 2025) | `fe819d0d…` | `[2025]` |
 | `census_cps_2022.h5` | `7ccca976…` | `ASEC_SOURCE_ARTIFACTS[2022]` |
 | `census_cps_2023.h5` | `cb578173…` | `[2023]` |
 | `census_cps_2024.h5` | `ec36604c…` | `[2024]` |
-| `census_cps_2025.h5` | `4c5a3218…` | `[2025]`, added by #1044 |
+| `census_cps_2025.h5` | `4c5a3218…` | `[2025]` |
 
-RECEIPTS_PLACEHOLDER
+## Rebuilds against the pins
+
+`receipts/build_YYYY.json` came from `tools/build_us_asec_processed_source.py --compare-to-pinned`, run on 2026-12-08 at commit `166f9d0cb` with a clean tree. Each receipt records the SHA-256 of the builder module and the tool (`environment.builder_sha256`); later commits change neither file.
+
+The runs used pandas 3.0.3, PyTables 3.11.1, NumPy 2.4.6 and microunit 0.1.0 on Python 3.13.9. They ran engine-free, with policyengine-us blocked from import as in the engine-free CI group, through `~/reviews/us-hub/scripts/heavy_run.sh`. Peak memory was 2.2 GB per build, and each build took about one minute.
+
+| Income year | Pinned file | Result |
+|---|---|---|
+| 2024 | `ec36604c…` | All five tables equal |
+| 2025 | `4c5a3218…` | All five tables equal |
+| 2022 | `7ccca976…` | `family`, `household` and `spm_unit` equal; `person` and `tax_unit` differ by design (below) |
+| 2023 | `cb578173…` | `family`, `household` and `spm_unit` equal; `person` and `tax_unit` differ by design (below) |
+
+"Equal" means two checks pass:
+- the tables are equal as pandas frames (`assert_frame_equal(check_exact=True)`);
+- they are equal column by column in HDF5 storage: atom, user attributes, bit-identical values, axes and frame attributes.
+
+Only pandas' grouping of same-dtype columns into blocks differs, for `household` and `spm_unit`. pandas 3 orders the blocks differently from pandas 2.3, and readers place columns by label.
+
+Each receipt also records the tax-unit input audit. In every year it finds:
+- none of the refused structures;
+- each household in contiguous rows, with exactly one reference person;
+- no one-sided spouse pointer and no pointer to an absent line.
+
+### The 2022 and 2023 pins
+
+These pins predate loader commit `40314a75`. They were written with an older person column list and with Census's own tax units. `receipts/characterize_YYYY.json` (from `scripts/characterize_older_pins.py`) confirms the difference is confined to that:
+
+- Every person column the pin carries is equal, in the same order, except `TAX_ID`.
+- The rebuild's `CENSUS_TAX_ID` equals the pin's `TAX_ID`.
+- The rebuild adds the columns the older list lacked: 25 for 2022, 24 for 2023.
+- The pin's `tax_unit` table is `person[TAX_UNIT_COLUMNS].groupby(TAX_ID).sum()`, the pre-#824 loader's rule.
+- The rebuild's own tax units are sound. Re-running the construction on its person table reproduces its `TAX_ID`, its `tax_unit` table lists exactly those ids, and each unit lies in one household.
+
+The constructed units differ from Census's for 9,717 people in 2022 and 9,534 in 2023. The rebuild has 75,797 units in 2022 and 75,608 in 2023, against Census's 77,656 and 77,426.
+
+The pins stay the build inputs. A rebuild of either year is a newer-schema file, not a replacement.
+
+
+## Tax units against the archived construction
+
+`receipts/tax_unit_differential.json`, from `scripts/differential_tax_units.py`
+(seed 20260928). It generates 20,000 synthetic households (65,556 people) with
+`scripts/household_cases.py`. The generator stresses the construction with:
+- one-sided and dangling spouse pointers;
+- pointers to absent lines;
+- invalid relationship codes (0, 6, 99);
+- incomes on both sides of each year's dependent income limit;
+- disability, enrollment and school codes 0-2.
+
+Every household gets unique line numbers and contiguous rows, as Census
+files do.
+
+It assigns tax units twice for each income year 2022-2025:
+- **Archived.** The loader's `tax_unit_construction.py` at `9f177ddd` (equal to
+  `40314a75`), under pandas 2.3.3. Its rule helpers are
+  `policyengine_us.tools.tax_unit_construction` from the PolicyEngine-US
+  1.729.0 wheel, as in the environment that built the 2025 file. The receipt
+  records the SHA-256 of that module and of its exemption-amount parameter.
+- **Builder.** `construct_asec_tax_units` (microunit 0.1.0), under pandas 3.0.3.
+
+`TAX_ID` and role agree person by person in all four years. The households
+whose units change between consecutive years, where only the income limit
+changes, are 14, 17 and 13. So the cases reach the qualifying-relative income
+test.
+
+Two probes break the construction's preconditions: a spouse chain, and a
+disabled adult naming their own line as parent. The archived construction
+raises `StopIteration` on both; the builder refuses both with a `ValueError`
+naming the household.
+
+The golden cases in
+`packages/microcosm-build/tests/fixtures/us_asec_tax_unit_golden_cases.csv`
+are 400 of these households, with the archived construction's `TAX_ID` and
+role computed on that subset:
+- every household whose units change between years;
+- up to 20 of the lowest-numbered households with each tolerated
+  spouse-pointer anomaly;
+- the lowest-numbered households, to make up the 400.
+
+## Reproduce
+
+```bash
+# Rebuild and compare one year (the tool hashes the archive and the pin first).
+uv run python tools/build_us_asec_processed_source.py --income-year 2024 \
+    --archive <dir>/asecpub25csv.zip --output /tmp/census_cps_2024.h5 \
+    --compare-to-pinned --receipt receipts/build_2024.json
+
+# Explain an older pin.
+uv run python experiments/us-asec-processed-source-builder/scripts/characterize_older_pins.py \
+    --year 2022 --rebuilt /tmp/census_cps_2022.h5 --pinned <pinned census_cps_2022.h5> \
+    --receipt receipts/characterize_2022.json
+
+# Tax-unit differential and golden cases.
+uv run python experiments/us-asec-processed-source-builder/scripts/differential_tax_units.py \
+    --archived-python <checkout>/.venv/bin/python --archived-root <checkout at 9f177ddd> \
+    --archived-policyengine-us <unpacked policyengine-us 1.729.0 wheel> \
+    --receipt receipts/tax_unit_differential.json \
+    --fixture packages/microcosm-build/tests/fixtures/us_asec_tax_unit_golden_cases.csv
+```
+
+The archived side needs only pandas 2.3.3, NumPy and PyYAML in its
+interpreter. The runner loads the two construction modules, and the
+PolicyEngine-US helper module, without running either package's `__init__`.

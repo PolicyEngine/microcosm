@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import importlib
 import inspect
@@ -521,6 +522,56 @@ def test_every_restored_column_cites_readers_that_really_read_it():
                 )
 
 
+#: The processed-file builder names every column the archived loader carried
+#: into census_cps_YYYY.h5, these among them. It writes them and reads none,
+#: so only its two column rosters are exempt; the rest of the module is still
+#: scanned for readers.
+_PRODUCER_ROSTERS = {
+    "packages/microcosm-build/src/microcosm/build/us_runtime/"
+    "asec_processed_source.py": frozenset(
+        {"PERSON_COLUMNS", "OPTIONAL_PERSON_COLUMNS"}
+    ),
+}
+
+
+def _without_rosters(text: str, rosters: frozenset[str]) -> str:
+    """Blank the source lines of module-level assignments to ``rosters``."""
+
+    lines = text.splitlines(keepends=True)
+    for node in ast.parse(text).body:
+        targets = (
+            node.targets
+            if isinstance(node, ast.Assign)
+            else [node.target]
+            if isinstance(node, ast.AnnAssign)
+            else []
+        )
+        if any(
+            isinstance(target, ast.Name) and target.id in rosters for target in targets
+        ):
+            for index in range(node.lineno - 1, node.end_lineno):
+                lines[index] = "\n"
+    return "".join(lines)
+
+
+def _scanned_text(path: Path) -> str:
+    text = path.read_text(encoding="utf-8")
+    rosters = _PRODUCER_ROSTERS.get(str(path.relative_to(_REPOSITORY_ROOT)))
+    return _without_rosters(text, rosters) if rosters else text
+
+
+def test_producer_rosters_are_the_only_exemption():
+    """The exemption hides the rosters, and nothing else in the producer."""
+
+    for relative, rosters in _PRODUCER_ROSTERS.items():
+        path = _REPOSITORY_ROOT / relative
+        text = path.read_text(encoding="utf-8")
+        assert "NOW_CAID" in text
+        assert "NOW_CAID" not in _scanned_text(path)
+        planted = text + "\n\ndef _reads(person):\n    return person['NOW_CAID']\n"
+        assert "NOW_CAID" in _without_rosters(planted, rosters)
+
+
 def test_columns_left_unrestored_for_want_of_a_reader_still_have_none():
     """If code starts reading one, it must join the reviewed restoration set."""
 
@@ -546,7 +597,7 @@ def test_columns_left_unrestored_for_want_of_a_reader_still_have_none():
         for root in roots
         for path in root.rglob("*.py")
         if path.resolve() != _MODULE.resolve()
-        and pattern.search(text := path.read_text(encoding="utf-8"))
+        and pattern.search(text := _scanned_text(path))
     }
     assert readers == {}
 

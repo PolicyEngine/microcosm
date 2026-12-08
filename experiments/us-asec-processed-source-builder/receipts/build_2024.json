@@ -1,0 +1,295 @@
+{
+ "schema": "microcosm.us.asec_processed_source.build.v1",
+ "income_year": 2024,
+ "survey_year": 2025,
+ "archive": {
+  "path": "~/PolicyEngine/_buildm-runtime/inputs/asec_education/asecpub25csv.zip",
+  "url": "https://www2.census.gov/programs-surveys/cps/datasets/2025/march/asecpub25csv.zip",
+  "sha256": "318845a2b5e0034eb2973898de1738f4df0025727de38499e7669cb9c0deef0b",
+  "size_bytes": 147271429,
+  "person_member": "pppub25.csv",
+  "person_rows": 142125
+ },
+ "output": {
+  "path": "~/PolicyEngine/_build_artifacts/asec-processed-source-builder-20261011/census_cps_2024.h5",
+  "sha256": "60ceeabf820ad88e3789a6ccfe6f57a9d209cd89f04defd6a2348aca94c9d3b7",
+  "size_bytes": 323994539
+ },
+ "rows": {
+  "person": 142125,
+  "family": 62479,
+  "household": 55762,
+  "tax_unit": 74697,
+  "spm_unit": 58147
+ },
+ "columns": {
+  "person": 162,
+  "family": 85,
+  "household": 157,
+  "tax_unit": 1,
+  "spm_unit": 39
+ },
+ "spm_bbsubval_requested": true,
+ "zero_filled_columns": [],
+ "tax_unit_input_audit": {
+  "married_spouse_present_with_pointer": 56844,
+  "pairs": 28422,
+  "spouse_line_absent": 0,
+  "self_spouse_pointer": 0,
+  "spouse_not_married_spouse_present": 0,
+  "one_sided_spouse_pointer": 0,
+  "parent_line_absent": 0,
+  "households_not_contiguous": 0,
+  "households_without_one_reference_person": 0,
+  "non_integral_structure_columns": [],
+  "non_numeric_input_columns": [],
+  "persons_in_several_pairs": 0,
+  "self_parent_pointer": 0,
+  "duplicate_person_lines": 0,
+  "refused_households": []
+ },
+ "tax_unit_construction": {
+  "constructor": "microunit.construct_tax_units",
+  "mode": "policyengine",
+  "microunit_version": "0.1.0",
+  "dependent_gross_income_limit": 5050.0
+ },
+ "comparison": {
+  "reference": {
+   "path": "~/.cache/huggingface/hub/datasets--policyengine--microcosm-us-sources/snapshots/78acc83ea8b099a97cb0d658bbed91ea75aae8b0/census_cps_2024.h5",
+   "pinned_sha256": "ec36604cb735a660b51b0b2f90be27d803b5878f3464fb30d0eacead59c1260d",
+   "size_bytes": 323994739
+  },
+  "equal": true,
+  "keys_only_candidate": [],
+  "keys_only_reference": [],
+  "tables": {
+   "family": {
+    "equal": true,
+    "frame_equal_exact": true,
+    "detail": null,
+    "shape": [
+     [
+      62479,
+      85
+     ],
+     [
+      62479,
+      85
+     ]
+    ],
+    "column_order_equal": true,
+    "only_candidate": [],
+    "only_reference": [],
+    "dtype_mismatches": {},
+    "value_mismatches": [],
+    "hdf5_storage": {
+     "equal": true,
+     "columns": 85,
+     "mismatched_columns": [],
+     "only_candidate": [],
+     "only_reference": [],
+     "axes_equal": {
+      "axis0": true,
+      "axis1": true
+     },
+     "group_attrs_equal": true,
+     "block_layout_equal": true
+    }
+   },
+   "household": {
+    "equal": true,
+    "frame_equal_exact": true,
+    "detail": null,
+    "shape": [
+     [
+      55762,
+      157
+     ],
+     [
+      55762,
+      157
+     ]
+    ],
+    "column_order_equal": true,
+    "only_candidate": [],
+    "only_reference": [],
+    "dtype_mismatches": {},
+    "value_mismatches": [],
+    "hdf5_storage": {
+     "equal": true,
+     "columns": 157,
+     "mismatched_columns": [],
+     "only_candidate": [],
+     "only_reference": [],
+     "axes_equal": {
+      "axis0": true,
+      "axis1": true
+     },
+     "group_attrs_equal": true,
+     "block_layout_equal": false,
+     "block_layout": {
+      "candidate": [
+       [
+        "Int64Atom",
+        156
+       ],
+       [
+        "ObjectAtom",
+        1
+       ]
+      ],
+      "reference": [
+       [
+        "ObjectAtom",
+        1
+       ],
+       [
+        "Int64Atom",
+        156
+       ]
+      ]
+     }
+    }
+   },
+   "person": {
+    "equal": true,
+    "frame_equal_exact": true,
+    "detail": null,
+    "shape": [
+     [
+      142125,
+      162
+     ],
+     [
+      142125,
+      162
+     ]
+    ],
+    "column_order_equal": true,
+    "only_candidate": [],
+    "only_reference": [],
+    "dtype_mismatches": {},
+    "value_mismatches": [],
+    "hdf5_storage": {
+     "equal": true,
+     "columns": 162,
+     "mismatched_columns": [],
+     "only_candidate": [],
+     "only_reference": [],
+     "axes_equal": {
+      "axis0": true,
+      "axis1": true
+     },
+     "group_attrs_equal": true,
+     "block_layout_equal": true
+    }
+   },
+   "spm_unit": {
+    "equal": true,
+    "frame_equal_exact": true,
+    "detail": null,
+    "shape": [
+     [
+      58147,
+      39
+     ],
+     [
+      58147,
+      39
+     ]
+    ],
+    "column_order_equal": true,
+    "only_candidate": [],
+    "only_reference": [],
+    "dtype_mismatches": {},
+    "value_mismatches": [],
+    "hdf5_storage": {
+     "equal": true,
+     "columns": 39,
+     "mismatched_columns": [],
+     "only_candidate": [],
+     "only_reference": [],
+     "axes_equal": {
+      "axis0": true,
+      "axis1": true
+     },
+     "group_attrs_equal": true,
+     "block_layout_equal": false,
+     "block_layout": {
+      "candidate": [
+       [
+        "Float64Atom",
+        2
+       ],
+       [
+        "Int64Atom",
+        37
+       ]
+      ],
+      "reference": [
+       [
+        "Int64Atom",
+        37
+       ],
+       [
+        "Float64Atom",
+        2
+       ]
+      ]
+     }
+    }
+   },
+   "tax_unit": {
+    "equal": true,
+    "frame_equal_exact": true,
+    "detail": null,
+    "shape": [
+     [
+      74697,
+      1
+     ],
+     [
+      74697,
+      1
+     ]
+    ],
+    "column_order_equal": true,
+    "only_candidate": [],
+    "only_reference": [],
+    "dtype_mismatches": {},
+    "value_mismatches": [],
+    "hdf5_storage": {
+     "equal": true,
+     "columns": 1,
+     "mismatched_columns": [],
+     "only_candidate": [],
+     "only_reference": [],
+     "axes_equal": {
+      "axis0": true,
+      "axis1": true
+     },
+     "group_attrs_equal": true,
+     "block_layout_equal": true
+    }
+   }
+  }
+ },
+ "elapsed_seconds": {
+  "build": 31.4,
+  "total": 32.5
+ },
+ "environment": {
+  "python": "3.13.9",
+  "pandas": "3.0.3",
+  "numpy": "2.4.6",
+  "tables": "3.11.1",
+  "microunit": "0.1.0",
+  "microcosm_commit": "166f9d0cbb7381cc4765e300fd65084209805560",
+  "microcosm_tree_dirty": false,
+  "builder_sha256": {
+   "packages/microcosm-build/src/microcosm/build/us_runtime/asec_processed_source.py": "669790d874f423dca2cd15ab3a138cb99cae93231f0ec255d522c9c66041397f",
+   "tools/build_us_asec_processed_source.py": "123573b9ada11d47fbddb33bdd2c43c47823726518f696e3913c481d7bd66ce4"
+  }
+ }
+}
