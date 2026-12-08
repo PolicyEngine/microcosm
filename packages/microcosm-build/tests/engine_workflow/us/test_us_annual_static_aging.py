@@ -205,7 +205,17 @@ def test_receipts_name_both_population_paths_from_parameter_metadata(inputs):
     its weights by, with the uprating chain and cited sources of every total,
     as the installed parameters state them."""
     from policyengine_core.parameters.operations.get_parameter import get_parameter
+    from policyengine_core.parameters.operations.uprate_parameters import (
+        get_uprating_dependency_name,
+    )
     from policyengine_us import CountryTaxBenefitSystem
+
+    def link(path):
+        """The next parameter, by policyengine-core's own uprating reader."""
+        parameter = get_parameter(parameters, path)
+        if parameter.metadata.get("uprating") is not None:
+            return get_uprating_dependency_name(parameter)
+        return parameter.metadata.get("derived_from")
 
     annual.build_annual_static_aging(**inputs)
     receipt = json.loads((inputs["output_dir"] / "projection_2025.json").read_text())
@@ -241,11 +251,21 @@ def test_receipts_name_both_population_paths_from_parameter_metadata(inputs):
     for series, chain in aggregate["series"].items():
         assert chain[0] == series
         for earlier, later in zip(chain[:-1], chain[1:], strict=True):
-            assert get_parameter(parameters, earlier).metadata["uprating"] == later
-        assert not get_parameter(parameters, chain[-1]).metadata.get("uprating")
-        for path in chain:
-            cited = get_parameter(parameters, path).metadata.get("reference") or []
-            assert len(aggregate["references"][path]) == len(cited)
+            assert link(earlier) == later
+        assert link(chain[-1]) is None
+    met = {path for chain in aggregate["series"].values() for path in chain}
+    assert set(aggregate["references"]) == met | {aggregate["population_series"]}
+    for path, references in aggregate["references"].items():
+        cited = get_parameter(parameters, path).metadata.get("reference") or []
+        if isinstance(cited, (str, dict)):
+            cited = [cited]
+        # Each title and link as the parameter's metadata block gives it.
+        assert references == [
+            {key: str(source[key]) for key in ("title", "href") if source.get(key)}
+            if isinstance(source, dict)
+            else str(source)
+            for source in cited
+        ]
     assert aggregate["references"][aggregate["population_series"]]
 
 
