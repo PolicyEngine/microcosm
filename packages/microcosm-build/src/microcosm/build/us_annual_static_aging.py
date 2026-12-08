@@ -359,10 +359,19 @@ SOCIAL_SECURITY_COLUMNS = (
     "social_security_dependents",
 )
 #: How the Social Security columns are factored: ``"pooled"`` gives every
-#: mapped column one factor, solved over their sum; ``"per_column"`` solves
-#: each column's own factor, as the builder did before.
+#: mapped column one factor, solved over their sum; ``"per_column"`` (legacy)
+#: solves each column's own factor, as the builder did before.
 POOLED_SOCIAL_SECURITY, PER_COLUMN_SOCIAL_SECURITY = "pooled", "per_column"
 SOCIAL_SECURITY_FACTORS = (POOLED_SOCIAL_SECURITY, PER_COLUMN_SOCIAL_SECURITY)
+#: Each line's Social Security factor when none is chosen. The national line
+#: pools; the local-area line keeps the per-column factors, so a default local
+#: rebuild keeps the County Files line's values.
+DEFAULT_SOCIAL_SECURITY_FACTORS: Mapping[str, str] = MappingProxyType(
+    {
+        NATIONAL_LINE: POOLED_SOCIAL_SECURITY,
+        LOCAL_LINE: PER_COLUMN_SOCIAL_SECURITY,
+    }
+)
 _SOCIAL_SECURITY_GROUP = "social_security"
 #: PyTables' own root attributes, which are not the artifact's.
 _PYTABLES_ROOT_ATTRIBUTES = frozenset(
@@ -1887,7 +1896,7 @@ def build_annual_static_aging(
     margin_tolerance: float | None = None,
     max_iterations: int | None = None,
     marital_margin: bool = False,
-    social_security_factor: str = POOLED_SOCIAL_SECURITY,
+    social_security_factor: str | None = None,
     base_dataset: str | None = None,
     base_build_dir: str | Path | None = None,
     base_artifact_root: str | Path | None = None,
@@ -1928,10 +1937,12 @@ def build_annual_static_aging(
     ``marital_margin`` adds the demographic file's split of each 15-and-over
     age band and sex by marital status (:func:`marital_cells`) within the age
     and sex cells; the base must store ``A_MARITL``.
-    ``social_security_factor="pooled"`` (default) gives the mapped Social
-    Security columns (:data:`SOCIAL_SECURITY_COLUMNS`) one shared factor that
-    makes their summed weighted total grow by the national total's growth;
-    ``"per_column"`` solves each column's own factor.
+    ``social_security_factor="pooled"`` gives the mapped Social Security
+    columns (:data:`SOCIAL_SECURITY_COLUMNS`) one shared factor that makes
+    their summed weighted total grow by the national total's growth;
+    ``"per_column"`` (legacy) solves each column's own factor. Unset, the
+    national line pools and the local-area line keeps per-column factors
+    (:data:`DEFAULT_SOCIAL_SECURITY_FACTORS`).
 
     ``demographic_source`` picks the file behind the weights' cells: SSA's
     Trustees Report table (``ssa_csv``, the default) or CBO's Social Security
@@ -2017,7 +2028,10 @@ def build_annual_static_aging(
             "compare the weights' growth with CBO's January 2026 projection, "
             "pass that file as vintage_cbo_csv"
         )
-    if social_security_factor not in SOCIAL_SECURITY_FACTORS:
+    if (
+        social_security_factor is not None
+        and social_security_factor not in SOCIAL_SECURITY_FACTORS
+    ):
         raise ValueError(
             f"social_security_factor must be one of {SOCIAL_SECURITY_FACTORS}, "
             f"got {social_security_factor!r}"
@@ -2127,6 +2141,8 @@ def build_annual_static_aging(
         base_year, end_year, base_dataset=base_dataset, line=line, years=projected
     )
     local = line == LOCAL_LINE
+    if social_security_factor is None:
+        social_security_factor = DEFAULT_SOCIAL_SECURITY_FACTORS[line]
     # Hugging Face snapshot paths are .h5 symlinks to extensionless blobs.
     # Keep the logical suffix required by the native loader; hashing and reads
     # still follow the link to authenticate the actual bytes.
@@ -2804,10 +2820,11 @@ def command_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--social-security-factor",
         choices=SOCIAL_SECURITY_FACTORS,
-        default=POOLED_SOCIAL_SECURITY,
+        default=None,
         help=(
-            "pooled (default): one factor for the Social Security columns, "
-            "solved over their sum; per_column: each column's own factor."
+            "pooled: one factor for the Social Security columns, solved over "
+            "their sum; per_column (legacy): each column's own factor. Default: "
+            "pooled on the national line, per_column on the local-area line."
         ),
     )
     parser.add_argument(

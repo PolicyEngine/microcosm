@@ -755,7 +755,10 @@ disfavour gets one above it, although the series says nothing about the split.
 one shared factor instead: `g * B / A`, where `B` and `A` are the members'
 summed weighted totals under the base and projected weights. Each member keeps
 the base year's amount per record times that factor, so the members' sum grows
-by `g` and each member's own total moves with its weighted count. Members may
+by `g`. Each member's own total grows by `g` times its own weighted-total ratio
+over the group's (`A_m / B_m` over `A / B`), so a member the reweighting raised
+by more than the group grows faster than the series, and one it raised by less
+grows more slowly. Members may
 sit on different entities; each uses its own entity's weights. A group whose
 members have both signs pools positive amounts and losses separately, as a
 single mixed-sign column does.

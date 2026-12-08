@@ -106,7 +106,13 @@ Static aging changes two things, as on the national line
     household weight moves from 1 to 1.1, under growth of 1.2, becomes
     $100 × 1.2 / 1.1 = $109.09, not $120. A column with both positive
     amounts and losses gets two such factors, one solved over its positive
-    amounts and one over its losses, so every value keeps its sign.
+    amounts and one over its losses, so every value keeps its sign. The
+    local-area line keeps this per-column rule for the four Social Security
+    columns by default. `--social-security-factor pooled` instead gives them
+    one shared factor over their sum
+    ([column groups](static-aging.md#column-groups)): their summed national
+    total grows by the series' growth, and each type's own total does not.
+    The manifest's `settings.social_security_factor` records the choice.
   - **A per-person rate or a price index.** The factor is the index's ratio,
     projected year over 2024.
 

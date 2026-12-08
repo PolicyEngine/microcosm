@@ -1364,9 +1364,11 @@ class ColumnGroupFactor:
     """The one factor a column group's members share in one year.
 
     The factor makes the members' summed weighted total under the year's
-    weights grow from the base year by the series' growth, so each member's
-    own total moves with the group's: a member whose records the reweighting
-    favoured grows more than the series, one it disfavoured less. When the
+    weights grow from the base year by the series' growth. A member's own
+    total grows by the growth times its own weighted-total ratio over the
+    group's (``A_m / B_m`` over ``A / B``): a member whose weighted total the
+    reweighting raised by more than the group's grows more than the series,
+    and one it raised by less grows less. When the
     members' values have both signs, positive amounts and losses are pooled
     and scaled separately, as a single mixed-sign column is.
 

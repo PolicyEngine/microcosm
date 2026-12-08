@@ -2784,10 +2784,10 @@ def _social_security_build(tmp_path, monkeypatch, **options) -> tuple[dict, dict
     return kwargs, manifest
 
 
-def test_the_social_security_columns_share_one_pooled_factor_by_default(
-    tmp_path, monkeypatch
-):
-    kwargs, manifest = _social_security_build(tmp_path, monkeypatch)
+def test_pooled_social_security_columns_share_one_factor(tmp_path, monkeypatch):
+    kwargs, manifest = _social_security_build(
+        tmp_path, monkeypatch, social_security_factor="pooled"
+    )
     members = list(annual.SOCIAL_SECURITY_COLUMNS)
     assert manifest["settings"]["social_security_factor"] == "pooled"
     assert manifest["settings"]["column_groups"] == {"social_security": members}
@@ -2812,6 +2812,39 @@ def test_the_social_security_columns_share_one_pooled_factor_by_default(
         )
 
 
+def test_the_local_line_keeps_per_column_social_security_factors_by_default(
+    tmp_path, monkeypatch
+):
+    # A default local rebuild keeps the County Files line's values: the
+    # local-area line pools only when asked (design item 3).
+    calls: list = []
+    real_static_aging = annual.static_aging
+
+    def recording(frame, **options):
+        calls.append(options)
+        return real_static_aging(frame, **options)
+
+    (tmp_path / "default").mkdir()
+    (tmp_path / "per_column").mkdir()
+    monkeypatch.setattr(annual, "static_aging", recording)
+    default_kwargs, default_manifest = _social_security_build(
+        tmp_path / "default", monkeypatch
+    )
+    per_kwargs, _ = _social_security_build(
+        tmp_path / "per_column", monkeypatch, social_security_factor="per_column"
+    )
+    assert annual.DEFAULT_SOCIAL_SECURITY_FACTORS[annual.LOCAL_LINE] == "per_column"
+    assert default_manifest["settings"]["social_security_factor"] == "per_column"
+    assert "column_groups" not in default_manifest["settings"]
+    assert [call.get("column_groups") for call in calls] == [None, None]
+    receipts = [
+        json.loads((kwargs["output_dir"] / "projection_2026.json").read_text())
+        for kwargs in (default_kwargs, per_kwargs)
+    ]
+    assert receipts[0]["factors"] == receipts[1]["factors"]
+    assert "column_groups" not in receipts[0]
+
+
 def test_per_column_social_security_factors_reproduce_the_previous_build(
     tmp_path, monkeypatch
 ):
@@ -2828,7 +2861,9 @@ def test_per_column_social_security_factors_reproduce_the_previous_build(
         tmp_path / "per_column", monkeypatch, social_security_factor="per_column"
     )
     monkeypatch.setattr(annual, "static_aging", recording)
-    pooled_kwargs, _ = _social_security_build(tmp_path / "pooled", monkeypatch)
+    pooled_kwargs, _ = _social_security_build(
+        tmp_path / "pooled", monkeypatch, social_security_factor="pooled"
+    )
     assert per_manifest["settings"]["social_security_factor"] == "per_column"
     assert "column_groups" not in per_manifest["settings"]
     per = json.loads((per_kwargs["output_dir"] / "projection_2026.json").read_text())
@@ -2867,7 +2902,9 @@ def test_a_build_without_social_security_columns_passes_no_column_groups(
 
     monkeypatch.setattr(annual, "static_aging", recording)
     kwargs = local_build_kwargs(tmp_path)
-    manifest = annual.build_annual_static_aging(**kwargs, years=[2026])
+    manifest = annual.build_annual_static_aging(
+        **kwargs, years=[2026], social_security_factor="pooled"
+    )
     assert "column_groups" not in calls[0]
     assert manifest["settings"]["social_security_factor"] == "pooled"
     assert "column_groups" not in manifest["settings"]
@@ -2896,7 +2933,8 @@ def test_the_social_security_factor_flag():
         "--output-dir=candidate",
     ]
     parser = annual.command_parser()
-    assert parser.parse_args(required).social_security_factor == "pooled"
+    # Unset, the builder takes the line's default.
+    assert parser.parse_args(required).social_security_factor is None
     args = parser.parse_args([*required, "--social-security-factor=per_column"])
     assert args.social_security_factor == "per_column"
     with pytest.raises(SystemExit):
