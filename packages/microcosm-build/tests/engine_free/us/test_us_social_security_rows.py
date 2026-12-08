@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from pathlib import Path
 
 import pytest
 
@@ -10,9 +11,30 @@ from microcosm.build.us_runtime import social_security_rows as rows
 from microcosm.build.us_runtime.static_aging_backcast import load_captures, read_capture
 from microcosm.calibrate.backcast import BackcastInputError
 
+DOC = (
+    Path(__file__).resolve().parents[5]
+    / "docs"
+    / "static-aging-social-security-rows.md"
+)
+
 
 def _points(value: float) -> float:
     return round(value * 100, 2)
+
+
+def _doc_rows() -> dict[str, list[list[str]]]:
+    """The doc's markdown table rows, by first cell (a label can repeat)."""
+    found: dict[str, list[list[str]]] = {}
+    for line in DOC.read_text().splitlines():
+        if line.startswith("| ") and not line.startswith("| ---"):
+            cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+            found.setdefault(cells[0], []).append(cells[1:])
+    return found
+
+
+@pytest.fixture(scope="module")
+def g_table():
+    return rows.fixed_age_growth_table()
 
 
 def test_the_957_base_divides_out_the_engines_uniform_growth():
@@ -155,3 +177,160 @@ def test_the_g_table_compares_g_with_ssa_by_single_age():
     assert row.log_gap == pytest.approx(math.log(row.ssa / row.g))
     # The table carries only the all-retired-worker averages: no sex split.
     assert not {"men", "women", "sex"} & set(table.columns)
+
+
+def test_both_957_methods_reach_the_same_retirement_total():
+    # The average follows the total: both methods grow the weighted retirement
+    # total with the engine's Social Security series.
+    base_count, base_average = rows.published_run_base()
+    growth = (
+        rows.ENGINE_CBO_SOCIAL_SECURITY[2025] / rows.ENGINE_CBO_SOCIAL_SECURITY[2024]
+    )
+    assert round(100 * (growth - 1), 2) == 8.31
+    for count, average in rows.PUBLISHED_2025.values():
+        total = count * average  # millions of dollars
+        assert total == pytest.approx(base_count * base_average * growth, rel=1e-8)
+        assert round(total / 1000, 3) == 1_203.160
+
+
+def _table_5a11(groups, *, columns=None, cells=None) -> bytes:
+    """A minimal Table 5.A1.1 page; group k's cells read 1,000(k+1) and 100.5(k+1)."""
+    spanners = "".join(
+        f'<th colspan="2" class="spanner" scope="colgroup">{group}</th>'
+        for group in groups
+    )
+    if columns is None:
+        columns = list(rows.TABLE_5A11_COLUMNS) * len(groups)
+    names = "".join(f'<th scope="col">{column}</th>' for column in columns)
+    values = [
+        value
+        for k in range(len(groups))
+        for value in (f"{1_000 * (k + 1):,}", f"{100.5 * (k + 1):.2f}")
+    ]
+    tds = "".join(f"<td>{value}</td>" for value in values[:cells])
+    body = "".join(
+        f'<tr><th scope="row">{label}</th>{tds}</tr>'
+        for label in ["Total", *(str(age) for age in rows.SINGLE_AGES)]
+    )
+    return (
+        "<table><caption>Table 5.A1.1 Retired-worker beneficiaries, by age and "
+        "sex, December 2024</caption><thead><tr>"
+        '<th rowspan="2" class="stubHeading" scope="colgroup">Age</th>'
+        f"{spanners}</tr><tr>{names}</tr></thead><tbody>{body}</tbody></table>"
+    ).encode()
+
+
+def test_table_5a11_reads_the_columns_under_its_all_retired_workers_heading():
+    first = _table_5a11(("All retired workers", "Men", "Women"))
+    assert rows.retired_workers_by_age(first, 2024)["Total"] == (1_000, 100.5)
+    # The group's place comes from the heading rows, not a fixed offset.
+    second = _table_5a11(("Men", "All retired workers", "Women"))
+    assert rows.retired_workers_by_age(second, 2024)["62"] == (2_000, 201.0)
+    refused = {
+        "no 'All retired workers' columns": _table_5a11(("Men", "Women")),
+        "two 'All retired workers' groups": _table_5a11(
+            ("All retired workers", "All retired workers")
+        ),
+        "has 5 values; its heading spans 6": _table_5a11(
+            ("All retired workers", "Men", "Women"), cells=5
+        ),
+        "names 5 columns under groups spanning 6": _table_5a11(
+            ("All retired workers", "Men", "Women"),
+            columns=list(rows.TABLE_5A11_COLUMNS) * 2 + ["Number"],
+        ),
+        "'All retired workers' columns are": _table_5a11(
+            ("All retired workers", "Men"),
+            columns=list(reversed(rows.TABLE_5A11_COLUMNS)) * 2,
+        ),
+    }
+    for message, page in refused.items():
+        with pytest.raises(BackcastInputError, match=message):
+            rows.retired_workers_by_age(page, 2024)
+
+
+def test_the_doc_tables_match_the_module(g_table):
+    doc = _doc_rows()
+    run = rows.published_run_row()
+    growth_rows = {
+        "Static aging (#957)": "static_aging",
+        "Uniform extension (#957)": "uniform",
+        "SSA, December to December": "ssa_december",
+        "SSA, calendar year (two-point approximation)": "ssa_calendar_two_point",
+    }
+    for label, row in growth_rows.items():
+        assert doc[label] == [
+            [
+                f"{100 * run.loc[row, 'count_growth']:+.2f}%",
+                f"{100 * run.loc[row, 'average_growth']:+.2f}%",
+            ]
+        ]
+    for label, row in {
+        "Static aging": "static_aging",
+        "Uniform extension": "uniform",
+    }.items():
+        assert doc[label] == [
+            [
+                f"{100 * run.loc[row, f'{metric}_gap_{basis}']:+.2f}"
+                for basis in ("december", "calendar_two_point")
+                for metric in ("count", "average")
+            ]
+        ]
+    by_age = g_table.set_index(["period", "age"])
+    for age in rows.SINGLE_AGES:
+        assert doc[str(age)] == [
+            [
+                f"{by_age.loc[(period, age), column]:.3f}"
+                for period in ("2014-2019", "2019-2024")
+                for column in ("g", "ssa")
+            ]
+        ]
+    cola_only = [
+        f"{by_age.loc[(period, 62), 'cola_only']:.3f}"
+        for period in ("2014-2019", "2019-2024")
+    ]
+    assert doc["COLAs only"] == [[cola_only[0], "", cola_only[1], ""]]
+    bands = rows.fixed_age_growth_bands(g_table).set_index(["period", "band"])
+    for low, high in rows.G_AGE_BANDS:
+        cells = []
+        for period in ("2014-2019", "2019-2024"):
+            band = bands.loc[(period, f"{low}-{high}")]
+            cells += [
+                f"{100 * band.mean_gap:+.1f}",
+                f"{int(band.nearer_g)} of {int(band.ages)}",
+            ]
+        assert doc[f"{low} to {high}"] == [cells]
+    cells = []
+    for period in ("2014-2019", "2019-2024"):
+        band = bands.loc[(period, "all")]
+        cells += [
+            f"{100 * band.mean_abs_gap:.1f} (COLAs only: {100 * band.mean_abs_cola_gap:.1f})",
+            f"{int(band.nearer_g)} of {int(band.ages)}",
+        ]
+    assert doc["All, mean absolute gap"] == [cells]
+
+
+def test_the_per_age_statements_about_g_hold(g_table):
+    gap = {(row.period, row.age): 100 * row.log_gap for row in g_table.itertuples()}
+    early, late = "2014-2019", "2019-2024"
+
+    def spread(period, ages):
+        values = [gap[(period, age)] for age in ages]
+        return round(min(values), 1), round(max(values), 1)
+
+    assert spread(early, range(62, 66)) == (-7.3, -1.6)
+    assert spread(late, range(62, 66)) == (-7.8, -6.2)
+    assert (round(gap[(early, 66)], 1), round(gap[(late, 66)], 1)) == (0.7, -10.3)
+    assert all(
+        abs(gap[(period, age)]) < 1.8
+        for period in (early, late)
+        for age in range(67, 70)
+    )
+    assert spread(early, range(70, 78)) == (1.9, 4.3)
+    assert spread(late, range(70, 78)) == (3.1, 5.4)
+    assert all(abs(gap[(early, age)]) < 1.5 for age in range(78, 90))
+    assert spread(late, range(78, 83)) == (2.4, 4.7)
+    assert all(abs(gap[(late, age)]) < 1.5 for age in range(83, 90))
+    # Both G and SSA's growth peak inside 83 to 85 from 2019 to 2024.
+    later = g_table[g_table.period == late].set_index("age")
+    assert later.g.idxmax() in range(83, 86)
+    assert later.ssa.idxmax() in range(83, 86)

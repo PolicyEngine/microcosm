@@ -45,9 +45,12 @@ __all__ = [
     "PUBLISHED_RUN_ENGINE_COMMIT",
     "PUBLISHED_RUN_PR",
     "SUPPLEMENT_CAPTURES",
+    "TABLE_5A11_COLUMNS",
     "awi_series",
     "cola_series",
     "fixed_age_growth",
+    "G_AGE_BANDS",
+    "fixed_age_growth_bands",
     "fixed_age_growth_table",
     "published_run_base",
     "published_run_row",
@@ -94,9 +97,10 @@ ENGINE_CBO_SOCIAL_SECURITY: Mapping[int, int] = {
 def published_run_base() -> tuple[float, float]:
     """The 2024 base of #957's retired-worker rows, inferred.
 
-    #957 publishes 2025 only. Under the engine's uniform extension the
-    weights grow with the population and each record's benefit grows with
-    the per-capita Social Security series, so the 2024 count is the 2025
+    #957 publishes no 2024 figures (its rows are 2025, 2030 and 2035). Under
+    the engine's uniform extension the weights grow with the population and
+    each record's benefit grows with the per-capita Social Security series,
+    so the 2024 count is the 2025
     uniform count divided by population growth, and the 2024 average is the
     2025 uniform average divided by per-capita growth. Returns
     ``(recipients in millions, mean annual benefit in dollars)``.
@@ -252,10 +256,12 @@ SUPPLEMENT_CAPTURES: Mapping[int, str] = {
     2019: "ssa_supplement_2020_table5a.html",
     2024: "ssa_supplement_2025_table5a.html",
 }
-#: Single ages Table 5.A1.1 publishes; it pools 90 and over.
+#: Single ages Table 5.A1.1 publishes; above 89 it publishes age bands.
 SINGLE_AGES = tuple(range(62, 90))
 #: Periods the G test compares, December to December.
 G_TEST_PERIODS = ((2014, 2019), (2019, 2024))
+#: Age bands the G discussion summarizes.
+G_AGE_BANDS = ((62, 66), (67, 77), (78, 89))
 #: Retirement eligibility is at 62; wages are indexed to two years before.
 ELIGIBILITY_AGE = 62
 INDEXING_LAG = 2
@@ -337,6 +343,64 @@ def fixed_age_growth(
     return level(target_year) / level(base_year)
 
 
+#: Table 5.A1.1's column headings under each group spanner.
+TABLE_5A11_COLUMNS = ("Number", "Average monthly benefit (dollars)")
+
+
+def _all_retired_workers_columns(table: str) -> tuple[int, int]:
+    """Where Table 5.A1.1's "All retired workers" columns sit in a data row.
+
+    Reads the two heading rows: the first holds the "Age" stub heading and one
+    spanner per group, the second the columns under each spanner. Returns
+    ``(offset of the group's first value cell, value cells per row)``.
+    """
+    head = re.search(r"<thead[^>]*>(.*?)</thead>", table, flags=re.S)
+    if head is None:
+        raise BackcastInputError("Table 5.A1.1 has no heading rows.")
+    head_rows = re.findall(r"<tr[^>]*>(.*?)</tr>", head.group(1), flags=re.S)
+    if len(head_rows) != 2:
+        raise BackcastInputError(
+            f"Table 5.A1.1 has {len(head_rows)} heading rows, not two."
+        )
+    cells = re.findall(r"<th([^>]*)>(.*?)</th>", head_rows[0], flags=re.S)
+    if not cells or _text(cells[0][1]) != "Age":
+        raise BackcastInputError("Table 5.A1.1's first heading is not 'Age'.")
+    offset = 0
+    found: int | None = None
+    for attributes, text in cells[1:]:
+        span = re.search(r'colspan="(\d+)"', attributes)
+        width = int(span.group(1)) if span else 1
+        if _text(text) == "All retired workers":
+            if found is not None:
+                raise BackcastInputError(
+                    "Table 5.A1.1 has two 'All retired workers' groups."
+                )
+            if width != len(TABLE_5A11_COLUMNS):
+                raise BackcastInputError(
+                    f"Table 5.A1.1's 'All retired workers' group spans {width} "
+                    f"columns, not {len(TABLE_5A11_COLUMNS)}."
+                )
+            found = offset
+        offset += width
+    if found is None:
+        raise BackcastInputError("Table 5.A1.1 has no 'All retired workers' columns.")
+    columns = [
+        _text(text)
+        for text in re.findall(r"<th[^>]*>(.*?)</th>", head_rows[1], flags=re.S)
+    ]
+    if len(columns) != offset:
+        raise BackcastInputError(
+            f"Table 5.A1.1 names {len(columns)} columns under groups spanning {offset}."
+        )
+    if tuple(columns[found : found + len(TABLE_5A11_COLUMNS)]) != TABLE_5A11_COLUMNS:
+        raise BackcastInputError(
+            "Table 5.A1.1's 'All retired workers' columns are "
+            f"{columns[found : found + len(TABLE_5A11_COLUMNS)]}, "
+            f"not {list(TABLE_5A11_COLUMNS)}."
+        )
+    return found, offset
+
+
 def retired_workers_by_age(
     data: bytes, december_year: int
 ) -> dict[str, tuple[int, float]]:
@@ -344,7 +408,7 @@ def retired_workers_by_age(
 
     Returns ``label -> (number, average monthly benefit in dollars)`` for
     ``"Total"`` and each single age 62 to 89, from the "All retired workers"
-    columns only.
+    columns only, found by the table's two heading rows.
     """
     page = data.decode("utf-8")
     tables = re.findall(r"<table[^>]*>(.*?)</table>", page, flags=re.S)
@@ -360,9 +424,7 @@ def retired_workers_by_age(
         raise BackcastInputError(
             f"Table 5.A1.1 does not describe December {december_year}: {caption}."
         )
-    heading = re.search(r"<th[^>]*>\s*All retired workers\s*</th>", table)
-    if heading is None:
-        raise BackcastInputError("Table 5.A1.1 has no 'All retired workers' columns.")
+    start, width = _all_retired_workers_columns(table)
     wanted = {"Total", *(str(age) for age in SINGLE_AGES)}
     rows: dict[str, tuple[int, float]] = {}
     for body in re.findall(r"<tr[^>]*>(.*?)</tr>", table, flags=re.S):
@@ -371,13 +433,16 @@ def retired_workers_by_age(
             continue
         label = _text(stub.group(1))
         values = re.findall(r"<td[^>]*>(.*?)</td>", body, flags=re.S)
-        if len(values) < 2:
-            raise BackcastInputError(f"Table 5.A1.1 row {label!r} lacks a value.")
+        if len(values) != width:
+            raise BackcastInputError(
+                f"Table 5.A1.1 row {label!r} has {len(values)} values; "
+                f"its heading spans {width}."
+            )
         if label in rows:
             raise BackcastInputError(f"Table 5.A1.1 repeats row {label!r}.")
         rows[label] = (
-            int(_number(_text(values[0]), f"Table 5.A1.1 {label} number")),
-            _number(_text(values[1]), f"Table 5.A1.1 {label} average"),
+            int(_number(_text(values[start]), f"Table 5.A1.1 {label} number")),
+            _number(_text(values[start + 1]), f"Table 5.A1.1 {label} average"),
         )
     missing = sorted(wanted - set(rows))
     if missing:
@@ -417,6 +482,38 @@ def fixed_age_growth_table(
                     "cola_only": cola_only,
                     "ssa": ssa,
                     "log_gap": math.log(ssa / g),
+                }
+            )
+    return pd.DataFrame(rows)
+
+
+def fixed_age_growth_bands(table: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Summarize :func:`fixed_age_growth_table` by age band and period.
+
+    One row per period and band in :data:`G_AGE_BANDS`, then one for all ages
+    (``band`` = ``"all"``): ``ages`` (how many), ``mean_gap`` (the mean of
+    log(ssa / g)), ``mean_abs_gap``, ``mean_abs_cola_gap`` (the mean absolute
+    log(ssa / cola_only)) and ``nearer_g`` (how many ages have SSA's growth
+    nearer G than the COLAs alone, in log terms).
+    """
+    table = fixed_age_growth_table() if table is None else table
+    gap = table["log_gap"]
+    cola_gap = (table["ssa"] / table["cola_only"]).map(math.log)
+    bands = [(f"{low}-{high}", low, high) for low, high in G_AGE_BANDS]
+    bands.append(("all", min(SINGLE_AGES), max(SINGLE_AGES)))
+    rows = []
+    for period in table["period"].drop_duplicates():
+        for band, low, high in bands:
+            chosen = (table["period"] == period) & table["age"].between(low, high)
+            rows.append(
+                {
+                    "period": period,
+                    "band": band,
+                    "ages": int(chosen.sum()),
+                    "mean_gap": gap[chosen].mean(),
+                    "mean_abs_gap": gap[chosen].abs().mean(),
+                    "mean_abs_cola_gap": cola_gap[chosen].abs().mean(),
+                    "nearer_g": int((gap[chosen].abs() < cola_gap[chosen].abs()).sum()),
                 }
             )
     return pd.DataFrame(rows)

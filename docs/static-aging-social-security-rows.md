@@ -6,8 +6,9 @@ SSA captures (listed in the backcast's `captures.json`, digests checked on
 read) and constants whose sources sit beside them. Neither runs an engine or
 reads a frame. Neither is a registered test: no tolerance or pass rule is set,
 so each reports numbers, not a verdict. The figures below come from running
-the module on the committed captures; `test_us_social_security_rows.py` pins
-them.
+the module on the committed captures. `test_us_social_security_rows.py` checks
+every table below against the module's output, and the per-age statements
+about G as well.
 
 ## #957 against SSA's retired workers
 
@@ -37,7 +38,8 @@ Gaps, method minus SSA, in percentage points:
 Static aging sits nearer the outturn than the uniform extension on every
 column.
 
-**The 2024 base is inferred.** #957 publishes 2025 only. Under the uniform
+**The 2024 base is inferred.** #957 publishes no 2024 figures (its rows are
+2025, 2030 and 2035). Under the uniform
 extension at `909176a9`, the weights grow with the population
 (`calibration/gov/census/populations/total.yaml`) and each record's retirement
 benefit grows with the per-capita Social Security series
@@ -59,11 +61,15 @@ January. It approximates the calendar-year mean from two of its twelve months.
 
 Limits:
 
-- Only the count is a forecast. The average follows a total the engine sets:
-  per-capita growth under the uniform extension, and under static aging a
-  factor that makes the weighted total match the engine's 2025 total (1,575,309
-  million dollars). That total may include retroactive payments under the
-  Social Security Fairness Act (inferred; nothing here separates them).
+- Only the count is a forecast. The average follows a total the engine sets.
+  Under both methods the weighted retirement total grows from 2024 to 2025
+  with the engine's Social Security series, 1,575,309 / 1,454,424 million
+  dollars (+8.31%): through per-capita growth and the population under the
+  uniform extension, and through a factor on the column under static aging.
+  #957's published 2025 figures give the same total under both, $1,203.160
+  billion (recipients times mean benefit). The series' 2025 value may include
+  retroactive payments under the Social Security Fairness Act (inferred;
+  nothing here separates them).
 - One year and one component: retired workers, 2024 to 2025.
 - The survey counts persons with receipt during a calendar year and their
   annual amounts; SSA counts beneficiaries in current-payment status in a
@@ -86,7 +92,8 @@ G(a, d to t) = AWI(E_t - 2) / AWI(E_d - 2) x [C(t) / C(E_t - 1)] / [C(d) / C(E_d
 where C(y) is the cumulative COLA through December y. The claiming factor is
 held fixed. `fixed_age_growth_table()` compares G with the growth of SSA's
 average monthly benefit for all retired workers at each single age, 62 to 89
-(Annual Statistical Supplement Table 5.A1.1; it pools 90 and over), December
+(Annual Statistical Supplement Table 5.A1.1, which gives single ages through
+89 and age bands above), December
 2014 to 2019 and December 2019 to 2024. AWI and COLAs come from SSA's series
 pages.
 
@@ -132,14 +139,26 @@ where SSA's growth is nearer G than the COLAs alone:
 | 78 to 89 | -0.0 | 12 of 12 | +1.4 | 12 of 12 |
 | All, mean absolute gap | 2.1 (COLAs only: 5.0) | 23 of 28 | 3.6 (COLAs only: 6.6) | 21 of 28 |
 
-From 78 to 89, G follows SSA's growth age by age, including the 2019-to-2024
-peak at 83 to 85 that the COLAs alone miss. From 62 to 66, SSA's averages grow
-less than G; from 67 to 77, more. Possible causes, not separated here
-(inferred): the full retirement age rose from 66 toward 67 for workers reaching
-62 from 2017, so a fixed claim age carries a larger reduction; who has claimed
-by a given age changes; disabled workers convert to retired workers at full
-retirement age; later claiming adds delayed retirement credits at a fixed age;
-and mortality differs by lifetime earnings.
+`fixed_age_growth_bands()` computes this table. By single age, in log points
+of log(SSA / G):
+
+- From 62 to 65, SSA's averages grow less than G at every age in both periods
+  (-7.3 to -1.6 from 2014 to 2019; -7.8 to -6.2 from 2019 to 2024). At 66 the
+  sign differs by period: +0.7, then -10.3.
+- From 67 to 69, SSA's growth is within 1.8 points of G either way.
+- From 70 to 77, SSA's averages grow more than G at every age in both periods
+  (+1.9 to +4.3; +3.1 to +5.4).
+- From 78 to 89, SSA's growth is within 1.5 points of G at every age from 2014
+  to 2019. From 2019 to 2024 it runs 2.4 to 4.7 points above G at 78 to 82 and
+  within 1.5 points at 83 to 89, including the peak at 83 to 85 that the COLAs
+  alone miss.
+
+Possible causes of the gaps, not separated here (inferred): the full
+retirement age rose from 66 toward 67 for workers reaching 62 from 2017, so a
+fixed claim age carries a larger reduction; who has claimed by a given age
+changes; disabled workers convert to retired workers at full retirement age;
+later claiming adds delayed retirement credits at a fixed age; and mortality
+differs by lifetime earnings.
 
 On the convention of benefits paid in a calendar year (C(t - 1) and C(d - 1)
 in place of C(t) and C(d); `basis="january"`), G from 2019 to 2024 runs from
