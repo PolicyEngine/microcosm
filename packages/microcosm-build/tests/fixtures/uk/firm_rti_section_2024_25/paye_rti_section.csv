@@ -1,0 +1,21 @@
+sic_section,workbook_label,payrolled_employees,aggregate_pay_gbp,pay_basis
+A,"Agriculture, forestry and fishing",194959.33,5451629353.00,published
+B,Mining and quarrying,45398.50,3605582343.00,published
+C,Manufacturing,2341297.33,99125076950.00,published
+D,Energy production and supply,115540.50,7392567238.00,published
+E,"Water supply, sewerage and waste",206039.75,8564388383.00,published
+F,Construction,1338339.00,50979591702.00,published
+G,Wholesale and retail; repair of motor vehicles,4328238.75,128796156806.00,published
+H,Transportation and storage,1390702.17,55563553418.00,published
+I,Accommodation and food service activities,2187867.92,44002077445.00,published
+J,Information and communication,1294630.08,84575818070.00,published
+K,Finance and insurance,1099125.92,101795950717.00,published
+L,Real estate,465675.75,17458435824.00,published
+M,"Professional, scientific and technical",2470102.42,137792691705.00,published
+N,Administrative and support services,2418530.17,84417987560.00,published
+O,Public administration and defence; social security,1584650.33,62378820076.00,published
+P,Education,3181405.67,105073555420.00,published
+Q,Health and social work,4455634.17,154663736835.00,published
+R,"Arts, entertainment and recreation",638861.75,20264177460.00,published
+S,Other service activities,550449.25,15275961052.00,published
+T-U,Households and Extraterritorial,122811.33,2405631295.00,published

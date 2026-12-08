@@ -220,6 +220,16 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--rti-section-dir",
+        type=Path,
+        default=None,
+        help=(
+            "directory with paye_rti_section.csv: report frame headcount and "
+            "paybill against PAYE RTI by SIC section (tier 2 step 6b; needs "
+            "--paye-rti-check; report only, runs after the solve)"
+        ),
+    )
+    parser.add_argument(
         "--abs-check-dir",
         type=Path,
         help=(
@@ -357,6 +367,7 @@ def main(argv: list[str] | None = None) -> int:
         abs_check_dir=args.abs_check_dir,
         headcount_coverage=args.headcount_coverage,
         paye_rti_check=args.paye_rti_check,
+        rti_section_dir=args.rti_section_dir,
     )
     receipt = built["receipt"]
     print(
