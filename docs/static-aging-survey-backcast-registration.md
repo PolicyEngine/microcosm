@@ -50,13 +50,13 @@ toward the pass rule. `survey_backcast.REGISTERED_PAIRS` holds these pairs.
 Every type column follows the one Social Security total, so uniform growth
 per capita and static aging both predict each type's amount at the total's
 growth: the amounts by type are the same under the two, and only the counts
-and averages by type tell them apart. A type whose amount grows exactly as
-the total (relative 1e-9) scores zero error under both and is flagged
-`same_growth_part_of_total` (#1949) for the total's statistic to be checked;
-here the total is the sum of the four types, so the row stays held out and
-in the score. No registered quantity is a single age
-cell, so no row is targeted through the cells; a quantity that is one cell
-would need a tolerance on targeted rows before it is registered.
+and averages by type tell them apart. A type whose amount grows as the
+total, within a relative 1e-9, scores an error of about zero under both and
+is flagged `same_growth_part_of_total` (#1949) for the total's statistic to
+be checked; here the total is the sum of the four types, so the row stays
+held out and in the score. No registered quantity is a single age cell, so
+no row is targeted through the cells; a quantity that is one cell would need
+a tolerance on targeted rows before it is registered.
 
 Counts are persons with receipt in the income year, amounts are annual
 dollars, and averages are amount per recipient. The harness tags each row
