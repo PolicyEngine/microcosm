@@ -384,7 +384,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # microcosm#1883's two exact-k target-set inputs move it again.
             # microcosm#1943's per-batch premium function in
             # other_health_insurance moves it again through the seed protocol.
-            "spec_sha256": 'bb223d9724881e4f403212753a2017e3d640b0be26b84ea1e30d85fc49799a5c',
+            "spec_sha256": '835d424977e949002919d7d678ca91ff96b634ed68f9736cb149b335a9de552a',
         },
     }
 
@@ -809,7 +809,7 @@ def test_stacked_checkpoint_identity_binds_both_scale_controls_and_manifest(
     producer_schedule = identities["base"]["pool_code"]["gap_fill_producer_schedule"]
     assert producer_schedule["status"] == "all_producers_precede_activation"
     assert producer_schedule["direction_count"] == 2
-    assert producer_schedule["target_count"] == 48
+    assert producer_schedule["target_count"] == 50
     digests = {
         name: pool_tool._pool_checkpoint_identity_sha256(value)
         for name, value in identities.items()

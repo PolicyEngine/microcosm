@@ -53,6 +53,7 @@ from pathlib import Path
 from typing import Any
 
 from microcosm.build import host_resources
+from microcosm.build.stage_cost_model import SMALL_BATCH_HOUSEHOLDS
 from microcosm.build.us_runtime.post_export_requests import (
     PostExportReform,
     check_post_export_reform,
@@ -459,10 +460,10 @@ PARENT_PEAK_BYTES = 6 * _GIB
 #: GiB, over 1.4 · 6's 5 GiB; 24 of 108 reform units were measured.
 WORKER_PEAK_BYTES = 8 * _GIB
 
-#: The largest batch, in households, that plans
-#: :data:`SMALL_BATCH_WORKER_PEAK_BYTES` per worker: Route A's builds pass
-#: ``--maximum-microsim-batch-size 2000``.
-SMALL_BATCH_HOUSEHOLDS = 2_000
+# SMALL_BATCH_HOUSEHOLDS, the largest batch, in households, that plans
+# SMALL_BATCH_WORKER_PEAK_BYTES per worker, is the per-stage cost model's
+# small batch band (microcosm.build.stage_cost_model), so the planned peak
+# and the measured figures it is checked against split batches the same way.
 
 #: One worker's planned peak for batches of up to
 #: :data:`SMALL_BATCH_HOUSEHOLDS` households (Anthony, 1 December). 1.4 · 6's

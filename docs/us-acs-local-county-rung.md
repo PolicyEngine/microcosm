@@ -9,6 +9,14 @@ shares and ACS county households, scores four held-out ACS county families,
 gives every county a reliability grade, and moves a few same-PUMA households
 into any county the staging frame leaves empty.
 
+Since microcosm#1760 the three share mechanisms of the rung (county
+population, county SOI shares, county households) run on the shared
+cross-grain operator, through `us_runtime.target_nesting`, with their choices
+declared in `us/cross_grain_declarations.json`. The tool functions keep their
+names, and every row has the value it had. The metadata keys and the receipts
+changed with microcosm#1760: the rows carry the operator's `cross_grain_*`
+keys. See [US target nesting](us-target-nesting.md).
+
 ## Plan and invariants
 
 - Population measures are household size times county membership. County
@@ -54,9 +62,11 @@ agree with each household's `state_fips`.
 
 The population measure is `household_size * 1[county]`. County targets aggregate
 the ladder's `county_overlap_population` by `county_overlap_county`, then scale
-each state's counties to that state's PUMA population total. Floating-point
-rounding residuals go to the largest county. Census PEP county facts are useful
-future evidence, but do not replace these default ladder targets.
+each state's counties to that state's PUMA population total: each county takes
+its overlap population times the state total over the sum of its state's
+overlap populations (the shared cross-grain operator's rule, microcosm#1760).
+Census PEP county facts are useful future evidence, but do not replace these
+default ladder targets.
 
 County SOI shares use the same measure and source period as an unsliced,
 all-return state parent:
@@ -82,6 +92,13 @@ to USD in the county facts file; the county rung does not apply another scale fa
 duplicate facts, negative or nonfinite shares, zero share denominators,
 incomplete county inventories, incompatible boundaries, and missing or
 ambiguous state parents. No unsupported concept receives a new engine measure.
+A state whose factor (its state target over the sum of its county source
+values) is more than 1.25 times its measure's median across states, or less
+than 0.8 times it, loses its county rows of that measure: the receipt names
+it under `bridge.unbound`, and its state target stays. This is the declared
+bound of the county bridge in `us/cross_grain_declarations.json`, the same as
+the district bridge's (see [US target nesting](us-target-nesting.md)). On the
+pinned county facts no state is outside it.
 Full runs also require the ladder to declare all 3,144 county-equivalents;
 matching omissions from both ladder and SOI cannot pass as a complete release.
 An ACS county family can later provide child targets with the same state-parent
@@ -191,8 +208,10 @@ including rows after the first county.
 
 **Trained: `acs_households`.** Each state gets a new households target equal
 to the sum of its counties' B11001_001E estimates, and each county a child
-target that splits it by its public share, with largest-residual rounding so
-the children sum exactly to the parent. These state rows are new state
+target that splits it by its public share. The shared cross-grain operator
+gives each county its estimate times the state total over the sum of the
+state's county estimates, with no rounding, so the children sum to the parent
+within the operator's closure tolerance (microcosm#1760). These state rows are new state
 targets: they move state household counts to ACS 5-year levels (the county
 pilot, microcosm#1377, found the release 6.0% under ACS B11001 nationally).
 The receipt records this as `new_state_targets`. The measure is 1 per
@@ -345,7 +364,7 @@ The inspected Chronicle publisher inputs have two concrete issues:
   share is Maui's published value over the state's published county sum, and
   its households are those in either county. Kalawao keeps its own
   population row (from the ladder, like every county's) and ACS rows. The SOI receipt records the merge under
-  `combined_cells`, and each Maui row carries `state_county_cell_members`
+  `combined_cells`, and each Maui row carries `cross_grain_members`
   `15005,15009`. Any other county missing from SOI, a declared cell whose
   host is missing too, or a declaration across states is refused.
 - **Connecticut:** both packages use the nine planning-region codes `09110`

@@ -115,7 +115,7 @@ from microcosm.build.household_pass_reuse import (
     reuse_household_pass,
 )
 from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
-from microcosm.build.resource_plan import BatchSize
+from microcosm.build.resource_plan import BatchSize, SampleSize
 from microcosm.build.resource_plan import resource_plan as run_resource_plan
 from microcosm.build.run_outcome import classify_failure
 from microcosm.build.source_runtime import SourceRuntimeConfig, run_source_stage
@@ -9068,12 +9068,19 @@ def _release_resource_plan(
     options: object | None,
     maximum_microsim_batch_size: int | None,
     post_export_workers: PostExportWorkerPlan | None = None,
+    sample: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """One run's resource plan (tracker task 1.8 · 4): the build run's, which
     its telemetry and its record carry, or certification's, with the
     post-export workers it chose. ``options`` are the run's parsed arguments,
     which tell ``--memory-budget`` and ``--max-cores`` from their variables;
-    certification takes neither option."""
+    certification takes neither option. ``sample`` is a sample build's
+    ``args.sample`` (its receipt's fraction and households), which the plan
+    records so the per-stage cost model keeps the run's figures apart from
+    full builds' (tracker task 2.6 · 1); certification refuses a sample
+    build, so its plan has none. A receipt at fraction 1, which the sampler
+    accepts, holds the whole base and is recorded as no sample, as the
+    local-area release records a full-size ``--sample-fraction``."""
     return run_resource_plan(
         budget,
         options=options,
@@ -9082,6 +9089,13 @@ def _release_resource_plan(
         ),
         post_export_workers=(
             None if post_export_workers is None else post_export_workers.record()
+        ),
+        sample=(
+            None
+            if sample is None or sample["fraction"] >= 1
+            else SampleSize(
+                fraction=sample["fraction"], households=sample.get("households")
+            )
         ),
     )
 
@@ -9714,6 +9728,9 @@ class _PooledPostExportScorer(_HouseholdBatchedPostExportScorer):
             key: _concatenate_post_export_parts(key_parts)
             for key, key_parts in zip(keys, outcome.parts, strict=True)
         }
+        # The pool's workers go with each reform unit's progress (run
+        # metadata): the per-stage cost model reads a worker's peak only from
+        # a run whose pool started (tracker task 2.6 · 1).
         _WorkCounter(
             stage_id="post_export_scoring",
             unit="scoring_batch",
@@ -9724,6 +9741,7 @@ class _PooledPostExportScorer(_HouseholdBatchedPostExportScorer):
             pass_name=label,
             batch=self.n_batches,
             batches=self.n_batches,
+            workers=self._workers,
         )
         return values
 
@@ -14240,13 +14258,20 @@ def _select_target_surface(
     drops every spec ``is_congressional_district_target`` classifies as
     congressional-district (CD geography rows and rows sourced from the SOI
     CD file, whatever their geography), which leaves the country and state
-    rows of every family. The target-parity and profile-coverage gates run on
-    the full compiled surface before this selection, so a dropped family is
-    still proven compiled.
+    rows of every family. It also drops the rows that a known gap of
+    ``us/cross_grain_declarations.json`` holds out of the national solve
+    (microcosm#1760); the receipt counts them apart, and only when there are
+    any. The target-parity and profile-coverage gates run on the full compiled
+    surface before this selection, so a dropped family is still proven
+    compiled.
     """
 
+    from microcosm.build.us_runtime.fiscal_targets import (
+        us_target_is_held_out_known_gap,
+    )
     from microcosm.build.us_runtime.target_sets import (
         CONGRESSIONAL_DISTRICT_PREDICATE,
+        HELD_OUT_KNOWN_GAP_PREDICATE,
         NATIONAL_PRODUCT,
         us_target_set_declaration,
     )
@@ -14261,16 +14286,38 @@ def _select_target_surface(
         us_target_set_declaration(NATIONAL_PRODUCT, mode),
         specs,
         predicates={
-            CONGRESSIONAL_DISTRICT_PREDICATE: _target_is_congressional_district
+            CONGRESSIONAL_DISTRICT_PREDICATE: _target_is_congressional_district,
+            HELD_OUT_KNOWN_GAP_PREDICATE: us_target_is_held_out_known_gap,
         },
     ).specs
     if not kept:
         raise ValueError(f"Target surface {mode!r} keeps no targets.")
+    kept_ids = {id(spec) for spec in kept}
+    dropped = [spec for spec in specs if id(spec) not in kept_ids]
+    # Each dropped row is counted by the exclusion that names it, a district
+    # row first. A dropped row that neither names is refused, so the receipt
+    # stays exact if the mode gains a clause that drops other rows.
+    districts = [spec for spec in dropped if _target_is_congressional_district(spec)]
+    held_out = [
+        spec
+        for spec in dropped
+        if not _target_is_congressional_district(spec)
+        and us_target_is_held_out_known_gap(spec)
+    ]
+    unnamed = len(dropped) - len(districts) - len(held_out)
+    if unnamed:
+        raise ValueError(
+            f"Target surface {mode!r} dropped {unnamed} target(s) that neither "
+            "of its exclusions names."
+        )
     return kept, {
         "mode": mode,
         "compiled_targets": len(specs),
         "calibrated_targets": len(kept),
-        "dropped_congressional_district_targets": len(specs) - len(kept),
+        "dropped_congressional_district_targets": len(districts),
+        # Present only when a known gap holds rows out, so the receipt of a
+        # surface with none is unchanged.
+        **({"held_out_known_gap_targets": len(held_out)} if held_out else {}),
     }
 
 
@@ -20498,6 +20545,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         host_resources.report_resource_budget(args),
         options=args,
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+        sample=args.sample,
     )
     build_started = time.perf_counter()
     attempt_started_at = datetime.now(UTC)
