@@ -858,7 +858,9 @@ def test_nz_super_references_declare_the_same_named_ta_proxy():
             "all-age proxy",
             "statistical_scope:nz-msd-ta-other-unknown",
             "72,081",
-            "Chatham Islands",
+            "Chatham Islands, Area Outside Territorial Authorities, and Unknown Territorial Authority",
+            "MSD's separate overseas note describes eligibility for NZ Super and "
+            "Veteran's Pension and leaves Territorial Authority assignment unspecified",
             "974,001",
             "901,920",
             "901,923",
@@ -901,11 +903,63 @@ def _matched(selector, facts_by_key):
     ]
 
 
-@pytest.fixture(scope="module")
-def nz_super_ta_facts(artifact):
+def _synthetic_nz_super_ta_facts():
+    calibration, _ = _nz_super_rows()
+    selector = calibration["ledger_selector"]
+    common = {
+        "aggregation": {"method": "sum"},
+        "dimensions": {"msd_nzs_vp.benefit_type": "nzs"},
+        "dimension_labels": {"msd_nzs_vp.benefit_type": "Pension type"},
+        "dimension_value_labels": {
+            "msd_nzs_vp.benefit_type": {"nzs": "New Zealand Superannuation"}
+        },
+        "entity": {"name": "person"},
+        "layout": {"record_set_id": _NZ_SUPER_TA_RECORD_SET},
+        "observed_measure": {
+            "source_name": "msd",
+            "source_concept": "msd_nzs_vp.recipient_count",
+            "source_measure_id": "nzs_recipients",
+            "unit": "count",
+        },
+        "period": {"type": "month", "value": "2026-06"},
+    }
+    # Reuse the packaged pins with made-up counts totaling 901,923.
+    named = [
+        {
+            **common,
+            "aggregate_fact_key": key,
+            "geography": {"level": "local_authority", "id": ta, "vintage": "ta_2025"},
+            "label": f"Synthetic NZ Super recipients in {ta}",
+            "value": 13_665,
+        }
+        for ta, key in zip(
+            selector["geography_id"], selector["aggregate_fact_key"], strict=True
+        )
+    ]
+    named[0]["value"] = 13_698
+    return [
+        *named,
+        {
+            **common,
+            "aggregate_fact_key": "synthetic-other-unknown",
+            "geography": {
+                "level": "statistical_scope",
+                "id": "nz-msd-ta-other-unknown",
+                "vintage": "ta_2025",
+            },
+            "label": "Other/Unknown",
+            "value": 72_081,
+        },
+    ]
+
+
+@pytest.fixture(scope="module", params=["synthetic", "pinned_chronicle"])
+def nz_super_ta_facts(request):
+    if request.param == "synthetic":
+        return _synthetic_nz_super_ta_facts()
     return [
         fact
-        for fact in artifact.facts
+        for fact in request.getfixturevalue("artifact").facts
         if fact.get("layout", {}).get("record_set_id") == _NZ_SUPER_TA_RECORD_SET
     ]
 
@@ -929,6 +983,7 @@ def test_nz_super_references_compile_the_same_exact_66_fact_sum(nz_super_ta_fact
     payload = json.dumps(expected_keys, separators=(",", ":"))
     expected_digest = hashlib.sha256(payload.encode()).hexdigest()
     for row in _nz_super_rows():
+        assert not fact_matches_selector(other_unknown, row["ledger_selector"])
         (target,) = compile_ledger_target_references(
             nz_super_ta_facts, _parsed([row]), country="nz"
         ).specs
@@ -955,6 +1010,22 @@ def test_nz_super_references_refuse_a_missing_member_or_wrong_count(nz_super_ta_
                 [replace(reference, expected_member_count=67)],
                 country="nz",
             )
+
+
+def test_nz_super_references_refuse_duplicate_tas_with_distinct_keys(nz_super_ta_facts):
+    first, second, *_ = [
+        fact
+        for fact in nz_super_ta_facts
+        if fact["geography"]["level"] == "local_authority"
+    ]
+    duplicate_ta = [
+        {**fact, "geography": second["geography"]} if fact is first else fact
+        for fact in nz_super_ta_facts
+    ]
+    for row in _nz_super_rows():
+        (reference,) = _parsed([row])
+        with pytest.raises(ValueError, match="Duplicate member geographies"):
+            compile_ledger_target_references(duplicate_ta, [reference], country="nz")
 
 
 def test_nz_super_proxy_is_selected_by_the_national_aggregate_gate(nz_super_ta_facts):
