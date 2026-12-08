@@ -505,6 +505,7 @@ def test_certification_places_the_build_s_own_files_in_its_tier_s_release(
         "demographics.json",
         "esi_premiums.json",
         "calibration_diagnostics.json",
+        "release_certification.json",
         builder.FINAL_HOUSEHOLD_WEIGHT_IDS_FILENAME,
     ):
         (release_dir / stale).write_text('{"an earlier attempt": true}')
@@ -652,7 +653,7 @@ def test_the_standing_evidence_owners_are_a_packaged_register() -> None:
             True,
         ),
         ("tools/build_us_fiscal_refresh_release.py", False),
-        ("tools/certify_us_national_build.py", False),
+        ("tools/certify_build.py", False),
         ("tools/ci_test_plan.py", False),
         ("packages/microcosm-build/src/microcosm/build/us/gates.json", False),
         ("packages/microcosm-build/src/microcosm/build/us/country_package.json", False),
@@ -781,7 +782,7 @@ def test_a_build_prints_the_commands_that_certify_it_at_either_tier(
         "run",
         "--no-sync",
         "python",
-        "tools/certify_us_national_build.py",
+        "tools/certify_build.py",
         str(tmp_path),
     ]
     assert printed["certify_command"] == shlex.join(certify)
@@ -792,6 +793,16 @@ def test_a_build_prints_the_commands_that_certify_it_at_either_tier(
     assert printed["release_gate_failures"] == ["Input coverage failed: x"]
     assert printed["build_dir"] == str(tmp_path / "build")
     assert "release" not in printed and "release_dir" not in printed
+
+
+def test_certification_is_the_shared_certification_command() -> None:
+    """One command certifies a US or a UK build, tools/certify_build.py
+    (tracker task 7b · 6): US certification runs under its name, and nothing
+    in the builder names the command it replaces."""
+    builder = _load_builder_module()
+
+    assert builder._certify_parser().prog == "certify_build.py"
+    assert "certify_us_national_build" not in Path(builder.__file__).read_text()
 
 
 def test_a_build_that_failed_its_release_gates_exits_3(monkeypatch, capsys) -> None:
@@ -6991,6 +7002,132 @@ EVIDENCE_OWNED_FAILURE = (
 )
 
 
+def _assert_release_certification(
+    release_dir: Path,
+    *,
+    build_manifest: dict,
+    release_manifest: dict,
+    build_record: dict,
+    release: str,
+    build: str,
+    overrides: list[str],
+) -> dict:
+    """Check the record certification wrote beside the manifests (tracker
+    task 7b · 6), and return it.
+
+    Neither manifest carries a certification block. The record names the
+    release, the build, the certifying commit (the harness's), the build's
+    commit, the SHA-256 of the build record file (as a UK record does, not
+    the record's own ``record_sha256``), the dataset the manifests pin, the
+    comparison with the stub build of the national release, and the
+    overrides certification was given, ``overrides``, as the build
+    manifest's build_checks record lists them; each check report it names is
+    listed under the same key with the same digest; the release manifest
+    lists the record; and the release contract's check of the record passes
+    on the release directory.
+    """
+    from microcosm.data.contract import _check_release_certification
+
+    for manifest in (build_manifest, release_manifest):
+        assert "certification" not in manifest
+    path = release_dir / "release_certification.json"
+    assert path.is_file(), "certification wrote no release_certification.json"
+    certification = json.loads(path.read_text())
+    assert certification["kind"] == "microcosm_release_certification"
+    assert certification["schema_version"] == 1
+    assert (certification["country"], certification["release"]) == ("us", release)
+    assert certification["build"] == build
+    assert certification["certified"] is True
+    assert certification["code"] == {
+        "repository": "PolicyEngine/microcosm",
+        "git_commit": "a" * 40,
+        "git_dirty": False,
+    }
+    assert certification["build_commit"] == build_record["code"]["git_commit"]
+    assert certification["changed_since_build"] == []
+    # The build record file sits in the build's --out, above releases/.
+    record_file = release_dir.parent.parent / "build_record.json"
+    assert json.loads(record_file.read_text()) == build_record
+    assert certification["build_record"] == {
+        "sha256": hashlib.sha256(record_file.read_bytes()).hexdigest()
+    }
+    dataset_key = release_manifest["default_datasets"]["national"]
+    dataset = release_manifest["artifacts"][dataset_key]
+    assert certification["dataset"] == {
+        "filename": dataset["path"],
+        "sha256": dataset["sha256"],
+        "size_bytes": (release_dir.parent.parent / "artifacts" / dataset["path"])
+        .stat()
+        .st_size,
+    }
+    # Every certification here scores the build against the stub build of
+    # the national release (microcosm#1889): the record names that build and
+    # the scorecard the release manifest lists.
+    scorecard = release_manifest["artifacts"]["us_certification_comparison"]
+    assert certification["comparison"] == {
+        "reference": STUB_CERTIFICATION_COMPARISON["comparison_build"],
+        "report": {"filename": scorecard["path"], "sha256": scorecard["sha256"]},
+    }
+    # Its US part keeps the comparison's summary, which both manifests'
+    # certification block recorded before the shared record.
+    summary = certification["us"].get("comparison_summary")
+    assert summary == STUB_CERTIFICATION_COMPARISON["summary"]
+    assert certification["overrides"] == overrides
+    assert build_manifest["build_checks"]["overrides"] == overrides
+    assert "us_source_coverage" in certification["checks"]
+    for key, check in certification["checks"].items():
+        listed = release_manifest["artifacts"][key]
+        assert (check["filename"], check["sha256"]) == (
+            listed["path"],
+            listed["sha256"],
+        ), key
+    listed_validation = release_manifest["artifacts"].get("reform_validation")
+    assert certification["reform_validation"] == (
+        {
+            "filename": listed_validation["path"],
+            "sha256": listed_validation["sha256"],
+        }
+        if listed_validation is not None
+        else None
+    )
+    listed_record = release_manifest["artifacts"]["release_certification"]
+    assert listed_record["path"] == "release_certification.json"
+    assert listed_record["kind"] == "diagnostics"
+    assert listed_record["sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
+    failures: list[str] = []
+    _check_release_certification(
+        certification,
+        release_id=release,
+        release_dir=release_dir,
+        build_manifest=build_manifest,
+        release_manifest=release_manifest,
+        calibration_diagnostics_sha256=None,
+        evidence_release=release == "microcosm-us-2024-evidence",
+        failures=failures,
+    )
+    assert failures == []
+    return certification
+
+
+def test_the_record_names_check_reports_of_the_contract_s_us_set() -> None:
+    """The release contract requires a US record to name every check report
+    of the US check set that the release manifest lists, so certification
+    names its check reports from that same set, which includes the build's
+    check evidence (``US_RELEASE_GATE_EVIDENCE_FILES``)."""
+    from microcosm.data import release_certification
+
+    builder = _load_builder_module()
+
+    assert "RELEASE_CERTIFICATION_US_CHECK_FILES" in release_certification.__all__
+    assert builder.US_CERTIFICATION_CHECK_FILES == (
+        release_certification.RELEASE_CERTIFICATION_US_CHECK_FILES
+    )
+    assert (
+        builder.US_RELEASE_GATE_EVIDENCE_FILES.items()
+        <= builder.US_CERTIFICATION_CHECK_FILES.items()
+    )
+
+
 def _certify_a_failed_build_as_evidence(
     builder, *, captured, out: Path, release_id: str, failure: str
 ) -> None:
@@ -7040,17 +7177,22 @@ def _certify_a_failed_build_as_evidence(
     for manifest in (build_manifest, release_manifest):
         assert manifest["release"] == builder.US_EVIDENCE_RELEASE_ID
         assert manifest["build"] == evidence_build
-        certification = manifest["certification"]
-        assert certification["tier"] == "evidence"
-        assert certification["build_record"] == {
-            "build": release_id,
-            "sha256": record["record_sha256"],
-        }
-        owners = certification["evidence_failure_owners"]
-        assert owners["per_run_file_sha256"] is None
-        assert owners["standing_register"]["path"] == (
-            builder.US_EVIDENCE_FAILURE_OWNERS_REGISTER
-        )
+    certification = _assert_release_certification(
+        release_dir,
+        build_manifest=build_manifest,
+        release_manifest=release_manifest,
+        build_record=record,
+        release=builder.US_EVIDENCE_RELEASE_ID,
+        build=evidence_build,
+        overrides=["--allow-incomplete-reform-validation"],
+    )
+    assert certification["tier"] == "evidence"
+    owners = certification["us"]["evidence_failure_owners"]
+    assert owners["per_run_file_sha256"] is None
+    assert owners["standing_register"] == {
+        "path": builder.US_EVIDENCE_FAILURE_OWNERS_REGISTER,
+        "sha256": builder.US_EVIDENCE_FAILURE_OWNERS_SHA256,
+    }
     assert release_manifest["tier"] == "evidence"
     assert release_manifest["schema_version"] == (
         EVIDENCE_RELEASE_MANIFEST_SCHEMA_VERSION
@@ -7235,12 +7377,17 @@ def _run_dry_run_release(
         assert degenerate.passed is True
 
 
+#: The scorecard the harness's certification copies into the release folder.
+STUB_CERTIFICATION_SCORECARD = b'{"stub": "scorecard"}\n'
 #: What the harness's certification records as its comparison with a build
 #: of the national release, in place of downloading one and scoring both
 #: (microcosm#1889; tested in test_us_certification_scores_against_national_release).
 STUB_CERTIFICATION_COMPARISON = {
     "comparison_build": {"build": "stub national build", "selection": "current"},
-    "scorecard": {"path": "us_certification_comparison.json", "sha256": "0" * 64},
+    "scorecard": {
+        "path": "us_certification_comparison.json",
+        "sha256": hashlib.sha256(STUB_CERTIFICATION_SCORECARD).hexdigest(),
+    },
     "summary": {"decision": "owner_decides_flip"},
 }
 
@@ -7258,6 +7405,11 @@ def _stub_certification_comparison(builder, monkeypatch) -> list[str]:
     def score(record, comparison, *, certification, post_export_pooling, telemetry):
         assert comparison == "prepared comparison"
         ran.append("scored")
+        # Scoring copies its scorecard into the release folder, which the
+        # release manifest lists and the certification record names.
+        (certification.release_dir / "us_certification_comparison.json").write_bytes(
+            STUB_CERTIFICATION_SCORECARD
+        )
         return dict(STUB_CERTIFICATION_COMPARISON)
 
     monkeypatch.setattr(builder, "_prepare_certification_comparison", prepare)
@@ -7297,6 +7449,12 @@ def _assert_a_refused_certification_keeps_its_manifests(
     assert (release_dir / "release_manifest.json").is_file()
     build_manifest = json.loads((release_dir / "build_manifest.json").read_text())
     assert "build_checks" not in build_manifest
+    # The certification record, written before the final checks, stays: it
+    # lists the overrides the checks before scoring were given, which the
+    # build manifest no longer records. Upload's own overrides are not added.
+    certification = json.loads((release_dir / "release_certification.json").read_text())
+    assert certification["certified"] is True
+    assert certification["overrides"] == ["--allow-incomplete-reform-validation"]
     # The refusal joins the build's certification failures, so its files are
     # no reference for a later build.
     failures_path = out / builder.US_CERTIFICATION_FAILURES_FILENAME
@@ -7622,7 +7780,7 @@ def _run_green_register_release(
         ] == {
             "schema_version": 1,
             "build": builder._evidence_build_id(release_id),
-            "command": "tools/certify_us_national_build.py",
+            "command": "tools/certify_build.py",
             "overrides": ["--allow-incomplete-reform-validation"],
         }
         return
@@ -7659,7 +7817,7 @@ def _run_green_register_release(
     ] == {
         "schema_version": 1,
         "build": release_id,
-        "command": "tools/certify_us_national_build.py",
+        "command": "tools/certify_build.py",
         "overrides": ["--allow-incomplete-reform-validation"],
     }
     assert compared == ["prepared", "scored"]
@@ -7755,24 +7913,29 @@ def _run_green_register_release(
         **disabled_staging_delivery("the build did not stage (--no-staging)"),
         "build": disabled_staging_delivery("--no-staging"),
     }
-    # Beside the build's code, the certification that chose the tier, its
-    # commit and what changed since the build's (microcosm#1585 item 11).
-    for manifest in (build_manifest, release_manifest):
-        assert manifest["certification"] == {
-            "tier": "certified",
-            "code": {
-                "repository": "PolicyEngine/microcosm",
-                "git_commit": "a" * 40,
-                "git_dirty": False,
-            },
-            "build_commit": build_record["code"]["git_commit"],
-            "changed_since_build": [],
-            "build_record": {
-                "build": release_id,
-                "sha256": build_record["record_sha256"],
-            },
-            "comparison": STUB_CERTIFICATION_COMPARISON,
-        }
+    # The certification that chose the tier, its commit and what changed
+    # since the build's (microcosm#1585 item 11) is the record beside the
+    # manifests, which neither manifest repeats (tracker task 7b · 6).
+    certification = _assert_release_certification(
+        release_dir,
+        build_manifest=build_manifest,
+        release_manifest=release_manifest,
+        build_record=build_record,
+        release=builder.US_NATIONAL_RELEASE_ID,
+        build=release_id,
+        overrides=["--allow-incomplete-reform-validation"],
+    )
+    assert certification["tier"] == "certified"
+    assert certification["us"]["evidence_failure_owners"] is None
+    # The scorecard scoring wrote, copied into the release folder and listed
+    # with its digest (microcosm#1889).
+    assert (release_dir / "us_certification_comparison.json").read_bytes() == (
+        STUB_CERTIFICATION_SCORECARD
+    )
+    assert release_manifest["artifacts"]["us_certification_comparison"]["sha256"] == (
+        hashlib.sha256(STUB_CERTIFICATION_SCORECARD).hexdigest()
+    )
+    assert ("reform_coverage_smoke" in certification["checks"]) is not skipped_smoke
     assert release_manifest["built_at"] == build_record["built_at"]
     assert build_manifest["created_at"] == build_record["built_at"]
     assert build_manifest["runtime"] == build_record["runtime"]
@@ -20735,7 +20898,7 @@ def test_evidence_release_flags_parse_only_for_a_dry_run(
         builder._parse_args()
     error = capsys.readouterr().err
     assert "previews an evidence-tier certification in a dry run" in error
-    assert "tools/certify_us_national_build.py <out> --evidence-release" in error
+    assert "tools/certify_build.py <out> --evidence-release" in error
 
 
 def test_evidence_owner_file_without_evidence_release_is_refused(
@@ -20892,9 +21055,17 @@ def test_evidence_mode_conversion_is_pinned_structurally() -> None:
     # evidence_known_failures=None mutation).
     assert isinstance(keywords["evidence_known_failures"], ast.Name)
     assert keywords["evidence_known_failures"].id == "evidence_known_failures"
-    assert ast.unparse(keywords["certification"]) == (
-        "certification.manifest_block(record)"
-    )
+    # Certification writes its record beside the manifests, before them, and
+    # neither manifest repeats it (tracker task 7b · 6).
+    assert "certification" not in keywords
+    record_writes = [
+        node
+        for node in ast.walk(certify_fn)
+        if isinstance(node, ast.Call)
+        and ast.unparse(node.func) == "certification.write_release_certification"
+    ]
+    assert len(record_writes) == 1
+    assert record_writes[0].lineno < manifest_calls[0].lineno
     owned_assignments = [
         node
         for node in ast.walk(certify_fn)
@@ -22870,8 +23041,9 @@ def test_certification_chooses_the_tier_of_a_failed_build(
     owners.write_text(
         json.dumps({"Input coverage failed:": "PolicyEngine/microcosm#2"})
     )
-    block = certification.manifest_block(builder._read_us_build_record(path))
-    assert block["evidence_failure_owners"] == {
+    # The record names them (tracker task 7b · 6); no manifest block does.
+    assert not hasattr(certification, "manifest_block")
+    assert certification.evidence_failure_owners() == {
         "standing_register": {
             "path": builder.US_EVIDENCE_FAILURE_OWNERS_REGISTER,
             "sha256": builder.US_EVIDENCE_FAILURE_OWNERS_SHA256,
@@ -23540,7 +23712,7 @@ def test_a_build_its_certification_checks_refused_is_no_reference(
     manifest["build_checks"] = {
         "schema_version": 1,
         "build": manifest["build"],
-        "command": "tools/certify_us_national_build.py",
+        "command": "tools/certify_build.py",
         "overrides": [],
     }
     manifest_path.write_text(json.dumps(manifest))
