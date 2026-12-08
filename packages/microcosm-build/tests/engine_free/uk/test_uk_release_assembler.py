@@ -29,6 +29,9 @@ from microcosm.build.uk_runtime.weight_year import (
 from microcosm.data.contract import ReleaseContractError, validate_release_dir
 from microcosm.data.registry import DEFAULT_VARIANT, REGISTRY
 from microcosm.frame import WeightKind
+from test_support.microcosm_build.uk_reform_validation import (
+    write_complete_uk_reform_validation,
+)
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -270,6 +273,12 @@ def _build_assembler_inputs(
         sha256=candidate_sha, size_bytes=candidate.stat().st_size
     )
     score_path.write_text(json.dumps(score), encoding="utf-8")
+    # The reform validation scored this candidate too.
+    reform_validation_path = write_complete_uk_reform_validation(
+        green_certification_inputs["reform_validation_path"],
+        dataset_sha256=candidate_sha,
+        release_id=UK_NATIONAL_RELEASE_ID,
+    )
 
     build_record = green_certification_inputs["build_record"]
     build_record.update(
@@ -337,6 +346,8 @@ def _build_assembler_inputs(
         str(green_certification_inputs["release_cut_report_path"]),
         "--score-receipt",
         str(score_path),
+        "--reform-validation-json",
+        str(reform_validation_path),
         "--out-dir",
         str(out_dir),
         "--runtime-version",
@@ -349,6 +360,7 @@ def _build_assembler_inputs(
         "diagnostics": diagnostics_path,
         "certification": certification_path,
         "score": score_path,
+        "reform_validation": reform_validation_path,
         "out_dir": out_dir,
     }
 
@@ -438,6 +450,8 @@ def test_assemble_green_release_dir(assembler_inputs, capsys) -> None:
         "release_cut_gates": "release_cut_gates",
         "spine_gates": "spine_gates",
         "score_vs_reference": "score_vs_reference",
+        # The emitter hands the reform validation to the collector by role.
+        "reform_validation": "reform_validation",
     }
     assert "dataset_role" not in release_manifest
     # The spine ran the SPI stages, so the release says it rests on the tape,
@@ -456,6 +470,9 @@ def test_assemble_green_release_dir(assembler_inputs, capsys) -> None:
     assert (
         release_dir / "release_certification.json"
     ).read_bytes() == assembler_inputs["certification"].read_bytes()
+    assert (release_dir / "reform_validation.json").read_bytes() == assembler_inputs[
+        "reform_validation"
+    ].read_bytes()
     assert (summary.get("release"), summary.get("build")) == (
         UK_NATIONAL_RELEASE_ID,
         _ATTEMPT_ID,
@@ -773,6 +790,25 @@ def test_assemble_refuses_invalid_staging_delivery(
 def test_assemble_refuses_missing_score_receipt(assembler_inputs) -> None:
     assembler_inputs["score"].unlink()
     with pytest.raises(FileNotFoundError, match="score_vs_reference"):
+        _load_driver_module().main(assembler_inputs["argv"])
+
+
+def test_assemble_refuses_a_reform_validation_the_certification_did_not_check(
+    assembler_inputs,
+) -> None:
+    write_complete_uk_reform_validation(
+        assembler_inputs["reform_validation"],
+        dataset_sha256="0" * 64,
+        release_id=UK_NATIONAL_RELEASE_ID,
+    )
+    with pytest.raises(SystemExit, match="reform validation"):
+        _load_driver_module().main(assembler_inputs["argv"])
+    assert not (assembler_inputs["out_dir"] / UK_NATIONAL_RELEASE_ID).exists()
+
+
+def test_assemble_refuses_missing_reform_validation(assembler_inputs) -> None:
+    assembler_inputs["reform_validation"].unlink()
+    with pytest.raises(FileNotFoundError, match="reform_validation"):
         _load_driver_module().main(assembler_inputs["argv"])
 
 
