@@ -415,6 +415,19 @@ change. So the large-firm headcount remap (T6) is not ready. The flag stays
 opt-in, as every step using Table 12 must until Table 12 is registered in
 Chronicle.
 
+Public sector coverage (check). Tier 2 step T4
+(`tools/report_uk_firm_public_sector_coverage.py`) reads the legal-status-counts
+builds and changes nothing in them; it is not a target. With central and local
+government employment pinned to ONS, the public headcount sits 0.73-0.78 in
+education (section P), which is 1.54-1.63 times RTI employees there, against
+0.16-0.18 in public administration (section O) and 0.02 in health (section Q).
+Section O's employer NIC fall at T3 (34-42%) is the rescale's: persistent public
+rows shrank by the ratio of the old and new scale factors, to four decimals, and
+carry 0.94-0.97 of the fall. T3 moved both O and P further from RTI pay. The
+check proposes a step on public headcount by industry (T4a), which would need
+ONS Public sector employment Table 2 (not held) or a rule on held sources only;
+adding it, and any download, are separate decisions.
+
 The other policyengine-uk firm inputs (capital expenditure, the other
 pay-distribution inputs and several flags) wait for sources.
 
