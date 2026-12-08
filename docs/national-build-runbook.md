@@ -44,9 +44,8 @@ when you run it, and step 3 is a pull request in another repository.
 | Host | see [the US host](#us-host) | about 60 GB of free disk, AC power, a quiet host | the builder's preflight |
 
 `HF_TOKEN` is the only credential any step needs. No step signs anything.
-Agent sessions on Max's build Mac read the token with
-`agent-secret get HUGGING_FACE_TOKEN_MAX maxghenis`; the US builder reads it
-through the executable `AGENT_SECRET` names.
+On a shared build machine, read it from that machine's secret store; the US
+builder reads it through the executable `AGENT_SECRET` names.
 
 Build outputs derive from licensed data, so they stay outside every
 repository: the UK builder writes to `~/microcosm-uk-work`, and the US
@@ -186,14 +185,14 @@ the build Mac is busy, short of disk or asleep. The container:
   store, a hash-pinned pip, uv 0.13.4 and a certifi floor), as the US image
   does;
 - keeps the work directory, with its inputs and every step's outputs, on the
-  `microcosm-uk-cuts` volume, so a rerun resumes.
+  Modal volume `tools/modal_uk_cut.py` names, so a rerun resumes.
 
 **Processing UK Data Service microdata on Modal needs the data owners'
 agreement before first use.** Three things move to Modal with a run:
 
 - `HF_TOKEN`, as an ephemeral secret attached to that run only. No named
   workspace secret keeps it.
-- The licensed inputs and every output, on the `microcosm-uk-cuts` volume,
+- The licensed inputs and every output, on that volume,
   which anyone in the Modal workspace can read. Only a workspace or
   environment restricted to licensed users may hold it.
 - The app and its image, built from the pushed commit.
@@ -424,7 +423,8 @@ git fetch origin && git checkout --detach <the COMMIT SHA>
    and `release-dry-run.gate_battery_shadow/us_national.gate_battery_shadow_comparison.json`.
    Go on when the dry run passed and neither comparison records a
    difference, an error or (before the solve) an unobserved check; otherwise
-   send the evidence (below) to the release's owner and wait.
+   send the evidence (below) to the release's owner and wait. The script in
+   [Reading the quick check](#reading-the-quick-check) applies these rules.
 4. **Build** (about 7 to 9 hours): `bash tools/route_a/route_a.sh`. It keeps
    the accepted base, preflight and dry run, and runs calibration, the export
    and the build's checks. If a stage stops, `ROUTE_A_FAILED` in `RUN_ROOT`
@@ -454,8 +454,69 @@ git fetch origin && git checkout --detach <the COMMIT SHA>
    preflight (`microcosm-publish-release-build --preflight-only`), and writes
    `ROUTE_A_DONE.json` or `ROUTE_A_BLOCKED.json` with `published: false`. A
    failed certification reruns alone with `--certify`; the build is never
-   rerun. `ROUTE_A_DONE.json` prints the upload and promotion commands for
+   rerun. Success: the release manifest exists, the preflight of the build's
+   checks exits 0 or 2, and the upload preflight prints
+   `{"valid": true ...}`. `ROUTE_A_DONE.json` prints the upload and promotion commands for
    step 2.
+
+#### Reading the quick check
+
+Run this from the checkout at `COMMIT`. It
+prints `QUICK CHECK CLEAN` or `QUICK CHECK FOUND` with what it found. The base's
+comparison must be a finished run's: completed, no verdict difference, and no
+difference, error or unobserved check. The dry run's is a run that stops on
+purpose: no difference or error, `preflight` and `assembled` among its
+recorded phases, and no check of those two phases unobserved.
+
+```bash
+( . tools/route_a/route_a.env && C=$(git -C "$MAIN" rev-parse "$COMMIT^{commit}") && cd "$RUN_ROOT/run-${C:0:12}" && "$PYTHON" - "$MAIN" "$C" <<'EOF'
+import json, subprocess, sys
+from pathlib import Path
+
+main, commit = sys.argv[1:]
+problems = []
+
+
+def read(path):
+    try:
+        return json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        problems.append(f"{path} is missing or does not read")
+        return {}
+
+
+accepted = Path("release-dry-run-sup/ACCEPTED")
+verdict = accepted.read_text().split()[0] if accepted.exists() else "not accepted"
+if verdict not in ("returncode=0", "returncode=2"):
+    problems.append(f"the dry run of the build's checks: {verdict}")
+base = read("base-out/gate_battery_shadow/us_base.gate_battery_shadow_comparison.json")
+if base and (base.get("run_completed") is not True or base.get("verdict_difference")):
+    problems.append("base shadow: the run did not complete, or it records a verdict difference")
+for key in ("differences", "shadow_errors", "not_observed"):
+    if base.get(key):
+        problems.append(f"base shadow {key}: {base[key]}")
+dry = read("release-dry-run.gate_battery_shadow/us_national.gate_battery_shadow_comparison.json")
+for key in ("differences", "shadow_errors"):
+    if dry.get(key):
+        problems.append(f"dry run shadow {key}: {dry[key]}")
+manifest = "packages/microcosm-build/src/microcosm/build/us/gates.json"
+shown = subprocess.run(["git", "-C", main, "show", f"{commit}:{manifest}"], capture_output=True, text=True, check=True)
+phase = {gate["id"]: gate["phase"] for gate in json.loads(shown.stdout)["gates"]}
+before_solve = ("preflight", "assembled")
+if dry and not set(before_solve) <= set(dry.get("phases_recorded") or ()):
+    problems.append(f"dry run shadow phases_recorded: {dry.get('phases_recorded')}")
+unseen = [entry for entry in dry.get("not_observed") or () if phase.get(entry) in before_solve]
+if unseen:
+    problems.append(f"dry run shadow, not observed before the solve: {unseen}")
+print(f"dry run of the build's checks: {verdict}")
+if problems:
+    print("QUICK CHECK FOUND:\n- " + "\n- ".join(problems))
+    print("Send the evidence and wait for the release's owner before the build.")
+else:
+    print("QUICK CHECK CLEAN: go on to the build.")
+EOF
+)
+```
 
 **Sending the evidence.** This collects the run's logs and records, without
 any data file, into one archive and prints its path:
@@ -486,17 +547,20 @@ command reads `build_record.json` to find the country: a US record's `kind`
 is `microcosm_us_national_build_record`, and a UK record names the UK
 national pipeline, `uk-frs-calibration`. It refuses anything else.
 
-It runs every data check the release has. These run here and nowhere else:
+Every data check the release has runs in step 1: some in the builder, which
+records them in `build_record.json` and its reports, and the rest here.
+Certification runs its own checks and requires that the builder's passed.
+None runs again at upload for a build certified here:
 
 | Check | US | UK |
 | --- | --- | --- |
-| The build's own checks, which the builder ran and recorded in `build_record.json` | yes | yes |
-| Checks after export, on the written dataset: the reform-coverage smoke test, reform validation and demographics ([Post-export scoring](us-release-build-rule.md#post-export-scoring)) | yes | the reform validation (`tools/validate_uk_reforms.py`), and the release's checks on the spine, the calibration and the dataset (`spine_gates.json`, `terminal_gates.json`, `release_cut_gates.json`) |
+| The build's own checks, run by the builder and recorded in `build_record.json`: certification requires that they passed | yes | yes, including the spine's and the calibration's check reports (`spine_gates.json`, `terminal_gates.json`, the report of the checks after export) and Universal Credit coverage |
+| Checks after export, on the written dataset: the reform-coverage smoke test, reform validation and demographics ([Post-export scoring](us-release-build-rule.md#post-export-scoring)) | yes | the release's checks on the finished dataset (`release_cut_gates.json`) |
 | Reform validation present, complete and for this build and release | yes (`--allow-incomplete-reform-validation` overrides) | yes |
 | Comparison with the release's current build | `tools/score_us_release_head_to_head.py` | `score_vs_reference.json` ([The comparison build](#the-comparison-build)) |
 | Progress uploads to the staging repository all arrived | yes (`--allow-missing-staging` overrides) | yes (`--allow-missing-staging` overrides) |
 | The data checks the release contract used to run at upload: the critical targets, source coverage, stored inputs | yes | |
-| Universal Credit coverage: claimant benefit units and spend in Great Britain within 10% of the figures the build calibrates to (`uk_universal_credit_coverage`) | | yes |
+| Universal Credit coverage: claimant benefit units and spend in Great Britain within 10% of the figures the build calibrates to (`uk_universal_credit_coverage`, run in the national calibration) | | required passed |
 | The spine's geography binding, its area definition recomputed from the three conditioned supports, and its resource and stage artifact pins held to the checkout's | | yes |
 
 Before any check runs, the UK certification refuses a reform validation that
@@ -508,8 +572,10 @@ with `--evidence-release`, every failure must have an owner issue, first in
 manifest's `known_failures`. The evidence release, `microcosm-us-2024-evidence`,
 is never the US default. The US-only options (`--evidence-release`,
 `--evidence-failure-owners`, `--no-staging`, `--staging-run-id`,
-`--staging-dir`, `--allow-incomplete-reform-validation`) are refused for a
-UK build.
+`--staging-dir`, `--allow-incomplete-reform-validation`, `--ledger-facts`,
+`--reference-build`) are refused for a UK build. A US build is compared with
+the release's current build unless `--reference-build` names another listed
+build; `--ledger-facts` names the feed the build was calibrated with.
 
 **What it writes.** The release directory, `releases/<release>/` in the build
 folder, holding:
@@ -532,14 +598,17 @@ not run them again. A UK build's certification ends by assembling the
 release directory (`tools/assemble_uk_release_dir.py`) and printing the
 assembly's summary.
 
-**Certifying at a later commit.** Certification may run at a later commit
-than the build's when the commits between change only tests and their
-helpers (the root `conftest.py` included), docs (`docs/`, `LICENSE`, and
-Markdown or reStructuredText outside the packages' sources), changelog
-fragments and the standing evidence owners register. Any other change needs
-a new build. The record lists the changed files (`changed_since_build`).
-Route A certifies in the build's own worktree; certifying at a later commit
-is done by hand from a checkout of that commit.
+**Certifying at a later commit.** Both countries record the files changed
+between the build's commit and the certifying commit
+(`changed_since_build`). US certification refuses a later commit unless the
+commits between change only tests and their helpers (the root `conftest.py`
+included), docs (`docs/`, `LICENSE`, and Markdown or reStructuredText outside
+the packages' sources), changelog fragments and the standing evidence owners
+register; any other change needs a new build. Route A certifies in the
+build's own worktree; certifying at a later commit is done by hand from a
+checkout of that commit. UK certification refuses no change between the two
+commits; it only records them. The UK builder certifies at the build's own
+commit, since it names each build folder after the checkout's commit.
 
 **When certification refuses.** A failed check writes the reason and stops.
 A US certification that refuses at its final checks, after the manifests
@@ -583,12 +652,13 @@ For a national build certified by `tools/certify_build.py`, upload runs no
 data check: certification ran them, and the build manifest's `build_checks`
 record says so. Upload still runs the full release contract, data checks
 included, for a build without that record (an older build, or a US build
-whose certification refused at its final checks), for a UK local-area build,
+whose certification refused at its final checks), for a UK dense (local-area) build,
 and for a US source enrichment or compatibility recertification
 ([the release contract](release-contract.md)).
 
 ```bash
-# check everything and list what would be uploaded; starts no emitter
+# check the release contract, run the simulation and list what would be
+# uploaded; reads nothing from the Hub and starts no emitter
 uv run microcosm-publish-release-build <build folder>/releases/<release> \
   --repo-id <repository> --artifact-root <build folder>/artifacts --preflight-only
 
@@ -604,18 +674,24 @@ The repository is `policyengine/populace-us` for the US and
 `policyengine/populace-uk-private` for the UK. The builders print the exact
 commands: Route A in `ROUTE_A_DONE.json`, and `tools/run_uk_cut.py` at the end
 of a run (with `--publish` it uploads the build itself, never making it
-current).
+current; a rerun uploads nothing once `releases.json` lists the build).
 
-**What upload checks**, in this order, before the emitter starts:
+**What upload checks**, in this order, before the emitter takes the build:
 
-1. The release contract's checks that are not data checks
+1. No `latest*.json` pointer file is left in the repository.
+2. For a US build whose certification refused at its final checks, the
+   build's checks, recorded with the overrides given (below).
+3. The release contract
    ([C1](release-contract.md#c1-the-release-manifest-and-certification)):
-   the required files are present, the release manifest and the build
-   manifest agree, the certification record matches the release, the build
-   and the dataset, and every listed file's bytes match its SHA-256.
-2. No `latest*.json` pointer file is left in the repository, and the
-   repository is the one the release manifest names.
-3. A basic simulation (`microcosm.build.release_simulation`) of each of the
+   for a build certified by `tools/certify_build.py`, only the checks that
+   are not data checks: the required files are present, the release manifest
+   and the build manifest agree, the certification record matches the
+   release, the build and the dataset, every listed file's bytes match its
+   SHA-256, and the repository is the one the release manifest names.
+4. For a compatibility recertification, that its parent build is published;
+   for an annual build, that its base build is published.
+5. The emitter's write access to the repository.
+6. A basic simulation (`microcosm.build.release_simulation`) of each of the
    build's dataset files (each projected year's file for an annual build):
    a baseline for the year the file stores, on 2,000 households drawn at
    random with a seed fixed in the code, their weights scaled to the file's
@@ -658,11 +734,14 @@ current. `microcosm-publish-release-build <release directory> --promote`
 does the same, reading only the repository, release and build names from the
 directory.
 
-**The collector.** Every change that sets a release's current build tells
-the collector: an upload submits the build's calibration diagnostics and its
-manifests; a promotion and a withdrawal
-(`microcosm-withdraw-release-build <repository> <release> <build>`) submit
-`releases.json` naming the release's current build after the change. The
+**The collector.** Every change to `releases.json` tells the collector: an
+upload submits the build's calibration diagnostics and its manifests, which
+name the build it made current with `--make-current`; a promotion, including
+one that makes an older build current again (there is no separate rollback
+command), and a withdrawal
+(`microcosm-withdraw-release-build <repository> <release> <build>`, which
+refuses the current build and never changes it) submit `releases.json`
+naming the release's current build after the change. The
 command waits for the collector to accept the submission and prints its
 status; a collector that receives nothing or turns it down is a warning and
 never fails the change. Upload with `--make-current` makes the build current
@@ -710,7 +789,11 @@ changes. To pin another commit that holds the folder, such as the `commit`
 that `microcosm-publish-release-build` printed, pass `--national-data-commit`
 or `--dense-data-commit`: a full 40-character commit in `main`'s history.
 `--keep-regional-release` reads the local-area build at the folder and commit
-the current bundle pins. The policyengine.py base (`--base-ref`) must read
+the current bundle pins. `--resume-worktree` continues an earlier attempt's
+worktree, and refuses one whose modified bundle pins another national commit
+or routes regions elsewhere than this run would (including nowhere), because
+the first attempt's rewrite already moved the constants to its own builds.
+The policyengine.py base (`--base-ref`) must read
 builds in their own folders (`read_build_folder`, policyengine.py#683); a base
 without it refuses before anything is downloaded.
 
@@ -817,7 +900,9 @@ before a local-area build on that version exists. There are four routes:
    This is correct but slow.
 2. **Keep the older local-area build, recorded as a mismatch.**
    policyengine.py accepts this only with audited evidence
-   (policyengine.py#699). policyengine-uk loads an older file under a newer
+   (policyengine.py#699). Area results are uncertified either way: the
+   certificate covers the national dataset only (policyengine.py#685).
+   policyengine-uk loads an older file under a newer
    model, skipping stored columns the model no longer defines; inputs added
    since take their defaults in area runs, and the mismatch record lists
    them. National figures are unaffected, but an area breakdown of a reform
