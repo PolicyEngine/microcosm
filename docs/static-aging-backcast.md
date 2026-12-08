@@ -32,8 +32,10 @@ such as bounded raking or added margins, plug in the same way.
 - **Counts and averages separately.** A method that reweights only to
   demographics leaves recipient growth to the amount factor. The factor
   spreads that growth over every recipient, so the total is right, the count is
-  low and the average is high (PWBM 2020 p.8; Immervoll et al. 2005). Every
-  program quantity is scored as count, amount and average.
+  low and the average is high (PWBM 2020 p.8; Immervoll et al. 2005). A
+  program quantity is scored as count, amount and average where its source
+  publishes both a count and an amount; the table below lists each
+  quantity's metrics.
 - **Fitted rows are not evidence.** Every actual names its statistical series
   (`Actual.series`, a stable identifier, never a URL), and so does every
   input: the demographic cells, the population and each national total. A row
@@ -48,8 +50,14 @@ such as bounded raking or added margins, plug in the same way.
     population's series.
 
   The same quantity from another series is evidence. Social Security uprated
-  by SSA's calendar-year payments fits those payments; CBO's fiscal-year
-  outlays of the same benefits stay held out and show how far the fit carries.
+  by SSA's calendar-year payments fits those payments and no other series.
+  `--series-from-engine` names an engine total by an outturn's series when,
+  over the pair of years, the total grows exactly as that outturn (relative
+  tolerance 1e-9) and grows every column the outturn sums. In
+  policyengine-us 2.145.3 the Social Security total grows as SSA Table 4.A3
+  calendar-year payments for pairs within 2021 to 2023, so the payments row
+  is targeted there. The check reads the installed engine's values, not a
+  list of years.
   Census estimates scored under SSA Trustees projections, or under the
   engine's own population, are held out the same way. When several columns
   follow one total, as the four Social Security columns do, only their sum can
@@ -88,7 +96,7 @@ from the publications.
 | `ssa_retirement`, `ssa_disability`, `ssa_survivors`, `ssa_dependents`: count, amount, average | SSA Monthly Statistical Snapshot, Table 2 | December | 2022 to 2025 |
 | `ssa_beneficiaries`: count | Same table, total row | December | 2022 to 2025 |
 | `ssa_oasdi_benefit_payments`: amount | SSA OACT Table 4.A3 | Calendar year | 1957 to 2025 |
-| `cbo_social_security_outlays`: amount | CBO historical budget data (`US-CBO/cbo-data`), mandatory Social Security outlays | Fiscal year | 1962 to 2025 |
+| `cbo_retirement`, `cbo_disability`, `cbo_survivors`, `cbo_dependents`: count, amount, average; `cbo_beneficiaries`: count | CBO February 2026 baseline projections: OASI (51308) and DI (51307) | December | 2025 to 2036; survivors and the total to 2032 |
 | `fns_snap_households`: count, amount, average; `fns_snap_persons`: count | FNS SNAP national summary, fiscal-year files | Fiscal year | 2022 to 2025 |
 | `soi_wages`: count, amount, average | IRS SOI Table 1.4, from the pinned Chronicle feed | Tax year | 2020 to 2023 |
 
@@ -114,10 +122,26 @@ Notes:
   with no Table 1.4 wage rows for the two years is refused. The pinned feed
   carries Table 1.4 for tax years 2020 to 2023, so no SOI row scores a
   2024-to-2025 backcast.
-- CBO outlays are a fiscal-year quantity and a series of their own. The
-  frame's years are calendar years, so their growth is compared three months
-  apart. They are never mixed into SSA's calendar-year or December figures,
-  and a method that uprates by SSA's payments does not fit them.
+- Social Security is scored like for like: totals against SSA's
+  calendar-year payments, counts and averages by type against SSA's December
+  stocks, so each type's amount is its count × average × 12. CBO's outlays
+  are not scored: SSA has an outturn for every year these captures cover, and
+  a calendar-year total is never scored against fiscal-year outlays. CBO's
+  outlays by type are never a comparator for a type's count × average.
+- CBO's December beneficiaries and average benefits by type stand in only
+  for a pair of years that SSA's December snapshots do not both cover, such
+  as a 2025-to-2029 projection, and then for both years, so one series gives
+  the growth. They are projections, not outturns, and each row says so. The
+  types group CBO's rows as the snapshot's rows are grouped. CBO publishes the
+  tables as PDFs; each PDF is committed with its `pdftotext -layout`
+  rendering, which the parser reads, and both digests are checked. A type
+  with a row published as "fewer than 500 people" (parents of deceased
+  workers from 2033) stops the year before.
+- `cbo_di_benefit_outlays` reads CBO's DI benefit outlays as regular plus
+  retroactive benefits, by fiscal year (FY2025: 141.9 plus 15.5, $157.4
+  billion), the line to compare with DI dollars. No row scores it yet: the
+  frame's years are calendar years, and the frame's dependents column mixes
+  DI and OASI dependents.
 - policyengine-us `calibration/gov/cbo/social_security.yaml` holds SSA's
   calendar-year 2023 payments (1,379,268M) but not SSA's 2024 figure: it has
   1,454,424M for 2024, against 1,471,373M in Table 4.A3. Its 2023 to 2024
@@ -126,8 +150,10 @@ Notes:
   ratios). The SOI Social Security series that uprates the four columns is
   extended by it. `--series-from-engine` therefore refuses a base before 2024
   with a target from 2024 on; pass `--series` with calendar-year totals.
-- 2025 Social Security payments include Social Security Fairness Act
-  retroactive payments, so 2025 amount growth is above its trend.
+- 2025 Social Security payments may include retroactive amounts under the
+  Social Security Fairness Act (H.R. 82, enacted January 2025), which applies
+  to benefits from January 2024. No committed capture separates them, so this
+  is inferred, not measured.
 - What is not covered: SSA Annual Statistical Supplement Table 5.A1 carries
   the same December counts and benefits by type as the snapshot, so the
   snapshot stands in for it. SOI covers wages only; another Table 1.4 measure
@@ -158,8 +184,8 @@ uv run python tools/report_us_static_aging_backcast.py --base-h5 BASE.h5 --base-
 - The tool writes `backcast.json` (rows, both summaries, input series,
   actuals with provenance, base digest, captures) and `backcast.md`.
 
-Projecting a full release H5 is a heavy run. It goes through the heavy-run
-wrapper with a filed authorization, not as an ad hoc local job.
+The tests run the command line on a small synthetic base. A release H5 is a
+full-size job.
 
 ## Choosing the method: a survey-to-survey backcast
 
@@ -185,8 +211,9 @@ The planned gate:
   Act and the engine's 2023-to-2024 series break, provided totals use SSA's
   calendar-year payments. Other rows also run on 2022 to 2025 with existing
   pins, where Social Security rows are labelled as affected by the Act.
-- A method known to be wrong for these rows must fail: today's per-capita
-  uniform growth, which ignores the shift in age structure. If it passes, the
+- A method known to be wrong for these rows must fail: per-capita uniform
+  growth (policyengine-us 2.145.3, `policyengine_us/tools/per_capita_uprating.py`),
+  which ignores the shift in age structure. If it passes, the
   test cannot tell methods apart. The synthetic tests show the pattern.
 - Cells, statistic, pass rule and tolerances are registered and reviewed
   before the first scored run. Tolerances come from the survey's own sampling
@@ -200,9 +227,10 @@ on common rows; the registration chooses among them before any run.
 ## Older Microcosm bases
 
 The full pipeline (PUF channel, engine programs, certified weights) needs a
-Microcosm base for an older year to be backcast end to end. Published
-Microcosm US releases describe 2024: the release tool fixes `PERIOD = 2024`
-(`tools/build_us_fiscal_refresh_release.py`). The archived us-data files for
+Microcosm base for an older year to be backcast end to end. At this commit
+the release tool fixes `PERIOD = 2024`
+(`tools/build_us_fiscal_refresh_release.py`), so the releases it builds
+describe 2024. The archived us-data files for
 2023 come from a different pipeline, so they would score the methods on a
 different frame.
 
@@ -210,7 +238,12 @@ different frame.
   command line, never a gate. On a release H5 the held-out evidence is thin:
   SNAP rows skip (no `snap` column, no engine step), SOI rows cannot score
   (the feed ends at tax year 2023), and Census cells are targeted under static
-  aging. One year of growth separates the methods only weakly (inferred).
+  aging. Under `--series-from-engine` the rows that stay held out are SSA's
+  counts, amounts and averages by type and in total, the OASDI payments total
+  (the engine's 2025 value is CBO's fiscal-year figure from its February 2026
+  baseline, not SSA's calendar-year payments), and the Census population
+  total (the engine grows weights by its own population). One year of growth
+  separates the methods only weakly (inferred).
   Use a base whose CPS ASEC pool leaves out income year 2025; the 2025 file was
   pinned on 2026-09-27 (`docs/us-asec-source-pins.md`).
 - **2022 or 2023 to 2024 on a new base** needs these changes:
@@ -225,4 +258,7 @@ different frame.
   $2.73 at locally measured wall time (materialize 1.71, calibrate 0.14, qa
   to package 0.04, PUF-support base 0.84). At the runbook's 3.3 to 7.6 times
   Modal slowdown, that is about $9 to $21 (2.73 × 3.3 to 7.6; inferred). The
+  sum leaves out ACS multispine staging, whose output the materialize stage
+  reads. If a new-period base reruns it, add about $2.79 at local wall time,
+  or $27.67 to $63.72 non-preemptible at the runbook's slowdown range. The
   engineering costs more than the compute.

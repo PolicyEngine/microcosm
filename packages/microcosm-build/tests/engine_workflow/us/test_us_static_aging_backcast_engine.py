@@ -83,3 +83,29 @@ def test_engine_series_refuse_the_social_security_break(system, monkeypatch) -> 
     assert set(chosen.series_ids.values()) == {
         us.ENGINE_SERIES_PREFIX + name for name in chosen.series.totals
     }
+
+
+def test_engine_social_security_holds_ssa_payments_before_the_break(
+    system, monkeypatch
+) -> None:
+    """Within 2021 to 2023 the installed engine's Social Security total grows
+    as SSA Table 4.A3 calendar-year payments, so it takes their series id and
+    leaves the forecast list. From 2024 it keeps the engine's id."""
+    engine_parameters = us._engine_parameters
+    monkeypatch.setattr(
+        us,
+        "_engine_parameters",
+        lambda columns, years: engine_parameters(columns, years, system=system),
+    )
+    years = (2022, 2023)
+    chosen = us._engine_series(_frame(), years)
+    named = us.engine_outturn_identities(chosen, us.us_actuals(years), years)
+    social_security = {chosen.column_series[c] for c in us.SOCIAL_SECURITY_COLUMNS}
+    assert {named.series_ids[name] for name in social_security} == {
+        us.SSA_PAYMENTS_SERIES
+    }
+    assert us.SSA_PAYMENTS_SERIES not in named.forecast_series
+    assert "policyengine-us " in named.source
+
+    later = us._engine_series(_frame(), YEARS)
+    assert us.engine_outturn_identities(later, us.us_actuals(YEARS), YEARS) == later

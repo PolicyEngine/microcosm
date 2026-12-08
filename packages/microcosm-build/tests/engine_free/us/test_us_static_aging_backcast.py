@@ -12,6 +12,9 @@ import hashlib
 import inspect
 import io
 import json
+import shutil
+import subprocess
+from dataclasses import replace
 from datetime import date
 from importlib.resources import files
 from pathlib import Path
@@ -29,8 +32,11 @@ from microcosm.calibrate.backcast import (
     AMOUNT,
     COUNT,
     HELD_OUT,
+    MIXED,
     TARGETED,
+    ActualSet,
     BackcastInputError,
+    Quantity,
 )
 from microcosm.frame.materialize import put_frame_table
 
@@ -69,6 +75,101 @@ def test_a_capture_with_another_digest_is_refused():
         us.read_capture("absent.csv", captures)
 
 
+def test_cbo_renderings_name_a_listed_pdf_and_match_it():
+    captures = us.load_captures()
+    renderings = [c for c in captures.values() if c.rendered_from]
+    assert {c.rendered_from for c in renderings} == {
+        us.CBO_OASI_CAPTURE,
+        us.CBO_DI_CAPTURE,
+    }
+    for rendering in renderings:
+        pdf = captures[rendering.rendered_from]
+        assert rendering.name == pdf.name.removesuffix(".pdf") + ".layout.txt"
+        assert rendering.url == pdf.url
+        assert pdf.original_url.startswith("https://www.cbo.gov/system/files/2026-02/")
+    rendering_name = us.CBO_OASI_CAPTURE.removesuffix(".pdf") + ".layout.txt"
+    unrendered = {k: v for k, v in captures.items() if k != rendering_name}
+    with pytest.raises(BackcastInputError, match="No committed rendering"):
+        us._cbo_rendering(us.CBO_OASI_CAPTURE, unrendered)
+    # Re-render where the recorded poppler version is installed.
+    pdftotext = shutil.which("pdftotext")
+    if pdftotext is None:
+        pytest.skip("pdftotext is not installed")
+    version = subprocess.run(
+        [pdftotext, "-v"], capture_output=True, text=True, check=False
+    ).stderr.split("\n")[0]
+    if (
+        f"version {renderings[0].renderer.split('poppler ')[1].rstrip(')')}"
+        not in version
+    ):
+        pytest.skip(f"pdftotext here is {version!r}, not the recorded renderer")
+    for rendering in renderings:
+        pdf = CAPTURE_ROOT.joinpath(rendering.rendered_from)
+        rendered = subprocess.run(
+            [pdftotext, "-layout", str(pdf), "-"], capture_output=True, check=True
+        ).stdout
+        assert hashlib.sha256(rendered).hexdigest() == rendering.sha256
+
+
+def test_cbo_baseline_tables_parse_to_the_published_rows():
+    captures = us.load_captures()
+    oasi, _ = us._cbo_rendering(us.CBO_OASI_CAPTURE, captures)
+    di, _ = us._cbo_rendering(us.CBO_DI_CAPTURE, captures)
+    table = us.cbo_beneficiaries(oasi, di)
+    # 51308: retired workers 53,841 thousand at $2,072 in December 2025;
+    # 51307: all disabled workers 7,178 thousand at $1,634.
+    assert table["social_security_retirement"][2025] == (53_841_000, 53_841_000 * 2_072)
+    assert table["social_security_disability"][2025] == (7_178_000, 7_178_000 * 1_634)
+    retired_2029 = table["social_security_retirement"][2029]
+    assert retired_2029 == (59_488_000, 59_488_000 * 2_392)
+    # Dependents: OASI wives and husbands and children of retired workers, DI
+    # spouses and children.
+    assert table["social_security_dependents"][2025] == (
+        (2_120 + 711 + 84 + 983) * 1_000,
+        (2_120 * 967 + 711 * 953 + 84 * 445 + 983 * 527) * 1_000,
+    )
+    # Parents of deceased workers are "fewer than 500 people" from 2033, so the
+    # survivors type, and the total, stop at 2032.
+    assert max(table["social_security_survivors"]) == 2032
+    assert max(table["total"]) == 2032
+    assert max(table["social_security_retirement"]) == 2036
+    # OASI 62,461 plus DI 8,245 thousand, less one thousand of rounding.
+    assert table["total"][2025][0] == 70_705_000
+    outlays = us.cbo_di_benefit_outlays(di)
+    assert outlays[2025] == pytest.approx(141.9 + 15.5)
+    assert outlays[2029] == pytest.approx(166.0 + 18.5)
+    # A total that disagrees with its rows is refused.
+    with pytest.raises(BackcastInputError, match="sum to"):
+        us.cbo_beneficiaries(oasi.replace("62,461", "62,961", 1), di)
+    with pytest.raises(BackcastInputError, match="sections"):
+        us.cbo_beneficiaries(oasi, di.replace("Beneficiaries on December 31", "X"))
+
+
+def test_cbo_stands_in_only_where_ssa_has_no_december_outturn():
+    covered = us.us_actuals([2024, 2025])
+    assert covered.years("ssa_retirement") == (2024, 2025)
+    assert covered.years("cbo_retirement") == ()
+    projected = us.us_actuals([2025, 2029])
+    assert projected.years("ssa_retirement") == (2025,)
+    # Both years of a growth come from CBO, one series, even though SSA has
+    # an outturn for 2025.
+    assert projected.years("cbo_retirement") == (2025, 2029)
+    retired = projected.get("cbo_retirement", 2029)
+    assert retired.series == us.CBO_BASELINE_SERIES
+    assert retired.period == "december"
+    assert not retired.level_comparable
+    assert "not an outturn" in retired.note
+    assert retired.values[COUNT] == 59_488_000
+    assert retired.values[AMOUNT] == 12 * 59_488_000 * 2_392
+    assert retired.source.sha256 == us.load_captures()[us.CBO_OASI_CAPTURE].sha256
+    assert "rendering cbo_51308-2026-02-socialsecurity.layout.txt" in (
+        retired.source.locator
+    )
+    assert projected.get("cbo_beneficiaries", 2029).values == {
+        COUNT: 67_929_000 + 8_470_000
+    }
+
+
 def test_snapshot_2024_matches_the_holdout_constants():
     """Two transcriptions of one table: the parser's and the holdout's."""
     rows = us.ssa_snapshot_table_2(
@@ -77,6 +178,13 @@ def test_snapshot_2024_matches_the_holdout_constants():
     assert rows["total"][0] == SSA_SNAPSHOT_2024_12_TABLE_2_TOTAL
     for labels in SSA_SNAPSHOT_2024_12_TABLE_2_BY_COMPONENT.values():
         assert {label: rows[label][0] for label in labels} == dict(labels)
+    # One grouping of the snapshot's rows into Social Security types.
+    assert {
+        column: set(labels) for column, labels in us.SSA_COMPONENT_ROWS.items()
+    } == {
+        column: set(labels)
+        for column, labels in SSA_SNAPSHOT_2024_12_TABLE_2_BY_COMPONENT.items()
+    }
     # Monthly benefits, millions of dollars (Table 2, December 2024).
     assert rows["total"][1] == 125_578
     assert rows["retired_workers"][1] == 102_268
@@ -98,12 +206,6 @@ def test_parsed_values_match_the_publications():
             "benefits": 93_475_887_992,
         }
     )
-    outlays = us.cbo_social_security_outlays(us.read_capture(us.CBO_BUDGET_CAPTURE))
-    assert {year: outlays[year] for year in (2023, 2024, 2025)} == {
-        2023: 1_347.961,
-        2024: 1_454.382,
-        2025: 1_575.309,
-    }
     population = us.census_population(us.read_capture(us.CENSUS_CAPTURE))
     assert us.census_population_totals(population)[2024] == 340_003_797
     demographics = us.census_demographics(population)
@@ -137,14 +239,25 @@ def test_actuals_carry_provenance_and_leave_out_uncovered_years():
         == us.load_captures()["ssa_stat_snapshot_2024-12.html"].sha256
     )
     assert retirement.series == us.SSA_SNAPSHOT_SERIES
-    cbo = actuals.get("cbo_social_security_outlays", 2024)
-    assert cbo.period == "fiscal_year"
-    assert cbo.series == us.CBO_OUTLAYS_SERIES
     assert (
         actuals.get("ssa_oasdi_benefit_payments", 2024).series == us.SSA_PAYMENTS_SERIES
     )
     assert actuals.get("census_population_total", 2024).series == us.CENSUS_SERIES
-    assert cbo.values[AMOUNT] == pytest.approx(1_454.382e9)
+    # Social Security is scored like for like: totals on SSA's calendar-year
+    # payments, counts and averages on SSA's December stocks. No row compares
+    # a calendar-year total with fiscal-year outlays.
+    social_security = [q.name for q in us.US_QUANTITIES if q.family == "ssa"]
+    assert {actuals.get(name, 2024).period for name in social_security} == {
+        "december",
+        "calendar_year",
+    }
+    assert {q.family for q in us.US_QUANTITIES} == {
+        "census",
+        "ssa",
+        "cbo",
+        "fns",
+        "soi",
+    }
     households = actuals.get("fns_snap_households", 2024)
     assert households.period == "fiscal_year"
     assert households.series == us.FNS_SNAP_SERIES
@@ -249,7 +362,9 @@ def test_soi_actuals_refuse_duplicate_or_half_rows(tmp_path):
 BASE, TARGET = 2023, 2024
 
 
-def _write_base(path: Path, *, year: int = BASE, extra_weight: bool = False) -> None:
+def _write_base(
+    path: Path, *, year: int = BASE, extra_weight: bool = False, snap: float = 4_000.0
+) -> None:
     """A small US base: one person per unit. Ages mix CPS coding (80, 85) with
     single years inside the pooled cells (82, 90), which only the age cells
     place."""
@@ -284,7 +399,7 @@ def _write_base(path: Path, *, year: int = BASE, extra_weight: bool = False) -> 
     for entity in ("household", "tax_unit", "spm_unit", "family", "marital_unit"):
         tables[entity] = pd.DataFrame({f"{entity}_id": ids})
     tables["household"]["household_weight"] = rng.uniform(1e6, 3e6, n)
-    tables["spm_unit"]["snap"] = np.where(rng.random(n) < 0.15, 4_000.0, 0.0)
+    tables["spm_unit"]["snap"] = np.where(rng.random(n) < 0.15, snap, 0.0)
     if extra_weight:
         tables["person"]["person_weight"] = 1.0
     with pd.HDFStore(path, "w") as store:
@@ -357,11 +472,25 @@ def test_cli_scores_every_method_and_lists_skipped_quantities(cli_report):
         "static_aging",
         "chi_square",
     }
+    covered = (
+        "SSA's December snapshots cover both years; CBO's projections stand in "
+        "only where they do not"
+    )
     assert report["skipped_quantities"] == [
+        *(
+            {"quantity": f"cbo_{kind}", "reason": covered}
+            for kind in (
+                "retirement",
+                "disability",
+                "survivors",
+                "dependents",
+                "beneficiaries",
+            )
+        ),
         {
             "quantity": "soi_wages",
             "reason": "the base frame has no column 'employment_income_before_lsr'",
-        }
+        },
     ]
     digest = hashlib.sha256((root / "base.h5").read_bytes()).hexdigest()
     assert report["base"] == {
@@ -377,6 +506,7 @@ def test_cli_scores_every_method_and_lists_skipped_quantities(cli_report):
         "population": us.CENSUS_SERIES,
         "totals": {"oasdi": us.SSA_PAYMENTS_SERIES},
         "indices": [],
+        "forecast": [],
     }
 
 
@@ -398,16 +528,12 @@ def test_cli_roles_follow_what_each_method_fits(cli_report):
     assert total["growth_ratio"] == pytest.approx(1.0)
     # Every Social Security column follows SSA's calendar-year payments. The
     # sum of all four, scored against those payments, is fitted under
-    # per-capita growth and static aging. CBO's fiscal-year outlays of the
-    # same benefits are another series, so they stay held out; each type's
-    # amount only inherits the total's growth, so it is held out too.
+    # per-capita growth and static aging. Each type's amount only inherits
+    # the total's growth, so it stays held out.
     for method in ("uniform_per_capita", "static_aging"):
         payments = _rows(report, method, "ssa_oasdi_benefit_payments", AMOUNT)
         assert payments["role"] == TARGETED
         assert payments["series"] == us.SSA_PAYMENTS_SERIES
-        outlays = _rows(report, method, "cbo_social_security_outlays", AMOUNT)
-        assert outlays["role"] == HELD_OUT
-        assert outlays["series"] == us.CBO_OUTLAYS_SERIES
         for metric in (COUNT, AMOUNT):
             assert _rows(report, method, "ssa_retirement", metric)["role"] == HELD_OUT
     assert (
@@ -548,15 +674,30 @@ SS_PATH = "calibration.gov.irs.soi.social_security"
 POPULATION_PATH = "calibration.gov.census.populations.total"
 #: The pinned policyengine-us 2.145.3 population parameter
 #: (calibration/gov/census/populations/total.yaml, CBO's Demographic Outlook).
-ENGINE_POPULATION = {2023: 342_835_000.0, 2024: 346_588_000.0, 2025: 349_806_000.0}
+ENGINE_POPULATION = {
+    2022: 339_654_000.0,
+    2023: 342_835_000.0,
+    2024: 346_588_000.0,
+    2025: 349_806_000.0,
+}
+#: The pinned engine's SOI Social Security total after tax year 2021: the TY2021
+#: SOI value grown by calibration/gov/cbo/social_security.yaml, which holds
+#: SSA Table 4.A3 calendar-year payments (millions) through 2023.
+ENGINE_SOI_SOCIAL_SECURITY = {
+    year: 791_161_174_000 * payments / 1_133_191
+    for year, payments in {2022: 1_231_707, 2023: 1_379_268}.items()
+}
 
 
-def _fake_engine(monkeypatch, calls=None):
+def _fake_engine(monkeypatch, calls=None, social_security=None):
     def engine_parameters(columns, years):
         if calls is not None:
             calls.append(tuple(years))
+        values = social_security or {
+            year: 1.0e12 * 1.05 ** (year - 2023) for year in years
+        }
         return (
-            {SS_PATH: {year: 1.0e12 * 1.05 ** (year - 2023) for year in years}},
+            {SS_PATH: {year: values[year] for year in years}},
             {},
             {column: SS_PATH for column in us.SOCIAL_SECURITY_COLUMNS},
             (POPULATION_PATH, {year: ENGINE_POPULATION[year] for year in years}),
@@ -655,3 +796,205 @@ def test_static_aging_settings_are_the_annual_builders():
     defaults = inspect.signature(build_annual_static_aging).parameters
     for key in ("epochs", "seed", "max_weight_ratio"):
         assert us.STATIC_AGING_SETTINGS[key] == defaults[key].default
+
+
+def test_engine_totals_holding_ssa_payments_are_named_by_them(monkeypatch, tmp_path):
+    """From 2022 to 2023 the engine's Social Security total grows exactly as
+    SSA Table 4.A3 calendar-year payments: a method grown by it is fitted to
+    those payments. From 2024 it holds another series and keeps its name."""
+    _fake_engine(monkeypatch, social_security=ENGINE_SOI_SOCIAL_SECURITY)
+    _write_base(tmp_path / "base.h5", year=2022)
+    frame = us.read_us_base_frame(tmp_path / "base.h5", 2022)
+    years = (2022, 2023)
+    chosen = us._engine_series(frame, years)
+    engine_id = us.ENGINE_SERIES_PREFIX + SS_PATH
+    population_id = us.ENGINE_SERIES_PREFIX + POPULATION_PATH
+    assert chosen.series_ids == {SS_PATH: engine_id}
+    assert set(chosen.forecast_series) == {engine_id, population_id}
+    named = us.engine_outturn_identities(chosen, us.us_actuals(years), years)
+    assert named.series_ids == {SS_PATH: us.SSA_PAYMENTS_SERIES}
+    assert named.forecast_series == (population_id,)
+    assert f"{SS_PATH} holds {us.SSA_PAYMENTS_SERIES} over 2022-2023" in named.source
+
+    _fake_engine(monkeypatch)
+    later = us._engine_series(frame, (2024, 2025))
+    unchanged = us.engine_outturn_identities(
+        later, us.us_actuals((2024, 2025)), (2024, 2025)
+    )
+    assert unchanged == later
+
+
+def test_engine_total_matching_two_outturn_series_is_refused(monkeypatch, tmp_path):
+    _fake_engine(monkeypatch, social_security=ENGINE_SOI_SOCIAL_SECURITY)
+    _write_base(tmp_path / "base.h5", year=2022)
+    frame = us.read_us_base_frame(tmp_path / "base.h5", 2022)
+    years = (2022, 2023)
+    chosen = us._engine_series(frame, years)
+    payments = us.us_quantity("ssa_oasdi_benefit_payments")
+    twin = Quantity(
+        name="twin_payments",
+        family="ssa",
+        entity=payments.entity,
+        metrics=payments.metrics,
+        amount_columns=payments.amount_columns,
+    )
+    published = [us.us_actuals(years).get(payments.name, year) for year in years]
+    actuals = ActualSet(
+        [
+            *published,
+            *(
+                replace(a, quantity=twin.name, series="another.series")
+                for a in published
+            ),
+        ]
+    )
+    with pytest.raises(BackcastInputError, match="more than one outturn series"):
+        us.engine_outturn_identities(chosen, actuals, years, [payments, twin])
+
+
+def test_engine_comparator_fits_ssa_payments_where_the_engine_holds_them(
+    monkeypatch, tmp_path
+):
+    _fake_engine(monkeypatch, social_security=ENGINE_SOI_SOCIAL_SECURITY)
+    _write_base(tmp_path / "base.h5", year=2022)
+    us.main(
+        [
+            "--base-h5",
+            str(tmp_path / "base.h5"),
+            "--base-year",
+            "2022",
+            "--target-year",
+            "2023",
+            "--series-from-engine",
+            "--vintage",
+            MIXED,
+            "--methods",
+            "uniform_per_capita,uniform_aggregate",
+            "--quantities",
+            "ssa_oasdi_benefit_payments",
+            "--output-dir",
+            str(tmp_path / "out"),
+        ]
+    )
+    report = json.loads((tmp_path / "out" / "backcast.json").read_text())
+    assert report["input_series"]["totals"] == {SS_PATH: us.SSA_PAYMENTS_SERIES}
+    assert report["input_series"]["forecast"] == [
+        us.ENGINE_SERIES_PREFIX + POPULATION_PATH
+    ]
+    payments = _rows(report, "uniform_per_capita", "ssa_oasdi_benefit_payments", AMOUNT)
+    assert payments["role"] == TARGETED
+    assert payments["predicted_growth"] == pytest.approx(1_379_268 / 1_231_707)
+    assert payments["actual_growth"] == pytest.approx(1_379_268 / 1_231_707)
+    aggregate = _rows(report, "uniform_aggregate", "ssa_oasdi_benefit_payments", AMOUNT)
+    assert aggregate["role"] == HELD_OUT
+
+
+def _write_trustees(path: Path, *, years=(2024, 2025), top=90, drop=None) -> None:
+    rows = [
+        {"Year": year, "Age": age, "M Tot": 1_000.0 + age, "F Tot": 1_100.0 + age}
+        for year in years
+        for age in range(top + 1)
+        if (year, age) != drop
+    ]
+    pd.DataFrame(rows).to_csv(path, index=False)
+
+
+def test_trustees_population_files_are_checked_before_use(tmp_path):
+    path = tmp_path / "SSPopJul_TR2024.csv"
+    _write_trustees(path)
+    us.check_trustees_population(path)
+    _write_trustees(path, drop=(2025, 40))
+    with pytest.raises(BackcastInputError, match=r"lacks ages \[40\] in 2025"):
+        us.check_trustees_population(path)
+    table = pd.read_csv(tmp_path / "SSPopJul_TR2024.csv")
+    pd.concat([table, table.head(1)]).to_csv(path, index=False)
+    with pytest.raises(BackcastInputError, match="repeats rows"):
+        us.check_trustees_population(path)
+    table.assign(**{"M Tot": -1.0}).to_csv(path, index=False)
+    with pytest.raises(BackcastInputError, match="negative totals"):
+        us.check_trustees_population(path)
+    table.drop(columns="F Tot").to_csv(path, index=False)
+    with pytest.raises(BackcastInputError, match="lacks"):
+        us.check_trustees_population(path)
+
+
+def test_trustees_demographics_are_a_projection(tmp_path):
+    _write_base(tmp_path / "base.h5", year=2024)
+    _write_trustees(tmp_path / "SSPopJul_TR2024.csv")
+    arguments = [
+        "--base-h5",
+        str(tmp_path / "base.h5"),
+        "--base-year",
+        "2024",
+        "--target-year",
+        "2025",
+        "--demographics",
+        str(tmp_path / "SSPopJul_TR2024.csv"),
+        "--no-series",
+        "--methods",
+        "uniform_per_capita,static_aging",
+        "--quantities",
+        "census_population_total,census_population_65_plus_female",
+    ]
+    with pytest.raises(BackcastInputError, match="Trustees population is a projection"):
+        us.main([*arguments, "--vintage", "realized", "--output-dir", "unused"])
+    us.main([*arguments, "--vintage", MIXED, "--output-dir", str(tmp_path / "out")])
+    report = json.loads((tmp_path / "out" / "backcast.json").read_text())
+    trustees = us.SSA_TRUSTEES_SERIES_PREFIX + "SSPopJul_TR2024.csv"
+    assert report["input_series"]["demographics"] == trustees
+    assert report["input_series"]["forecast"] == [trustees]
+    # A projected population never fits Census's outturn, under any method.
+    for method in ("uniform_per_capita", "static_aging"):
+        for quantity in ("census_population_total", "census_population_65_plus_female"):
+            assert _rows(report, method, quantity, COUNT)["role"] == HELD_OUT
+
+
+def test_census_parser_refuses_a_missing_estimate_year():
+    data = us.read_capture(us.CENSUS_CAPTURE)
+    table = pd.read_csv(io.BytesIO(data)).drop(columns="POPESTIMATE2025")
+    with pytest.raises(BackcastInputError, match="estimate years"):
+        us.census_population(table.to_csv(index=False).encode())
+
+
+def test_a_trustees_forecast_must_be_published_by_the_base_year(tmp_path):
+    _write_base(tmp_path / "base.h5", year=2024)
+    _write_trustees(tmp_path / "SSPopJul_TR2025.csv")
+    _write_trustees(tmp_path / "population.csv")
+    for name, message in (
+        ("SSPopJul_TR2025.csv", "published after base year 2024"),
+        ("population.csv", "Trustees Report year"),
+    ):
+        with pytest.raises(BackcastInputError, match=message):
+            us.main(
+                [
+                    "--base-h5",
+                    str(tmp_path / "base.h5"),
+                    "--base-year",
+                    "2024",
+                    "--target-year",
+                    "2025",
+                    "--demographics",
+                    str(tmp_path / name),
+                    "--vintage",
+                    "forecast",
+                    "--no-series",
+                    "--output-dir",
+                    str(tmp_path / "unused"),
+                ]
+            )
+
+
+def test_quantities_the_base_frame_measures_at_zero_are_skipped(tmp_path):
+    """A zero base has no growth to score; the default run skips it with its
+    reason instead of failing every other quantity."""
+    years = (BASE, TARGET)
+    actuals = us.us_actuals(years)
+    quantity = us.us_quantity("fns_snap_households")
+    _write_base(tmp_path / "base.h5")
+    frame = us.read_us_base_frame(tmp_path / "base.h5", BASE)
+    assert us._skip_reason(frame, quantity, actuals, years) is None
+    _write_base(tmp_path / "empty.h5", snap=0.0)
+    empty = us.read_us_base_frame(tmp_path / "empty.h5", BASE)
+    assert us._skip_reason(empty, quantity, actuals, years) == (
+        "the base frame has no positive count, amount, average"
+    )

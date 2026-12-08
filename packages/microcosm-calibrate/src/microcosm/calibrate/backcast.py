@@ -524,9 +524,16 @@ def actuals_from_frame(
 
     ``series`` names the observed frames' series (one survey on one
     processing) and must be the same for both years. A frame whose metadata
-    declares a year must declare ``year``.
+    declares a year must declare ``year``, and a projected frame (one that
+    carries a projection year) is refused: a projection is not an observation.
     """
     year = int(year)
+    projected = [key for key in PROJECTION_YEAR_KEYS if key in frame.metadata]
+    if projected:
+        raise BackcastInputError(
+            f"The observed frame carries {projected}; a projected frame is not "
+            "an observation."
+        )
     declared = _frame_year(frame, BASE_YEAR_KEYS)
     if declared is not None and declared != year:
         raise BackcastInputError(
@@ -584,6 +591,12 @@ class ProjectionInputs:
         series_ids: Keyword only. ``total name -> series identifier`` for
             every national total in ``series``. Indices need none: no method
             fits a quantity to an index.
+        forecast_series: Keyword only. The input series identifiers whose
+            target-year values are projections, not outturns. A method that
+            fits a projection does not fit the outturn of the same series, so
+            no row is targeted through one. Under ``"forecast"`` every input
+            is a projection; ``"mixed"`` inputs must name theirs here and
+            ``"realized"`` ones name none.
     """
 
     demographics: DemographicProjection
@@ -595,6 +608,7 @@ class ProjectionInputs:
     demographics_series: str = field(kw_only=True)
     population_series: str = field(kw_only=True)
     series_ids: Mapping[str, str] = field(default_factory=dict, kw_only=True)
+    forecast_series: frozenset[str] = field(default_factory=frozenset, kw_only=True)
 
     def __post_init__(self) -> None:
         if self.vintage not in VINTAGES:
@@ -620,6 +634,28 @@ class ProjectionInputs:
             )
         if any(not value.strip() for value in series_ids.values()):
             raise BackcastInputError("series_ids holds an empty identifier.")
+        if isinstance(self.forecast_series, str):
+            raise BackcastInputError("forecast_series is a set of identifiers.")
+        forecast = frozenset(str(value) for value in self.forecast_series)
+        carried = {
+            self.demographics_series,
+            self.population_series,
+            *series_ids.values(),
+        }
+        unknown = sorted(forecast - carried)
+        if unknown:
+            raise BackcastInputError(
+                f"forecast_series names {unknown}, which no input carries."
+            )
+        if self.vintage == REALIZED and forecast:
+            raise BackcastInputError(
+                f"Realized inputs are outturns; forecast_series names {sorted(forecast)}."
+            )
+        if self.vintage == MIXED and not forecast:
+            raise BackcastInputError(
+                "Mixed inputs must name their projected series in forecast_series."
+            )
+        object.__setattr__(self, "forecast_series", forecast)
         object.__setattr__(self, "population", MappingProxyType(population))
         object.__setattr__(self, "series_ids", MappingProxyType(series_ids))
         object.__setattr__(
@@ -633,7 +669,21 @@ class ProjectionInputs:
             "population": self.population_series,
             "totals": dict(self.series_ids),
             "indices": sorted(self.series.indices),
+            "forecast": sorted(self.forecast_series),
         }
+
+    def fits(self, series_id: str | None, actual_series: str) -> bool:
+        """Whether fitting input ``series_id`` fits an actual of ``actual_series``.
+
+        Only an outturn input of the same series does: a projection of it is
+        evidence about the projection, not a fit to the outturn.
+        """
+        return (
+            series_id is not None
+            and series_id == actual_series
+            and self.vintage != FORECAST
+            and series_id not in self.forecast_series
+        )
 
     def require_years(self, base_year: int, target_year: int) -> None:
         for year in (base_year, target_year):
@@ -696,11 +746,19 @@ class ProjectionMethod:
             exactly the inputs' population growth, so the unfiltered person
             count scored against the population's series is targeted.
         description: Free text for the report.
-        cell_series: The series identifier of the cells in ``reweights_to``,
-            required when they are not the inputs' cells.
+        cell_series: The series of the cells in ``reweights_to``, required
+            when they are not the inputs' cells: one identifier, or, for a
+            margin set built from several sources, ``margin columns ->
+            identifier`` (``{("age", "is_female"): census, ("receives",): ssa}``).
+            A count margin takes the series of the smallest margin that
+            contains it, and none when those disagree.
         scales_weights_uniformly: True when every weight grows by one factor.
             A preserved total then stays preserved under any aggregation (a
             household amount broadcast to persons), not only its own entity's.
+        fits_cell_growth: True when the method fits each cell's growth from
+            the frame's own base count. False when it fits target-year levels
+            (static aging's ``anchor="projection"``): a cell count's growth
+            then carries the frame's base-year gap, so it is not targeted.
     """
 
     name: str
@@ -709,8 +767,9 @@ class ProjectionMethod:
     preserves_series_totals: bool = False
     targets_population: bool = False
     description: str = ""
-    cell_series: str | None = None
+    cell_series: str | Mapping[tuple[str, ...], str] | None = None
     scales_weights_uniformly: bool = False
+    fits_cell_growth: bool = True
 
     def __post_init__(self) -> None:
         if self.reweights_to and not self.cell_series:
@@ -718,17 +777,44 @@ class ProjectionMethod:
                 f"Method {self.name!r} reweights to its own cells "
                 f"{list(self.reweights_to)}; name their series in cell_series."
             )
+        if isinstance(self.cell_series, Mapping):
+            margins = {}
+            for margin, series in self.cell_series.items():
+                key = (margin,) if isinstance(margin, str) else tuple(margin)
+                outside = sorted(set(key) - set(self.reweights_to or ()))
+                if not key or outside:
+                    raise ValueError(
+                        f"Method {self.name!r} names a cell_series margin {key} "
+                        f"outside its cells {list(self.reweights_to or ())}."
+                    )
+                if not isinstance(series, str) or not series.strip():
+                    raise ValueError(
+                        f"Method {self.name!r} names an empty series for {key}."
+                    )
+                margins[key] = series
+            object.__setattr__(self, "cell_series", MappingProxyType(margins))
 
     def cells(self, inputs: ProjectionInputs) -> tuple[str, ...]:
         if self.reweights_to is None:
             return tuple(inputs.demographics.cells)
         return tuple(self.reweights_to)
 
-    def fitted_cell_series(self, inputs: ProjectionInputs) -> str | None:
-        """The series the fitted cells come from, or ``None`` for no cells."""
+    def fitted_cell_series(
+        self, inputs: ProjectionInputs, margin: Sequence[str] = ()
+    ) -> str | None:
+        """The series a count over ``margin`` is fitted to, or ``None``."""
         if self.reweights_to is None:
             return inputs.demographics_series
-        return self.cell_series if self.reweights_to else None
+        if not self.reweights_to:
+            return None
+        if isinstance(self.cell_series, str):
+            return self.cell_series
+        holding = [key for key in self.cell_series if set(margin) <= set(key)]
+        if not holding:
+            return None
+        smallest = min(len(key) for key in holding)
+        found = {self.cell_series[key] for key in holding if len(key) == smallest}
+        return next(iter(found)) if len(found) == 1 else None
 
 
 def _rebuilt(frame: Frame, tables: Mapping[str, pd.DataFrame], year: int) -> Frame:
@@ -750,9 +836,10 @@ def uniform_growth(
 
     Every stored weight grows by total population growth. A column mapped to
     a national total grows by the total's growth divided by population growth
-    when ``per_capita`` (policyengine-us since per-capita uprating, PR #9526),
-    or by the total's full growth otherwise (policyengine-us before it, and
-    the release line policyengine.py certifies today). A column mapped to an
+    when ``per_capita`` (policyengine-us with per-capita uprating, as in
+    2.145.3: ``policyengine_us/tools/per_capita_uprating.py``), or by the
+    total's full growth otherwise (policyengine-us before per-capita
+    uprating). A column mapped to an
     index grows by the index ratio. Unmapped columns carry over.
     """
 
@@ -848,7 +935,7 @@ def static_aging_method(
     name: str = "static_aging",
     *,
     demographics: DemographicProjection | None = None,
-    demographics_series: str | None = None,
+    demographics_series: str | Mapping[tuple[str, ...], str] | None = None,
     description: str = "",
     **static_aging_kwargs: Any,
 ) -> ProjectionMethod:
@@ -856,7 +943,8 @@ def static_aging_method(
 
     ``demographics`` replaces the inputs' projection, for a different margin
     set (marital status, a recipient indicator); ``demographics_series`` then
-    names the series its cells come from. Every other keyword passes to
+    names the series its cells come from (see
+    :attr:`ProjectionMethod.cell_series`). Every other keyword passes to
     :func:`~microcosm.calibrate.static_aging.static_aging` unchanged, so a
     distance or bound added there needs no change here.
 
@@ -927,6 +1015,7 @@ def static_aging_method(
         reweights_to=None if demographics is None else tuple(demographics.cells),
         cell_series=demographics_series,
         preserves_series_totals=True,
+        fits_cell_growth=static_aging_kwargs.get("anchor", "frame") == "frame",
         description=description
         or (
             "Static aging"
@@ -1002,6 +1091,8 @@ class BackcastResult:
         method is never ranked on fewer rows than it was asked to predict.
         Methods target different rows, so these means can cover different
         quantities; :meth:`common_summary` compares them on the same ones.
+        A method with no held-out row for a metric is not complete either:
+        nothing scored it.
         """
         return _summarize(self.table[self.table["role"] == HELD_OUT], self.table)
 
@@ -1010,7 +1101,9 @@ class BackcastResult:
 
         Each method's mean then covers the same quantities and metrics, so
         the methods compare on equal evidence. ``n_targeted`` still counts
-        each method's own targeted rows.
+        each method's own targeted rows. A method that failed any of its own
+        held-out rows (an unscorable prediction) is not complete here either,
+        even when another method targets that row.
         """
         table = self.table
         held = table["role"] == HELD_OUT
@@ -1023,7 +1116,11 @@ class BackcastResult:
             .index
         )
         common = table[pd.MultiIndex.from_frame(table[key]).isin(everywhere)]
-        return _summarize(common, table)
+        own = self.summary()
+        failed = {
+            (row.method, row.metric) for row in own.itertuples() if row.n_unscorable > 0
+        }
+        return _summarize(common, table, failed)
 
 
 SUMMARY_COLUMNS = (
@@ -1038,14 +1135,20 @@ SUMMARY_COLUMNS = (
 )
 
 
-def _summarize(held: pd.DataFrame, table: pd.DataFrame) -> pd.DataFrame:
+def _summarize(
+    held: pd.DataFrame,
+    table: pd.DataFrame,
+    failed: frozenset[tuple[str, str]] | set[tuple[str, str]] = frozenset(),
+) -> pd.DataFrame:
     rows = []
     for (method, metric), group in table.groupby(["method", "metric"], sort=False):
         rows_held = held[(held["method"] == method) & (held["metric"] == metric)]
         errors = rows_held["log_growth_error"]
         unscorable = int(errors.isna().sum())
-        complete = unscorable == 0
-        scored = bool(len(errors)) and complete
+        complete = (
+            unscorable == 0 and bool(len(errors)) and (method, metric) not in failed
+        )
+        scored = complete
         rows.append(
             {
                 "method": method,
@@ -1065,19 +1168,30 @@ def _summarize(held: pd.DataFrame, table: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=list(SUMMARY_COLUMNS))
 
 
-def _year_value(value: Any) -> int | None:
-    if value is None or isinstance(value, bool):
+_YEAR_TEXT = re.compile(r"(\d{4})(?:-\d{2}(?:-\d{2})?)?")
+
+
+def _year_value(value: Any, key: str = "year") -> int | None:
+    """A metadata year: an integer, or text such as ``2024`` or ``2024-07-01``.
+
+    A missing value is None; any other value is refused rather than skipped,
+    so a frame cannot pass a year check by carrying an unreadable year.
+    """
+    if value is None:
         return None
-    try:
+    if isinstance(value, (int, np.integer)) and not isinstance(value, bool):
         return int(value)
-    except (TypeError, ValueError):
-        return None
+    if isinstance(value, str):
+        match = _YEAR_TEXT.fullmatch(value.strip())
+        if match is not None:
+            return int(match.group(1))
+    raise BackcastInputError(f"Frame metadata {key}={value!r} is not a year.")
 
 
 def _frame_year(frame: Frame, keys: Sequence[str]) -> int | None:
     """The first year a frame's metadata declares under ``keys``."""
     for key in keys:
-        year = _year_value(frame.metadata.get(key))
+        year = _year_value(frame.metadata.get(key), key)
         if year is not None:
             return year
     return None
@@ -1092,7 +1206,7 @@ def _projected_year(
     already carried cannot pass for the projection's.
     """
     stamped = {
-        key: _year_value(projected.metadata.get(key))
+        key: _year_value(projected.metadata.get(key), key)
         for key in PROJECTION_YEAR_KEYS
         if projected.metadata.get(key) != base.metadata.get(key)
     }
@@ -1108,33 +1222,82 @@ def _projected_year(
         )
 
 
+def _weights_nest(frame: Frame, group: str) -> bool:
+    """Whether every person carries their ``group`` row's weight.
+
+    Then a person column summed to the group, under the group's weights,
+    equals the column's person-weighted total.
+    """
+    schema = frame.schema
+    person = schema.person_entity
+    membership = frame.person[schema.membership_column(group)].to_numpy()
+    ids = frame.table(group)[schema.id_column(group)].to_numpy()
+    order = np.argsort(ids, kind="stable")
+    positions = order[np.searchsorted(ids[order], membership)]
+    group_weights = frame.resolve_weights(group).values[positions]
+    person_weights = frame.resolve_weights(person).values
+    return bool(np.allclose(group_weights, person_weights, rtol=1e-9, atol=0.0))
+
+
+def _aggregation_preserves(
+    method: ProjectionMethod, quantity: Quantity, frames: Sequence[Frame]
+) -> bool:
+    """Whether summing the quantity's columns to its entity keeps their totals.
+
+    A column on the quantity's own entity does. A person column summed to a
+    group does when, in the base and the projected frame, every person
+    carries their group's weight. A group column broadcast to persons does
+    only under a uniform weight factor.
+    """
+    if method.scales_weights_uniformly:
+        return True
+    frame = frames[0]
+    person = frame.schema.person_entity
+    for column in quantity.amount_columns:
+        owner = frame.column_entity(column)
+        if owner == quantity.entity:
+            continue
+        if owner == person and all(
+            _weights_nest(each, quantity.entity) for each in frames
+        ):
+            continue
+        return False
+    return True
+
+
 def _role(
     method: ProjectionMethod,
     inputs: ProjectionInputs,
     quantity: Quantity,
     metric: str,
     actual_series: str,
-    frame: Frame,
+    frames: Sequence[Frame],
     series_members: Mapping[str, frozenset[str]],
 ) -> str:
     """Whether ``method`` fits this row by construction.
 
     It does only when the statistic it fits is the one the row scores, so
-    every branch first requires the fitted input's series identifier to
-    equal the actual's. A count is fitted when the method's cells decide it
-    (its count margin) or when it is the unfiltered person count and the
-    method grows persons by the population input. An amount is fitted when
-    it is the unfiltered sum of every column mapped to one preserved total,
-    on the entity whose weights preserve it.
+    every branch requires the fitted input to be an outturn of the actual's
+    series (:meth:`ProjectionInputs.fits`). A count is fitted when the
+    method's cells decide it (its count margin) and the method fits cell
+    growth, or when it is the unfiltered person count and the method grows
+    persons by the population input. An amount is fitted when it is the
+    unfiltered sum of every column mapped to one preserved total, aggregated
+    to an entity whose weights keep that total. ``frames`` are the base and
+    the projected frame.
     """
+    frame = frames[0]
     count_targeted = (
         bool(quantity.count_margin)
-        and method.fitted_cell_series(inputs) == actual_series
+        and method.fits_cell_growth
+        and inputs.fits(
+            method.fitted_cell_series(inputs, quantity.count_margin), actual_series
+        )
         and set(quantity.count_margin) <= set(method.cells(inputs))
     )
     if (
         method.targets_population
-        and inputs.population_series == actual_series
+        and inputs.fits(inputs.population_series, actual_series)
         and quantity.entity == frame.schema.person_entity
         and not quantity.filters
         and not quantity.amount_columns
@@ -1147,15 +1310,9 @@ def _role(
         and not quantity.filters
         and name is not None
         and name in inputs.series.totals
-        and inputs.series_ids[name] == actual_series
+        and inputs.fits(inputs.series_ids[name], actual_series)
         and series_members[name] <= set(quantity.amount_columns)
-        and (
-            method.scales_weights_uniformly
-            or all(
-                frame.column_entity(column) == quantity.entity
-                for column in quantity.amount_columns
-            )
-        )
+        and _aggregation_preserves(method, quantity, frames)
     )
     if metric == COUNT:
         return TARGETED if count_targeted else HELD_OUT
@@ -1287,6 +1444,15 @@ def backcast(
     _check_quantities(frame, quantities, actual_set, (base_year, target_year))
 
     base_values = {q.name: measure_quantity(frame, q) for q in quantities}
+    for quantity in quantities:
+        for metric in quantity.metrics:
+            value = base_values[quantity.name][metric]
+            if not math.isfinite(value) or value <= 0:
+                raise BackcastInputError(
+                    f"Quantity {quantity.name!r} measures {metric} {value} on the "
+                    "base frame; growth from it is undefined, so it would score "
+                    "no method. That is a gap in the base frame."
+                )
     present = {
         column for entity in frame.entities for column in frame.table(entity).columns
     }
@@ -1357,7 +1523,7 @@ def backcast(
                             quantity,
                             metric,
                             target_actual.series,
-                            frame,
+                            (frame, output.frame),
                             series_members,
                         ),
                         "base_year": base_year,
@@ -1441,7 +1607,14 @@ def _json_safe(value: Any) -> Any:
     if isinstance(value, (float, np.floating)):
         value = float(value)
         return value if math.isfinite(value) else None
-    return value
+    if isinstance(value, np.ndarray):
+        return [_json_safe(item) for item in value.tolist()]
+    if value is None or isinstance(value, str):
+        return value
+    raise BackcastInputError(
+        f"A report value of type {type(value).__name__} is not JSON; methods "
+        "report numbers, text, lists, arrays and mappings of them."
+    )
 
 
 def backcast_report(result: BackcastResult) -> dict[str, Any]:

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "kind": "static_aging_backcast_source_captures",
-  "note": "Unmodified bytes of public US government publications, fetched 2026-12-07 (America/New_York) for the static-aging backcast scorecard. Each value the scorecard uses is parsed from these bytes at run time; the digest is checked before every parse.",
+  "note": "Unmodified bytes of public US government publications, fetched 2026-12-07 (America/New_York) for the static-aging backcast scorecard. Each value the scorecard uses is parsed from these bytes at run time; the digest is checked before every parse. CBO publishes its baseline tables as PDFs; each is committed with its pdftotext -layout rendering, the file the parser reads, and both digests are checked.",
   "captures": {
     "nc-est2025-agesex-res.csv": {
       "publisher": "U.S. Census Bureau",
@@ -45,13 +45,6 @@
       "retrieved": "2026-12-07",
       "sha256": "f27a26c922b568a1c169d205aa63057e87d69b777a089dc7005146891ca9824d"
     },
-    "cbo_annual_fy_2026-02.csv": {
-      "publisher": "Congressional Budget Office",
-      "title": "Historical budget data by fiscal year, February 2026 (US-CBO/cbo-data, data/budget/historical_budget/annual_fy_2026-02.csv at commit 284a956)",
-      "url": "https://raw.githubusercontent.com/US-CBO/cbo-data/284a95665f9f2f74ed1f482feb629b43fce323da/data/budget/historical_budget/annual_fy_2026-02.csv",
-      "retrieved": "2026-12-07",
-      "sha256": "8fee9c6ec249b8b1685a189edbb28cfa8233022f72fe4f65723eb886c7ac7309"
-    },
     "fns_snap_FY22.xlsx": {
       "publisher": "USDA Food and Nutrition Service",
       "title": "SNAP monthly state participation and benefit summary, fiscal year 2022 (member FY22.xlsx of the FY69-to-current archive)",
@@ -87,6 +80,42 @@
       "sha256": "d90042b6e02efab1c5a56cf2a1aad84e62659421503e24ed99575e778263cadc",
       "archive_member": "FY25.xlsx",
       "archive_sha256": "3feaab40ff04c232351fb5cd4f74378cd071c061f87c5e71e4c2e0b1f601a611"
+    },
+    "cbo_51308-2026-02-socialsecurity.pdf": {
+      "publisher": "Congressional Budget Office",
+      "title": "Baseline Projections: Social Security Old-Age and Survivors Insurance, February 2026 (CBO data 51308); cbo.gov refuses scripted requests, so the bytes are the Internet Archive's raw capture of the CBO URL",
+      "url": "https://web.archive.org/web/20260213232255id_/https://www.cbo.gov/system/files/2026-02/51308-2026-02-socialsecurity.pdf",
+      "original_url": "https://www.cbo.gov/system/files/2026-02/51308-2026-02-socialsecurity.pdf",
+      "retrieved": "2026-12-07",
+      "sha256": "f68bd503646b6199c6c3c284843b4879e8dc1d3e9bbf9b233a8fd96d6a5001f8"
+    },
+    "cbo_51308-2026-02-socialsecurity.layout.txt": {
+      "publisher": "Congressional Budget Office",
+      "title": "Text rendering of cbo_51308-2026-02-socialsecurity.pdf, which the parser reads; no PDF parser is a dependency",
+      "url": "https://web.archive.org/web/20260213232255id_/https://www.cbo.gov/system/files/2026-02/51308-2026-02-socialsecurity.pdf",
+      "original_url": "https://www.cbo.gov/system/files/2026-02/51308-2026-02-socialsecurity.pdf",
+      "retrieved": "2026-12-07",
+      "sha256": "ea74443148b469938cf163f97680aef6522e2c0de00419910165887fc5c417a6",
+      "rendered_from": "cbo_51308-2026-02-socialsecurity.pdf",
+      "renderer": "pdftotext -layout (poppler 26.09.0)"
+    },
+    "cbo_51307-2026-02-ssdi.pdf": {
+      "publisher": "Congressional Budget Office",
+      "title": "Baseline Projections: Social Security Disability Insurance, February 2026 (CBO data 51307); cbo.gov refuses scripted requests, so the bytes are the Internet Archive's raw capture of the CBO URL",
+      "url": "https://web.archive.org/web/20260310154428id_/https://www.cbo.gov/system/files/2026-02/51307-2026-02-ssdi.pdf",
+      "original_url": "https://www.cbo.gov/system/files/2026-02/51307-2026-02-ssdi.pdf",
+      "retrieved": "2026-12-07",
+      "sha256": "cce780880e9e16c427c5a9c5afd594da894dc8cd2d00bb79c79958550dd69483"
+    },
+    "cbo_51307-2026-02-ssdi.layout.txt": {
+      "publisher": "Congressional Budget Office",
+      "title": "Text rendering of cbo_51307-2026-02-ssdi.pdf, which the parser reads; no PDF parser is a dependency",
+      "url": "https://web.archive.org/web/20260310154428id_/https://www.cbo.gov/system/files/2026-02/51307-2026-02-ssdi.pdf",
+      "original_url": "https://www.cbo.gov/system/files/2026-02/51307-2026-02-ssdi.pdf",
+      "retrieved": "2026-12-07",
+      "sha256": "42720e08f82f3735f456164a66bfa22cfd4d257b26204ca51535bbe1a4657baf",
+      "rendered_from": "cbo_51307-2026-02-ssdi.pdf",
+      "renderer": "pdftotext -layout (poppler 26.09.0)"
     }
   }
 }
