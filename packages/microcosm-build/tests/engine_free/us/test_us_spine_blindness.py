@@ -541,6 +541,10 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # operator (microcosm#1760): reads target specs and facts only, no
         # frame and no population.
         "target_nesting.py",
+        # Stores target compilation's household columns as float64 sparse
+        # rows; reads only the household IDs and the columns it is given, and
+        # treats no population.
+        "target_rows.py",
         # Names and loads the declared US target sets (us/spec/target_sets.yaml);
         # selects target specs only, reads no frame and treats no population.
         "target_sets.py",
