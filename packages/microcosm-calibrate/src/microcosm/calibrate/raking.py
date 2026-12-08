@@ -45,11 +45,12 @@ A margin set the bounds cannot meet fails closed. :class:`RakingInfeasibleError`
 names the margins, and the bounds are never loosened.
 
 The solver never trusts its own arithmetic for the answer. A scale that the
-scaled rows or starting weights cannot hold in float64 is refused before the
-solve, an iterate with a non-finite value stops it, and a ``NaN`` error never
-counts as within tolerance. Before returning, it recomputes every margin from
-the original matrix and the weights it returns, and every ratio from the
-original starting weights, and raises if any margin or bound is missed.
+scaled rows, their squares or the starting weights cannot hold in float64 is
+refused before the solve, an iterate with a non-finite value stops it, and a
+``NaN`` error never counts as within tolerance. Before returning, it
+recomputes every margin from the original matrix and the weights it returns,
+and every ratio from the original starting weights, and raises if any margin
+or bound is missed.
 """
 
 from __future__ import annotations
@@ -322,9 +323,12 @@ def _check_scaled(
     The solver works on rows ``x / c`` and starting weights ``c d``. A scale
     small enough that ``x / c`` overflows, or that ``c d`` underflows to zero,
     or large enough that ``c d`` overflows, leaves sums that are infinite or
-    ``NaN``, which no tolerance check can be allowed to read. A scale large
-    enough that a positive entry of ``x / c`` underflows to zero drops the
-    record from that margin's scaled sums.
+    ``NaN``, which no tolerance check can be allowed to read. A scale small
+    enough that ``(x / c) ** 2`` overflows, though ``x / c`` does not, makes
+    the Levenberg-Marquardt damping, which sums those squares, infinite: every
+    step is then zero and the solve stalls. A scale large enough that a
+    positive entry of ``x / c`` underflows to zero drops the record from that
+    margin's scaled sums.
 
     Args:
         matrix: The scaled rows ``x / c``, with the structure of the original.
@@ -334,12 +338,18 @@ def _check_scaled(
         records: Each row's position in the caller's records.
 
     Raises:
-        RakingError: Naming the records (by position) whose scaled row or
-            starting weight is not finite, whose scaled row lost a positive
-            entry to zero, or whose scaled starting weight is zero.
+        RakingError: Naming the records (by position) whose scaled row, its
+            square or starting weight is not finite, whose scaled row lost a
+            positive entry to zero, or whose scaled starting weight is zero.
     """
     entry_rows = np.repeat(np.arange(matrix.shape[0]), np.diff(matrix.indptr))
-    lost = ~np.isfinite(matrix.data) | ((unscaled > 0.0) & ~(matrix.data > 0.0))
+    with np.errstate(over="ignore", invalid="ignore"):
+        squared = matrix.data * matrix.data
+    lost = (
+        ~np.isfinite(matrix.data)
+        | ~np.isfinite(squared)
+        | ((unscaled > 0.0) & ~(matrix.data > 0.0))
+    )
     bad = np.zeros(matrix.shape[0], dtype=bool)
     bad[entry_rows[lost]] = True
     bad |= ~np.isfinite(base) | ~(base > 0.0)
@@ -347,9 +357,9 @@ def _check_scaled(
         shown = [f"record {int(record)}" for record in records[bad]]
         raise RakingError(
             "distance_scale leaves a scaled problem float64 cannot hold: each "
-            "row x / c must be finite, with every positive entry still "
-            "positive, and each starting weight c * d finite and positive. It "
-            f"is not for {_listed(shown)}."
+            "row x / c must be finite, with a finite square and every "
+            "positive entry still positive, and each starting weight c * d "
+            f"finite and positive. It is not for {_listed(shown)}."
         )
 
 
@@ -504,8 +514,10 @@ def bounded_raking(
         a positive starting weight inside ``[lower, upper]``.
 
     Raises:
-        RakingError: If ``distance_scale`` makes a scaled row ``x / c`` or a
-            scaled starting weight ``c * d`` non-finite, or ``c * d`` zero.
+        RakingError: If ``distance_scale`` makes a scaled row ``x / c``, its
+            square ``(x / c) ** 2`` (which the damping sums) or a scaled
+            starting weight ``c * d`` non-finite, a positive entry of
+            ``x / c`` zero, or ``c * d`` zero.
         RakingInfeasibleError: If no weights within the bounds meet the
             margins: a margin has no supporting record, a margin alone needs
             a ratio outside the bounds, or (after the solver stops) a linear

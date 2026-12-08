@@ -369,6 +369,9 @@ def test_non_canonical_sparse_input_matches_dense_exactly(layout) -> None:
         (1.0, 1.0, 1e-320),  # x / c = 1e320 overflows
         (1.0, 1e10, 1e300),  # c * d = 1e310 overflows
         (1e-30, 1.0, 1e300),  # x / c = 1e-330 underflows to zero
+        # x / c = 1e300 and c * d = 1e-302 are finite, but the damping's
+        # (x / c) ** 2 = 1e600 overflows: the solve stalled with a zero step.
+        (1.0, 0.01, 1e-300),
     ],
 )
 def test_a_scale_the_scaled_problem_cannot_hold_is_refused(entry, base, scale) -> None:
@@ -376,15 +379,17 @@ def test_a_scale_the_scaled_problem_cannot_hold_is_refused(entry, base, scale) -
 
     With ``X = [[1]]``, base weight 0.01, target 0.02 and scale 5e-324, the
     scaled sums were ``NaN``, ``NaN > tolerance`` is false, and the solver
-    returned the starting weight 0.01: half the target.
+    returned the starting weight 0.01: half the target. Each case is refused
+    before the solve, as the scale's fault, not as a solve that stopped.
     """
-    with pytest.raises(RakingError, match=r"distance_scale.*record 0"):
+    with pytest.raises(RakingError, match=r"distance_scale.*record 0") as caught:
         bounded_raking(
             np.array([[entry]]),
             np.array([2.0 * entry * base]),
             np.array([base]),
             distance_scale=np.array([scale]),
         )
+    assert type(caught.value) is RakingError
 
 
 def test_a_scale_that_loses_precision_is_caught_on_the_original_matrix() -> None:

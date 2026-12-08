@@ -62,8 +62,9 @@ same three bounds. The year fails if every rung fails. :class:`BoundsRung`
 records the rung each year used and every attempt before it.
 
 Either method reports each year's :class:`WeightShift` from the base-year
-weights, its :class:`PersonDistance` beside the smallest distance any weights
-meeting the same cells could have, and the cells it could not target. A
+weights, its :class:`PersonDistance` beside Lagrange-dual lower bounds on the
+distance of any weights that meet the same cells to within a tolerance (a
+raking year's own weights among them), and the cells it could not target. A
 :class:`NestedMargin` adds cells that refine the demographic cells (marital
 status within age band and sex, say); its targets are scaled to sum, within
 each parent group, to the demographic cells' targets. Every person in a parent
@@ -581,39 +582,51 @@ class BoundsRung:
 
 @dataclass(frozen=True)
 class PersonDistance:
-    """A year's weight shift measured over persons, beside its lower bound.
+    """A year's weight shift measured over persons, beside lower bounds on it.
 
     Each person carries their weight-entity record's weight, and every
     distance is a sum over persons divided by the base person total, as in
-    :class:`WeightShift`. Each bound is the value of a Lagrange dual of the
+    :class:`WeightShift`. Each bound is a Lagrange-dual lower bound on the
     person-level problem (each person free to move alone), taken over every
-    weight vector that meets each cell to within the margin tolerance. By
-    weak duality, no such weights sit closer to the base: not the exact
-    person-level optimum, and not the household weights of a year that met
-    its cells, each person carrying their household's weight. The bounds
-    hold however inexactly their multipliers were solved for. The KL
-    multipliers come from unbounded person-level raking, the chi-square
+    weight vector that meets each cell to within relative tolerance
+    :attr:`bound_tolerance` (``tau``), and floored at 0. By weak duality, no
+    such weights sit closer to the base than the bound, however inexactly its
+    multipliers were solved for: not the exact person-level optimum, and not
+    a raking year's own weights, each person carrying their household's
+    weight, since a raking year's ``tau`` is its margin tolerance. So a
+    raking year's distances sit at or above its bounds. An Adam year's
+    ``tau`` is raking's default (1e-9); Adam's weights can miss the cells by
+    more than that, so an Adam year's distances can sit below its bounds. The
+    KL multipliers come from unbounded person-level raking, the chi-square
     multipliers from linear calibration (see :func:`_dual_bound`).
 
     Attributes:
         kl_distance, chi_square_distance: The year's weights.
         kl_lower_bound, chi_square_lower_bound: The bounds, or ``None`` when
-            no person-level weights meet the cells. The KL bound is also
-            ``None`` when a cell's target is zero, since KL weights stay
-            positive.
+            unavailable: the year targets no cell, no person-level weights
+            meet the cells, the bound is not finite in float64, or (KL only)
+            a cell's target is zero, since KL weights stay positive.
+        bound_tolerance: ``tau``, the relative cell error the bounds allow.
+        unavailable_bounds: Why each ``None`` bound is unavailable, keyed by
+            its attribute name (``"kl_lower_bound"`` or
+            ``"chi_square_lower_bound"``).
     """
 
     kl_distance: float
     chi_square_distance: float
     kl_lower_bound: float | None
     chi_square_lower_bound: float | None
+    bound_tolerance: float
+    unavailable_bounds: Mapping[str, str] = field(default_factory=dict)
 
-    def to_dict(self) -> dict[str, float | None]:
+    def to_dict(self) -> dict[str, object]:
         return {
             "kl_distance": self.kl_distance,
             "chi_square_distance": self.chi_square_distance,
             "kl_lower_bound": self.kl_lower_bound,
             "chi_square_lower_bound": self.chi_square_lower_bound,
+            "bound_tolerance": self.bound_tolerance,
+            "unavailable_bounds": dict(self.unavailable_bounds),
         }
 
 
@@ -950,7 +963,8 @@ def static_aging(
         seed = _ADAM_SEED if seed is None else seed
     # The person-level lower bounds cover every weight vector within this
     # relative tolerance of each cell. Adam takes no margin tolerance, so its
-    # years' bounds use raking's default.
+    # years' bounds use raking's default; Adam's weights can miss the cells
+    # by more, so an Adam year's distances can sit below its bounds.
     bound_tolerance = tolerance if method == RAKING else DEFAULT_MARGIN_TOLERANCE
     if set(frame.weighted_entities) != {weight_entity}:
         raise ValueError(
@@ -1711,7 +1725,9 @@ def _person_distance(
     """The year's distance over persons, beside the person-level bounds.
 
     ``tolerance`` is the relative cell error the bounds allow (see
-    :func:`_dual_bound`).
+    :func:`_dual_bound`). A bound that cannot be had is ``None``, with the
+    reason in :attr:`PersonDistance.unavailable_bounds`: the bounds are a
+    receipt, so they never refuse a year that met its cells.
     """
     values = np.array([target.value for target in problem.targets], dtype=np.float64)
     if values.size == 0:
@@ -1720,7 +1736,17 @@ def _person_distance(
             chi_square_distance=chi_square_distance(weights, base_weights),
             kl_lower_bound=None,
             chi_square_lower_bound=None,
+            bound_tolerance=tolerance,
+            unavailable_bounds={
+                "kl_lower_bound": "the year targets no cell",
+                "chi_square_lower_bound": "the year targets no cell",
+            },
         )
+    unavailable: dict[str, str] = {}
+    overflow = (
+        f"{year}: the bound is not finite in float64 at its multipliers, even "
+        "with the base weights and targets rescaled"
+    )
     rows = np.concatenate([np.flatnonzero(mask) for mask in problem.person_masks])
     cols = np.concatenate(
         [
@@ -1734,11 +1760,16 @@ def _person_distance(
     )
     kl_bound: float | None = None
     # Adam may target a cell at zero; raking cannot, so that year has no KL bound.
-    if (values > 0.0).all():
+    if not (values > 0.0).all():
+        unavailable["kl_lower_bound"] = (
+            "a cell's target is zero, which KL weights (always positive) cannot meet"
+        )
+    else:
         try:
             raked = bounded_raking(matrix, values, base_weights)
-        except RakingError:
+        except RakingError as error:
             raked = None
+            unavailable["kl_lower_bound"] = f"person-level raking failed: {error}"
         # Unbounded and unscaled, raking's weights are d exp(A lambda): its
         # multipliers are the KL dual's lambda.
         if raked is not None:
@@ -1749,8 +1780,9 @@ def _person_distance(
                 base_weights,
                 distance=_KL,
                 tolerance=tolerance,
-                year=year,
             )
+            if kl_bound is None:
+                unavailable["kl_lower_bound"] = overflow
     # Linear calibration: r = 1 + x' mu minimizes sum d (r - 1)^2 subject to
     # X'(d r) = T, so (X' D X) mu = T - X' d; lstsq handles nested redundancy.
     # The chi-square dual's multipliers are nu = 2 mu (see _dual_bound).
@@ -1758,7 +1790,12 @@ def _person_distance(
     gap = values - matrix.T @ base_weights
     mu, *_ = np.linalg.lstsq(gram, gap, rcond=None)
     chi_bound: float | None = None
-    if np.allclose(gram @ mu, gap, rtol=1e-8, atol=1e-8 * np.abs(values).max()):
+    if not np.allclose(gram @ mu, gap, rtol=1e-8, atol=1e-8 * np.abs(values).max()):
+        unavailable["chi_square_lower_bound"] = (
+            "the linear-calibration normal equations have no solution: no "
+            "person-level weights meet the cells"
+        )
+    else:
         chi_bound = _dual_bound(
             matrix,
             2.0 * mu,
@@ -1766,13 +1803,16 @@ def _person_distance(
             base_weights,
             distance=_CHI_SQUARE,
             tolerance=tolerance,
-            year=year,
         )
+        if chi_bound is None:
+            unavailable["chi_square_lower_bound"] = overflow
     return PersonDistance(
         kl_distance=kl_distance(weights, base_weights),
         chi_square_distance=chi_square_distance(weights, base_weights),
         kl_lower_bound=kl_bound,
         chi_square_lower_bound=chi_bound,
+        bound_tolerance=tolerance,
+        unavailable_bounds=unavailable,
     )
 
 
@@ -1780,6 +1820,8 @@ def _person_distance(
 _KL = "KL"
 _CHI_SQUARE = "chi-square"
 _EPSILON = float(np.finfo(np.float64).eps)
+#: The smallest positive float64 (subnormal): the spacing of the subnormals.
+_SMALLEST = math.ulp(0.0)
 
 
 def _dual_bound(
@@ -1790,8 +1832,7 @@ def _dual_bound(
     *,
     distance: str,
     tolerance: float,
-    year: int,
-) -> float:
+) -> float | None:
     """A lower bound on a person-level distance, from its Lagrange dual.
 
     Both distances are ``D(w) = sum_i d_i G(w_i / d_i) / sum(d)`` over
@@ -1821,41 +1862,68 @@ def _dual_bound(
     chi-square's at ``nu = 2 mu`` is ``2 mu' gap - mu' G mu``, with
     ``gap = t - A' d`` and ``G = A' D A``.
 
-    Computing ``g`` in float64 rounds. The value returned is ``g`` less twice
-    the standard bound on that rounding error (``gamma_N`` times the sum of
-    the terms' magnitudes, ``N`` the number of terms any sum takes), divided
-    by ``sum(d)`` as both distances are, and floored at zero, below which
-    neither distance goes.
+    ``g`` and ``sum(d)`` are both 1-homogeneous in ``(d, t)`` jointly, so the
+    bound ``g / sum(d)`` is unchanged when ``d`` and ``t`` are scaled by one
+    factor. Both are first scaled by the power of two ``2 ** -E`` that brings
+    ``sum(d)`` into ``[0.5, 1)`` (within a factor of two of ``1 / sum(d)``),
+    through ``ldexp``, which is exact for every scaled value in float64's
+    normal range. That keeps the sums away from overflow (a base near
+    ``1e308`` with a larger target) and from the subnormals (a base of a few
+    times ``2 ** -1074``), where rounding is no longer relative.
 
-    Raises:
-        ValueError: If the bound is not finite, naming the year and distance.
+    Computing ``g`` in float64 rounds. The value returned is ``g`` less twice
+    a bound on that rounding error, divided by the scaled ``sum(d)`` as both
+    distances are, and floored at zero, below which neither distance goes.
+    The rounding bound is the standard ``gamma_N`` times the sum of the
+    terms' magnitudes (``N`` the number of terms any sum takes), plus an
+    absolute part for results that fall into the subnormals, which round by
+    up to half the subnormal spacing ``2 ** -1074`` whatever their size: that
+    spacing times ``N``, and times each conjugate, multiplier and slope such
+    an error can be multiplied by (a scaled ``d_i`` or ``t_j`` among the
+    subnormals rounds the same way).
+
+    Returns:
+        The bound, or ``None`` when it is not finite in float64 even after
+        the rescaling (a multiplier large enough to overflow ``exp``, say).
     """
     nu = np.asarray(multipliers, dtype=np.float64)
     positive = base_weights > 0.0
     rows = matrix[positive]
-    base = base_weights[positive]
-    with np.errstate(over="ignore", invalid="ignore"):
+    # The scaling goes through ldexp: 2 ** -E itself overflows when sum(d) is
+    # subnormal.
+    exponent = -math.frexp(float(base_weights.sum()))[1]
+    base = np.ldexp(base_weights[positive], exponent)
+    scaled = np.ldexp(np.asarray(targets, dtype=np.float64), exponent)
+    with np.errstate(over="ignore", under="ignore", invalid="ignore"):
         s = rows @ nu
         if distance == _KL:
             conjugate, slope = np.expm1(s), np.exp(s)
         else:
             conjugate, slope = s + 0.25 * s * s, np.abs(1.0 + 0.5 * s)
-        spread = float(np.abs(nu) @ np.abs(targets))
-        value = float(nu @ targets) - tolerance * spread - float(base @ conjugate)
+        nu_abs = np.abs(nu)
+        spread = float(nu_abs @ np.abs(scaled))
+        value = float(nu @ scaled) - tolerance * spread - float(base @ conjugate)
         # Each term's magnitude, plus the effect of the rounding in s itself
         # (at most gamma_m times rows @ |nu|, scaled by the conjugate's slope).
         magnitude = (1.0 + tolerance) * spread + float(
-            base @ (np.abs(conjugate) + slope * (rows @ np.abs(nu)))
+            base @ (np.abs(conjugate) + slope * (rows @ nu_abs))
         )
-    widest = int(np.diff(rows.indptr).max(initial=0))
-    terms = rows.shape[0] + rows.shape[1] + widest + 4
-    allowance = 2.0 * terms * _EPSILON * magnitude
-    bound = (value - allowance) / float(base_weights.sum())
+        widest = int(np.diff(rows.indptr).max(initial=0))
+        terms = rows.shape[0] + rows.shape[1] + widest + 4
+        # What an error of one subnormal spacing can be multiplied by: each
+        # product's own rounding (terms), an entry of s through its slope, a
+        # scaled d_i through its conjugate, a scaled t_j through its multiplier.
+        reach = (
+            terms
+            + widest * float(base @ slope)
+            + float(np.abs(conjugate).sum())
+            + (1.0 + tolerance) * float(nu_abs.sum())
+        )
+        allowance = 2.0 * (terms * _EPSILON * magnitude + _SMALLEST * reach)
+        total = float(base.sum())
+        bound = (value - allowance) / total if total > 0.0 else math.nan
     if not math.isfinite(bound):
-        raise ValueError(
-            f"static aging: {year}: the person-level {distance} lower bound is "
-            f"not finite ({bound}); its multipliers or weights overflow float64."
-        )
+        return None
     return max(0.0, bound)
 
 

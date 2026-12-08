@@ -13,7 +13,10 @@ import dataclasses
 import gc
 import importlib
 import json
+import math
+import types
 import weakref
+from fractions import Fraction
 
 import numpy as np
 import pandas as pd
@@ -1671,12 +1674,17 @@ def test_person_distance_sits_on_or_above_the_person_level_bounds(raked) -> None
         )
         assert distance.kl_distance >= distance.kl_lower_bound
         assert distance.chi_square_distance >= distance.chi_square_lower_bound
-        assert set(distance.to_dict()) == {
-            "kl_distance",
-            "chi_square_distance",
-            "kl_lower_bound",
-            "chi_square_lower_bound",
+        # The bounds use the year's margin tolerance (raking's default here).
+        assert distance.bound_tolerance == 1e-9
+        assert distance.to_dict() == {
+            "kl_distance": distance.kl_distance,
+            "chi_square_distance": distance.chi_square_distance,
+            "kl_lower_bound": distance.kl_lower_bound,
+            "chi_square_lower_bound": distance.chi_square_lower_bound,
+            "bound_tolerance": 1e-9,
+            "unavailable_bounds": {},
         }
+        json.dumps(distance.to_dict())
 
 
 def test_adam_years_report_person_distance_and_no_rung(aged) -> None:
@@ -1685,6 +1693,8 @@ def test_adam_years_report_person_distance_and_no_rung(aged) -> None:
     assert year.bounds is None
     assert year.person_distance.chi_square_lower_bound is not None
     assert year.person_distance.chi_square_distance > 0.0
+    # Adam takes no margin tolerance: its bounds use raking's default.
+    assert year.person_distance.bound_tolerance == 1e-9
 
 
 def test_an_adam_year_with_a_zero_target_has_no_kl_bound() -> None:
@@ -1704,6 +1714,8 @@ def test_an_adam_year_with_a_zero_target_has_no_kl_bound() -> None:
     distance = result.year(2025).person_distance
     assert distance.kl_lower_bound is None
     assert distance.chi_square_lower_bound is not None
+    assert set(distance.unavailable_bounds) == {"kl_lower_bound"}
+    assert "target is zero" in distance.unavailable_bounds["kl_lower_bound"]
 
 
 def _year_problem(masks: list[np.ndarray], targets: np.ndarray, household: np.ndarray):
@@ -1759,6 +1771,85 @@ def test_one_person_cell_bounds_stay_at_or_below_the_exact_minima(
     assert distance.chi_square_lower_bound <= 1.0
     assert distance.kl_lower_bound == pytest.approx(kl_minimum, abs=1e-8)
     assert distance.chi_square_lower_bound == pytest.approx(1.0, abs=1e-8)
+
+
+@pytest.mark.parametrize("factor", [1.0 + 1e-9, 1.0 - 1e-9])
+def test_one_person_cell_chi_square_bound_survives_an_inexact_linear_solve(
+    monkeypatch, factor
+) -> None:
+    """The same cell, with the linear-calibration solve off by ``factor``.
+
+    ``mu = 1`` solves the normal equations; ``mu (1 + 1e-9)`` still passes
+    their check (relative 1e-8). The chi-square minimum is 1, and
+    ``mu' G mu``, the bound read off the solution, would be ``1 + 2e-9`` at
+    ``1 + 1e-9``: above it. The dual value stays below it at either side.
+    """
+    module = _static_aging_module()
+    problem = _year_problem([np.ones(1, dtype=bool)], np.array([2.0]), np.zeros(1, int))
+    solve = np.linalg.lstsq
+
+    def inexact(a, b, rcond=None):
+        solution, *rest = solve(a, b, rcond=rcond)
+        return (solution * factor, *rest)
+
+    monkeypatch.setattr(np.linalg, "lstsq", inexact)
+    distance = module._person_distance(
+        problem, np.ones(1), np.full(1, 2.0), tolerance=1e-9, year=2025
+    )
+    assert distance.chi_square_lower_bound is not None
+    assert distance.chi_square_lower_bound <= 1.0
+    assert distance.chi_square_lower_bound == pytest.approx(1.0, abs=1e-8)
+
+
+@pytest.mark.parametrize("tolerance", [1e-9, 0.0])
+@pytest.mark.parametrize(
+    "base, target",
+    [
+        # Subnormal: unscaled, nu' t and d' G*(s) rounded to whole multiples
+        # of 2 ** -1074 and the relative allowance underflowed to 0, so the
+        # chi-square bound came out 2, above the minimum 16 / 9.
+        (3 * 2.0**-1074, 7 * 2.0**-1074),
+        # Near overflow: unscaled, |nu|' t = 2e308 overflowed and the bound
+        # raised, refusing a year that had met its cells.
+        (5e307, 1e308),
+    ],
+)
+def test_one_person_cell_bounds_hold_at_the_ends_of_float64(
+    monkeypatch, base, target, tolerance
+) -> None:
+    """r1 verifier on microcosm#1950's dual bounds: one person, scaled to
+    float64's ends. Rescaled by a power of two, the bounds come out as at
+    any other scale: at or below the exact minima ``g log g - g + 1`` and
+    ``(g - 1) ** 2``, ``g = target / base``, and within 1e-6 of them.
+
+    The KL multiplier is set to ``log g``: raking itself, on a subnormal
+    base, can resolve its estimate only to whole multiples of ``2 ** -1074``,
+    and this test is about the bound computed from a multiplier.
+    """
+    module = _static_aging_module()
+    growth = Fraction(target) / Fraction(base)
+    multiplier = np.array([math.log(growth)])
+    monkeypatch.setattr(
+        module,
+        "bounded_raking",
+        lambda *args, **options: types.SimpleNamespace(multipliers=multiplier),
+    )
+    problem = _year_problem(
+        [np.ones(1, dtype=bool)], np.array([target]), np.zeros(1, int)
+    )
+    base_weights = np.array([base])
+    distance = module._person_distance(
+        problem, base_weights, base_weights, tolerance=tolerance, year=2025
+    )
+    chi_minimum = (growth - 1) ** 2
+    kl_minimum = float(growth) * math.log(growth) - float(growth) + 1.0
+    assert distance.unavailable_bounds == {}
+    assert distance.chi_square_lower_bound <= chi_minimum
+    assert distance.chi_square_lower_bound == pytest.approx(
+        float(chi_minimum), rel=1e-6
+    )
+    assert distance.kl_lower_bound <= kl_minimum
+    assert distance.kl_lower_bound == pytest.approx(kl_minimum, rel=1e-6)
 
 
 def _random_person_problem(seed: int, *, overlapping: bool):
@@ -1847,16 +1938,13 @@ def test_person_bounds_sit_at_or_below_every_weighting_that_meets_the_cells(
                 base,
                 distance=kind,
                 tolerance=tolerance,
-                year=2025,
             )
             assert 0.0 <= bound <= floor
 
 
-def test_a_loosely_raked_years_distance_sits_at_or_above_its_bounds() -> None:
-    """With one-person households, raking moves each person alone, so a year
-    raked to a loose margin tolerance sits on the person-level optimum up to
-    that tolerance, on either side. The bounds allow for the tolerance, so
-    the year's distances never fall below them."""
+def _one_person_households(growth: np.ndarray) -> tuple[Frame, DemographicProjection]:
+    """400 one-person households in eight age-sex cells, each cell's
+    projected count its base count times ``growth``, in cell order."""
     rng = np.random.default_rng(3)
     n = 400
     person = pd.DataFrame(
@@ -1879,12 +1967,37 @@ def test_a_loosely_raked_years_distance_sits_at_or_above_its_bounds() -> None:
         .sum()
         .rename(columns={"w": "count"})
     )
-    projected = cells.assign(count=cells["count"] * np.linspace(1.3, 1.9, len(cells)))
+    assert len(cells) == growth.size
+    projected = cells.assign(count=cells["count"] * growth)
     projection = DemographicProjection(
         counts=pd.concat([cells.assign(year=BASE_YEAR), projected.assign(year=2025)]),
         cells=("age", "is_female"),
         source="synthetic",
     )
+    return frame, projection
+
+
+#: Cell growth for the loosely raked year: five cells shrink, three grow.
+LOOSE_GROWTH = np.linspace(0.4, 1.3, 8)
+
+
+def test_a_loosely_raked_years_distance_sits_at_or_above_its_bounds() -> None:
+    """With one-person households, raking moves each person alone, so a year
+    raked to a loose margin tolerance sits on the person-level optimum up to
+    that tolerance, on either side. The bounds allow for the tolerance, so
+    the year's distances never fall below them.
+
+    Newton's steps on ``d exp(lambda)`` overshoot, so a stopped year's
+    weights sit above each cell's target: past the optimum for a growing
+    cell, short of it for a shrinking one. The cell whose first step
+    overshoots most (by ``g - 1 - log g`` in logs) lags most; here that is
+    the shrinking cell at growth 0.4, so the year's distances sit below the
+    exact optimum at tolerances 1e-2 to 1e-4, and bounds read off the
+    optimum, as they were before the dual bounds, sit above them. With
+    growth 1.3 to 1.9, or 0.5 to 1.9 (where the 1.9 cell lags most), the
+    year sits above the optimum and such bounds passed.
+    """
+    frame, projection = _one_person_households(LOOSE_GROWTH)
     for tolerance in (1e-2, 1e-3, 1e-4, 1e-9):
         year = static_aging(
             frame,
@@ -1896,13 +2009,20 @@ def test_a_loosely_raked_years_distance_sits_at_or_above_its_bounds() -> None:
             margin_tolerance=tolerance,
         ).year(2025)
         distance = year.person_distance
+        assert distance.bound_tolerance == tolerance
         assert distance.kl_distance >= distance.kl_lower_bound > 0.0
         assert distance.chi_square_distance >= distance.chi_square_lower_bound > 0.0
 
 
-def test_a_non_finite_person_bound_raises_naming_the_year() -> None:
+def test_a_non_finite_person_bound_is_unavailable_not_an_error(monkeypatch) -> None:
+    """A bound is a receipt field: it never refuses a year that met its cells.
+
+    A KL multiplier of 800 overflows ``exp``, so the KL dual value is not
+    finite. The bound is ``None``, the receipt says why and names the year,
+    and the chi-square bound is unaffected.
+    """
     module = _static_aging_module()
-    with pytest.raises(ValueError, match=r"2031: the person-level KL lower bound"):
+    assert (
         module._dual_bound(
             sparse.csr_matrix(np.ones((1, 1))),
             np.array([800.0]),
@@ -1910,8 +2030,27 @@ def test_a_non_finite_person_bound_raises_naming_the_year() -> None:
             np.ones(1),
             distance=module._KL,
             tolerance=1e-9,
-            year=2031,
         )
+        is None
+    )
+    monkeypatch.setattr(
+        module,
+        "bounded_raking",
+        lambda *args, **options: types.SimpleNamespace(multipliers=np.array([800.0])),
+    )
+    problem = _year_problem([np.ones(1, dtype=bool)], np.array([2.0]), np.zeros(1, int))
+    distance = module._person_distance(
+        problem, np.ones(1), np.full(1, 2.0), tolerance=1e-9, year=2031
+    )
+    assert distance.kl_lower_bound is None
+    assert distance.chi_square_lower_bound == pytest.approx(1.0, abs=1e-8)
+    assert set(distance.unavailable_bounds) == {"kl_lower_bound"}
+    assert distance.unavailable_bounds["kl_lower_bound"].startswith(
+        "2031: the bound is not finite"
+    )
+    record = json.loads(json.dumps(distance.to_dict()))
+    assert record["kl_lower_bound"] is None
+    assert record["unavailable_bounds"] == dict(distance.unavailable_bounds)
 
 
 def _without_old_women(frame: Frame) -> Frame:
