@@ -234,6 +234,25 @@ meaningful with the flag on. The BPE bands were seen before the build, so
 this is not a held-out test. The flag stays opt-in and off and is not used
 downstream: the PAYE RTI check runs on step 1 alone, with the 1000+ gap open.
 
+PAYE RTI check (national). Tier 2 step 6a (opt-in, `--paye-rti-check` with
+`--paybill-anchor-dir`, `uk_runtime/firm_paye_rti_check.py`, status
+"assumed", role "check") reports paybill and headcount against the national
+PAYE RTI and D.11 anchors after the solve, in four groups, and in-frame firm
+counts by ONS employment band and legal status group against ONS Table 12.
+It runs: on step 1 alone with the paper targets (thinned builds, seeds
+42-44), every weight and score equals cell A. The frame holds 0.832-0.835 of
+RTI payrolled employees, 0.854-0.860 of RTI pay and 0.874-0.880 of D.11
+(0.775-0.777, 0.793-0.798 and 0.812-0.817 on in-frame rows only). These net
+offsetting gaps (jobs and proprietors against persons, a public sector at
+0.08-0.10 of ONS's, out-of-frame rows in, private 1000+ firms short of
+BPE), so none is a coverage rate. In the count table, private firms are 1.015
+of Table 12 in total, rising with size from 1.01 (0-4) to 1.12-1.13 (250+),
+while statuses 5-6 are 0.45-0.49 and status 7 0.61: the solve pins each band
+over all statuses and legal status is drawn after it, so the private excess
+and the public and non-profit shortfall are the same firms. The 1000+
+headcount gap stays open. This is not a held-out test: the national figures
+were computable from saved results before the step.
+
 The other policyengine-uk firm inputs (capital expenditure, the other
 pay-distribution inputs and several flags) wait for sources.
 
