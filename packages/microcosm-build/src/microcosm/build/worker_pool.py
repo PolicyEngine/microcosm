@@ -38,6 +38,27 @@ How it works:
   the next. The reading is the process's footprint: its resident memory plus
   pages the operating system has compressed (macOS) or swapped out (Linux),
   from :func:`process_memory_bytes`.
+* **Holding new work while free memory is low.** With
+  ``planned_worker_peak_bytes``, one worker's planned peak footprint, the
+  parent reads the machine's free memory
+  (:func:`microcosm.build.host_resources.available_memory_bytes`) before it
+  gives a worker a unit, new or run again, and before it starts a worker,
+  first start or replacement. From that reading it takes what each worker
+  that is starting or running a unit may still grow by: the planned peak less
+  the worker's footprint read then, never below zero (a worker whose
+  footprint cannot be read, or one started since, counts the whole peak).
+  While what is left is below the planned peak, the unit or start waits, and
+  the parent checks again when a worker sends a message or exits, and at
+  least every ``_WAIT_SECONDS``. When no worker is starting or running a
+  unit, the next unit or start goes ahead whatever the reading, so a run
+  never stalls: at worst it runs one unit at a time. Waiting units go to idle
+  workers before new workers start; an idle worker keeps the memory it holds,
+  which the reading already counts. A hold starts at the first check that
+  finds too little room and ends when the parent next checks and finds room
+  for everything it was about to hand out or start, or when the run ends.
+  The pool's report counts the holds, the time held, the lowest reading and
+  the units sent while holding, and ``report_hold``, called in the parent,
+  is told when a hold starts and ends (tracker task 2.6 · 3).
 * **Running a failed unit again.** A unit whose worker exits before returning
   its result (a crash, the operating system killing it, the memory cap) or
   whose unit function raises ``MemoryError`` runs again in a fresh worker, up
@@ -66,10 +87,11 @@ How it works:
   garbage-collected or left open at interpreter exit kills its workers, and a
   worker told to stop is killed at its deadline even between maps.
 
-The pool decides nothing about sizing: the caller sets the number of workers
-and the memory cap. A unit function must not start ``multiprocessing`` child
-processes, because the workers are daemonic. A worker start imports this
-module, and so the ``microcosm.build`` package and what it imports.
+The pool decides nothing about sizing: the caller sets the number of workers,
+the memory cap and the planned worker peak. A unit function must not start
+``multiprocessing`` child processes, because the workers are daemonic. A worker
+start imports this module, and so the ``microcosm.build`` package and what it
+imports.
 
 Messages travel over two one-way pipes per worker; socket pairs carry large
 results several times slower on macOS.
@@ -88,6 +110,7 @@ a kill lands.
 from __future__ import annotations
 
 import ctypes
+import enum
 import heapq
 import math
 import multiprocessing
@@ -170,6 +193,11 @@ class WorkerPoolSettings:
         memory_poll_seconds: Seconds between readings of each worker's memory.
         worker_environment: Environment variables set in each worker as it
             starts. ``None`` leaves the parent's environment unchanged.
+        planned_worker_peak_bytes: One worker's planned peak memory footprint.
+            With it, new units and worker starts wait while the machine's free
+            memory, less what each worker starting or running a unit may still
+            grow by to reach this peak, is below it (see the module
+            docstring). ``None`` holds nothing back.
     """
 
     workers: int
@@ -183,7 +211,12 @@ class WorkerPoolSettings:
 
     def __post_init__(self) -> None:
         _require_positive_integer("workers", self.workers)
-        for name in ("memory_cap_bytes", "max_units_per_worker", "max_units_ahead"):
+        for name in (
+            "memory_cap_bytes",
+            "max_units_per_worker",
+            "max_units_ahead",
+            "planned_worker_peak_bytes",
+        ):
             value = getattr(self, name)
             if value is not None:
                 _require_positive_integer(name, value)
@@ -244,6 +277,14 @@ class WorkerPoolReport:
             worker, or ``None`` before the first reading.
         workers_stopped_over_cap: Workers replaced because they were over the
             memory cap after returning a result, without a unit being charged.
+        holds: Times the pool started holding new work because free memory,
+            less the growth still to come, was below the planned worker peak.
+        held_seconds: Seconds spent holding, the current hold included.
+        lowest_free_memory_bytes: The lowest reading of the machine's free
+            memory taken to decide whether to hold; ``None`` without a planned
+            worker peak or before the first.
+        units_sent_while_held: Units sent although there was too little room,
+            because no worker was starting or running a unit.
     """
 
     worker_starts: int
@@ -260,7 +301,21 @@ class WorkerPoolReport:
 
 @dataclass(frozen=True)
 class MemoryHold:
-    """The pool started or stopped holding new work for lack of free memory."""
+    """The pool started or stopped holding new work for lack of free memory.
+
+    Attributes:
+        holding: True when the hold starts, False when it ends.
+        free_memory_bytes: The machine's free memory at the reading that
+            started or ended the hold; for a hold the run's end ended, the
+            last reading.
+        growth_bytes: What the workers starting or running a unit could still
+            grow by, up to the planned peak, when the hold started or ended.
+        planned_worker_peak_bytes: The pool's planned worker peak.
+        held_seconds: How long the hold lasted; ``None`` when it starts.
+        run_ended: True when the hold ended because the run did (every
+            result handed back, or the run stopped), not because memory was
+            freed.
+    """
 
     holding: bool
     free_memory_bytes: int
@@ -556,6 +611,40 @@ class _Run:
     start_failures: list[str]
 
 
+class _Admission(enum.Enum):
+    """What a check of free memory allows for one unit or worker start."""
+
+    ROOM = "room"
+    #: Too little room, but no worker is starting or running a unit.
+    ALONE = "alone"
+    HELD = "held"
+
+
+@dataclass(eq=False)
+class _RoomCheck:
+    """The checks of free memory in one pass of the parent's loop.
+
+    The machine's free memory and the workers' footprints are read at the
+    first check of the pass. Each unit or start let through adds its worker's
+    growth still to come, so later checks in the pass count it.
+    """
+
+    planned_peak: int
+    free: int | None = None
+    growth: int = 0
+    in_flight: bool = False
+    checked: bool = False
+    #: The growth counted when the pass's first check found too little room.
+    growth_when_refused: int | None = None
+
+
+def _starting_or_running(worker: _Worker) -> bool:
+    """True for a worker still starting or running a unit that may yet grow."""
+    if worker.retiring or worker.killed or worker.exited or worker.connection_lost:
+        return False
+    return worker.unit_index is not None or not worker.ready
+
+
 def _has_exited(worker: _Worker) -> bool:
     """True once the worker's process has exited, whoever reaped it."""
     if worker.exited:
@@ -724,7 +813,9 @@ def _gibibytes(count: int) -> str:
 
 
 def _free_memory_bytes() -> int:
-    """The machine's free memory now."""
+    """The machine's free memory now: psutil's available memory, limited by a
+    cgroup limit or a Modal container's request
+    (:func:`microcosm.build.host_resources.available_memory_bytes`)."""
     from microcosm.build.host_resources import available_memory_bytes
 
     return available_memory_bytes()
@@ -744,13 +835,15 @@ class WorkerPool:
             for result in pool.map(requests):
                 ...
 
-    ``initializer`` and ``unit_function`` must be importable by name in a
-    fresh interpreter (module-level functions in a module file).
+    ``initializer`` and ``unit_function`` must be importable by name in a fresh
+    interpreter (module-level functions in a module file).
     ``describe_unit(index, unit)`` labels a unit in errors; it runs only in the
-    parent. ``map`` may be called again once the previous ``map`` has handed
-    back its last result, and reuses the live workers. A ``map`` stopped
-    before its last result, because a unit failed or the caller stopped
-    iterating, closes the pool.
+    parent. ``report_hold(hold)`` is called in the parent when a hold for lack
+    of free memory starts and when it ends (see the module docstring); an error
+    it raises stops the map. ``map`` may be called again once the previous
+    ``map`` has handed back its last result, and reuses the live workers. A
+    ``map`` stopped before its last result, because a unit failed or the caller
+    stopped iterating, closes the pool.
     """
 
     def __init__(
@@ -773,6 +866,14 @@ class WorkerPool:
                 f"memory_cap_bytes needs worker memory readings, which "
                 f"{sys.platform} does not support here."
             )
+        if settings.planned_worker_peak_bytes is not None:
+            try:
+                _free_memory_bytes()
+            except Exception as error:
+                raise WorkerPoolError(
+                    "planned_worker_peak_bytes needs readings of this machine's "
+                    f"free memory, which failed here: {_summary(error)}"
+                ) from error
         self._settings = settings
         self._unit_function = unit_function
         self._initializer = initializer
@@ -788,6 +889,14 @@ class WorkerPool:
         self._units_completed = 0
         self._failed_attempts: list[FailedAttempt] = []
         self._max_live_workers = 0
+        # Holding new work while free memory is low.
+        self._holds = 0
+        self._held_seconds = 0.0
+        self._hold_started: float | None = None
+        self._lowest_free_memory: int | None = None
+        self._units_sent_while_held = 0
+        self._last_free_memory: int | None = None
+        self._last_growth = 0
         self._monitor: threading.Thread | None = None
         self._finalizer = weakref.finalize(self, _shut_down, self._shared)
 
@@ -809,7 +918,17 @@ class WorkerPool:
                 self._shared.peak_memory,
                 self._shared.workers_stopped_over_cap,
             )
+            held_seconds = self._held_seconds
+            if self._hold_started is not None:
+                held_seconds += time.monotonic() - self._hold_started
+            hold_values = (
+                self._holds,
+                held_seconds,
+                self._lowest_free_memory,
+                self._units_sent_while_held,
+            )
         starts, completed, failed, live, peak, stopped = values
+        holds, held, lowest, sent_while_held = hold_values
         return WorkerPoolReport(
             worker_starts=starts,
             units_completed=completed,
@@ -817,6 +936,10 @@ class WorkerPool:
             max_live_workers=live,
             peak_worker_memory_bytes=peak,
             workers_stopped_over_cap=stopped,
+            holds=holds,
+            held_seconds=held,
+            lowest_free_memory_bytes=lowest,
+            units_sent_while_held=sent_while_held,
         )
 
     def map(self, units: Iterable[object]) -> Iterator[object]:
@@ -912,45 +1035,176 @@ class WorkerPool:
         )
         next_new = 0  # The first unit not yet sent to any worker.
         next_index = 0  # The next result to hand back.
-        while next_index < count:
-            if self._closed:
-                raise WorkerPoolError("The worker pool is closed.")
-            # Take in finished results and exits without waiting, so idle
-            # workers get new units even while the caller holds a result.
-            self._wait_and_handle(run, block=False)
-            held = None
-            if next_index in run.results:
-                # Take the result now, so its place in the window goes to a new
-                # unit before the caller gets it.
-                held = (next_index, run.results.pop(next_index))
-                next_index += 1
-            window_end = min(count, next_index + settings.units_ahead)
-            waiting = len(run.retries) + max(0, window_end - next_new)
-            self._kill_workers_past_their_stop_deadline()
-            self._start_workers(waiting)
-            for worker in list(self._shared.workers):
-                if (
-                    not worker.ready
-                    or worker.retiring
-                    or worker.connection_lost
-                    or worker.killed
-                    or worker.unit_index is not None
-                ):
-                    continue
-                if run.retries:
-                    index = heapq.heappop(run.retries)
-                elif next_new < window_end:
-                    index = next_new
-                    next_new += 1
-                else:
-                    break
-                if not self._send_unit(worker, index, run):
-                    heapq.heappush(run.retries, index)
-            if held is not None:
-                yield held
+        # Set once this run has ended its hold, so closing its generator later
+        # cannot end a hold of a later map.
+        hold_ended = False
+        try:
+            while next_index < count:
+                if self._closed:
+                    raise WorkerPoolError("The worker pool is closed.")
+                # Take in finished results and exits without waiting, so idle
+                # workers get new units even while the caller holds a result.
+                self._wait_and_handle(run, block=False)
                 held = None
-                continue
-            self._wait_and_handle(run, block=True)
+                if next_index in run.results:
+                    # Take the result now, so its place in the window goes to a
+                    # new unit before the caller gets it.
+                    held = (next_index, run.results.pop(next_index))
+                    next_index += 1
+                window_end = min(count, next_index + settings.units_ahead)
+                self._kill_workers_past_their_stop_deadline()
+                check = self._room_check()
+                for worker in list(self._shared.workers):
+                    if (
+                        not worker.ready
+                        or worker.retiring
+                        or worker.connection_lost
+                        or worker.killed
+                        or worker.unit_index is not None
+                    ):
+                        continue
+                    if not run.retries and next_new >= window_end:
+                        break
+                    admission = self._admit(check, worker)
+                    if admission is _Admission.HELD:
+                        break
+                    if run.retries:
+                        index = heapq.heappop(run.retries)
+                    else:
+                        index = next_new
+                        next_new += 1
+                    if not self._send_unit(worker, index, run):
+                        heapq.heappush(run.retries, index)
+                    elif admission is _Admission.ALONE:
+                        with self._shared.lock:
+                            self._units_sent_while_held += 1
+                waiting = len(run.retries) + max(0, window_end - next_new)
+                self._start_workers(waiting, check)
+                self._finish_checks(check)
+                if held is not None:
+                    if next_index == count:
+                        # The map may never be asked for more once it has
+                        # its last result.
+                        hold_ended = True
+                        self._end_hold()
+                    yield held
+                    held = None
+                    continue
+                self._wait_and_handle(run, block=True)
+        finally:
+            if not hold_ended:
+                self._end_hold()
+
+    # -- holding new work while free memory is low ---------------------------
+
+    def _room_check(self) -> _RoomCheck | None:
+        """A new pass's checks of free memory; ``None`` without a planned peak."""
+        planned_peak = self._settings.planned_worker_peak_bytes
+        if planned_peak is None:
+            return None
+        return _RoomCheck(planned_peak=planned_peak)
+
+    def _read_room(self, check: _RoomCheck) -> None:
+        """Read free memory and the growth still to come of busy workers."""
+        try:
+            free = _free_memory_bytes()
+        except Exception as error:
+            raise WorkerPoolError(
+                f"This machine's free memory could not be read: {_summary(error)}"
+            ) from error
+        growth = 0
+        in_flight = False
+        with self._shared.lock:
+            if self._lowest_free_memory is None or free < self._lowest_free_memory:
+                self._lowest_free_memory = free
+            for worker in self._shared.workers:
+                if not _starting_or_running(worker) or _has_exited(worker):
+                    continue
+                in_flight = True
+                growth += self._growth_still_to_come(worker, check.planned_peak)
+        check.free = free
+        check.growth = growth
+        check.in_flight = in_flight
+
+    def _growth_still_to_come(self, worker: _Worker | None, planned_peak: int) -> int:
+        """What ``worker`` may still grow by to reach the planned peak; for a
+        worker about to start (``None``), the whole peak."""
+        if worker is None:
+            return planned_peak
+        with self._shared.lock:
+            # A worker the pool has not reaped still has its own process ID.
+            footprint = None
+            if not _has_exited(worker):
+                footprint = process_memory_bytes(worker.pid)
+        return max(0, planned_peak - (footprint or 0))
+
+    def _admit(self, check: _RoomCheck | None, worker: _Worker | None) -> _Admission:
+        """Whether a unit may go to the idle ``worker``, or a new worker may
+        start (``None``), now."""
+        if check is None:
+            return _Admission.ROOM
+        if check.free is None:
+            self._read_room(check)
+        check.checked = True
+        if check.free - check.growth >= check.planned_peak:
+            admission = _Admission.ROOM
+        else:
+            if check.growth_when_refused is None:
+                check.growth_when_refused = check.growth
+            if check.in_flight:
+                return _Admission.HELD
+            admission = _Admission.ALONE
+        # The worker given the unit, or started, may now grow to the peak.
+        check.growth += self._growth_still_to_come(worker, check.planned_peak)
+        check.in_flight = True
+        return admission
+
+    def _finish_checks(self, check: _RoomCheck | None) -> None:
+        """Start or end the hold from a pass's checks."""
+        if check is None or not check.checked:
+            return
+        self._last_free_memory = check.free
+        self._last_growth = check.growth
+        if check.growth_when_refused is not None:
+            if self._hold_started is None:
+                with self._shared.lock:
+                    self._hold_started = time.monotonic()
+                    self._holds += 1
+                self._tell_hold(
+                    MemoryHold(
+                        holding=True,
+                        free_memory_bytes=check.free,
+                        growth_bytes=check.growth_when_refused,
+                        planned_worker_peak_bytes=check.planned_peak,
+                    )
+                )
+        elif self._hold_started is not None:
+            self._end_hold(run_ended=False)
+
+    def _end_hold(self, *, run_ended: bool = True) -> None:
+        """End the current hold, if any: memory was freed or the run ended."""
+        if self._hold_started is None:
+            return
+        with self._shared.lock:
+            held_seconds = time.monotonic() - self._hold_started
+            self._held_seconds += held_seconds
+            self._hold_started = None
+        self._tell_hold(
+            MemoryHold(
+                holding=False,
+                free_memory_bytes=self._last_free_memory,
+                growth_bytes=self._last_growth,
+                planned_worker_peak_bytes=self._settings.planned_worker_peak_bytes,
+                held_seconds=held_seconds,
+                run_ended=run_ended,
+            )
+        )
+
+    def _tell_hold(self, hold: MemoryHold) -> None:
+        if self._report_hold is not None:
+            self._report_hold(hold)
+
+    # -- failures -------------------------------------------------------------
 
     def _unit_failed(self, run: _Run, index: int, pid: int | None, cause: str) -> None:
         """Record a failed attempt; queue the unit again or stop the run."""
@@ -993,7 +1247,7 @@ class WorkerPool:
             raise error
         raise error from _RemoteTracebackError(text)
 
-    def _start_workers(self, waiting: int) -> None:
+    def _start_workers(self, waiting: int, check: _RoomCheck | None) -> None:
         available = sum(
             1
             for worker in self._shared.workers
@@ -1006,6 +1260,8 @@ class WorkerPool:
         while (
             available < waiting and len(self._shared.workers) < self._settings.workers
         ):
+            if self._admit(check, None) is _Admission.HELD:
+                break
             if payload is None:
                 payload = self._start_up_payload()
             started.append(self._start_worker())

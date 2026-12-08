@@ -1030,10 +1030,11 @@ def test_workers_starting_or_running_count_their_growth_up_to_the_planned_peak(
 def test_a_worker_already_at_its_planned_peak_counts_no_further_growth(
     monkeypatch,
 ) -> None:
-    """A planned peak below what a test worker holds once it has started: the
-    second worker waits only until the memory thread has read the first."""
-    planned_peak = 64 * MIB
-    _free_memory(monkeypatch, lambda: 96 * MIB)
+    """A planned peak below what a test worker holds once it has started (a
+    Python interpreter with NumPy imported): the second worker waits only
+    until the first has grown past it."""
+    planned_peak = 16 * MIB
+    _free_memory(monkeypatch, lambda: 24 * MIB)
     with WorkerPool(
         WorkerPoolSettings(
             workers=2,

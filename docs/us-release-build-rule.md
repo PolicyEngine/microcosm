@@ -716,6 +716,23 @@ one Microsimulation over the whole file.
     max(W, (budget − P) ÷ workers) of memory footprint; a
     worker over its cap is killed and its unit runs again in a fresh worker.
     No more workers start than a pool run has units.
+  - New units and worker starts wait while the machine's free memory is
+    too low (tracker task 2.6 · 3, Anthony's decisions of 7 and 8
+    December). Before the pool gives a worker a unit, new or run again,
+    and before it starts a worker, first start or replacement, it reads
+    free memory (as above: psutil's available memory, limited by a cgroup
+    limit or a Modal stage container's request) and takes from it what
+    each worker starting or running a unit may still grow by: W less the
+    worker's footprint read then, never below zero. While what is left is
+    below W, the unit or start waits; the pool checks again when a worker
+    sends a result or exits, and at least every half second. When no
+    worker is starting or running a unit, the next unit goes out anyway,
+    so scoring never stalls: at worst it runs one unit at a time. Units go
+    to idle workers before new workers start. Certification prints one
+    line when a hold starts and one when it ends, and the `execution`
+    record holds `planned_worker_peak_bytes` (W) and, in its `report`, the
+    holds, the seconds held, the lowest free-memory reading and the units
+    sent while held.
   - Certification prints the plan: the workers, the batch size, P and W and
     where each came from, the planned peak beside the budget, and each
     worker's cap. Both manifests
