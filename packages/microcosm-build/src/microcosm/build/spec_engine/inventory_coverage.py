@@ -359,15 +359,15 @@ EXPECTED_LEGACY_RELEASE_REGEX = EXPECTED_RELEASE_REGEX.replace(
 EXPECTED_HASHES = {
     "acs_group_predictors": "a927bb7ecf3e84f54c93583ab79318654514ac546aefafba67da5285615fbd60",
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
-    "authority": 'e24c2c11720debe1b6089728e9954e1dba0d81a019c7c26dd35a3db55f4a7a55',
+    "authority": '7c8d3cd358e4e3a990c8051d34ecbfec0be67f9f66ddd07225ef68ad5f31467a',
     "early_families": 'acd744c5adfb889dda0fb749f765f0f442b9ee94a730ab8ec5b435f5170cceed',
-    "full_checkpoint": '7ecce27a621a4590a76b445f59c4a6f96b36110eea9c258aa290bae9bd0071be',
+    "full_checkpoint": 'c73dec3ea5b8442beeb52ef261fe825a97c121cfda66028b2aad25d9173820ff',
     "gap_fill_schedule": '153ce46f06fe149e0306a99d066f317292683976adb6b807e7be5e7030cbf358',
-    "graph_nodes": '4e742c296cd4ebf43f4f40e17ea13f491927c64a0821824326edde65987a640a',
+    "graph_nodes": 'c01ab478e44a4c975b28c2514d5b68c7ebc6a698649246fbb9bfb79bcade367a',
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
     "late_families": "69134b2aece677e1e71d98f423f2c92e5a82380aa7ebf4d415ffba9142d0e31e",
-    "late_resource_semantics": '2cd595b6b2212b8f85441488e9e6291b8310a2646321484395117783e753bdd3',
-    "late_schedule": '6f390fdda44eeb529d7b7069fbc7aa000649e435cbf28752c0acb7521b6c8f1d',
+    "late_resource_semantics": 'c62de4fab1dc59bf5990357961612a8dae4007f01032a8c47a95fef17de775a2',
+    "late_schedule": '35373497ba30372a75c32417f80e20cf7a981cddbc7f7a643e5f931f5299c708',
     "ownership": "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356",
     "primary_tuples": '453df61931edfa252f06178cbe12de64ea403303409ce167d848a39ae7197e4a',
     # #1258: puf_support's source bytes carry the S-corp leaf from the
@@ -439,9 +439,9 @@ EXPECTED_HASHES = {
     # does.
     # The QRF draw filling its grid from a forest trained on a single value, in
     # place of querying it, moves both again: the draws are byte-identical.
-    "seed_map": '270d434fbfdfc1d1c2a1624dc5e8c03eb49f21a2661763db919a17da9bd9590f',
-    "seed_protocol": '709b29b9e76b23dadc26f93a447654b10f3262dc2ce2a97e66e8839274fa1ffa',
-    "source_manifest": '5e5515658c8f541c8b8616aa9abeb48ee15e204c0c3085c7f937b38b4bdd46c3',
+    "seed_map": '4e9a20b4ea5ef1d09f5bc4dcc8e242d2bd871e8dd573c0275d495709580275f5',
+    "seed_protocol": '4018fa834416b302c191178b10997116052585b0992e877ae72d4c6f4b8bc479',
+    "source_manifest": 'e37a05791d20a03a337f55a967da9ffbe85b283ee4da282b1f010f4c7f553b47',
     "take_up": "ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c",
     "tail": 'ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04',
 }
@@ -509,7 +509,7 @@ EXPECTED_INVENTORY_COUNTS: Mapping[str, int] = {
     "primary_targets": 65,
     "producer_authored_outputs": 92,
     "producer_compiled_outputs": 228,
-    "producer_inputs": 2766,
+    "producer_inputs": 2767,
     "producer_nodes": 38,
     "producer_virtual_resources": 75,
     "release_rungs": 5,
@@ -1093,7 +1093,7 @@ def build_inventory_coverage(
         "producer_inputs_exact",
         clauses={
             "producer input rows differ": inputs_exact,
-            "input row count differs": input_count == 2766,
+            "input row count differs": input_count == 2767,
         },
         homes=("/imputation/producer_graph/nodes/*/inputs",),
         consumers=(
@@ -1101,7 +1101,7 @@ def build_inventory_coverage(
             "compiler_ir.node_slices",
         ),
         observed={"rows": input_count},
-        expected={"rows": 2766, "relation": "source rows preserved exactly"},
+        expected={"rows": 2767, "relation": "source rows preserved exactly"},
     )
     outputs_exact = set(expected_outputs) == set(compiled_by_id) and all(
         _json_equal(
