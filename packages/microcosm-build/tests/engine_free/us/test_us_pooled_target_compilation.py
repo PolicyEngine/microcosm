@@ -1,0 +1,658 @@
+"""Target compilation in the shared worker pool (tracker task 2.3 · 1).
+
+``_materialize_target_frame`` with a ``target_compilation_workers`` request
+writes each household batch of the base frame once to its own file, then
+runs the base pass and every JCT reform pass the reform cache does not hold
+in spawned workers: one unit per base batch, one per eight consecutive
+batches of a reform (two in these tests, so that each reform has several),
+and the build process places each unit's values at its households'
+positions, in unit order. These tests run it on the compilation tests' fake
+engine, which each worker installs on the tool it loads
+(``test_support.microcosm_build.us_pooled_target_compilation``), and require:
+
+- the target frame, the registry and the compilation record to be
+  byte-identical to the serial loop's, at one and at two workers, apart from
+  the record's ``target_compilation_workers`` block (run metadata);
+- a refusal in a worker to be raised with the serial loop's class and
+  message, the first one in unit order, and the batch files to be removed;
+- a worker that ran out of memory to have its unit run again;
+- each worker to build a reform's rules once while that reform's units
+  follow one another, and to check the behavioral-response parameters where
+  it builds them;
+- reform values the cache holds to run no unit;
+- ``serial``, a machine with no room for one worker, and every caller that
+  does not ask for the pool to compile in the build process, as before.
+"""
+
+from __future__ import annotations
+
+import gc
+import json
+import pickle
+import shutil
+import weakref
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from microcosm.build.worker_pool import WorkerPoolReport, WorkerPoolSettings
+from test_support.microcosm_build.us_batched_target_materialization import (
+    _AGGREGATE_PROBE_TARGETS,
+    _install_fake_engine,
+    _load_builder_module,
+    _nested_frame,
+)
+from test_support.microcosm_build.us_pooled_target_compilation import (
+    ENGINE_LOG,
+    FAKE_OPTIONS,
+    MEMORY_ONCE,
+    POOLED_REFORMS,
+    POOLED_TARGETS,
+    engine_log,
+    fake_options,
+    install_fake_engine_in_worker,
+)
+from test_support.microcosm_build.worker_pool_identity import (
+    assert_identical_across_worker_counts,
+    canonical_result_bytes,
+)
+
+VARIABLE = "MICROCOSM_TARGET_COMPILATION_WORKERS"
+BATCH_SIZE = 1  # five batches of the five fixture households
+
+
+@pytest.fixture(scope="module")
+def builder():
+    return _load_builder_module()
+
+
+@pytest.fixture(autouse=True)
+def _clean_fake_environment(monkeypatch):
+    for name in (FAKE_OPTIONS, ENGINE_LOG, MEMORY_ONCE, VARIABLE):
+        monkeypatch.delenv(name, raising=False)
+
+
+def _pooling(builder, out: Path, setting: str, **overrides):
+    return builder._TargetCompilationPooling(
+        out / builder.US_TARGET_COMPILATION_BATCH_DIRECTORY,
+        environment={VARIABLE: setting, **overrides.pop("environment", {})},
+        worker_setup=install_fake_engine_in_worker,
+        **overrides,
+    )
+
+
+def _compile(
+    builder,
+    monkeypatch,
+    *,
+    pooling=None,
+    options=None,
+    targets=POOLED_TARGETS,
+    cache_dir=None,
+    reform_unit_batches=2,
+    batch_size=BATCH_SIZE,
+):
+    monkeypatch.setenv(FAKE_OPTIONS, json.dumps(options or {}))
+    _install_fake_engine(
+        builder, monkeypatch, reform_specs=POOLED_REFORMS, **fake_options()
+    )
+    monkeypatch.setattr(builder, "REFORM_UNIT_BATCHES", reform_unit_batches)
+    cache = (
+        {}
+        if cache_dir is None
+        else {
+            "target_materialization_cache_dir": cache_dir,
+            "target_materialization_cache_context": {
+                "fixture": "pooled",
+                # A producer that is not a release build declares no
+                # materializer identity, explicitly.
+                "target_frame_materializer_identity_sha256": None,
+            },
+        }
+    )
+    return builder._materialize_target_frame(
+        _nested_frame(),
+        targets,
+        maximum_microsim_batch_size=batch_size,
+        target_compilation_workers=pooling,
+        **cache,
+    )
+
+
+def _outputs(compiled) -> dict[str, object]:
+    """What a pooled and a serial compilation must agree on byte for byte."""
+    target_frame, registry, compilation = compiled
+    return {
+        "tables": {
+            entity: target_frame.table(entity) for entity in target_frame.entities
+        },
+        "weights": target_frame.weights_for("household").values,
+        "registry": tuple(spec.name for spec in registry.specs),
+        "compilation": {
+            key: value
+            for key, value in compilation.items()
+            if key != "target_compilation_workers"
+        },
+    }
+
+
+def _batch_directories(out: Path, builder) -> list[Path]:
+    parent = out / builder.US_TARGET_COMPILATION_BATCH_DIRECTORY
+    return sorted(parent.iterdir()) if parent.is_dir() else []
+
+
+def test_pooled_compilation_matches_the_serial_loop_at_one_and_two_workers(
+    builder, monkeypatch, tmp_path
+) -> None:
+    serial = _outputs(_compile(builder, monkeypatch))
+    records: dict[int, dict] = {}
+    reports: dict[int, list[dict]] = {}
+
+    def run(workers: int):
+        out = tmp_path / f"out-{workers}"
+        # A directory an attempt that was killed left behind.
+        leftover = (
+            out
+            / builder.US_TARGET_COMPILATION_BATCH_DIRECTORY
+            / f"{builder._TARGET_COMPILATION_BATCH_DIRECTORY_PREFIX}killed"
+        )
+        leftover.mkdir(parents=True)
+        (leftover / "batch-00000.pickle").write_bytes(b"left by a killed attempt")
+        log = tmp_path / f"log-{workers}"
+        log.mkdir()
+        monkeypatch.setenv(ENGINE_LOG, str(log))
+        reports[workers] = []
+        compiled = _compile(
+            builder,
+            monkeypatch,
+            pooling=_pooling(
+                builder, out, str(workers), report=reports[workers].append
+            ),
+        )
+        monkeypatch.delenv(ENGINE_LOG)
+        records[workers] = compiled[2]["target_compilation_workers"]
+        # The batch files, the leftover's too, are gone. (The test made the
+        # parent directory for the leftover, so it stays.)
+        assert not leftover.exists()
+        assert _batch_directories(out, builder) == []
+        if workers == 1:
+            # One worker builds the fake's baseline system when it starts,
+            # then each reform's rules once, while that reform's units follow.
+            (events,) = engine_log(log).values()
+            systems = [
+                event["reform"] for event in events if event["event"] == "system"
+            ]
+            assert systems == [None, "mock_credit", "eitc"]
+            engines = [event for event in events if event["event"] == "engine"]
+            assert [event["households"] for event in engines] == [
+                [household] for household in (1, 2, 3, 4, 5)
+            ] * 3
+            assert [event["reform"] for event in engines] == (
+                [None] * 5 + ["mock_credit"] * 5 + ["eitc"] * 5
+            )
+        return _outputs(compiled)
+
+    pooled = assert_identical_across_worker_counts(run, worker_counts=(1, 2))
+    assert canonical_result_bytes(pooled) == canonical_result_bytes(serial)
+    assert (
+        pooled["compilation"]["target_materialization_batching"]
+        == (serial["compilation"]["target_materialization_batching"])
+    )
+    for workers, record in records.items():
+        plan = record["plan"]
+        assert plan["mode"] == "pooled"
+        assert plan["chosen_by"] == f"{VARIABLE}={workers}"
+        assert plan["workers"] == workers
+        # Five base units of one batch; three units of two batches per reform.
+        assert record["units"] == {
+            "base": 5,
+            "reform": 6,
+            "reform_unit_batches": 2,
+        }
+        pool = record["pool"]
+        assert pool["units_completed"] == 11
+        assert pool["failed_attempts"] == []
+        assert pool["worker_starts"] == workers
+        assert pool["max_live_workers"] == workers
+        assert pool["workers_stopped_over_cap"] == 0
+        # The plan reached telemetry before any unit ran.
+        assert reports[workers] == [plan]
+
+
+@pytest.mark.parametrize(
+    ("options", "targets", "match"),
+    [
+        # The engines of household 4's batch compute a population aggregate in
+        # the base pass and a baseline-branch reader in the reform passes: the
+        # base pass's refusal comes first in unit order, as in the serial
+        # loop, although a worker refuses the reform's unit too.
+        (
+            {
+                "aggregate_reads": {
+                    "aggregate_probe": ["medicaid_slcsp_state_denominator"],
+                    "income_tax": ["relative_income_change"],
+                },
+                "aggregate_household": 4,
+            },
+            (*POOLED_TARGETS, *_AGGREGATE_PROBE_TARGETS),
+            r"^Target materialization is not batch-invariant: the engine for "
+            r"household batch 4/5 computed medicaid_slcsp_state_denominator@",
+        ),
+        # Only the reform engines read the baseline branch.
+        (
+            {
+                "aggregate_reads": {"income_tax": ["relative_income_change"]},
+                "aggregate_household": 3,
+                "aggregate_reform_only": True,
+            },
+            POOLED_TARGETS,
+            r"^Target materialization of JCT reform jct_mock_credit: the engine "
+            r"for household batch 3/5 computed relative_income_change@",
+        ),
+        # The reform moves a behavioral-response parameter: refused where its
+        # rules are built.
+        (
+            {
+                "moved_behavioral_response_parameters": [
+                    "gov.simulation.labor_supply_responses.elasticities.income"
+                ]
+            },
+            POOLED_TARGETS,
+            r"jct_mock_credit.* off baseline at ",
+        ),
+    ],
+    ids=["first_in_unit_order", "baseline_branch_reader", "behavioral_response"],
+)
+def test_a_refusal_in_a_worker_is_the_serial_loop_s(
+    builder, monkeypatch, tmp_path, options, targets, match
+) -> None:
+    with pytest.raises(Exception, match=match) as serial_refusal:
+        _compile(builder, monkeypatch, options=options, targets=targets)
+    out = tmp_path / "out"
+    with pytest.raises(Exception, match=match) as pooled_refusal:
+        _compile(
+            builder,
+            monkeypatch,
+            options=options,
+            targets=targets,
+            pooling=_pooling(builder, out, "2"),
+        )
+    assert type(pooled_refusal.value) is type(serial_refusal.value)
+    assert str(pooled_refusal.value) == str(serial_refusal.value)
+    cause = pooled_refusal.value.__cause__
+    assert cause is not None and "in a pool worker" in str(cause)
+    assert _batch_directories(out, builder) == []
+
+
+def test_a_worker_that_ran_out_of_memory_has_its_unit_run_again(
+    builder, monkeypatch, tmp_path
+) -> None:
+    serial = _outputs(_compile(builder, monkeypatch))
+    marker = tmp_path / "ran-out-of-memory"
+    monkeypatch.setenv(MEMORY_ONCE, json.dumps({"household": 3, "marker": str(marker)}))
+    compiled = _compile(builder, monkeypatch, pooling=_pooling(builder, tmp_path, "1"))
+    assert marker.exists()
+    assert canonical_result_bytes(_outputs(compiled)) == canonical_result_bytes(serial)
+    pool = compiled[2]["target_compilation_workers"]["pool"]
+    assert len(pool["failed_attempts"]) == 1
+    assert "MemoryError" in pool["failed_attempts"][0]["cause"]
+    assert pool["worker_starts"] == 2
+
+
+def test_reform_values_the_cache_holds_run_no_unit(
+    builder, monkeypatch, tmp_path
+) -> None:
+    serial = _outputs(_compile(builder, monkeypatch))
+    cache = tmp_path / "cache"
+    written = _compile(
+        builder, monkeypatch, cache_dir=cache, pooling=_pooling(builder, tmp_path, "1")
+    )
+    assert written[2]["target_materialization_cache"]["writes"] == 2
+    # The serial loop reads what the pool wrote and compiles the same frame.
+    from_cache = _outputs(_compile(builder, monkeypatch, cache_dir=cache))
+    assert canonical_result_bytes(from_cache["tables"]) == canonical_result_bytes(
+        serial["tables"]
+    )
+    hits = _compile(
+        builder, monkeypatch, cache_dir=cache, pooling=_pooling(builder, tmp_path, "1")
+    )
+    assert hits[2]["target_materialization_cache"]["hits"] == 2
+    record = hits[2]["target_compilation_workers"]
+    assert record["units"] == {"base": 5, "reform": 0, "reform_unit_batches": 2}
+    assert record["pool"]["units_completed"] == 5
+
+
+def test_serial_compiles_in_the_build_process(builder, monkeypatch, tmp_path) -> None:
+    def no_pool(*args, **kwargs):
+        raise AssertionError("serial target compilation starts no pool")
+
+    monkeypatch.setattr(builder, "WorkerPool", no_pool)
+    serial = _outputs(_compile(builder, monkeypatch))
+    reports: list[dict] = []
+    compiled = _compile(
+        builder,
+        monkeypatch,
+        pooling=_pooling(builder, tmp_path, "serial", report=reports.append),
+    )
+    assert canonical_result_bytes(_outputs(compiled)) == canonical_result_bytes(serial)
+    record = compiled[2]["target_compilation_workers"]
+    assert record["plan"]["mode"] == "serial"
+    assert record["units"] is None
+    assert record["pool"] is None
+    assert reports == [record["plan"]]
+    assert _batch_directories(tmp_path, builder) == []
+
+
+def test_no_room_for_a_worker_compiles_in_the_build_process_and_says_why(
+    builder, monkeypatch, tmp_path, capsys
+) -> None:
+    monkeypatch.setattr(
+        builder,
+        "WorkerPool",
+        lambda *args, **kwargs: pytest.fail("no room for a worker starts no pool"),
+    )
+    compiled = _compile(
+        builder,
+        monkeypatch,
+        pooling=_pooling(
+            builder,
+            tmp_path,
+            "auto",
+            total_memory_bytes=2 * 2**30,
+            usable_cores=4,
+        ),
+    )
+    plan = compiled[2]["target_compilation_workers"]["plan"]
+    assert plan["mode"] == "serial"
+    assert plan["chosen_by"] == "formula"
+    assert "no room for one pool worker" in plan["reason"]
+    assert f"Target compilation runs in this process: {plan['reason']}" in (
+        capsys.readouterr().out
+    )
+
+
+def test_a_caller_that_does_not_ask_for_the_pool_compiles_as_before(
+    builder, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        builder,
+        "WorkerPool",
+        lambda *args, **kwargs: pytest.fail("only a request starts a pool"),
+    )
+    monkeypatch.setenv(VARIABLE, "4")
+    compiled = _compile(builder, monkeypatch)
+    assert "target_compilation_workers" not in compiled[2]
+
+
+def test_the_pool_settings_add_only_the_lock_check_record(
+    builder, monkeypatch, tmp_path
+) -> None:
+    """Workers inherit the build process's environment, thread variables
+    included; the pool adds the policyengine-us lock-check record, as
+    post-export scoring's does, and replaces a worker only over its cap."""
+
+    import microcosm.build.us_runtime.take_up_contract as take_up_contract
+
+    monkeypatch.setattr(
+        take_up_contract,
+        "us_engine_abi_lock_check_environment",
+        lambda: {"MICROCOSM_FIXTURE_LOCK_CHECK": "passed"},
+    )
+    seen: list[WorkerPoolSettings] = []
+    real_pool = builder.WorkerPool
+
+    def recording_pool(settings, **kwargs):
+        seen.append(settings)
+        return real_pool(settings, **kwargs)
+
+    monkeypatch.setattr(builder, "WorkerPool", recording_pool)
+    _compile(builder, monkeypatch, pooling=_pooling(builder, tmp_path, "2"))
+    (settings,) = seen
+    assert settings.workers == 2
+    assert settings.worker_environment == {"MICROCOSM_FIXTURE_LOCK_CHECK": "passed"}
+    assert settings.max_units_per_worker is None
+    assert settings.memory_cap_bytes is not None
+
+
+def test_the_build_and_the_export_audit_ask_for_the_pool(
+    builder, monkeypatch, tmp_path
+) -> None:
+    """The build's compilation and its export audit compile through the
+    request ``_target_compilation_pooling`` makes for the build's ``--out``;
+    every other caller keeps the function's default, no request."""
+
+    calls: list[dict] = []
+
+    def recording_materialize(frame, target_specs, **kwargs):
+        calls.append(kwargs)
+        raise RuntimeError("recorded")
+
+    monkeypatch.setattr(builder, "_materialize_target_frame", recording_materialize)
+    monkeypatch.setattr(builder, "_load_frame", lambda path: "frame")
+    request = builder._target_compilation_pooling(
+        tmp_path, telemetry=None, stage="post_export_audit"
+    )
+    with pytest.raises(RuntimeError, match="recorded"):
+        builder._assert_export_matches_calibration(
+            tmp_path / "candidate.h5",
+            None,
+            (),
+            target_compilation_workers=request,
+        )
+    # A real frame: on a checkpoint miss the build first makes the target
+    # rows' assembler from the frame's household IDs (tracker task 2.4 · 2).
+    with pytest.raises(RuntimeError, match="recorded"):
+        builder._load_or_materialize_target_frame(
+            _nested_frame(), (), target_compilation_workers=request
+        )
+    assert [call["target_compilation_workers"] for call in calls] == [
+        request,
+        request,
+    ]
+    assert request.batch_parent == (
+        tmp_path / builder.US_TARGET_COMPILATION_BATCH_DIRECTORY
+    )
+    assert request.environment is builder.os.environ
+
+
+def test_the_plan_reaches_the_build_s_telemetry_stage(
+    builder, tmp_path, capsys
+) -> None:
+    events: list[tuple] = []
+
+    class Telemetry:
+        def stage(self, stage, **details):
+            events.append((stage, details))
+
+    request = builder._target_compilation_pooling(
+        tmp_path, telemetry=Telemetry(), stage="target_compilation"
+    )
+    record = {"mode": "pooled", "workers": 3}
+    request.report(record)
+    assert events == [
+        (
+            "target_compilation",
+            {
+                "message": "Planned target compilation's pool workers.",
+                "target_compilation_workers": record,
+            },
+        )
+    ]
+
+    class BrokenTelemetry:
+        def stage(self, stage, **details):
+            raise OSError("collector down")
+
+    broken = builder._target_compilation_pooling(
+        tmp_path, telemetry=BrokenTelemetry(), stage="target_compilation"
+    )
+    broken.report(record)
+    assert "did not reach telemetry: collector down" in capsys.readouterr().out
+    assert (
+        builder._target_compilation_pooling(tmp_path, telemetry=None, stage="x").report
+        is None
+    )
+
+
+def test_a_value_that_is_not_a_setting_stops_the_build_at_its_request(
+    builder, tmp_path
+) -> None:
+    """The build makes its requests as it starts, before it compiles any
+    target, so a value that is not a setting stops it there rather than at
+    compilation."""
+
+    with pytest.raises(SystemExit, match=VARIABLE):
+        builder._TargetCompilationPooling(tmp_path, environment={VARIABLE: "two"})
+
+
+def test_targets_with_no_jct_reform_run_only_base_units(
+    builder, monkeypatch, tmp_path
+) -> None:
+    targets = tuple(spec for spec in POOLED_TARGETS if spec.family != "jct")
+    serial = _outputs(_compile(builder, monkeypatch, targets=targets))
+    compiled = _compile(
+        builder,
+        monkeypatch,
+        targets=targets,
+        pooling=_pooling(builder, tmp_path, "1"),
+    )
+    assert canonical_result_bytes(_outputs(compiled)) == canonical_result_bytes(serial)
+    record = compiled[2]["target_compilation_workers"]
+    assert record["units"] == {"base": 5, "reform": 0, "reform_unit_batches": 2}
+    assert record["pool"]["units_completed"] == 5
+
+
+def test_the_build_process_frees_each_result_before_it_takes_the_next(
+    builder, monkeypatch, tmp_path
+) -> None:
+    """The pool takes in finished results while the build process asks it for
+    the next one, so the build process frees each unit's result, and every
+    array in it, before it asks: the results it holds are then only those the
+    pool's window lets wait. A pool that runs the units in this process, and
+    hands back a pickled copy of each result as a worker would, records
+    which earlier results are still alive each time it is asked."""
+
+    alive_when_asked: list[int] = []
+    handed_out: list[weakref.ref] = []
+
+    def watch(result) -> None:
+        # A function of its own, so that no name in the pool's loop keeps a
+        # part of the result.
+        handed_out.append(weakref.ref(result))
+        for value in result.values:
+            arrays = value.values() if isinstance(value, dict) else (value,)
+            handed_out.extend(
+                weakref.ref(array) for array in arrays if isinstance(array, np.ndarray)
+            )
+
+    class InProcessPool:
+        def __init__(self, settings, *, unit_function, initializer, initargs, **kwargs):
+            self.unit_function = unit_function
+            self.initargs = initargs
+            self.units_completed = 0
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exception):
+            return False
+
+        def map(self, units):
+            worker_class, *worker_arguments = self.initargs[4:]
+            worker = getattr(builder, worker_class)(*worker_arguments)
+            for unit in units:
+                gc.collect()
+                alive_when_asked.append(sum(ref() is not None for ref in handed_out))
+                # Pickled and read back, as a worker's result reaches the
+                # build process, so the worker keeps no part of it.
+                result = pickle.loads(pickle.dumps(self.unit_function(worker, unit)))
+                watch(result)
+                self.units_completed += 1
+                yield result
+                del result
+
+        def report(self):
+            return WorkerPoolReport(
+                worker_starts=1,
+                units_completed=self.units_completed,
+                failed_attempts=(),
+                max_live_workers=1,
+                peak_worker_memory_bytes=None,
+                workers_stopped_over_cap=0,
+            )
+
+    serial = _outputs(_compile(builder, monkeypatch))
+    monkeypatch.setattr(builder, "WorkerPool", InProcessPool)
+    compiled = _compile(builder, monkeypatch, pooling=_pooling(builder, tmp_path, "1"))
+    assert canonical_result_bytes(_outputs(compiled)) == canonical_result_bytes(serial)
+    # Five base units, then three units of each of two reforms.
+    assert alive_when_asked == [0] * 11
+
+
+def test_one_batch_of_every_household_matches_the_serial_loop(
+    builder, monkeypatch, tmp_path
+) -> None:
+    """With no batch size, one base unit compiles every household (from the
+    base frame itself, as the serial loop does) and one unit compiles each
+    reform."""
+
+    serial = _outputs(_compile(builder, monkeypatch, batch_size=None))
+    compiled = _compile(
+        builder,
+        monkeypatch,
+        batch_size=None,
+        pooling=_pooling(builder, tmp_path, "2"),
+    )
+    assert canonical_result_bytes(_outputs(compiled)) == canonical_result_bytes(serial)
+    record = compiled[2]["target_compilation_workers"]
+    assert record["units"] == {"base": 1, "reform": 2, "reform_unit_batches": 2}
+    assert record["pool"]["units_completed"] == 3
+    # The compilation made the parent directory for its batch files, and
+    # removed it with them.
+    assert not (tmp_path / builder.US_TARGET_COMPILATION_BATCH_DIRECTORY).exists()
+
+
+def test_the_cache_record_is_the_serial_loop_s_entry_by_entry(
+    builder, monkeypatch, tmp_path
+) -> None:
+    """With the cache on, the compilation record, the cache's counts and
+    entries included, is the serial loop's when every reform is written, when
+    every reform is read, and when one is read and the other written."""
+
+    cache = tmp_path / "cache"
+
+    def three_runs(pooling) -> list[dict[str, object]]:
+        runs = [
+            _outputs(_compile(builder, monkeypatch, cache_dir=cache, pooling=pooling))
+        ]
+        runs.append(
+            _outputs(_compile(builder, monkeypatch, cache_dir=cache, pooling=pooling))
+        )
+        first_entry = runs[-1]["compilation"]["target_materialization_cache"][
+            "entries"
+        ][0]
+        assert first_entry["status"] == "hit"
+        Path(first_entry["path"]).unlink()
+        runs.append(
+            _outputs(_compile(builder, monkeypatch, cache_dir=cache, pooling=pooling))
+        )
+        return runs
+
+    serial_runs = three_runs(None)
+    shutil.rmtree(cache)
+    pooled_runs = three_runs(_pooling(builder, tmp_path, "2"))
+    statuses = [
+        [
+            entry["status"]
+            for entry in run["compilation"]["target_materialization_cache"]["entries"]
+        ]
+        for run in serial_runs
+    ]
+    assert statuses == [
+        ["miss_written", "miss_written"],
+        ["hit", "hit"],
+        ["miss_written", "hit"],
+    ]
+    for serial, pooled in zip(serial_runs, pooled_runs, strict=True):
+        assert canonical_result_bytes(pooled) == canonical_result_bytes(serial)
