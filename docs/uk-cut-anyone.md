@@ -96,18 +96,26 @@ Nothing is overwritten:
   is moved aside, into `national.failed-<time>/`, only with `--retry-national`.
 - A score receipt, a reform validation, a certification or a stage-1
   comparison that is redone keeps the earlier one as
-  `<name>.superseded-<time>`. The certify step is redone when the reform
-  validation its record names has been redone since.
+  `<name>.superseded-<time>`.
 - An existing release directory is never re-assembled. If
-  `--re-resolve-reference` moves the reference after the release directory
-  was assembled, the certify step stops: move the release directory,
-  `assemble_summary.json` and the calibration weights aside, then run again.
+  `--re-resolve-reference` moves the reference, or the reform validation is
+  redone, after the release directory was assembled, the certify step stops:
+  move the release directory, `assemble_summary.json` and the calibration
+  weights aside, then run again.
   `tools/certify_build.py` also refuses calibration weights left in
   `artifacts/` before it certifies anything.
 - The certify step certifies and assembles in one command. If the assembly
   refuses a build that certification passed, the next run repeats the whole
   UK certification, which adds another certification row to the Logbook and
   keeps the earlier record as `<name>.superseded-<time>`.
+- A build folder made at an earlier commit is never resumed, because the
+  runner names each build's folder after the checkout's commit.
+  `tools/certify_build.py` refuses a folder in the layout from before it
+  (the dataset and its reports in `national/`). Upload still accepts the
+  record the old UK certifier wrote at schema 4 (microcosm#1875), so such a
+  build can be certified with the tools of a commit from #1875 until
+  `tools/certify_build.py` replaced them; a build whose record is older must
+  be built again.
 
 Other subcommands:
 

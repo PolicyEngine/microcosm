@@ -435,7 +435,10 @@ to list the certification and those five files with their digests, and its
 reform validation record, and schema 3 removed schema 2's HMAC-SHA256
 `attestation` block; the validator accepts only schema 4 of that kind, so a
 build certified before those changes must be certified again before
-upload. Schema 2, the reference and the baseline record reached main with
+upload, with the old UK certifier of a commit from microcosm#1875 until
+`tools/certify_build.py` replaced it, or built again: `tools/certify_build.py`
+certifies only a build folder in the layout it introduced
+(`docs/uk-cut-anyone.md`). Schema 2, the reference and the baseline record reached main with
 microcosm#1574, merged 2026-11-11. On the national release, a shippability
 verdict lives only in the certification.
 
