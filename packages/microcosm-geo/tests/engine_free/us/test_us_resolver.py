@@ -358,3 +358,14 @@ def test_military_and_usvi_zip3_only_passthrough():
     assert res_vi.attributes["state_code"] == "VI"
     assert res_vi.attributes["state_fips"] == 78
     assert res_vi.attributes["three_digit_zip_code"] == "008"
+
+    # Round 52 #1: resubmitting resolved state_fips=0 alongside military ZIP / ZIP3 succeeds.
+    res_ae_rt = resolve("us", {"three_digit_zip_code": "090", "state_fips": 0})
+    assert res_ae_rt.is_passthrough is True
+    assert res_ae_rt.attributes["state_code"] == "AE"
+    assert res_ae_rt.attributes["state_fips"] == 0
+
+    res_zip_rt = resolve("us", {"zip_code": "09012-1234", "state_fips": 0})
+    assert res_zip_rt.is_passthrough is True
+    assert res_zip_rt.attributes["state_code"] == "AE"
+    assert res_zip_rt.attributes["state_fips"] == 0

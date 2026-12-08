@@ -696,6 +696,34 @@ def _normalize_us_constraints(
         _normalize_military_state_code(constraints.get(k)) is not None
         for k in ("state_name", "state_code", "state_code_str")
     )
+    if not has_military_state:
+        raw_zip_m = constraints.get("zip_code")
+        if raw_zip_m is not None and not isinstance(raw_zip_m, bool):
+            zt = _as_text(raw_zip_m)
+            if "-" in zt:
+                lead, _, tail = zt.partition("-")
+                if (
+                    len(lead) == 5
+                    and _is_ascii_digits(lead)
+                    and len(tail) == 4
+                    and _is_ascii_digits(tail)
+                ):
+                    zt = lead
+            if (
+                len(zt) <= 5
+                and _is_ascii_digits(zt)
+                and int(zt) > 0
+                and _military_state_for_zip(int(zt)) is not None
+            ):
+                has_military_state = True
+    if not has_military_state:
+        raw_z3_m = constraints.get("three_digit_zip_code")
+        if raw_z3_m is not None and not isinstance(raw_z3_m, bool):
+            z3t = _as_text(raw_z3_m)
+            if len(z3t) <= 3 and _is_ascii_digits(z3t) and int(z3t) > 0:
+                z3i = int(z3t)
+                if any(z3i in z3s for z3s in MILITARY_POSTAL_ZIP3.values()):
+                    has_military_state = True
     items: list[tuple[str, Any]] = []
     for key in sorted(constraints):
         raw = constraints[key]
