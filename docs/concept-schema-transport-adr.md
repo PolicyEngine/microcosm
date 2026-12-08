@@ -430,9 +430,12 @@ These hold for every input and are tested (Hypothesis properties unless noted):
   Version 2 stages the same and also person `education_enrollment` from
   `A_HSCOL` and age, with three more closed choices: the level codes 2 and 1
   stage, and the value for persons under 16, whose codes it replaces (an
-  assumed universal-schooling band by age, or `not_enrolled`). Its record
-  adds the counts by value, the persons under 16 and the under-16 codes
-  replaced. Version 1's frame and record are unchanged. Adding version 2
+  assumed universal-schooling band by age, or `not_enrolled`). From age 16,
+  code 0 stages `not_enrolled`. A choice maps every person aged 16 or over
+  who has its code, so staging one code two ways would need a new choice.
+  Its record adds the counts by value, the persons under 16 and the under-16
+  codes 1 and 2 the age rule replaced. Version 1's frame and record are
+  unchanged. Adding version 2
   edited only the reader's module, so it moved six of the seven refs listed
   below, all but `transport.boundary@1`.
   The reader refuses a document whose `donor_sha256` names other bytes

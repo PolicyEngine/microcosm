@@ -270,15 +270,13 @@ def test_a_version_2_profile_stages_education_enrollment_through_create(
             "unit_rule": canonical_text(declaration),
             "unit_rule_sha256": digest(declaration),
         }
+    text1 = _profile_text(sources.donor)
+    text2 = _profile_text(sources.donor, version=2)
     version1 = run_create(
-        kernel.ref,
-        {**params, "donor_profile": _profile_text(sources.donor)},
-        _paths(sources),
+        kernel.ref, {**params, "donor_profile": text1}, _paths(sources)
     )
     version2 = run_create(
-        kernel.ref,
-        {**params, "donor_profile": _profile_text(sources.donor, version=2)},
-        _paths(sources),
+        kernel.ref, {**params, "donor_profile": text2}, _paths(sources)
     )
     person = version2.frame.table("person")
     by_age = dict(
@@ -303,7 +301,9 @@ def test_a_version_2_profile_stages_education_enrollment_through_create(
                 version2.frame.table(entity), version1.frame.table(entity)
             )
     record = version2.receipt["donor_profile"]
-    assert record["version"] == 2
+    assert (record["profile"], record["version"]) == ("populace-us-cps-asec", 2)
+    assert record["document_sha256"] == sha256(text2.encode("utf-8")).hexdigest()
+    assert record["choices"] == {**CHOICES, **SCHOOL_CHOICES}
     assert record["education_enrollment"] == {
         "source_column": "A_HSCOL",
         "count_by_enrollment": {
@@ -320,6 +320,10 @@ def test_a_version_2_profile_stages_education_enrollment_through_create(
     }
     version1_record = version1.receipt["donor_profile"]
     assert "education_enrollment" not in version1_record
+    assert version1_record["document_sha256"] == (
+        sha256(text1.encode("utf-8")).hexdigest()
+    )
+    assert version1_record["choices"] == CHOICES
     assert {
         k: v
         for k, v in record.items()
