@@ -7,4 +7,4 @@ UK firm builds can record the seven firm taxes under rule doubles of policyengin
 - Corporation tax is 0.99 of liabilities.
 - Business rates in England are 1.17 of net collectable.
 
-These ratios were already seen in the policyengine-uk results on the same builds, so this is not a held-out test. `tools/report_uk_firm_tax_totals_fit.py` reproduces the result. The default build is unchanged.
+These ratios were already seen in the policyengine-uk results on a seed 42 thinned build and the full build, so this is not a held-out test. `tools/report_uk_firm_tax_totals_fit.py` reproduces the result. The default build is unchanged.
