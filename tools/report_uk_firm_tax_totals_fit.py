@@ -641,6 +641,19 @@ def render(results: list, verdict: dict, peuk: dict | None, builds: Path) -> str
         + ("hold" if verdict["conditions_hold_before_p5"] else "DO NOT all hold")
         + "."
     )
+    if peuk is not None:
+        p5 = all(e.get("holds", False) for e in peuk.values())
+        lines.append(
+            "P5 (layer 3) "
+            + ("holds on every seed" if p5 else "DOES NOT hold on every seed")
+            + "; T2 "
+            + (
+                "runs"
+                if p5 and verdict["conditions_hold_before_p5"]
+                else "does not run"
+            )
+            + "."
+        )
     return "\n".join(lines) + "\n"
 
 
