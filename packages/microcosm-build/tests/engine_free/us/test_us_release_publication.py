@@ -383,6 +383,7 @@ def test_publication_says_the_builds_claim_records_on_stderr(
         as_json=lambda: {"published": True},
         explanation=lambda: "published",
         succeeded=True,
+        simulation=None,
     )
     monkeypatch.setattr(
         release_publication,
