@@ -768,7 +768,10 @@ from it, a lagged amount, or a stored sum of the members. List them as the
 group's borrowers, `column_groups={"name": ColumnGroup(columns, borrowers)}`:
 each takes the members' factor and adds nothing to the pooled totals.
 Microcosm declares each group's members and borrowers itself; it never reads
-them from an engine's uprating map.
+them from an engine's uprating map. A group with borrowers needs members of
+one sign, since a mixed-sign group's factor has two scales and a borrower can
+take only one, and a year whose members are all zero cannot lend a factor to
+borrowers that hold values; both fail the year.
 
 Every member and borrower must follow the group's one national total, a column
 may sit in one group only, a series has one group, and index columns cannot be

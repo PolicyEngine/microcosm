@@ -1370,7 +1370,9 @@ class ColumnGroup:
         borrowers: Columns that follow the same series without being one of
             its parts: an index borrowed from it, a lagged value or a stored
             sum of the members. Each takes the members' factor and adds
-            nothing to the pooled totals.
+            nothing to the pooled totals. A group with borrowers must have
+            members of one sign, so that its factor is one scale, and a
+            nonzero member value if a borrower holds any.
     """
 
     columns: tuple[str, ...]
@@ -3915,6 +3917,25 @@ def _group_factor(
         "aged_positive": float((aged_w[positive] * pooled[positive]).sum()),
         "aged_negative": float((aged_w[negative] * pooled[negative]).sum()),
     }
+    if borrowers and not positive.any() and not negative.any():
+        held = [
+            column
+            for column in borrowers
+            if base.table(base.column_entity(column))[column]
+            .to_numpy(dtype=float)
+            .any()
+        ]
+        if held:
+            raise ValueError(
+                f"{label}'s members are all zero, so it has no factor to lend, "
+                f"but its borrowers {held} hold values."
+            )
+    if borrowers and positive.any() and negative.any():
+        raise ValueError(
+            f"{label}'s members have both signs, so its factor has two scales; a "
+            f"borrower takes one factor, so borrowers {list(borrowers)} need "
+            "members of one sign."
+        )
     factor: ScaleFactor
     if not positive.any() and not negative.any():
         factor = 1.0

@@ -2352,6 +2352,23 @@ def build_annual_static_aging(
                     column for column in SOCIAL_SECURITY_BORROWERS if column in mapping
                 ),
             )
+        else:
+            # With no member stored there is no group, and so no check that
+            # every column on the series is declared: refuse them here.
+            _, _, own = uprating_series(
+                SOCIAL_SECURITY_COLUMNS, (base_year,), system=system
+            )
+            followers = sorted(
+                column for column, name in mapping.items() if name in set(own.values())
+            )
+            if followers:
+                raise ValueError(
+                    f"Columns {followers} follow the Social Security total, but "
+                    f"the base stores none of {list(SOCIAL_SECURITY_COLUMNS)}, "
+                    "the columns the pooled factor is solved over. Declare them "
+                    "as members or borrowers, or pass "
+                    "social_security_factor='per_column'."
+                )
     shared_series = ungrouped_shared_series(mapping, totals, column_groups)
     if local:
         refuse_protected_factors(mapping, what="the uprating map")

@@ -5477,6 +5477,35 @@ def test_an_all_zero_group_keeps_its_values_and_still_checks_the_series() -> Non
         _group_factor("g", ("a", "b"), frame, frame, 2024, 2025, missing, "ss")
 
 
+def test_a_group_refuses_borrowers_it_cannot_lend_one_factor_to() -> None:
+    from microcosm.calibrate.static_aging import _group_factor
+
+    frame = _frame(n_households=3)
+    series = SeriesProjection(totals={"ss": {2024: 1.0, 2025: 1.1}})
+
+    def factor(**columns):
+        group = frame.with_columns("person", **columns)
+        return _group_factor(
+            "g",
+            ("a", "b"),
+            group,
+            group,
+            2024,
+            2025,
+            series,
+            "ss",
+            borrowers=("lagged",),
+        )
+
+    # All-zero members have no factor to lend to a borrower that holds values.
+    with pytest.raises(ValueError, match="members are all zero"):
+        factor(a=0.0, b=0.0, lagged=100.0)
+    assert factor(a=0.0, b=0.0, lagged=0.0).factor == 1.0
+    # A mixed-sign group's factor has two scales; a borrower takes one.
+    with pytest.raises(ValueError, match="both signs"):
+        factor(a=100.0, b=-50.0, lagged=50.0)
+
+
 @pytest.mark.parametrize(
     "groups, match",
     [

@@ -2774,7 +2774,12 @@ def _with_social_security(columns, years, *, system):
         **totals,
         "ss": {year: 50.0 * 1.06 ** (year - years[0]) for year in years},
     }
-    followers = (*_SOCIAL_SECURITY, "social_security", "social_security_lagged")
+    followers = (
+        *_SOCIAL_SECURITY,
+        "social_security",
+        "social_security_lagged",
+        "social_security_retirement_reported",
+    )
     benefits = {column: "ss" for column in followers if column in columns}
     return totals, indices, {**mapping, **benefits}
 
@@ -2948,6 +2953,29 @@ def test_an_undeclared_column_on_the_pooled_series_fails_the_build(
             monkeypatch,
             extra={"social_security_lagged": [0.0] * 7},
             social_security_factor="pooled",
+        )
+
+
+def test_a_pooled_build_whose_base_stores_no_member_refuses_the_followers(
+    tmp_path, monkeypatch
+):
+    install_engine_stand_ins(monkeypatch)
+    monkeypatch.setattr(annual, "uprating_series", _with_social_security)
+    kwargs = local_build_kwargs(
+        tmp_path,
+        person_columns={
+            "social_security_retirement_reported": _SOCIAL_SECURITY[
+                "social_security_retirement"
+            ]
+        },
+    )
+    with pytest.raises(
+        ValueError,
+        match=r"\['social_security_retirement_reported'\] follow the Social "
+        "Security total, but the base stores none",
+    ):
+        annual.build_annual_static_aging(
+            **kwargs, years=[2026], social_security_factor="pooled"
         )
 
 
