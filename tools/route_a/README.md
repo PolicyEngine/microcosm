@@ -299,7 +299,13 @@ The driver writes each year and pin out. Its build-commit check parses
 the build commit with `check_registry_pins.py`, and refuses the commit unless
 each registry has one entry per pooled year pinning that year's digest. A
 digest left in a comment, under another year or outside the registry does not
-pass. `test_route_a_asec_pool.py` fails when the pooled years leave the
+pass. The checker reads a registry only in the shapes those modules use (a
+dict of keyword `ENTRY(...)` calls keyed by literal years, or a comprehension
+keyed by each entry's `income_year`, optionally in `MappingProxyType`), and
+refuses any other statement that assigns or changes it. It exits 3 for a
+registry problem; any other failure blocks with "the check ... failed"
+instead of blaming the commit. It runs under `PYTHON`, so it keeps to
+Python 3.9. `test_route_a_asec_pool.py` fails when the pooled years leave the
 default pool or a pin leaves its registry, so the PR that pins a newer year
 moves Route A too. Builds through the November 2026 certified build pooled
 2022-2024. Each keeps the driver of its own commit, and main keeps their Modal

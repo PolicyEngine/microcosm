@@ -365,24 +365,27 @@ COMMIT_NOTES=()
 # Adds a blocker unless the registry in the file at the build commit has one
 # entry per pooled year, pinning that year's digest. check_registry_pins.py
 # parses the registry, so a digest left in a comment, under another year or
-# outside the registry does not pass (round-1 review of #1559).
+# outside the registry does not pass (round-1 review of #1559). It exits 3 for
+# a registry problem; any other failure is the check's own, not the commit's.
 check_registry_pins() {  # $1 = commit, $2 = file, $3 = registry, $4 = entry class, $5 = digest field, $6 = what the base does otherwise, then YEAR=SHA256...
-  local full=$1 rel=$2 registry=$3 entry=$4 field=$5 consequence=$6 file problems problem
+  local full=$1 rel=$2 registry=$3 entry=$4 field=$5 consequence=$6 file problems problem rc
   shift 6
   file=${rel##*/}
   if ! git -C "$MAIN" cat-file -e "$full:$rel" 2>/dev/null; then
     COMMIT_BLOCKERS+=("$file is absent at $full ($consequence)")
     return
   fi
-  if problems=$(git -C "$MAIN" show "$full:$rel" | \
-      "$PYTHON" -I "$SCRIPT_DIR/check_registry_pins.py" "$registry" "$entry" "$field" "$@" 2>&1); then
-    COMMIT_NOTES+=("$registry in $file at $full pins income years ${*%%=*} as the driver does")
-    return
-  fi
-  [ -n "$problems" ] || problems="check_registry_pins.py could not read $registry"
-  while IFS= read -r problem; do
-    COMMIT_BLOCKERS+=("$file at $full: $problem ($consequence)")
-  done <<< "$problems"
+  problems=$(git -C "$MAIN" show "$full:$rel" | \
+    "$PYTHON" -I "$SCRIPT_DIR/check_registry_pins.py" "$registry" "$entry" "$field" "$@" 2>&1)
+  rc=$?
+  case $rc in
+    0) COMMIT_NOTES+=("$registry in $file at $full pins income years ${*%%=*} as the driver does") ;;
+    3) while IFS= read -r problem; do
+         COMMIT_BLOCKERS+=("$file at $full: $problem ($consequence)")
+       done <<< "$problems" ;;
+    *) [ -n "$problems" ] || problems="no output"
+       COMMIT_BLOCKERS+=("the check of $registry in $file at $full failed (exit $rc): ${problems//$'\n'/ | }") ;;
+  esac
 }
 check_commit() {  # $1 = build ref, $2 = preflight ref; fills COMMIT_BLOCKERS/COMMIT_NOTES
   local ref=$1 pref=$2 full branches tok missing=

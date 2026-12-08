@@ -473,35 +473,26 @@ def _mutated(
         ("misplaced", 2024),
     ],
 )
-def test_check_commit_refuses_registries_that_do_not_pin_each_pooled_year(
-    tmp_path: Path, kind: str, year: int | None
-) -> None:
-    # run_driver_settings runs a copy of the driver from tmp_path, its
-    # SCRIPT_DIR, so the registry checker goes beside it.
-    shutil.copy(
-        ROUTE_A_TOOLS / "check_registry_pins.py", tmp_path / "check_registry_pins.py"
-    )
-    repo = tmp_path / "main-repo"
-    wrong = []
-    for rel, registry, _entry, _field, wanted, consequence in _REGISTRY_CHECKS:
-        text, pinned = _mutated(
-            (ROOT / rel).read_text(encoding="utf-8"), registry, wanted, kind, year
+def _registry_commit_lines(
+    tmp_path: Path, texts: dict[str, str], *, checker: bool = True
+) -> tuple[str, list[str]]:
+    """Commit ``texts`` (path -> source) and run ``check_commit`` on it.
+
+    Returns the commit and the driver's ``BLOCKER``/``NOTE`` lines.
+    """
+
+    if checker:
+        # run_driver_settings runs a copy of the driver from tmp_path, its
+        # SCRIPT_DIR, so the registry checker goes beside it.
+        shutil.copy(
+            ROUTE_A_TOOLS / "check_registry_pins.py",
+            tmp_path / "check_registry_pins.py",
         )
+    repo = tmp_path / "main-repo"
+    for rel, text in texts.items():
         target = repo / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8")
-        wrong += [
-            (
-                PurePosixPath(rel).name,
-                registry,
-                pooled,
-                pinned[pooled],
-                digest,
-                consequence,
-            )
-            for pooled, digest in wanted.items()
-            if pinned[pooled] != digest
-        ]
     _git(tmp_path, "init", "--quiet", str(repo))
     _git(repo, "add", ".")
     _git(
@@ -524,38 +515,150 @@ def test_check_commit_refuses_registries_that_do_not_pin_each_pooled_year(
         '${COMMIT_NOTES[@]+"${COMMIT_NOTES[@]}"}\n',
     )
     assert result.returncode == 0, result.stderr.decode()
-    lines = result.stdout.decode().splitlines()
+    return head, result.stdout.decode().splitlines()
+
+
+def _registry_lines(lines: list[str], kind: str) -> list[str]:
+    """The ``kind`` lines (``BLOCKER`` or ``NOTE``) about the two registries."""
+
     files = tuple(PurePosixPath(rel).name for rel, *_ in _REGISTRY_CHECKS)
-    blockers = [
+    return [
         line
         for line in lines
-        if line.startswith("BLOCKER ") and any(name in line for name in files)
+        if line.startswith(f"{kind} ") and any(name in line for name in files)
     ]
-    assert sorted(blockers) == sorted(
+
+
+def _registry_note(rel: str, registry: str, head: str) -> str:
+    years = " ".join(
+        str(pooled) for pooled in sorted(ASEC_DEFAULT_POOL_INCOME_YEARS, reverse=True)
+    )
+    return (
+        f"NOTE {registry} in {PurePosixPath(rel).name} at {head} pins income "
+        f"years {years} as the driver does"
+    )
+
+
+@pytest.mark.parametrize(
+    ("kind", "year"),
+    [
+        ("intact", None),
+        *[("zeroed", year) for year in ASEC_DEFAULT_POOL_INCOME_YEARS],
+        # The round-1 review of #1559: income-2025's pin changed, with its old
+        # digest left in a comment.
+        ("commented", 2025),
+        ("outside", 2024),
+        # 2024's entry pins 2023's digest and 2023's pins 2024's.
+        ("misplaced", 2024),
+    ],
+)
+def test_check_commit_refuses_registries_that_do_not_pin_each_pooled_year(
+    tmp_path: Path, kind: str, year: int | None
+) -> None:
+    texts, wrong = {}, []
+    for rel, registry, _entry, _field, wanted, consequence in _REGISTRY_CHECKS:
+        texts[rel], pinned = _mutated(
+            (ROOT / rel).read_text(encoding="utf-8"), registry, wanted, kind, year
+        )
+        wrong += [
+            (
+                PurePosixPath(rel).name,
+                registry,
+                pooled,
+                pinned[pooled],
+                digest,
+                consequence,
+            )
+            for pooled, digest in wanted.items()
+            if pinned[pooled] != digest
+        ]
+    head, lines = _registry_commit_lines(tmp_path, texts)
+    assert sorted(_registry_lines(lines, "BLOCKER")) == sorted(
         f"BLOCKER {name} at {head}: {registry}[{pooled}] pins {found}, not "
         f"{digest} ({consequence})"
         for name, registry, pooled, found, digest, consequence in wrong
     )
     assert bool(wrong) == (kind != "intact")
-    years = " ".join(
-        str(pooled) for pooled in sorted(ASEC_DEFAULT_POOL_INCOME_YEARS, reverse=True)
-    )
     for rel, registry, *_ in _REGISTRY_CHECKS:
-        note = (
-            f"NOTE {registry} in {PurePosixPath(rel).name} at {head} pins income "
-            f"years {years} as the driver does"
+        assert (_registry_note(rel, registry, head) in lines) == (
+            registry not in {found[1] for found in wrong}
         )
-        assert (note in lines) == (registry not in {found[1] for found in wrong})
 
 
-def _registry_checker():
-    spec = importlib.util.spec_from_file_location(
-        "route_a_check_registry_pins", ROUTE_A_TOOLS / "check_registry_pins.py"
-    )
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+_EDU_REGISTRY = "ASEC_EDUCATION_ASSISTANCE_ARCHIVES"
+_EDU_CONSEQUENCE = "the base would refuse that year's archive"
+
+
+def _registry_texts() -> dict[str, str]:
+    return {
+        rel: (ROOT / rel).read_text(encoding="utf-8") for rel, *_ in _REGISTRY_CHECKS
+    }
+
+
+@pytest.mark.parametrize("change", ["rekeyed", "overridden"])
+def test_check_commit_refuses_a_registry_changed_around_its_entries(
+    tmp_path: Path, change: str
+) -> None:
+    """Every entry and digest is untouched, but the registry no longer maps each
+    pooled year to its entry: the comprehension keys the archives by survey
+    year, or a later statement replaces income-2025's pin (round-2 review)."""
+
+    texts = _registry_texts()
+    text = texts[EDU_PIN_REL]
+    if change == "rekeyed":
+        assert text.count("archive.income_year: archive") == 1
+        text = text.replace(
+            "archive.income_year: archive", "archive.survey_year: archive"
+        )
+        line = next(
+            number
+            for number, source in enumerate(text.splitlines(), 1)
+            if source.startswith(f"{_EDU_REGISTRY}:")
+        )
+        problem = (
+            f"{_EDU_REGISTRY}'s comprehension at line {line} is not "
+            "{e.income_year: e for e in (AsecEducationArchive(...), ...)} with no "
+            "if clause, so its entries cannot be read from its source"
+        )
+    else:
+        line = len(text.splitlines()) + 4
+        text += (
+            "\nimport dataclasses\n\n"
+            f"{_EDU_REGISTRY}[2025] = dataclasses.replace(\n"
+            f"    {_EDU_REGISTRY}[2025], zip_sha256='0' * 64\n)\n"
+        )
+        problem = (
+            f"{_EDU_REGISTRY} is also assigned or changed at line {line}, so one "
+            "statement does not show what it holds"
+        )
+    texts[EDU_PIN_REL] = text
+    head, lines = _registry_commit_lines(tmp_path, texts)
+    assert _registry_lines(lines, "BLOCKER") == [
+        f"BLOCKER education_assistance_source.py at {head}: {problem} "
+        f"({_EDU_CONSEQUENCE})"
+    ]
+    assert _registry_lines(lines, "NOTE") == [
+        _registry_note(ASEC_PIN_REL, "ASEC_SOURCE_ARTIFACTS", head)
+    ]
+
+
+def test_check_commit_does_not_blame_the_commit_when_the_check_fails(
+    tmp_path: Path,
+) -> None:
+    """Without its checker beside it the driver cannot read the registries, and
+    the blocker says the check failed instead of what the base would do."""
+
+    head, lines = _registry_commit_lines(tmp_path, _registry_texts(), checker=False)
+    blockers = _registry_lines(lines, "BLOCKER")
+    assert len(blockers) == len(_REGISTRY_CHECKS)
+    for blocker, (rel, registry, *_) in zip(blockers, _REGISTRY_CHECKS, strict=True):
+        assert blocker.startswith(
+            f"BLOCKER the check of {registry} in {PurePosixPath(rel).name} at "
+            f"{head} failed (exit 2): "
+        ), blocker
+        assert "check_registry_pins.py" in blocker
+        assert "(the base would refuse" not in blocker
+    assert _registry_lines(lines, "NOTE") == []
 
 
 def _check_registry(source: str, *arguments: str) -> subprocess.CompletedProcess[str]:
@@ -579,60 +682,128 @@ class Pin:
     income_year: int
     sha256: str
 """
+#: The line the toy registry starts on: the one after _TOY_ENTRY.
+_TOY_LINE = _TOY_ENTRY.count("\n") + 1
+
+
+def _pin(year: int, digest: str) -> str:
+    return f"Pin(income_year={year}, sha256={digest!r})"
+
+
+_A, _B = _pin(2024, "a"), _pin(2023, "b")
+_UNREAD = "so its entries cannot be read from its source"
+_CHANGED = "so one statement does not show what it holds"
+_COMPREHENSION = (
+    "is not {e.income_year: e for e in (Pin(...), ...)} with no if clause, " + _UNREAD
+)
 
 
 @pytest.mark.parametrize(
     ("registry", "problems"),
     [
-        # Keywords and positional arguments both read, in declared order.
-        ("PINS = {2024: Pin(2024, 'a'), 2023: Pin(sha256='b', income_year=2023)}", []),
-        # A comprehension keyed by the entry's own year, as the archives are.
-        ("PINS = {p.income_year: p for p in (Pin(2024, 'a'), Pin(2023, 'b'))}", []),
+        (f"PINS = {{2024: {_A}, 2023: {_B}}}", []),
+        (f"PINS = MappingProxyType({{2024: {_A}, 2023: {_B}}})", []),
+        # Keyed by each entry's own year, as the archives are.
+        (f"PINS = {{p.income_year: p for p in ({_A}, {_B})}}", []),
+        # Reads of the registry change nothing.
         (
-            "PINS = {2024: Pin(2024, 'a')}",
-            ["PINS has no income_year 2023 entry pinning b"],
+            f"PINS = {{2024: {_A}, 2023: {_B}}}\n"
+            "def f(year):\n    return PINS.get(year), PINS[year], sorted(PINS)",
+            [],
         ),
+        (f"PINS = {{2024: {_A}}}", ["PINS has no income_year 2023 entry pinning b"]),
         (
-            "PINS = {2024: Pin(2024, 'a'), 2023: Pin(2023, 'c')}",
+            f"PINS = {{2024: {_A}, 2023: {_pin(2023, 'c')}}}",
             ["PINS[2023] pins c, not b"],
         ),
         (
-            "PINS = [Pin(2024, 'a'), Pin(2023, 'b'), Pin(2023, 'c')]",
+            f"PINS = {{p.income_year: p for p in ({_A}, {_B}, {_pin(2023, 'c')})}}",
             ["PINS has 2 income_year 2023 entries (b, c), not one pinning b"],
         ),
         (
-            "PINS = {2024: Pin(2024, 'a'), 2022: Pin(2023, 'b')}",
-            ["PINS's Pin at line 5 is keyed 2022 but has income_year 2023"],
+            f"PINS = {{2024: {_A}, 2022: {_B}}}",
+            [f"PINS's Pin at line {_TOY_LINE} is keyed 2022 but has income_year 2023"],
         ),
         (
-            "B = 'b'\nPINS = {2024: Pin(2024, 'a'), 2023: Pin(2023, B)}",
+            f"PINS = {{p.survey_year: p for p in ({_A}, {_B})}}",
+            [f"PINS's comprehension at line {_TOY_LINE} {_COMPREHENSION}"],
+        ),
+        (
+            f"PINS = {{p.income_year: p for p in ({_A}, {_B}) if p.income_year > 0}}",
+            [f"PINS's comprehension at line {_TOY_LINE} {_COMPREHENSION}"],
+        ),
+        (
+            f"PINS = {{p.income_year: p for p in ({_A}, *_MORE)}}",
+            [f"PINS's comprehension at line {_TOY_LINE} {_COMPREHENSION}"],
+        ),
+        (
+            f"PINS = {{2024: {_A}, 2023: {_B}, **_FIX}}",
+            [f"PINS unpacks another mapping at line {_TOY_LINE}"],
+        ),
+        (
+            f"PINS = {{2024: {_A}, 2023: {_B}, 2023: {_pin(2023, 'z')}}}",
+            [f"PINS has key 2023 twice (line {_TOY_LINE})"],
+        ),
+        (
+            f"PINS = {{2024: {_A}, 2023: replace({_B}, sha256='z')}}",
+            [f"PINS's value at line {_TOY_LINE} is not a Pin(...) call"],
+        ),
+        (
+            f"_P = {{2024: {_A}, 2023: {_B}}}\nPINS = MappingProxyType(_P)",
             [
-                "PINS's Pin at line 6 has no literal income_year and sha256",
+                f"PINS at line {_TOY_LINE + 1} is not a dict display or "
+                f"comprehension of Pin(...) calls, {_UNREAD}"
+            ],
+        ),
+        (
+            f"B = 'b'\nPINS = {{2024: {_A}, 2023: Pin(income_year=2023, sha256=B)}}",
+            [
+                f"PINS's Pin at line {_TOY_LINE + 1} has no literal income_year "
+                "and sha256",
                 "PINS has no income_year 2023 entry pinning b",
             ],
         ),
         (
-            "PINS = {2024: Pin(2024, 'a', 'x'), 2023: Pin(2023, 'b')}",
+            f"PINS = {{2024: Pin(2024, 'a'), 2023: {_B}}}",
             [
-                "PINS's Pin at line 5 passes 3 positional arguments, and this "
-                "source declares 2 Pin fields",
+                f"PINS's Pin at line {_TOY_LINE} passes positional or unpacked "
+                "arguments; this check reads keywords only",
                 "PINS has no income_year 2024 entry pinning a",
             ],
         ),
         (
-            "PINS = {p.income_year: p for p in (Pin(2024, 'a'), Pin(2023, 'b')) "
-            "if p.income_year < 2024}",
-            [
-                "PINS filters its entries at line 5, so the years it keeps cannot "
-                "be read from its source"
-            ],
+            f"PINS = {{2024: {_A}, 2023: {_B}}}\nPINS[2023] = {_pin(2023, 'z')}",
+            [f"PINS is also assigned or changed at line {_TOY_LINE + 1}, {_CHANGED}"],
         ),
-        # Only the last top-level assignment counts, as at import.
         (
-            "PINS = {2024: Pin(2024, 'a'), 2023: Pin(2023, 'b')}\nPINS = {}",
+            f"PINS = {{2024: {_A}, 2023: {_B}}}\n"
+            f"PINS.update({{2023: {_pin(2023, 'z')}}})",
+            [f"PINS is also assigned or changed at line {_TOY_LINE + 1}, {_CHANGED}"],
+        ),
+        (
+            f"PINS = {{2024: {_A}, 2023: {_B}}}\nif True:\n    PINS = {{}}",
+            [f"PINS is also assigned or changed at line {_TOY_LINE + 2}, {_CHANGED}"],
+        ),
+        (
+            f"PINS = {{2024: {_A}, 2023: {_B}}}\nfrom elsewhere import PINS",
+            [f"PINS is also assigned or changed at line {_TOY_LINE + 1}, {_CHANGED}"],
+        ),
+        # The last top-level assignment is the registry; the first is flagged.
+        (
+            f"PINS = {{2024: {_A}, 2023: {_B}}}\nPINS = {{}}",
             [
+                f"PINS is also assigned or changed at line {_TOY_LINE}, {_CHANGED}",
                 "PINS has no income_year 2024 entry pinning a",
                 "PINS has no income_year 2023 entry pinning b",
+            ],
+        ),
+        # A change outside the entries is reported with an unreadable shape too.
+        (
+            f"_P = {{2024: {_A}}}\nPINS = _P\nPINS[2023] = {_B}",
+            [
+                f"PINS is also assigned or changed at line {_TOY_LINE + 2}, {_CHANGED}",
+                f"PINS at line {_TOY_LINE + 1} is not a dict display or "
+                f"comprehension of Pin(...) calls, {_UNREAD}",
             ],
         ),
     ],
@@ -640,27 +811,26 @@ class Pin:
 def test_the_registry_checker_reads_each_year_s_entry(
     registry: str, problems: list[str]
 ) -> None:
-    checker = _registry_checker()
-    source = _TOY_ENTRY + registry + "\n"
-    pins, found = checker.registry_pins(source, "PINS", "Pin", "sha256")
-    found += checker.pooled_year_problems(pins, "PINS", {2024: "a", 2023: "b"})
-    assert found == problems
-    result = _check_registry(source, "PINS", "Pin", "sha256", "2024=a", "2023=b")
-    assert result.returncode == (1 if problems else 0), result.stderr
+    result = _check_registry(
+        _TOY_ENTRY + registry + "\n", "PINS", "Pin", "sha256", "2024=a", "2023=b"
+    )
+    assert result.returncode == (3 if problems else 0), result.stderr
     assert result.stdout.splitlines() == problems
 
 
 def test_the_registry_checker_refuses_unreadable_sources_and_bad_usage() -> None:
     arguments = ("PINS", "Pin", "sha256", "2024=a")
     missing = _check_registry("x = 1\n", *arguments)
-    assert (missing.returncode, missing.stdout) == (1, "defines no module-level PINS\n")
+    assert (missing.returncode, missing.stdout) == (3, "defines no module-level PINS\n")
     broken = _check_registry("PINS = {\n", *arguments)
-    assert broken.returncode == 1
+    assert broken.returncode == 3
     assert broken.stdout.startswith("does not parse as Python (")
     for usage in (
         ("PINS", "Pin"),
         ("PINS", "Pin", "sha256", "2024"),
         (*arguments[:3], "y=a"),
+        # A digit that int() cannot read.
+        (*arguments[:3], "²=a"),
     ):
         bad = _check_registry("PINS = {}\n", *usage)
         assert bad.returncode == 2, usage

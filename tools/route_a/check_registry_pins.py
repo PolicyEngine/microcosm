@@ -1,23 +1,35 @@
 """Check a pin registry's entries for the pooled years without importing it.
 
 ``check_registry_pins.py REGISTRY ENTRY FIELD YEAR=SHA256...`` reads a module's
-source on stdin and finds its module-level assignment to ``REGISTRY``. It reads
-every ``ENTRY(...)`` call inside that value: the entry's ``income_year`` and
-its ``FIELD``, as keywords or as positional arguments in the order ``ENTRY``
-declares its fields in the same source. It prints one line per problem and
-exits 1 when a ``YEAR`` has no entry, has more than one, or pins a digest other
-than ``SHA256``. It also refuses an entry whose ``income_year`` or ``FIELD`` is
-not a literal, an entry whose dictionary key differs from its ``income_year``,
-and a comprehension with an ``if`` clause, because each could hide which entry
-a pooled year resolves to. It exits 2 on a usage error.
+source on stdin and finds its top-level assignment to ``REGISTRY``. It reads
+the registry only in the shapes the pin modules use, each entry an
+``ENTRY(...)`` call with keyword arguments and a literal ``income_year`` and
+``FIELD``:
+
+- a dict display keyed by literal years, ``{2025: ENTRY(...), ...}``;
+- a comprehension keyed by each entry's own year,
+  ``{e.income_year: e for e in (ENTRY(...), ...)}``, with no ``if`` clause;
+- either one wrapped in ``MappingProxyType(...)``.
+
+It prints one line per problem and exits 3 when a ``YEAR`` has no entry, has
+more than one, or pins a digest other than ``SHA256``. It also exits 3 when the
+registry has another shape, an entry passes positional or unpacked arguments or
+a non-literal year or digest, a key differs from its entry's ``income_year``,
+or any other statement assigns, deletes, changes or re-imports ``REGISTRY``:
+each could hide which entry a pooled year resolves to. It exits 2 on a usage
+error. Any other non-zero exit is the checker failing, not the registry.
+
+It reads source, not the imported module, so it does not follow an alias of the
+registry or a change made through ``globals()``, ``setattr`` or ``exec``; the
+base's own pin check still refuses such an input when it runs. It runs under
+route_a.sh's ``PYTHON``, which may be the system ``python3`` (3.9 on macOS), so
+it uses nothing newer.
 
 ``route_a.sh``'s build-commit check used to search each registry's text for
 the digests, so a digest left in a comment, under another year or outside the
 registry passed it, and the base refused the input later. Parsing the
 registry closes that (round-1 review of microcosm#1559, Subfleet job
-20261109-141302-pr1559-review-r1). Entries added by later statements, such as
-``REGISTRY[2026] = ...``, are not read, so a year pinned only that way is
-reported missing.
+20261109-141302-pr1559-review-r1).
 """
 
 from __future__ import annotations
@@ -27,6 +39,15 @@ import sys
 from collections.abc import Sequence
 
 USAGE = "usage: check_registry_pins.py REGISTRY ENTRY FIELD YEAR=SHA256..."
+#: Exit status for a registry that does not pin each pooled year.
+PROBLEMS = 3
+#: Methods that only read a mapping; a call to any other method of the
+#: registry may change it.
+_READ_ONLY_METHODS = frozenset({"copy", "get", "items", "keys", "values"})
+
+
+class UnreadableRegistryError(Exception):
+    """The registry's value has a shape whose entries cannot be read."""
 
 
 def _called_name(node: ast.expr) -> str | None:
@@ -37,10 +58,10 @@ def _called_name(node: ast.expr) -> str | None:
     return None
 
 
-def _registry_value(tree: ast.Module, registry: str) -> ast.expr | None:
-    """The value of the module's last top-level assignment to ``registry``."""
+def _registry_assignment(tree: ast.Module, registry: str) -> ast.stmt | None:
+    """The module's last top-level statement that assigns ``registry`` a value."""
 
-    value = None
+    found = None
     for statement in tree.body:
         if isinstance(statement, ast.Assign):
             targets = statement.targets
@@ -51,22 +72,126 @@ def _registry_value(tree: ast.Module, registry: str) -> ast.expr | None:
         if any(
             isinstance(target, ast.Name) and target.id == registry for target in targets
         ):
-            value = statement.value
-    return value
+            found = statement
+    return found
 
 
-def _declared_fields(tree: ast.Module, entry: str) -> list[str]:
-    """``entry``'s annotated fields, in order, if the source defines it."""
+def _other_writes(tree: ast.Module, registry: str, assignment: ast.stmt) -> list[str]:
+    """One problem per line, outside ``assignment``, that may change ``registry``."""
 
-    for node in tree.body:
-        if isinstance(node, ast.ClassDef) and node.name == entry:
-            return [
-                statement.target.id
-                for statement in node.body
-                if isinstance(statement, ast.AnnAssign)
-                and isinstance(statement.target, ast.Name)
-            ]
-    return []
+    own = {
+        id(target)
+        for target in getattr(
+            assignment, "targets", [getattr(assignment, "target", None)]
+        )
+    }
+    lines = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id == registry:
+            if not isinstance(node.ctx, ast.Load) and id(node) not in own:
+                lines.add(node.lineno)
+        elif isinstance(node, (ast.Subscript, ast.Attribute)):
+            value = node.value
+            if (
+                isinstance(value, ast.Name)
+                and value.id == registry
+                and not isinstance(node.ctx, ast.Load)
+            ):
+                lines.add(node.lineno)
+        elif isinstance(node, ast.Call):
+            method = node.func
+            if (
+                isinstance(method, ast.Attribute)
+                and isinstance(method.value, ast.Name)
+                and method.value.id == registry
+                and method.attr not in _READ_ONLY_METHODS
+            ):
+                lines.add(node.lineno)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                if (alias.asname or alias.name.split(".")[0]) == registry:
+                    lines.add(node.lineno)
+    return [
+        f"{registry} is also assigned or changed at line {line}, so one "
+        "statement does not show what it holds"
+        for line in sorted(lines)
+    ]
+
+
+def _is_entry(node: ast.expr, entry: str) -> bool:
+    return isinstance(node, ast.Call) and _called_name(node.func) == entry
+
+
+def _entries(
+    value: ast.expr, registry: str, entry: str
+) -> list[tuple[ast.Call, ast.expr | None]]:
+    """Each ``entry`` call in ``value`` with its literal key, if it has one.
+
+    Raises :class:`UnreadableRegistryError` for any other shape.
+    """
+
+    if (
+        isinstance(value, ast.Call)
+        and _called_name(value.func) == "MappingProxyType"
+        and len(value.args) == 1
+        and not value.keywords
+    ):
+        value = value.args[0]
+    if isinstance(value, ast.Dict):
+        problems, entries, seen = [], [], set()
+        for index, key in enumerate(value.keys):
+            item = value.values[index]
+            line = item.lineno
+            if key is None:
+                problems.append(f"{registry} unpacks another mapping at line {line}")
+            elif not (isinstance(key, ast.Constant) and type(key.value) is int):
+                problems.append(
+                    f"{registry}'s key at line {line} is not a literal year"
+                )
+            elif key.value in seen:
+                problems.append(f"{registry} has key {key.value} twice (line {line})")
+            elif not _is_entry(item, entry):
+                problems.append(
+                    f"{registry}'s value at line {line} is not a {entry}(...) call"
+                )
+            else:
+                seen.add(key.value)
+                entries.append((item, key))
+        if problems:
+            raise UnreadableRegistryError(problems)
+        return entries
+    if isinstance(value, ast.DictComp):
+        (generator, *more) = value.generators
+        target = generator.target
+        if not (
+            not more
+            and not generator.ifs
+            and not generator.is_async
+            and isinstance(target, ast.Name)
+            and isinstance(value.value, ast.Name)
+            and value.value.id == target.id
+            and isinstance(value.key, ast.Attribute)
+            and value.key.attr == "income_year"
+            and isinstance(value.key.value, ast.Name)
+            and value.key.value.id == target.id
+            and isinstance(generator.iter, (ast.Tuple, ast.List))
+            and all(_is_entry(item, entry) for item in generator.iter.elts)
+        ):
+            raise UnreadableRegistryError(
+                [
+                    f"{registry}'s comprehension at line {value.lineno} is not "
+                    f"{{e.income_year: e for e in ({entry}(...), ...)}} with no "
+                    "if clause, so its entries cannot be read from its source"
+                ]
+            )
+        return [(item, None) for item in generator.iter.elts]
+    raise UnreadableRegistryError(
+        [
+            f"{registry} at line {value.lineno} is not a dict display or "
+            f"comprehension of {entry}(...) calls, so its entries cannot be read "
+            "from its source"
+        ]
+    )
 
 
 def registry_pins(
@@ -75,43 +200,31 @@ def registry_pins(
     """Return each income year's pinned ``field`` values and the problems.
 
     The first item maps an income year to the ``field`` of every ``entry``
-    call in the registry's value with that ``income_year``. The second lists
-    what could not be read. Raises ``SyntaxError`` when the source does not
-    parse and ``LookupError`` when it assigns no ``registry``.
+    call in the registry with that ``income_year``. The second lists what
+    could not be read. Raises ``SyntaxError`` when the source does not parse,
+    ``LookupError`` when it assigns no ``registry`` and
+    :class:`UnreadableRegistryError` when the registry has another shape.
     """
 
     tree = ast.parse(source)
-    value = _registry_value(tree, registry)
-    if value is None:
+    assignment = _registry_assignment(tree, registry)
+    if assignment is None:
         raise LookupError(f"defines no module-level {registry}")
-    fields = _declared_fields(tree, entry)
-    dictionary_keys: dict[int, ast.expr] = {}
-    for node in ast.walk(value):
-        if isinstance(node, ast.Dict):
-            for key, item in zip(node.keys, node.values, strict=True):
-                if key is not None:
-                    dictionary_keys[id(item)] = key
+    problems = _other_writes(tree, registry, assignment)
+    try:
+        entries = _entries(assignment.value, registry, entry)
+    except UnreadableRegistryError as error:
+        raise UnreadableRegistryError(problems + error.args[0]) from None
     pins: dict[int, list[str]] = {}
-    problems: list[str] = [
-        f"{registry} filters its entries at line {node.ifs[0].lineno}, so the "
-        "years it keeps cannot be read from its source"
-        for node in ast.walk(value)
-        if isinstance(node, ast.comprehension) and node.ifs
-    ]
-    for node in ast.walk(value):
-        if not (isinstance(node, ast.Call) and _called_name(node.func) == entry):
-            continue
-        where = f"{registry}'s {entry} at line {node.lineno}"
-        if len(node.args) > len(fields):
+    for call, key in entries:
+        where = f"{registry}'s {entry} at line {call.lineno}"
+        if call.args or any(keyword.arg is None for keyword in call.keywords):
             problems.append(
-                f"{where} passes {len(node.args)} positional arguments, and "
-                f"this source declares {len(fields)} {entry} fields"
+                f"{where} passes positional or unpacked arguments; this check "
+                "reads keywords only"
             )
             continue
-        arguments = dict(zip(fields, node.args, strict=False))
-        arguments.update(
-            {keyword.arg: keyword.value for keyword in node.keywords if keyword.arg}
-        )
+        arguments = {keyword.arg: keyword.value for keyword in call.keywords}
         year = arguments.get("income_year")
         digest = arguments.get(field)
         if not (
@@ -122,12 +235,9 @@ def registry_pins(
         ):
             problems.append(f"{where} has no literal income_year and {field}")
             continue
-        key = dictionary_keys.get(id(node))
-        if key is not None and not (
-            isinstance(key, ast.Constant) and key.value == year.value
-        ):
+        if key is not None and key.value != year.value:
             problems.append(
-                f"{where} is keyed {ast.unparse(key)} but has income_year {year.value}"
+                f"{where} is keyed {key.value} but has income_year {year.value}"
             )
         pins.setdefault(year.value, []).append(digest.value)
     return pins, problems
@@ -163,22 +273,23 @@ def main(argv: Sequence[str]) -> int:
     wanted: dict[int, str] = {}
     for pair in pairs:
         year, separator, digest = pair.partition("=")
-        if not (separator and year.isdigit() and digest):
+        if not (separator and year.isascii() and year.isdigit() and digest):
             print(USAGE, file=sys.stderr)
             return 2
         wanted[int(year)] = digest
     try:
         pins, problems = registry_pins(sys.stdin.read(), registry, entry, field)
     except SyntaxError as error:
-        print(f"does not parse as Python ({error.msg}, line {error.lineno})")
-        return 1
+        problems = [f"does not parse as Python ({error.msg}, line {error.lineno})"]
     except LookupError as error:
-        print(error.args[0])
-        return 1
-    problems += pooled_year_problems(pins, registry, wanted)
+        problems = [error.args[0]]
+    except UnreadableRegistryError as error:
+        problems = error.args[0]
+    else:
+        problems += pooled_year_problems(pins, registry, wanted)
     for problem in problems:
         print(problem)
-    return 1 if problems else 0
+    return PROBLEMS if problems else 0
 
 
 if __name__ == "__main__":
