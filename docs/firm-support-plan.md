@@ -353,6 +353,31 @@ and input tax come from fixtures under the pre-registered fallback. On seeds
   model's VAT registration propensity by sector (T9a). T9b stays not run, gate
   shut.
 
+VAT registration by sector. Tier 2 step T9a
+(`uk_runtime/firm_registration_by_sector.py`, `firms/registration_by_group.py`)
+is an opt-in flag, `vat_registration_by_sector`; the default build is
+unchanged. Before the solve it sets each frame firm's VAT registration
+propensity by HMRC turnover band and SIC division, raked on base weights so
+that each division's registered traders equal HMRC's count for it. Divisions
+with more HMRC traders than frame firms (retail and seven small ones) are set
+to 1, and the bands carry the traders they cannot hold. After the solve the
+registered flag is drawn by band and division. It adds no target. On thinned
+builds of seeds 42-44 it fails its pre-registered pass line on one line: the
+ONS population score is 0.9963-0.9979, below the 0.9985 floor. On every other
+line it passes:
+
+- the weight budget: p99 of final over base weight 1.93-1.97, against limits
+  of 2.66-2.70;
+- 15 of the 16 industry groups other than retail come within 10% of ONS
+  counts, against 5 on the reference builds;
+- retail falls from 2.02 to 1.42 times ONS, and health rises from 0.15 to
+  0.54-0.57 times ONS;
+- VAT by band, corporation tax and Employment Allowance claimants stay in
+  band, and no tax total moves by more than about 2%.
+
+The flag stays opt-in and unused. The track's baseline stays the reference
+builds, and T9b is not run, gate shut.
+
 The other policyengine-uk firm inputs (capital expenditure, the other
 pay-distribution inputs and several flags) wait for sources.
 
