@@ -764,8 +764,8 @@ def test_the_certification_names_the_build_and_the_commits(
 ):
     """The shared record names the build by the build record's ID, the
     commit that certified it and the one that built it, the paths changed
-    between them and the build record's digest; it is written in its own
-    field order, and its part summaries name no file path."""
+    between them, the build record's digest and the reform validation; it is
+    written in its own field order, and its part summaries name no file path."""
 
     certification = compose_uk_release_certification(**green_certification_inputs)
     assert certification["country"] == "uk"
@@ -785,7 +785,12 @@ def test_the_certification_names_the_build_and_the_commits(
         "sha256": green_certification_inputs["candidate_sha256"],
         "size_bytes": green_certification_inputs["candidate_path"].stat().st_size,
     }
-    assert certification["reform_validation"] is None
+    # A UK certification checks the build's reform validation, so the record
+    # always names it.
+    assert certification["reform_validation"] == {
+        "filename": "reform_validation.json",
+        "sha256": _sha(green_certification_inputs["reform_validation_path"]),
+    }
     assert certification["overrides"] == []
     for part in certification["uk"]["parts"].values():
         assert "path" not in part
