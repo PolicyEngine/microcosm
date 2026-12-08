@@ -514,6 +514,73 @@ def test_a_file_error_of_several_lines_is_reported_on_one_line(
     assert "unable to open file" in report.as_json()["datasets"][0]["error"]
 
 
+class _Response:
+    def __init__(self, status_code: int) -> None:
+        self.status_code = status_code
+
+
+class _HTTPError(OSError):
+    def __init__(self, status_code: int) -> None:
+        super().__init__(f"{status_code} answer")
+        self.response = _Response(status_code)
+
+
+def _chained(error: BaseException, cause: BaseException) -> BaseException:
+    error.__cause__ = cause
+    return error
+
+
+@pytest.mark.parametrize(
+    ("error", "kind"),
+    [
+        pytest.param(TimeoutError("read timed out"), "transport", id="timeout"),
+        pytest.param(
+            ConnectionRefusedError("connection refused"), "transport", id="refused"
+        ),
+        pytest.param(_HTTPError(503), "transport", id="503"),
+        pytest.param(_HTTPError(429), "transport", id="429"),
+        pytest.param(
+            _chained(ValueError("could not download"), TimeoutError("timed out")),
+            "transport",
+            id="caused by a timeout",
+        ),
+        pytest.param(_HTTPError(404), "refused", id="404"),
+        pytest.param(
+            ValueError("compatible_model_packages excludes policyengine-us 2.145.3"),
+            "refused",
+            id="the loader's refusal",
+        ),
+    ],
+)
+def test_the_script_tells_an_unreachable_hub_from_a_refused_build(
+    tmp_path, monkeypatch, error, kind
+) -> None:
+    """The load check could not run when the Hub could not be reached; any
+    other error is the loader refusing the promoted build."""
+
+    def load(_arguments):
+        raise error
+
+    monkeypatch.setattr(release_simulation_script, "_load", load)
+    output = tmp_path / "result.json"
+
+    release_simulation_script.main(
+        [
+            "load",
+            "--country",
+            "us",
+            "--year",
+            "2024",
+            "--variant",
+            "compact",
+            "--output",
+            str(output),
+        ]
+    )
+
+    assert json.loads(output.read_text()).get("error_kind") == kind
+
+
 @pytest.mark.parametrize(
     ("variables", "expected"),
     [

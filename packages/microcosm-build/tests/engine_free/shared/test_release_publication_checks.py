@@ -649,6 +649,124 @@ def test_a_load_check_that_could_not_run_keeps_the_environments_stderr(
     assert "microcosm/data/release.py" in check["stderr"]
     assert "nothing is known to differ" in output.err
     assert "microcosm-withdraw-release-build" not in output.err
+    assert "make another build current before withdrawing this one" in output.err
+
+
+def _load_reports(monkeypatch, environment: FakeEnvironment, result: dict) -> None:
+    """The load check's script runs and writes ``result``; the simulation
+    runs as ``environment`` fakes it."""
+    simulate = environment.run
+
+    def run(argv, *, timeout):
+        arguments = argv[argv.index(str(release_simulation.SCRIPT)) + 1 :]
+        if arguments[0] != "load":
+            return simulate(argv, timeout=timeout)
+        Path(argv[argv.index("--output") + 1]).write_text(json.dumps(result))
+        return release_simulation.CommandResult(exit_code=0, stderr="")
+
+    monkeypatch.setattr(release_simulation, "_run_in_environment", run)
+
+
+def test_a_promoted_build_the_loader_refuses_gets_the_rollback_advice(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """A load that ran and raised found a real difference: every consumer's
+    load of the release now fails, so the advice is to roll back."""
+    client, _ = _promotion(tmp_path, monkeypatch, REGISTRY_RELEASE)
+    environment = FakeEnvironment().install(monkeypatch, client)
+    _load_reports(
+        monkeypatch,
+        environment,
+        {
+            "error": (
+                "ValueError: the release manifest's compatible_model_packages "
+                "excludes policyengine-us 2.145.3"
+            ),
+            "error_kind": "refused",
+        },
+    )
+
+    exit_code = release_publication.promote_main([REPOSITORY, REGISTRY_RELEASE, BUILD])
+
+    output = capsys.readouterr()
+    assert exit_code == 1
+    check = json.loads(output.out)["check_after_hand_over"]
+    assert check["check"] == "load"
+    assert check["compared"] is True
+    assert "compatible_model_packages" in check["detail"]
+    assert "nothing is known to differ" not in output.err
+    assert (
+        f"microcosm-promote-release-build {REPOSITORY} {REGISTRY_RELEASE} "
+        f"{PREVIOUS_BUILD}" in output.err
+    )
+
+
+def test_a_load_check_that_could_not_reach_the_hub_could_not_run(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    client, _ = _promotion(tmp_path, monkeypatch, REGISTRY_RELEASE)
+    environment = FakeEnvironment().install(monkeypatch, client)
+    _load_reports(
+        monkeypatch,
+        environment,
+        {
+            "error": "ConnectError: [Errno 61] Connection refused",
+            "error_kind": "transport",
+        },
+    )
+
+    exit_code = release_publication.promote_main([REPOSITORY, REGISTRY_RELEASE, BUILD])
+
+    output = capsys.readouterr()
+    assert exit_code == 1
+    assert json.loads(output.out)["check_after_hand_over"]["compared"] is False
+    assert "nothing is known to differ" in output.err
+
+
+def test_a_releases_json_that_cannot_be_parsed_after_a_promotion_is_a_difference(
+    tmp_path, monkeypatch
+) -> None:
+    client, hub = _promotion(tmp_path, monkeypatch, OTHER_RELEASE)
+    FakeEnvironment().install(monkeypatch, client)
+    read = hub.releases_record
+
+    def releases_record(repository):
+        if client.release_requests:
+            raise ValueError("releases.json is not a valid releases record: no default")
+        return read(repository)
+
+    monkeypatch.setattr(release_publication, "_releases_record", releases_record)
+
+    outcome = release_publication.promote_build(
+        REPOSITORY, OTHER_RELEASE, BUILD, client=client
+    )
+
+    assert not outcome.succeeded
+    check = outcome.as_json()["check_after_hand_over"]
+    assert check["compared"] is True
+    assert "not a valid releases record" in check["detail"]
+    assert "nothing is known to differ" not in outcome.explanation()
+
+
+def test_a_promotion_without_uv_is_refused_before_it_downloads_its_dataset(
+    tmp_path, monkeypatch
+) -> None:
+    """A US local-area build's dataset is about 10 GB."""
+    client, hub = _promotion(tmp_path, monkeypatch, OTHER_RELEASE)
+    FakeEnvironment().install(monkeypatch, client)
+
+    def no_uv():
+        raise ValueError("uv is not installed")
+
+    monkeypatch.setattr(release_simulation, "find_uv", no_uv)
+
+    with pytest.raises(ValueError, match="uv is not installed"):
+        release_publication.promote_build(
+            REPOSITORY, OTHER_RELEASE, BUILD, client=client
+        )
+
+    assert not [path for path in hub.downloads if path.endswith(DATASET)]
+    assert client.release_requests == []
 
 
 def test_a_registry_promotion_without_the_load_checks_needs_is_refused_first(
