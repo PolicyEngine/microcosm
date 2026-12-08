@@ -37,38 +37,72 @@ such as bounded raking or added margins, plug in the same way.
   publishes both a count and an amount; the table below lists each
   quantity's metrics.
 - **Fitted rows are not evidence.** Every actual names its statistical series
-  (`Actual.series`, a stable identifier, never a URL), and so does every
-  input: the demographic cells, the population and each national total. A row
-  is `targeted` when the method fits it by construction and fits the series
-  the row scores:
-  - a person count whose cells decide it (its `count_margin`), under a method
+  (`Actual.series`, a stable identifier, never a URL) and its kind
+  (`Actual.kind`: an `outturn` or a `projection`). Every input names its
+  series too, and says whether its target-year value is a projection: the
+  demographic cells, the population and each national total, by slot in
+  `ProjectionInputs.projected_inputs`. A method that brings its own cells
+  says the same of them (`static_aging_method(demographics=...,
+  demographics_series=..., demographics_projected=...)`). A row is `targeted`
+  when the method fits it by construction, and fits the series and kind the
+  row scores:
+  - a person count that a single cell of the fitted projection decides (its
+    filters select exactly one cell of its `count_margin`), under a method
     that reweights to cells from the same series;
   - an unfiltered amount over every frame column that follows one national
     total, on the entity whose weights preserve it, under a method that
-    preserves that total, scored against that total's series;
+    preserves that total, scored against that total's series. A group amount
+    broadcast to its persons counts as preserved only when, in both frames,
+    each group's summed person weights are one constant multiple of its
+    group weight;
   - the total person count under uniform growth, scored against the
     population's series.
 
+  A count summed over several fitted cells is held out, with
+  `constituents_fitted` set on its row. Static aging fits each cell to the
+  frame's base count times the cell's published growth, so the sum grows by
+  the frame's base composition, while the published total grows by the
+  published one. The two differ whenever the compositions do, and the sum's
+  error is evidence.
+
   The same quantity from another series is evidence. Social Security uprated
   by SSA's calendar-year payments fits those payments and no other series.
-  `--series-from-engine` names an engine total by an outturn's series when,
-  over the pair of years, the total grows exactly as that outturn (relative
-  tolerance 1e-9) and grows every column the outturn sums. In
-  policyengine-us 2.145.3 the Social Security total grows as SSA Table 4.A3
-  calendar-year payments for pairs within 2021 to 2023, so the payments row
-  is targeted there. The check reads the installed engine's values, not a
-  list of years.
+  A projected input never fits the outturn of its own series, and an outturn
+  input never fits a projection. When a row would be targeted, the input
+  must grow as the actual does (relative tolerance 1e-9); otherwise the run
+  is refused, since an input and an actual of one series that disagree are
+  two vintages.
+
+  `--series-from-engine` names engine totals from `ENGINE_OUTTURNS`, a
+  registry by policyengine-us version of which parameter holds which outturn
+  over which years, read from that version's parameter files. In 2.145.3,
+  `calibration.gov.cbo.social_security` holds SSA Table 4.A3 calendar-year
+  payments through 2023, and the SOI Social Security total that uprates the
+  four Social Security columns grows as those payments from 2021 to 2023, so
+  the payments row is targeted for pairs within those years. The captured
+  payments corroborate the registry and never extend it: if they grow
+  otherwise the run is refused, and an engine total the registry does not
+  list stays a projection however closely it matches an actual. A version
+  not in the registry is refused.
   Census estimates scored under SSA Trustees projections, or under the
   engine's own population, are held out the same way. When several columns
   follow one total, as the four Social Security columns do, only their sum can
   be targeted; each type's amount grows at the total's rate by construction,
   not by a fit to its own actual, so each type is held out.
+- **Projections are compared apart.** Rows scored against a projection, such
+  as CBO's baseline, carry `actual_kind: projection`. `summary()` and
+  `common_summary()` cover rows scored against outturns only;
+  `projection_summary()` and the report's "Comparisons with projections"
+  section cover the rest, so a run on projected years alone never reads as a
+  backcast.
 - **Equal evidence.** Methods fit different rows, so their own summaries can
   cover different quantities. `common_summary()` scores every method on the
   rows all of them hold out.
-- **Failures count.** A method that predicts zero for a held-out row has no
-  growth error there. Its summary is then `complete: false`, with no mean or
-  maximum, rather than a mean over the rows it got right.
+- **Failures count.** A method that predicts zero for a row has no growth
+  error there. Its summaries for that metric, including the common summary,
+  are then `complete: false`, with no mean or maximum, whether the failed row
+  is held out or targeted. The report lists each such row under "Unscorable
+  rows".
 - **Vintage.** `realized` inputs (the target year's actual demographics and
   series) score the method alone. `forecast` inputs (projections made by the
   base year) score the method and the forecast together. `mixed` inputs
@@ -96,7 +130,7 @@ from the publications.
 | `ssa_retirement`, `ssa_disability`, `ssa_survivors`, `ssa_dependents`: count, amount, average | SSA Monthly Statistical Snapshot, Table 2 | December | 2022 to 2025 |
 | `ssa_beneficiaries`: count | Same table, total row | December | 2022 to 2025 |
 | `ssa_oasdi_benefit_payments`: amount | SSA OACT Table 4.A3 | Calendar year | 1957 to 2025 |
-| `cbo_retirement`, `cbo_disability`, `cbo_survivors`, `cbo_dependents`: count, amount, average; `cbo_beneficiaries`: count | CBO February 2026 baseline projections: OASI (51308) and DI (51307) | December | 2025 to 2036; survivors and the total to 2032 |
+| `cbo_retirement`, `cbo_disability`, `cbo_survivors`, `cbo_dependents`: count, amount, average; `cbo_beneficiaries`: count | CBO February 2026 baseline projections: OASI (51308) and DI (51307) | December | 2025 to 2036; survivors to 2032 |
 | `fns_snap_households`: count, amount, average; `fns_snap_persons`: count | FNS SNAP national summary, fiscal-year files | Fiscal year | 2022 to 2025 |
 | `soi_wages`: count, amount, average | IRS SOI Table 1.4, from the pinned Chronicle feed | Tax year | 2020 to 2023 |
 
@@ -105,8 +139,9 @@ Notes:
 - Census quantities and cells use the annual builder's SSA age cells (80 to
   84 at 80, 85 and over at 85) in a cell column beside the raw `age`, so a
   person aged 82 or 90 falls in a fitted cell. The Census parser refuses a
-  file that lacks a year, sex or single age, or whose ages and sexes do not
-  sum to its totals.
+  file that lacks a year, sex or single age, has a non-integer code or a row
+  outside the published sexes and ages, or whose ages and sexes do not sum to
+  its totals.
 - SSA types follow the release's payment components, as in
   `population_structure_holdout`. Snapshot amounts are December monthly
   benefits × 12, so their levels are not comparable with annual amounts; their
@@ -124,19 +159,27 @@ Notes:
   2024-to-2025 backcast.
 - Social Security is scored like for like: totals against SSA's
   calendar-year payments, counts and averages by type against SSA's December
-  stocks, so each type's amount is its count × average × 12. CBO's outlays
+  stocks, so each type's amount is its count × average × 12. The
+  all-beneficiaries rows (`ssa_beneficiaries`, `cbo_beneficiaries`) score the
+  count only; the amount is scored separately, against the calendar-year
+  payments (`ssa_oasdi_benefit_payments`). CBO's outlays
   are not scored: SSA has an outturn for every year these captures cover, and
   a calendar-year total is never scored against fiscal-year outlays. CBO's
   outlays by type are never a comparator for a type's count × average.
 - CBO's December beneficiaries and average benefits by type stand in only
   for a pair of years that SSA's December snapshots do not both cover, such
   as a 2025-to-2029 projection, and then for both years, so one series gives
-  the growth. They are projections, not outturns, and each row says so. The
-  types group CBO's rows as the snapshot's rows are grouped. CBO publishes the
-  tables as PDFs; each PDF is committed with its `pdftotext -layout`
-  rendering, which the parser reads, and both digests are checked. A type
-  with a row published as "fewer than 500 people" (parents of deceased
-  workers from 2033) stops the year before.
+  the growth. They are projections, not outturns: each actual has
+  `kind: projection`, and their rows are compared apart from the backcast.
+  The types group CBO's rows as the snapshot's rows are grouped (the
+  grouping `population_structure_holdout` holds). CBO publishes the tables
+  as PDFs; each PDF is committed with its `pdftotext -layout` rendering,
+  which the parser reads, and both digests are checked. A type with a row
+  published as "fewer than 500 people" (parents of deceased workers from
+  2033) stops the year before. `cbo_beneficiaries` adds the two published
+  Total Beneficiaries rows, so it runs to 2036 (2025: OASI 62,461 plus DI
+  8,245 thousand); its rows cite the OASI table as source and the DI table,
+  with its digest, in the locator.
 - `cbo_di_benefit_outlays` reads CBO's DI benefit outlays as regular plus
   retroactive benefits, by fiscal year (FY2025: 141.9 plus 15.5, $157.4
   billion), the line to compare with DI dollars. No row scores it yet: the
@@ -151,12 +194,15 @@ Notes:
   extended by it. `--series-from-engine` therefore refuses a base before 2024
   with a target from 2024 on; pass `--series` with calendar-year totals.
 - 2025 Social Security payments may include retroactive amounts under the
-  Social Security Fairness Act (H.R. 82, enacted January 2025), which applies
-  to benefits from January 2024. No committed capture separates them, so this
-  is inferred, not measured.
-- What is not covered: SSA Annual Statistical Supplement Table 5.A1 carries
-  the same December counts and benefits by type as the snapshot, so the
-  snapshot stands in for it. SOI covers wages only; another Table 1.4 measure
+  Social Security Fairness Act
+  ([H.R. 82](https://www.congress.gov/bill/118th-congress/house-bill/82),
+  118th Congress, enacted January 2025), which applies to benefits payable
+  for months after December 2023. No committed capture separates them, so
+  their size in the 2025 figures is inferred, not measured.
+- What is not covered: SSA's Annual Statistical Supplement (Table 5.A1)
+  publishes December beneficiaries and average benefits by type. It is not
+  captured here, and the snapshot stands in for it; that the two agree is
+  inferred, not checked. SOI covers wages only; another Table 1.4 measure
   needs a quantity and a frame column for it.
 - The Chronicle SOI facts are not committed captures: the run reads the
   pinned feed file and checks its digest.
@@ -168,17 +214,39 @@ uv run python tools/report_us_static_aging_backcast.py --base-h5 BASE.h5 --base-
 ```
 
 - `--demographics census` (the default) uses the committed Census estimates;
-  a path uses an SSA Trustees population file instead.
+  a path uses an SSA Trustees population file instead. The file's sha256 must
+  be listed in `TRUSTEES_POPULATION_FILES`, which gives its report year and
+  coverage (now the 2024 report's `SSPopJul_TR2024.csv`, 1941 to 2100, ages
+  0 to 100); the file's name settles nothing. Its cells and, unless the
+  series file gives a population, its population are projections.
 - `--series FILE` reads `totals`, `indices`, `column_series`, `series_ids`
-  (one series identifier per total), `source`, and an optional `population`
-  by year with its `population_series`, from JSON. `--series-from-engine`
+  (one series identifier per total), `source`, an optional `population` by
+  year with its `population_series`, and an optional `projected_inputs`, from
+  JSON. `projected_inputs` lists the inputs whose target-year values are
+  projections: total names, and `"population"` for the population. For
+  example:
+
+  ```json
+  {
+    "source": "SSA OACT Table 4.A3; CBO Demographic Outlook population",
+    "totals": {"oasdi": {"2024": 1471373e6, "2025": 1596519e6}},
+    "column_series": {"social_security_retirement": "oasdi"},
+    "series_ids": {"oasdi": "ssa.oact.table_4a3.oasdi_benefit_payments.calendar_year"},
+    "population": {"2024": 346588000, "2025": 349806000},
+    "population_series": "cbo.demographic_outlook.population",
+    "projected_inputs": ["population"]
+  }
+  ```
+
+  `--series-from-engine`
   reads the series and the population from policyengine-us, so the uniform
   methods grow weights by the engine's own population parameter (CBO's
   Demographic Outlook in policyengine-us 2.145.3), not by the Census
   estimates they are scored against. `--no-series` moves weights only.
 - `--vintage` is checked where the inputs settle it: Census demographics are
-  outturns and refuse `forecast`, and engine series require `mixed`. Other
-  declarations are the caller's.
+  outturns and refuse `forecast`, engine series require `mixed`, a Trustees
+  population refuses `realized`, and a `forecast` needs a Trustees report
+  published by the base year. `mixed` needs some input named a projection.
 - With no `--quantities`, every scorable quantity is scored, and the rest are
   listed in the report with the reason. Named quantities must all score.
 - The tool writes `backcast.json` (rows, both summaries, input series,
@@ -202,12 +270,17 @@ any frame:
   static aging read.
 - Cells, population and series totals measured on the later survey are
   realized inputs from the same series as the actuals, so the rows they fit
-  are tagged `targeted`, as they should be.
+  are tagged `targeted`, as they should be. A count over several cells, such
+  as people 65 and over by sex, stays held out with `constituents_fitted`
+  set, since its growth also depends on the base composition.
 
 The planned gate:
 
-- Social Security rows on income years 2018 to 2023, which needs one new CPS
-  ASEC pin (income year 2018). That span avoids the Social Security Fairness
+- Social Security rows from income year 2018 to 2023, which needs one new
+  CPS ASEC pin (income year 2018). With the existing pins that gives one
+  endpoint comparison, a single five-year growth from 2018 to 2023, not the
+  years between; each intermediate year needs its own pin. That span avoids
+  the Social Security Fairness
   Act and the engine's 2023-to-2024 series break, provided totals use SSA's
   calendar-year payments. Other rows also run on 2022 to 2025 with existing
   pins, where Social Security rows are labelled as affected by the Act.
@@ -237,8 +310,9 @@ different frame.
 - **2024 to 2025 on an existing release** is an unscored smoke run of the
   command line, never a gate. On a release H5 the held-out evidence is thin:
   SNAP rows skip (no `snap` column, no engine step), SOI rows cannot score
-  (the feed ends at tax year 2023), and Census cells are targeted under static
-  aging. Under `--series-from-engine` the rows that stay held out are SSA's
+  (the feed ends at tax year 2023), and each Census age-sex group under static
+  aging sums cells the method fits (held out, with `constituents_fitted`
+  set). Under `--series-from-engine` the rows that stay held out are SSA's
   counts, amounts and averages by type and in total, the OASDI payments total
   (the engine's 2025 value is CBO's fiscal-year figure from its February 2026
   baseline, not SSA's calendar-year payments), and the Census population
@@ -256,9 +330,11 @@ different frame.
 
   Per-stage list prices in `docs/us-modal-stage-runbook.md` sum to about
   $2.73 at locally measured wall time (materialize 1.71, calibrate 0.14, qa
-  to package 0.04, PUF-support base 0.84). At the runbook's 3.3 to 7.6 times
-  Modal slowdown, that is about $9 to $21 (2.73 × 3.3 to 7.6; inferred). The
-  sum leaves out ACS multispine staging, whose output the materialize stage
-  reads. If a new-period base reruns it, add about $2.79 at local wall time,
-  or $27.67 to $63.72 non-preemptible at the runbook's slowdown range. The
+  to package 0.04, PUF-support base 0.84; inferred, 1.71 + 0.14 + 0.04 +
+  0.84). At the runbook's 3.3 to 7.6 times Modal slowdown, that is about $9
+  to $21 (2.73 × 3.3 = 9.0 and 2.73 × 7.6 = 20.7; inferred). The sum leaves
+  out ACS multispine staging, whose output the materialize stage reads. If a
+  new-period base reruns it, add the runbook's $2.79 at local wall time
+  ($8.38 non-preemptible), or about $28 to $64 non-preemptible at the
+  slowdown range (8.38 × 3.3 = 27.7 and 8.38 × 7.6 = 63.7; inferred). The
   engineering costs more than the compute.

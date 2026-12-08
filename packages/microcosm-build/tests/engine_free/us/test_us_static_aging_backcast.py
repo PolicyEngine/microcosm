@@ -8,6 +8,7 @@ runs the engine.
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import inspect
 import io
@@ -31,13 +32,17 @@ from microcosm.build.us_runtime.population_structure_holdout import (
 from microcosm.calibrate.backcast import (
     AMOUNT,
     COUNT,
+    DEMOGRAPHICS_INPUT,
     HELD_OUT,
     MIXED,
+    OUTTURN,
+    POPULATION_INPUT,
+    PROJECTION,
     TARGETED,
     ActualSet,
     BackcastInputError,
-    Quantity,
 )
+from microcosm.calibrate.static_aging import SeriesProjection
 from microcosm.frame.materialize import put_frame_table
 
 CAPTURE_ROOT = files(us.CAPTURE_PACKAGE).joinpath(us.CAPTURE_DIRECTORY)
@@ -129,12 +134,21 @@ def test_cbo_baseline_tables_parse_to_the_published_rows():
         (2_120 * 967 + 711 * 953 + 84 * 445 + 983 * 527) * 1_000,
     )
     # Parents of deceased workers are "fewer than 500 people" from 2033, so the
-    # survivors type, and the total, stop at 2032.
+    # survivors type stops at 2032.
     assert max(table["social_security_survivors"]) == 2032
-    assert max(table["total"]) == 2032
     assert max(table["social_security_retirement"]) == 2036
-    # OASI 62,461 plus DI 8,245 thousand, less one thousand of rounding.
-    assert table["total"][2025][0] == 70_705_000
+    assert "total" not in table
+    # The all-types total is the two published Total Beneficiaries rows,
+    # through 2036: OASI 62,461 plus DI 8,245 thousand in 2025.
+    totals = us.cbo_total_beneficiaries(oasi, di)
+    assert totals[2025] == 70_706_000
+    assert {year: totals[year] for year in range(2033, 2037)} == {
+        2033: 80_530_000,
+        2034: 81_271_000,
+        2035: 81_943_000,
+        2036: 82_542_000,
+    }
+    assert sorted(totals) == list(range(2025, 2037))
     outlays = us.cbo_di_benefit_outlays(di)
     assert outlays[2025] == pytest.approx(141.9 + 15.5)
     assert outlays[2029] == pytest.approx(166.0 + 18.5)
@@ -156,6 +170,8 @@ def test_cbo_stands_in_only_where_ssa_has_no_december_outturn():
     assert projected.years("cbo_retirement") == (2025, 2029)
     retired = projected.get("cbo_retirement", 2029)
     assert retired.series == us.CBO_BASELINE_SERIES
+    assert retired.kind == PROJECTION
+    assert projected.get("ssa_retirement", 2025).kind == OUTTURN
     assert retired.period == "december"
     assert not retired.level_comparable
     assert "not an outturn" in retired.note
@@ -165,9 +181,15 @@ def test_cbo_stands_in_only_where_ssa_has_no_december_outturn():
     assert "rendering cbo_51308-2026-02-socialsecurity.layout.txt" in (
         retired.source.locator
     )
-    assert projected.get("cbo_beneficiaries", 2029).values == {
-        COUNT: 67_929_000 + 8_470_000
-    }
+    everyone = projected.get("cbo_beneficiaries", 2029)
+    assert everyone.kind == PROJECTION
+    assert everyone.values == {COUNT: 67_929_000 + 8_470_000}
+    # Read from both tables: the OASI table is the source, the DI table is
+    # cited in the locator with its digest.
+    assert everyone.source.sha256 == us.load_captures()[us.CBO_OASI_CAPTURE].sha256
+    di_capture = us.load_captures()[us.CBO_DI_CAPTURE]
+    assert "also DI table" in everyone.source.locator
+    assert di_capture.sha256 in everyone.source.locator
 
 
 def test_snapshot_2024_matches_the_holdout_constants():
@@ -624,6 +646,16 @@ def test_census_parser_refuses_incomplete_or_inconsistent_rows():
     negative.loc[0, "POPESTIMATE2024"] = -1
     with pytest.raises(BackcastInputError, match="negative count"):
         us.census_population(negative.to_csv(index=False).encode())
+    # A row outside the published keys is refused, not dropped: an age-101
+    # male row would otherwise reach the demographic cells.
+    old_men = table[(table["SEX"] == 1) & (table["AGE"] == 100)].assign(AGE=101)
+    extra = pd.concat([table, old_men])
+    with pytest.raises(BackcastInputError, match="1 \\(year, sex, age\\) rows outside"):
+        us.census_population(extra.to_csv(index=False).encode())
+    fractional = table.astype({"AGE": float})
+    fractional.loc[fractional["AGE"] == 40, "AGE"] = 40.5
+    with pytest.raises(BackcastInputError, match="non-integer AGE code"):
+        us.census_population(fractional.to_csv(index=False).encode())
 
 
 def test_base_reader_refuses_the_wrong_year_or_extra_weights(tmp_path):
@@ -670,7 +702,41 @@ def test_series_files_need_a_source_year_keys_and_series_ids(tmp_path):
         us.read_series(path)
 
 
+def test_series_files_name_their_projected_inputs_by_slot(tmp_path):
+    path = tmp_path / "series.json"
+    named = {
+        "source": "x",
+        "totals": {"a": {"2023": 1.0, "2024": 1.1}},
+        "series_ids": {"a": "some.series"},
+    }
+    path.write_text(json.dumps({**named, "forecast_series": ["some.series"]}))
+    with pytest.raises(BackcastInputError, match="has forecast_series"):
+        us.read_series(path)
+    path.write_text(json.dumps({**named, "projected_inputs": ["some.series"]}))
+    with pytest.raises(BackcastInputError, match=r"names \['some.series'\]"):
+        us.read_series(path)
+    # The population is a slot only when the file gives one.
+    path.write_text(json.dumps({**named, "projected_inputs": [POPULATION_INPUT]}))
+    with pytest.raises(BackcastInputError, match="not among its inputs"):
+        us.read_series(path)
+    path.write_text(
+        json.dumps(
+            {
+                **named,
+                "population": {"2023": 3.0, "2024": 3.3},
+                "population_series": "some.population",
+                "projected_inputs": ["a", POPULATION_INPUT],
+            }
+        )
+    )
+    assert us.read_series(path).projected_inputs == {"a", POPULATION_INPUT}
+    path.write_text(json.dumps(named))
+    assert us.read_series(path).projected_inputs == frozenset()
+
+
 SS_PATH = "calibration.gov.irs.soi.social_security"
+#: The policyengine-us version uv.lock pins, which ENGINE_OUTTURNS lists.
+ENGINE_VERSION = "2.145.3"
 POPULATION_PATH = "calibration.gov.census.populations.total"
 #: The pinned policyengine-us 2.145.3 population parameter
 #: (calibration/gov/census/populations/total.yaml, CBO's Demographic Outlook).
@@ -704,6 +770,7 @@ def _fake_engine(monkeypatch, calls=None, social_security=None):
         )
 
     monkeypatch.setattr(us, "_engine_parameters", engine_parameters)
+    monkeypatch.setattr(us, "_engine_version", lambda: ENGINE_VERSION)
 
 
 def test_engine_series_are_refused_across_the_social_security_break(
@@ -791,17 +858,45 @@ def test_census_demographics_are_never_a_forecast(tmp_path):
 
 
 def test_static_aging_settings_are_the_annual_builders():
-    from microcosm.build.us_annual_static_aging import build_annual_static_aging
+    """Every keyword the annual builder passes to ``static_aging``, other than
+    the inputs the harness supplies, is in STATIC_AGING_SETTINGS with the
+    builder's value: a literal there, or the default of the builder parameter
+    it passes through."""
+    from microcosm.build import us_annual_static_aging as builder_module
 
-    defaults = inspect.signature(build_annual_static_aging).parameters
-    for key in ("epochs", "seed", "max_weight_ratio"):
-        assert us.STATIC_AGING_SETTINGS[key] == defaults[key].default
+    builder = builder_module.build_annual_static_aging
+    defaults = inspect.signature(builder).parameters
+    tree = ast.parse(inspect.getsource(builder))
+    calls = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "static_aging"
+    ]
+    assert len(calls) == 1
+    (call,) = calls
+    inputs = {"base_year", "years", "demographics", "series", "column_series"}
+    settings = {}
+    for keyword in call.keywords:
+        assert keyword.arg is not None, "the builder passes **kwargs to static_aging"
+        if keyword.arg in inputs:
+            continue
+        value = keyword.value
+        if isinstance(value, ast.Constant):
+            settings[keyword.arg] = value.value
+        else:
+            assert isinstance(value, ast.Name), ast.unparse(value)
+            assert value.id in defaults, ast.unparse(value)
+            settings[keyword.arg] = defaults[value.id].default
+    assert settings == dict(us.STATIC_AGING_SETTINGS)
 
 
 def test_engine_totals_holding_ssa_payments_are_named_by_them(monkeypatch, tmp_path):
-    """From 2022 to 2023 the engine's Social Security total grows exactly as
-    SSA Table 4.A3 calendar-year payments: a method grown by it is fitted to
-    those payments. From 2024 it holds another series and keeps its name."""
+    """ENGINE_OUTTURNS says the pinned engine's SOI Social Security total grows
+    as SSA Table 4.A3 calendar-year payments from 2021 to 2023: a method grown
+    by it is fitted to those payments. From 2024 it holds CBO's projection and
+    keeps the engine's name."""
     _fake_engine(monkeypatch, social_security=ENGINE_SOI_SOCIAL_SECURITY)
     _write_base(tmp_path / "base.h5", year=2022)
     frame = us.read_us_base_frame(tmp_path / "base.h5", 2022)
@@ -810,10 +905,11 @@ def test_engine_totals_holding_ssa_payments_are_named_by_them(monkeypatch, tmp_p
     engine_id = us.ENGINE_SERIES_PREFIX + SS_PATH
     population_id = us.ENGINE_SERIES_PREFIX + POPULATION_PATH
     assert chosen.series_ids == {SS_PATH: engine_id}
-    assert set(chosen.forecast_series) == {engine_id, population_id}
+    assert chosen.population_series == population_id
+    assert chosen.projected_inputs == {SS_PATH, POPULATION_INPUT}
     named = us.engine_outturn_identities(chosen, us.us_actuals(years), years)
     assert named.series_ids == {SS_PATH: us.SSA_PAYMENTS_SERIES}
-    assert named.forecast_series == (population_id,)
+    assert named.projected_inputs == {POPULATION_INPUT}
     assert f"{SS_PATH} holds {us.SSA_PAYMENTS_SERIES} over 2022-2023" in named.source
 
     _fake_engine(monkeypatch)
@@ -824,32 +920,109 @@ def test_engine_totals_holding_ssa_payments_are_named_by_them(monkeypatch, tmp_p
     assert unchanged == later
 
 
-def test_engine_total_matching_two_outturn_series_is_refused(monkeypatch, tmp_path):
-    _fake_engine(monkeypatch, social_security=ENGINE_SOI_SOCIAL_SECURITY)
+def _payments_pair(monkeypatch, tmp_path, social_security=ENGINE_SOI_SOCIAL_SECURITY):
+    _fake_engine(monkeypatch, social_security=social_security)
     _write_base(tmp_path / "base.h5", year=2022)
     frame = us.read_us_base_frame(tmp_path / "base.h5", 2022)
+    return us._engine_series(frame, (2022, 2023))
+
+
+def test_engine_identities_come_from_the_versioned_registry(monkeypatch, tmp_path):
     years = (2022, 2023)
-    chosen = us._engine_series(frame, years)
-    payments = us.us_quantity("ssa_oasdi_benefit_payments")
-    twin = Quantity(
-        name="twin_payments",
-        family="ssa",
-        entity=payments.entity,
-        metrics=payments.metrics,
-        amount_columns=payments.amount_columns,
+    chosen = _payments_pair(monkeypatch, tmp_path)
+    actuals = us.us_actuals(years)
+    with pytest.raises(BackcastInputError, match="not in ENGINE_OUTTURNS"):
+        us.engine_outturn_identities(chosen, actuals, years, engine_version="9.9.9")
+    # A parameter the registry maps to two series over one pair is refused.
+    twin = us.EngineOutturn(
+        parameter=SS_PATH,
+        series="another.series",
+        first_year=2022,
+        last_year=2023,
+        note="synthetic",
     )
-    published = [us.us_actuals(years).get(payments.name, year) for year in years]
-    actuals = ActualSet(
-        [
-            *published,
-            *(
-                replace(a, quantity=twin.name, series="another.series")
-                for a in published
-            ),
-        ]
+    monkeypatch.setattr(
+        us,
+        "ENGINE_OUTTURNS",
+        {ENGINE_VERSION: (*us.ENGINE_OUTTURNS[ENGINE_VERSION], twin)},
     )
     with pytest.raises(BackcastInputError, match="more than one outturn series"):
-        us.engine_outturn_identities(chosen, actuals, years, [payments, twin])
+        us.engine_outturn_identities(chosen, actuals, years)
+
+
+def test_a_forecast_matching_an_actual_stays_a_projection():
+    """Matching growth never names a total: an engine total the registry does
+    not list keeps its engine identity, even when it grows exactly as CBO's
+    published projection (here at twice its level)."""
+    years = (2025, 2029)
+    actuals = us.us_actuals(years)
+    retired = [actuals.get("cbo_retirement", year).values[AMOUNT] for year in years]
+    path = "calibration.gov.example.retirement_projection"
+    chosen = us.SeriesInputs(
+        series=SeriesProjection(
+            totals={
+                path: {
+                    year: 2 * value for year, value in zip(years, retired, strict=True)
+                }
+            }
+        ),
+        column_series={"social_security_retirement": path},
+        series_ids={path: us.ENGINE_SERIES_PREFIX + path},
+        source="synthetic forecast",
+        projected_inputs=frozenset({path}),
+    )
+    growth = retired[1] / retired[0]
+    assert chosen.series.totals[path][2029] / chosen.series.totals[path][2025] == (
+        pytest.approx(growth, rel=1e-12)
+    )
+    same = us.engine_outturn_identities(
+        chosen, actuals, years, engine_version=ENGINE_VERSION
+    )
+    assert same == chosen
+
+
+def test_engine_outturns_must_agree_with_the_captured_outturn(monkeypatch, tmp_path):
+    """The registry names the series; the actuals only corroborate it. A
+    revised outturn that grows otherwise is refused, and a quantity some of
+    whose columns follow another series tests nothing."""
+    years = (2022, 2023)
+    chosen = _payments_pair(monkeypatch, tmp_path)
+    actuals = us.us_actuals(years)
+    payments = us.us_quantity("ssa_oasdi_benefit_payments")
+    later = actuals.get(payments.name, 2023)
+    revised = ActualSet(
+        [
+            actuals.get(payments.name, 2022),
+            replace(later, values={AMOUNT: later.values[AMOUNT] * 1.01}),
+        ]
+    )
+    with pytest.raises(BackcastInputError, match="another vintage of the series"):
+        us.engine_outturn_identities(chosen, revised, years, [payments])
+    # One column follows a total the registry does not list: the quantity
+    # cannot test the renamed total, so the revision passes unexamined and the
+    # registry alone names the series.
+    other = "calibration.gov.example.survivors"
+    partial = replace(
+        chosen,
+        series=SeriesProjection(
+            totals={
+                **chosen.series.totals,
+                other: {2022: 1.0e11, 2023: 1.2e11},
+            }
+        ),
+        column_series={
+            **chosen.column_series,
+            "social_security_survivors": other,
+        },
+        series_ids={**chosen.series_ids, other: us.ENGINE_SERIES_PREFIX + other},
+        projected_inputs=chosen.projected_inputs | {other},
+    )
+    named = us.engine_outturn_identities(partial, revised, years, [payments])
+    assert named.series_ids == {
+        SS_PATH: us.SSA_PAYMENTS_SERIES,
+        other: us.ENGINE_SERIES_PREFIX + other,
+    }
+    assert named.projected_inputs == {POPULATION_INPUT, other}
 
 
 def test_engine_comparator_fits_ssa_payments_where_the_engine_holds_them(
@@ -878,9 +1051,7 @@ def test_engine_comparator_fits_ssa_payments_where_the_engine_holds_them(
     )
     report = json.loads((tmp_path / "out" / "backcast.json").read_text())
     assert report["input_series"]["totals"] == {SS_PATH: us.SSA_PAYMENTS_SERIES}
-    assert report["input_series"]["forecast"] == [
-        us.ENGINE_SERIES_PREFIX + POPULATION_PATH
-    ]
+    assert report["input_series"]["projected"] == [POPULATION_INPUT]
     payments = _rows(report, "uniform_per_capita", "ssa_oasdi_benefit_payments", AMOUNT)
     assert payments["role"] == TARGETED
     assert payments["predicted_growth"] == pytest.approx(1_379_268 / 1_231_707)
@@ -899,28 +1070,73 @@ def _write_trustees(path: Path, *, years=(2024, 2025), top=90, drop=None) -> Non
     pd.DataFrame(rows).to_csv(path, index=False)
 
 
-def test_trustees_population_files_are_checked_before_use(tmp_path):
+def _register_trustees(
+    monkeypatch, path: Path, *, report_year=2024, years=(2024, 2025), top=90
+) -> None:
+    """List ``path``'s digest in TRUSTEES_POPULATION_FILES, as a checked file."""
+    entry = us.TrusteesPopulationFile(
+        name=f"SSPopJul_TR{report_year}.csv",
+        report_year=report_year,
+        years=years,
+        top_age=top,
+        url="synthetic",
+    )
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    monkeypatch.setattr(
+        us,
+        "TRUSTEES_POPULATION_FILES",
+        {**us.TRUSTEES_POPULATION_FILES, digest: entry},
+    )
+
+
+def test_trustees_population_files_are_listed_and_checked_before_use(
+    monkeypatch, tmp_path
+):
     path = tmp_path / "SSPopJul_TR2024.csv"
     _write_trustees(path)
-    us.check_trustees_population(path)
-    _write_trustees(path, drop=(2025, 40))
-    with pytest.raises(BackcastInputError, match=r"lacks ages \[40\] in 2025"):
+    with pytest.raises(BackcastInputError, match="not in TRUSTEES_POPULATION_FILES"):
         us.check_trustees_population(path)
-    table = pd.read_csv(tmp_path / "SSPopJul_TR2024.csv")
-    pd.concat([table, table.head(1)]).to_csv(path, index=False)
-    with pytest.raises(BackcastInputError, match="repeats rows"):
-        us.check_trustees_population(path)
-    table.assign(**{"M Tot": -1.0}).to_csv(path, index=False)
-    with pytest.raises(BackcastInputError, match="negative totals"):
-        us.check_trustees_population(path)
-    table.drop(columns="F Tot").to_csv(path, index=False)
-    with pytest.raises(BackcastInputError, match="lacks"):
-        us.check_trustees_population(path)
+    _register_trustees(monkeypatch, path)
+    assert us.check_trustees_population(path).report_year == 2024
+    cases = [
+        (dict(drop=(2025, 40)), {}, r"lacks ages \[40\] in 2025"),
+        # Every year truncated alike still lacks the listed top ages.
+        (dict(top=89), dict(top=100), r"lacks ages \[90, 91, 92, 93, 94\] in 2024"),
+        (dict(top=91), {}, r"has ages \[91\] outside 0 to 90 in 2024"),
+        (dict(years=(2024,)), {}, "has 1 years from 2024 to 2024"),
+    ]
+    for written, listed, message in cases:
+        _write_trustees(path, **written)
+        _register_trustees(monkeypatch, path, **listed)
+        with pytest.raises(BackcastInputError, match=message):
+            us.check_trustees_population(path)
+    _write_trustees(path)
+    table = pd.read_csv(path)
+    for changed, message in (
+        (pd.concat([table, table.head(1)]), "repeats rows"),
+        (table.assign(**{"M Tot": -1.0}), "negative totals"),
+        (table.drop(columns="F Tot"), "lacks"),
+    ):
+        changed.to_csv(path, index=False)
+        _register_trustees(monkeypatch, path)
+        with pytest.raises(BackcastInputError, match=message):
+            us.check_trustees_population(path)
 
 
-def test_trustees_demographics_are_a_projection(tmp_path):
+def test_listed_trustees_files_name_their_report():
+    for digest, entry in us.TRUSTEES_POPULATION_FILES.items():
+        assert len(digest) == 64 and int(digest, 16) >= 0
+        assert entry.name == f"SSPopJul_TR{entry.report_year}.csv"
+        assert entry.url.endswith(f"/{entry.report_year}/{entry.name}")
+        first, last = entry.years
+        assert first < entry.report_year < last
+        assert entry.top_age >= us.AGE_TOP
+
+
+def test_trustees_demographics_are_a_projection(monkeypatch, tmp_path):
     _write_base(tmp_path / "base.h5", year=2024)
-    _write_trustees(tmp_path / "SSPopJul_TR2024.csv")
+    _write_trustees(tmp_path / "population.csv")
+    _register_trustees(monkeypatch, tmp_path / "population.csv")
     arguments = [
         "--base-h5",
         str(tmp_path / "base.h5"),
@@ -929,7 +1145,7 @@ def test_trustees_demographics_are_a_projection(tmp_path):
         "--target-year",
         "2025",
         "--demographics",
-        str(tmp_path / "SSPopJul_TR2024.csv"),
+        str(tmp_path / "population.csv"),
         "--no-series",
         "--methods",
         "uniform_per_capita,static_aging",
@@ -940,9 +1156,13 @@ def test_trustees_demographics_are_a_projection(tmp_path):
         us.main([*arguments, "--vintage", "realized", "--output-dir", "unused"])
     us.main([*arguments, "--vintage", MIXED, "--output-dir", str(tmp_path / "out")])
     report = json.loads((tmp_path / "out" / "backcast.json").read_text())
+    # The series is the listed file's, whatever the local file is called.
     trustees = us.SSA_TRUSTEES_SERIES_PREFIX + "SSPopJul_TR2024.csv"
     assert report["input_series"]["demographics"] == trustees
-    assert report["input_series"]["forecast"] == [trustees]
+    assert report["input_series"]["population"] == trustees
+    assert report["input_series"]["projected"] == sorted(
+        [DEMOGRAPHICS_INPUT, POPULATION_INPUT]
+    )
     # A projected population never fits Census's outturn, under any method.
     for method in ("uniform_per_capita", "static_aging"):
         for quantity in ("census_population_total", "census_population_65_plus_female"):
@@ -956,13 +1176,19 @@ def test_census_parser_refuses_a_missing_estimate_year():
         us.census_population(table.to_csv(index=False).encode())
 
 
-def test_a_trustees_forecast_must_be_published_by_the_base_year(tmp_path):
+def test_a_trustees_forecast_must_be_published_by_the_base_year(monkeypatch, tmp_path):
+    """The report year comes from the file's listed digest, never its name."""
     _write_base(tmp_path / "base.h5", year=2024)
     _write_trustees(tmp_path / "SSPopJul_TR2025.csv")
-    _write_trustees(tmp_path / "population.csv")
+    _register_trustees(monkeypatch, tmp_path / "SSPopJul_TR2025.csv", report_year=2025)
+    # The same bytes under an earlier report's name are still the 2025 report.
+    shutil.copy(tmp_path / "SSPopJul_TR2025.csv", tmp_path / "SSPopJul_TR2023.csv")
+    # A file no entry lists is refused, whatever its name says.
+    _write_trustees(tmp_path / "SSPopJul_TR2024.csv", years=(2023, 2024, 2025))
     for name, message in (
         ("SSPopJul_TR2025.csv", "published after base year 2024"),
-        ("population.csv", "Trustees Report year"),
+        ("SSPopJul_TR2023.csv", r"2025 Trustees Report \(SSPopJul_TR2025.csv\)"),
+        ("SSPopJul_TR2024.csv", "not in TRUSTEES_POPULATION_FILES"),
     ):
         with pytest.raises(BackcastInputError, match=message):
             us.main(

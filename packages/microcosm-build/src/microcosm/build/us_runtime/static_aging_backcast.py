@@ -67,6 +67,7 @@ from dataclasses import dataclass, replace
 from importlib.resources import files
 from numbers import Integral
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 import numpy as np
@@ -79,12 +80,20 @@ from microcosm.build.us_annual_static_aging import (
     age_cells,
     build_annual_static_aging,
 )
+from microcosm.build.us_runtime.population_structure_holdout import (
+    SOCIAL_SECURITY_COMPONENTS,
+    SSA_SNAPSHOT_2024_12_TABLE_2_BY_COMPONENT,
+)
 from microcosm.calibrate.backcast import (
     AMOUNT,
     AVERAGE,
     COUNT,
+    DEMOGRAPHICS_INPUT,
     FORECAST,
     MIXED,
+    OUTTURN,
+    POPULATION_INPUT,
+    PROJECTION,
     REALIZED,
     VINTAGES,
     Actual,
@@ -122,19 +131,25 @@ __all__ = [
     "CBO_BASELINE_SERIES",
     "CENSUS_SERIES",
     "CENSUS_YEARS",
+    "ENGINE_OUTTURNS",
     "ENGINE_SERIES_PREFIX",
     "FNS_SNAP_SERIES",
     "SAME_GROWTH_RTOL",
+    "SOI_SOCIAL_SECURITY_SERIES",
     "SOI_WAGES_SERIES",
     "SSA_PAYMENTS_SERIES",
     "SSA_SNAPSHOT_SERIES",
     "SOCIAL_SECURITY_COLUMNS",
     "STATIC_AGING_SETTINGS",
+    "TRUSTEES_POPULATION_FILES",
     "US_QUANTITIES",
     "Capture",
+    "EngineOutturn",
     "SeriesInputs",
+    "TrusteesPopulationFile",
     "cbo_beneficiaries",
     "cbo_di_benefit_outlays",
+    "cbo_total_beneficiaries",
     "census_demographics",
     "census_population",
     "census_population_totals",
@@ -187,10 +202,12 @@ AGE_BANDS: Mapping[int, int] = _SSA_AGE_BANDS
 
 _BUILDER_DEFAULTS = inspect.signature(build_annual_static_aging).parameters
 
-#: The annual builder's static-aging settings: ``epochs``, ``seed`` and
-#: ``max_weight_ratio`` are its defaults, read from its signature; ``anchor``,
-#: ``learning_rate`` and ``l2_lambda`` are the values it passes inline. The
-#: CLI's ``static_aging`` method uses them.
+#: The annual builder's static-aging settings, which the CLI's
+#: ``static_aging`` method uses. ``epochs``, ``seed`` and ``max_weight_ratio``
+#: are the builder's defaults, read from its signature. ``anchor``,
+#: ``learning_rate`` and ``l2_lambda`` are literals the builder passes inline
+#: and exports nowhere, so they are copied here; a test reads the builder's
+#: ``static_aging`` call and fails if any setting differs.
 STATIC_AGING_SETTINGS: Mapping[str, Any] = {
     "anchor": "frame",
     "epochs": _BUILDER_DEFAULTS["epochs"].default,
@@ -209,17 +226,14 @@ SSA_PAYMENTS_SERIES = "ssa.oact.table_4a3.oasdi_benefit_payments.calendar_year"
 FNS_SNAP_SERIES = "usda.fns.snap.national_summary.fiscal_year"
 CBO_BASELINE_SERIES = "cbo.baseline_projections.2026_02.social_security.december"
 SOI_WAGES_SERIES = "irs.soi.table_1_4.wages.tax_year"
+SOI_SOCIAL_SECURITY_SERIES = "irs.soi.table_1_4.social_security.tax_year"
 #: An engine parameter's series is its path under this prefix.
 ENGINE_SERIES_PREFIX = "policyengine-us:"
-#: An SSA Trustees population file's series is its file name under this prefix.
+#: An SSA Trustees population file's series is the name its entry in
+#: :data:`TRUSTEES_POPULATION_FILES` gives it, under this prefix.
 SSA_TRUSTEES_SERIES_PREFIX = "ssa.trustees.population:"
 
-SOCIAL_SECURITY_COLUMNS = (
-    "social_security_retirement",
-    "social_security_disability",
-    "social_security_survivors",
-    "social_security_dependents",
-)
+SOCIAL_SECURITY_COLUMNS = SOCIAL_SECURITY_COMPONENTS
 
 #: SSA snapshot Table 2 rows, grouped as the release's SSA payment targets
 #: group them (as in ``population_structure_holdout``).
@@ -237,23 +251,14 @@ SSA_TABLE_2_ROWS: Mapping[str, str] = {
     "Spouses of disabled workers": "spouses_of_disabled_workers",
     "Children of disabled workers": "children_of_disabled_workers",
 }
-SSA_COMPONENT_ROWS: Mapping[str, tuple[str, ...]] = {
-    "social_security_retirement": ("retired_workers",),
-    "social_security_disability": ("disabled_workers",),
-    "social_security_survivors": (
-        "children_of_deceased_workers",
-        "widowed_mothers_and_fathers",
-        "nondisabled_widowers",
-        "disabled_widowers",
-        "parents_of_deceased_workers",
-    ),
-    "social_security_dependents": (
-        "spouses_of_retired_workers",
-        "children_of_retired_workers",
-        "spouses_of_disabled_workers",
-        "children_of_disabled_workers",
-    ),
-}
+#: The snapshot's rows by Social Security type, as the release's SSA payment
+#: targets group them: the grouping ``population_structure_holdout`` holds.
+SSA_COMPONENT_ROWS: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {
+        column: tuple(labels)
+        for column, labels in SSA_SNAPSHOT_2024_12_TABLE_2_BY_COMPONENT.items()
+    }
+)
 
 #: CBO baseline rows (table, heading, label) grouped as ``SSA_COMPONENT_ROWS``
 #: groups the snapshot's rows.
@@ -303,17 +308,24 @@ class Capture:
     renderer: str = ""
 
     def source(self, locator: str) -> Source:
+        """Provenance for a value read from this capture.
+
+        The source URL is the publisher's; where the bytes came from an
+        archive's copy of it (``original_url`` set), the archive URL is kept
+        beside it.
+        """
         if self.archive_member:
             locator = (
                 f"{locator}; archive member {self.archive_member} "
                 f"(archive sha256 {self.archive_sha256})"
             )
         return Source(
-            url=self.url,
+            url=self.original_url or self.url,
             retrieved=self.retrieved,
             sha256=self.sha256,
             locator=locator,
             publisher=self.publisher,
+            archive_url=self.url if self.original_url else "",
         )
 
 
@@ -390,9 +402,10 @@ def census_population(data: bytes) -> pd.DataFrame:
 
     ``sex`` is the file's code (0 both, 1 male, 2 female) and ``age`` its
     single year (100 is 100 and over; 999 is all ages). The file must carry
-    every year in :data:`CENSUS_YEARS`, and every year every sex and age,
-    with finite non-negative counts that add up: single ages to the all-ages
-    row, and male plus female to both sexes.
+    every year in :data:`CENSUS_YEARS`, and every year exactly the sexes and
+    ages above (integral codes, no others), with finite non-negative counts
+    that add up: single ages to the all-ages row, and male plus female to
+    both sexes.
     """
     table = pd.read_csv(io.BytesIO(data))
     columns = [c for c in table.columns if re.fullmatch(r"POPESTIMATE\d{4}", c)]
@@ -400,15 +413,21 @@ def census_population(data: bytes) -> pd.DataFrame:
         raise BackcastInputError(
             "The Census file lacks SEX, AGE or POPESTIMATE<year> columns."
         )
+    for column in ("SEX", "AGE"):
+        codes = pd.to_numeric(table[column], errors="coerce")
+        if codes.isna().any() or (codes % 1 != 0).any():
+            raise BackcastInputError(
+                f"The Census file has a missing or non-integer {column} code."
+            )
     long = table.melt(
         id_vars=["SEX", "AGE"], value_vars=columns, var_name="column", value_name="n"
     )
     result = pd.DataFrame(
         {
             "year": long["column"].str.removeprefix("POPESTIMATE").astype(int),
-            "sex": long["SEX"].astype(int),
-            "age": long["AGE"].astype(int),
-            "count": long["n"].astype(float),
+            "sex": pd.to_numeric(long["SEX"]).astype(int),
+            "age": pd.to_numeric(long["AGE"]).astype(int),
+            "count": pd.to_numeric(long["n"], errors="coerce").astype(float),
         }
     )
     if result.duplicated(["year", "sex", "age"]).any():
@@ -439,6 +458,13 @@ def _check_census(population: pd.DataFrame) -> None:
         raise BackcastInputError(
             f"The Census file lacks {len(missing)} (year, sex, age) rows, for "
             f"example {list(missing[:3])}."
+        )
+    extra = table.index.difference(expected)
+    if len(extra):
+        raise BackcastInputError(
+            f"The Census file has {len(extra)} (year, sex, age) rows outside "
+            f"sexes {_CENSUS_SEXES} and ages 0 to 100 and 999, for example "
+            f"{list(extra[:3])}."
         )
     table = table.reindex(expected)
     single = table.drop(999, level="age")
@@ -645,8 +671,11 @@ def _cbo_section(
     """The rows of one section of a CBO baseline table's layout rendering.
 
     Keys are (heading, label); a heading is a line without values, such as
-    "Survivors". Values are by the table's first twelve year columns; ``*``,
+    "Survivors". Values are by the table's twelve year columns; ``*``,
     ``**`` and ``n.a.`` (under half a unit, or not applicable) are None.
+    Every row must carry exactly as many values as the header has columns:
+    the twelve years, then the two multi-year sums where the header has
+    them, so a dropped or shifted cell is refused rather than misread.
     """
     lines = text.splitlines()
     begin = [i for i, line in enumerate(lines) if line.strip().startswith(start)]
@@ -655,12 +684,17 @@ def _cbo_section(
             f"The CBO table has {len(begin)} sections {start!r}, not one."
         )
     years: tuple[int, ...] = ()
+    columns = 0
     for line in reversed(lines[: begin[0]]):
         found = [int(token) for token in re.findall(r"\b(20\d\d)\b", line)]
         if len(found) >= 12:
-            years = tuple(found[:12])
+            years, columns = tuple(found[:12]), len(found)
             break
-    if not years or years != tuple(range(years[0], years[0] + 12)):
+    if (
+        not years
+        or years != tuple(range(years[0], years[0] + 12))
+        or columns not in (12, 14)
+    ):
         raise BackcastInputError(
             f"The CBO section {start!r} has no header of twelve consecutive years."
         )
@@ -678,17 +712,19 @@ def _cbo_section(
             continue
         label, rest = match.groups()
         tokens = rest.split()
-        if len(tokens) < len(years) or not all(
+        if len(tokens) != columns or not all(
             _CBO_VALUE.fullmatch(token) for token in tokens
         ):
-            raise BackcastInputError(f"Cannot read the CBO row {stripped!r}.")
+            raise BackcastInputError(
+                f"Cannot read the CBO row {stripped!r}: it needs {columns} values."
+            )
         if (heading, label) in rows:
             raise BackcastInputError(f"The CBO table repeats {heading}: {label}.")
         rows[(heading, label)] = {
             year: (
                 None if token in ("*", "**", "n.a.") else float(token.replace(",", ""))
             )
-            for year, token in zip(years, tokens, strict=False)
+            for year, token in zip(years, tokens[: len(years)], strict=True)
         }
     if not rows:
         raise BackcastInputError(f"The CBO section {start!r} has no rows.")
@@ -730,10 +766,11 @@ def cbo_beneficiaries(oasi: str, di: str) -> dict[str, dict[int, tuple[float, fl
     """CBO's December beneficiaries and monthly benefits by Social Security type.
 
     ``oasi`` and ``di`` are the layout renderings of CBO's OASI (51308) and DI
-    (51307) baseline tables. Returns, for each of ``SOCIAL_SECURITY_COLUMNS``
-    and ``"total"``, each year's (people, monthly benefits in dollars): the
-    sum over the type's rows of count × average. A year in which a row is
-    published only as fewer than 500 people is left out of its type.
+    (51307) baseline tables. Returns, for each of ``SOCIAL_SECURITY_COLUMNS``,
+    each year's (people, monthly benefits in dollars): the sum over the
+    type's rows of count × average. A year in which a row is published only
+    as fewer than 500 people is left out of its type. The all-types count is
+    :func:`cbo_total_beneficiaries`.
     """
     counts = {
         "oasi": _cbo_section(oasi, _CBO_BENEFICIARIES),
@@ -789,12 +826,29 @@ def cbo_beneficiaries(oasi: str, di: str) -> dict[str, dict[int, tuple[float, fl
         if not by_year:
             raise BackcastInputError(f"CBO's tables give no year for {column}.")
         result[column] = by_year
-    totals = {}
-    for year in set.intersection(*(set(v) for v in result.values())):
-        totals[year] = tuple(
-            sum(result[column][year][i] for column in result) for i in (0, 1)
-        )
-    result["total"] = dict(sorted(totals.items()))
+    return result
+
+
+def cbo_total_beneficiaries(oasi: str, di: str) -> dict[int, float]:
+    """CBO's December OASDI beneficiaries by year: the published OASI and DI
+    "Total Beneficiaries" rows, summed (people).
+
+    Read from the published totals, not the sum of the types: a type row
+    published only as fewer than 500 people leaves the types incomplete but
+    not the totals.
+    """
+    totals = [
+        _cbo_total(_cbo_section(text, _CBO_BENEFICIARIES), "Total Beneficiaries")
+        for text in (oasi, di)
+    ]
+    result = {}
+    for year in sorted(set(totals[0]) & set(totals[1])):
+        values = [total[year] for total in totals]
+        if any(value is None for value in values):
+            raise BackcastInputError(f"CBO's total beneficiaries lack {year}.")
+        result[year] = 1_000.0 * sum(values)
+    if not result:
+        raise BackcastInputError("CBO's tables give no total beneficiaries.")
     return result
 
 
@@ -803,7 +857,10 @@ def cbo_di_benefit_outlays(di: str) -> dict[int, float]:
 
     Regular plus retroactive benefits (51307), the line to compare with DI
     benefit dollars; vocational rehabilitation and other outlays are left out.
-    No scorecard row uses it yet: the frame's years are calendar years.
+    It is the reference line for DI dollars that the future-years design
+    asks for. No scorecard row uses it: its years are fiscal years and the
+    frame's are calendar years, and a calendar-year total is never scored
+    against fiscal-year values.
     """
     rows = _cbo_section(di, "Components of the Social Security Disability")
     regular = _cbo_total(rows, "Estimated Outlays for Regular Benefits")
@@ -1029,6 +1086,7 @@ def _census_actuals(
                 level_comparable=False,
                 note=_CENSUS_NOTE,
                 series=CENSUS_SERIES,
+                kind=OUTTURN,
             )
         )
         for group, low, high in _AGE_GROUPS:
@@ -1050,6 +1108,7 @@ def _census_actuals(
                         level_comparable=False,
                         note=_CENSUS_NOTE,
                         series=CENSUS_SERIES,
+                        kind=OUTTURN,
                     )
                 )
     return actuals
@@ -1077,6 +1136,7 @@ def _snapshot_actuals(year: int, captures: Mapping[str, Capture]) -> list[Actual
                 level_comparable=False,
                 note=_SNAPSHOT_NOTE,
                 series=SSA_SNAPSHOT_SERIES,
+                kind=OUTTURN,
             )
         )
     actuals.append(
@@ -1089,6 +1149,7 @@ def _snapshot_actuals(year: int, captures: Mapping[str, Capture]) -> list[Actual
             level_comparable=False,
             note=_SNAPSHOT_NOTE,
             series=SSA_SNAPSHOT_SERIES,
+            kind=OUTTURN,
         )
     )
     return actuals
@@ -1114,6 +1175,7 @@ def _payment_actuals(
             level_comparable=False,
             note=_PAYMENTS_NOTE,
             series=SSA_PAYMENTS_SERIES,
+            kind=OUTTURN,
         )
         for year in years
         if year in payments
@@ -1134,52 +1196,75 @@ def _cbo_rendering(name: str, captures: Mapping[str, Capture]) -> tuple[str, str
 
 
 def _cbo_actuals(years: Sequence[int], captures: Mapping[str, Capture]) -> list[Actual]:
+    """CBO's projected December stocks, each marked a projection.
+
+    A row read from both tables (dependents, and the all-types total) cites
+    the OASI table as its source and the DI table in its locator.
+    """
     oasi, oasi_note = _cbo_rendering(CBO_OASI_CAPTURE, captures)
     di, di_note = _cbo_rendering(CBO_DI_CAPTURE, captures)
-    table = cbo_beneficiaries(oasi, di)
-    actuals = []
-    for key, by_year in table.items():
-        is_total = key == "total"
-        quantity = (
-            "cbo_beneficiaries"
-            if is_total
-            else f"cbo_{key.removeprefix('social_security_')}"
-        )
-        rows = (
-            "every type"
-            if is_total
-            else "; ".join(
-                f"{table.upper()} {heading}: {label}"
-                for table, heading, label in CBO_COMPONENT_ROWS[key]
+    renderings = {"oasi": oasi_note, "di": di_note}
+    names = {"oasi": CBO_OASI_CAPTURE, "di": CBO_DI_CAPTURE}
+
+    def source(tables: Sequence[str], rows: str, year: int) -> Source:
+        first, *others = sorted(set(tables), key=("oasi", "di").index)
+        also = ""
+        for table in others:
+            capture = captures[names[table]]
+            also += (
+                f"; also {table.upper()} table {capture.original_url or capture.url} "
+                f"(sha256 {capture.sha256})"
             )
+        read = "; ".join(f"{t.upper()} {renderings[t]}" for t in (first, *others))
+        return captures[names[first]].source(
+            f"Beneficiaries and Average Monthly Benefit on December 31, {year}, "
+            f"rows {rows}{also}; {read}"
+        )
+
+    actuals = []
+    for column, by_year in cbo_beneficiaries(oasi, di).items():
+        rows = CBO_COMPONENT_ROWS[column]
+        labels = "; ".join(
+            f"{t.upper()} {heading}: {label}" for t, heading, label in rows
         )
         for year in years:
             if year not in by_year:
                 continue
             people, monthly = by_year[year]
-            values = (
-                {COUNT: people} if is_total else {COUNT: people, AMOUNT: 12 * monthly}
-            )
-            source_name = (
-                CBO_DI_CAPTURE
-                if key == "social_security_disability"
-                else CBO_OASI_CAPTURE
-            )
             actuals.append(
                 Actual(
-                    quantity=quantity,
+                    quantity=f"cbo_{column.removeprefix('social_security_')}",
                     year=year,
                     period="december",
-                    values=values,
-                    source=captures[source_name].source(
-                        f"Beneficiaries and Average Monthly Benefit on December 31, "
-                        f"{year}, rows {rows}; OASI {oasi_note}; DI {di_note}"
-                    ),
+                    values={COUNT: people, AMOUNT: 12 * monthly},
+                    source=source([t for t, *_ in rows], labels, year),
                     level_comparable=False,
                     note=_CBO_BASELINE_NOTE,
                     series=CBO_BASELINE_SERIES,
+                    kind=PROJECTION,
                 )
             )
+    totals = cbo_total_beneficiaries(oasi, di)
+    for year in years:
+        if year not in totals:
+            continue
+        actuals.append(
+            Actual(
+                quantity="cbo_beneficiaries",
+                year=year,
+                period="december",
+                values={COUNT: totals[year]},
+                source=source(
+                    ("oasi", "di"),
+                    "OASI Total Beneficiaries; DI Total Beneficiaries",
+                    year,
+                ),
+                level_comparable=False,
+                note=_CBO_BASELINE_NOTE,
+                series=CBO_BASELINE_SERIES,
+                kind=PROJECTION,
+            )
+        )
     return actuals
 
 
@@ -1200,6 +1285,7 @@ def _snap_actuals(year: int, captures: Mapping[str, Capture]) -> list[Actual]:
             level_comparable=False,
             note=_SNAP_NOTE,
             series=FNS_SNAP_SERIES,
+            kind=OUTTURN,
         ),
         Actual(
             quantity="fns_snap_persons",
@@ -1210,6 +1296,7 @@ def _snap_actuals(year: int, captures: Mapping[str, Capture]) -> list[Actual]:
             level_comparable=False,
             note=_SNAP_NOTE,
             series=FNS_SNAP_SERIES,
+            kind=OUTTURN,
         ),
     ]
 
@@ -1317,6 +1404,7 @@ def chronicle_soi_actuals(
                     "1.4); CPS tax units include non-filers."
                 ),
                 series=SOI_WAGES_SERIES,
+                kind=OUTTURN,
             )
         )
     if not actuals:
@@ -1485,7 +1573,9 @@ class SeriesInputs:
     source: str
     population: Mapping[int, float] | None = None
     population_series: str | None = None
-    forecast_series: tuple[str, ...] = ()
+    #: Inputs whose target-year values are projections, by slot: the name of
+    #: a total, or :data:`~microcosm.calibrate.backcast.POPULATION_INPUT`.
+    projected_inputs: frozenset[str] = frozenset()
 
 
 _SERIES_KEYS = {
@@ -1495,7 +1585,7 @@ _SERIES_KEYS = {
     "series_ids",
     "population",
     "population_series",
-    "forecast_series",
+    "projected_inputs",
     "source",
 }
 
@@ -1507,10 +1597,17 @@ def read_series(path: str | Path) -> SeriesInputs:
     ``column_series`` (``column -> name``), ``series_ids`` (``total name ->
     series identifier``, one for every total), an optional ``population``
     (total population by year) with its ``population_series``, an optional
-    ``forecast_series`` (the identifiers whose target-year values are
-    projections, required under ``--vintage mixed``), and ``source``.
+    ``projected_inputs`` (the inputs whose target-year values are
+    projections: names of totals, and ``"population"`` for the population),
+    and ``source``. Under ``--vintage mixed`` some input must be a
+    projection, here or in the demographics.
     """
     payload = json.loads(Path(path).read_text())
+    if "forecast_series" in payload:
+        raise BackcastInputError(
+            f"Series file {path} has forecast_series; name the projected inputs "
+            f"in projected_inputs instead, by total name or {POPULATION_INPUT!r}."
+        )
     unknown = sorted(set(payload) - _SERIES_KEYS)
     if unknown:
         raise BackcastInputError(f"Series file {path} has unknown keys {unknown}.")
@@ -1538,14 +1635,23 @@ def read_series(path: str | Path) -> SeriesInputs:
         raise BackcastInputError(
             f"Series file {path} gives a population and no population_series."
         )
-    forecast_series = payload.get("forecast_series", [])
-    if not isinstance(forecast_series, list):
+    projected = payload.get("projected_inputs", [])
+    if not isinstance(projected, list) or not all(
+        isinstance(name, str) for name in projected
+    ):
         raise BackcastInputError(
-            f"Series file {path} forecast_series is not a list of identifiers."
+            f"Series file {path} projected_inputs is not a list of input names."
+        )
+    slots = {*totals, *((POPULATION_INPUT,) if population is not None else ())}
+    unknown_slots = sorted(set(projected) - slots)
+    if unknown_slots:
+        raise BackcastInputError(
+            f"Series file {path} projected_inputs names {unknown_slots}, which are "
+            f"not among its inputs {sorted(slots)}."
         )
     return SeriesInputs(
         series=SeriesProjection(totals=totals, indices=indices),
-        forecast_series=tuple(str(name) for name in forecast_series),
+        projected_inputs=frozenset(projected),
         column_series={
             str(c): str(s) for c, s in payload.get("column_series", {}).items()
         },
@@ -1643,17 +1749,86 @@ def _engine_series(frame: Frame, years: Sequence[int]) -> SeriesInputs:
         population=population,
         population_series=ENGINE_SERIES_PREFIX + population_path,
         # The engine's values after its last outturn are CBO projections made
-        # later than the base year, so every engine series counts as one until
-        # engine_outturn_identities finds the outturn it holds over the pair.
-        forecast_series=(
-            *(ENGINE_SERIES_PREFIX + name for name in totals),
-            ENGINE_SERIES_PREFIX + population_path,
-        ),
+        # later than the base year, so every engine input counts as one until
+        # engine_outturn_identities names the outturn its version holds over
+        # the pair.
+        projected_inputs=frozenset({*totals, POPULATION_INPUT}),
     )
 
 
+@dataclass(frozen=True)
+class EngineOutturn:
+    """An outturn series a policyengine-us parameter holds over a span of years.
+
+    Between any two years from ``first_year`` to ``last_year``, ``parameter``
+    grows as ``series`` does. ``note`` says how, from the parameter file.
+    """
+
+    parameter: str
+    series: str
+    first_year: int
+    last_year: int
+    note: str
+
+    def holds(self, base_year: int, target_year: int) -> bool:
+        return self.first_year <= base_year and target_year <= self.last_year
+
+
+#: The outturns each policyengine-us version's uprating parameters hold, read
+#: from that version's parameter files, not inferred from the actuals scored.
+#: A run on a version not listed here is refused, since which of its totals
+#: are outturns is then unknown.
+ENGINE_OUTTURNS: Mapping[str, tuple[EngineOutturn, ...]] = MappingProxyType(
+    {
+        "2.145.3": (
+            EngineOutturn(
+                parameter="calibration.gov.cbo.social_security",
+                series=SSA_PAYMENTS_SERIES,
+                first_year=1957,
+                last_year=2023,
+                note=(
+                    "calibration/gov/cbo/social_security.yaml holds SSA Table "
+                    "4.A3 calendar-year payments through 2023 and CBO "
+                    "projections after"
+                ),
+            ),
+            EngineOutturn(
+                parameter="calibration.gov.irs.soi.social_security",
+                series=SOI_SOCIAL_SECURITY_SERIES,
+                first_year=2015,
+                last_year=2021,
+                note=(
+                    "calibration/gov/irs/soi/social_security.yaml holds IRS SOI "
+                    "Table 1.4 values for tax years 2015 to 2021"
+                ),
+            ),
+            EngineOutturn(
+                parameter="calibration.gov.irs.soi.social_security",
+                series=SSA_PAYMENTS_SERIES,
+                first_year=2021,
+                last_year=2023,
+                note=(
+                    "calibration/gov/irs/soi/social_security.yaml extends its "
+                    "2021 value by calibration.gov.cbo.social_security, so it "
+                    "grows as SSA's payments through 2023; its level stays SOI's"
+                ),
+            ),
+            EngineOutturn(
+                parameter="calibration.gov.irs.soi.employment_income",
+                series=SOI_WAGES_SERIES,
+                first_year=2015,
+                last_year=2021,
+                note=(
+                    "calibration/gov/irs/soi/employment_income.yaml holds IRS SOI "
+                    "Table 1.4 wages for tax years 2015 to 2021"
+                ),
+            ),
+        ),
+    }
+)
+
 #: Relative tolerance within which an engine total's growth over a pair of
-#: years counts as an outturn's growth.
+#: years counts as its outturn's growth.
 SAME_GROWTH_RTOL = 1e-9
 
 
@@ -1662,84 +1837,116 @@ def engine_outturn_identities(
     actuals: ActualSet,
     years: Sequence[int],
     quantities: Sequence[Quantity] | None = None,
+    *,
+    engine_version: str | None = None,
 ) -> SeriesInputs:
     """Name each engine total by the outturn series it holds over ``years``.
 
-    policyengine-us stores published outturns in its uprating parameters up
-    to a last outturn year: its Social Security total carries SSA Table 4.A3
-    calendar-year payments through 2023. Over a pair inside that span a
-    method grown by the engine's total is fitted to the outturn, and its rows
-    must be labelled targeted, not held out.
+    Which parameter holds which outturn, and over which years, comes from
+    :data:`ENGINE_OUTTURNS` for the installed policyengine-us version (or
+    ``engine_version``). An engine total (series identifier under
+    :data:`ENGINE_SERIES_PREFIX`) whose parameter holds an outturn over both
+    years takes that series' identifier and leaves ``projected_inputs``: a
+    method grown by it is fitted to the outturn, and its rows are targeted.
+    Every other engine total stays a projection, however closely its growth
+    matches an actual's.
 
-    An engine total (series identifier under :data:`ENGINE_SERIES_PREFIX`)
-    takes an actual's series identifier when, over ``years``, its growth
-    equals the actual's amount growth within :data:`SAME_GROWTH_RTOL`, and
-    every amount column of the actual's quantity is grown by that total.
-    The total then leaves ``forecast_series``. A total that matches two
-    series is refused. Totals from a ``--series`` file keep the identifiers
+    The actuals corroborate the mapping and never extend it. For each
+    quantity whose amount columns all follow a renamed total, an outturn
+    actual of that series must grow as the total does within
+    :data:`SAME_GROWTH_RTOL`, or the run is refused: the actual is another
+    vintage of the series, which the engine does not hold. A quantity some
+    of whose columns follow another series tests nothing. A version not in
+    :data:`ENGINE_OUTTURNS`, or a parameter it maps to two series over one
+    pair, is refused. Totals from a ``--series`` file keep the identifiers
     the file names.
     """
     base_year, target_year = (int(year) for year in years)
+    engine = {
+        name: series_id.removeprefix(ENGINE_SERIES_PREFIX)
+        for name, series_id in chosen.series_ids.items()
+        if series_id.startswith(ENGINE_SERIES_PREFIX)
+    }
+    if not engine:
+        return chosen
+    version = _engine_version() if engine_version is None else engine_version
+    registry = ENGINE_OUTTURNS.get(version)
+    if registry is None:
+        raise BackcastInputError(
+            f"policyengine-us {version} is not in ENGINE_OUTTURNS (which lists "
+            f"{sorted(ENGINE_OUTTURNS)}), so which of its parameters hold outturns "
+            f"from {base_year} to {target_year} is unknown. Read its parameter "
+            "files and add an entry, or pass a --series file naming each total's "
+            "series."
+        )
+    renamed: dict[str, EngineOutturn] = {}
+    for name, parameter in sorted(engine.items()):
+        held = [
+            outturn
+            for outturn in registry
+            if outturn.parameter == parameter and outturn.holds(base_year, target_year)
+        ]
+        series = sorted({outturn.series for outturn in held})
+        if len(series) > 1:
+            raise BackcastInputError(
+                f"ENGINE_OUTTURNS maps {parameter} to more than one outturn series "
+                f"from {base_year} to {target_year}: {series}."
+            )
+        if held:
+            renamed[name] = next(iter(held))
+    if not renamed:
+        return chosen
     quantities = US_QUANTITIES if quantities is None else quantities
-    totals = chosen.series.totals
-    matches: dict[str, set[str]] = {}
     for quantity in quantities:
         names = {chosen.column_series.get(c) for c in quantity.amount_columns}
-        if len(names) != 1 or AMOUNT not in quantity.metrics:
+        if AMOUNT not in quantity.metrics or len(names) != 1:
             continue
         (name,) = names
-        if name not in totals:
+        if name not in renamed:
             continue
-        if not chosen.series_ids.get(name, "").startswith(ENGINE_SERIES_PREFIX):
+        outturn = renamed[name]
+        held_years = actuals.years(quantity.name)
+        if base_year not in held_years or target_year not in held_years:
             continue
-        held = actuals.years(quantity.name)
-        if base_year not in held or target_year not in held:
-            continue
-        base = actuals.get(quantity.name, base_year)
-        target = actuals.get(quantity.name, target_year)
-        if AMOUNT not in base.values or AMOUNT not in target.values:
-            continue
-        if base.series != target.series:
-            continue
-        engine = totals[name]
-        if base_year not in engine or target_year not in engine:
-            continue
-        if engine[base_year] <= 0 or base.values[AMOUNT] <= 0:
-            continue
-        growth = engine[target_year] / engine[base_year]
-        published = target.values[AMOUNT] / base.values[AMOUNT]
-        if math.isclose(growth, published, rel_tol=SAME_GROWTH_RTOL, abs_tol=0.0):
-            matches.setdefault(name, set()).add(base.series)
-    ambiguous = {name: sorted(ids) for name, ids in matches.items() if len(ids) > 1}
-    if ambiguous:
-        raise BackcastInputError(
-            f"Engine totals {ambiguous} grow from {base_year} to {target_year} "
-            "exactly as more than one outturn series; name their series in a "
-            "--series file instead."
+        base, target = (
+            actuals.get(quantity.name, year) for year in (base_year, target_year)
         )
-    if not matches:
-        return chosen
-    renamed = {name: next(iter(ids)) for name, ids in matches.items()}
-    old_ids = {chosen.series_ids[name] for name in renamed}
-    kept = {
-        chosen.series_ids[name] for name in chosen.series_ids if name not in renamed
-    }
+        if any(
+            actual.series != outturn.series
+            or actual.kind != OUTTURN
+            or AMOUNT not in actual.values
+            for actual in (base, target)
+        ):
+            continue
+        total = chosen.series.totals.get(name, {})
+        if base_year not in total or target_year not in total:
+            continue
+        if total[base_year] <= 0 or base.values[AMOUNT] <= 0:
+            continue
+        growth = total[target_year] / total[base_year]
+        published = target.values[AMOUNT] / base.values[AMOUNT]
+        if not math.isclose(growth, published, rel_tol=SAME_GROWTH_RTOL, abs_tol=0.0):
+            raise BackcastInputError(
+                f"policyengine-us {version} holds {outturn.series} in "
+                f"{outturn.parameter} from {base_year} to {target_year} "
+                f"({outturn.note}), but the total grows by {growth:.9f} and the "
+                f"{quantity.name} actual by {published:.9f}: the actual is another "
+                "vintage of the series. Pass a --series file naming the series "
+                "each total holds."
+            )
     return replace(
         chosen,
         series_ids={
-            name: renamed.get(name, series_id)
+            name: renamed[name].series if name in renamed else series_id
             for name, series_id in chosen.series_ids.items()
         },
-        forecast_series=tuple(
-            series_id
-            for series_id in chosen.forecast_series
-            if series_id not in old_ids - kept
-        ),
+        projected_inputs=chosen.projected_inputs - set(renamed),
         source=chosen.source
         + "; "
-        + ", ".join(
-            f"{name} holds {series_id} over {base_year}-{target_year}"
-            for name, series_id in sorted(renamed.items())
+        + "; ".join(
+            f"{name} holds {outturn.series} over {base_year}-{target_year} "
+            f"(policyengine-us {version}: {outturn.note})"
+            for name, outturn in sorted(renamed.items())
         ),
     )
 
@@ -1901,7 +2108,8 @@ def command_parser() -> argparse.ArgumentParser:
         default="census",
         help=(
             "'census' for the committed Census estimates (outturns), or the "
-            "path of an SSA Trustees population file (SSPopJul_TR<year>.csv)."
+            "path of an SSA Trustees population file listed, by digest, in "
+            "TRUSTEES_POPULATION_FILES (SSPopJul_TR2024.csv)."
         ),
     )
     series = parser.add_mutually_exclusive_group(required=True)
@@ -1952,15 +2160,19 @@ def command_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _check_vintage(args: argparse.Namespace) -> None:
+def _check_vintage(
+    args: argparse.Namespace, trustees: TrusteesPopulationFile | None
+) -> None:
     """Refuse a vintage the inputs cannot have.
 
     Census estimates are outturns published after the target year, so they
     are never a forecast made from the base year. policyengine-us parameters
     mix outturns with CBO projections made after the base year, so they are
-    neither realized nor a real-time forecast.
+    neither realized nor a real-time forecast. A Trustees population is a
+    projection, and a forecast only if its report (``trustees``, from the
+    file's checked digest) was published by the base year.
     """
-    if args.demographics == "census" and args.vintage == FORECAST:
+    if trustees is None and args.vintage == FORECAST:
         raise BackcastInputError(
             "Census demographics are outturns, not a forecast made from the base "
             "year; pass an SSA Trustees file published by the base year, or "
@@ -1971,37 +2183,82 @@ def _check_vintage(args: argparse.Namespace) -> None:
             "policyengine-us series and population mix outturns with projections "
             f"made after the base year; pass --vintage {MIXED}."
         )
-    if args.demographics != "census" and args.vintage == REALIZED:
+    if trustees is not None and args.vintage == REALIZED:
         raise BackcastInputError(
             "An SSA Trustees population is a projection, not an outturn; pass "
             f"--vintage {FORECAST} or {MIXED}."
         )
-    if args.demographics != "census" and args.vintage == FORECAST:
-        report = re.search(r"TR(\d{4})", Path(args.demographics).name)
-        if report is None:
-            raise BackcastInputError(
-                "A forecast needs the Trustees Report year in the population "
-                "file's name (SSPopJul_TR<year>.csv) to show it was published by "
-                "the base year."
-            )
-        if int(report.group(1)) > args.base_year:
-            raise BackcastInputError(
-                f"The {report.group(1)} Trustees Report was published after base "
-                f"year {args.base_year}, so its population is not a forecast made "
-                f"from it; pass --vintage {MIXED}."
-            )
+    if (
+        trustees is not None
+        and args.vintage == FORECAST
+        and trustees.report_year > args.base_year
+    ):
+        raise BackcastInputError(
+            f"The {trustees.report_year} Trustees Report ({trustees.name}) was "
+            f"published after base year {args.base_year}, so its population is "
+            f"not a forecast made from it; pass --vintage {MIXED}."
+        )
 
 
 _TRUSTEES_COLUMNS = ("Year", "Age", "M Tot", "F Tot")
 
 
-def check_trustees_population(path: str | Path) -> None:
-    """Refuse an SSA Trustees population file with gaps or bad counts.
+@dataclass(frozen=True)
+class TrusteesPopulationFile:
+    """An SSA Trustees population file this harness has checked.
 
-    Every year must carry each single age from 0 to the file's top age once,
-    with finite, non-negative male and female totals: a missing, repeated or
-    blank row would change the cells and the population growth unseen.
+    ``name`` and ``report_year`` come from SSA's URL for the file, not from
+    the local file's name. Every year from ``years[0]`` to ``years[1]``
+    carries single ages 0 to ``top_age`` and no others.
     """
+
+    name: str
+    report_year: int
+    years: tuple[int, int]
+    top_age: int
+    url: str
+
+
+_TR2024_JULY_SHA256 = "cb6ab96eba35554e92e279e839662106602078ba7ff0dfaa306a8a0ca5a919e5"
+
+#: SSA Trustees population files by sha256. Any other file is refused, since
+#: its report year, and so whether it was published by the base year, would
+#: rest on its name. Checked 2026-12-08 against the Internet Archive's capture
+#: of the URL (https://web.archive.org/web/20250406022301id_/ plus the URL):
+#: this digest, 16,160 rows, every year from 1941 to 2100 with ages 0 to 100.
+TRUSTEES_POPULATION_FILES: Mapping[str, TrusteesPopulationFile] = MappingProxyType(
+    {
+        _TR2024_JULY_SHA256: TrusteesPopulationFile(
+            name="SSPopJul_TR2024.csv",
+            report_year=2024,
+            years=(1941, 2100),
+            top_age=100,
+            url="https://www.ssa.gov/oact/HistEst/Population/2024/SSPopJul_TR2024.csv",
+        ),
+    }
+)
+
+
+def check_trustees_population(path: str | Path) -> TrusteesPopulationFile:
+    """The checked entry for an SSA Trustees population file.
+
+    The file's sha256 must be in :data:`TRUSTEES_POPULATION_FILES`, whose
+    entry, not the file's name, gives its report year. The file must then
+    carry exactly the entry's years, each with every single age from 0 to
+    the entry's top age once and no other, with finite, non-negative male
+    and female totals: a missing, repeated, truncated or blank row would
+    change the cells and the population growth unseen.
+    """
+    path = Path(path)
+    digest = _sha256(path)
+    entry = TRUSTEES_POPULATION_FILES.get(digest)
+    if entry is None:
+        raise BackcastInputError(
+            f"SSA population file {path} (sha256 {digest}) is not in "
+            "TRUSTEES_POPULATION_FILES, so its report year and coverage are "
+            "unchecked. Compare it with SSA's published file, then add its "
+            "digest, report year and coverage there."
+        )
     table = pd.read_csv(path)
     missing = sorted(set(_TRUSTEES_COLUMNS) - set(table.columns))
     if missing:
@@ -2020,13 +2277,28 @@ def check_trustees_population(path: str | Path) -> None:
         raise BackcastInputError(
             f"SSA population file {path} repeats rows, for example {repeated}."
         )
-    ages = range(0, int(keys["Age"].max()) + 1)
+    first, last = entry.years
+    found = sorted(set(keys["Year"]))
+    if found != list(range(first, last + 1)):
+        raise BackcastInputError(
+            f"SSA population file {path} has {len(found)} years from {min(found)} "
+            f"to {max(found)}; {entry.name} has every year from {first} to {last}."
+        )
+    ages = set(range(entry.top_age + 1))
     for year, group in keys.groupby("Year"):
-        absent = sorted(set(ages) - set(group["Age"]))
-        if absent or group["Age"].min() < 0:
+        present = set(group["Age"])
+        absent = sorted(ages - present)
+        if absent:
             raise BackcastInputError(
                 f"SSA population file {path} lacks ages {absent[:5]} in {year}."
             )
+        extra = sorted(present - ages)
+        if extra:
+            raise BackcastInputError(
+                f"SSA population file {path} has ages {extra[:5]} outside 0 to "
+                f"{entry.top_age} in {year}."
+            )
+    return entry
 
 
 def _sha256(path: Path) -> str:
@@ -2044,10 +2316,15 @@ def main(argv: list[str] | None = None) -> int:
     if output.exists() and any(output.iterdir()):
         raise BackcastInputError(f"Output directory {output} is not empty.")
     years = (args.base_year, args.target_year)
-    _check_vintage(args)
+    trustees = (
+        None
+        if args.demographics == "census"
+        else check_trustees_population(args.demographics)
+    )
+    _check_vintage(args, trustees)
     frame = read_us_base_frame(base, args.base_year)
     captures = load_captures()
-    if args.demographics == "census":
+    if trustees is None:
         population = census_population(read_capture(CENSUS_CAPTURE, captures))
         demographics = census_demographics(population)
         demographics_series = CENSUS_SERIES
@@ -2055,14 +2332,13 @@ def main(argv: list[str] | None = None) -> int:
     else:
         from microcosm.calibrate.static_aging import ssa_population_projection
 
-        check_trustees_population(args.demographics)
         demographics = ssa_population_projection(
             args.demographics,
             age_top=AGE_TOP,
             age_bands=dict(AGE_BANDS),
             age_column=AGE_CELL_COLUMN,
         )
-        demographics_series = SSA_TRUSTEES_SERIES_PREFIX + Path(args.demographics).name
+        demographics_series = SSA_TRUSTEES_SERIES_PREFIX + trustees.name
         counts = demographics.counts
         population_totals = {
             int(year): float(total)
@@ -2080,14 +2356,14 @@ def main(argv: list[str] | None = None) -> int:
     actuals = us_actuals(years, chronicle_facts=args.chronicle_facts, captures=captures)
     if args.series_from_engine:
         chosen = engine_outturn_identities(chosen, actuals, years)
+    projected = set(chosen.projected_inputs)
+    if trustees is not None:
+        projected.add(DEMOGRAPHICS_INPUT)
     if chosen.population is not None:
         population_totals = dict(chosen.population)
         population_series = str(chosen.population_series)
-    forecast_series = set(chosen.forecast_series)
-    if args.demographics != "census":
-        forecast_series.add(demographics_series)
-        if population_series == demographics_series:
-            forecast_series.add(population_series)
+    elif trustees is not None:
+        projected.add(POPULATION_INPUT)
     inputs = ProjectionInputs(
         demographics=demographics,
         population=population_totals,
@@ -2101,7 +2377,7 @@ def main(argv: list[str] | None = None) -> int:
         demographics_series=demographics_series,
         population_series=population_series,
         series_ids=dict(chosen.series_ids),
-        forecast_series=frozenset(forecast_series),
+        projected_inputs=frozenset(projected),
     )
     methods = us_methods(
         [m.strip() for m in args.methods.split(",") if m.strip()],
