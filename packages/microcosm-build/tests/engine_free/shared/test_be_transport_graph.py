@@ -35,13 +35,13 @@ def test_source_roster():
     ]
 
 
-def test_calibration_bindings_match_the_proposed_statbel_cells():
+def test_calibration_bindings_match_the_adopted_statbel_cells():
     references = _read("target_references")["target_references"]
     bindings = _read("calibration_bindings")
     assert bindings["schema_version"] == 1
     assert bindings["country"] == "be"
     assert bindings["method_card_row"] == "BE-MC6"
-    assert bindings["method_card_status"] == "proposed_pending_d1902"
+    assert bindings["method_card_status"] == "adopted_d3517"
     assert bindings["required_inputs"] == {"person": ["age", "sex", "region_nuts1"]}
     assert bindings["input_domains"] == {
         "person": {
@@ -83,15 +83,21 @@ def test_calibration_bindings_match_the_proposed_statbel_cells():
     )
 
 
-def test_solver_settings_stay_unset():
+def test_solver_settings_copy_nz_after_uniform_design_weights():
     settings = _read("calibration_settings")
-    assert set(settings) == {"version", "country", "reference_method_card", "status"}
     assert settings["version"] == 1
     assert settings["country"] == "be"
     reference_method_card = settings["reference_method_card"]
     assert reference_method_card["row"] == "BE-MC6"
-    assert reference_method_card["status"] == "proposed_pending_d1902"
+    assert reference_method_card["status"] == "adopted_d3517"
     assert "d3517" in reference_method_card["note"]
+    assert {name: settings[name] for name in settings["reasons"]} == {
+        "epochs": 3000,
+        "learning_rate": 0.15,
+        "mass": "free",
+        "max_weight_ratio": 4,
+        "weight_anchor": "design",
+    }
 
 
 @pytest.mark.parametrize(
@@ -231,13 +237,15 @@ def test_composes_through_export_with_test_receipt():
     create = graph.node("be.create")
     assert create.kernel == "transport.create@2"
     assert create.params["seed_stream"] == "be:takeup:v0"
+    assert create.params["weight_initialization"] == "uniform_source_household"
     prepared = graph.node("be.targets.prepare").outputs
     assert [item.column for item in prepared if item.dtype == "int64"] == ["people"]
     assert len([item for item in prepared if item.dtype == "bool"]) == 18
     calibrate = graph.node("be.calibrate")
     assert calibrate.mass == "free"
     assert calibrate.weights.mass == "free"
-    assert calibrate.params == {}
+    settings = _read("calibration_settings")
+    assert calibrate.params == {name: settings[name] for name in settings["reasons"]}
     for binding in bindings:
         rules = graph.node(f"be.rules.{binding['id']}")
         assert rules.kernel == "simulate.rules_by_ref@1"

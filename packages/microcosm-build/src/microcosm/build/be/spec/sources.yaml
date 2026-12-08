@@ -42,8 +42,7 @@ stage_manifest:
     Destination calibration uses Belgian administrative and national-accounts targets from
     sums of Chronicle facts; surveys are validation-only. chronicle_feed.json pins the
     Chronicle consumer artifact (B3), and axiom_rules_bindings.json pins the rulespec-be
-    commit and the engine (the artifact keeps its earlier role name,
-    rulespec_be_tree_unpinned). The diagnostic graph runs family-benefit rules and receipt
+    commit and the engine. The diagnostic graph runs family-benefit rules and receipt
     assignment. The method-card tripwire covers activation with unruled references.
     Executable Python belongs in shared runtimes. Publication remains private
     pending Max's decision in release_contract.json.
@@ -75,7 +74,7 @@ stages:
     format: json
     runtime_sha256_required: true
   - kind: public_parameter_reference
-    role: rulespec_be_tree_unpinned
+    role: rulespec_be_tree_pinned
     resource: axiom_rules_bindings.json
     format: json
   operations:
@@ -105,9 +104,8 @@ stages:
     PolicyEngine/chronicle consumer artifact by its facts, manifest and schema hashes (B3);
     the third names axiom_rules_bindings.json, which pins the TheAxiomFoundation/rulespec-be
     commit, the axiom-rules-engine commit and its wheel's SHA-256, and binds twelve
-    rulespec-be family-benefit modules by path and SHA-256 at that commit (the role keeps
-    its earlier name,
-    rulespec_be_tree_unpinned). Neither reference permits a latest/main fallback.
+    rulespec-be family-benefit modules by path and SHA-256 at that commit. Neither
+    reference permits a latest/main fallback.
     The graph's CREATE node selects the versioned donor profile, mass reference and benefit
     unit declaration. The family-benefit nodes select the pinned bindings, closure and receipt
     contract. The monetary conversion and quantile surfaces remain declarations for future

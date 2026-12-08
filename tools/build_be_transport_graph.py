@@ -55,11 +55,12 @@ CLOSURE = "axiom_input_closure"
 REGION = "belgium_family_benefits_region"
 FAMILY_BENEFITS = "be.family_benefits"
 TERMINAL = "be.terminal"
-COHORT_CITATION = "proposed, BE-MC10, pending Max's ruling on d3517"
-# Cut-offs use completed years on 1 January 2026: proposed, BE-MC10,
-# pending Max's ruling on d3517. Brussels and DG retain their older cohorts
-# at reform amounts. At the pinned defaults their age/status gates reach
-# up to age 24, consistent with the age range BE-MC7 uses.
+COHORT_CITATION = "BE-MC10 adopted (Max, 2026-12-07, d3517)"
+# Cut-offs use completed years on 1 January 2026. The Flemish article 210 §1
+# condition is treated as met and the Flemish and Walloon older cohorts
+# are excluded. Brussels and DG retain their older cohorts at reform
+# amounts. At the pinned defaults their age/status gates reach age 24,
+# consistent with BE-MC7.
 SCHEMES = (
     ("flanders_family_benefits", "BE2", "dutch", 7),
     ("brussels_family_benefits", "BE1", "brussels_bilingual", 25),
@@ -228,9 +229,18 @@ def calibration_nodes():
             mass="free",
             inputs=[slice_("household", (SOURCE_HOUSEHOLD_ID_COLUMN,))],
             weights={"entity": WEIGHT_ENTITY, "to_kind": "calibrated", "mass": "free"},
-            # No method-card row states epochs or learning_rate. Set both before
-            # calibration and make the solver's mass match the weight transition.
-            params={},
+            # Copy NZ's engineering settings on main after #1918 using the
+            # Belgian settings resource. No method-card row specifies them.
+            params={
+                name: select("calibration_settings", "value", name)
+                for name in (
+                    "epochs",
+                    "learning_rate",
+                    "mass",
+                    "max_weight_ratio",
+                    "weight_anchor",
+                )
+            },
             artifact_inputs=[edge("problem", "targets.problem")],
         ),
     ]
@@ -671,6 +681,10 @@ def evidence_nodes(graph, money, bindings, closure):
 
 
 def validate_rules(graph, assignment, money):
+    create = next(row for row in graph["nodes"] if row["id"] == "be.create")
+    if create["params"].get("weight_initialization") != "uniform_source_household":
+        raise ValueError("be.create must initialize uniform source-household weights.")
+
     declaration = validate_money_normalization(money)
     money_columns = set(money_column_rosters(declaration)) | {
         (item.entity, item.name) for item in CONCEPTS if item.unit is Unit.BASE_CURRENCY
@@ -995,6 +1009,7 @@ def documents():
                 "transport.create@2",
                 structural="create",
                 sources=[DONOR, FACTS],
+                citation="PolicyEngine/microcosm#1918 implements the design-weight remedy for BE-MC6, adopted by Max, 2026-12-07, d3517.",
                 params={
                     **donor_pin_params(),
                     "facts_source": FACTS,
@@ -1005,6 +1020,7 @@ def documents():
                     "country": "be",
                     "concept_schema_sha256": concept_schema_sha256(),
                     "seed_stream": "be:takeup:v0",
+                    "weight_initialization": "uniform_source_household",
                 },
             ),
             boundary("open", "create"),
@@ -1033,8 +1049,7 @@ def documents():
             "terminal": ["be.export.prepare", "be.package"],
         },
         "pending_outputs": [
-            "No Belgian method-card row states ordered Adam epochs or learning_rate. These settings stay unset and must be set before any calibration run, with the solver's mass parameter set to the weight transition's free.",
-            "Family benefits remain diagnostic at nominal reform amounts. The Flemish and Walloon older cohorts are excluded. Brussels and German-speaking older children stay in at reform amounts. Cohort cut-offs are proposed, BE-MC10, pending Max's ruling on d3517.",
+            "Family benefits remain diagnostic at nominal reform amounts. The Flemish and Walloon older cohorts are excluded. Brussels and German-speaking older children stay in at reform amounts. BE-MC10 was adopted by Max, 2026-12-07, d3517.",
             "The export projects no money columns while Belgian money methods remain pending.",
         ],
     }

@@ -639,12 +639,10 @@ def test_documents_are_value_free_uniquely_named_and_registered():
             for row in rows:
                 if row["metadata"]["activation_status"] != "active":
                     assert row["metadata"]["parking_reason"].strip(), row["name"]
-                # Max ruled BE-MC12 under d1902; every other row waits.
-                expected = (
-                    "adopted_d1902"
-                    if row["metadata"]["method_card_row"] == "BE-MC12"
-                    else "proposed_pending_d1902"
-                )
+                expected = {
+                    "BE-MC6": "adopted_d3517",
+                    "BE-MC12": "adopted_d1902",
+                }.get(row["metadata"]["method_card_row"], "proposed_pending_d1902")
                 assert row["metadata"]["method_card_status"] == expected, row["name"]
 
 
@@ -2306,9 +2304,7 @@ def test_only_demography_and_commune_support_are_active():
         for row in _rows("calibration")
         if row["metadata"]["contract_target_id"]
         == "statbel_population_by_region_sex_age"
-    } == dict.fromkeys(
-        _DEMOGRAPHY_NAMES, ("active", "BE-MC6", "proposed_pending_d1902")
-    )
+    } == dict.fromkeys(_DEMOGRAPHY_NAMES, ("active", "BE-MC6", "adopted_d3517"))
 
 
 def test_every_parked_row_refuses_direct_compilation():
@@ -2441,7 +2437,13 @@ def test_tripwire_bites_on_unruled_rows():
         return spec
 
     demography = sorted(("target_references", name) for name in _DEMOGRAPHY_NAMES)
+    # The packaged rows carry Max's d3517 ruling, so each unruled case sets
+    # its status explicitly.
     spec = with_receipts()
+    validate_transport_activation(spec)
+    assert _unruled_rows_if_activatable(spec) == []
+
+    spec = with_receipts(method_card_status="proposed_pending_d1902")
     validate_transport_activation(spec)
     assert _unruled_rows_if_activatable(spec) == demography
 

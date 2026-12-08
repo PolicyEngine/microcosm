@@ -7,9 +7,8 @@ B.1 checks, the counts behind the quantile surfaces) and every exclusion,
 quantile_surfaces.json holds BE-MC3's band documents, and money_normalization.json
 holds BE-MC3's donor money declaration. Max adopted BE-MC0 (the 2026 policy
 year, with facts rolled forward by FPB ratio pairs) and BE-MC12 (the commune
-geography) under d1902; every other choice that shapes numbers (BE-MC3 to
-BE-MC6) is still a proposal awaiting his ruling. Nothing here publishes a
-number, and Belgium stays inactive.
+geography) under d1902. BE-MC6 was adopted (Max, 2026-12-07, d3517).
+BE-MC3 to BE-MC5 are still proposals awaiting his ruling.
 
 ``--pin-feed SOURCE_COMMIT`` rewrites ``chronicle_feed.json`` from the loaded
 artifact's verified identity before generating; use it only when Chronicle
@@ -42,9 +41,11 @@ SPEC = (
 )
 POLICY_YEAR = 2026
 METHOD_CARD_STATUS = "proposed_pending_d1902"
-# Card rows Max has ruled, with the status their rows carry (d1902,
-# 2026-11-28). Every other row keeps METHOD_CARD_STATUS until its ruling.
-RULED_CARD_ROWS = {"BE-MC12": "adopted_d1902"}
+# Every other card row keeps METHOD_CARD_STATUS until its ruling.
+RULED_CARD_ROWS = {
+    "BE-MC6": "adopted_d3517",  # Max, 2026-12-07, d3517
+    "BE-MC12": "adopted_d1902",  # Max, 2026-11-28, d1902
+}
 REGIONS = {
     "BE1": "Brussels-Capital Region",
     "BE2": "Flemish Region",
@@ -2823,12 +2824,13 @@ def build_reference_documents(artifact, *, package_dir=SPEC):
             "Belgian calibration references (reference set calibration), generated "
             "by tools/generate_be_target_references.py from the pinned Chronicle be "
             "feed. Selectors only: no observation is carried. The 18 BE-MC6 demography "
-            "rows target Statbel's 1 January 2026 population directly. Every other "
-            "row rolls a 2023-2025 fact to 2026 by a "
+            "rows target Statbel's 1 January 2026 population directly. BE-MC6 was "
+            "adopted (Max, 2026-12-07, d3517). Every other row rolls a 2023-2025 "
+            "fact to 2026 by a "
             "declared FPB June 2026 ratio pair or stays parked with a named reason. "
             "The roll-forward to the 2026 policy year is BE-MC0, adopted by Max under "
-            "d1902. Each row's own card choice (BE-MC3 to BE-MC6) keeps its proposed "
-            "pending d1902 label and is now asked under d3517. Belgium stays inactive."
+            "d1902. The open choices (BE-MC3 to BE-MC5) keep their proposed "
+            "pending d1902 labels."
         ),
         "precal": "Belgian pre-calibration references: Statbel commune population on 1 January 2025 as the atomic geography support mass, unaged (support shares), and BE-MC3's two quantile surfaces (B4a, quantile_surfaces.json). The wage surface is RSZ/ONSS T17's five known-pay daily-wage classes of employees at the end of 2026-Q1, each the sum of its 24 age and sex cells, parked until a wage quantile map reads them. The legal-pension surface is SFPD's 26 amount bands of January 2025, parked until shared rank_only support lands. Identity and sums only; no observation is carried.",
         "holdout": "Belgian held-out references: compared with the model, never fitted. No calibration-side node may read this resource. Every row is parked until its measure has a producer; JRC's EUROMOD-BE statistics are deferred while d1822 is open.",
@@ -3049,7 +3051,7 @@ def _inventory(inventory, pairs, documents, feed_pin, members, communes, surface
         "generated_by": "tools/generate_be_target_references.py",
         "feed_identity": feed_pin,
         "policy_year": POLICY_YEAR,
-        "method_card_status": "BE-MC0 and BE-MC12 adopted under d1902; BE-MC3 to BE-MC6 proposed and still pending; nothing publishes a number",
+        "method_card_status": "BE-MC0 and BE-MC12 adopted under d1902. BE-MC6 adopted (Max, 2026-12-07, d3517). BE-MC3 to BE-MC5 are proposed and still pending.",
         "reference_counts": counts,
         "regions": list(REGIONS),
         "age_bands": list(AGE_BANDS),

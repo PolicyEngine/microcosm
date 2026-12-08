@@ -29,6 +29,7 @@
         "populace_us_donor",
         "be_chronicle_facts"
       ],
+      "citation": "PolicyEngine/microcosm#1918 implements the design-weight remedy for BE-MC6, adopted by Max, 2026-12-07, d3517.",
       "params": {
         "donor_source": "populace_us_donor",
         "donor_sha256": {
@@ -80,7 +81,8 @@
         },
         "country": "be",
         "concept_schema_sha256": "5a55669d0447a686692911a6327ae298f19741dde29559f2654a75807878a141",
-        "seed_stream": "be:takeup:v0"
+        "seed_stream": "be:takeup:v0",
+        "weight_initialization": "uniform_source_household"
       }
     },
     {
@@ -573,7 +575,43 @@
         "to_kind": "calibrated",
         "mass": "free"
       },
-      "params": {},
+      "params": {
+        "epochs": {
+          "resource": "calibration_settings",
+          "path": [
+            "epochs"
+          ],
+          "encoding": "value"
+        },
+        "learning_rate": {
+          "resource": "calibration_settings",
+          "path": [
+            "learning_rate"
+          ],
+          "encoding": "value"
+        },
+        "mass": {
+          "resource": "calibration_settings",
+          "path": [
+            "mass"
+          ],
+          "encoding": "value"
+        },
+        "max_weight_ratio": {
+          "resource": "calibration_settings",
+          "path": [
+            "max_weight_ratio"
+          ],
+          "encoding": "value"
+        },
+        "weight_anchor": {
+          "resource": "calibration_settings",
+          "path": [
+            "weight_anchor"
+          ],
+          "encoding": "value"
+        }
+      },
       "artifact_inputs": [
         {
           "name": "problem",
@@ -657,7 +695,7 @@
         "references": "{\"target_references\":[]}",
         "references_sha256": "54053d97b387a8faf8faae72ada5adda2c7908722ad3839a2bbb409d62aa2d77"
       },
-      "citation": "proposed, BE-MC10, pending Max's ruling on d3517"
+      "citation": "BE-MC10 adopted (Max, 2026-12-07, d3517)"
     },
     {
       "id": "be.family_benefits.outside_regional_selectors",
@@ -686,7 +724,7 @@
         "references": "{\"target_references\":[]}",
         "references_sha256": "54053d97b387a8faf8faae72ada5adda2c7908722ad3839a2bbb409d62aa2d77"
       },
-      "citation": "proposed, BE-MC10, pending Max's ruling on d3517"
+      "citation": "BE-MC10 adopted (Max, 2026-12-07, d3517)"
     },
     {
       "id": "be.family_benefits.national_selector",
@@ -712,7 +750,7 @@
         "references": "{\"target_references\":[]}",
         "references_sha256": "54053d97b387a8faf8faae72ada5adda2c7908722ad3839a2bbb409d62aa2d77"
       },
-      "citation": "proposed, BE-MC10, pending Max's ruling on d3517"
+      "citation": "BE-MC10 adopted (Max, 2026-12-07, d3517)"
     },
     {
       "id": "be.family_benefits.region",
@@ -2950,8 +2988,7 @@
     ]
   },
   "pending_outputs": [
-    "No Belgian method-card row states ordered Adam epochs or learning_rate. These settings stay unset and must be set before any calibration run, with the solver's mass parameter set to the weight transition's free.",
-    "Family benefits remain diagnostic at nominal reform amounts. The Flemish and Walloon older cohorts are excluded. Brussels and German-speaking older children stay in at reform amounts. Cohort cut-offs are proposed, BE-MC10, pending Max's ruling on d3517.",
+    "Family benefits remain diagnostic at nominal reform amounts. The Flemish and Walloon older cohorts are excluded. Brussels and German-speaking older children stay in at reform amounts. BE-MC10 was adopted by Max, 2026-12-07, d3517.",
     "The export projects no money columns while Belgian money methods remain pending."
   ]
 }
