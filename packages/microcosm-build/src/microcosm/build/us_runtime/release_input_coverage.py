@@ -240,6 +240,12 @@ POST_REFERENCE_ECPS_REQUIRED_INPUTS = frozenset(
         "detailed_industry_recode",
         "major_industry_recode",
         "worked_last_year",
+        # PolicyEngine/microcosm#1068: public DB pension leaves split from
+        # private pensions using ASEC PEN_SC1/PEN_SC2 and PEN_VAL1/PEN_VAL2.
+        # Hard requirements so no national default can silently drop public
+        # pensions back to zero.
+        "taxable_public_pension_income",
+        "tax_exempt_public_pension_income",
     }
 )
 

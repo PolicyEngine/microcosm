@@ -271,6 +271,8 @@ _DONOR_COMBINED_COMPONENTS: Mapping[str, tuple[str, ...]] = {
     _RETIREMENT_FEATURE: (
         "taxable_private_pension_income",
         "tax_exempt_private_pension_income",
+        "taxable_public_pension_income",
+        "tax_exempt_public_pension_income",
         "taxable_ira_distributions",
     ),
     _INVESTMENT_FEATURE: (
@@ -607,6 +609,7 @@ _DECLARED_ACS_TRANSFER_TARGET_FAMILIES: dict[str, dict[str, tuple[str, ...]]] = 
             "over_the_counter_health_expenses",
             "stock_assets",
             "tax_exempt_private_pension_income",
+            "tax_exempt_public_pension_income",
             "unemployment_compensation",
             "veterans_benefits",
         ),
