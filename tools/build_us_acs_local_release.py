@@ -169,7 +169,9 @@ from microcosm.build.gate_battery import EvidenceContext
 from microcosm.build.program_telemetry import program_telemetry
 from microcosm.build.resource_plan import (
     BatchSize,
+    HouseholdLimit,
     InvocationPlans,
+    SampleSize,
     invocation_plans,
     read_invocation_plans,
     resource_plan,
@@ -297,6 +299,7 @@ from microcosm.build.us_runtime.snap_discretionary_exemption import (
 from microcosm.build.us_runtime.ssi_disability_criteria import (
     SIPP_2023_SSI_DISABILITY_DONOR_SHA256,
 )
+from microcosm.data import build_checks
 from microcosm.data.build_folder_manifests import (
     publication_commands,
     rewrite_release_dir,
@@ -356,8 +359,10 @@ LEGACY_STAGING_REFRESH_RECIPE = (
 #: ``totals`` keeps only the specs whose ``target_role`` is not
 #: ``soi_fiscal_distribution`` -- on the pinned feed, ACA premium tax credit
 #: rows and no state AGI, income-tax or EITC total. ``full`` keeps every
-#: state-bearing spec, including the congressional-district file, with both
-#: vintages of each state concept. Both are explicit opt-ins.
+#: state-bearing spec, including the congressional-district file; its district
+#: rows nest in the Historic Table 2 state row, as in ``state_cd`` (the parent
+#: of a district row is that row on every surface, microcosm#1760). Both are
+#: explicit opt-ins.
 #:
 #: ``state_cd`` (explicit opt-in) binds the congressional-district file's
 #: district rows on top of ``state``, keeping one vintage per state concept:
@@ -2962,13 +2967,19 @@ def _require_pro_rata_populations(targets: list[dict]) -> None:
 def do_materialize(args) -> None:
     from scipy import sparse
 
+    from microcosm.build.us_runtime import target_nesting
+
+    # microcosm#1760: the shared cross-grain operator makes the district and
+    # county share rows. Record its own receipt of each pass from here on.
+    nesting_receipts = target_nesting.start_nesting_receipts()
     families = [item.strip() for item in args.families.split(",") if item.strip()]
     geographies = [item.strip() for item in args.geographies.split(",") if item.strip()]
     holdout_fraction = _cd_holdout_fraction(args)
     if holdout_fraction and args.soi_mode != SOI_MODE_STATE_CD:
         raise SystemExit(
             f"--cd-holdout-fraction {holdout_fraction} needs --soi-mode "
-            f"{SOI_MODE_STATE_CD}; no other surface binds district SOI targets."
+            f"{SOI_MODE_STATE_CD}; no other surface scores held-out district "
+            "SOI targets."
         )
     started = time.time()
     if args.feed_sha256:
@@ -3196,6 +3207,9 @@ def do_materialize(args) -> None:
             indent=2,
         )
     )
+    # A receipt only: no stage reads it and the run identity does not hold it.
+    target_nesting.write_nesting_receipts(args.checkpoint_dir, nesting_receipts)
+    target_nesting.stop_nesting_receipts()
     log(f"materialize stage complete, peak RSS {rss():.2f}GB")
 
 
@@ -3778,6 +3792,10 @@ def load_checkpoint_surface(checkpoint_dir: Path, identity: dict | None = None):
             f"materialize with the current tool. {error}"
         ) from error
     roles = json.loads(roles_path.read_text())
+    # Targets written before microcosm#1760 name their parent, their value
+    # before and their factor under keys that this code does not read.
+    cd_surface.refuse_targets_of_older_code(registry.specs, where=registry_path.name)
+    cd_surface.refuse_targets_of_older_code(roles, where=TARGET_ROLES_FILENAME)
     matrix = cd_surface.load_target_matrix(matrix_path)
     frame, design_weights = load_lean_frame(checkpoint_dir / "target_frame_lean.h5")
     n_households = frame.n("household")
@@ -6526,7 +6544,16 @@ def state_cd_reviewed_limitations(materialize_rss: dict) -> list[dict]:
 
     if materialize_rss.get("soi_mode") != SOI_MODE_STATE_CD:
         return []
+    from microcosm.build.us_runtime.fiscal_targets import (
+        US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES,
+    )
+
     surface = materialize_rss.get("soi_surface") or {}
+    # A receipt of older code names its factors under another field, and the
+    # limitation below would record nothing for them.
+    cd_surface.refuse_surface_receipt_of_older_code(
+        surface, where="materialize_rss.json (soi_surface)"
+    )
     holdout = materialize_rss.get("cd_holdout") or {}
     excluded = surface.get("excluded_cd_states") or {}
     exclusion = (
@@ -6564,22 +6591,24 @@ def state_cd_reviewed_limitations(materialize_rss: dict) -> list[dict]:
             "id": "cd_soi_one_vintage_per_state_concept",
             "status": "reviewed_construction",
             "reason": surface.get("vintage_rule_description"),
-            "rebase_factor_by_measure": surface.get("rebase_factor_by_measure"),
-            "level_bridges": surface.get("level_bridges"),
-            "level_bridge_factor_by_measure": surface.get(
-                "level_bridge_factor_by_measure"
-            ),
+            "factor_by_measure": surface.get("factor_by_measure"),
+            "paired_measure_ids": surface.get("paired_measure_ids"),
             "dropped": surface.get("dropped"),
             "calibration_blocker": False,
         },
         {
-            "id": "cd_soi_defective_district_columns_excluded",
+            "id": "cd_soi_deferred_district_measures",
             "status": "reviewed_exclusion",
             "reason": (
-                "District-file measures that read the wrong IRS column are "
-                "off the surface at both geographies (microcosm#1038)."
+                "District-file measures whose district rows would be new "
+                "targets, or that bind no variable under their id, compile to "
+                "no target: new in the district file at Chronicle 13294b93, "
+                "read from the right IRS column since then (microcosm#1038), "
+                "or renamed there. Each entry gives its reason."
             ),
-            "measures": surface.get("defective_cd_file_measures"),
+            "measures": dict(
+                sorted(US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES.items())
+            ),
             "calibration_blocker": False,
         },
         {
@@ -7429,6 +7458,7 @@ def do_finalize(args) -> None:
     roles_path = args.checkpoint_dir / TARGET_ROLES_FILENAME
     if roles_path.is_file():
         targets = json.loads(roles_path.read_text())
+        cd_surface.refuse_targets_of_older_code(targets, where=TARGET_ROLES_FILENAME)
     elif registry_path.is_file():
         registry = TargetRegistry.from_json(registry_path)
         targets = [
@@ -8864,6 +8894,18 @@ def do_package(
             "The packaged H5 no longer matches the hours_worked_signal artifact "
             "binding. Re-run --stage qa and --stage finalize against stable bytes."
         )
+    # The release contract runs here, its data checks included (the check
+    # results in gate_summary.json, the stored inputs and the SPM measurement),
+    # and the build manifest records that it did, so upload runs the upload
+    # checks only. A refusal leaves no package result and no publish commands;
+    # the release directory stays, without the record, so upload refuses it
+    # too, and it must be removed before the stage runs again into this --out.
+    for contract_warning in build_checks.complete_build_checks(
+        release_dir,
+        command="tools/build_us_acs_local_release.py",
+        artifact_root=artifact_root,
+    ):
+        log(f"warning: release contract: {contract_warning}")
 
     result = {
         "release_id": US_LOCAL_RELEASE_ID,
@@ -8930,8 +8972,9 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "is Build O's contract: every state-geography SOI spec outside "
             "the congressional-district file. 'totals' drops every "
             "soi_fiscal_distribution spec (no state AGI, income-tax or EITC "
-            "total); 'full' keeps every state-bearing spec, both vintages "
-            "of each state concept included. 'state_cd' adds the district "
+            "total); 'full' keeps every state-bearing spec, with the "
+            "district file's district rows nested in the Historic Table 2 "
+            "state row as in 'state_cd'. 'state_cd' adds the district "
             "file's district rows to 'state' with one vintage per state "
             "concept, and holds a hash-assigned block of them out. "
             "'state_county' adds county shares of the state SOI targets "
@@ -9469,17 +9512,98 @@ def _legacy_district_ess_verdict(entry: dict) -> LegacyVerdict:
     return LegacyVerdict.from_failures(district_ess_collapse_failures(entry))
 
 
+def _checkpoint_sample(checkpoint_dir: Path) -> tuple[bool, SampleSize | None]:
+    """Whether the checkpoint's run identity says what materialize drew, and
+    the sample it drew (``None`` for the whole staging frame). A checkpoint
+    from before development rungs records no sampling and is full-size. An
+    identity that cannot be read says nothing: the stage refuses it later."""
+    try:
+        identity = _load_json(checkpoint_dir / "run_identity.json")
+    except (OSError, ValueError):
+        return False, None
+    if not isinstance(identity, dict) or not identity:
+        return False, None
+    sampling = identity.get("sampling")
+    if not isinstance(sampling, dict) or not sampling.get("sampled"):
+        return True, None
+    try:
+        households = sampling.get("households")
+        return True, SampleSize(
+            fraction=float(sampling["sample_fraction"]),
+            households=households if isinstance(households, int) else None,
+        )
+    except (KeyError, TypeError, ValueError):
+        return False, None
+
+
+def _staging_household_cap(args: argparse.Namespace) -> int | None:
+    """The household cap the staging file was built with
+    (``tools/build_us_acs_multispine_base.py --max-households``), as its
+    summary's ``orchestration.max_households`` records it.
+
+    ``None`` for an uncapped staging file, and for a summary that is missing,
+    unreadable or records no cap: package refuses those
+    (:func:`_require_uncapped_staging`), but materialize, calibrate, qa and
+    finalize run on them, and what they read is not known here.
+    """
+    try:
+        summary = _load_json(_staging_summary_path(args))
+    except (OSError, ValueError):
+        return None
+    orchestration = summary.get("orchestration") if isinstance(summary, dict) else None
+    cap = (
+        orchestration.get("max_households") if isinstance(orchestration, dict) else None
+    )
+    if isinstance(cap, bool) or not isinstance(cap, int):
+        return None
+    return cap
+
+
+def _local_resource_plan(
+    args: argparse.Namespace, budget: host_resources.ResourceBudget
+) -> dict[str, object]:
+    """This invocation's resource plan (tracker task 1.8 · 4). A run at a
+    reduced size records it, so the per-stage cost model keeps its figures
+    apart from full-size runs' (tracker task 2.6 · 1):
+
+    - a run that materializes draws at its own ``--sample-fraction``, and how
+      many households that is is not known until materialize draws them;
+    - a run of later stages only (calibrate, qa, finalize, package) works on
+      the households an earlier materialize drew, so it records the fraction
+      and households its checkpoint's run identity records, whatever its own
+      ``--sample-fraction`` says;
+    - a run on a staging file built with ``--max-households`` records that
+      cap, which its staging summary holds, whatever its stages: every stage
+      works on households drawn from that file.
+    """
+    sample: SampleSize | None
+    known = False
+    if "materialize" not in args.stages:
+        known, sample = _checkpoint_sample(args.checkpoint_dir)
+    if not known:
+        fraction = args.sample_fraction
+        sample = (
+            None if fraction is None or fraction >= 1 else SampleSize(fraction=fraction)
+        )
+    cap = _staging_household_cap(args)
+    return resource_plan(
+        budget,
+        options=args,
+        batch_size=BatchSize("--hh-chunk", args.hh_chunk),
+        sample=sample,
+        household_limit=(
+            None if cap is None else HouseholdLimit("staging --max-households", cap)
+        ),
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     # This invocation's resource plan (tracker task 1.8 · 4): its telemetry
     # run's first event carries it, and the checkpoint directory keeps it,
     # with the stages this invocation finished, beside the other invocations'
     # for the package stage's manifests.
-    plan = resource_plan(
-        host_resources.report_resource_budget(args),
-        options=args,
-        batch_size=BatchSize("--hh-chunk", args.hh_chunk),
-    )
+    plan = _local_resource_plan(args, host_resources.report_resource_budget(args))
     with program_telemetry(
         pipeline=TELEMETRY_PIPELINE,
         resource_plan=plan,

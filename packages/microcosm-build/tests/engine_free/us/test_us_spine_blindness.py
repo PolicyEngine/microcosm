@@ -332,6 +332,9 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # 2020 tract/county -> 2023 county-equivalent metadata and its gate;
         # writes calibration geography only, no population treatment.
         "county_vintage.py",
+        # The US nesting declarations of the shared cross-grain operator
+        # (microcosm#1760): a typed read of a packaged JSON file.
+        "cross_grain_declarations.py",
         # Household location v1 (#696): one block per household within its
         # finest source geography; every geography derives from the block.
         # Reached by the stacked pool under --location-rule block_v1 and
@@ -373,6 +376,11 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # policyengine-us; reads no frame and treats no population.
         "household_pass_inputs.py",
         "h5_io.py",  # US artifact I/O; no population treatment.
+        # Household batches kept in files with the SHA-256 of their bytes, for
+        # the release's pooled passes (post-export scoring, target
+        # compilation); pickles and reads back batch frames another module
+        # selected, reads no column and treats no population.
+        "household_batch_files.py",
         # Household batches for the release's policyengine-us passes: the
         # partition, the frame checks, the population-aggregate refusal and
         # engine release; reads no spine or support-channel column and applies
@@ -410,6 +418,8 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # and the reforms they carry; reads no frame and treats no population.
         "post_export_requests.py",
         "pregnancy.py",
+        # Pinned-archive sidecar restore (PEN_VAL1/PEN_VAL2); no population treatment.
+        "pension_source.py",
         # Pinned-archive sidecar restore (PAW_TYP); no population treatment.
         "public_assistance_type_source.py",
         "puf_aggregate_records.py",
@@ -500,9 +510,17 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         "take_up.py",
         "take_up_contract.py",
         "target_aging.py",
+        # The units, worker plan and worker entry points of the release's
+        # target compilation in the shared worker pool; reads no frame and
+        # treats no population.
+        "target_compilation_pool.py",
         # Calibration loss weights computed from target specs alone; reads no
         # frame and treats no population.
         "target_loss_weights.py",
+        # Target nesting across geography levels on the shared cross-grain
+        # operator (microcosm#1760): reads target specs and facts only, no
+        # frame and no population.
+        "target_nesting.py",
         # Names and loads the declared US target sets (us/spec/target_sets.yaml);
         # selects target specs only, reads no frame and treats no population.
         "target_sets.py",
@@ -3913,8 +3931,11 @@ def test_pool_build_tool_import_graph_is_source_spine_blind() -> None:
         # battery the pool runs in shadow beside its gates (#1585 item 11).
         # 87 adds sipp_december_person_rows.py, the shared SIPP person-file
         # read that sipp_financial_assets.py now builds its donor from.
-        assert len(runtime_graph) == 87, (
-            f"{tool.name} must reach the pinned 87-module runtime graph; "
+        # 88 adds pension_source.py, the ASEC PEN_SC1/2 + PEN_VAL1/2 pension
+        # sidecar that cps_carried.py splits public and private pensions from
+        # (#1068).
+        assert len(runtime_graph) == 88, (
+            f"{tool.name} must reach the pinned 88-module runtime graph; "
             f"reached {len(runtime_graph)}"
         )
         assert not missing_modules, (

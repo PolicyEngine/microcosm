@@ -1674,6 +1674,7 @@ UK_CERTIFICATION_PART_FILES = {
     "release_cut": "release_cut_gates.json",
 }
 UK_CERTIFICATION_SCORE_RECEIPT_FILE = "score_vs_reference.json"
+UK_CERTIFICATION_REFORM_VALIDATION_FILE = "reform_validation.json"
 UK_RELEASE_CERTIFICATION_FILE = "release_certification.json"
 
 
@@ -1682,9 +1683,9 @@ def _uk_national_certification(
 ) -> dict:
     """The green certification of a national fixture directory's files.
 
-    It records each part report's and the score receipt's SHA-256 from the
-    local bytes, and names the release manifest's national dataset as the
-    candidate.
+    It records each part report's, the score receipt's and the reform
+    validation's SHA-256 from the local bytes, and names the release
+    manifest's national dataset as the candidate.
     """
 
     release = json.loads((directory / "release_manifest.json").read_text())
@@ -1699,6 +1700,9 @@ def _uk_national_certification(
             for part, filename in UK_CERTIFICATION_PART_FILES.items()
         },
         score_receipt_sha256=score_receipt_sha256,
+        reform_validation_sha256=_sha256(
+            directory / UK_CERTIFICATION_REFORM_VALIDATION_FILE
+        ),
         candidate_filename=dataset["path"],
         candidate_sha256=dataset["sha256"],
     )
@@ -1715,6 +1719,7 @@ def _write_uk_national_certification(directory: Path, certification: dict) -> No
         UK_RELEASE_CERTIFICATION_FILE,
         *UK_CERTIFICATION_PART_FILES.values(),
         UK_CERTIFICATION_SCORE_RECEIPT_FILE,
+        UK_CERTIFICATION_REFORM_VALIDATION_FILE,
     ):
         entry = release["artifacts"].setdefault(
             Path(filename).stem,
@@ -1753,6 +1758,9 @@ def _write_uk_national_release_dir(tmp_path: Path) -> Path:
     )
     (national / UK_CERTIFICATION_SCORE_RECEIPT_FILE).write_text(
         json.dumps({"fixture": "score"})
+    )
+    (national / UK_CERTIFICATION_REFORM_VALIDATION_FILE).write_text(
+        json.dumps({"fixture": "reform_validation"})
     )
     _write_uk_national_certification(national, _uk_national_certification(national))
     return to_build_folder_layout(national, build=UK_NATIONAL_BUILD)
@@ -2866,6 +2874,48 @@ def test_uk_national_release_requires_recorded_evidence_files(tmp_path: Path) ->
         validate_release_dir(directory)
 
 
+def test_uk_national_release_requires_the_reform_validation(tmp_path: Path) -> None:
+    directory = _write_uk_national_release_dir(tmp_path)
+    (directory / "reform_validation.json").unlink()
+
+    with pytest.raises(ReleaseContractError, match="missing 'reform_validation.json'"):
+        validate_release_dir(directory)
+
+
+def test_uk_national_release_binds_the_reform_validation_bytes(tmp_path: Path) -> None:
+    directory = _write_uk_national_release_dir(tmp_path)
+    (directory / "reform_validation.json").write_text(
+        json.dumps({"fixture": "rescored"})
+    )
+
+    with pytest.raises(
+        ReleaseContractError,
+        match=r"does not match the certification's reform_validation\.sha256",
+    ):
+        validate_release_dir(directory)
+
+
+def test_uk_release_certification_names_the_reform_validation() -> None:
+    certification = _green_uk_certification()
+    del certification["reform_validation"]
+    assert any(
+        "exactly the certification fields" in line
+        for line in _certification_failures(certification)
+    )
+    for broken in (
+        {"filename": "reforms.json"},
+        {"reform_ids": []},
+        {"reform_ids": ["uk_basic_rate_plus_1p", 7]},
+        {"extra": True},
+    ):
+        certification = _green_uk_certification()
+        certification["reform_validation"].update(broken)
+        assert any(
+            "reform_validation must name" in line
+            for line in _certification_failures(certification)
+        ), broken
+
+
 def test_uk_national_release_refuses_unbindable_score_digest(
     tmp_path: Path,
 ) -> None:
@@ -2901,7 +2951,7 @@ def test_uk_national_certification_needs_no_signature(
     directory = _write_uk_national_release_dir(tmp_path)
     certification = json.loads((directory / "release_certification.json").read_text())
     certification.pop("attestation", None)
-    certification["schema_version"] = 3
+    certification["schema_version"] = 4
     failures: list[str] = []
 
     contract._check_uk_release_certification(
@@ -2951,6 +3001,7 @@ def test_uk_national_certification_names_the_manifest_dataset(
         "terminal_gates.json",
         "release_cut_gates.json",
         "score_vs_reference.json",
+        "reform_validation.json",
     ],
 )
 def test_uk_national_manifest_lists_each_certified_file(
@@ -6007,10 +6058,11 @@ def _green_uk_certification(
     diagnostics_sha256: str = "c" * 64,
     part_shas: dict[str, str] | None = None,
     score_receipt_sha256: str = "d" * 64,
+    reform_validation_sha256: str = "e" * 64,
     candidate_filename: str = "microcosm_uk_2024.h5",
     candidate_sha256: str = "b" * 64,
 ) -> dict:
-    """A schema-3 certification: no ``attestation`` block, no signature."""
+    """A schema-4 certification: no ``attestation`` block, no signature."""
     parts = {}
     for part_name, scope in contract._UK_CERTIFICATION_PART_SCOPES.items():
         parts[part_name] = {
@@ -6028,7 +6080,7 @@ def _green_uk_certification(
             "statuses": {"passed": len(scope)},
         }
     return {
-        "schema_version": 3,
+        "schema_version": 4,
         "kind": "uk_release_certification",
         "country": "uk",
         "release_id": release_id,
@@ -6087,6 +6139,11 @@ def _green_uk_certification(
         "score_receipt": {
             "filename": "score_vs_reference.json",
             "sha256": score_receipt_sha256,
+        },
+        "reform_validation": {
+            "filename": "reform_validation.json",
+            "sha256": reform_validation_sha256,
+            "reform_ids": ["uk_basic_rate_plus_1p", "uk_vat_standard_rate_plus_1pp"],
         },
         "exclusions_evaluated_on": "2026-08-27",
         "shippable": True,
@@ -6242,9 +6299,9 @@ def test_uk_release_certification_refusals() -> None:
             restarted_from,
         )
     certification = _green_uk_certification()
-    certification["schema_version"] = 2
+    certification["schema_version"] = 3
     assert any(
-        "schema_version must be the integer 3" in line
+        "schema_version must be the integer 4, got 3" in line
         for line in _certification_failures(certification)
     )
 
@@ -6263,7 +6320,7 @@ def test_a_schema_2_certification_is_refused_by_its_schema() -> None:
         "signature": "b" * 64,
     }
     assert any(
-        "schema_version must be the integer 3, got 2" in line
+        "schema_version must be the integer 4, got 2" in line
         for line in _certification_failures(certification)
     )
 
@@ -7049,6 +7106,58 @@ def test_property_the_manifest_block_is_the_verdict_for_the_pinned_bytes() -> No
         assert block["dataset_sha256"] == dataset_sha256
 
     check()
+
+
+def test_upload_leaves_the_us_data_checks_to_the_build(release_dir: Path) -> None:
+    """A build whose own checks ran when it finished (US certification, for
+    a US national build) is uploaded on the contract's upload checks alone:
+    the required files, manifests that agree and SHA-256 values that match.
+    The critical-target set, source coverage and stored-input checks are the
+    build's (``data_checks=False``)."""
+    _breach_critical_target(release_dir)
+    coverage = _source_coverage_diagnostics()
+    coverage["gate"] = {
+        "name": "us_source_coverage",
+        "passed": False,
+        "failures": ["a hard target family has no source"],
+    }
+    _write_json_and_refresh_manifest_hash(
+        release_dir,
+        filename=US_SOURCE_COVERAGE_DIAGNOSTICS_FILE,
+        artifact_key="us_source_coverage",
+        payload=coverage,
+    )
+
+    with pytest.raises(ReleaseContractError) as refused:
+        validate_release_dir(release_dir)
+
+    failures = "\n".join(refused.value.failures)
+    assert "relative_error=-0.65" in failures
+    assert "gate.passed must be true" in failures
+    assert validate_release_dir(release_dir, data_checks=False) == []
+
+    # The upload checks still run: a file whose bytes differ is refused.
+    diagnostics_path = release_dir / "calibration_diagnostics.json"
+    diagnostics_path.write_text(diagnostics_path.read_text() + "\n")
+    with pytest.raises(ReleaseContractError) as refused:
+        validate_release_dir(release_dir, data_checks=False)
+    assert any(
+        "calibration_diagnostics" in failure and "observed" in failure
+        for failure in refused.value.failures
+    )
+
+
+def test_upload_leaves_the_evidence_tier_s_data_checks_to_the_build(
+    evidence_release_dir: Path,
+) -> None:
+    """At the evidence tier the build's checks bind each critical-target
+    breach into known_failures; upload checks only files and manifests."""
+    _breach_critical_target(evidence_release_dir)
+
+    with pytest.raises(ReleaseContractError):
+        validate_evidence_release_dir(evidence_release_dir)
+
+    validate_evidence_release_dir(evidence_release_dir, data_checks=False)
 
 
 def test_us_critical_target_fit_accepts_and_enforces_cms_2024_aca_targets() -> None:

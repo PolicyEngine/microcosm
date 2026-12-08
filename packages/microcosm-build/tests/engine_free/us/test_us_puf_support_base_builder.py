@@ -263,6 +263,25 @@ def _public_assistance_type_source() -> pd.DataFrame:
     return source
 
 
+def _pension_source() -> pd.DataFrame:
+    source = pd.DataFrame(
+        {
+            "source_year": [2022, 2022, 2022],
+            "PH_SEQ": [101, 101, 202],
+            "P_SEQ": [1, 2, 1],
+            "A_LINENO": [1, 2, 1],
+            "PERIDNUM": [f"{value:022d}" for value in (1, 2, 3)],
+            "PNSN_VAL": [0.0, 0.0, 0.0],
+            "PEN_SC1": [0, 0, 0],
+            "PEN_SC2": [0, 0, 0],
+            "PEN_VAL1": [0.0, 0.0, 0.0],
+            "PEN_VAL2": [0.0, 0.0, 0.0],
+        }
+    )
+    source.attrs["source_audit"] = {2022: {"rows": 3}}
+    return source
+
+
 def _pooled_source_receipt(tmp_path: Path) -> dict[str, object]:
     return {
         "kind": "pooled_asec",
@@ -345,6 +364,11 @@ def _patch_raw_stage_sources(
         builder,
         "load_asec_public_assistance_type_sources",
         lambda _paths, *, income_years: _public_assistance_type_source(),
+    )
+    monkeypatch.setattr(
+        builder,
+        "load_asec_pension_sources",
+        lambda _paths, *, income_years: _pension_source(),
     )
     monkeypatch.setattr(
         builder,
@@ -834,6 +858,11 @@ def test_raw_stage_copy_adds_only_exact_source_mappings(
         "load_asec_public_assistance_type_sources",
         lambda _paths, *, income_years: _public_assistance_type_source(),
     )
+    monkeypatch.setattr(
+        builder,
+        "load_asec_pension_sources",
+        lambda _paths, *, income_years: _pension_source(),
+    )
 
     raw, mappings = builder._asec_raw_source_mapping_frame(
         args,
@@ -845,11 +874,13 @@ def test_raw_stage_copy_adds_only_exact_source_mappings(
     assert "LKWEEKS" not in source.table("person")
     assert "ED_VAL" not in source.table("person")
     assert "PAW_TYP" not in source.table("person")
+    assert "PEN_VAL1" not in source.table("person")
+    assert "PEN_VAL2" not in source.table("person")
     assert raw.table("person")["LKWEEKS"].tolist() == [7.0, -1.0, 12.0]
     assert raw.table("person")["ED_VAL"].tolist() == [0.0, 500.0, 1_000.0]
     assert raw.table("person")["PAW_TYP"].tolist() == [0, 1, 2]
     assert raw.table("person")["PERRP"].tolist() == [40, 43, 41]
-    assert set(mappings) == {"ED_VAL", "LKWEEKS", "PAW_TYP"}
+    assert set(mappings) == {"ED_VAL", "LKWEEKS", "PAW_TYP", "PEN_VAL1", "PEN_VAL2"}
     assert all(
         mapping["operation"] == "exact_source_join"
         and mapping["join_keys"] == ["source_year", "PERIDNUM"]
@@ -1668,7 +1699,13 @@ def test_main_legacy_all_has_no_checkpoint_side_effects(
     tmp_path: Path,
 ) -> None:
     builder = _load_support_builder_module()
-    args = SimpleNamespace(stage="all", checkpoint_dir=None, out=tmp_path / "out")
+    # asec_max_households: the parser's default, no household limit.
+    args = SimpleNamespace(
+        stage="all",
+        checkpoint_dir=None,
+        out=tmp_path / "out",
+        asec_max_households=None,
+    )
     calls: list[object] = []
     sentinel_frame = object()
     monkeypatch.setattr(builder, "_parse_args", lambda _argv: args)
@@ -1698,6 +1735,8 @@ def test_main_checkpointed_all_dispatches_fresh_process_supervisor(
         checkpoint_dir=tmp_path,
         target_year=2024,
         out=tmp_path / "out",
+        # The parser's default: no household limit.
+        asec_max_households=None,
     )
     calls: list[object] = []
     monkeypatch.setattr(builder, "_parse_args", lambda _argv: args)
@@ -2241,6 +2280,8 @@ def test_direct_named_stage_requires_fixed_python_hash_seed(
             stage="source_construction",
             checkpoint_dir=Path("checkpoints"),
             out=tmp_path / "out",
+            # The parser's default: no household limit.
+            asec_max_households=None,
         ),
     )
     monkeypatch.setattr(
@@ -2664,6 +2705,8 @@ def test_main_runs_cps_only_inputs_before_clone_and_after_puf_then_fails_gate(
                 "puf_h5": tmp_path / "puf.h5",
                 "acs_h5": tmp_path / "acs.h5",
                 "asec_2023_weeks_unemployed_source": (tmp_path / "asecpub23csv.zip"),
+                # The parser's default: no household limit.
+                "asec_max_households": None,
             },
         )(),
     )

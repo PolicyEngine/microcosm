@@ -13,6 +13,7 @@
       "release_cut": "release_cut_gates.json",
       "spine": "spine_gates.json"
     },
+    "reform_validation_file": "reform_validation.json",
     "required_fields": [
       "candidate",
       "country",
@@ -23,6 +24,7 @@
       "parent_spine",
       "parts",
       "reference",
+      "reform_validation",
       "release_id",
       "schema_version",
       "score_receipt",
@@ -30,7 +32,7 @@
       "since_baseline",
       "spec"
     ],
-    "schema_version": 3,
+    "schema_version": 4,
     "score_receipt_file": "score_vs_reference.json"
   },
   "dataset_role": "national_default",
@@ -38,6 +40,7 @@
   "release_directory_files": [
     "build_manifest.json",
     "calibration_diagnostics.json",
+    "reform_validation.json",
     "release_certification.json",
     "release_cut_gates.json",
     "release_manifest.json",
