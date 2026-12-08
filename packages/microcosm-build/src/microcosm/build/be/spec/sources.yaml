@@ -1,8 +1,8 @@
 sources:
 - id: be_populace_us_support_contract
   role: be_populace_us_support_pool
-  sha256: 4d82bde2d5d5da6341fe05ca2d9f7c93824a2abdfeae603aa79c2706fbe8686c
-  byte_size: 3987
+  sha256: 8624e3cf031b92c963a5f2386ac2ab7db738d3112cb594b43f41efeadbfd3e66
+  byte_size: 4015
   loader: kernel:load_populace_us_support_pool
   vintages:
   - vintage:be_support_pool_2024_buildp
@@ -12,8 +12,8 @@ sources:
     value: '2024'
 - id: be_commune_spine_contract
   role: be_commune_spine_contract
-  sha256: c17c223190e952aa463426dad2e5917600c05a30e6fef3e6cd23f1ee12b6a66c
-  byte_size: 2081
+  sha256: 6112a825294b86a70c839426cccd5a6524d0465d0cffa7a86487f6659ed31e9d
+  byte_size: 2089
   loader: kernel:clone_assign_communes
   vintages:
   - vintage:be_nis_2025

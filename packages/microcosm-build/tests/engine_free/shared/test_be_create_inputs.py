@@ -1,6 +1,6 @@
 """Belgium's CREATE inputs: the destination mass row and the donor pin.
 
-Belgium's inactive transport graph selects both files. Max adopted the mass
+Belgium's diagnostic family-benefit graph selects both files. Max adopted the mass
 row's series and year and the gate's 0.025 mass-change limit under d1902
 (METHOD-CARD-BE row BE-MC11).
 
@@ -13,11 +13,13 @@ feed test needs ``BE_CHRONICLE_ARTIFACT``, as the other Belgian feed audits do.
 from __future__ import annotations
 
 import copy
+import gzip
 import hashlib
 import json
 import os
 import shutil
 from dataclasses import replace
+from itertools import islice
 from pathlib import Path
 
 import numpy as np
@@ -30,6 +32,7 @@ from microcosm.build.ledger_targets import (
     reference_fact_selectors,
 )
 from microcosm.build.reference_profiles import REFERENCE_DOCUMENT_KEYS
+from microcosm.build.spec_engine import load_yaml12
 from microcosm.build.transport.compose import (
     load_transport_spec,
     reference_profile_views,
@@ -54,6 +57,9 @@ from tools import generate_be_target_references as generator
 _PACKAGE = paths_for("microcosm-build").package
 _BE = _PACKAGE / "src/microcosm/build/be"
 _FIXTURE = _PACKAGE / "tests/fixtures/be_fpb_t07_total_population_2025_2026.jsonl"
+_DEMOGRAPHY_FIXTURE = (
+    _PACKAGE / "tests/fixtures/be_statbel_nuts1_age_sex_population_2026.jsonl.gz"
+)
 _NAME = "fpb_national_population_annual_average_2025"
 _KEY_2025 = "ledger.aggregate_fact.v2:15de741846e5680835bafd2c"
 _KEY_2026 = "ledger.aggregate_fact.v2:c2050b1163ff8bbd91a78d6a"
@@ -484,6 +490,57 @@ def artifact_path():
     if not path:
         pytest.skip("BE_CHRONICLE_ARTIFACT is unset; Belgian feed audit unavailable")
     return Path(path)
+
+
+def test_support_contract_receipts_match_the_package_files():
+    sources = load_yaml12(
+        (_BE / "spec/sources.yaml").read_text(encoding="utf-8"),
+        source="be/spec/sources.yaml",
+    )
+    contracts = {
+        "be_populace_us_support_contract": "source_stages.json",
+        "be_commune_spine_contract": "geography_spine.json",
+    }
+    rows = {row["id"]: row for row in sources["sources"]}
+    assert rows.keys() == contracts.keys()
+    for source_id, name in contracts.items():
+        raw = (_BE / name).read_bytes()
+        assert rows[source_id]["sha256"] == hashlib.sha256(raw).hexdigest(), name
+        assert rows[source_id]["byte_size"] == len(raw), name
+
+
+@pytest.fixture(scope="module")
+def demography_fixture_provenance():
+    sidecar = _DEMOGRAPHY_FIXTURE.with_name(
+        _DEMOGRAPHY_FIXTURE.name + ".provenance.json"
+    )
+    return json.loads(sidecar.read_text(encoding="utf-8"))
+
+
+def test_demography_fixture_matches_provenance(demography_fixture_provenance):
+    provenance = demography_fixture_provenance
+    raw = _DEMOGRAPHY_FIXTURE.read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == provenance["output_sha256"]
+    lines = gzip.decompress(raw).splitlines()
+    assert [hashlib.sha256(line).hexdigest() for line in lines] == [
+        entry["sha256"] for entry in provenance["lines"]
+    ]
+    assert [entry["artifact_line"] for entry in provenance["lines"]] == list(
+        range(83140, 83158)
+    )
+    feed = _document("chronicle_feed.json")
+    assert provenance["source"]["facts_sha256"] == feed["facts_sha256"]
+
+
+def test_demography_fixture_contains_pinned_artifact_lines(
+    artifact_path, demography_fixture_provenance
+):
+    numbers = [
+        entry["artifact_line"] for entry in demography_fixture_provenance["lines"]
+    ]
+    with (artifact_path / "consumer_facts.jsonl").open("rb") as facts:
+        artifact_lines = b"".join(islice(facts, numbers[0] - 1, numbers[-1]))
+    assert gzip.decompress(_DEMOGRAPHY_FIXTURE.read_bytes()) == artifact_lines
 
 
 def test_feed_mass_row_resolves_to_the_generator_observed_fpb_level(artifact_path):

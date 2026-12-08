@@ -196,6 +196,7 @@ def test_fit_tolerances_follow_the_be_mc6_ruling(spec) -> None:
         reference.metadata["method_card_status"]
         for reference in spec.target_references
         if reference.metadata["method_card_row"] == "BE-MC6"
+        and reference.metadata["activation_status"] == "active"
     }
     assert statuses == {"adopted_d3517"}
     fit = _entry(spec, "calibration_per_family_fit")

@@ -5,8 +5,13 @@ receipt kernel authenticate its bytes. The Chronicle input is a reduced
 artifact containing unchanged Belgian FPB and Statbel fact extracts. The
 engine-free run uses fake dense outputs, the committed input surface and
 byte-exact bound modules. It exercises graph wiring and closure evidence.
-One Adam step uses fixture solver settings. The first real build must still
-check the full Build P donor and Chronicle feed under ruled solver settings.
+The receipt flags match the selectors because the fake grants every selected
+row entitlement. The real Brussels rules give the fixture's unenrolled
+20-year-olds zero entitlement.
+
+The graph test runs one Adam step with fixture solver settings. The first real
+build runs with the engineering settings in ``be/calibration_settings.json``,
+copied from NZ after #1918. Those settings fall outside the method-card rulings.
 """
 
 import gzip
@@ -23,8 +28,11 @@ import pytest
 from microcosm.build.transport.cli import prepare_transport_build, through
 from microcosm.build.transport.compose import load_transport_spec
 from microcosm.build.transport.evidence_contract import partition_counts
-from microcosm.frame.adapters.axiom import AxiomEngine
+from microcosm.frame.adapters.axiom import AxiomEngine, _batch_from_table
 from microcosm.frame.adapters.axiom_input_surface import load_axiom_input_surface
+from microcosm.frame.concept_mapping import ConceptMapping
+from microcosm.frame.concepts import ENROLLMENT_DOMAIN
+from microcosm.frame.input_closure import InputClosure, apply_defaults
 from microcosm.graph import ContentStore, NodeRejectedError, compile_graph, run_graph
 from microcosm.graph.canonical import canonical_json
 from test_support.microcosm_build.transport_create_baseline import add_profile_columns
@@ -118,6 +126,13 @@ def _fact_extracts(root, spec):
     return artifact
 
 
+def _extract_rulespec(root):
+    rulespec = root / "rulespec-be"
+    with tarfile.open(_FIXTURES / "be_rulespec_bound_modules.tar.gz") as archive:
+        archive.extractall(rulespec, filter="data")
+    return rulespec
+
+
 def _synthetic_inputs(root, rulespec=None, chronicle=None):
     spec = load_transport_spec("be")
     resources = spec["resources"]
@@ -143,9 +158,7 @@ def _synthetic_inputs(root, rulespec=None, chronicle=None):
     if chronicle is None:
         chronicle = _fact_extracts(root, spec)
     if rulespec is None:
-        rulespec = root / "rulespec-be"
-        with tarfile.open(_FIXTURES / "be_rulespec_bound_modules.tar.gz") as archive:
-            archive.extractall(rulespec, filter="data")
+        rulespec = _extract_rulespec(root)
     return spec, {
         "populace_us_donor": donor,
         "be_chronicle_facts": chronicle,
@@ -320,3 +333,63 @@ def test_family_benefits_closure_run(fixture_inputs, monkeypatch, mutant):
                 sources=sources,
                 retain_populations=(),
             )
+
+
+def test_real_engine_family_benefits_eligibility(tmp_path):
+    """Check January entitlement locally. CI skips because it installs no engine."""
+    engine = pytest.importorskip("axiom_rules_engine")
+    rulespec = _extract_rulespec(tmp_path)
+    resources = load_transport_spec("be")["resources"]
+    closure = InputClosure.from_dict(resources["axiom_input_closure"])
+    mapping = ConceptMapping.from_dict(resources["concept_mapping"])
+    expected = {(age, band): 1 for age in (5, 17) for band in ENROLLMENT_DOMAIN}
+    expected.update(
+        {
+            (age, band): entitlement
+            for age in range(18, 25)
+            for band, entitlement in (
+                ("not_enrolled", 0),
+                ("upper_secondary", 1),
+                ("tertiary", 1),
+            )
+        }
+    )
+    expected.update({(25, band): 0 for band in ENROLLMENT_DOMAIN})
+    ages, enrolment = zip(*expected, strict=True)
+    person = pd.DataFrame(
+        {
+            "person_id": np.arange(1, len(expected) + 1, dtype=np.int64),
+            "person_household_id": 1,
+            "age": ages,
+            "education_enrollment": enrolment,
+        }
+    )
+    household = pd.DataFrame({"household_id": [1]})
+    encoded = mapping.encode({"person": person, "household": household}).tables[
+        "person"
+    ]
+    for region, output in (
+        ("be-bru", "brussels_family_benefits_child_entitlement"),
+        (
+            "be-dg",
+            "german_speaking_community_family_benefits_statutory_base_entitlement",
+        ),
+    ):
+        path = f"{region}/statutes/family_benefits/eligibility.yaml"
+        program = engine.CompiledDenseProgram.from_file(
+            rulespec / path, rulespec_roots=(rulespec,), entity="Child"
+        )
+        inputs = _batch_from_table(
+            apply_defaults(encoded, closure.defaults(path, "Child")),
+            program.root_inputs,
+        )
+        assert set(inputs) == set(program.root_inputs), path
+        result = program.execute(
+            start="2026-01-01",
+            end="2026-01-31",
+            period_kind="calendar_month",
+            inputs=inputs,
+            outputs=[output],
+        )
+        actual = dict(zip(expected, result["outputs"][output], strict=True))
+        assert actual == expected, output

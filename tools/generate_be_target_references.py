@@ -41,11 +41,6 @@ SPEC = (
 )
 POLICY_YEAR = 2026
 METHOD_CARD_STATUS = "proposed_pending_d1902"
-# Every other card row keeps METHOD_CARD_STATUS until its ruling.
-RULED_CARD_ROWS = {
-    "BE-MC6": "adopted_d3517",  # Max, 2026-12-07, d3517
-    "BE-MC12": "adopted_d1902",  # Max, 2026-11-28, d1902
-}
 REGIONS = {
     "BE1": "Brussels-Capital Region",
     "BE2": "Flemish Region",
@@ -869,6 +864,7 @@ def _reference(
     status,
     method_card,
     measure_kind,
+    method_card_status=METHOD_CARD_STATUS,
     reason=None,
     filter_column=None,
     period=None,
@@ -900,7 +896,7 @@ def _reference(
             "target_role": role,
             "reference_set": reference_set,
             "method_card_row": method_card,
-            "method_card_status": RULED_CARD_ROWS.get(method_card, METHOD_CARD_STATUS),
+            "method_card_status": method_card_status,
         },
     }
     authority = _vintage_authority(fact)
@@ -1023,6 +1019,7 @@ def calibration_references(inventory, pairs, members):
                         status="active",
                         method_card="BE-MC6",
                         measure_kind="prepared_column",
+                        method_card_status="adopted_d3517",  # Max, 2026-12-07, d3517
                         filter_column=f"population_region_{code}_{sex}_age_{band}_indicator",
                         tolerance="0.02",
                     )
@@ -1201,6 +1198,9 @@ def calibration_references(inventory, pairs, members):
         "Statbel B.1 total enrolled tax by decile 1-9 and top percentiles 91-100, "
         "income year 2023 (inactive: checks failed)"
     )
+    # BE-MC6 sets the four administrative rows' 5% tolerance. Their selection,
+    # ageing and measures (d1902-choices items 2, 3, 5, 8 and 15) stay open under
+    # d3846, so each row keeps the pending status.
     onss = inventory.one(
         spec="onss.contributions.worker_personal_contributions.country.v1",
         geography="BE",
@@ -1217,6 +1217,7 @@ def calibration_references(inventory, pairs, members):
         status="requires_rules_binding",
         method_card="BE-MC6",
         measure_kind="rules_output",
+        method_card_status=METHOD_CARD_STATUS,
         reason=RULES_REASON.format(
             module="be/statutes/social_security/workers/contribution_rates.yaml"
         ),
@@ -1248,6 +1249,7 @@ def calibration_references(inventory, pairs, members):
             status="requires_ageing_ruling_and_receipt_binding",
             method_card="BE-MC6",
             measure_kind="receipt_flag",
+            method_card_status=METHOD_CARD_STATUS,
             reason=(
                 "No declared ageing pair: FPB publishes jobseeker levels (BFP "
                 "unemployment, +0.6% 2026/2025), not benefit recipients, and its "
@@ -1344,6 +1346,7 @@ def calibration_references(inventory, pairs, members):
             status=status,
             method_card=method_card,
             measure_kind=_measure_kind(measure),
+            method_card_status=METHOD_CARD_STATUS,
             reason=reason,
             tolerance="0.05",
         )
@@ -1369,6 +1372,7 @@ def precal_references(communes):
             status="active",
             method_card="BE-MC12",
             measure_kind="prepared_column",
+            method_card_status="adopted_d1902",  # Max, 2026-11-28, d1902
         )
         row["metadata"].update(
             {
@@ -1680,8 +1684,8 @@ def _surface_document(wage_rows, pension_rows, pensions):
             "verbatim; its references name precal_references.json rows, which "
             "compile into the target surface the kernel reads. Everything else "
             "stays outside band_document, because the kernel refuses any key "
-            "beside its band lists. No graph node reads this resource, and Belgium "
-            "stays inactive. Counts stay in Chronicle; "
+            "beside its band lists. The diagnostic family-benefit graph leaves "
+            "these surfaces parked. Counts stay in Chronicle; "
             "reference_inventory.json records the evidence."
         ),
         "status": METHOD_CARD_STATUS,

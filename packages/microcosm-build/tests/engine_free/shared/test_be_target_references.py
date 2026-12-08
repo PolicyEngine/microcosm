@@ -639,10 +639,12 @@ def test_documents_are_value_free_uniquely_named_and_registered():
             for row in rows:
                 if row["metadata"]["activation_status"] != "active":
                     assert row["metadata"]["parking_reason"].strip(), row["name"]
-                expected = {
-                    "BE-MC6": "adopted_d3517",
-                    "BE-MC12": "adopted_d1902",
-                }.get(row["metadata"]["method_card_row"], "proposed_pending_d1902")
+                if row["name"] in _DEMOGRAPHY_NAMES:
+                    expected = "adopted_d3517"
+                elif row["metadata"]["method_card_row"] == "BE-MC12":
+                    expected = "adopted_d1902"
+                else:
+                    expected = "proposed_pending_d1902"
                 assert row["metadata"]["method_card_status"] == expected, row["name"]
 
 
@@ -2496,6 +2498,32 @@ def test_tripwire_bites_on_unruled_rows():
         ValueError, match=r"Exempt reference target_references.* is active"
     ):
         _unruled_rows_if_activatable(spec)
+
+
+@pytest.mark.parametrize(
+    ("name", "unruled"),
+    [
+        ("onss_worker_personal_contributions", True),
+        ("onem_complete_unemployment_recipients", True),
+        ("fpb_unemployment_benefit_expenditure", True),
+        ("fpb_grapa_expenditure", True),
+        (_DEMOGRAPHY_NAMES[0], False),
+    ],
+)
+def test_tripwire_checks_activated_be_mc6_reference_choices(name, unruled):
+    spec = load_transport_spec(_SPEC)
+    resources = spec["resources"]
+    row = next(
+        row
+        for row in resources["target_references"]["target_references"]
+        if row["name"] == name
+    )
+    row["metadata"]["activation_status"] = "active"
+    selection = resources["reference_selection"]["resources"]["target_references"]
+    selection["exempt"] = [row for row in selection["exempt"] if row["name"] != name]
+    validate_transport_activation(spec)
+    expected = [("target_references", name)] if unruled else []
+    assert _unruled_rows_if_activatable(spec) == expected
 
 
 def test_quantile_surfaces_stay_outside_the_graph():

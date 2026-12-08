@@ -85,6 +85,14 @@ def test_calibration_bindings_match_the_adopted_statbel_cells():
 
 def test_solver_settings_copy_nz_after_uniform_design_weights():
     settings = _read("calibration_settings")
+    assert set(settings) == {
+        "version",
+        "country",
+        "reference_method_card",
+        "status",
+        "reasons",
+        *settings["reasons"],
+    }
     assert settings["version"] == 1
     assert settings["country"] == "be"
     reference_method_card = settings["reference_method_card"]
@@ -173,6 +181,242 @@ def test_builder_refuses_mismatched_geography_binding(node_id, location):
     assert str(error.value) == (
         f"{node_id} must use the matching geography assignment and support artifact."
     )
+
+
+def test_builder_requires_uniform_source_household_weights():
+    graph = _read("transport_graph")
+    create = next(row for row in graph["nodes"] if row["id"] == "be.create")
+    del create["params"]["weight_initialization"]
+    with pytest.raises(ValueError, match="must initialize uniform source-household"):
+        builder.validate_rules(
+            graph, _read("geography_assignment"), _read("money_normalization")
+        )
+
+
+_FLEMISH_RULES = "be.rules.flanders_family_benefits_amounts"
+_ENCODER = "be.family_benefits.closure"
+_RULES_INPUTS = "must use its Child roots, selector and January binding"
+_CLOSURE_COVERAGE = "encoder and evidence must cover all 277 roots"
+_SELECTOR_OWNERSHIP = "must own each family-benefit selector and region code once"
+_TAKEUP_INPUTS = "must use the four determined judgments, CREATE seed"
+
+
+@pytest.mark.parametrize(
+    ("document", "path", "mutate", "message"),
+    [
+        pytest.param(
+            "be.family_benefits",
+            (),
+            lambda node: node.update(base="be.geo.gate"),
+            "must run after calibration and before the battery",
+            id="family-benefits-before-calibration",
+        ),
+        pytest.param(
+            "be.terminal",
+            (),
+            lambda node: node.update(base="be.calibrate"),
+            "must run after calibration and before the battery",
+            id="terminal-skips-family-benefits",
+        ),
+        pytest.param(
+            "bindings",
+            ("periods", "2026-01"),
+            lambda period: period.update(end="2026-12-31"),
+            "must use the January 2026 calendar month",
+            id="binding-period-ends-in-december",
+        ),
+        pytest.param(
+            "graph",
+            ("nodes",),
+            lambda nodes: nodes.remove(
+                next(
+                    node
+                    for node in nodes
+                    if node["id"] == "be.rules.belgium_lgaf_amounts"
+                )
+            ),
+            "must run all twelve family-benefit bindings once",
+            id="missing-lgaf-rules-node",
+        ),
+        pytest.param(
+            _FLEMISH_RULES,
+            (),
+            lambda node: node.update(population="be.calibrate"),
+            _RULES_INPUTS,
+            id="wrong-rules-population",
+        ),
+        pytest.param(
+            _FLEMISH_RULES,
+            ("inputs", 0, "columns"),
+            lambda columns: columns.pop(),
+            _RULES_INPUTS,
+            id="missing-rules-root",
+        ),
+        pytest.param(
+            _FLEMISH_RULES,
+            ("outputs", 0),
+            lambda output: output.update(dtype="float32"),
+            _RULES_INPUTS,
+            id="wrong-rules-output-dtype",
+        ),
+        pytest.param(
+            "closure",
+            ("entries",),
+            lambda entries: entries.pop(),
+            _CLOSURE_COVERAGE,
+            id="missing-closure-entry",
+        ),
+        pytest.param(
+            _ENCODER,
+            ("inputs", 0, "columns"),
+            lambda columns: columns.remove("education_enrollment"),
+            _CLOSURE_COVERAGE,
+            id="encoder-missing-enrolment",
+        ),
+        pytest.param(
+            _ENCODER,
+            ("outputs",),
+            lambda outputs: outputs.pop(),
+            _CLOSURE_COVERAGE,
+            id="missing-encoder-output",
+        ),
+        pytest.param(
+            _ENCODER,
+            ("params", "rulespec_paths"),
+            lambda paths: paths.pop(),
+            _CLOSURE_COVERAGE,
+            id="missing-encoder-rulespec-path",
+        ),
+        pytest.param(
+            "be.evidence.input_closure",
+            ("inputs", 0, "columns"),
+            lambda columns: columns.pop(),
+            _CLOSURE_COVERAGE,
+            id="missing-evidence-column",
+        ),
+        pytest.param(
+            "be.family_benefits.outside_regional_selectors",
+            ("outputs",),
+            lambda outputs: outputs.append(
+                builder.owned(
+                    "person", "brussels_family_benefits_child_candidate", "bool"
+                )
+            ),
+            _SELECTOR_OWNERSHIP,
+            id="duplicate-selector-output",
+        ),
+        pytest.param(
+            "be.family_benefits.region",
+            ("outputs", 0),
+            lambda output: output.update(dtype="int32"),
+            _SELECTOR_OWNERSHIP,
+            id="wrong-region-output-dtype",
+        ),
+        pytest.param(
+            "be.takeup.assign",
+            ("artifact_inputs",),
+            lambda edges: edges.clear(),
+            _TAKEUP_INPUTS,
+            id="missing-takeup-surface",
+        ),
+        pytest.param(
+            "be.takeup.assign",
+            ("inputs", 0, "columns"),
+            lambda columns: columns.pop(),
+            _TAKEUP_INPUTS,
+            id="missing-takeup-judgment",
+        ),
+        pytest.param(
+            "receipts",
+            (),
+            lambda receipts: receipts.update(seed_column="other_seed"),
+            _TAKEUP_INPUTS,
+            id="wrong-receipt-seed",
+        ),
+        pytest.param(
+            "be.gates.terminal",
+            ("artifact_inputs",),
+            lambda edges: edges.remove(
+                next(
+                    edge
+                    for edge in edges
+                    if edge["producer"] == "be.evidence.input_closure"
+                )
+            ),
+            "The battery must read the closure evidence",
+            id="missing-closure-evidence-edge",
+        ),
+        pytest.param(
+            "be.export.prepare",
+            ("inputs", 0, "columns"),
+            lambda columns: columns.remove("receives_flanders_family_benefits"),
+            "must read every receipt flag",
+            id="missing-export-receipt",
+        ),
+        pytest.param(
+            "be.export.prepare",
+            ("inputs", 0, "columns"),
+            lambda columns: columns.append(
+                "flanders_family_benefits_selected_monthly_amount"
+            ),
+            "must not slice a simulated money amount",
+            id="export-reads-money",
+        ),
+    ],
+)
+def test_builder_refuses_family_benefit_document_mutations(
+    document, path, mutate, message
+):
+    graph = _read("transport_graph")
+    bindings = _read("axiom_rules_bindings")
+    closure = _read("axiom_input_closure")
+    receipts = _read("receipt_contract")["receipts"]
+    documents = {node["id"]: node for node in graph["nodes"]}
+    documents.update(graph=graph, bindings=bindings, closure=closure, receipts=receipts)
+    target = documents[document]
+    for key in path:
+        target = target[key]
+    mutate(target)
+    with pytest.raises(ValueError, match=message):
+        builder.validate_family_benefits(graph, bindings, closure, receipts)
+
+
+@pytest.mark.parametrize(("scheme", "cutoff"), [("flanders", 8), ("brussels", 26)])
+def test_builder_refuses_incorrect_family_benefit_cutoff(scheme, cutoff):
+    graph = _read("transport_graph")
+    node = next(
+        row for row in graph["nodes"] if row["id"] == "be.family_benefits.selectors"
+    )
+    params = node["params"]
+    bindings = json.loads(params["bindings"])
+    program = f"{scheme}_family_benefits"
+    selector = next(
+        row
+        for row in bindings["columns"]
+        if row["name"] == f"{program}_child_candidate"
+    )
+    age = next(row for row in selector["predicates"] if row["column"] == "age")
+    age["value"] = cutoff
+    params["bindings"] = json.dumps(bindings)
+    with pytest.raises(
+        ValueError, match=f"Incorrect geography or cohort cut-off for {program}"
+    ):
+        builder.check_family_benefit_geography(graph)
+
+
+def test_builder_refuses_missing_family_benefit_region_component():
+    graph = _read("transport_graph")
+    node = next(
+        row for row in graph["nodes"] if row["id"] == "be.family_benefits.region"
+    )
+    params = node["params"]
+    measure = json.loads(params["measure"])
+    measure["components"].pop()
+    params["measure"] = json.dumps(measure)
+    with pytest.raises(
+        ValueError, match="The bridge must encode Flanders, Brussels, Wallonia and DG"
+    ):
+        builder.check_family_benefit_geography(graph)
 
 
 def test_target_problem_reads_prepared_outputs_on_their_entities(monkeypatch):

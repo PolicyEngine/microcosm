@@ -68,7 +68,7 @@
         "allow_engine_optional": false
       },
       "evidence_absent_blocks": true,
-      "notes": "Authenticate the exact Build P donor artifact and close every declared Frame/Axiom input. With allow_engine_optional false, an engine default cannot close an input. This gate reads the donor receipt and the closure artifact. The skeleton has donor receipt evidence. Closure evidence arrives with PR 4b. Until then test_be_axiom_input_closure.py checks the closure declarations."
+      "notes": "Authenticate the exact Build P donor artifact and close every declared Frame/Axiom input. be.evidence.input_closure feeds closure evidence to be.gates.terminal alongside the donor receipt. A gap or a frame_missing root fails the gate. With allow_engine_optional false, the gate names and fails on every engine-optional input it finds."
     },
     {
       "id": "demographics_vs_statbel",
