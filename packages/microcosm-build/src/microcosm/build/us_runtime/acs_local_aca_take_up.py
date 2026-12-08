@@ -18,41 +18,38 @@ cells; donor values and any stored ACS value are kept.
 
 - **Engine pre-pass.** Like the fiscal lane, the stage reads, for each tax
   unit, the weight of its people eligible for the credit, the credit before
-  take-up, the benchmark (SLCSP) premium and the reported premium: the
-  fiscal lane's ACA tax-unit table. The caller supplies it as a callable
-  over a view of whole households (the builder owns the simulations and
-  their household batching). The stage calls it on the donor households
-  first, with their stored flags, then on the ACS households, where a
-  missing take-up cell reads ``True`` and a missing ratio ``1.0``, the
-  engine defaults. On policyengine-us 2.145.3 ``aca_ptc`` is gated on
-  filing, and a unit that takes up a positive credit counts as filing for
-  it (``files_return_for_aca_ptc``), so with the flag ``True`` it is the
-  credit before take-up, the value the fiscal lane's stage reads. The pass
-  runs after the SSI and Medicaid assignment: Medicaid eligibility bars the
-  credit (``gov.aca.ineligible_coverage``) and reads SSI receipt.
+  the filing gate (``aca_ptc_before_filing_gate``, which does not read the
+  take-up flag), the benchmark (SLCSP) premium, the reported premium and
+  the ACA MAGI as a fraction of the poverty line (``aca_magi_fraction``),
+  which places the unit in a CMS FPL band: the fiscal lane's ACA tax-unit
+  table. The caller supplies it as a callable over a view of whole
+  households (the builder owns the simulations and their household
+  batching). The stage calls it on the donor households first, with their
+  stored flags, then on the ACS households, where a missing take-up cell
+  reads ``True`` and a missing ratio ``1.0``, the engine defaults the
+  reviewed fill gave them. The pass runs after the SSI and Medicaid
+  assignment: Medicaid eligibility bars the credit
+  (``gov.aca.ineligible_coverage``) and reads SSI receipt.
 - **Residual targets.** The donor H5's flags were drawn against the full
   state counts, and pool assembly then scaled every donor weight by
   ``1 - acs_share``. Each ACS target is the residual: the state count minus
   the donor rows' contribution, floored at zero. The contribution is summed
   as the stage sums the ACS rows: on the weight column of the operation that
-  reads the table (eligible people for the CMS recipients, households for
-  the SOI returns, credit times household weight for the SOI amounts), over
-  the units that operation's variable and domain select, at this frame's
-  pre-calibration weights. Where the ACS capacity is below a residual the
-  shortfall is recorded; where the donor rows alone exceed a count the
-  excess is recorded.
+  reads the table (eligible people for the CMS counts), over the units that
+  operation's variable and domain select, at this frame's pre-calibration
+  weights. Where the ACS capacity is below a residual the shortfall is
+  recorded; where the donor rows alone exceed a count the excess is
+  recorded.
 - **The stage** runs on the ACS tax units against the residual tables,
   through :func:`~microcosm.build.source_runtime.run_source_stage` with the
-  US handlers: a draw at the CMS residual rate, a calibration to the CMS
-  residual counts, then, where both SOI tables exist, a joint calibration
-  that resets each state and fills its residual SOI return count with the
-  units whose credit per return is closest to the residual average, the
-  draw only breaking ties. So where SOI rows exist they decide the
-  selection, as they do on the donor, and the CMS people the takers carry
-  are reported (microcosm#168). The
-  ratio is (premium + credit) / SLCSP for takers, clipped to 0.5-1.5, and
-  1.0 otherwise; without a bronze table the stage stops after the clip, as
-  the fiscal lane does.
+  fiscal lane's ACA handlers (microcosm#1905, decision d3800). Each unit's
+  draw is divided by the propensity of its state and CMS 2024 OEP FPL band,
+  computed against the CMS residual after the kept anchors, so the takers
+  follow the state's FPL-band mix; then a draw at the CMS residual rate and
+  a calibration to the CMS APTC recipient residual, which binds. The ratio
+  is (premium + credit) / SLCSP for takers, clipped to 0.5-1.5, and 1.0
+  otherwise; without a bronze table the stage stops after the clip, as the
+  fiscal lane does.
 - **Anchor.** The anchor is the manifest stage's own column,
   ``reported_has_subsidized_marketplace_health_coverage_at_interview``,
   which staging writes on the ACS persons from the PUMS item that separates
@@ -70,7 +67,7 @@ cells; donor values and any stored ACS value are kept.
   :func:`~microcosm.build.anchor_thinning.thin_anchors_to_residuals`. The
   mass is counted as the binding operation counts it, over its domain,
   where the credit is positive. A unit not kept is an ordinary non-anchor,
-  which the joint step can still select where the kept anchors fall short
+  which the calibration can still select where the kept anchors fall short
   of the residual. The draw meets the residual in expectation, so a thinned
   state's delivery is reported, not graded against the tolerance. The
   receipt records each state's anchored mass, keep probability and thinned
@@ -78,15 +75,17 @@ cells; donor values and any stored ACS value are kept.
 - **Draws** come from seeded blake2b uniforms on the donor stage's stream
   (``aca:takes_up_aca_if_eligible``), keyed on
   ``acs_2024_1yr:SERIALNO:<lowest SPORDER of the unit>``, so a unit's draw
-  depends only on the build seed and its own record. The anchor keep draw
-  has a stream of its own.
+  depends only on the build seed and its own record. They fill the stage's
+  base draw column, which the stage divides by the FPL-band propensity into
+  its fill draw. The anchor keep draw has a stream of its own.
 
 The receipt records, per table and state, the count, the donor rows'
 contribution, the residual, the ACS capacity and delivery, the pooled total
-and any shortfall or excess, the people per return of each set of rows, and
-a digest of the ACS assignment. :func:`acs_local_aca_take_up_signal_gate`
-grades the flags and the receipt. The lane reports that verdict and never
-stops on it.
+and any shortfall or excess; the people per taker unit of each set of rows
+(microcosm#168); the ACS rows' FPL-band mix against the CMS 2024 OEP shares
+in the fiscal lane's diagnostics form (microcosm#232); and a digest of the
+ACS assignment. :func:`acs_local_aca_take_up_signal_gate` grades the flags
+and the receipt. The lane reports that verdict and never stops on it.
 """
 
 from __future__ import annotations
@@ -185,6 +184,11 @@ _THINNING_RULE = (
     "(microcosm.build.anchor_thinning). A unit not kept is an ordinary "
     "non-anchor, which the stage can still select"
 )
+#: The ACA MAGI as a fraction of the poverty line, which the stage's fill
+#: draw reads for each unit's CMS FPL band (microcosm#1905). The engine may
+#: leave it non-finite; such a unit's band is unknown, with neutral
+#: propensity, as on the donor.
+_MAGI_FRACTION = "aca_magi_fraction"
 #: The columns of the fiscal lane's ACA tax-unit table the stage reads.
 _ENGINE_TABLE_COLUMNS = (
     _ID,
@@ -197,10 +201,26 @@ _ENGINE_TABLE_COLUMNS = (
     "weighted_assigned_aca_ptc",
     "slcsp",
     "aca_take_up_rate",
+    _MAGI_FRACTION,
 )
 _ELIGIBLE = "is_aca_ptc_eligible"
 _CREDIT = "assigned_aca_ptc"
 _HOUSEHOLD_WEIGHT = "household_weight"
+_PEOPLE_WEIGHT = "tax_unit_weight"
+#: The operations this stage knows how to run on the ACS rows and account
+#: for. Any other kind in the manifest stage is refused, so a change to the
+#: donor's stage is reviewed here before it reaches ACS rows.
+_PREPARE_FILL_DRAWS = "prepare_aca_fpl_fill_draws"
+_KNOWN_OPERATIONS = frozenset(
+    {
+        "aggregate_person_to_tax_unit",
+        _PREPARE_FILL_DRAWS,
+        "assign_binary_from_rate",
+        "calibrate_binary_assignment",
+        "compute_ratio",
+        "support_clip",
+    }
+)
 #: A receipt's residual must be its count minus the donor contribution; the
 #: two are written from the same floats, so only a changed formula differs.
 _RESIDUAL_RELATIVE_TOLERANCE = 1e-9
@@ -231,11 +251,17 @@ class _TableRole:
 
 @dataclass(frozen=True)
 class _StagePlan:
-    """What the manifest stage reads, as this stage needs it."""
+    """What the manifest stage reads, as this stage needs it.
+
+    ``base_draw`` is the column this stage fills with the keyed draws;
+    ``fill_draw`` is the column the stage's own preparation step derives from
+    it (the base draw over the FPL-band propensity).
+    """
 
     stage: Any
     roles: Mapping[str, _TableRole]
-    draw_column: str
+    base_draw: str
+    fill_draw: str
     draw_stream: str
     aggregates: tuple[str, ...]
     anchor: str
@@ -260,7 +286,15 @@ def _finite(value: object) -> float:
 
 
 def _stage_plan() -> _StagePlan:
-    """The manifest stage and what its operations read."""
+    """The manifest stage and what its operations read.
+
+    Raises:
+        ValueError: If the stage is not the shape this stage runs on ACS
+            rows: only :data:`_KNOWN_OPERATIONS`; one preparation of a fill
+            draw from a base draw on ``aca_magi_fraction``, reading only
+            tables a calibration counts; every draw one of those two; one
+            reported anchor; and its person aggregates.
+    """
 
     from microcosm.build.us_runtime import (  # local: package init owns the manifest
         US_SOURCE_MANIFEST,
@@ -272,10 +306,19 @@ def _stage_plan() -> _StagePlan:
             f"The {ACS_LOCAL_ACA_STAGE} stage declares outputs "
             f"{list(stage.outputs)}, not {list(ACS_LOCAL_ACA_TAKE_UP_COLUMNS)}."
         )
+    unknown = sorted(
+        {operation.kind for operation in stage.operations} - _KNOWN_OPERATIONS
+    )
+    if unknown:
+        raise ValueError(
+            f"The {ACS_LOCAL_ACA_STAGE} stage has operation(s) {unknown} that "
+            "this stage does not run on ACS rows; review this stage."
+        )
     roles: dict[str, _TableRole] = {}
     draws: set[str] = set()
+    prepared: list[Mapping[str, Any]] = []
     aggregates: tuple[str, ...] = ()
-    anchor = ""
+    anchors: set[str] = set()
     stream = ""
     late: set[str] = set()
     clipped = False
@@ -285,46 +328,61 @@ def _stage_plan() -> _StagePlan:
             draws.add(str(params["draw"]))
         if operation.kind == "aggregate_person_to_tax_unit":
             aggregates = tuple(str(name) for name in params["aggregates"])
+        elif operation.kind == _PREPARE_FILL_DRAWS:
+            prepared.append(params)
+            if params.get("anchor_column") is not None:
+                anchors.add(str(params["anchor_column"]))
         elif operation.kind == "assign_binary_from_rate":
-            anchor = str(params["reported_true_anchor"])
-            # The handler's own stream when the draw column is absent.
+            anchors.add(str(params["reported_true_anchor"]))
+            # The handlers' own stream when the base draw column is absent.
             stream = f"aca:{params['output']}"
         elif operation.kind == "support_clip":
             clipped = True
-        reads: list[tuple[str, object]] = []
-        if operation.kind == "calibrate_binary_assignment":
-            reads = [(str(name), params["weight"]) for name in params["targets"]]
-        elif operation.kind == "calibrate_binary_assignment_joint_targets":
-            reads = [
-                (str(name), params["count_weight"]) for name in params["count_targets"]
-            ] + [
-                (str(name), params["amount_weight"])
-                for name in params["amount_targets"]
-            ]
-        for name, weight in reads:
-            roles.setdefault(
-                name,
-                _TableRole(
-                    operation=operation.kind,
-                    variable=str(params["variable"]),
-                    weight=str(weight),
-                    domain=params.get("domain"),
-                ),
-            )
-            if clipped:
-                late.add(name)
-    if len(draws) != 1 or not anchor or not stream or not aggregates:
+        elif operation.kind == "calibrate_binary_assignment":
+            if params.get("preserve_true_anchor") is not None:
+                anchors.add(str(params["preserve_true_anchor"]))
+            for name in params["targets"]:
+                roles.setdefault(
+                    str(name),
+                    _TableRole(
+                        operation=operation.kind,
+                        variable=str(params["variable"]),
+                        weight=str(params["weight"]),
+                        domain=params.get("domain"),
+                    ),
+                )
+                if clipped:
+                    late.add(str(name))
+    preparation = prepared[0] if len(prepared) == 1 else {}
+    fill = str(preparation.get("output") or "")
+    base = str(preparation.get("base_draw") or "")
+    # The preparation's tables must be counted too: their residuals are what
+    # it reads on the ACS rows.
+    uncounted = {str(name) for name in preparation.get("targets") or ()} - set(roles)
+    if (
+        not fill
+        or not base
+        or preparation.get("fpl_column") != _MAGI_FRACTION
+        or uncounted
+        or not draws <= {fill, base}
+        or len(anchors) != 1
+        or not stream
+        or not aggregates
+    ):
         raise ValueError(
-            f"The {ACS_LOCAL_ACA_STAGE} stage no longer reads one draw column, a "
-            "reported anchor and its person aggregates; review this stage."
+            f"The {ACS_LOCAL_ACA_STAGE} stage no longer prepares one fill draw "
+            f"from one base draw on {_MAGI_FRACTION}, reads only those draws, "
+            "and keeps one reported anchor and its person aggregates; review "
+            "this stage."
         )
     return _StagePlan(
         stage=stage,
         roles=roles,
-        draw_column=next(iter(draws)),
+        base_draw=base,
+        fill_draw=fill,
         draw_stream=stream,
         aggregates=aggregates,
-        anchor=anchor,
+        anchor=next(iter(anchors)),
         late_tables=frozenset(late),
     )
 
@@ -404,7 +462,10 @@ def _engine_table(
             f"{len(ids)} tax units, or repeated a tax unit."
         )
     table = table.reindex(ids)
-    numbers = table.drop(columns=[_STATE, _ELIGIBLE]).to_numpy(dtype=np.float64)
+    # A non-finite MAGI fraction is an unknown FPL band, as on the donor.
+    numbers = table.drop(columns=[_STATE, _ELIGIBLE, _MAGI_FRACTION]).to_numpy(
+        dtype=np.float64
+    )
     if table[_STATE].isna().any() or not np.isfinite(numbers).all():
         raise ValueError(
             f"The {label} ACA engine pre-pass does not cover every tax unit with "
@@ -413,6 +474,7 @@ def _engine_table(
     table = table.reset_index()
     table[_STATE] = table[_STATE].astype(str).str.zfill(2)
     table[_ELIGIBLE] = table[_ELIGIBLE].fillna(False).astype(bool)
+    table[_MAGI_FRACTION] = pd.to_numeric(table[_MAGI_FRACTION], errors="coerce")
     return table
 
 
@@ -421,18 +483,31 @@ def _selected(table: pd.DataFrame, role: _TableRole, *, label: str) -> np.ndarra
 
     from microcosm.build.us_runtime.source_runtime import (
         _binary_calibration_value_state,
-        _domain_mask,
     )
 
     values = _binary_calibration_value_state(table, role.variable, label=label)
-    domain = _domain_mask(table, role.domain, label=label)
-    return (values.values(table) & domain).to_numpy(dtype=bool)
+    selected = values.values(table).to_numpy(dtype=bool)
+    return selected & _domain(table, role, label=label)
 
 
 def _domain(table: pd.DataFrame, role: _TableRole, *, label: str) -> np.ndarray:
+    """The units ``role``'s domain admits, as the stage's handler reads it.
+
+    The fiscal lane's ACA handler reads an ``and`` conjunction clause by
+    clause (the bronze step's domain, microcosm#1905); it passes any other
+    domain to the US handler's own reading.
+    """
+
+    from microcosm.build.us_runtime.aca_take_up import _aca_domain_clause_mask
     from microcosm.build.us_runtime.source_runtime import _domain_mask
 
-    return _domain_mask(table, role.domain, label=label).to_numpy(dtype=bool)
+    domain = role.domain
+    if isinstance(domain, str) and " and " in domain:
+        mask = pd.Series(True, index=table.index)
+        for clause in domain.split(" and "):
+            mask &= _aca_domain_clause_mask(table, clause, label=label)
+        return mask.to_numpy(dtype=bool)
+    return _domain_mask(table, domain, label=label).to_numpy(dtype=bool)
 
 
 def _state_sums(
@@ -638,74 +713,51 @@ def _rows(
     return result
 
 
+def _taker_weights(table: pd.DataFrame) -> tuple[float, float]:
+    """``(people, units)`` of the takers with a positive credit.
+
+    People are the eligible-people weight the CMS counts read, units the
+    household weight of each tax unit.
+    """
+
+    takers = (
+        table[_TAKE_UP].to_numpy(dtype=bool)
+        & table[_ELIGIBLE].to_numpy(dtype=bool)
+        & (table[_CREDIT].to_numpy(dtype=np.float64) > 0)
+    )
+    return (
+        float(table[_PEOPLE_WEIGHT].to_numpy(dtype=np.float64)[takers].sum()),
+        float(table[_HOUSEHOLD_WEIGHT].to_numpy(dtype=np.float64)[takers].sum()),
+    )
+
+
 def _composition(
-    plan: _StagePlan,
-    tables: Mapping[str, pd.DataFrame],
-    sums: Mapping[str, Mapping[str, Mapping[str, float]]],
-) -> dict[str, Any] | None:
-    """People per return, for each set of rows (microcosm#168)."""
+    donor: tuple[float, float], acs: tuple[float, float]
+) -> dict[str, Any]:
+    """Eligible people per taker tax unit, for each set of rows (#168).
 
-    people = [
-        name
-        for name, role in plan.roles.items()
-        if name in tables
-        and role.operation == "calibrate_binary_assignment"
-        and role.variable == _TAKE_UP
-    ]
-    returns = [
-        name
-        for name, role in plan.roles.items()
-        if name in tables
-        and role.operation == "calibrate_binary_assignment_joint_targets"
-        and role.weight == _HOUSEHOLD_WEIGHT
-    ]
-    if not people or not returns:
-        return None
-    person_table, return_table = people[0], returns[0]
+    ``donor`` and ``acs`` are :func:`_taker_weights` of each set of rows.
+    """
 
-    def ratio(numerator: float, denominator: float) -> float | None:
-        return numerator / denominator if denominator > 0 else None
-
-    def total(kind: str, name: str) -> float:
-        return float(sum(sums[kind][name].values()))
+    def ratio(people: float, units: float) -> float | None:
+        return people / units if units > 0 else None
 
     return {
-        "people_table": person_table,
-        "returns_table": return_table,
-        "target": ratio(
-            float(tables[person_table]["target"].sum()),
-            float(tables[return_table]["target"].sum()),
-        ),
-        "donor": ratio(total("donor", person_table), total("donor", return_table)),
-        "acs": ratio(
-            total("delivered", person_table), total("delivered", return_table)
-        ),
-        "pooled": ratio(
-            total("donor", person_table) + total("delivered", person_table),
-            total("donor", return_table) + total("delivered", return_table),
-        ),
+        "people_weight": _PEOPLE_WEIGHT,
+        "unit_weight": _HOUSEHOLD_WEIGHT,
+        "donor": ratio(*donor),
+        "acs": ratio(*acs),
+        "pooled": ratio(donor[0] + acs[0], donor[1] + acs[1]),
     }
 
 
 def _binding_table(plan: _StagePlan, tables: Mapping[str, pd.DataFrame]) -> str:
-    """The count table whose residuals the stage's last take-up step meets."""
+    """The count table whose residuals the stage's take-up calibration meets.
 
-    joint = [
-        name
-        for name, role in plan.roles.items()
-        if role.operation == "calibrate_binary_assignment_joint_targets"
-        and role.weight == _HOUSEHOLD_WEIGHT
-        and name in tables
-    ]
-    amounts = [
-        name
-        for name, role in plan.roles.items()
-        if role.operation == "calibrate_binary_assignment_joint_targets"
-        and role.weight != _HOUSEHOLD_WEIGHT
-        and name in tables
-    ]
-    if joint and amounts:
-        return joint[0]
+    The first given table of the calibration's list, as its handler picks
+    one (``_first_available_target_table``).
+    """
+
     first = [
         name
         for name, role in plan.roles.items()
@@ -830,6 +882,7 @@ def with_acs_local_aca_take_up(
         kind: {name: {} for name in tables}
         for kind in ("donor", "capacity", "delivered", "max_unit", "anchored")
     }
+    donor_takers = (0.0, 0.0)
     if donor_units.any():
         view = frame.select(~acs_persons)
         engine = _engine_table(aca_tax_units, view, tables, label="donor")
@@ -851,6 +904,7 @@ def with_acs_local_aca_take_up(
             role = plan.roles[name]
             chosen = _selected(evaluated, role, label=f"donor {name}")
             sums["donor"][name] = _state_sums(evaluated, chosen, role.weight)
+        donor_takers = _taker_weights(evaluated)
         del engine, evaluated
     residual_tables = {
         name: pd.DataFrame(
@@ -931,7 +985,9 @@ def with_acs_local_aca_take_up(
     anchored = stored_true | thinning.kept
 
     stage_units = engine.loc[staged, list(_ENGINE_TABLE_COLUMNS)].reset_index(drop=True)
-    stage_units[plan.draw_column] = stable_identity_uniforms(
+    # The keyed draws fill the base draw column; the stage's preparation
+    # divides it by each unit's FPL-band propensity into the fill draw.
+    stage_units[plan.base_draw] = stable_identity_uniforms(
         keys[staged], seed=int(seed), salt=plan.draw_stream
     )
     # The stage's person table: each ACS person's tax unit, its observed
@@ -971,7 +1027,7 @@ def with_acs_local_aca_take_up(
         None if any(name in tables for name in plan.late_tables) else "support_clip"
     )
     from microcosm.build.us_runtime import (  # local: package init owns the manifest
-        us_source_operation_handlers,
+        us_aca_source_operation_handlers,
     )
 
     output = run_source_stage(
@@ -981,7 +1037,9 @@ def with_acs_local_aca_take_up(
             "tax_unit": stage_units,
             **residual_tables,
         },
-        operation_handlers=us_source_operation_handlers(),
+        # The fiscal lane's ACA handlers: the FPL fill-draw preparation and
+        # the required draws (microcosm#1905).
+        operation_handlers=us_aca_source_operation_handlers(),
         config=SourceRuntimeConfig(seed=int(seed), target_year=int(period)),
         stop_after=stop_after,
     )
@@ -1014,6 +1072,18 @@ def with_acs_local_aca_take_up(
             sums["anchored"][name] = _state_sums(
                 evaluated, domain & anchored, role.weight
             )
+    acs_takers = _taker_weights(evaluated)
+    # The fiscal lane's diagnostics over the ACS rows, against the binding
+    # residuals: the takers' CMS FPL-band mix (microcosm#232). Its CMS counts
+    # are national; its shares are what compare.
+    from microcosm.build.us_runtime.aca_take_up import us_aca_take_up_diagnostics
+
+    fpl_diagnostics = us_aca_take_up_diagnostics(
+        evaluated.assign(**{plan.anchor: anchored}),
+        state_targets=residual_tables[binding],
+        weights_basis=_WEIGHTS_BASIS,
+    )["national"]
+    del evaluated
 
     missing_take_up = np.zeros(len(tax_unit), dtype=bool)
     missing_take_up[acs_units] = ~acs_flag_present
@@ -1076,6 +1146,9 @@ def with_acs_local_aca_take_up(
         "seed": int(seed),
         "draw_key": _DRAW_KEY_FORMAT,
         "draw_stream": plan.draw_stream,
+        "base_draw": plan.base_draw,
+        "fill_draw": plan.fill_draw,
+        "operations": [operation.kind for operation in plan.stage.operations],
         "columns": list(ACS_LOCAL_ACA_TAKE_UP_COLUMNS),
         "acs_tax_units": int(acs_units.sum()),
         "acs_households": int(len(acs_households)),
@@ -1108,10 +1181,10 @@ def with_acs_local_aca_take_up(
             "missing_take_up_cells_read_as": _TAKE_UP_DEFAULT,
             "missing_ratio_cells_read_as": _RATIO_DEFAULT,
             "potential_credit": (
-                "aca_ptc with take-up read True: the credit before the filing "
-                "gate (files_return_for_aca_ptc counts a unit taking up a "
-                "positive credit as filing for it)"
+                "aca_ptc_before_filing_gate, the fiscal lane's candidate "
+                "credit (microcosm#1905): it does not read the take-up flag"
             ),
+            "fpl_column": _MAGI_FRACTION,
             "acs_eligible_tax_units": int(eligible.sum()),
         },
         "binding_table": binding,
@@ -1126,7 +1199,8 @@ def with_acs_local_aca_take_up(
             }
             for name, rows in _rows(names, tables, sums).items()
         },
-        "composition": _composition(plan, tables, sums),
+        "composition": _composition(donor_takers, acs_takers),
+        "fpl_diagnostics": {"rows": "acs_tax_units", **fpl_diagnostics},
         "take_up": {
             "column": _TAKE_UP,
             "filled_rows": int((~acs_flag_present).sum()),
@@ -1439,7 +1513,7 @@ def acs_local_aca_take_up_signal_gate(
     table has a residual and ACS capacity, or ``receipt`` does not show the
     materialize assignment: no unfilled ACS unit, every table's residual
     equal to its count minus the donor contribution, and in the binding
-    table (the SOI return count where the feed has it) each state's
+    table (the CMS APTC recipient count, microcosm#1905) each state's
     delivered ACS count within
     :data:`ACS_LOCAL_ACA_RETURNS_RELATIVE_TOLERANCE` of its residual, or of
     one unit's weight, where the ACS capacity exceeds it, and equal to the
@@ -1447,8 +1521,8 @@ def acs_local_aca_take_up_signal_gate(
     thinned to the residual (the keep draw meets it in expectation only),
     states the donor rows already meet, states whose stored anchors alone
     meet the residual, states without ACS capacity, shortfalls, excesses,
-    the kept anchors' excess over any table, the CMS people, the amounts and
-    the people per return are reported, not failed.
+    the kept anchors' excess over any table, the people per taker unit and
+    the FPL-band mix are reported, not failed.
 
     The ACS local release records this verdict in its receipt and in a
     diagnostic shadow entry and never stops on it (microcosm#1720).

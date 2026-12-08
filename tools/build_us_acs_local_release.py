@@ -980,11 +980,11 @@ def acs_local_aca_take_up_targets(
     compiles (``compiled``; materialize passes it, so the feed is not
     compiled a third time) exactly as the fiscal lane's ACA stage reads them
     (``_aca_source_target_tables``): each state table by ``target_role``,
-    CMS APTC recipients, the IRS SOI premium tax credit returns and amounts,
-    and the CMS bronze consumers where the feed carries them. The SOI tables
-    are the Historic Table 2 state rows R2's ``state`` surface holds. Like
-    the fiscal lane, the stage needs the APTC-recipient table: its rate and
-    first calibration read it.
+    the CMS 2024 APTC recipients and the CMS bronze consumers where the feed
+    carries them. The stage reads no IRS SOI premium tax credit table: the
+    donor's stage retired its SOI joint step (microcosm#1905, decision
+    d3800). Like the fiscal lane, the stage needs the APTC-recipient table:
+    its FPL-band propensity, rate and calibration read it.
     """
 
     import build_us_fiscal_refresh_release as release_tool
@@ -3331,10 +3331,10 @@ def _with_local_aca_take_up(
     """Assign ACS-row ACA take-up and the plan ratio, and grade them (#1720).
 
     Runs after the SSI and Medicaid assignment and before materialize's
-    engine pass, so the state SOI premium tax credit rows select takers
-    among eligible ACS units instead of shrinking their weights. Each ACS
-    target is what the donor rows leave of the fiscal lane's state counts on
-    the pooled weights, measured with one more household-batched engine pass
+    engine pass, so the state CMS APTC recipient counts select takers among
+    eligible ACS units instead of shrinking their weights. Each ACS target
+    is what the donor rows leave of the fiscal lane's state counts on the
+    pooled weights, measured with one more household-batched engine pass
     over the donor households, then one over the ACS households.
 
     The grade is report-only: it goes into the receipt and the diagnostic
@@ -7095,25 +7095,26 @@ def finalize_reviewed_limitations(
                 "and then the ACS households, with the ACS rows' SSI take-up "
                 "assigned: Medicaid eligibility bars the credit and reads SSI "
                 "receipt. Each state target is the residual of the stage's "
-                "count (CMS APTC recipients; the IRS SOI premium tax credit "
-                "returns and amounts of Historic Table 2) after the donor "
-                "rows' contribution on the pooled weights, floored at zero. "
-                "Where both SOI tables exist the stage's joint step decides: "
-                "it fills each state's residual return count with the units "
-                "whose credit per return is closest to the residual average, "
-                "the draw only breaking ties, so the CMS people the takers "
-                "carry are reported, not met (microcosm#168). Beyond the kept "
-                "anchors, this selection puts the ACS takers' credits near "
-                "each state's average credit per return, with too few very "
-                "large and very small credits, so distributional reads of the "
-                "credit on ACS rows are biased; the donor's stage selects the "
-                "same way. The anchor is "
+                "count (the CMS 2024 APTC recipients) after the donor rows' "
+                "contribution on the pooled weights, floored at zero. As on "
+                "the donor since microcosm#1905 (decision d3800), each "
+                "unit's keyed draw is divided by the propensity of its state "
+                "and CMS 2024 OEP FPL band (from its aca_magi_fraction), "
+                "computed against the residual after the kept anchors, so "
+                "the takers follow the state's FPL-band mix, and the CMS "
+                "APTC recipient residual binds; the stage reads no IRS SOI "
+                "premium tax credit table. R2's solve still fits the state "
+                "SOI premium tax credit returns and amounts (TY2022), which "
+                "microcosm#1905 keeps for this lane because its target "
+                "families omit cms_aca; where they disagree with the "
+                "stage's CMS 2024 people, the solve closes the gap through "
+                "the weights. The anchor is "
                 "the manifest stage's own column, "
                 "reported_has_subsidized_marketplace_health_coverage_at_interview, "
                 "which staging writes on ACS persons from the PUMS subsidy "
                 "item HIMRKS; it reads False where absent, the fiscal lane's "
                 "rule. Where a state's anchors weigh more than its residual "
-                "return count, each stays anchored with probability residual "
+                "recipient count, each stays anchored with probability residual "
                 "/ anchored weight on its own keyed draw "
                 "(acs_local_aca_subsidized_anchor_keep), the Medicaid stage's "
                 "HINS4 rule in the shared microcosm.build.anchor_thinning; a "
@@ -7138,9 +7139,11 @@ def finalize_reviewed_limitations(
                 "table's state residuals, ACS capacity and delivery, every "
                 "shortfall and donor excess, each state's anchored weight, "
                 "keep probability and thinned rows, the share of ACS takers "
-                "that are anchors, and the people per return of each set of "
-                "rows. A thinned state is reported, not graded against the "
-                "tolerance. The consumer export applies the recorded "
+                "that are anchors, the people per taker unit of each set of "
+                "rows (microcosm#168) and the ACS takers' FPL-band mix against "
+                "the CMS 2024 OEP shares (microcosm#232). A thinned state is "
+                "reported, not graded against the tolerance. The consumer "
+                "export applies the recorded "
                 "assignment and must reproduce its digest."
             ),
             "calibration_blocker": False,

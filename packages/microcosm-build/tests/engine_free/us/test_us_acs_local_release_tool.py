@@ -880,9 +880,13 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
     for fragment in (
         "aca_marketplace_inputs",
         "floored at zero",
-        "closest to the residual average",
-        "microcosm#168",
-        "too few very large and very small credits",
+        # microcosm#1905: the donor's FPL-band fill draw and CMS binding,
+        # and the SOI rows R2's solve still fits.
+        "microcosm#1905",
+        "CMS 2024 OEP FPL band",
+        "APTC recipient residual binds",
+        "reads no IRS SOI premium tax credit table",
+        "R2's solve still fits",
         "reported_has_subsidized_marketplace_health_coverage_at_interview",
         "probability residual / anchored weight",
         "acs_local_aca_subsidized_anchor_keep",
@@ -901,9 +905,14 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
         "us_local_aca_take_up_materialize",
         "keep probability and thinned rows",
         "share of ACS takers",
+        "people per taker unit",
+        "microcosm#168",
+        "FPL-band mix",
         "digest",
     ):
         assert fragment in aca["treatment"], fragment
+    for stale in ("joint step", "closest to the residual average", "return count"):
+        assert stale not in aca["reason"], stale
     assert "EITC take-up is the take-up contract's seeded draw" in defaults
     assert "WIC take-up the national generator's draw" in defaults
     assert "Medicare take-up is native ACS HINS3" in defaults
@@ -4898,7 +4907,8 @@ def test_aca_take_up_targets_read_the_state_tables_of_the_compiled_registry(
 ) -> None:
     """microcosm#1720: the ACA tables come from the registry materialize
     already compiled for SSI and Medicaid, read as the fiscal lane reads
-    them; district rows and other roles stay out."""
+    them; district rows and other roles stay out, and so do the SOI premium
+    tax credit rows, which the donor's stage no longer reads (#1905)."""
 
     module = _load_tool_module()
     monkeypatch.setattr(
@@ -4909,17 +4919,18 @@ def test_aca_take_up_targets_read_the_state_tables_of_the_compiled_registry(
     specs = [
         _aca_spec("cms.aptc.ca", "aca_ptc_recipients", "6", 1_500_000.0),
         _aca_spec("cms.aptc.de", "aca_ptc_recipients", "10", 30_000.0),
+        _aca_spec("cms.bronze.ca", "aca_bronze_aptc_consumers", "6", 400_000.0),
         _aca_spec("soi.returns.ca", "aca_ptc_returns", "6", 600_000.0),
         _aca_spec("soi.amount.ca", "aca_spending", "6", 4.0e9),
-        # The district file's state total and a district row stay out.
+        # A district file's state total and a district row stay out.
         _aca_spec(
-            "soi.cd.ca_total",
-            "aca_ptc_returns",
+            "cms.cd.ca_total",
+            "aca_ptc_recipients",
             "6",
-            590_000.0,
+            1_490_000.0,
             groupby="irs_soi.congressional_district",
         ),
-        _aca_spec("soi.cd.ca01", "aca_ptc_returns", "6", 9_000.0, level="cd"),
+        _aca_spec("cms.cd.ca01", "aca_ptc_recipients", "6", 9_000.0, level="cd"),
         _aca_spec("cms.enrollment.ca", "aca_enrollment", "6", 1_800_000.0),
     ]
     compiled = (SimpleNamespace(specs=specs), [])
@@ -4929,27 +4940,28 @@ def test_aca_take_up_targets_read_the_state_tables_of_the_compiled_registry(
     tables = targets["target_tables"]
     assert sorted(tables) == [
         "cms_aca_aptc_recipients_by_state",
-        "irs_soi_premium_tax_credit_amount_by_state",
-        "irs_soi_premium_tax_credit_returns_by_state",
+        "cms_aca_bronze_aptc_consumers_by_state",
     ]
     aptc = tables["cms_aca_aptc_recipients_by_state"]
     assert aptc["state_fips"].tolist() == ["06", "10"]
     assert aptc["target"].tolist() == [1_500_000.0, 30_000.0]
-    returns = tables["irs_soi_premium_tax_credit_returns_by_state"]
-    assert returns["source_record_id"].tolist() == ["soi.returns.ca"]
+    bronze = tables["cms_aca_bronze_aptc_consumers_by_state"]
+    assert bronze["source_record_id"].tolist() == ["cms.bronze.ca"]
 
-    # Without the APTC-recipient table the stage has no rate to draw at.
+    # Without the APTC-recipient table the stage has no rate to draw at; the
+    # SOI rows do not stand in for it.
     with pytest.raises(SystemExit, match="microcosm#1720"):
         module.acs_local_aca_take_up_targets(
-            "facts.jsonl", compiled=(SimpleNamespace(specs=specs[2:4]), [])
+            "facts.jsonl", compiled=(SimpleNamespace(specs=specs[3:5]), [])
         )
 
 
-def test_pinned_feed_aca_take_up_targets_bind_the_state_surface_ptc_rows() -> None:
-    """On the real feed: the ACA stage's SOI tables are exactly the 102
-    premium tax credit rows of R2's default ``state`` surface, the CMS table
-    covers 51 states, and no bronze table exists, so the stage stops after
-    the ratio's clip as the fiscal lane does (microcosm#1720).
+def test_pinned_feed_aca_take_up_targets_read_the_cms_recipients_only() -> None:
+    """On the real feed: the ACA stage reads the CMS APTC recipient table, 51
+    states, and no other: no SOI table since microcosm#1905, and no bronze
+    table, so the stage stops after the ratio's clip as the fiscal lane does
+    (microcosm#1720). R2's ``state`` surface still holds the 102 SOI premium
+    tax credit rows its solve fits.
 
     Feed-gated like the surface contract test above: two registry compiles.
     """
@@ -4962,30 +4974,17 @@ def test_pinned_feed_aca_take_up_targets_bind_the_state_surface_ptc_rows() -> No
 
     module = _load_tool_module()
     tables = module.acs_local_aca_take_up_targets(feed)["target_tables"]
-    assert sorted(tables) == [
-        "cms_aca_aptc_recipients_by_state",
-        "irs_soi_premium_tax_credit_amount_by_state",
-        "irs_soi_premium_tax_credit_returns_by_state",
-    ]
-    for table in tables.values():
-        assert len(table) == 51
-        assert table["state_fips"].is_unique
+    assert sorted(tables) == ["cms_aca_aptc_recipients_by_state"]
+    aptc = tables["cms_aca_aptc_recipients_by_state"]
+    assert len(aptc) == 51
+    assert aptc["state_fips"].is_unique
     registry, _ = module.state_admin_specs(feed, ["snap", "medicaid", "soi"])
     surface_ptc = {
         spec.name
         for spec in registry.specs
         if spec.metadata.get("target_role") in {"aca_ptc_returns", "aca_spending"}
     }
-    soi = {
-        name
-        for table in (
-            tables["irs_soi_premium_tax_credit_returns_by_state"],
-            tables["irs_soi_premium_tax_credit_amount_by_state"],
-        )
-        for name in table["source_record_id"]
-    }
     assert len(surface_ptc) == 102
-    assert soi == surface_ptc
 
 
 def _staging_frame_with_hours(weekly: list[float], last_week: list[float]):
