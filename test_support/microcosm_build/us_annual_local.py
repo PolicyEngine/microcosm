@@ -279,6 +279,43 @@ def write_ssa_csv(
     return path
 
 
+#: The CBO stand-in's population grows this much a year, against SSA's 1%.
+CBO_GROWTH = 1.015
+_CBO_MARITAL = {"Sin": "single", "Mar": "married", "Wid": "widowed", "Div": "divorced"}
+
+
+def write_cbo_csv(path: Path, years: Sequence[int] = (2024, 2025, 2026, 2027)) -> Path:
+    """A CBO SS-area population table in CBO's layout.
+
+    Every age 0-99 and ``100+``, each sex split by marital status as
+    :func:`write_ssa_csv` splits it, with the SSA stand-in's 2024 counts and
+    every cell growing :data:`CBO_GROWTH` a year.
+    """
+    rows = []
+    for year in years:
+        growth = CBO_GROWTH ** (year - years[0])
+        for age in range(101):
+            for sex, base in (
+                ("male", 1_000.0 * (1 + age % 7)),
+                ("female", 1_050.0 * (1 + age % 5)),
+            ):
+                for code, marital in _CBO_MARITAL.items():
+                    share = SSA_MARITAL_SHARES[code]
+                    if age < 15:
+                        share = 1.0 if code == "Sin" else 0.0
+                    rows.append(
+                        {
+                            "year": year,
+                            "age": "100+" if age == 100 else str(age),
+                            "marital": marital,
+                            "sex": sex,
+                            "number_of_people": base * growth * share,
+                        }
+                    )
+    pd.DataFrame(rows).to_csv(path, index=False)
+    return path
+
+
 def uprating_map(
     columns: Sequence[str], years: Sequence[int], *, system: object
 ) -> tuple[dict, dict, dict]:
@@ -349,6 +386,9 @@ def scaling_static_aging(scale: Mapping[int, float] | float = 1.1):
             ),
             nested_fit=(),
             fraction_within_10pct=1.0,
+            bounds=None,
+            person_distance=None,
+            skipped_cells=None,
         )
         return SimpleNamespace(year=lambda requested: projection)
 

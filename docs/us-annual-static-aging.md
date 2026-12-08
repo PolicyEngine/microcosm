@@ -52,13 +52,33 @@ The builder uses the frame-anchored demographic targets, SSA ages 80–84 pooled
 80 and 85+ pooled at 85, 300 calibration epochs, seed 0, and a maximum weight ratio
 of 5. `--aging-method raking` replaces the Adam calibration with bounded raking
 ([static aging](static-aging.md#weight-method)): the weights nearest the base
-weights that meet every cell to `--margin-tolerance`, with each household's
-weight ratio between `--min-weight-ratio` (default 0) and `--max-weight-ratio`.
+weights that meet every cell to `--margin-tolerance`.
+
+- `--distance-form` picks what that distance sums over: `count` (default)
+  sums it over households; `mean` sums it over persons, so each household
+  moves on its members' mean multiplier
+  ([distance form](static-aging.md#distance-form)).
+- `--raking-bounds ladder` (the default) sets each year's household weight
+  ratio bounds from its cell growth and, if no bounds meet the cells, pools
+  single ages below 80 into five-year bands
+  ([bounds ladder](static-aging.md#bounds-ladder)). It refuses
+  `--min-weight-ratio` and `--max-weight-ratio`.
+- `--raking-bounds fixed` keeps each household's ratio between
+  `--min-weight-ratio` (default 0) and `--max-weight-ratio` (default 5).
+
 A year whose cells no such weights meet fails the build. `--marital-margin`
-adds SSA's marital-status split within each age band of 15 and over and sex;
+adds the marital-status split within each age band of 15 and over and sex;
 it maps CPS `A_MARITL` codes 1, 2, 3 and 6 (married, including separated) to
 married, 4 to widowed, 5 to divorced and 7 to never married, and refuses a base
-without `A_MARITL`. It records all settings in the manifest. Every projected year starts from
+without `A_MARITL`.
+
+`--demographic-source` names the file behind the age and sex cells and the
+marital split: `ssa` (default, `--ssa-csv`) or `cbo`, CBO's Social Security
+area population projection (`--cbo-csv` with `--cbo-sha256`; its `single`
+status is never married). Passing `--cbo-csv` with the SSA source keeps SSA's
+cells and adds CBO's path to each receipt for comparison. The build checks
+the CBO file's SHA-256 at the start and the end, like SSA's. It records all
+settings in the manifest. Every projected year starts from
 the original frame; years are calculated and serialized individually to avoid
 retaining the entire budget window in memory.
 
@@ -92,15 +112,39 @@ It contains:
   parameter series, demographic targets and achievements, calibration fit, and
   the weight shift from the base weights (KL and chi-square distance, weight
   ratio range, effective sample size, share of households changed and largest
-  cell error); with `--marital-margin`, the marital cells' fit. Each receipt's
-  `vintages` names the two population paths the year rests on: the SSA file the
-  weights follow (path, SHA-256, its population in the year and its growth
-  since the base year) and the sources of the national totals the factors
-  follow (each total's uprating chain and every reference its parameters cite,
-  and PolicyEngine-US's population series with its value and growth), with the
-  ratio of the two populations and of their growths. The weights take SSA's
-  growth from the base frame, not its level, so `growth_ratio` is the gap
-  between the two paths. The record shows a mismatch; it does not remove one.
+  cell error); with `--marital-margin`, the marital cells' fit. Each receipt
+  also carries:
+  - `person_distance`: the KL and chi-square distance of the person-level
+    weights from the base, beside the lowest each could be for these cells.
+  - `skipped_cells`: cells no record with positive weight holds, each with its
+    share of the projected population.
+  - `bounds` (raking with the ladder): the rung the year used, its ratio
+    bounds, the box built from the cell-growth range, any pooled cells and
+    each attempt.
+  - `composition` for the base and the projected weights: living-alone and
+    married shares at 65+ and 85+ by sex, the share of persons 65+ who live
+    with someone at least 20 years younger, mean household size and, with
+    `A_MARITL`, widowed and never-married counts at 60+ and 65+. The weights
+    target none of these.
+  - `geography_shares`: each state's (and, where the base has one, each
+    county's) weighted household share in the base and the year, with the
+    largest change, on the national line as on the local one.
+  - `vintages`: the population paths the year rests on.
+    `demographic` is the file behind the weights' cells (path, SHA-256,
+    source, its population in the year and its growth since the base year).
+    `weights` is the weights' own growth, targeted and achieved; the weights
+    take each cell's growth, not the file's level, so they grow at the
+    file's rate only when the frame's age-sex mix matches the file's.
+    `factor_demographics` is CBO's Social Security area projection when the
+    build has `--cbo-csv`: the demographic projection behind the CBO
+    baseline whose totals the factors follow. `growth_ratio` is the weights'
+    targeted growth over its growth, and is null without it. `aggregate` is
+    PolicyEngine-US's population series, with each total's uprating chain
+    and every reference its parameters cite;
+    `policyengine_us_growth_ratio` and `population_ratio` compare the
+    weights with that series. The series cites an earlier CBO projection
+    than the totals' baseline. The record shows each gap; it does not
+    remove one.
 
 A complete candidate is not a certified release. It is published only as a
 build of its own release, after a separate acceptance report passes and the

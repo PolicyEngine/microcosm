@@ -99,17 +99,29 @@ import pandas as pd
 from microcosm.calibrate import (
     ADAM,
     AGING_METHODS,
+    BOUNDS_LADDER,
+    COUNT_FORM,
     DEFAULT_MARGIN_TOLERANCE,
     DEFAULT_MAX_ITERATIONS,
+    DISTANCE_FORMS,
     MARITAL_AGE_BANDS,
     RAKING,
+    RATIO_BOUNDS,
+    CellPooling,
     DemographicProjection,
     SeriesProjection,
     age_band,
+    cbo_marital_projection,
+    cbo_population_projection,
+    five_year_age_pooling,
     ssa_marital_projection,
     ssa_population_projection,
     static_aging,
     weight_shift,
+)
+from microcosm.calibrate.static_aging import (
+    LADDER_BOX_MULTIPLIERS,
+    LADDER_WIDE_BOUNDS,
 )
 from microcosm.data.contract import US_LOCAL_RELEASE_ID, US_NATIONAL_RELEASE_ID
 from microcosm.frame import US_SCHEMA, Frame, SignedScale, WeightKind, Weights
@@ -200,6 +212,20 @@ CPS_MARITAL_STATUS = MappingProxyType(
 )
 #: The Adam settings the builder's signature defaults to; raking takes neither.
 _ADAM_DEFAULTS = MappingProxyType({"epochs": 300, "seed": 0})
+#: The weight cap Adam and fixed-bounds raking take when none is given.
+_DEFAULT_MAX_WEIGHT_RATIO = 5.0
+#: The files the weights' age and sex cells can come from.
+SSA_SOURCE = "ssa"
+CBO_SOURCE = "cbo"
+DEMOGRAPHIC_SOURCES = (SSA_SOURCE, CBO_SOURCE)
+#: The ages at and above which composition is reported, by sex.
+_COMPOSITION_AGES = (65, 85)
+#: The ages at and above which widowed and never-married persons are counted.
+_MARITAL_COUNT_AGES = (60, 65)
+#: A person 65 or over lives with another generation when someone in their
+#: household is at least this many years younger. US bases store no
+#: relationship to the reference person, so generations are read from ages.
+_GENERATION_GAP = 20
 #: PyTables' own root attributes, which are not the artifact's.
 _PYTABLES_ROOT_ATTRIBUTES = frozenset(
     {"CLASS", "PYTABLES_FORMAT_VERSION", "TITLE", "VERSION"}
@@ -873,6 +899,114 @@ def geography_share_drift(
     return drift
 
 
+def composition_diagnostics(
+    frame: Frame, household_weights: np.ndarray
+) -> dict[str, Any]:
+    """Household composition the weights do not target, for each year's receipt.
+
+    Every share is over persons, each carrying their household's weight in
+    ``household_weights``:
+
+    * ``groups``: for persons 65 and over and 85 and over, by sex, their
+      weighted count, the share living alone (a one-person household) and
+      the share married (``A_MARITL`` codes 1, 2, 3 and 6, as
+      :data:`CPS_MARITAL_STATUS`).
+    * ``multigenerational_share_65_plus``: the share of persons 65 and over
+      whose household holds someone at least :data:`_GENERATION_GAP` years
+      younger.
+    * ``mean_household_size``: persons per household, weighted by household.
+    * ``marital_counts``: weighted widowed and never-married persons at 60
+      and over and 65 and over.
+
+    CPS-coded ages (80 for 80-84, 85 for 85 and over) fall in the same groups
+    as single ages. Without ``A_MARITL`` the married shares and the marital
+    counts are ``None``.
+    """
+    schema = frame.schema
+    person = frame.person
+    ids = frame.table("household")[schema.entity_id_column("household")].to_numpy()
+    membership = person[schema.membership_column("household")].to_numpy()
+    order = np.argsort(ids, kind="stable")
+    position = order[np.searchsorted(ids[order], membership)]
+    if not np.array_equal(ids[position], membership):
+        raise ValueError("every person must belong to a household row")
+    weights = np.asarray(household_weights, dtype=np.float64)
+    if weights.shape != ids.shape:
+        raise ValueError("composition needs one weight per household")
+    person_weight = weights[position]
+    size = np.bincount(position, minlength=len(ids))
+    alone = size[position] == 1
+    age = pd.to_numeric(person["age"], errors="coerce").to_numpy(dtype=np.float64)
+    if not np.isfinite(age).all():
+        raise ValueError("composition needs a finite age for every person")
+    female = person["is_female"].to_numpy(dtype=bool)
+    youngest = np.full(len(ids), np.inf)
+    np.minimum.at(youngest, position, age)
+    other_generation = age - youngest[position] >= _GENERATION_GAP
+    status = None
+    if "A_MARITL" in person:
+        codes = pd.to_numeric(person["A_MARITL"], errors="coerce").to_numpy(
+            dtype=np.float64
+        )
+        status = np.full(len(person), None, dtype=object)
+        for code, label in CPS_MARITAL_STATUS.items():
+            status[codes == code] = label
+
+    def share(mask: np.ndarray, flag: np.ndarray) -> float | None:
+        total = float(person_weight[mask].sum())
+        if total <= 0.0:
+            return None
+        return float(person_weight[mask & flag].sum()) / total
+
+    groups = {}
+    for lower in _COMPOSITION_AGES:
+        for sex, is_female in (("female", True), ("male", False)):
+            chosen = (age >= lower) & (female == is_female)
+            groups[f"{lower}_plus_{sex}"] = {
+                "persons": float(person_weight[chosen].sum()),
+                "living_alone_share": share(chosen, alone),
+                "married_share": (
+                    None if status is None else share(chosen, status == "married")
+                ),
+            }
+    marital_counts = None
+    if status is not None:
+        marital_counts = {
+            f"{lower}_plus": {
+                kind: float(person_weight[(age >= lower) & (status == kind)].sum())
+                for kind in ("widowed", "never_married")
+            }
+            for lower in _MARITAL_COUNT_AGES
+        }
+    return {
+        "groups": groups,
+        "multigenerational_share_65_plus": share(age >= 65, other_generation),
+        "mean_household_size": float((weights * size).sum() / weights.sum()),
+        "marital_counts": marital_counts,
+    }
+
+
+def _ladder_pooling(
+    demographics: DemographicProjection, age_column: str, base_year: int
+) -> CellPooling | None:
+    """Single ages below the CPS 80-84 band pooled into five-year bands.
+
+    ``None`` when no five-year band holds two of the projection's ages.
+    """
+    first_band = min(_SSA_AGE_BANDS)
+    ages = sorted(
+        int(age)
+        for age in demographics.for_year(base_year)[age_column].unique()
+        if int(age) < first_band
+    )
+    bands: dict[int, int] = {}
+    for age in ages:
+        bands[age // 5] = bands.get(age // 5, 0) + 1
+    if not any(count > 1 for count in bands.values()):
+        return None
+    return five_year_age_pooling(ages, column=age_column)
+
+
 def _require_positive_local_weights(weights: np.ndarray) -> None:
     if not np.isfinite(weights).all() or not (weights > 0).all():
         raise ValueError("local household weights must be finite and strictly positive")
@@ -969,33 +1103,66 @@ def _factor_record(factors: Mapping[str, Any]) -> dict:
 def _vintage_record(
     year: int,
     base_year: int,
+    fit: pd.DataFrame,
     demographics: DemographicProjection,
-    ssa: Path,
-    ssa_sha256: str,
+    demographic_input: Mapping[str, str],
+    factor_demographics: DemographicProjection | None,
+    factor_input: Mapping[str, str] | None,
     provenance: dict,
 ) -> dict:
-    """The two population paths a year rests on, for its receipt.
+    """The population paths a year rests on, for its receipt.
 
-    The weights follow the SSA file's population; the national totals the
-    factors follow rest on their own sources, whose population PolicyEngine-US
-    carries as the series that grows its weights. The record names both and
-    gives each one's population in the year and its growth since the base year.
-    Under the frame anchor the weights take SSA's growth, not its level, so
-    ``growth_ratio`` is the gap between the paths the weights and the totals
-    follow; ``population_ratio`` compares their levels. It records a mismatch;
-    it does not remove one.
+    * ``demographic``: the file behind the weights' cells, its population in
+      the year and its growth since the base year.
+    * ``weights``: the weights' own growth since the base year, targeted
+      (``sum(target) / sum(base)`` over the year's demographic cells) and
+      achieved. Under the frame anchor each cell grows at the file's rate
+      for that cell, so the weights grow at the file's rate only when the
+      frame's age-sex mix equals the file's.
+    * ``factor_demographics``: CBO's Social Security area population, the
+      demographic projection behind the CBO baseline the factors' totals
+      come from, when the build is given it; otherwise ``None``.
+    * ``aggregate``: PolicyEngine-US's population series, which grows its own
+      weights and divides totals for per-capita uprating, with the uprating
+      chain and cited sources of each total. Its metadata cites an earlier
+      CBO demographic projection than the totals' baseline, and nothing
+      states that it is the population behind those totals.
+
+    ``growth_ratio`` is the weights' targeted growth over the factor
+    demographics' growth (``None`` without them): the gap between the
+    population the weights grow by and the one behind the totals the factors
+    follow. ``policyengine_us_growth_ratio`` compares the same growth with
+    PolicyEngine-US's series, and ``population_ratio`` the levels of the
+    weights' file and that series. Each records a gap; none removes one.
     """
-    weights_population = float(demographics.total(year))
-    weights_growth = weights_population / float(demographics.total(base_year))
+    file_population = float(demographics.total(year))
+    file_growth = file_population / float(demographics.total(base_year))
+    base = float(fit["base"].sum())
+    target_growth = float(fit["target"].sum()) / base
+    achieved_growth = float(fit["achieved"].sum()) / base
     series_population = float(provenance["population"][year])
     series_growth = series_population / float(provenance["population"][base_year])
+    factor = None
+    if factor_demographics is not None:
+        factor_population = float(factor_demographics.total(year))
+        factor = {
+            **factor_input,
+            "source": factor_demographics.source,
+            "population": factor_population,
+            "growth": factor_population / float(factor_demographics.total(base_year)),
+        }
     return {
         "demographic": {
-            "path": str(ssa),
-            "sha256": ssa_sha256,
-            "population": weights_population,
-            "growth": weights_growth,
+            **demographic_input,
+            "source": demographics.source,
+            "population": file_population,
+            "growth": file_growth,
         },
+        "weights": {
+            "target_growth": target_growth,
+            "achieved_growth": achieved_growth,
+        },
+        "factor_demographics": factor,
         "aggregate": {
             "population_series": provenance["population_series"],
             "population": series_population,
@@ -1003,8 +1170,9 @@ def _vintage_record(
             "series": provenance["series"],
             "references": provenance["references"],
         },
-        "population_ratio": weights_population / series_population,
-        "growth_ratio": weights_growth / series_growth,
+        "growth_ratio": None if factor is None else target_growth / factor["growth"],
+        "policyengine_us_growth_ratio": target_growth / series_growth,
+        "population_ratio": file_population / series_population,
     }
 
 
@@ -1023,7 +1191,7 @@ def build_annual_static_aging(
     end_year: int = 2035,
     epochs: int = 300,
     seed: int = 0,
-    max_weight_ratio: float = 5.0,
+    max_weight_ratio: float | None = None,
     aging_method: str = ADAM,
     min_weight_ratio: float | None = None,
     margin_tolerance: float | None = None,
@@ -1033,6 +1201,11 @@ def build_annual_static_aging(
     base_build_dir: str | Path | None = None,
     base_artifact_root: str | Path | None = None,
     years: Iterable[int] | None = None,
+    distance_form: str | None = None,
+    raking_bounds: str | None = None,
+    demographic_source: str = SSA_SOURCE,
+    cbo_csv: str | Path | None = None,
+    cbo_sha256: str | None = None,
 ) -> dict:
     """Build a fresh local candidate, requiring explicit source and input pins.
 
@@ -1048,16 +1221,28 @@ def build_annual_static_aging(
 
     ``aging_method`` picks static aging's weight step. ``"adam"`` (default)
     runs ``calibrate`` with ``epochs``, ``seed`` and ``max_weight_ratio``
-    exactly as before. ``"raking"`` finds the weights nearest the base weights
-    in KL distance that meet every cell to ``margin_tolerance``, with each
-    household's weight ratio in ``[min_weight_ratio, max_weight_ratio]``, and
-    fails the build when no such weights exist; ``epochs`` and ``seed`` must
-    stay at their defaults. ``marital_margin`` adds SSA's split of each
-    15-and-over age band and sex by marital status (:func:`marital_cells`)
-    within the age and sex cells; the base must store ``A_MARITL`` and the SSA
-    file its ``Sin``, ``Mar``, ``Wid`` and ``Div`` columns. Each year's
-    receipt records the weight shift from the base weights. A complete
-    candidate is not a certified release. Existing output directories are never reused,
+    (default 5) exactly as before. ``"raking"`` finds the weights nearest the
+    base weights in KL distance that meet every cell to ``margin_tolerance``,
+    and fails the build when no such weights exist; ``epochs`` and ``seed``
+    must stay at their defaults. ``distance_form`` (``"count"`` by default,
+    or ``"mean"``) is the distance's unit. ``raking_bounds="ladder"`` (the
+    default) sets each year's ratio bounds from its cell growth, pooling
+    single ages into five-year bands, oldest first, if no bounds meet the
+    cells; ``"fixed"`` keeps each household's weight ratio in
+    ``[min_weight_ratio, max_weight_ratio]`` (default ``[0, 5]``).
+    ``marital_margin`` adds the demographic file's split of each 15-and-over
+    age band and sex by marital status (:func:`marital_cells`) within the age
+    and sex cells; the base must store ``A_MARITL``.
+
+    ``demographic_source`` picks the file behind the weights' cells: SSA's
+    Trustees Report table (``ssa_csv``, the default) or CBO's Social Security
+    area population (``cbo_csv``). ``cbo_csv`` and ``cbo_sha256`` go
+    together; given, each receipt also compares the weights' growth with
+    CBO's (:func:`_vintage_record`). Each year's receipt records the weight
+    shift from the base weights, the distance over persons beside its lower
+    bound, the skipped cells, the bounds rung under the ladder, household
+    composition (:func:`composition_diagnostics`) and state and county share
+    drift. A complete candidate is not a certified release. Existing output directories are never reused,
     including failed attempts. A failure preserves its partial artifacts and
     status receipt.
     """
@@ -1076,6 +1261,15 @@ def build_annual_static_aging(
         raise ValueError(
             f"aging_method must be one of {AGING_METHODS}, got {aging_method!r}"
         )
+    if demographic_source not in DEMOGRAPHIC_SOURCES:
+        raise ValueError(
+            f"demographic_source must be one of {DEMOGRAPHIC_SOURCES}, got "
+            f"{demographic_source!r}"
+        )
+    if (cbo_csv is None) != (cbo_sha256 is None):
+        raise ValueError("cbo_csv and cbo_sha256 go together")
+    if demographic_source == CBO_SOURCE and cbo_csv is None:
+        raise ValueError("demographic_source='cbo' needs cbo_csv and cbo_sha256")
     if aging_method == RAKING:
         moved = sorted(
             name
@@ -1087,12 +1281,40 @@ def build_annual_static_aging(
                 f"{', '.join(moved)} configure aging_method='adam'; raking "
                 "takes margin_tolerance and max_iterations instead"
             )
+        distance_form = COUNT_FORM if distance_form is None else distance_form
+        if distance_form not in DISTANCE_FORMS:
+            raise ValueError(
+                f"distance_form must be one of {DISTANCE_FORMS}, got {distance_form!r}"
+            )
+        raking_bounds = BOUNDS_LADDER if raking_bounds is None else raking_bounds
+        if raking_bounds not in RATIO_BOUNDS:
+            raise ValueError(
+                f"raking_bounds must be one of {RATIO_BOUNDS}, got {raking_bounds!r}"
+            )
+        if raking_bounds == BOUNDS_LADDER:
+            fixed = [
+                name
+                for name, value in (
+                    ("min_weight_ratio", min_weight_ratio),
+                    ("max_weight_ratio", max_weight_ratio),
+                )
+                if value is not None
+            ]
+            if fixed:
+                raise ValueError(
+                    f"{', '.join(fixed)} set fixed bounds, but the bounds ladder "
+                    "sets each year's own; pass raking_bounds='fixed' to use them"
+                )
+        elif max_weight_ratio is None:
+            max_weight_ratio = _DEFAULT_MAX_WEIGHT_RATIO
         aging_options = {
             "method": RAKING,
             "max_weight_ratio": max_weight_ratio,
             "min_weight_ratio": min_weight_ratio,
             "margin_tolerance": margin_tolerance,
             "max_iterations": max_iterations,
+            "distance_form": distance_form,
+            "ratio_bounds": raking_bounds,
         }
     else:
         passed = [
@@ -1101,11 +1323,15 @@ def build_annual_static_aging(
                 ("min_weight_ratio", min_weight_ratio),
                 ("margin_tolerance", margin_tolerance),
                 ("max_iterations", max_iterations),
+                ("distance_form", distance_form),
+                ("raking_bounds", raking_bounds),
             )
             if value is not None
         ]
         if passed:
             raise ValueError(f"{', '.join(passed)} apply only to aging_method='raking'")
+        if max_weight_ratio is None:
+            max_weight_ratio = _DEFAULT_MAX_WEIGHT_RATIO
         aging_options = {
             "method": ADAM,
             "epochs": epochs,
@@ -1154,8 +1380,11 @@ def build_annual_static_aging(
     # still follow the link to authenticate the actual bytes.
     base = Path(base_h5).expanduser().absolute()
     ssa = Path(ssa_csv).expanduser().absolute()
+    cbo = None if cbo_csv is None else Path(cbo_csv).expanduser().absolute()
     _check_pin(base, base_sha256)
     _check_pin(ssa, ssa_sha256)
+    if cbo is not None:
+        _check_pin(cbo, cbo_sha256)
     model_kwargs = {
         "source": Path(model_source),
         "commit": model_commit,
@@ -1203,14 +1432,30 @@ def build_annual_static_aging(
         _verify(base, base_tables, base_year)
         del tables, base_tables
     age_column = _AGE_CELL_COLUMN if local else "age"
-    demographics = ssa_population_projection(
-        ssa,
-        age_top=_SSA_AGE_TOP,
-        age_bands=dict(_SSA_AGE_BANDS),
-        age_column=age_column,
+    cell_options = {
+        "age_top": _SSA_AGE_TOP,
+        "age_bands": dict(_SSA_AGE_BANDS),
+        "age_column": age_column,
+    }
+    if demographic_source == CBO_SOURCE:
+        demographics = cbo_population_projection(cbo, **cell_options)
+        demographic_input = {"path": str(cbo), "sha256": cbo_sha256}
+    else:
+        demographics = ssa_population_projection(ssa, **cell_options)
+        demographic_input = {"path": str(ssa), "sha256": ssa_sha256}
+    factor_demographics = (
+        None if cbo is None else cbo_population_projection(cbo, **cell_options)
     )
+    factor_input = None if cbo is None else {"path": str(cbo), "sha256": cbo_sha256}
     for year in range(base_year, end_year + 1):
         demographics.for_year(year)
+        if factor_demographics is not None:
+            factor_demographics.for_year(year)
+    pooling = None
+    if aging_method == RAKING and raking_bounds == BOUNDS_LADDER:
+        pooling = _ladder_pooling(demographics, age_column, base_year)
+        if pooling is not None:
+            aging_options["pooling"] = pooling
     cells = list(demographics.cells)
     known_cells = pd.MultiIndex.from_frame(demographics.for_year(base_year)[cells])
     if local:
@@ -1245,8 +1490,15 @@ def build_annual_static_aging(
         aged_frame = frame
     nested = ()
     if marital_margin:
-        marital = ssa_marital_projection(
-            ssa, band_column=_MARITAL_BAND_COLUMN, marital_column=_MARITAL_COLUMN
+        read_marital = (
+            cbo_marital_projection
+            if demographic_source == CBO_SOURCE
+            else ssa_marital_projection
+        )
+        marital = read_marital(
+            cbo if demographic_source == CBO_SOURCE else ssa,
+            band_column=_MARITAL_BAND_COLUMN,
+            marital_column=_MARITAL_COLUMN,
         )
         for year in range(base_year, end_year + 1):
             marital.projection.for_year(year)
@@ -1268,12 +1520,14 @@ def build_annual_static_aging(
         "l2_lambda": 0.0,
     }
     settings["aging_method"] = aging_method
+    settings["demographic_source"] = demographic_source
     if aging_method == RAKING:
         for key in ("epochs", "seed", "learning_rate", "l2_lambda"):
             del settings[key]
         settings.update(
             distance="kl",
-            min_weight_ratio=0.0 if min_weight_ratio is None else min_weight_ratio,
+            distance_form=distance_form,
+            raking_bounds=raking_bounds,
             margin_tolerance=(
                 DEFAULT_MARGIN_TOLERANCE
                 if margin_tolerance is None
@@ -1283,6 +1537,22 @@ def build_annual_static_aging(
                 DEFAULT_MAX_ITERATIONS if max_iterations is None else max_iterations
             ),
         )
+        if raking_bounds == BOUNDS_LADDER:
+            settings["min_weight_ratio"] = None
+            settings["bounds_ladder"] = {
+                "box_multipliers": list(LADDER_BOX_MULTIPLIERS),
+                "wide_bounds": list(LADDER_WIDE_BOUNDS),
+                "pooling": None
+                if pooling is None
+                else {
+                    "column": pooling.column,
+                    "groups": [list(group) for group in pooling.groups],
+                },
+            }
+        else:
+            settings["min_weight_ratio"] = (
+                0.0 if min_weight_ratio is None else min_weight_ratio
+            )
     if marital_margin:
         settings["marital_margin"] = {
             "age_bands": list(MARITAL_AGE_BANDS),
@@ -1317,7 +1587,10 @@ def build_annual_static_aging(
         "kind": "us_annual_static_aging_candidate",
         "status": "complete",
         "base": base_record,
-        "inputs": {"ssa": {"path": str(ssa), "sha256": ssa_sha256}},
+        "inputs": {
+            "ssa": {"path": str(ssa), "sha256": ssa_sha256},
+            **({"cbo": dict(factor_input)} if factor_input is not None else {}),
+        },
         "model": model,
         "runtime": runtime,
         "settings": settings,
@@ -1342,6 +1615,8 @@ def build_annual_static_aging(
     completed: list[int] = []
     output.mkdir(parents=True, exist_ok=False)
     _json(output / "build_status.json", {"status": "running", "completed_years": []})
+    base_weights = frame.weights_for("household").values
+    base_composition = composition_diagnostics(frame, base_weights)
     try:
         for year in written:
             name = names[year]
@@ -1385,8 +1660,28 @@ def build_annual_static_aging(
                         year_weights,
                         (projection.demographic_fit, *projection.nested_fit),
                     ).to_dict(),
+                    "person_distance": None
+                    if projection.person_distance is None
+                    else projection.person_distance.to_dict(),
+                    "skipped_cells": None
+                    if projection.skipped_cells is None
+                    else projection.skipped_cells.to_dict(orient="records"),
+                    "bounds": None
+                    if projection.bounds is None
+                    else projection.bounds.to_dict(),
+                    "composition": {
+                        "base": base_composition,
+                        "projected": composition_diagnostics(frame, year_weights),
+                    },
                     "vintages": _vintage_record(
-                        year, base_year, demographics, ssa, ssa_sha256, provenance
+                        year,
+                        base_year,
+                        projection.demographic_fit,
+                        demographics,
+                        demographic_input,
+                        factor_demographics,
+                        factor_input,
+                        provenance,
                     ),
                 }
                 if nested:
@@ -1432,6 +1727,9 @@ def build_annual_static_aging(
                     del year_frame
                     round_trip["native_loader"] = _verify_native_local(path, year, rows)
                 else:
+                    receipt["geography_shares"] = geography_share_drift(
+                        frame.table("household"), base_weights, year_weights
+                    )
                     projected_tables = {
                         entity: getattr(dataset, entity).loc[:, columns[entity]]
                         for entity in frame.entities
@@ -1464,6 +1762,8 @@ def build_annual_static_aging(
             )
         _check_pin(base, base_sha256)
         _check_pin(ssa, ssa_sha256)
+        if cbo is not None:
+            _check_pin(cbo, cbo_sha256)
         if (
             _model_provenance(**model_kwargs) != model
             or _runtime_provenance() != base_runtime
@@ -1539,7 +1839,14 @@ def command_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--epochs", type=int, default=300)
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--max-weight-ratio", type=float, default=5.0)
+    parser.add_argument(
+        "--max-weight-ratio",
+        type=float,
+        help=(
+            "The highest household weight ratio, for adam and for raking with "
+            "--raking-bounds fixed (default 5)."
+        ),
+    )
     parser.add_argument(
         "--aging-method",
         choices=AGING_METHODS,
@@ -1552,7 +1859,29 @@ def command_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--min-weight-ratio",
         type=float,
-        help="Raking only: the lowest household weight ratio (default 0).",
+        help=(
+            "Raking with --raking-bounds fixed only: the lowest household "
+            "weight ratio (default 0)."
+        ),
+    )
+    parser.add_argument(
+        "--distance-form",
+        choices=DISTANCE_FORMS,
+        help=(
+            "Raking only: count (default) sums the KL distance over households; "
+            "mean sums it over persons, so a household moves on its members' "
+            "mean multiplier."
+        ),
+    )
+    parser.add_argument(
+        "--raking-bounds",
+        choices=RATIO_BOUNDS,
+        help=(
+            "Raking only: ladder (default) sets each year's ratio bounds from "
+            "its cell growth and pools single ages into five-year bands if no "
+            "bounds meet the cells; fixed uses --min-weight-ratio and "
+            "--max-weight-ratio."
+        ),
     )
     parser.add_argument(
         "--margin-tolerance",
@@ -1572,6 +1901,24 @@ def command_parser() -> argparse.ArgumentParser:
             "and sex (needs A_MARITL in the base)."
         ),
     )
+    parser.add_argument(
+        "--demographic-source",
+        choices=DEMOGRAPHIC_SOURCES,
+        default=SSA_SOURCE,
+        help=(
+            "The file behind the weights' age and sex cells (and the marital "
+            "margin): ssa (default, --ssa-csv) or cbo (--cbo-csv)."
+        ),
+    )
+    parser.add_argument(
+        "--cbo-csv",
+        help=(
+            "CBO's Social Security area population projection "
+            "(ss_area_population_2026-01.csv); each receipt compares the "
+            "weights' growth with it. Needs --cbo-sha256."
+        ),
+    )
+    parser.add_argument("--cbo-sha256", help="The SHA-256 of --cbo-csv.")
     parser.add_argument(
         "--base-dataset",
         help=(

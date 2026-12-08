@@ -86,6 +86,9 @@ def test_annual_files_preserve_base_shape_values_and_year(inputs, monkeypatch):
             ),
             nested_fit=(),
             fraction_within_10pct=1.0,
+            bounds=None,
+            person_distance=None,
+            skipped_cells=None,
         )
         return SimpleNamespace(year=lambda requested: projection)
 
@@ -151,6 +154,9 @@ def test_the_base_year_keeps_the_base_build_s_dataset_key(inputs, monkeypatch):
         ),
         nested_fit=(),
         fraction_within_10pct=1.0,
+        bounds=None,
+        person_distance=None,
+        skipped_cells=None,
     )
     monkeypatch.setattr(
         annual,
@@ -185,6 +191,13 @@ def test_small_actual_calibration_exports_independent_years(inputs):
     receipt = json.loads((inputs["output_dir"] / "projection_2025.json").read_text())
     assert receipt["demographic_fit"]
     assert receipt["column_series"]["employment_income_before_lsr"] in receipt["totals"]
+    # The national line reports state share drift too; every household is in
+    # California, so the share stays 1.
+    states = receipt["geography_shares"]["state_fips"]
+    assert states["value_count"] == 1
+    assert states["max_abs_share_change"] == pytest.approx(0.0, abs=1e-12)
+    assert set(receipt["composition"]) == {"base", "projected"}
+    assert receipt["person_distance"]["kl_distance"] >= 0.0
 
 
 def test_receipts_name_both_population_paths_from_parameter_metadata(inputs):
@@ -197,12 +210,22 @@ def test_receipts_name_both_population_paths_from_parameter_metadata(inputs):
     annual.build_annual_static_aging(**inputs)
     receipt = json.loads((inputs["output_dir"] / "projection_2025.json").read_text())
     vintages = receipt["vintages"]
-    assert vintages["demographic"] == {
+    demographic = vintages["demographic"]
+    assert demographic == {
         "path": str(inputs["ssa_csv"].absolute()),
         "sha256": inputs["ssa_sha256"],
+        "source": demographic["source"],
         "population": 8.0,  # 5 men and 3 women in the 2025 row
         "growth": 8.0 / 6.0,  # 4 men and 2 women in 2024
     }
+    assert demographic["source"].startswith("SSA")
+    # The frame holds 4 men and 2 women by weight, growing 1.25 and 1.5.
+    fit = pd.DataFrame(receipt["demographic_fit"])
+    target_growth = fit["target"].sum() / fit["base"].sum()
+    assert target_growth == pytest.approx((4 * 1.25 + 2 * 1.5) / 6)
+    assert vintages["weights"]["target_growth"] == pytest.approx(target_growth)
+    assert vintages["factor_demographics"] is None
+    assert vintages["growth_ratio"] is None
     aggregate = vintages["aggregate"]
     parameters = CountryTaxBenefitSystem().parameters
     population = get_parameter(parameters, aggregate["population_series"])
@@ -211,8 +234,8 @@ def test_receipts_name_both_population_paths_from_parameter_metadata(inputs):
         aggregate["population"] / float(population("2024-01-01")), rel=1e-12
     )
     assert vintages["population_ratio"] == pytest.approx(8.0 / aggregate["population"])
-    assert vintages["growth_ratio"] == pytest.approx(
-        (8.0 / 6.0) / aggregate["growth"], rel=1e-12
+    assert vintages["policyengine_us_growth_ratio"] == pytest.approx(
+        target_growth / aggregate["growth"], rel=1e-12
     )
     assert set(aggregate["series"]) == set(receipt["totals"])
     for series, chain in aggregate["series"].items():
@@ -411,7 +434,7 @@ def test_a_national_raking_build_with_the_marital_margin(inputs):
     options["ssa_sha256"] = annual._sha256(inputs["ssa_csv"])
 
     manifest = annual.build_annual_static_aging(
-        **options, aging_method="raking", marital_margin=True
+        **options, aging_method="raking", raking_bounds="fixed", marital_margin=True
     )
 
     assert manifest["settings"]["aging_method"] == "raking"

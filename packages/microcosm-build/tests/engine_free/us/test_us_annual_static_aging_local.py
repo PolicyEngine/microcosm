@@ -25,8 +25,13 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from microcosm.build import us_annual_static_aging as annual
-from microcosm.calibrate import RakingInfeasibleError, ssa_population_projection
+from microcosm.calibrate import (
+    RakingInfeasibleError,
+    cbo_population_projection,
+    ssa_population_projection,
+)
 from test_support.microcosm_build.us_annual_local import (
+    CBO_GROWTH,
     HOUSEHOLD_GEOGRAPHY,
     LOCAL_BUILD,
     LOCAL_DATASET,
@@ -45,6 +50,7 @@ from test_support.microcosm_build.us_annual_local import (
     scaling_static_aging,
     sha256,
     uprating_map,
+    write_cbo_csv,
     write_local_base,
     write_local_build_folder,
 )
@@ -853,15 +859,30 @@ def test_an_adam_build_passes_static_aging_the_previous_arguments(
     receipt = json.loads((kwargs["output_dir"] / "projection_2026.json").read_text())
     assert receipt["weight_shift"]["kl_distance"] >= 0.0
     assert "raking" not in receipt and "marital_fit" not in receipt
+    assert receipt["bounds"] is None
+    assert receipt["person_distance"]["chi_square_lower_bound"] is not None
 
 
-def test_every_receipt_records_both_population_paths(tmp_path, monkeypatch):
-    """Each year's receipt names the weights' population source (the SSA file
-    and its digest) and the aggregates' sources, with both populations for the
-    year and their ratio."""
+def test_every_receipt_records_the_weights_growth_beside_each_population_path(
+    tmp_path, monkeypatch
+):
+    """Each year's receipt names the weights' file (SSA, with its digest),
+    the weights' own targeted growth, CBO's SS-area growth and PolicyEngine-US's
+    population series. Cells grow at their own rates, so the weights' growth
+    (the frame's mix of cell growths) differs from the file's total growth,
+    and the growth ratio is taken against CBO's growth."""
     install_engine_stand_ins(monkeypatch)
     kwargs = local_build_kwargs(tmp_path)
-    annual.build_annual_static_aging(**kwargs, years=[2026, 2027])
+    _nonuniform_ssa(kwargs)
+    cbo = write_cbo_csv(tmp_path / "ss_area_population_2026-01.csv")
+    manifest = annual.build_annual_static_aging(
+        **kwargs, years=[2026, 2027], cbo_csv=cbo, cbo_sha256=sha256(cbo)
+    )
+    assert manifest["inputs"]["cbo"] == {
+        "path": str(cbo.absolute()),
+        "sha256": sha256(cbo),
+    }
+    assert manifest["settings"]["demographic_source"] == "ssa"
     ssa = ssa_population_projection(
         kwargs["ssa_csv"],
         age_top=annual._SSA_AGE_TOP,
@@ -876,9 +897,26 @@ def test_every_receipt_records_both_population_paths(tmp_path, monkeypatch):
         demographic = vintages["demographic"]
         assert demographic["sha256"] == kwargs["ssa_sha256"]
         assert Path(demographic["path"]) == Path(kwargs["ssa_csv"]).absolute()
+        assert demographic["source"].startswith("SSA")
         assert demographic["population"] == pytest.approx(ssa.total(year), rel=1e-12)
         assert demographic["growth"] == pytest.approx(
             ssa.total(year) / ssa.total(2024), rel=1e-12
+        )
+        fit = pd.DataFrame(receipt["demographic_fit"])
+        weights = vintages["weights"]
+        target_growth = fit["target"].sum() / fit["base"].sum()
+        assert weights["target_growth"] == pytest.approx(target_growth, rel=1e-12)
+        assert weights["achieved_growth"] == pytest.approx(
+            fit["achieved"].sum() / fit["base"].sum(), rel=1e-12
+        )
+        # The frame's age-sex mix is not SSA's, so the two growths differ.
+        assert abs(target_growth / demographic["growth"] - 1) > 1e-6
+        factor = vintages["factor_demographics"]
+        assert factor["sha256"] == sha256(cbo)
+        assert factor["source"].startswith("CBO")
+        assert factor["growth"] == pytest.approx(CBO_GROWTH ** (year - 2024))
+        assert vintages["growth_ratio"] == pytest.approx(
+            target_growth / factor["growth"], rel=1e-12
         )
         aggregate = vintages["aggregate"]
         assert aggregate["population_series"] == "population"
@@ -886,12 +924,64 @@ def test_every_receipt_records_both_population_paths(tmp_path, monkeypatch):
         assert aggregate["growth"] == pytest.approx(1.01 ** (year - 2024))
         assert aggregate["series"] == {path: [path] for path in receipt["totals"]}
         assert aggregate["references"]["wages"] == [{"title": "wages source"}]
+        assert vintages["policyengine_us_growth_ratio"] == pytest.approx(
+            target_growth / aggregate["growth"], rel=1e-12
+        )
         assert vintages["population_ratio"] == pytest.approx(
             demographic["population"] / aggregate["population"], rel=1e-12
         )
-        assert vintages["growth_ratio"] == pytest.approx(
-            demographic["growth"] / aggregate["growth"], rel=1e-12
-        )
+
+
+def test_without_cbo_the_receipt_has_no_factor_demographics(tmp_path, monkeypatch):
+    install_engine_stand_ins(monkeypatch)
+    kwargs = local_build_kwargs(tmp_path)
+    manifest = annual.build_annual_static_aging(**kwargs, years=[2026])
+    assert "cbo" not in manifest["inputs"]
+    receipt = json.loads((kwargs["output_dir"] / "projection_2026.json").read_text())
+    assert receipt["vintages"]["factor_demographics"] is None
+    assert receipt["vintages"]["growth_ratio"] is None
+
+
+def test_a_cbo_build_takes_its_cells_and_marital_split_from_cbo(tmp_path, monkeypatch):
+    install_engine_stand_ins(monkeypatch)
+    kwargs = local_build_kwargs(tmp_path, person_columns={"A_MARITL": _A_MARITL})
+    cbo = write_cbo_csv(tmp_path / "ss_area_population_2026-01.csv")
+    seen: list = []
+    real_static_aging = annual.static_aging
+
+    def recording(frame, **options):
+        seen.append(options)
+        return real_static_aging(frame, **options)
+
+    monkeypatch.setattr(annual, "static_aging", recording)
+    manifest = annual.build_annual_static_aging(
+        **kwargs,
+        years=[2026],
+        demographic_source="cbo",
+        cbo_csv=cbo,
+        cbo_sha256=sha256(cbo),
+        marital_margin=True,
+    )
+    ((options),) = seen
+    expected = cbo_population_projection(
+        cbo,
+        age_top=annual._SSA_AGE_TOP,
+        age_bands=dict(annual._SSA_AGE_BANDS),
+        age_column=annual._AGE_CELL_COLUMN,
+    )
+    pd.testing.assert_frame_equal(
+        options["demographics"].counts.reset_index(drop=True),
+        expected.counts.reset_index(drop=True),
+    )
+    (margin,) = options["nested"]
+    assert margin.projection.source.startswith("CBO")
+    assert manifest["settings"]["demographic_source"] == "cbo"
+    receipt = json.loads((kwargs["output_dir"] / "projection_2026.json").read_text())
+    vintages = receipt["vintages"]
+    assert vintages["demographic"]["path"] == str(cbo.absolute())
+    assert vintages["demographic"]["growth"] == pytest.approx(CBO_GROWTH**2)
+    # The weights' file and the factors' demographics are the same file.
+    assert vintages["growth_ratio"] == pytest.approx(1.0, rel=1e-9)
 
 
 def test_a_raking_build_meets_every_cell_within_its_bounds(tmp_path, monkeypatch):
@@ -904,6 +994,7 @@ def test_a_raking_build_meets_every_cell_within_its_bounds(tmp_path, monkeypatch
         **kwargs,
         years=[2026, 2027],
         aging_method="raking",
+        raking_bounds="fixed",
         min_weight_ratio=0.5,
         max_weight_ratio=2.0,
     )
@@ -911,6 +1002,8 @@ def test_a_raking_build_meets_every_cell_within_its_bounds(tmp_path, monkeypatch
     settings = manifest["settings"]
     assert settings["aging_method"] == "raking"
     assert settings["distance"] == "kl"
+    assert (settings["distance_form"], settings["raking_bounds"]) == ("count", "fixed")
+    assert "bounds_ladder" not in settings
     assert (settings["min_weight_ratio"], settings["max_weight_ratio"]) == (0.5, 2.0)
     assert (settings["margin_tolerance"], settings["max_iterations"]) == (1e-9, 100)
     assert not {"epochs", "seed", "learning_rate", "l2_lambda"} & set(settings)
@@ -932,6 +1025,69 @@ def test_a_raking_build_meets_every_cell_within_its_bounds(tmp_path, monkeypatch
         # every household alike.
         np.testing.assert_allclose(ratio, 1.01 ** (year - 2024), rtol=1e-9)
         assert shift["min_ratio"] == pytest.approx(1.01 ** (year - 2024))
+        assert receipt["bounds"] is None
+
+
+def test_a_raking_build_runs_the_bounds_ladder_by_default(tmp_path, monkeypatch):
+    """Every cell grows 1% a year, so the unbounded solve scales each
+    household alike, inside the box: rung 2. Single ages below 80 pool into
+    five-year bands, oldest first, should a year need them."""
+    install_engine_stand_ins(monkeypatch)
+    kwargs = _raking_kwargs(tmp_path)
+    seen: list = []
+    real_static_aging = annual.static_aging
+
+    def recording(frame, **options):
+        seen.append(options)
+        return real_static_aging(frame, **options)
+
+    monkeypatch.setattr(annual, "static_aging", recording)
+    manifest = annual.build_annual_static_aging(
+        **kwargs, years=[2026], aging_method="raking", distance_form="mean"
+    )
+    ((options),) = seen
+    assert options["ratio_bounds"] == "ladder"
+    assert options["distance_form"] == "mean"
+    assert options["max_weight_ratio"] is None
+    pooling = options["pooling"]
+    assert pooling.column == annual._AGE_CELL_COLUMN
+    assert pooling.groups[0] == (75, 76, 77, 78, 79)
+    assert pooling.groups[-1] == (0, 1, 2, 3, 4)
+    settings = manifest["settings"]
+    assert (settings["distance_form"], settings["raking_bounds"]) == (
+        "mean",
+        "ladder",
+    )
+    assert settings["max_weight_ratio"] is None
+    assert settings["min_weight_ratio"] is None
+    ladder = settings["bounds_ladder"]
+    assert ladder["box_multipliers"] == [0.8, 1.25]
+    assert ladder["wide_bounds"] == pytest.approx([1 / 3, 3.0])
+    assert ladder["pooling"]["groups"][0] == [75, 76, 77, 78, 79]
+    receipt = json.loads((kwargs["output_dir"] / "projection_2026.json").read_text())
+    bounds = receipt["bounds"]
+    assert (bounds["rung"], bounds["bounds"]) == (2, "unbounded")
+    assert bounds["growth_range"] == pytest.approx([1.0201, 1.0201])
+    assert receipt["person_distance"]["kl_lower_bound"] == pytest.approx(
+        receipt["person_distance"]["kl_distance"], rel=1e-6
+    )
+    assert receipt["skipped_cells"]
+
+
+def test_the_ladder_refuses_fixed_bounds(tmp_path):
+    with pytest.raises(ValueError, match="set fixed bounds"):
+        annual.build_annual_static_aging(
+            ssa_csv=tmp_path / "missing.csv",
+            ssa_sha256="0" * 64,
+            model_source=tmp_path,
+            model_commit="c" * 40,
+            model_version="2.2.1",
+            output_dir=tmp_path / "candidate",
+            base_build_dir=tmp_path / "missing",
+            aging_method="raking",
+            max_weight_ratio=2.0,
+        )
+    assert not (tmp_path / "candidate").exists()
 
 
 def test_a_raking_build_fails_closed_when_no_weights_meet_the_cells(
@@ -959,6 +1115,24 @@ def test_a_raking_build_fails_closed_when_no_weights_meet_the_cells(
         ({"aging_method": "raking", "seed": 1}, "seed configure"),
         ({"min_weight_ratio": 0.5}, "apply only to aging_method='raking'"),
         ({"max_iterations": 10}, "apply only to aging_method='raking'"),
+        ({"distance_form": "mean"}, "apply only to aging_method='raking'"),
+        ({"raking_bounds": "ladder"}, "apply only to aging_method='raking'"),
+        (
+            {"aging_method": "raking", "min_weight_ratio": 0.5},
+            "min_weight_ratio set fixed bounds",
+        ),
+        (
+            {"aging_method": "raking", "distance_form": "median"},
+            "distance_form must be one of",
+        ),
+        (
+            {"aging_method": "raking", "raking_bounds": "loose"},
+            "raking_bounds must be one of",
+        ),
+        ({"demographic_source": "census"}, "demographic_source must be one of"),
+        ({"cbo_csv": "cbo.csv"}, "go together"),
+        ({"cbo_sha256": "0" * 64}, "go together"),
+        ({"demographic_source": "cbo"}, "needs cbo_csv"),
     ],
 )
 def test_aging_options_are_checked_before_any_work(tmp_path, options, match):
@@ -1122,5 +1296,93 @@ def test_the_command_takes_the_aging_options_by_the_builder_s_names():
     assert (args.aging_method, args.min_weight_ratio) == ("raking", 0.5)
     assert (args.margin_tolerance, args.max_iterations) == (1e-10, 50)
     assert args.marital_margin is True
+    assert (defaults.distance_form, defaults.raking_bounds) == (None, None)
+    assert (defaults.max_weight_ratio, defaults.demographic_source) == (None, "ssa")
+    assert (defaults.cbo_csv, defaults.cbo_sha256) == (None, None)
+    args = annual.command_parser().parse_args(
+        [
+            *required,
+            "--aging-method=raking",
+            "--distance-form=mean",
+            "--raking-bounds=fixed",
+            "--max-weight-ratio=3",
+            "--demographic-source=cbo",
+            "--cbo-csv=cbo.csv",
+            f"--cbo-sha256={'d' * 64}",
+        ]
+    )
+    assert (args.distance_form, args.raking_bounds) == ("mean", "fixed")
+    assert (args.max_weight_ratio, args.demographic_source) == (3.0, "cbo")
+    assert (args.cbo_csv, args.cbo_sha256) == ("cbo.csv", "d" * 64)
     parameters = inspect.signature(annual.build_annual_static_aging).parameters
     assert set(vars(args)) <= set(parameters)
+
+
+def test_composition_reports_untargeted_shares_by_age_and_sex():
+    """The fixture's households plus a 70-year-old woman living with a
+    30-year-old: shares over persons, each carrying their household's weight;
+    CPS code 85 counts as 85 and over."""
+    households = [
+        *default_households(),
+        Household(
+            9,
+            110,
+            10.0,
+            (
+                (70, True, False, 0, 0, 0.0, 0.0),
+                (30, False, True, 6170, 9130, 1_000.0, 0.0),
+            ),
+        ),
+    ]
+    frame = local_frame(households).with_columns("person", A_MARITL=[*_A_MARITL, 4, 7])
+    weights = np.array([120.0, 80.5, 200.0, 55.25, 64.0, 10.0])
+    composition = annual.composition_diagnostics(frame, weights)
+    groups = composition["groups"]
+    # Women 65 and over: 82 (alone, widowed, 200), 85 (with 91, married,
+    # 55.25) and 70 (with 30, widowed, 10).
+    women = groups["65_plus_female"]
+    assert women["persons"] == pytest.approx(265.25)
+    assert women["living_alone_share"] == pytest.approx(200 / 265.25)
+    assert women["married_share"] == pytest.approx(55.25 / 265.25)
+    assert groups["65_plus_male"] == {
+        "persons": 55.25,
+        "living_alone_share": 0.0,
+        "married_share": 1.0,
+    }
+    assert groups["85_plus_female"]["persons"] == pytest.approx(55.25)
+    assert groups["85_plus_female"]["living_alone_share"] == 0.0
+    # Only the 70-year-old lives with someone 20 or more years younger.
+    assert composition["multigenerational_share_65_plus"] == pytest.approx(
+        10 / (265.25 + 55.25)
+    )
+    sizes = np.array([1, 2, 1, 2, 1, 2])
+    assert composition["mean_household_size"] == pytest.approx(
+        (weights * sizes).sum() / weights.sum()
+    )
+    assert composition["marital_counts"] == {
+        "60_plus": {"widowed": 210.0, "never_married": 0.0},
+        "65_plus": {"widowed": 210.0, "never_married": 0.0},
+    }
+    bare = annual.composition_diagnostics(local_frame(households), weights)
+    assert bare["marital_counts"] is None
+    assert bare["groups"]["65_plus_female"]["married_share"] is None
+    with pytest.raises(ValueError, match="one weight per household"):
+        annual.composition_diagnostics(frame, weights[:2])
+
+
+def test_each_receipt_carries_base_and_projected_composition(tmp_path, monkeypatch):
+    install_engine_stand_ins(monkeypatch)
+    kwargs = local_build_kwargs(tmp_path, person_columns={"A_MARITL": _A_MARITL})
+    annual.build_annual_static_aging(**kwargs, years=[2026])
+    receipt = json.loads((kwargs["output_dir"] / "projection_2026.json").read_text())
+    frame = local_frame(default_households()).with_columns("person", A_MARITL=_A_MARITL)
+    base = frame.weights_for("household").values
+    # The receipt went through JSON, which keeps every float exactly.
+    assert receipt["composition"]["base"] == json.loads(
+        json.dumps(annual.composition_diagnostics(frame, base))
+    )
+    written = read_tables(kwargs["output_dir"] / "microcosm_us_2026_acs_local.h5")
+    projected = written["household"]["household_weight"].to_numpy()
+    assert receipt["composition"]["projected"] == json.loads(
+        json.dumps(annual.composition_diagnostics(frame, projected))
+    )
