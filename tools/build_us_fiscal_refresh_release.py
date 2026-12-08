@@ -9849,7 +9849,8 @@ def _load_or_materialize_target_frame(
     A cache hit (:func:`_read_target_frame_checkpoint`) returns the rows
     stored in ``target_frame_checkpoint_path`` with the staged frame
     ``base_frame``. Otherwise :func:`_materialize_target_frame_and_rows`
-    computes them, the rows holding every household column it writes, and
+    computes them, in the worker pool when ``target_compilation_workers``
+    asks for it, the rows holding every household column it writes, and
     when a path is given the rows and the household weights are
     written to it, replacing any file there; the record names the schema
     version of the file replaced, or ``None`` when there was none. No file is

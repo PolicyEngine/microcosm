@@ -473,9 +473,9 @@ def test_the_build_and_the_export_audit_ask_for_the_pool(
             (),
             target_compilation_workers=request,
         )
+    # A real frame: on a checkpoint miss the build first makes the target
+    # rows' assembler from the frame's household IDs (tracker task 2.4 · 2).
     with pytest.raises(RuntimeError, match="recorded"):
-        # A real frame: the build first reads its household IDs, for the
-        # target rows (tracker task 2.4 · 1).
         builder._load_or_materialize_target_frame(
             _nested_frame(), (), target_compilation_workers=request
         )
