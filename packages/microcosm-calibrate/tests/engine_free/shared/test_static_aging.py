@@ -353,6 +353,18 @@ def test_unsupported_cells_are_skipped_not_targeted() -> None:
             "same cells",
         ),
         (lambda p: p.counts.assign(count=-1.0), "non-negative"),
+        # 2025.5 must not truncate into 2025, which every cell would then hold.
+        (
+            lambda p: p.counts.assign(year=p.counts["year"].replace(2025, 2025.5)),
+            r"DemographicProjection has non-integer years \['2025.5'\]",
+        ),
+        # Checked before the integer cast, which would wrap it.
+        (
+            lambda p: p.counts.assign(
+                year=np.where(p.counts["year"] == 2026, 1e19, p.counts["year"])
+            ),
+            r"DemographicProjection has years outside 1900 to 2300 \['1e\+19'\]",
+        ),
     ],
 )
 def test_projection_validation(mutate, match) -> None:
@@ -1253,6 +1265,67 @@ def test_ssa_marital_projection_requires_marital_columns(tmp_path) -> None:
     _ssa_marital_csv(path).drop(columns=["F Div"]).to_csv(path, index=False)
     with pytest.raises(ValueError, match=r"missing marital-status columns \['F Div'\]"):
         ssa_marital_projection(path)
+
+
+@pytest.mark.parametrize(
+    "mutate, match",
+    [
+        # Row 40 is 2024, age 40. 40.5 must not truncate into age 40, whose
+        # cell would then count both rows.
+        (
+            lambda t: t.assign(Age=np.where(t.index == 40, 40.5, t["Age"])),
+            r"non-integer ages \['40.5'\]",
+        ),
+        (
+            lambda t: t.assign(Year=np.where(t.index == 0, 2024.5, t["Year"])),
+            r"non-integer years \['2024.5'\]",
+        ),
+        # A repeated row would add its persons to the cell twice.
+        (
+            lambda t: pd.concat([t, t.iloc[[40]]]),
+            r"more than one row for \(Year, Age\) \[\(2024, 40\)\]",
+        ),
+        (
+            lambda t: t.assign(Age=t["Age"].replace(0, -1)),
+            r"ages outside 0 to 150 \['-1'\]",
+        ),
+        # Checked before the integer cast, which would wrap it.
+        (
+            lambda t: t.assign(Age=np.where(t.index == 5, 1e19, t["Age"])),
+            r"ages outside 0 to 150 \['1e\+19'\]",
+        ),
+        (
+            lambda t: t.assign(Year=np.where(t.index == 0, 1e19, t["Year"])),
+            r"years outside 1900 to 2300 \['1e\+19'\]",
+        ),
+        # Without its age-40 row, 2025's 35-44 band would shrink unnoticed.
+        (
+            lambda t: t[~((t["Year"] == 2025) & (t["Age"] == 40))],
+            r"no row for \(Year, Age\) \(2025, 40\), an age another year holds; "
+            r".*\(1 of 202 rows missing\)",
+        ),
+    ],
+)
+@pytest.mark.parametrize("reader", [ssa_population_projection, ssa_marital_projection])
+def test_ssa_readers_refuse_malformed_files(tmp_path, mutate, match, reader) -> None:
+    path = tmp_path / "SSPopJul_TR2024.csv"
+    mutate(_ssa_marital_csv(path)).to_csv(path, index=False)
+    with pytest.raises(ValueError, match=match):
+        reader(path)
+
+
+def test_ssa_readers_accept_sparse_balanced_ages(tmp_path) -> None:
+    """Ages need not be contiguous, only the same in every year."""
+    path = tmp_path / "SSPopJul_TR2024.csv"
+    table = _ssa_marital_csv(path)
+    table[table["Age"].isin([3, 40, 85, 100])].to_csv(path, index=False)
+    projection = ssa_population_projection(path)
+    assert sorted(projection.for_year(2025)["age"].unique()) == [3, 40, 85]
+    margin = ssa_marital_projection(path)
+    assert sorted(margin.projection.for_year(2025)["marital_age_band"].unique()) == [
+        35,
+        85,
+    ]
 
 
 # Distance form, bounds ladder and per-year receipts (microcosm#1950).
@@ -2371,7 +2444,8 @@ def test_cell_pooling() -> None:
         five_year_age_pooling([-1, 0])
 
 
-_CBO_AGES = ("0", "1", "15", "84", "85", "99", "100+")
+# CBO's layout: every age 0 to 99 and an open 100+, which the reader requires.
+_CBO_AGES = (*(str(age) for age in range(100)), "100+")
 _CBO_MARITAL_CODES = ("single", "married", "widowed", "divorced")
 
 
@@ -2405,12 +2479,12 @@ def test_cbo_population_projection_sums_out_marital_status(tmp_path) -> None:
     assert projection.cells == ("age", "is_female")
     assert projection.years == (2024, 2025)
     cells = projection.for_year(2025)
-    assert sorted(cells["age"].unique()) == [0, 1, 15, 80, 85]
-    # 85, 99 and 100+ pool into the top cell.
+    assert sorted(cells["age"].unique()) == [*range(81), 85]
+    # 85 to 99 and 100+ pool into the top cell.
     top_women = cells[(cells["age"] == 85) & cells["is_female"]]["count"].item()
     source = table[
         (table["year"] == 2025)
-        & table["age"].isin(["85", "99", "100+"])
+        & (table["age"].str.rstrip("+").astype(int) >= 85)
         & (table["sex"] == "female")
     ]
     assert top_women == pytest.approx(source["number_of_people"].sum())
@@ -2431,19 +2505,21 @@ def test_cbo_marital_projection_maps_single_to_never_married(tmp_path) -> None:
     cells = projection.for_year(2024)
     assert set(cells["marital_status"]) == set(MARITAL_STATUSES)
     # Ages under 15 are left out; 84 is in the 75 band; 85 and over pool.
-    assert sorted(cells["marital_age_band"].unique()) == [15, 75, 85]
-    never_married_men = cells[
-        (cells["marital_age_band"] == 85)
-        & ~cells["is_female"]
-        & (cells["marital_status"] == "never_married")
-    ]["count"].item()
-    source = table[
-        (table["year"] == 2024)
-        & table["age"].isin(["85", "99", "100+"])
-        & (table["sex"] == "male")
-        & (table["marital"] == "single")
-    ]
-    assert never_married_men == pytest.approx(source["number_of_people"].sum())
+    assert sorted(cells["marital_age_band"].unique()) == list(MARITAL_AGE_BANDS)
+    ages = table["age"].str.rstrip("+").astype(int)
+    for band, in_band in ((75, ages.between(75, 84)), (85, ages >= 85)):
+        never_married_men = cells[
+            (cells["marital_age_band"] == band)
+            & ~cells["is_female"]
+            & (cells["marital_status"] == "never_married")
+        ]["count"].item()
+        source = table[
+            (table["year"] == 2024)
+            & in_band
+            & (table["sex"] == "male")
+            & (table["marital"] == "single")
+        ]
+        assert never_married_men == pytest.approx(source["number_of_people"].sum())
 
 
 @pytest.mark.parametrize(
@@ -2492,6 +2568,48 @@ def test_cbo_marital_projection_maps_single_to_never_married(tmp_path) -> None:
         (
             lambda t: t.assign(sex=np.where(t.index == 3, None, t["sex"])),
             r"unknown sex codes \['nan'\]",
+        ),
+        # A missing row would shrink its cell's count without failing: 2025
+        # without its 100+ rows, then without one married woman aged 15.
+        (
+            lambda t: t[~((t["year"] == 2025) & (t["age"] == "100+"))],
+            r"no row for \(year, age, sex, marital\) "
+            r"\(2025, '100\+', 'female', 'single'\).* \(8 of 1616 rows missing\)",
+        ),
+        (
+            lambda t: t[
+                ~(
+                    (t["year"] == 2025)
+                    & (t["age"] == "15")
+                    & (t["marital"] == "married")
+                    & (t["sex"] == "female")
+                )
+            ],
+            r"no row for \(year, age, sex, marital\) "
+            r"\(2025, '15', 'female', 'married'\).* \(1 of 1616 rows missing\)",
+        ),
+        # Ranges are checked before the integer cast, which would wrap these
+        # into negative ages (and the marital reader would drop them).
+        (
+            lambda t: t.assign(age=t["age"].replace("1", "10000000000000000000")),
+            r"numeric ages \['10000000000000000000'\] at or above its open top "
+            r"age '100\+'",
+        ),
+        (
+            lambda t: t.assign(age=t["age"].replace("1", "1e19")),
+            r"numeric ages \['1e19'\] at or above its open top age '100\+'",
+        ),
+        (
+            lambda t: t.assign(age=t["age"].replace("100+", "1e19+")),
+            r"open top age \['1e19\+'\], above 150",
+        ),
+        (
+            lambda t: t.assign(year=np.where(t.index == 0, 2400, t["year"])),
+            r"years outside 1900 to 2300 \['2400'\]",
+        ),
+        (
+            lambda t: t.assign(year=np.where(t.index == 0, 1e19, t["year"])),
+            r"years outside 1900 to 2300 \['1e\+19'\]",
         ),
     ],
 )

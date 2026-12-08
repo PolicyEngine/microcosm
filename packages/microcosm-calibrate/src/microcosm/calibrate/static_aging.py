@@ -76,6 +76,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from itertools import product
 from pathlib import Path
 
 import numpy as np
@@ -201,6 +202,13 @@ _SSA_MARITAL_COLUMNS = dict(
 #: in practice, and banding by ten years keeps cells supported. The edges sit
 #: on CPS age codes: 75-84 holds code 80 (ages 80-84) and 85 is 85 and over.
 MARITAL_AGE_BANDS = (15, 25, 35, 45, 55, 65, 75, 85)
+#: The years a population projection may name. A year outside them is a
+#: misread number; it is refused while still a float, since casting a huge
+#: value to an integer can wrap it into a plausible one.
+_YEAR_RANGE = (1900, 2300)
+#: The oldest age a population file may name, checked the same way. Nobody
+#: lives longer, and the bound keeps a file's open top age castable.
+_MAX_AGE = 150
 
 
 @dataclass(frozen=True)
@@ -210,7 +218,8 @@ class DemographicProjection:
     Attributes:
         counts: One row per (year, cell) with the cell columns, a ``year``
             column and a ``count`` column. Every year must carry the same set
-            of cells.
+            of cells. Years must be whole numbers from 1900 to 2300; ``2025.5``
+            is refused, never truncated to 2025.
         cells: The cell column names, each of which must also be a person
             column on the frame (for example ``("age", "is_female")``).
         source: Free-text provenance.
@@ -232,7 +241,9 @@ class DemographicProjection:
                 f"DemographicProjection.counts is missing columns {missing}."
             )
         counts = self.counts[[YEAR, *self.cells, COUNT]].copy()
-        counts[YEAR] = counts[YEAR].astype(int)
+        counts[YEAR] = _whole_numbers(
+            counts[YEAR], "years", "DemographicProjection", *_YEAR_RANGE
+        )
         counts[COUNT] = counts[COUNT].astype(float)
         if (counts[COUNT] < 0).any() or not np.isfinite(counts[COUNT]).all():
             raise ValueError(
@@ -2328,6 +2339,8 @@ def ssa_population_projection(
     inclusive upper age; pool each range into its lower age code. For CPS
     ASEC coding, pass ``age_bands={80: 84}`` alongside ``age_top=85``.
     Bands must not overlap each other or the open-ended top-coded cell.
+    Years and ages are checked before any cells are summed
+    (:func:`_checked_ssa_keys`).
     """
     bands = _checked_age_bands(age_bands, age_top)
     table = pd.read_csv(path)
@@ -2335,15 +2348,16 @@ def ssa_population_projection(
     missing = sorted(required - set(table.columns))
     if missing:
         raise ValueError(f"SSA population file is missing columns {missing}.")
+    years, ages = _checked_ssa_keys(table)
     _check_within_file_ages(
-        age_top, int(table["Age"].max()), "age_top", "the SSA population file"
+        age_top, int(ages.max()), "age_top", "the SSA population file"
     )
-    age = _pooled_ages(table["Age"].astype(int), bands, age_top)
+    age = _pooled_ages(ages, bands, age_top)
     long = pd.concat(
         [
             pd.DataFrame(
                 {
-                    YEAR: table["Year"].astype(int),
+                    YEAR: years,
                     age_column: age,
                     sex_column: female,
                     COUNT: table[column].astype(float),
@@ -2401,6 +2415,75 @@ def _check_within_file_ages(highest: int, file_top: int, what: str, name: str) -
         )
 
 
+def _whole_numbers(
+    values: pd.Series, what: str, name: str, lowest: int, highest: int
+) -> pd.Series:
+    """``values`` as int64, refused unless each is a whole number in range.
+
+    Every check runs on the parsed floats, before the integer cast: the cast
+    would truncate a fractional value (40.5 into 40) and wrap one too large
+    for int64 into a plausible number, and either would move persons into
+    another cell without failing. ``what`` and ``name`` name the values and
+    their source in the error.
+    """
+    numbers = pd.to_numeric(values, errors="coerce").astype(np.float64)
+    labels = values.astype(str)
+    not_whole = ~np.isfinite(numbers) | (numbers != np.floor(numbers))
+    if not_whole.any():
+        bad = sorted(set(labels[not_whole]))[:10]
+        raise ValueError(f"{name} has non-integer {what} {bad}.")
+    outside = (numbers < lowest) | (numbers > highest)
+    if outside.any():
+        bad = sorted(set(labels[outside]))[:10]
+        raise ValueError(f"{name} has {what} outside {lowest} to {highest} {bad}.")
+    return numbers.astype(np.int64)
+
+
+def _checked_ssa_keys(table: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
+    """The SSA population file's ``Year`` and ``Age`` columns as int64.
+
+    Every row is checked before a reader sums rows into cells, since a bad row
+    would change a cell's count without failing: years must be whole numbers
+    from 1900 to 2300 and ages whole numbers from 0 to 150 (``40.5`` is
+    refused, never truncated to 40), each (Year, Age) must appear once, and
+    every year must hold the same ages. The ages need not be contiguous.
+    """
+    name = "SSA population file"
+    if table.empty:
+        raise ValueError(f"{name} has no rows.")
+    years = _whole_numbers(table["Year"], "years", name, *_YEAR_RANGE)
+    ages = _whole_numbers(table["Age"], "ages", name, 0, _MAX_AGE)
+    keys = pd.DataFrame({"Year": years, "Age": ages})
+    repeated = keys.duplicated(keep=False)
+    if repeated.any():
+        named = [
+            (int(year), int(age))
+            for year, age in keys[repeated]
+            .drop_duplicates()
+            .head(10)
+            .itertuples(index=False)
+        ]
+        raise ValueError(
+            f"{name} has more than one row for (Year, Age) {named}; summing them "
+            "would count those persons twice."
+        )
+    year_set = sorted(set(years.tolist()))
+    age_set = sorted(set(ages.tolist()))
+    # Keys are unique, so the panel is balanced exactly when every pair is in.
+    total = len(year_set) * len(age_set)
+    if len(keys) < total:
+        present = set(keys.itertuples(index=False, name=None))
+        year, age = next(
+            key for key in product(year_set, age_set) if key not in present
+        )
+        raise ValueError(
+            f"{name} has no row for (Year, Age) ({year}, {age}), an age another "
+            "year holds; every year must hold the same ages "
+            f"({total - len(keys)} of {total} rows missing)."
+        )
+    return years, ages
+
+
 #: CBO's SS-area marital codes, mapped to :data:`MARITAL_STATUSES`.
 _CBO_MARITAL = {
     "single": "never_married",
@@ -2422,54 +2505,63 @@ def _read_cbo_ss_area(path: str | Path) -> tuple[pd.DataFrame, int]:
     number of the one age label ending in ``"+"``).
 
     Every row is checked before any caller sums rows into cells, since a bad
-    row would change a cell's count without failing: years and ages must be
-    whole numbers (``15.5`` is refused, never truncated to 15), the file must
-    have one open top age and no numeric age at or above it, sex and marital
-    codes must be CBO's, and each (year, age, sex, marital) key must appear
-    once.
+    row would change a cell's count without failing: years must be whole
+    numbers from 1900 to 2300 and ages whole numbers (``15.5`` is refused,
+    never truncated to 15), the file must have one open top age, no older
+    than 150, and no numeric age at or above it, sex and marital codes must
+    be CBO's, and each (year, age, sex, marital) key must appear once. Every
+    range check runs on the parsed floats before the integer cast, which
+    would wrap an age such as ``"10000000000000000000"`` into a negative one
+    (and the marital reader would drop it from every band). The panel must
+    be complete: every year holds every age from 0 to the open top age, for
+    both sexes and all four marital codes, so a missing row cannot shrink a
+    cell's count unnoticed.
     """
+    name = "CBO SS-area population file"
     table = pd.read_csv(
         path, dtype={"year": str, "age": str, "marital": str, "sex": str}
     )
     required = {"year", "age", "marital", "sex", "number_of_people"}
     missing = sorted(required - set(table.columns))
     if missing:
-        raise ValueError(f"CBO SS-area population file is missing columns {missing}.")
+        raise ValueError(f"{name} is missing columns {missing}.")
     labels = table["age"].str.strip()
     top = labels.str.endswith("+", na=False)
-    numbers = pd.to_numeric(labels.mask(top, labels.str[:-1]), errors="coerce")
+    numbers = pd.to_numeric(labels.mask(top, labels.str[:-1]), errors="coerce").astype(
+        np.float64
+    )
     unreadable = ~np.isfinite(numbers) | (numbers < 0)
     if unreadable.any():
         bad = sorted({str(label) for label in labels[unreadable]})[:10]
-        raise ValueError(f"CBO SS-area population file has unreadable ages {bad}.")
+        raise ValueError(f"{name} has unreadable ages {bad}.")
     fractional = numbers != np.floor(numbers)
     if fractional.any():
         bad = sorted(set(labels[fractional]))[:10]
-        raise ValueError(f"CBO SS-area population file has non-integer ages {bad}.")
-    ages = numbers.astype(np.int64)
-    open_ages = sorted(set(ages[top].tolist()))
+        raise ValueError(f"{name} has non-integer ages {bad}.")
+    # Python ints are exact at any size, so the open age is named before
+    # its range is checked.
+    open_ages = sorted({int(age) for age in numbers[top]})
     if len(open_ages) != 1:
         raise ValueError(
-            "CBO SS-area population file must have one open top age (a label "
-            "ending in '+', such as '100+'); it has "
-            f"{[f'{age}+' for age in open_ages]}."
+            f"{name} must have one open top age (a label ending in '+', such as "
+            f"'100+'); it has {[f'{age}+' for age in open_ages]}."
         )
     open_age = open_ages[0]
-    above = ~top & (ages >= open_age)
+    if open_age > _MAX_AGE:
+        bad = sorted(set(labels[top]))[:10]
+        raise ValueError(
+            f"{name} has open top age {bad}, above {_MAX_AGE}, the oldest age a "
+            "population file may name."
+        )
+    above = ~top & (numbers >= open_age)
     if above.any():
         bad = sorted(set(labels[above]))[:10]
         raise ValueError(
-            f"CBO SS-area population file has numeric ages {bad} at or above "
-            f"its open top age '{open_age}+', which holds everyone that age "
-            "and over."
+            f"{name} has numeric ages {bad} at or above its open top age "
+            f"'{open_age}+', which holds everyone that age and over."
         )
-    year_labels = table["year"].str.strip()
-    years = pd.to_numeric(year_labels, errors="coerce")
-    not_whole = ~np.isfinite(years) | (years != np.floor(years))
-    if not_whole.any():
-        bad = sorted({str(label) for label in year_labels[not_whole]})[:10]
-        raise ValueError(f"CBO SS-area population file has non-integer years {bad}.")
-    years = years.astype(np.int64)
+    ages = numbers.astype(np.int64)
+    years = _whole_numbers(table["year"].str.strip(), "years", name, *_YEAR_RANGE)
     for column, codes in (("marital", _CBO_MARITAL), ("sex", _CBO_SEX)):
         unknown = sorted({str(code) for code in set(table[column]) - set(codes)})
         if unknown:
@@ -2484,19 +2576,38 @@ def _read_cbo_ss_area(path: str | Path) -> tuple[pd.DataFrame, int]:
             "marital": table["marital"],
         }
     )
+
+    def label(age: int) -> str:
+        return f"{age}+" if age == open_age else str(age)
+
     repeated = keys.duplicated(keep=False)
     if repeated.any():
         named = [
-            (int(year), f"{age}+" if age == open_age else str(age), sex, marital)
+            (int(year), label(age), sex, marital)
             for year, age, sex, marital in keys[repeated]
             .drop_duplicates()
             .head(10)
             .itertuples(index=False)
         ]
         raise ValueError(
-            "CBO SS-area population file has more than one row for (year, age, "
-            f"sex, marital) {named}; summing them would count those persons "
-            "twice."
+            f"{name} has more than one row for (year, age, sex, marital) "
+            f"{named}; summing them would count those persons twice."
+        )
+    # Every key component is checked and the keys are unique, so the panel is
+    # complete exactly when it has one row per (year, age, sex, marital).
+    year_set = sorted(set(years.tolist()))
+    panel = (year_set, range(open_age + 1), tuple(_CBO_SEX), tuple(_CBO_MARITAL))
+    total = math.prod(map(len, panel))
+    if len(keys) < total:
+        present = set(keys.itertuples(index=False, name=None))
+        year, age, sex, marital = next(
+            key for key in product(*panel) if key not in present
+        )
+        raise ValueError(
+            f"{name} has no row for (year, age, sex, marital) "
+            f"{(year, label(age), sex, marital)}; every year must hold every age "
+            f"from 0 to {open_age - 1} and '{open_age}+' for both sexes and all "
+            f"four marital codes ({total - len(keys)} of {total} rows missing)."
         )
     counts = table["number_of_people"].astype(float)
     if not np.isfinite(counts).all() or (counts < 0).any():
@@ -2635,7 +2746,8 @@ def ssa_marital_projection(
     The file is the Trustees Report population table (``SSPopJul_TR<year>.csv``),
     whose ``M Sin``, ``M Mar``, ``M Wid``, ``M Div`` and ``F ...`` columns
     split each age and sex into never married, married, widowed and divorced
-    (:data:`MARITAL_STATUSES`). Ages are pooled into ``age_bands``
+    (:data:`MARITAL_STATUSES`). Years and ages are checked as in
+    :func:`ssa_population_projection`. Ages are pooled into ``age_bands``
     (:func:`age_band`); ages below the first edge are left out. The result is
     a :class:`NestedMargin` within ``(band_column, sex_column)``: within each
     age band and sex, static aging moves only the split by marital status.
@@ -2654,20 +2766,23 @@ def ssa_marital_projection(
         raise ValueError(
             f"SSA population file is missing marital-status columns {missing}."
         )
+    years, ages = _checked_ssa_keys(table)
     _check_within_file_ages(
         int(edges[-1]),
-        int(table["Age"].max()),
+        int(ages.max()),
         "The top band edge",
         "the SSA population file",
     )
-    band = age_band(table["Age"].astype(int), edges.tolist())
-    table = table.loc[band >= 0]
-    band = band[band >= 0]
+    band = age_band(ages.to_numpy(), edges.tolist())
+    keep = band >= 0
+    table = table.loc[keep]
+    years = years.to_numpy()[keep]
+    band = band[keep]
     long = pd.concat(
         [
             pd.DataFrame(
                 {
-                    YEAR: table["Year"].astype(int).to_numpy(),
+                    YEAR: years,
                     band_column: band,
                     sex_column: sex == "F",
                     marital_column: status,
