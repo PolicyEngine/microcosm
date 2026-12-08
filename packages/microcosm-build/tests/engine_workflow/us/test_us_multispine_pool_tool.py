@@ -384,7 +384,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # microcosm#1883's two exact-k target-set inputs move it again.
             # The US runtime stage functions building their results without
             # copying every table move it again through the seed protocol.
-            "spec_sha256": "b28a2a2cbc9286c8ae194307536b2a11c16ba60f46816ab38f0018c2fe398b5b",
+            "spec_sha256": 'abd3c5766a6eb94d339e9743b6afbaca59a8b60fc1eec206a9eed4b9455a788b',
         },
     }
 

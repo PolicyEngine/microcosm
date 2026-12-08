@@ -30,6 +30,9 @@ from test_support.microcosm_build.uk_full_build_cli import (
     patch_support_register,
     synthetic_spine_geography,
 )
+from test_support.microcosm_build.uk_reform_validation import (
+    write_complete_uk_reform_validation,
+)
 
 #: The projection source the stub seam records on its fence: the certifier
 #: requires an installed engine there. The version matches the runtime the
@@ -317,6 +320,13 @@ def green_certification_inputs(tmp_path: Path, monkeypatch):
     score_receipt.write_text(
         json.dumps(green_score_receipt(candidate_sha)), encoding="utf-8"
     )
+    # Every configured reform scored on the candidate (the reform
+    # validation step of the cut).
+    reform_validation = write_complete_uk_reform_validation(
+        tmp_path / "reform_validation.json",
+        dataset_sha256=candidate_sha,
+        release_id="uk-757-first-certified-cut",
+    )
     return {
         "release_id": "uk-757-first-certified-cut",
         "candidate_name": "microcosm_uk_2024_25",
@@ -329,6 +339,7 @@ def green_certification_inputs(tmp_path: Path, monkeypatch):
         "spine_sidecar": sidecar,
         "build_record": build_record,
         "score_receipt_path": score_receipt,
+        "reform_validation_path": reform_validation,
         "reference_record": dict(GREEN_REFERENCE_RECORD),
         "exclusions_evaluated_on": date(2026, 8, 27),
         "certification_path": tmp_path / "release_certification.json",

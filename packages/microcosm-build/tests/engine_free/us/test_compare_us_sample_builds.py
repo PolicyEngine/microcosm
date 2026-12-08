@@ -739,6 +739,20 @@ IGNORED_CASES = (
         DIAGNOSTICS_PATH,
     ),
     IgnoredCase(
+        "**.target_compilation.target_compilation_workers",
+        "diagnostics_changes",
+        ("build", "target_compilation", "target_compilation_workers", "pool"),
+        "build.target_compilation.target_compilation_workers",
+        DIAGNOSTICS_PATH,
+    ),
+    IgnoredCase(
+        "manifest.dropped.target_compilation_workers",
+        "build_record_changes",
+        ("manifest", "dropped", "target_compilation_workers", "pool"),
+        "manifest.dropped.target_compilation_workers",
+        "build_record.json",
+    ),
+    IgnoredCase(
         "build.target_compilation.target_frame_materializer_identity_sha256",
         "diagnostics_changes",
         ("build", "target_compilation", "target_frame_materializer_identity_sha256"),
@@ -876,6 +890,28 @@ def test_each_ignored_field_is_ignored_and_listed(
     assert len(listed) == 1, comparison.report["ignored_differences"]
     assert listed[0]["rule"] == case.rule
     assert listed[0]["reason"]
+
+
+def test_the_target_compilation_worker_block_is_ignored_in_the_build_manifest() -> None:
+    """The build copies its compilation record, the pool's
+    ``target_compilation_workers`` block included, into the build manifest's
+    ``gates.target_compilation`` as well as the diagnostics and the build
+    record; the block is run metadata in every copy."""
+    tool = _load_tool()
+    rule = tool.ignored_rule(
+        "build_manifest.json",
+        ("gates", "target_compilation", "target_compilation_workers"),
+    )
+    assert rule is not None
+    assert rule[0] == "**.target_compilation.target_compilation_workers"
+    # The compiled target names beside it are compared.
+    assert (
+        tool.ignored_rule(
+            "build_manifest.json",
+            ("gates", "target_compilation", "dropped_target_names"),
+        )
+        is None
+    )
 
 
 def test_an_input_digest_in_the_target_frame_identity_is_compared(
