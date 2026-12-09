@@ -607,13 +607,18 @@ def _aca_source_outputs(builder, monkeypatch) -> tuple[Frame, Frame, pd.DataFram
             )
         },
     )
-    monkeypatch.setattr(
-        builder,
-        "_aca_source_tax_unit_table",
-        lambda frame, target_tables, *, simulation, maximum_microsim_batch_size: (
-            frame.table("tax_unit")
-        ),
-    )
+
+    def stand_in_tax_unit_table(
+        frame,
+        target_tables,
+        *,
+        simulation,
+        maximum_microsim_batch_size,
+        input_run_workers,
+    ):
+        return frame.table("tax_unit")
+
+    monkeypatch.setattr(builder, "_aca_source_tax_unit_table", stand_in_tax_unit_table)
     monkeypatch.setattr(
         builder, "_aca_source_person_table", lambda frame: frame.table("person")
     )
