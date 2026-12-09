@@ -33,6 +33,7 @@ from test_support.microcosm_build.frame_contents import (
     frame_constructor_calls,
     frame_contents_sha256,
     h5_datasets_sha256,
+    numpy_columns,
 )
 
 pytestmark = pytest.mark.skipif(
@@ -792,6 +793,42 @@ def test_loads_build_no_frame_by_copying_every_table(tmp_path, monkeypatch) -> N
         households.select(np.array([0, 3, 6], dtype=np.int64))
 
     assert calls == []
+
+
+def test_column_load_of_a_file_read_whole_holds_none_of_the_whole_load(
+    tmp_path, monkeypatch
+) -> None:
+    """A file the reader cannot read in parts is loaded whole, then limited to
+    the wanted columns. The returned frame holds those columns in memory of its
+    own, so none of the whole load's arrays stays allocated after the call."""
+
+    table_format = _file_with_a_table_format_family(tmp_path / "table-format.h5")
+    whole_loads: list[Frame] = []
+    load_whole = h5_io.load_legacy_calibrated_us_h5
+
+    def load_whole_and_record(*args, **kwargs) -> Frame:
+        whole_load = load_whole(*args, **kwargs)
+        whole_loads.append(whole_load)
+        return whole_load
+
+    monkeypatch.setattr(h5_io, "load_legacy_calibrated_us_h5", load_whole_and_record)
+    loaded = load_legacy_calibrated_us_h5_columns(table_format, _SOME_COLUMNS)
+
+    (whole_load,) = whole_loads
+    columns_sharing_memory = {
+        entity: [
+            column
+            for column in numpy_columns(loaded.table(entity))
+            if np.shares_memory(
+                loaded.table(entity)[column].to_numpy(),
+                whole_load.table(entity)[column].to_numpy(),
+            )
+        ]
+        for entity in US_SCHEMA.entities
+    }
+    assert {
+        entity: columns for entity, columns in columns_sharing_memory.items() if columns
+    } == {}
 
 
 def test_load_contents_are_unchanged(tmp_path) -> None:
