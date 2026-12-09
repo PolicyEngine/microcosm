@@ -451,6 +451,33 @@ test; the bound on that error is their 154k. The model's own section mix places
 public health (size bands, 250+ counts, levy payers) are not a credible employer
 structure. All figures are in-sample.
 
+Pay by employer size (opt-in; post hoc). Tier 2 step T5 (`pay_by_size_dir`) sets
+pay level by employer size from ONS ASHE ad hoc 004960 (mean weekly pay by
+employer size band, 2003-2015, a fixture rather than a Chronicle source). Each
+non-public row with employees takes its band's 2011-2015 mean ratio to the
+all-employee mean, rescaled within its industry section so that each section's
+paybill is unchanged; central and local government rows are untouched. The
+pre-registered step did not run (stop S3): its stability check stopped it,
+because the 50-99 band's ratio varies by 0.041 across the five years against a
+0.04 limit. A post hoc variant (T5-ph, opt-in `pay_by_size_post_hoc`), designed
+after that stop and before any value was read, knowing only which band had
+failed, reports the band as window-unstable and adds a stricter condition: the
+pass lines must also hold under each single year's ratios. T5-ph passes (post
+hoc): on thinned builds of seeds 42-44, every condition holds and the rule
+doubles match policyengine-uk. The levy rises about 11% (£0.25bn), to 0.61 of
+its cash total, the Employment Allowance falls 2.4% (£0.14bn), and employer NIC
+after the allowance rises by the same amount; total paybill and employer NIC
+before the allowance are unchanged to within 3.3e-9 relative (float32 storage),
+and every other tax total is unchanged. In the 50-249 employer band the
+Employment Allowance goes to no claimants: the few hundred firms that claimed
+sat just under its £100,000 NIC limit (as the take-up draw's proxy measures it),
+and their pay rise takes them over it. Measured against the frame's own mean,
+every size band but 1000+ sits above ASHE's ratio, because the frame has far
+more small-firm employment than ASHE's 2015 jobs shares. The ratios are
+2011-2015 and mix public pay into the 250+ bands; holding section paybill
+double-counts the gradient that industry mix already carries; public
+corporations take a private gradient. All figures are post hoc and in-sample.
+
 The other policyengine-uk firm inputs (capital expenditure, the other
 pay-distribution inputs and several flags) wait for sources.
 
