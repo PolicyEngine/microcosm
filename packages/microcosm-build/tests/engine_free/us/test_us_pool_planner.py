@@ -895,17 +895,20 @@ INPUT_RUN_NAMES = (
     "snap_eligibility",
     "other_health_insurance_premiums",
 )
-#: What target compilation sets aside beside its footprint on the build Mac
-#: at 2,000-household batches: 6,102 targets × 352,932 households × 8 bytes
-#: of base target columns, and 1 GiB for results waiting.
-NATIONAL_COLUMNS = 6_102 * 352_932 * 8
+#: What a national build's target compilation sets aside beside its
+#: footprint (Anthony, 10 December 2026): the base ``income_tax`` column and
+#: the 11 JCT reforms' columns, 352,932 households × 8 bytes each, 1 GiB for
+#: the target rows and 1 GiB for results waiting.
+NATIONAL_INCOME_TAX_COLUMNS = (1 + 11) * 352_932 * 8
+NATIONAL_RESERVED = NATIONAL_INCOME_TAX_COLUMNS + 2 * GIB
 
 
 def _national_parent(footprint: int | None = 20 * GIB) -> ParentAtStart:
     return ParentAtStart(
         footprint_bytes=footprint,
         reserved=(
-            ("the base target columns", NATIONAL_COLUMNS),
+            ("the base and JCT reform income_tax columns", NATIONAL_INCOME_TAX_COLUMNS),
+            ("the target rows", GIB),
             ("results waiting", GIB),
         ),
     )
@@ -993,8 +996,7 @@ def test_a_stage_that_plans_when_it_starts_is_not_planned_at_command_start() -> 
 
 def test_the_stage_s_own_parent_figure_replaces_the_model_s() -> None:
     """The build process's footprint when target compilation starts, plus
-    the base target columns and 1 GiB for results waiting, is the parent's
-    planned peak; the model's measured parent peak is not used, its worker
+    what it sets aside, is the parent's planned peak; the model's measured parent peak is not used, its worker
     peak is, 25% above it."""
     measured = _model(
         _start_stage_entry(
@@ -1004,7 +1006,7 @@ def test_the_stage_s_own_parent_figure_replaces_the_model_s() -> None:
         )
     )
     plan = _plan_at_start(128 * GIB, 16, model=measured)
-    supplied = 20 * GIB + NATIONAL_COLUMNS + GIB
+    supplied = 20 * GIB + NATIONAL_RESERVED
     assert (plan.parent_peak.bytes, plan.parent_peak.source) == (supplied, SUPPLIED)
     assert plan.parent_peak.measured_bytes is None
     assert (plan.worker_peak.bytes, plan.worker_peak.source) == (5 * GIB, MEASURED)
@@ -1028,25 +1030,27 @@ def test_the_stage_s_own_parent_figure_replaces_the_model_s() -> None:
 
 
 def test_with_no_room_a_stage_runs_in_its_parent_or_is_refused_as_it_says() -> None:
-    """A 48 GiB machine's 36 GiB budget is below the build process's 20 GiB,
-    16.05 GiB of base columns and 1 GiB for results, so no worker fits:
-    target compilation runs in the build process and says why; a stage that
-    says ``refuse`` is refused."""
-    plan = _plan_at_start(48 * GIB, 16)
+    """A 32 GiB machine's 24 GiB budget less the build process's 20 GiB,
+    0.03 GiB of ``income_tax`` columns, 1 GiB for the target rows and 1 GiB
+    for results leaves no room for one worker: target compilation runs in
+    the build process and says why; a stage that says ``refuse`` is
+    refused."""
+    plan = _plan_at_start(32 * GIB, 16)
     assert plan.serial and plan.workers is None
     assert plan.chosen_by == PLANNER
     assert plan.pool_settings() is None
     assert "no room for one pool worker of 6.00 GiB" in plan.reason
-    assert "within the memory budget of 36.00 GiB" in plan.reason
-    assert "this process's footprint 20.00 GiB, 16.05 GiB for the base target " in (
-        plan.reason
-    )
-    assert "and 1.00 GiB for results waiting leave 0.00 GiB" in plan.reason
+    assert "within the memory budget of 24.00 GiB" in plan.reason
+    assert (
+        "this process's footprint 20.00 GiB, 0.03 GiB for the base and JCT "
+        "reform income_tax columns, 1.00 GiB for the target rows"
+    ) in plan.reason
+    assert "and 1.00 GiB for results waiting leave 1.97 GiB" in plan.reason
     assert f"Set {BUILD_ENGINE_WORKERS} to a number of workers" in plan.reason
     assert "--memory-budget" in plan.reason
     assert plan.describe() == f"Target compilation runs in this process: {plan.reason}"
-    # 64 GiB leaves room for one.
-    assert _plan_at_start(64 * GIB, 16).workers == 1
+    # 40 GiB leaves room for one.
+    assert _plan_at_start(40 * GIB, 16).workers == 1
     refusing = PooledStage(
         **{
             **_stage_fields(TARGET_COMPILATION),
@@ -1060,9 +1064,9 @@ def test_with_no_room_a_stage_runs_in_its_parent_or_is_refused_as_it_says() -> N
         match="The fixture's refusing stage cannot run on this machine: there is "
         "no room for one pool worker",
     ):
-        _plan_at_start(48 * GIB, 16, stage=refusing)
+        _plan_at_start(32 * GIB, 16, stage=refusing)
     # A count needs no room: the operator asked for it.
-    counted = _plan_at_start(48 * GIB, 16, environment={BUILD_ENGINE_WORKERS: "2"})
+    counted = _plan_at_start(32 * GIB, 16, environment={BUILD_ENGINE_WORKERS: "2"})
     assert (counted.serial, counted.workers) == (False, 2)
     assert counted.memory_cap_bytes == 6 * GIB
 
@@ -1141,7 +1145,7 @@ def test_units_at_once_cap_the_workers_and_the_units_in_flight() -> None:
     1 GiB it sets aside running or waiting at once, and at most twice the
     workers; ``auto`` starts no more workers than that."""
     plan = _plan_at_start(128 * GIB, 16, units_at_once=10)
-    assert plan.workers == 9
+    assert plan.workers == 10
     assert plan.max_units_ahead == 10
     four = _plan_at_start(128 * GIB, 16, units_at_once=4)
     assert (four.workers, four.max_units_ahead) == (4, 4)
@@ -1159,12 +1163,12 @@ def test_units_at_once_cap_the_workers_and_the_units_in_flight() -> None:
 
 def test_a_stage_start_plan_s_pool_settings_record_and_line() -> None:
     plan = _plan_at_start(128 * GIB, 16, units_at_once=10)
-    room = 96 * GIB - (20 * GIB + NATIONAL_COLUMNS + GIB)
+    room = 96 * GIB - (20 * GIB + NATIONAL_RESERVED)
     # Each worker's planned peak also holds back new units while free
     # memory is low (tracker task 2.6 · 3).
     assert plan.pool_settings() == WorkerPoolSettings(
-        workers=9,
-        memory_cap_bytes=max(6 * GIB, room // 9),
+        workers=10,
+        memory_cap_bytes=max(6 * GIB, room // 10),
         max_units_per_worker=None,
         max_units_ahead=10,
         planned_worker_peak_bytes=6 * GIB,
@@ -1174,34 +1178,36 @@ def test_a_stage_start_plan_s_pool_settings_record_and_line() -> None:
     assert record["mode"] == "pooled"
     assert record["chosen_by"] == PLANNER
     assert record["reason"] is None
-    assert record["workers"] == 9
+    assert record["workers"] == 10
     assert record["units"] is None
     assert record["max_units_ahead"] == 10
-    assert record["parent_peak_bytes"] == 20 * GIB + NATIONAL_COLUMNS + GIB
+    assert record["parent_peak_bytes"] == 20 * GIB + NATIONAL_RESERVED
     assert record["worker_peak_bytes"] == 6 * GIB
     assert record["parent_at_start"] == {
         "footprint_bytes": 20 * GIB,
         "reserved_bytes": {
-            "the base target columns": NATIONAL_COLUMNS,
+            "the base and JCT reform income_tax columns": NATIONAL_INCOME_TAX_COLUMNS,
+            "the target rows": GIB,
             "results waiting": GIB,
         },
-        "bytes": 20 * GIB + NATIONAL_COLUMNS + GIB,
+        "bytes": 20 * GIB + NATIONAL_RESERVED,
     }
     assert record["figures"]["parent"]["source"] == SUPPLIED
     assert record["figures"]["worker"]["source"] == INTERIM
     assert record["budget"] == plan.budget.record()
     assert json.loads(json.dumps(record)) == record
     line = plan.describe()
-    assert line.startswith("Target compilation: up to 9 pool workers (planner; ")
+    assert line.startswith("Target compilation: up to 10 pool workers (planner; ")
     for figure in (
         "16 usable core(s)",
         "128.00 GiB of memory",
         "This process's footprint 20.00 GiB",
-        "16.05 GiB for the base target columns",
+        "0.03 GiB for the base and JCT reform income_tax columns",
+        "1.00 GiB for the target rows",
         "1.00 GiB for results waiting",
-        "leave 58.95 GiB of the budget of 96.00 GiB",
+        "leave 73.97 GiB of the budget of 96.00 GiB",
         "6.00 GiB per worker for batches of up to 2,000 households",
-        "capped at 6.55 GiB",
+        "capped at 7.40 GiB",
         "at most 10 units at once",
     ):
         assert figure in line, figure
@@ -1238,7 +1244,7 @@ def test_the_environment_supplies_the_budget_and_the_model_at_stage_start() -> N
         maximum_batch_size=2_000,
     )
     # The plan of the same budget from the packaged model, whatever it holds
-    # (64 GiB less 37.05 GiB leaves four 6 GiB workers while it is unmeasured).
+    # (64 GiB less 22.03 GiB leaves six 6 GiB workers while it is unmeasured).
     assert plan.budget_bytes == 64 * GIB
     assert (
         plan.record()

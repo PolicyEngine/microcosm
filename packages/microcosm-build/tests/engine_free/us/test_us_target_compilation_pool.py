@@ -15,13 +15,17 @@ before, and says why; workers are replaced only when over their cap.
 
 Since tracker task 2.6 · 5 (Anthony, 9 December 2026) the pooled-stage
 planner (``microcosm.build.pool_planner``) plans the pool when compilation
-starts: the build process as its memory footprint then, plus the base target
-columns it fills (targets × households × 8 bytes), plus 1 GiB for unit
+starts: the build process as its memory footprint then, plus what it holds
+until compilation ends (Anthony, 10 December 2026, once
+PolicyEngine/microcosm#1964 stops it filling base target columns): the base
+``income_tax`` column and one ``income_tax`` column per requested JCT reform
+(households × 8 bytes each), 1 GiB for the target rows and 1 GiB for unit
 results waiting to be placed; each worker as the cost model's measured peak
 for pooled target compilation plus 25%, or post-export scoring's interim
 figure (6 GiB for batches of up to 2,000 households, 8 GiB above) while no
 build has measured it. With no measurement the plan is the one the formula
-before it gave, which a test holds it to.
+before it gave, with that reservation in place of the base target columns,
+which a test holds it to.
 """
 
 from __future__ import annotations
@@ -53,7 +57,12 @@ from microcosm.build.worker_pool import WorkerPoolSettings
 GIB = 2**30
 NATIONAL_TARGETS = 6_102
 NATIONAL_HOUSEHOLDS = 352_932
-NATIONAL_COLUMNS = NATIONAL_TARGETS * NATIONAL_HOUSEHOLDS * 8
+#: The JCT reforms a national build requests, each of whose household
+#: ``income_tax`` the build process keeps until compilation ends.
+NATIONAL_JCT_REFORMS = 11
+#: The base ``income_tax`` column and the reforms' columns, 8 bytes per
+#: household each.
+NATIONAL_INCOME_TAX_COLUMNS = (1 + NATIONAL_JCT_REFORMS) * NATIONAL_HOUSEHOLDS * 8
 VARIABLE = "MICROCOSM_BUILD_ENGINE_WORKERS"
 
 
@@ -133,6 +142,7 @@ def _plan(
     footprint=20 * GIB,
     targets=NATIONAL_TARGETS,
     households=NATIONAL_HOUSEHOLDS,
+    jct_reforms=NATIONAL_JCT_REFORMS,
     batch=2_000,
     model=None,
     sample_fraction=1.0,
@@ -142,6 +152,7 @@ def _plan(
         footprint_bytes=footprint,
         targets=targets,
         households=households,
+        jct_reforms=jct_reforms,
         maximum_batch_size=batch,
         total_memory_bytes=int(memory),
         usable_cores=cores,
@@ -150,20 +161,31 @@ def _plan(
     )
 
 
-def _room(plan, *, footprint=20 * GIB, households=NATIONAL_HOUSEHOLDS):
+def _room(
+    plan,
+    *,
+    footprint=20 * GIB,
+    households=NATIONAL_HOUSEHOLDS,
+    jct_reforms=NATIONAL_JCT_REFORMS,
+):
     return (
         plan.budget.memory_budget_bytes
         - footprint
-        - NATIONAL_TARGETS * households * 8
+        - (1 + jct_reforms) * households * 8
+        - GIB
         - GIB
     )
 
 
-def test_the_planner_plans_the_build_process_the_base_columns_and_waiting_results(
+def test_the_planner_plans_the_build_process_its_columns_rows_and_waiting_results(
     pool_module,
 ) -> None:
     """A national build at 2,000-household batches on the 128 GiB build Mac
-    with 16 cores, the build process at 20 GiB when compilation starts."""
+    with 16 cores, the build process at 20 GiB when compilation starts. It
+    sets aside the base and reform ``income_tax`` columns, 1 GiB for the
+    target rows and 1 GiB for results waiting (Anthony, 10 December 2026),
+    not the base target columns PolicyEngine/microcosm#1964 stops it
+    filling."""
 
     plan = _plan(pool_module)
     assert plan.stage is TARGET_COMPILATION
@@ -172,9 +194,11 @@ def test_the_planner_plans_the_build_process_the_base_columns_and_waiting_result
     assert plan.reason is None
     assert plan.parent_at_start.footprint_bytes == 20 * GIB
     assert plan.parent_at_start.reserved == (
-        ("the base target columns", NATIONAL_COLUMNS),
+        ("the base and JCT reform income_tax columns", NATIONAL_INCOME_TAX_COLUMNS),
+        ("the target rows", GIB),
         ("results waiting", GIB),
     )
+    assert pool_module.TARGET_ROWS_BYTES == GIB
     assert plan.parent_peak.source == SUPPLIED
     room = _room(plan)
     assert plan.room_bytes == room
@@ -186,11 +210,37 @@ def test_the_planner_plans_the_build_process_the_base_columns_and_waiting_result
         == 10
     )
     # min(cores - 1, floor(room / W), the units whose results fit in 1 GiB)
-    assert room // (6 * GIB) == 9
-    assert plan.workers == 9
-    assert plan.memory_cap_bytes == max(6 * GIB, room // 9)
+    assert room // (6 * GIB) == 12
+    assert plan.workers == 10
+    assert plan.memory_cap_bytes == max(6 * GIB, room // 10)
     assert plan.max_units_ahead == 10
     assert plan.max_units_per_worker is None
+
+
+def test_each_requested_jct_reform_adds_one_income_tax_column(pool_module) -> None:
+    """The build process keeps each requested JCT reform's household
+    ``income_tax`` until compilation ends, beside the base one; the number
+    of targets changes only the units at once, not what it sets aside."""
+
+    no_reforms = _plan(pool_module, jct_reforms=0)
+    assert no_reforms.parent_at_start.reserved == (
+        ("the base and JCT reform income_tax columns", NATIONAL_HOUSEHOLDS * 8),
+        ("the target rows", GIB),
+        ("results waiting", GIB),
+    )
+    national = _plan(pool_module)
+    assert (
+        national.parent_at_start.bytes - no_reforms.parent_at_start.bytes
+        == NATIONAL_JCT_REFORMS * NATIONAL_HOUSEHOLDS * 8
+    )
+    more_targets = _plan(pool_module, targets=28_048)
+    assert more_targets.parent_at_start == national.parent_at_start
+    assert more_targets.max_units_ahead == pool_module.units_within_results(
+        28_048, NATIONAL_HOUSEHOLDS, 2_000
+    )
+    assert more_targets.max_units_ahead < national.max_units_ahead
+    with pytest.raises(ValueError, match="JCT reforms"):
+        _plan(pool_module, jct_reforms=-1)
 
 
 def test_a_measured_worker_peak_is_planned_a_quarter_above_it(pool_module) -> None:
@@ -247,7 +297,7 @@ def test_results_waiting_limit_the_units_at_once_and_the_planner_s_workers(
         pool_module.units_within_results(NATIONAL_TARGETS, NATIONAL_HOUSEHOLDS, 5_000)
         == 4
     )
-    assert _room(plan) // (8 * GIB) == 7
+    assert _room(plan) // (8 * GIB) == 9
     assert plan.max_units_ahead == 4
     assert plan.workers == 4
     assert plan.memory_cap_bytes == max(8 * GIB, _room(plan) // 4)
@@ -291,10 +341,11 @@ def test_serial_compiles_in_the_build_process(pool_module) -> None:
 def test_no_room_for_one_worker_compiles_in_the_build_process_and_says_why(
     pool_module,
 ) -> None:
-    """A 48 GiB machine has a 36 GiB budget, less than the build process's
-    20 GiB, the 16.05 GiB of base columns and the 1 GiB for results."""
+    """A 32 GiB machine's 24 GiB budget less the build process's 20 GiB,
+    0.03 GiB of ``income_tax`` columns, 1 GiB for the target rows and 1 GiB
+    for results leaves no room for one worker."""
 
-    plan = _plan(pool_module, memory=48 * GIB)
+    plan = _plan(pool_module, memory=32 * GIB)
     assert plan.serial is True
     assert plan.chosen_by == PLANNER
     assert plan.room_bytes < 6 * GIB
@@ -302,12 +353,12 @@ def test_no_room_for_one_worker_compiles_in_the_build_process_and_says_why(
     assert plan.pool_settings() is None
     assert "no room for one pool worker" in plan.reason
     assert "6.00 GiB" in plan.reason
-    assert "36.00 GiB" in plan.reason
+    assert "24.00 GiB" in plan.reason
     assert plan.describe() == (
         f"Target compilation runs in this process: {plan.reason}"
     )
-    # 64 GiB leaves room for one.
-    assert _plan(pool_module, memory=64 * GIB).workers == 1
+    # 40 GiB leaves room for one.
+    assert _plan(pool_module, memory=40 * GIB).workers == 1
 
 
 def test_a_footprint_that_cannot_be_read_compiles_in_the_build_process(
@@ -331,7 +382,11 @@ def test_the_five_percent_run_on_a_32_gib_machine(pool_module) -> None:
         footprint=4 * GIB,
         households=17_647,
     )
-    assert plan.workers == 3
+    # 24 GiB less 4 GiB, 0.002 GiB of income_tax columns and 2 GiB for the
+    # target rows and results waiting: two 6 GiB workers. (The base target
+    # columns took 0.80 GiB, so three fitted before 10 December 2026.)
+    assert _room(plan, footprint=4 * GIB, households=17_647) // (6 * GIB) == 2
+    assert plan.workers == 2
     # One core: still one worker.
     assert (
         _plan(
@@ -378,7 +433,7 @@ def test_the_pool_settings_and_the_record(pool_module) -> None:
     # Each worker's planned peak also holds back new units while free memory
     # is low (tracker task 2.6 · 3).
     assert plan.pool_settings() == WorkerPoolSettings(
-        workers=9,
+        workers=10,
         memory_cap_bytes=plan.memory_cap_bytes,
         max_units_per_worker=None,
         max_units_ahead=10,
@@ -389,7 +444,7 @@ def test_the_pool_settings_and_the_record(pool_module) -> None:
     assert record["mode"] == "pooled"
     assert record["chosen_by"] == PLANNER
     assert record["reason"] is None
-    assert record["workers"] == 9
+    assert record["workers"] == 10
     assert record["memory_cap_bytes"] == plan.memory_cap_bytes
     assert record["max_units_ahead"] == 10
     assert record["max_units_per_worker"] is None
@@ -399,10 +454,11 @@ def test_the_pool_settings_and_the_record(pool_module) -> None:
     assert record["parent_at_start"] == {
         "footprint_bytes": 20 * GIB,
         "reserved_bytes": {
-            "the base target columns": NATIONAL_COLUMNS,
+            "the base and JCT reform income_tax columns": NATIONAL_INCOME_TAX_COLUMNS,
+            "the target rows": GIB,
             "results waiting": GIB,
         },
-        "bytes": 20 * GIB + NATIONAL_COLUMNS + GIB,
+        "bytes": 20 * GIB + NATIONAL_INCOME_TAX_COLUMNS + 2 * GIB,
     }
     assert record["budget"] == plan.budget.record()
     assert pickle.loads(pickle.dumps(record)) == record
@@ -413,16 +469,17 @@ def test_the_pool_settings_and_the_record(pool_module) -> None:
 
 def test_the_plan_line_names_each_figure(pool_module) -> None:
     line = _plan(pool_module).describe()
-    assert line.startswith("Target compilation: up to 9 pool workers (planner; ")
+    assert line.startswith("Target compilation: up to 10 pool workers (planner; ")
     for figure in (
         "16 usable core(s)",
         "128.00 GiB of memory",
         "This process's footprint 20.00 GiB",
-        "16.05 GiB for the base target columns",
+        "0.03 GiB for the base and JCT reform income_tax columns",
+        "1.00 GiB for the target rows",
         "1.00 GiB for results waiting",
-        "58.95 GiB of the budget of 96.00 GiB",
+        "73.97 GiB of the budget of 96.00 GiB",
         "6.00 GiB per worker for batches of up to 2,000 households",
-        "capped at 6.55 GiB",
+        "capped at 7.40 GiB",
         "at most 10 units at once",
         (
             "New units and worker starts wait while this machine's free "
@@ -434,12 +491,16 @@ def test_the_plan_line_names_each_figure(pool_module) -> None:
 
 
 def _formula_before_the_planner(
-    environment, *, footprint, targets, households, batch, memory, cores
+    environment, *, footprint, targets, households, jct_reforms, batch, memory, cores
 ):
     """Target compilation's worker formula as it stood before tracker task
     2.6 · 5 moved it onto the planner (``plan_target_compilation_workers``
     on main at merge commit 402c3587d), copied here: the mode, workers, each
-    worker's cap and the units at once."""
+    worker's cap and the units at once. Only what the build process sets
+    aside differs (Anthony, 10 December 2026): the base and JCT reform
+    ``income_tax`` columns and 1 GiB for the target rows, in place of the
+    base target columns (targets × households × 8 bytes), beside 1 GiB for
+    results waiting."""
     value = environment.get(VARIABLE, "")
     requested = (
         None if value in ("", "auto") else "serial" if value == "serial" else int(value)
@@ -454,7 +515,11 @@ def _formula_before_the_planner(
     room = (
         None
         if footprint is None
-        else budget.memory_budget_bytes - footprint - targets * households * 8 - GIB
+        else budget.memory_budget_bytes
+        - footprint
+        - (1 + jct_reforms) * households * 8
+        - GIB
+        - GIB
     )
     units_within_results = max(1, GIB // max(1, targets * largest * 8))
     if requested == "serial":
@@ -478,7 +543,8 @@ def _formula_before_the_planner(
 def test_with_no_measurement_the_plan_is_the_formula_s_before_it(pool_module) -> None:
     """While the cost model holds no pooled reading for target compilation,
     its workers, caps, units at once and fallback to the build process are
-    the formula's before the planner (Anthony, 9 December 2026)."""
+    the formula's before the planner (Anthony, 9 December 2026), with the
+    reservation of 10 December 2026."""
     compared = 0
     for memory, cores, footprint, households, batch, setting in itertools.product(
         (16 * GIB, 32 * GIB, int(31.3 * GIB), 48 * GIB, 64 * GIB, 128 * GIB),
@@ -503,6 +569,7 @@ def test_with_no_measurement_the_plan_is_the_formula_s_before_it(pool_module) ->
             footprint=footprint,
             targets=NATIONAL_TARGETS,
             households=households,
+            jct_reforms=NATIONAL_JCT_REFORMS,
             batch=batch,
             memory=memory,
             cores=cores,

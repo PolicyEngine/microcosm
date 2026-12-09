@@ -402,6 +402,9 @@ def units_within_results(
     return max(1, RESULTS_WAITING_BYTES // max(1, int(targets) * largest_batch * 8))
 
 
+TARGET_ROWS_BYTES = 0  # Interface stub (tracker task 2.6 · 5, #1964).
+
+
 def target_compilation_parent(
     footprint_bytes: int | None, *, targets: int, households: int
 ) -> ParentAtStart:
@@ -424,6 +427,7 @@ def plan_target_compilation_workers(
     footprint_bytes: int | None,
     targets: int,
     households: int,
+    jct_reforms: int = 0,  # Interface stub (tracker task 2.6 · 5, #1964).
     maximum_batch_size: int | None,
     total_memory_bytes: int | None = None,
     usable_cores: int | None = None,

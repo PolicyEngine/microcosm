@@ -422,6 +422,39 @@ def test_the_build_s_sample_fraction_reaches_compilation_s_plan(
     assert plan["figures"]["sample_fraction"] == 0.05
 
 
+def test_compilation_s_plan_sets_aside_one_income_tax_column_per_requested_reform(
+    builder, monkeypatch, tmp_path
+) -> None:
+    """The build process keeps the base household ``income_tax`` and each
+    requested JCT reform's until compilation ends, and 1 GiB for the target
+    rows (Anthony, 10 December 2026): the plan sets those aside, counted
+    from the reforms the targets request."""
+    households = 5
+    for targets, requested_reforms in (
+        (POOLED_TARGETS, 2),
+        (
+            tuple(
+                spec for spec in POOLED_TARGETS if spec.measure != "jct_second_credit"
+            ),
+            1,
+        ),
+    ):
+        compiled = _compile(
+            builder,
+            monkeypatch,
+            pooling=_pooling(builder, tmp_path, "serial"),
+            targets=targets,
+        )
+        plan = compiled[2]["target_compilation_workers"]["plan"]
+        assert plan["parent_at_start"]["reserved_bytes"] == {
+            "the base and JCT reform income_tax columns": (1 + requested_reforms)
+            * households
+            * 8,
+            "the target rows": 2**30,
+            "results waiting": 2**30,
+        }, requested_reforms
+
+
 def test_no_room_for_a_worker_compiles_in_the_build_process_and_says_why(
     builder, monkeypatch, tmp_path, capsys
 ) -> None:
