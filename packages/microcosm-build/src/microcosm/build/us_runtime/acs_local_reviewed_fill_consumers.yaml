@@ -2176,6 +2176,55 @@ entries:
     consumers: []
     notes: []
   - entity: tax_unit
+    column: aca_take_up_draw
+    fill_value: "-1.0"
+    spines: [acs_2024_1yr]
+    rows: "every ACS tax unit"
+    summary: >-
+      Option E1 latent draw (policyengine-us 2.180.7) the national build ranks for
+      each donor tax unit beside its three reference anchors
+      (derive_aca_price_response_inputs, microcosm#1985); ACS rows carry none of the
+      four Option E1 inputs. Its default, -1.0, is the engine's sentinel for a tax
+      unit without a draw: effective_takes_up_aca.formula_2014 treats a draw as active
+      only where it is non-negative and returns takes_up_aca_if_eligible everywhere
+      else, so ACS rows get the static take-up flag and no price response. Within
+      variables/gov/aca, effective_takes_up_aca is its only reader that runs
+      (coverage_family_selected_plan_premium reads it only under
+      include_active_price_response_draws, which no caller there sets).
+    consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
+      housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
+      tanf, wic]
+    notes:
+      - programs: [aca_ptc]
+        verdict: known_bias
+        direction: overstates
+        note: >-
+          ACS tax units get the static takes_up_aca_if_eligible flag, True on every ACS
+          row (that entry's universal take-up), and no price response; any check of
+          active draws (draw >= 0) is False on them. In the release's own 2024 pass
+          without a reform this changes nothing: the national build ranks each donor
+          draw so that draw < reference probability exactly where the static flag is
+          True (derive_us_aca_price_response_inputs), and where a tax unit's net
+          premium share, co-share and zero-premium status equal its anchors the
+          response's probability is the reference probability. In a run whose net
+          premiums differ from the anchors, such as a later year or a reform, donor
+          take-up moves with price and ACS take-up does not. Where the static flag is
+          True the response can only turn take-up off, so assigned_aca_ptc and the
+          filing-gated aca_ptc (files_return_for_aca_ptc) on ACS rows stay level or
+          are overstated.
+      - programs: [chip, ctc, eitc, general_assistance, head_start, housing_assistance,
+          lifeline, medicaid, school_meals, snap, ssi, state_benefits, tanf, wic]
+        verdict: harmless
+        note: >-
+          The draw reaches them only through effective_takes_up_aca's readers
+          (assigned_aca_ptc, files_return_for_aca_ptc, enrolls_in_aca_marketplace,
+          person_receives_aca), the paths the takes_up_aca_if_eligible entry reviews,
+          and from those only through the behavioral responses
+          (labor_supply_behavioral_response and capital_gains_behavioral_response, which
+          read household_net_income, and the labor-supply elasticities they gate), which
+          return 0 before reading anything in an engine pass without a reform, as every
+          release pass is; inert.
+  - entity: tax_unit
     column: aca_take_up_reference_coshare
     fill_value: "0.0"
     spines: [acs_2024_1yr]
@@ -2420,7 +2469,8 @@ entries:
           state_benefits, tanf, wic]
         verdict: harmless
         note: >-
-          It moves only the Marketplace enrollment of tax units with no positive credit
+          It moves only the Marketplace enrollment of tax units with no usable federal
+          premium tax credit and no state Marketplace subsidy
           (enrolls_in_aca_marketplace, person_receives_aca), and with it their selected
           plan premium (selected_marketplace_plan_premium_proxy, which
           household_health_costs counts) and cost-sharing reduction eligibility

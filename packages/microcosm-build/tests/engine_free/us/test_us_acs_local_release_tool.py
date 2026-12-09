@@ -7155,8 +7155,10 @@ _REVIEWED_FILLS_ADDED_SINCE_767312D60 = {
     ("person", "weeks_worked"),
     # microcosm#1985: tax-unit inputs policyengine-us 2.180.7 adds and every
     # national donor from #1985 on stores (the release's required tax-unit
-    # columns), which ACS rows lack: unsubsidized Marketplace take-up and the
-    # three Option E1 reference anchors.
+    # columns), which ACS rows lack: unsubsidized Marketplace take-up, the
+    # Option E1 draw (filled with the engine's -1.0 no-draw sentinel) and its
+    # three reference anchors.
+    ("tax_unit", "aca_take_up_draw"),
     ("tax_unit", "aca_take_up_reference_coshare"),
     ("tax_unit", "aca_take_up_reference_net_premium_share"),
     ("tax_unit", "aca_take_up_reference_probability"),
