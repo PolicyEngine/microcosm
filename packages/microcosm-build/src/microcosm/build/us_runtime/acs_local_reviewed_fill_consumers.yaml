@@ -55,7 +55,7 @@
 schema_version: 1
 issue: "microcosm#1022"
 reviewed_against:
-  policyengine_us: "2.145.3"
+  policyengine_us: "2.180.7"
 programs:
   aca_ptc:
     label: "ACA premium tax credit"
@@ -2176,6 +2176,90 @@ entries:
     consumers: []
     notes: []
   - entity: tax_unit
+    column: aca_take_up_reference_coshare
+    fill_value: "0.0"
+    spines: [acs_2024_1yr]
+    rows: "every ACS tax unit"
+    summary: >-
+      Option E1 anchor (policyengine-us 2.180.7): the reference-year benchmark co-share
+      the national build derives for each donor tax unit beside its aca_take_up_draw
+      (derive_aca_price_response_inputs, microcosm#1985); ACS rows carry none of the
+      four Option E1 inputs. Read only by effective_takes_up_aca, and there only where
+      aca_take_up_draw is non-negative.
+    consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
+      housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
+      tanf, wic]
+    notes:
+      - programs: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
+          housing_assistance, lifeline, medicaid, school_meals, snap, ssi,
+          state_benefits, tanf, wic]
+        verdict: harmless
+        note: >-
+          effective_takes_up_aca returns the static takes_up_aca_if_eligible wherever
+          aca_take_up_draw is negative, without using this anchor, and the release
+          never gives an ACS row a non-negative draw (the draw arrives null with the
+          anchors and its own default is -1.0). Every consumer, the PTC
+          (assigned_aca_ptc, files_return_for_aca_ptc) included, so sees the static
+          flag the takes_up_aca_if_eligible entry reviews; inert. A stage that draws
+          aca_take_up_draw on ACS rows writes the four Option E1 inputs together
+          (derive_us_aca_price_response_inputs) and re-opens this entry.
+  - entity: tax_unit
+    column: aca_take_up_reference_net_premium_share
+    fill_value: "0.0"
+    spines: [acs_2024_1yr]
+    rows: "every ACS tax unit"
+    summary: >-
+      Option E1 anchor (policyengine-us 2.180.7): the reference-year benchmark net
+      Silver premium share of MAGI the national build derives for each donor tax unit
+      beside its aca_take_up_draw (derive_aca_price_response_inputs, microcosm#1985);
+      ACS rows carry none of the four Option E1 inputs. Read only by
+      effective_takes_up_aca, and there only where aca_take_up_draw is non-negative.
+    consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
+      housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
+      tanf, wic]
+    notes:
+      - programs: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
+          housing_assistance, lifeline, medicaid, school_meals, snap, ssi,
+          state_benefits, tanf, wic]
+        verdict: harmless
+        note: >-
+          effective_takes_up_aca returns the static takes_up_aca_if_eligible wherever
+          aca_take_up_draw is negative, without using this anchor, and the release
+          never gives an ACS row a non-negative draw (the draw arrives null with the
+          anchors and its own default is -1.0). Every consumer, the PTC
+          (assigned_aca_ptc, files_return_for_aca_ptc) included, so sees the static
+          flag the takes_up_aca_if_eligible entry reviews; inert. A stage that draws
+          aca_take_up_draw on ACS rows writes the four Option E1 inputs together
+          (derive_us_aca_price_response_inputs) and re-opens this entry.
+  - entity: tax_unit
+    column: aca_take_up_reference_probability
+    fill_value: "1.0"
+    spines: [acs_2024_1yr]
+    rows: "every ACS tax unit"
+    summary: >-
+      Option E1 anchor (policyengine-us 2.180.7): the reference-year take-up
+      probability the national build calibrates for each donor tax unit beside its
+      aca_take_up_draw (derive_aca_price_response_inputs, microcosm#1985); ACS rows
+      carry none of the four Option E1 inputs. Read only by effective_takes_up_aca, and
+      there only where aca_take_up_draw is non-negative.
+    consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
+      housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
+      tanf, wic]
+    notes:
+      - programs: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
+          housing_assistance, lifeline, medicaid, school_meals, snap, ssi,
+          state_benefits, tanf, wic]
+        verdict: harmless
+        note: >-
+          effective_takes_up_aca returns the static takes_up_aca_if_eligible wherever
+          aca_take_up_draw is negative, without using this anchor, and the release
+          never gives an ACS row a non-negative draw (the draw arrives null with the
+          anchors and its own default is -1.0). Every consumer, the PTC
+          (assigned_aca_ptc, files_return_for_aca_ptc) included, so sees the static
+          flag the takes_up_aca_if_eligible entry reviews; inert. A stage that draws
+          aca_take_up_draw on ACS rows writes the four Option E1 inputs together
+          (derive_us_aca_price_response_inputs) and re-opens this entry.
+  - entity: tax_unit
     column: second_home_mortgage_balance
     fill_value: "0.0"
     spines: [acs_2024_1yr]
@@ -2259,11 +2343,15 @@ entries:
     spines: [acs_2024_1yr]
     rows: "every ACS tax unit"
     summary: >-
-      Read only by monthly_selected_marketplace_plan_premium_proxy, which
-      selected_marketplace_plan_premium_proxy sums, a net-premium proxy; the premium tax
-      credit reads the benchmark (SLCSP) premium, not the selected plan. The proxy
-      reaches the programs only through household health costs, household_net_income and
-      the behavioral responses.
+      Read only inside unconditional_monthly_selected_marketplace_plan_premium, the
+      helper behind monthly_selected_marketplace_plan_premium_proxy, which
+      selected_marketplace_plan_premium_proxy sums, the selected plan's full premium
+      before the credit; on policyengine-us 2.180.7 the helper also serves
+      enrolls_in_aca_marketplace's minimum-premium check, which runs only under
+      gov.contrib.aca.minimum_premium.in_effect (false). The premium tax credit reads
+      the benchmark (SLCSP) premium, not the selected plan. The proxy reaches the
+      programs only through household health costs, household_net_income and the
+      behavioral responses.
     consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
       housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
       tanf, wic]
@@ -2285,7 +2373,9 @@ entries:
     rows: "every ACS tax unit"
     summary: >-
       Runtime-owned take-up flag, not seeded on ACS rows (reviewed limitation
-      acs_take_up_engine_defaults).
+      acs_take_up_engine_defaults). On policyengine-us 2.180.7 the PTC reads it through
+      effective_takes_up_aca, which returns it unchanged wherever aca_take_up_draw is
+      negative, as on every ACS row.
     consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
       housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
       tanf, wic]
@@ -2294,8 +2384,10 @@ entries:
         verdict: known_bias
         direction: overstates
         note: >-
-          Universal take-up: assigned_aca_ptc is the full credit for every eligible ACS
-          unit, while donor rows carry the seeded draw.
+          Universal take-up: assigned_aca_ptc (through effective_takes_up_aca) is the
+          full credit for every eligible ACS unit, and every ACS unit with a positive
+          credit counts as filing to claim it (files_return_for_aca_ptc), while donor
+          rows carry the calibrated flag and their Option E1 draws (microcosm#1985).
       - programs: [chip, ctc, eitc, general_assistance, head_start, housing_assistance,
           lifeline, medicaid, school_meals, snap, ssi, state_benefits, tanf, wic]
         verdict: harmless
@@ -2305,6 +2397,40 @@ entries:
           read household_net_income, and the labor-supply elasticities they gate), which
           return 0 before reading anything in an engine pass without a reform, as every
           release pass is; inert.
+  - entity: tax_unit
+    column: takes_up_unsubsidized_aca_marketplace
+    fill_value: "True"
+    spines: [acs_2024_1yr]
+    rows: "every ACS tax unit"
+    summary: >-
+      Full-price Marketplace take-up, which policyengine-us 2.180.7 splits from
+      subsidized take-up: enrolls_in_aca_marketplace and person_receives_aca read it for
+      tax units with no positive federal PTC and no state Marketplace subsidy.
+      Runtime-owned like takes_up_aca_if_eligible: donor rows carry the flag
+      calibrated to CMS 2024 unsubsidized plan selections (aca_marketplace_inputs,
+      microcosm#1985) and ACS rows are not seeded, so with takes_up_aca_if_eligible
+      also True every ACS tax unit with a Marketplace-eligible member enrolls, at full
+      price where it has no credit.
+    consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
+      housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
+      tanf, wic]
+    notes:
+      - programs: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
+          housing_assistance, lifeline, medicaid, school_meals, snap, ssi,
+          state_benefits, tanf, wic]
+        verdict: harmless
+        note: >-
+          It moves only the Marketplace enrollment of tax units with no positive credit
+          (enrolls_in_aca_marketplace, person_receives_aca), and with it their selected
+          plan premium (selected_marketplace_plan_premium_proxy, which
+          household_health_costs counts) and cost-sharing reduction eligibility
+          (marketplace_csr_eligible). The premium tax credit does not read it: aca_ptc
+          reads aca_ptc_before_filing_gate and files_return_for_aca_ptc, and
+          assigned_aca_ptc reads effective_takes_up_aca. The programs are reached only
+          through the behavioral responses (labor_supply_behavioral_response and
+          capital_gains_behavioral_response, which read household_net_income, and the
+          labor-supply elasticities they gate), which return 0 before reading anything
+          in an engine pass without a reform, as every release pass is; inert.
   - entity: tax_unit
     column: would_file_taxes_voluntarily
     fill_value: "False"

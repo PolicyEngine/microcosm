@@ -7153,6 +7153,14 @@ _REVIEWED_FILLS_ADDED_SINCE_767312D60 = {
     ("person", "federal_student_loan_graduate_share"),
     ("person", "is_income_based_repayment_new_borrower"),
     ("person", "weeks_worked"),
+    # microcosm#1985: tax-unit inputs policyengine-us 2.180.7 adds and every
+    # national donor from #1985 on stores (the release's required tax-unit
+    # columns), which ACS rows lack: unsubsidized Marketplace take-up and the
+    # three Option E1 reference anchors.
+    ("tax_unit", "aca_take_up_reference_coshare"),
+    ("tax_unit", "aca_take_up_reference_net_premium_share"),
+    ("tax_unit", "aca_take_up_reference_probability"),
+    ("tax_unit", "takes_up_unsubsidized_aca_marketplace"),
 }
 #: Reviewed fills of release 767312d60 whose column the reviewed engine no longer
 #: defines, so their entries left the register: policyengine-us 2.145.3 removed

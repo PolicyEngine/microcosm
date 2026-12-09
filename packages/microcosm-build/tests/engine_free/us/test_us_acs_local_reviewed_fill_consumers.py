@@ -619,7 +619,8 @@ def test_the_committed_register_is_sound() -> None:
     # The release tool's test pins the columns against release 767312d60 and
     # NEVER_DEFAULT_FILLED (test_the_register_covers_every_remaining_reviewed_fill).
     assert len(columns) == len(set(columns))
-    assert document["reviewed_against"] == {"policyengine_us": "2.145.3"}
+    # Re-reviewed on the 2.180.7 lock in microcosm#1985.
+    assert document["reviewed_against"] == {"policyengine_us": "2.180.7"}
 
 
 def test_the_committed_register_carries_the_triage_verdicts_for_snap() -> None:
