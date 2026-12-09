@@ -255,6 +255,28 @@ def test_cell_counts_refuse_a_missing_or_coded_sex(frames):
         sb._cell_counts(coded, BASE)
 
 
+@pytest.mark.parametrize(
+    ("column", "value"),
+    [("A_SEX", 3), ("A_SEX", np.nan), ("A_AGE", np.nan), ("A_AGE", 30.5)],
+    ids=["sex-coded-3", "sex-missing", "age-missing", "age-fractional"],
+)
+def test_the_reader_refuses_a_raw_age_or_sex_it_would_invent(tmp_path, column, value):
+    """The round-16 review's #1954 finding. The carried inputs read A_SEX and
+    A_AGE with a missing or unreadable value as 0, so a sex coded 3, or
+    missing, read as male, and a missing age as 0, before the cell counts'
+    own check could see them. The reader refuses each by column first."""
+    path = tmp_path / "census_cps_2018.h5"
+    _write_asec(path, old_weight=1.0, growth=1.0)
+    person = pd.read_hdf(path, "person")
+    household = pd.read_hdf(path, "household")
+    person[column] = person[column].astype(float)
+    person.loc[0, column] = value
+    person.to_hdf(path, key="person", mode="w")
+    household.to_hdf(path, key="household", mode="a")
+    with pytest.raises(BackcastInputError, match=f"{column} has 1 values"):
+        sb.read_asec_year_frame(path, BASE)
+
+
 def test_registered_pairs_and_quantities_are_named():
     assert sb.REGISTERED_PAIRS["social_security"] == (2018, 2023)
     assert sb.REGISTERED_PAIRS["other"] == (2022, 2025)

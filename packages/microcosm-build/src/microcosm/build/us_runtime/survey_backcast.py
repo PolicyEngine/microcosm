@@ -182,6 +182,7 @@ def read_asec_year_frame(
         target_year=income_year,
         tax_unit_mode=tax_unit_mode,
     )
+    _require_raw_age_and_sex(frame)
     frame = derive_us_cps_carried_inputs(
         frame, public_assistance_type_source=public_assistance_type_source
     )
@@ -190,6 +191,45 @@ def read_asec_year_frame(
         income_year=income_year,
         provenance={"path": str(path), "pooling": dict(pooled)},
     )
+
+
+#: The raw person columns the carried inputs read ``age`` and ``is_female``
+#: from when a frame lacks them, and the values each must hold.
+_RAW_CELLS = (
+    ("age", "A_AGE", "a whole number of years from 0 to 150"),
+    ("is_female", "A_SEX", "1 (male) or 2 (female)"),
+)
+
+
+def _require_raw_age_and_sex(frame: Frame) -> None:
+    """Refuse a survey frame whose age or sex the carried inputs would
+    invent. When the frame lacks ``age`` or ``is_female``,
+    :func:`~microcosm.build.us_runtime.cps_carried.derive_us_cps_carried_inputs`
+    reads them from ``A_AGE`` and ``A_SEX``: a missing or unreadable value
+    as 0, and an absent column as zeros. That is an age of 0, or a sex that
+    is not female (a code of 3 too), so a cell count would misplace the
+    person. Each such value is refused by column, as the cell counts refuse
+    a missing ``age`` or ``is_female``."""
+    person = frame.person
+    for column, raw, meaning in _RAW_CELLS:
+        if column in person.columns:
+            continue
+        if raw not in person.columns:
+            raise BackcastInputError(
+                f"The survey frame has neither {column} nor {raw}; the carried "
+                f"inputs would read every person's {column} as 0."
+            )
+        values = pd.to_numeric(person[raw], errors="coerce")
+        if raw == "A_SEX":
+            valid = values.isin([1, 2])
+        else:
+            valid = (values >= 0) & (values <= 150) & (values == values.round())
+        bad = int((~valid.fillna(False).astype(bool)).sum())
+        if bad:
+            raise BackcastInputError(
+                f"The survey frame's {raw} has {bad} values that are missing or "
+                f"not {meaning}; the carried inputs would read them as 0."
+            )
 
 
 def _cell_counts(frame: Frame, year: int) -> pd.DataFrame:
