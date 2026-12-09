@@ -37,11 +37,10 @@ employment income, interest/dividend income, and Social Security/pension
 income. SCF-side values are ``age``, ``hhsex``, ``racecl5``, ``married``,
 ``kids``, ``wageinc``, ``intdivinc``, and ``ssretinc``; ``wgt`` is the survey
 weight. Missing-data sentinels (-1, -7, -8, -9) become 0 at the source boundary.
-The financial-asset QRF adds two income predictors (microcosm#1712):
+The financial-asset QRF adds one income predictor (microcosm#1712):
 business, farm and rental income (SCF ``bussefarminc``: Schedule C, E and F
-income) and market income, the sum of the four income measures. Without them a family whose wage, interest and
-pension income is low but whose business or rental income is not looks poor to
-the model, and the SCF half drew more liquid wealth for low-income families
+income). Without it a family whose wage, interest and pension income is low but
+whose business or rental income is not looks poor to the model, and the SCF half drew more liquid wealth for low-income families
 than the SCF itself reports. Net worth keeps the shared eight.
 
 The SIPP side is the SHA-pinned ``pu2023.csv`` artifact and December
@@ -1172,7 +1171,7 @@ def load_scf_2022_financial_asset_donor(
 
     Returns:
         A household-grain donor DataFrame carrying the three liquid-asset
-        targets, signed ``net_worth``, the ten financial-asset predictor
+        targets, signed ``net_worth``, the nine financial-asset predictor
         columns (the shared eight among them), and the donor weight column
         (``scf_weight``).
 

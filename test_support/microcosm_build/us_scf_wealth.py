@@ -125,17 +125,11 @@ def _donor_table() -> pd.DataFrame:
     net_worth[indebted] = -rng.gamma(2.0, 20_000.0, indebted.sum())
     frame["net_worth"] = net_worth
     frame[_DONOR_WEIGHT_COLUMN] = rng.uniform(500.0, 2_000.0, n)
-    # The financial-asset QRF's two income predictors, from their own stream so
+    # The financial-asset QRF's income predictor, from its own stream so
     # every column above keeps its values.
     income_rng = np.random.default_rng(11)
     frame["business_farm_rental_income"] = np.where(
         income_rng.random(n) < 0.15, income_rng.normal(5_000.0, 20_000.0, n), 0.0
-    )
-    frame["market_income"] = (
-        frame["employment_income"]
-        + frame["business_farm_rental_income"]
-        + frame["interest_dividend_income"]
-        + frame["social_security_pension_income"]
     )
     return frame
 

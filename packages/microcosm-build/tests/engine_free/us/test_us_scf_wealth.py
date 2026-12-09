@@ -244,7 +244,7 @@ def test_recipient_business_income_sums_schedule_c_e_and_f_leaves() -> None:
     assert (bare["business_farm_rental_income"] == 0.0).all()
 
 
-def test_asset_draw_uses_ten_predictors_and_net_worth_the_shared_eight(
+def test_asset_draw_uses_nine_predictors_and_net_worth_the_shared_eight(
     monkeypatch,
 ) -> None:
     import microcosm.fit as fit_module
@@ -277,7 +277,7 @@ def test_blend_audit_names_the_scf_predictors(sipp_scf_blend_case) -> None:
     assert audit["scf_predictors"] == list(SCF_FINANCIAL_ASSET_PREDICTORS)
 
 
-@pytest.mark.parametrize("stale", ["missing", "shared_eight"])
+@pytest.mark.parametrize("stale", ["missing", "shared_eight", "superset"])
 def test_with_inputs_redraws_a_blend_made_with_another_scf_predictor_set(
     monkeypatch, stale: str
 ) -> None:
@@ -295,6 +295,13 @@ def test_with_inputs_redraws_a_blend_made_with_another_scf_predictor_set(
         person.attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY]["scf_predictors"] = list(
             SCF_WEALTH_PREDICTORS
         )
+    if stale == "superset":
+        # An earlier version of this stage also drew on market income. A list
+        # that holds every current predictor and one more is still another set.
+        person.attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY]["scf_predictors"] = [
+            *SCF_FINANCIAL_ASSET_PREDICTORS,
+            "market_income",
+        ]
     net_worth = np.linspace(10_000.0, 100_000.0, 60)
     frame = _us_frame(person, household_extra={"net_worth": net_worth})
     calls: list[int] = []
