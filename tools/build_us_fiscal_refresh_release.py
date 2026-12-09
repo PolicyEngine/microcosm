@@ -15,16 +15,16 @@ The run builds and stops (microcosm#1585 item 11, PR 4a): once the H5, the
 calibration weights, the diagnostics and the build's gate evidence are
 written, it writes ``<out>/build_record.json`` and prints the commands that
 certify the build, so the build can be evaluated first. Nothing it writes
-is publishable. ``tools/certify_us_national_build.py`` certifies it and
-chooses its tier: certified, into the national release
-``microcosm-us-2024-national``, or, with ``--evidence-release``, evidence,
-into the evidence release ``microcosm-us-2024-evidence``. It runs the
-release's post-export checks on the written H5, places the build's files in
-``<out>/releases/<release>/``, then writes both manifests, which name the
-release and the build (the ``populace-us-2024-…`` build ID) in the
-build-folder layout, and the ``microcosm-publish-release-build`` commands
-that publish the build into its own folder of the release and then make it
-the release's current build.
+is publishable. ``tools/certify_build.py`` certifies it and chooses its
+tier: certified, into the national release ``microcosm-us-2024-national``,
+or, with ``--evidence-release``, evidence, into the evidence release
+``microcosm-us-2024-evidence``. It runs the release's post-export checks on
+the written H5, places the build's files in ``<out>/releases/<release>/``,
+then writes its certification record (``release_certification.json``,
+tracker task 7b · 6) and both manifests, which name the release and the
+build (the ``populace-us-2024-…`` build ID) in the build-folder layout, and
+the ``microcosm-publish-release-build`` commands that publish the build into
+its own folder of the release and then make it the release's current build.
 """
 
 from __future__ import annotations
@@ -295,6 +295,9 @@ from microcosm.build.us_runtime import (
     write_us_ssi_take_up_diagnostics,
     write_us_take_up_participation_diagnostics,
 )
+from microcosm.build.us_runtime import (
+    other_health_insurance as us_other_health_insurance,
+)
 from microcosm.build.us_runtime.acs_release_predictors import (
     join_acs_release_predictors,
 )
@@ -309,6 +312,10 @@ from microcosm.build.us_runtime.block_location import (
     POPULACE_LOCATION_CLONES_ATTR,
     POPULACE_LOCATION_RULE_ATTR,
     POPULACE_LOCATION_SEED_ATTR,
+)
+from microcosm.build.us_runtime.build_engine_workers import (
+    BuildEngineWorkersError,
+    requested_build_engine_workers,
 )
 from microcosm.build.us_runtime.certification_comparison import (
     US_CERTIFICATION_COMPARISON_DIRECTORY,
@@ -396,6 +403,7 @@ from microcosm.build.us_runtime.household_batch_files import (
 )
 from microcosm.build.us_runtime.household_batches import (
     INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
+    HouseholdBatchPlan,
     assert_group_entities_nest_in_households,
     assert_medicaid_claiming_tax_units_local,
     automatic_gc_suspended,
@@ -408,6 +416,7 @@ from microcosm.build.us_runtime.household_batches import (
     one_pass_garbage_collection,
     record_engine_branches,
     refuse_batch_population_aggregates,
+    run_input_batches_here,
     select_households_by_position,
 )
 from microcosm.build.us_runtime.household_pass_inputs import (
@@ -418,6 +427,18 @@ from microcosm.build.us_runtime.input_mass import (
     us_input_mass_totals,
     us_line_32_carriers,
     us_line_32_on_reference_terms,
+)
+from microcosm.build.us_runtime.input_run_pool import (
+    ACA_SOURCE_INPUT_RUN,
+    DECEMBER_SSI_RUN,
+    INPUT_RUN_LABELS,
+    MEDICAID_ELIGIBILITY_RUN,
+    OTHER_HEALTH_INSURANCE_PREMIUM_RUN,
+    SNAP_ELIGIBILITY_RUN,
+    InputRunUnit,
+    InputRunUnitResult,
+    InputRunWorkerPlan,
+    plan_input_run_workers,
 )
 from microcosm.build.us_runtime.l0_refit_export import (
     attach_l0_refit_entity_weights,
@@ -557,12 +578,10 @@ from microcosm.build.us_runtime.target_compilation_pool import (
     TargetCompilationUnit,
     TargetCompilationUnitResult,
     TargetCompilationWorkerPlan,
-    TargetCompilationWorkersError,
     WorkerFailure,
     WorkerTracebackError,
     plan_target_compilation_workers,
     pool_report_record,
-    requested_target_compilation_workers,
     run_release_tool_unit,
     start_release_tool_worker,
     target_compilation_units,
@@ -583,7 +602,11 @@ from microcosm.build.us_runtime.target_loss_weights import (
 from microcosm.build.us_runtime.target_loss_weights import (  # noqa: F401
     fiscal_target_value_basis as _fiscal_target_value_basis,
 )
-from microcosm.build.us_runtime.target_rows import TargetRowAssembler, TargetRows
+from microcosm.build.us_runtime.target_rows import (
+    TargetRowAssembler,
+    TargetRows,
+    target_rows_from_household_columns,
+)
 from microcosm.build.us_runtime.warm_start_selection import (
     DEFAULT_SELECTION_JOIN_KEY,
     SELECTION_MODES,
@@ -602,6 +625,7 @@ from microcosm.build.worker_pool import (
 from microcosm.calibrate import (
     CalibrationResult,
     L0RefitResult,
+    StoredTargetRows,
     TargetRegistry,
     TargetSpec,
     calibrate,
@@ -636,6 +660,13 @@ from microcosm.data.contract import (
     US_STORED_INPUTS_EVIDENCE_SCHEMA_VERSION,
     ReleaseContractError,
     stored_input_evidence_manifest_block,
+)
+from microcosm.data.release_certification import (
+    RELEASE_CERTIFICATION_ARTIFACT_KEY,
+    RELEASE_CERTIFICATION_ARTIFACT_KIND,
+    RELEASE_CERTIFICATION_FILENAME,
+    RELEASE_CERTIFICATION_US_CHECK_FILES,
+    compose_release_certification,
 )
 from microcosm.data.stored_inputs import (
     US_STORED_NON_VARIABLE_COLUMNS,
@@ -1558,7 +1589,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "every release line an owner pattern matches as AT-RISK (OWNED). "
             "A build has no tier (microcosm#1585 item 11): it records every "
             "release-gate failure and writes its H5, and certification "
-            "chooses the tier after it (tools/certify_us_national_build.py "
+            "chooses the tier after it (tools/certify_build.py "
             "--evidence-release), so a build refuses this flag."
         ),
     )
@@ -2164,7 +2195,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "--evidence-release previews an evidence-tier certification in a "
             "dry run (--dry-run-gates-report). A build has no tier "
             "(microcosm#1585 item 11): build without it, then choose the tier "
-            "at certification: tools/certify_us_national_build.py <out> "
+            "at certification: tools/certify_build.py <out> "
             "--evidence-release [--evidence-failure-owners FILE]."
         )
     if args.allow_gate_failed_base_pool and args.base_h5 is None:
@@ -2988,8 +3019,11 @@ def _certification_checks_failed(release_dir: Path) -> bool:
     That certification keeps both manifests (review of #1882), without the
     record that the checks ran, and adds a :data:`US_BUILD_CHECKS_STEP`
     attempt to :data:`US_CERTIFICATION_FAILURES_FILENAME` beside the build's
-    record. A build certified before certification ran these checks has
-    neither and counts as certified, as before. A record of the checks that
+    record. Upload runs the checks again and, once they pass, writes their
+    record (``microcosm.data.release.complete_build_checks_at_upload``), so
+    the build counts as certified from then on. A build certified before
+    certification ran these checks has neither and counts as certified, as
+    before. A record of the checks that
     does not read counts as failed, and so does a failure register that does
     not read, as :func:`_recorded_certification_failures` counts it.
     """
@@ -3488,16 +3522,19 @@ def _sample_supported_targets(
     specs: Sequence[TargetSpec],
     household: pd.DataFrame,
     *,
+    target_rows: TargetRows,
     minimum_source_households: int = US_SAMPLE_STATE_TARGET_MIN_SOURCE_HOUSEHOLDS,
 ) -> tuple[tuple[TargetSpec, ...], dict[str, object]]:
     """The targets a sample build calibrates to, and the record of the rest.
 
     A state target is kept when at least ``minimum_source_households``
-    sampled source households hold a nonzero value of its measure inside its
-    filter. A source household counts once, whatever number of its copies
-    hold the value. Every other target is kept. ``household`` is the
-    materialized target frame's household table, which carries the measure
-    and filter columns and the source household ID.
+    sampled source households hold a finite, nonzero value of its measure
+    inside its filter. A source household counts once, whatever number of its
+    copies hold the value. Every other target is kept. ``household`` is the
+    materialized target frame's household table, which carries the filter
+    columns and the source household ID. A measure ``target_rows`` stores is
+    read from its row, which must list the households in the table's order;
+    any other measure is read from the table.
     """
 
     from microcosm.build.us_runtime.support_provenance import (
@@ -3512,6 +3549,14 @@ def _sample_supported_targets(
             "column, so a sample build cannot count the source households that "
             "support each state target."
         )
+    if not np.array_equal(
+        target_rows.household_ids, household["household_id"].to_numpy()
+    ):
+        raise ValueError(
+            "The stored target rows list the households in another household "
+            "order than the materialized household table, so a sample build "
+            "cannot count the source households that support each state target."
+        )
     source_ids = household[source_id_column].to_numpy()
     kept: list[TargetSpec] = []
     dropped: list[dict[str, object]] = []
@@ -3522,7 +3567,12 @@ def _sample_supported_targets(
             continue
         state_targets += 1
         held = np.ones(len(household), dtype=bool)
-        if spec.measure is not None:
+        if isinstance(spec.measure, str) and spec.measure in target_rows:
+            positions, values = target_rows.row(spec.measure)
+            in_row = np.zeros(len(household), dtype=bool)
+            in_row[positions[np.isfinite(values) & (values != 0.0)]] = True
+            held &= in_row
+        elif spec.measure is not None:
             measure = household[spec.measure].to_numpy(dtype=np.float64)
             held &= np.isfinite(measure) & (measure != 0.0)
         if spec.filter is not None:
@@ -5353,6 +5403,430 @@ def _aca_source_tax_unit_table_from_simulation(
     return _with_state_take_up_rates(tax_unit, target_tables)
 
 
+#: The directory in a build's ``--out`` in which each population-wide input
+#: run in the shared worker pool (tracker task 2.3 · 2) makes its own
+#: directory for its household batch files while it runs. A run removes its
+#: directory, and this one once empty if it made it, when it ends or raises,
+#: or when the interpreter exits; the next pooled request in the same
+#: ``--out`` removes a directory an attempt that was killed left there.
+US_INPUT_RUN_BATCH_DIRECTORY = "input_run_batches"
+
+#: The start of the name of each run's own batch directory.
+_INPUT_RUN_BATCH_DIRECTORY_PREFIX = "input-run-batches-"
+
+#: Who writes the batch files, in a refused batch file's message
+#: (``HouseholdBatchFiles``).
+_INPUT_RUN_BATCH_FILE_WRITER = "build process"
+
+#: How the record of a whole-frame rerun after calibration is named: the
+#: run's name with this added.
+_AFTER_CALIBRATION = "_after_calibration"
+
+#: The telemetry stage each run's worker plan is reported under: the stage
+#: the run belongs to.
+_INPUT_RUN_TELEMETRY_STAGES: Mapping[str, str] = {
+    DECEMBER_SSI_RUN: "ssi_take_up",
+    ACA_SOURCE_INPUT_RUN: "source_inputs",
+    MEDICAID_ELIGIBILITY_RUN: "medicaid_take_up",
+    SNAP_ELIGIBILITY_RUN: "snap_state_take_up",
+    OTHER_HEALTH_INSURANCE_PREMIUM_RUN: "other_health_insurance_inputs",
+    DECEMBER_SSI_RUN + _AFTER_CALIBRATION: "take_up_final_diagnostics",
+    MEDICAID_ELIGIBILITY_RUN + _AFTER_CALIBRATION: "medicaid_final_diagnostics",
+}
+
+#: Each run's per-batch function in this tool, by name; the
+#: other-health-insurance premiums' is
+#: ``other_health_insurance.modeled_premium_batch``.
+_INPUT_RUN_BATCH_FUNCTIONS: Mapping[str, str] = {
+    DECEMBER_SSI_RUN: "_december_ssi_batch",
+    ACA_SOURCE_INPUT_RUN: "_aca_source_input_batch",
+    MEDICAID_ELIGIBILITY_RUN: "_medicaid_eligibility_batch",
+    SNAP_ELIGIBILITY_RUN: "_snap_eligibility_batch",
+}
+
+
+def _input_run_batch_function(run: str) -> Callable[..., Any]:
+    """The run's per-batch function, looked up when this is called, so a
+    stand-in a test installs in this process, or in a worker through
+    ``worker_setup``, is the one that runs."""
+    if run == OTHER_HEALTH_INSURANCE_PREMIUM_RUN:
+        return us_other_health_insurance.modeled_premium_batch
+    return globals()[_INPUT_RUN_BATCH_FUNCTIONS[run]]
+
+
+def _input_run_batch_file_label(run: str) -> str:
+    """How a run names itself in a refused batch file's message."""
+    return f"The {INPUT_RUN_LABELS[run]} run"
+
+
+class _InputRunPooling:
+    """A request to run the population-wide input runs in the shared pool.
+
+    The release build passes one to each run (:func:`_input_run_pooling`);
+    every other caller passes none and runs the batches in its own process.
+    With a request, each run plans its workers from ``environment``
+    (``MICROCOSM_BUILD_ENGINE_WORKERS``, ``MICROCOSM_MEMORY_BUDGET``,
+    ``MICROCOSM_MAX_CORES``) and this process's footprint when it starts,
+    prints the plan, hands it to ``report`` (or nowhere, when ``None``) with
+    the record's name, and keeps the plan and its pool's report in
+    ``records`` under that name: the run's name, with ``_after_calibration``
+    added for :meth:`after_calibration`'s reruns. Its batch files go in a
+    directory of its own inside ``batch_parent``.
+
+    ``worker_setup``, an importable function or ``None``, is called in each
+    worker with the release tool it loaded, before the worker is built;
+    tests install their stand-ins with it. ``total_memory_bytes`` and
+    ``usable_cores`` replace the machine's readings, for tests. A
+    ``MICROCOSM_BUILD_ENGINE_WORKERS`` that is not a setting stops the command
+    here, so a build stops before its first stage rather than at a run. (A
+    plain class, for the reason :class:`_ReleaseDryRun` gives.)
+    """
+
+    def __init__(
+        self,
+        batch_parent: Path,
+        *,
+        environment: Mapping[str, str] = os.environ,
+        worker_setup: Callable[[Any], None] | None = None,
+        report: Callable[[str, dict[str, object]], None] | None = None,
+        total_memory_bytes: int | None = None,
+        usable_cores: int | None = None,
+        records: dict[str, dict[str, object]] | None = None,
+        record_suffix: str = "",
+    ) -> None:
+        try:
+            requested_build_engine_workers(environment)
+        except BuildEngineWorkersError as error:
+            raise SystemExit(str(error)) from None
+        self.batch_parent = Path(batch_parent)
+        self.environment = environment
+        self.worker_setup = worker_setup
+        self.report = report
+        self.total_memory_bytes = total_memory_bytes
+        self.usable_cores = usable_cores
+        self.records: dict[str, dict[str, object]] = {} if records is None else records
+        self.record_suffix = record_suffix
+
+    def after_calibration(self) -> _InputRunPooling:
+        """This request for a whole-frame rerun after calibration: the same
+        settings and ``records``, with each record named
+        ``<run>_after_calibration``."""
+        return _InputRunPooling(
+            self.batch_parent,
+            environment=self.environment,
+            worker_setup=self.worker_setup,
+            report=self.report,
+            total_memory_bytes=self.total_memory_bytes,
+            usable_cores=self.usable_cores,
+            records=self.records,
+            record_suffix=_AFTER_CALIBRATION,
+        )
+
+
+def _input_run_pooling(release_root: Path, *, telemetry) -> _InputRunPooling:
+    """The release build's request to run its input runs in the pool, with
+    the batch files under the build's ``--out`` (``release_root``). Each
+    run's plan reaches ``telemetry`` at the run's stage
+    (:data:`_INPUT_RUN_TELEMETRY_STAGES`) as its details, and a pooled run's
+    plan and pool report again once its pool has closed (the run's stage is
+    still the current one, so that is progress within it); a telemetry
+    failure is printed as a warning and the run goes on."""
+
+    report = None
+    if telemetry is not None:
+
+        def report(record_name: str, record: dict[str, object]) -> None:
+            message = (
+                f"Planned where the {record_name} run's batches run."
+                if record.get("pool") is None
+                else f"The {record_name} run's pool finished."
+            )
+            try:
+                telemetry.stage(
+                    _INPUT_RUN_TELEMETRY_STAGES[record_name],
+                    message=message,
+                    input_run_workers={record_name: record},
+                )
+            except Exception as error:
+                print(
+                    f"Warning: the {record_name} run's record did not "
+                    f"reach telemetry: {error}",
+                    flush=True,
+                )
+
+    return _InputRunPooling(
+        Path(release_root) / US_INPUT_RUN_BATCH_DIRECTORY,
+        environment=os.environ,
+        report=report,
+    )
+
+
+def _plan_input_run(
+    input_run_workers: _InputRunPooling,
+    *,
+    run: str,
+    plan: HouseholdBatchPlan,
+) -> InputRunWorkerPlan:
+    """The run's worker plan, from this process's memory footprint now;
+    printed and reported (as ``{"plan": ...}``) before any batch runs."""
+    try:
+        worker_plan = plan_input_run_workers(
+            input_run_workers.environment,
+            footprint_bytes=process_memory_bytes(os.getpid()),
+            batches=len(plan.batches),
+            maximum_batch_size=max(len(positions) for positions in plan.batches),
+            total_memory_bytes=input_run_workers.total_memory_bytes,
+            usable_cores=input_run_workers.usable_cores,
+        )
+    except BuildEngineWorkersError as error:
+        raise SystemExit(str(error)) from None
+    print(worker_plan.describe(run), flush=True)
+    if input_run_workers.report is not None:
+        input_run_workers.report(
+            run + input_run_workers.record_suffix, {"plan": worker_plan.record()}
+        )
+    return worker_plan
+
+
+class _InputRunWorker:
+    """A pool worker's side of one pooled input run.
+
+    The pool's initializer (``start_release_tool_worker``) builds one in each
+    worker from the batch files the build process wrote, the run's name and
+    the keyword arguments the run hands its per-batch function. Each unit is
+    then one :meth:`run`: the run's per-batch function
+    (:func:`_input_run_batch_function`) on one batch, as the build process
+    runs it. Arguments are unpickled once per worker, so an adapter among
+    them (the other-health-insurance premiums') is this worker's own and
+    serves every batch it runs. (A plain class, for the reason
+    :class:`_ReleaseDryRun` gives.)
+    """
+
+    def __init__(
+        self,
+        batch_files: Sequence[tuple[str, str]],
+        run: str,
+        arguments: Mapping[str, Any],
+    ) -> None:
+        self._batches = HouseholdBatchFiles.written(
+            batch_files,
+            label=_input_run_batch_file_label(run),
+            writer=_INPUT_RUN_BATCH_FILE_WRITER,
+        )
+        self._run = run
+        self._arguments = dict(arguments)
+
+    def run(self, unit: InputRunUnit) -> InputRunUnitResult:
+        """The batch's values, or the failure that stopped it.
+
+        A :exc:`MemoryError` is raised, so the pool runs the unit again in a
+        new worker; any other exception is returned as data, which the build
+        process raises when it reaches the unit, in batch order.
+        """
+        if unit.run != self._run or unit.n_batches != len(self._batches):
+            raise ValueError(
+                f"{unit.describe()} is not a unit of this worker's run: "
+                f"{_input_run_batch_file_label(self._run)} over "
+                f"{len(self._batches)} batches."
+            )
+        try:
+            with automatic_gc_suspended():
+                batch_frame = self._batches[unit.batch]
+                values = _input_run_batch_function(unit.run)(
+                    batch_frame,
+                    batch=unit.batch + 1,
+                    batches=unit.n_batches,
+                    refuse_population_aggregates=unit.refuse_population_aggregates,
+                    **self._arguments,
+                )
+                del batch_frame
+            collect_batch_garbage()
+        except MemoryError:
+            raise
+        except Exception as error:
+            return InputRunUnitResult(
+                values=None,
+                failure=WorkerFailure.from_exception(
+                    error, release_tool_module=__name__
+                ),
+                worker_pid=os.getpid(),
+            )
+        return InputRunUnitResult(values=values, failure=None, worker_pid=os.getpid())
+
+
+def _describe_input_run_unit(index: int, unit: InputRunUnit) -> str:
+    return unit.describe()
+
+
+def _input_run_batch_frames(frame: Frame, plan: HouseholdBatchPlan) -> Iterator[Frame]:
+    """Each household batch of ``frame``, selected as it is asked for: the
+    whole frame for one batch of every household, as the run in this process
+    uses it."""
+    n_households = frame.n("household")
+    for household_positions in plan.batches:
+        batch_frame = (
+            frame
+            if len(household_positions) == n_households
+            else select_households_by_position(frame, household_positions)
+        )
+        yield batch_frame
+        del batch_frame
+
+
+def _run_input_batches_in_pool(
+    frame: Frame,
+    plan: HouseholdBatchPlan,
+    place: Callable[[Any], None],
+    *,
+    run: str,
+    input_run_workers: _InputRunPooling,
+    worker_plan: InputRunWorkerPlan,
+    arguments: Mapping[str, Any],
+) -> WorkerPoolReport:
+    """Run the run's batches in one pool of its own and place their results.
+
+    Each household batch is written once to its own file; each unit is one
+    batch. Results are handed to ``place`` in batch order, with automatic
+    garbage collection suspended, as the run in this process places them;
+    the first failure in batch order is raised as that run would raise it
+    (:func:`_raise_pool_unit_failure`). The batch files are removed when this
+    returns or raises. Returns the pool's report.
+    """
+    n_batches = len(plan.batches)
+    units = tuple(
+        InputRunUnit(
+            run=run,
+            batch=batch,
+            n_batches=n_batches,
+            refuse_population_aggregates=plan.refuse_population_aggregates,
+        )
+        for batch in range(n_batches)
+    )
+    directory, made_parent = new_household_batch_directory(
+        input_run_workers.batch_parent,
+        prefix=f"{_INPUT_RUN_BATCH_DIRECTORY_PREFIX}{run}-",
+    )
+    remove_batch_files = weakref.finalize(
+        input_run_workers, remove_household_batch_directory, directory, made_parent
+    )
+    try:
+        files = HouseholdBatchFiles(
+            directory,
+            _input_run_batch_frames(frame, plan),
+            label=_input_run_batch_file_label(run),
+            writer=_INPUT_RUN_BATCH_FILE_WRITER,
+        )
+        settings = _release_pool_settings(worker_plan.pool_settings(), units=n_batches)
+        print(
+            f"Running the {INPUT_RUN_LABELS[run]} run's {n_batches} household "
+            f"batches on up to {settings.workers} pool worker(s).",
+            flush=True,
+        )
+        with WorkerPool(
+            settings,
+            unit_function=run_release_tool_unit,
+            initializer=start_release_tool_worker,
+            initargs=(
+                __name__,
+                str(Path(__file__).resolve()),
+                _RELEASE_TOOL_SHA256,
+                input_run_workers.worker_setup,
+                "_InputRunWorker",
+                files.files,
+                run,
+                dict(arguments),
+            ),
+            describe_unit=_describe_input_run_unit,
+        ) as pool:
+            # Each result is taken with next() and every reference to it is
+            # dropped before the pool is asked again, as target compilation
+            # does (_compile_targets_in_pool).
+            results = pool.map(units)
+            for _unit in units:
+                result = next(results)
+                if result.failure is not None:
+                    _raise_pool_unit_failure(result.failure)
+                values = result.values
+                del result
+                with automatic_gc_suspended():
+                    place(values)
+                    del values
+                collect_batch_garbage()
+            del results
+        report = pool.report()
+    finally:
+        remove_batch_files()
+    collect_pass_garbage()
+    return report
+
+
+def _run_input_batches(
+    frame: Frame,
+    plan: HouseholdBatchPlan,
+    batch_function: Callable[..., Any],
+    place: Callable[[Any], None],
+    *,
+    run: str,
+    input_run_workers: _InputRunPooling | None,
+    **arguments: Any,
+) -> None:
+    """Run one input run's household batches and hand each result to
+    ``place``, in batch order.
+
+    Without ``input_run_workers`` the batches run in this process, one after
+    another (:func:`run_input_batches_here`), as the release always ran
+    them. With it, batch files a killed attempt left in the build's ``--out``
+    are removed, the run's worker plan is made (:func:`_plan_input_run`), and
+    the batches run in a pool of their own
+    (:func:`_run_input_batches_in_pool`) unless the plan keeps them here. The
+    request's ``records`` keep ``{"plan": ..., "pool": ...}`` for the run,
+    ``"pool"`` being ``None`` when the batches ran here; a pooled run's record
+    is reported once more when its pool has closed.
+    ``arguments`` go to every call of ``batch_function``, which must be the
+    run's own (:func:`_input_run_batch_function`), since a worker looks it
+    up by the run's name.
+    """
+    if input_run_workers is None:
+        run_input_batches_here(frame, plan, batch_function, place, **arguments)
+        return
+    expected = _input_run_batch_function(run)
+    if batch_function is not expected:
+        raise ValueError(
+            f"{_input_run_batch_file_label(run)} was handed "
+            f"{getattr(batch_function, '__qualname__', batch_function)!r} for "
+            f"its batches; its pool workers run {expected.__qualname__!r}."
+        )
+    for leftover in remove_leftover_batch_directories(
+        input_run_workers.batch_parent, prefix=_INPUT_RUN_BATCH_DIRECTORY_PREFIX
+    ):
+        print(
+            f"Removed the input-run batch files an earlier attempt left in {leftover}.",
+            flush=True,
+        )
+    worker_plan = _plan_input_run(input_run_workers, run=run, plan=plan)
+    record_name = run + input_run_workers.record_suffix
+    if worker_plan.serial:
+        run_input_batches_here(frame, plan, batch_function, place, **arguments)
+        input_run_workers.records[record_name] = {
+            "plan": worker_plan.record(),
+            "pool": None,
+        }
+        return
+    report = _run_input_batches_in_pool(
+        frame,
+        plan,
+        place,
+        run=run,
+        input_run_workers=input_run_workers,
+        worker_plan=worker_plan,
+        arguments=arguments,
+    )
+    record = {"plan": worker_plan.record(), "pool": pool_report_record(report)}
+    input_run_workers.records[record_name] = record
+    if input_run_workers.report is not None:
+        input_run_workers.report(record_name, record)
+
+
 # The input-stage passes below run policyengine-us over household batches
 # (``household_batch_plan``). Each batch engine runs in
 # ``checked_batch_engine``: with more than one batch, or when a caller that
@@ -5365,15 +5839,101 @@ _MEDICAID_ELIGIBILITY_PASS = "The Medicaid eligibility pass"
 _DECEMBER_SSI_PASS = "The December SSI pass"
 _SNAP_ELIGIBILITY_PASS = "The SNAP eligibility pass"
 
+# Each run's per-batch body is a function of the batch frame that returns the
+# batch's values with the IDs of its people or units; the run places them by
+# ID in its full table. The build process and a pool worker
+# (:class:`_InputRunWorker`) call the same function.
+
+#: The tax-unit columns the ACA source-input run fills from its batch engines.
+_ACA_SOURCE_FILL_COLUMNS = (
+    "tax_unit_weight",
+    "household_weight",
+    "is_aca_ptc_eligible",
+    "health_insurance_premiums_without_medicare_part_b",
+    "assigned_aca_ptc",
+    "weighted_assigned_aca_ptc",
+    "slcsp",
+    "aca_magi_fraction",
+)
+
+
+def _input_batch_engine(batch_frame: Frame, microsimulation_cls=None):
+    """A fresh policyengine-us engine on one household batch, for the
+    batch's period alone; ``microsimulation_cls`` defaults to
+    ``policyengine_us.Microsimulation``, looked up when it is called."""
+    if microsimulation_cls is None:
+        from policyengine_us import Microsimulation
+
+        microsimulation_cls = Microsimulation
+    return microsimulation_cls(
+        dataset=_dataset_from_frame(
+            batch_frame,
+            assert_no_formula_owned_columns=False,
+            period_only=True,
+        )
+    )
+
+
+def _place_batch_values_by_id(
+    values: np.ndarray,
+    positions_by_id: pd.Series,
+    batch_ids: np.ndarray,
+    batch_values: np.ndarray,
+    *,
+    unknown_ids_message: str,
+) -> None:
+    """Write ``batch_values`` into ``values`` at the rows of ``batch_ids``."""
+    positions = positions_by_id.reindex(batch_ids).to_numpy()
+    if np.isnan(positions).any():
+        raise RuntimeError(unknown_ids_message)
+    values[positions.astype(np.int64)] = batch_values
+
+
+def _aca_source_input_batch(
+    batch_frame: Frame,
+    *,
+    target_tables: Mapping[str, pd.DataFrame],
+    batch: int,
+    batches: int,
+    refuse_population_aggregates: bool,
+    microsimulation_cls=None,
+) -> pd.DataFrame:
+    """One household batch of the ACA source-input run: ``tax_unit_id`` and
+    the filled columns (:data:`_ACA_SOURCE_FILL_COLUMNS`) of the batch's tax
+    units, from a fresh batch engine that ``checked_batch_engine`` checks and
+    releases."""
+    batch_simulation = _input_batch_engine(batch_frame, microsimulation_cls)
+    with checked_batch_engine(
+        batch_simulation,
+        refuse_population_aggregates=refuse_population_aggregates,
+        batch=batch,
+        batches=batches,
+        work=_ACA_SOURCE_INPUT_PASS,
+        remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
+    ):
+        batch_tax_unit = _aca_source_tax_unit_table_from_simulation(
+            batch_frame,
+            target_tables,
+            simulation=batch_simulation,
+        )
+    return batch_tax_unit[["tax_unit_id", *_ACA_SOURCE_FILL_COLUMNS]]
+
 
 def _aca_source_tax_unit_table_batched(
     frame: Frame,
     target_tables: Mapping[str, pd.DataFrame],
     *,
-    microsimulation_cls,
+    microsimulation_cls=None,
     maximum_microsim_batch_size: int | None,
     refuse_population_aggregates: bool | None = None,
+    input_run_workers: _InputRunPooling | None = None,
 ) -> pd.DataFrame:
+    """The ACA source-input tax-unit table, from household batch engines.
+
+    ``microsimulation_cls`` defaults to ``policyengine_us.Microsimulation``.
+    ``input_run_workers`` runs the batches in the shared worker pool when the
+    operator's setting and the machine allow (:func:`_run_input_batches`).
+    """
     _assert_no_formula_owned_columns(frame)
     tax_unit = frame.table("tax_unit").copy()
     household = frame.table("household")
@@ -5382,16 +5942,6 @@ def _aca_source_tax_unit_table_batched(
         np.asarray(household["state_fips"].to_numpy())[positions]
     )
 
-    fill_columns = (
-        "tax_unit_weight",
-        "household_weight",
-        "is_aca_ptc_eligible",
-        "health_insurance_premiums_without_medicare_part_b",
-        "assigned_aca_ptc",
-        "weighted_assigned_aca_ptc",
-        "slcsp",
-        "aca_magi_fraction",
-    )
     tax_unit["tax_unit_weight"] = 0.0
     tax_unit["household_weight"] = frame.weights_for("household").values[positions]
     tax_unit["is_aca_ptc_eligible"] = False
@@ -5405,67 +5955,48 @@ def _aca_source_tax_unit_table_batched(
         np.arange(len(tax_unit), dtype=np.int64),
         index=tax_unit["tax_unit_id"].to_numpy(),
     )
-    n_households = frame.n("household")
     plan = household_batch_plan(
         frame,
         maximum_microsim_batch_size,
         refuse_population_aggregates=refuse_population_aggregates,
         work=_ACA_SOURCE_INPUT_PASS,
     )
-    batches = plan.batches
-    if len(batches) > 1:
+    if len(plan.batches) > 1:
         print(
             "Materializing ACA source inputs in "
-            f"{len(batches)} batches of up to "
+            f"{len(plan.batches)} batches of up to "
             f"{maximum_microsim_batch_size:,} households.",
             flush=True,
         )
 
-    for batch, household_positions in enumerate(batches, start=1):
-        with automatic_gc_suspended():
-            full_batch = len(household_positions) == n_households
-            batch_frame = (
-                frame
-                if full_batch
-                else select_households_by_position(frame, household_positions)
+    def place(batch_tax_unit: pd.DataFrame) -> None:
+        full_positions = tax_unit_positions.reindex(
+            batch_tax_unit["tax_unit_id"].to_numpy()
+        ).to_numpy()
+        if np.isnan(full_positions).any():
+            raise RuntimeError(
+                "ACA source batch produced tax_unit_id values not present in "
+                "the full tax_unit table."
             )
-            batch_simulation = microsimulation_cls(
-                dataset=_dataset_from_frame(
-                    batch_frame,
-                    assert_no_formula_owned_columns=False,
-                    period_only=True,
-                )
-            )
-            with checked_batch_engine(
-                batch_simulation,
-                refuse_population_aggregates=plan.refuse_population_aggregates,
-                batch=batch,
-                batches=len(batches),
-                work=_ACA_SOURCE_INPUT_PASS,
-                remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
-            ):
-                batch_tax_unit = _aca_source_tax_unit_table_from_simulation(
-                    batch_frame,
-                    target_tables,
-                    simulation=batch_simulation,
-                )
-            full_positions = tax_unit_positions.reindex(
-                batch_tax_unit["tax_unit_id"].to_numpy()
-            ).to_numpy()
-            if np.isnan(full_positions).any():
-                raise RuntimeError(
-                    "ACA source batch produced tax_unit_id values not present in "
-                    "the full tax_unit table."
-                )
-            full_positions = full_positions.astype(np.int64)
-            for column in fill_columns:
-                tax_unit.iloc[
-                    full_positions,
-                    tax_unit.columns.get_loc(column),
-                ] = batch_tax_unit[column].to_numpy()
-            del batch_tax_unit, batch_simulation, batch_frame
-        collect_batch_garbage()
-    collect_pass_garbage()
+        full_positions = full_positions.astype(np.int64)
+        for column in _ACA_SOURCE_FILL_COLUMNS:
+            tax_unit.iloc[
+                full_positions,
+                tax_unit.columns.get_loc(column),
+            ] = batch_tax_unit[column].to_numpy()
+
+    arguments: dict[str, object] = {"target_tables": target_tables}
+    if microsimulation_cls is not None:
+        arguments["microsimulation_cls"] = microsimulation_cls
+    _run_input_batches(
+        frame,
+        plan,
+        _aca_source_input_batch,
+        place,
+        run=ACA_SOURCE_INPUT_RUN,
+        input_run_workers=input_run_workers,
+        **arguments,
+    )
     return _with_state_take_up_rates(tax_unit, target_tables)
 
 
@@ -5475,6 +6006,7 @@ def _aca_source_tax_unit_table(
     *,
     simulation=None,
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
+    input_run_workers: _InputRunPooling | None = None,
 ) -> pd.DataFrame:
     if simulation is not None:
         return _aca_source_tax_unit_table_from_simulation(
@@ -5482,13 +6014,11 @@ def _aca_source_tax_unit_table(
             target_tables,
             simulation=simulation,
         )
-    from policyengine_us import Microsimulation
-
     return _aca_source_tax_unit_table_batched(
         frame,
         target_tables,
-        microsimulation_cls=Microsimulation,
         maximum_microsim_batch_size=maximum_microsim_batch_size,
+        input_run_workers=input_run_workers,
     )
 
 
@@ -5533,6 +6063,7 @@ def _with_aca_marketplace_source_outputs(
     seed: int,
     simulation=None,
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
+    input_run_workers: _InputRunPooling | None = None,
     diagnostics_out: dict[str, object] | None = None,
 ) -> Frame:
     target_tables = _aca_source_target_tables(target_specs)
@@ -5553,6 +6084,7 @@ def _with_aca_marketplace_source_outputs(
         target_tables,
         simulation=simulation,
         maximum_microsim_batch_size=maximum_microsim_batch_size,
+        input_run_workers=input_run_workers,
     )
     tables = {
         "cps_person": _aca_source_person_table(frame),
@@ -5685,80 +6217,130 @@ def _person_state_fips(frame: Frame) -> np.ndarray:
     return np.asarray(_state_fips_text(frame.broadcast("state_fips").to_numpy()))
 
 
+def _medicaid_eligibility_batch(
+    batch_frame: Frame,
+    *,
+    batch: int,
+    batches: int,
+    refuse_population_aggregates: bool,
+) -> tuple[np.ndarray, np.ndarray]:
+    """One household batch of the Medicaid eligibility run: the batch's
+    person IDs and their ``is_medicaid_eligible``, from a fresh batch engine
+    that ``checked_batch_engine`` checks and releases."""
+    batch_simulation = _input_batch_engine(batch_frame)
+    with checked_batch_engine(
+        batch_simulation,
+        refuse_population_aggregates=refuse_population_aggregates,
+        batch=batch,
+        batches=batches,
+        work=_MEDICAID_ELIGIBILITY_PASS,
+        remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
+    ):
+        eligible = (
+            _calculate_array(batch_simulation, "is_medicaid_eligible", map_to="person")
+            > 0
+        )
+    return batch_frame.table("person")["person_id"].to_numpy(), eligible
+
+
 def _medicaid_person_eligibility(
     frame: Frame,
     *,
     simulation=None,
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
     refuse_population_aggregates: bool | None = None,
+    input_run_workers: _InputRunPooling | None = None,
 ) -> np.ndarray:
-    """Engine-computed person-level ``is_medicaid_eligible``, batched like ACA."""
+    """Engine-computed person-level ``is_medicaid_eligible``, batched like ACA.
+
+    ``input_run_workers`` runs the batches in the shared worker pool when the
+    operator's setting and the machine allow (:func:`_run_input_batches`).
+    """
     if simulation is not None:
         return _calculate_array(simulation, "is_medicaid_eligible", map_to="person") > 0
-    from policyengine_us import Microsimulation
 
     person_ids = frame.table("person")["person_id"].to_numpy()
     eligibility = np.zeros(len(person_ids), dtype=bool)
     person_positions = pd.Series(
         np.arange(len(person_ids), dtype=np.int64), index=person_ids
     )
-    n_households = frame.n("household")
     plan = household_batch_plan(
         frame,
         maximum_microsim_batch_size,
         refuse_population_aggregates=refuse_population_aggregates,
         work=_MEDICAID_ELIGIBILITY_PASS,
     )
-    batches = plan.batches
-    if len(batches) > 1:
+    if len(plan.batches) > 1:
         print(
             "Materializing Medicaid eligibility in "
-            f"{len(batches)} batches of up to "
+            f"{len(plan.batches)} batches of up to "
             f"{maximum_microsim_batch_size:,} households.",
             flush=True,
         )
-    for batch, household_positions in enumerate(batches, start=1):
-        with automatic_gc_suspended():
-            full_batch = len(household_positions) == n_households
-            batch_frame = (
-                frame
-                if full_batch
-                else select_households_by_position(frame, household_positions)
-            )
-            batch_simulation = Microsimulation(
-                dataset=_dataset_from_frame(
-                    batch_frame,
-                    assert_no_formula_owned_columns=False,
-                    period_only=True,
-                )
-            )
-            with checked_batch_engine(
-                batch_simulation,
-                refuse_population_aggregates=plan.refuse_population_aggregates,
-                batch=batch,
-                batches=len(batches),
-                work=_MEDICAID_ELIGIBILITY_PASS,
-                remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
-            ):
-                batch_eligible = (
-                    _calculate_array(
-                        batch_simulation, "is_medicaid_eligible", map_to="person"
-                    )
-                    > 0
-                )
-            positions = person_positions.reindex(
-                batch_frame.table("person")["person_id"].to_numpy()
-            ).to_numpy()
-            if np.isnan(positions).any():
-                raise RuntimeError(
-                    "Medicaid eligibility batch produced person_id values not "
-                    "present in the full person table."
-                )
-            eligibility[positions.astype(np.int64)] = batch_eligible
-            del batch_frame, batch_simulation
-        collect_batch_garbage()
-    collect_pass_garbage()
+
+    def place(result: tuple[np.ndarray, np.ndarray]) -> None:
+        batch_person_ids, batch_eligible = result
+        _place_batch_values_by_id(
+            eligibility,
+            person_positions,
+            batch_person_ids,
+            batch_eligible,
+            unknown_ids_message=(
+                "Medicaid eligibility batch produced person_id values not "
+                "present in the full person table."
+            ),
+        )
+
+    _run_input_batches(
+        frame,
+        plan,
+        _medicaid_eligibility_batch,
+        place,
+        run=MEDICAID_ELIGIBILITY_RUN,
+        input_run_workers=input_run_workers,
+    )
     return eligibility
+
+
+def _december_uncapped_ssi(simulation) -> np.ndarray:
+    """Each person's December ``uncapped_ssi`` on ``simulation``; refuses a
+    value that is not finite."""
+    values = np.asarray(
+        simulation.calculate(
+            "uncapped_ssi",
+            period=f"{PERIOD}-12",
+            map_to="person",
+        ),
+        dtype=np.float64,
+    )
+    if not np.isfinite(values).all():
+        raise RuntimeError(
+            "SSI take-up materialization produced nonfinite uncapped_ssi values."
+        )
+    return values
+
+
+def _december_ssi_batch(
+    batch_frame: Frame,
+    *,
+    batch: int,
+    batches: int,
+    refuse_population_aggregates: bool,
+) -> tuple[np.ndarray, np.ndarray]:
+    """One household batch of the December SSI run: the batch's person IDs
+    and their December ``uncapped_ssi``, from a fresh batch engine that
+    ``checked_batch_engine`` checks and releases."""
+    batch_simulation = _input_batch_engine(batch_frame)
+    with checked_batch_engine(
+        batch_simulation,
+        refuse_population_aggregates=refuse_population_aggregates,
+        batch=batch,
+        batches=batches,
+        work=_DECEMBER_SSI_PASS,
+        remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
+    ):
+        uncapped = _december_uncapped_ssi(batch_simulation)
+    return batch_frame.table("person")["person_id"].to_numpy(), uncapped
 
 
 def _ssi_person_uncapped_amount(
@@ -5767,92 +6349,60 @@ def _ssi_person_uncapped_amount(
     simulation=None,
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
     refuse_population_aggregates: bool | None = None,
+    input_run_workers: _InputRunPooling | None = None,
 ) -> np.ndarray:
     """December person-level potential federal SSI, batched like Medicaid.
 
     SSA's age-band recipient counts are December 2024 point-in-time stocks.
     ``uncapped_ssi > 0`` is the PolicyEngine-US 2.2.1 current-benefit
     candidate mask and does not depend on the take-up input being assigned.
+    ``input_run_workers`` runs the batches in the shared worker pool when the
+    operator's setting and the machine allow (:func:`_run_input_batches`).
     """
 
-    period = f"{PERIOD}-12"
-
-    def calculate(active_simulation) -> np.ndarray:
-        values = np.asarray(
-            active_simulation.calculate(
-                "uncapped_ssi",
-                period=period,
-                map_to="person",
-            ),
-            dtype=np.float64,
-        )
-        if not np.isfinite(values).all():
-            raise RuntimeError(
-                "SSI take-up materialization produced nonfinite uncapped_ssi values."
-            )
-        return values
-
     if simulation is not None:
-        return calculate(simulation)
-
-    from policyengine_us import Microsimulation
+        return _december_uncapped_ssi(simulation)
 
     person_ids = frame.table("person")["person_id"].to_numpy()
     uncapped = np.zeros(len(person_ids), dtype=np.float64)
     person_positions = pd.Series(
         np.arange(len(person_ids), dtype=np.int64), index=person_ids
     )
-    n_households = frame.n("household")
     plan = household_batch_plan(
         frame,
         maximum_microsim_batch_size,
         refuse_population_aggregates=refuse_population_aggregates,
         work=_DECEMBER_SSI_PASS,
     )
-    batches = plan.batches
-    if len(batches) > 1:
+    if len(plan.batches) > 1:
         print(
             "Materializing December SSI candidate amounts in "
-            f"{len(batches)} batches of up to "
+            f"{len(plan.batches)} batches of up to "
             f"{maximum_microsim_batch_size:,} households.",
             flush=True,
         )
-    for batch, household_positions in enumerate(batches, start=1):
-        with automatic_gc_suspended():
-            full_batch = len(household_positions) == n_households
-            batch_frame = (
-                frame
-                if full_batch
-                else select_households_by_position(frame, household_positions)
-            )
-            batch_simulation = Microsimulation(
-                dataset=_dataset_from_frame(
-                    batch_frame,
-                    assert_no_formula_owned_columns=False,
-                    period_only=True,
-                )
-            )
-            with checked_batch_engine(
-                batch_simulation,
-                refuse_population_aggregates=plan.refuse_population_aggregates,
-                batch=batch,
-                batches=len(batches),
-                work=_DECEMBER_SSI_PASS,
-                remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
-            ):
-                batch_uncapped = calculate(batch_simulation)
-            positions = person_positions.reindex(
-                batch_frame.table("person")["person_id"].to_numpy()
-            ).to_numpy()
-            if np.isnan(positions).any():
-                raise RuntimeError(
-                    "SSI candidate batch produced person_id values not present "
-                    "in the full person table."
-                )
-            uncapped[positions.astype(np.int64)] = batch_uncapped
-            del batch_frame, batch_simulation
-        collect_batch_garbage()
-    collect_pass_garbage()
+
+    def place(result: tuple[np.ndarray, np.ndarray]) -> None:
+        batch_person_ids, batch_uncapped = result
+        _place_batch_values_by_id(
+            uncapped,
+            person_positions,
+            batch_person_ids,
+            batch_uncapped,
+            unknown_ids_message=(
+                "SSI candidate batch produced person_id values not present "
+                "in the full person table."
+            ),
+        )
+
+    _run_input_batches(
+        frame,
+        plan,
+        _december_ssi_batch,
+        place,
+        run=DECEMBER_SSI_RUN,
+        input_run_workers=input_run_workers,
+    )
     return uncapped
 
 
@@ -5956,6 +6506,7 @@ def _with_medicaid_take_up_outputs(
     simulation=None,
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
     eligibility_recorder: Callable[[Frame, np.ndarray], None] | None = None,
+    input_run_workers: _InputRunPooling | None = None,
 ) -> tuple[Frame, dict[str, object]]:
     """Assign Medicaid take-up (microcosm #331) and return frame + diagnostics.
 
@@ -5966,6 +6517,8 @@ def _with_medicaid_take_up_outputs(
     exactly which states shipped a substituted point-in-time count.
     ``eligibility_recorder``, when given, receives the frame and the
     eligibility array computed on it, before the take-up assignment.
+    ``input_run_workers`` runs the eligibility batches in the shared worker
+    pool when the operator's setting and the machine allow.
     """
     target_table = _medicaid_source_target_table(target_specs)
     if target_table.empty:
@@ -5979,6 +6532,7 @@ def _with_medicaid_take_up_outputs(
         frame,
         simulation=simulation,
         maximum_microsim_batch_size=maximum_microsim_batch_size,
+        input_run_workers=input_run_workers,
     )
     if eligibility_recorder is not None:
         eligibility_recorder(frame, eligibility)
@@ -6269,79 +6823,88 @@ def _spm_unit_state_fips(frame: Frame) -> np.ndarray:
     return np.asarray(aligned.to_numpy())
 
 
+def _snap_eligibility_batch(
+    batch_frame: Frame,
+    *,
+    batch: int,
+    batches: int,
+    refuse_population_aggregates: bool,
+) -> tuple[np.ndarray, np.ndarray]:
+    """One household batch of the SNAP eligibility run: the batch's SPM-unit
+    IDs and their ``is_snap_eligible``, from a fresh batch engine that
+    ``checked_batch_engine`` checks and releases."""
+    batch_simulation = _input_batch_engine(batch_frame)
+    with checked_batch_engine(
+        batch_simulation,
+        refuse_population_aggregates=refuse_population_aggregates,
+        batch=batch,
+        batches=batches,
+        work=_SNAP_ELIGIBILITY_PASS,
+        remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
+    ):
+        eligible = (
+            _calculate_array(batch_simulation, "is_snap_eligible", map_to="spm_unit")
+            > 0
+        )
+    return batch_frame.table("spm_unit")["spm_unit_id"].to_numpy(), eligible
+
+
 def _snap_spm_unit_eligibility(
     frame: Frame,
     *,
     simulation=None,
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
     refuse_population_aggregates: bool | None = None,
+    input_run_workers: _InputRunPooling | None = None,
 ) -> np.ndarray:
-    """Engine-computed SPM-unit ``is_snap_eligible``, batched like Medicaid."""
+    """Engine-computed SPM-unit ``is_snap_eligible``, batched like Medicaid.
+
+    ``input_run_workers`` runs the batches in the shared worker pool when the
+    operator's setting and the machine allow (:func:`_run_input_batches`).
+    """
     if simulation is not None:
         return _calculate_array(simulation, "is_snap_eligible", map_to="spm_unit") > 0
-    from policyengine_us import Microsimulation
 
     spm_unit_ids = frame.table("spm_unit")["spm_unit_id"].to_numpy()
     eligibility = np.zeros(len(spm_unit_ids), dtype=bool)
     unit_positions = pd.Series(
         np.arange(len(spm_unit_ids), dtype=np.int64), index=spm_unit_ids
     )
-    n_households = frame.n("household")
     plan = household_batch_plan(
         frame,
         maximum_microsim_batch_size,
         refuse_population_aggregates=refuse_population_aggregates,
         work=_SNAP_ELIGIBILITY_PASS,
     )
-    batches = plan.batches
-    if len(batches) > 1:
+    if len(plan.batches) > 1:
         print(
             "Materializing SNAP eligibility in "
-            f"{len(batches)} batches of up to "
+            f"{len(plan.batches)} batches of up to "
             f"{maximum_microsim_batch_size:,} households.",
             flush=True,
         )
-    for batch, household_positions in enumerate(batches, start=1):
-        with automatic_gc_suspended():
-            full_batch = len(household_positions) == n_households
-            batch_frame = (
-                frame
-                if full_batch
-                else select_households_by_position(frame, household_positions)
-            )
-            batch_simulation = Microsimulation(
-                dataset=_dataset_from_frame(
-                    batch_frame,
-                    assert_no_formula_owned_columns=False,
-                    period_only=True,
-                )
-            )
-            with checked_batch_engine(
-                batch_simulation,
-                refuse_population_aggregates=plan.refuse_population_aggregates,
-                batch=batch,
-                batches=len(batches),
-                work=_SNAP_ELIGIBILITY_PASS,
-                remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
-            ):
-                batch_eligible = (
-                    _calculate_array(
-                        batch_simulation, "is_snap_eligible", map_to="spm_unit"
-                    )
-                    > 0
-                )
-            positions = unit_positions.reindex(
-                batch_frame.table("spm_unit")["spm_unit_id"].to_numpy()
-            ).to_numpy()
-            if np.isnan(positions).any():
-                raise RuntimeError(
-                    "SNAP eligibility batch produced spm_unit_id values not "
-                    "present in the full spm_unit table."
-                )
-            eligibility[positions.astype(np.int64)] = batch_eligible
-            del batch_frame, batch_simulation
-        collect_batch_garbage()
-    collect_pass_garbage()
+
+    def place(result: tuple[np.ndarray, np.ndarray]) -> None:
+        batch_spm_unit_ids, batch_eligible = result
+        _place_batch_values_by_id(
+            eligibility,
+            unit_positions,
+            batch_spm_unit_ids,
+            batch_eligible,
+            unknown_ids_message=(
+                "SNAP eligibility batch produced spm_unit_id values not "
+                "present in the full spm_unit table."
+            ),
+        )
+
+    _run_input_batches(
+        frame,
+        plan,
+        _snap_eligibility_batch,
+        place,
+        run=SNAP_ELIGIBILITY_RUN,
+        input_run_workers=input_run_workers,
+    )
     return eligibility
 
 
@@ -6352,8 +6915,13 @@ def _with_snap_state_take_up_outputs(
     seed: int,
     simulation=None,
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
+    input_run_workers: _InputRunPooling | None = None,
 ) -> tuple[Frame, dict[str, object]]:
-    """Assign state-calibrated SNAP take-up (microcosm #372): frame + diagnostics."""
+    """Assign state-calibrated SNAP take-up (microcosm #372): frame + diagnostics.
+
+    ``input_run_workers`` runs the eligibility batches in the shared worker
+    pool when the operator's setting and the machine allow.
+    """
     target_table = _snap_state_target_table(target_specs)
     if target_table.empty:
         raise RuntimeError(
@@ -6364,6 +6932,7 @@ def _with_snap_state_take_up_outputs(
         frame,
         simulation=simulation,
         maximum_microsim_batch_size=maximum_microsim_batch_size,
+        input_run_workers=input_run_workers,
     )
     return with_us_snap_state_take_up(
         frame,
@@ -9914,7 +10483,18 @@ def _load_or_materialize_target_frame(
     target_materialization_cache_context: Mapping[str, object] | None = None,
     gate_congressional_district_targets: bool = True,
     target_compilation_workers: _TargetCompilationPooling | None = None,
-) -> tuple[Frame, TargetRegistry, dict[str, object]]:
+) -> tuple[Frame, TargetRows, TargetRegistry, dict[str, object]]:
+    """The target frame, its target columns as sparse rows, registry and record.
+
+    A checkpoint hit loads the frame, registry and compilation record from
+    ``target_frame_checkpoint_path`` and builds the rows from the loaded
+    frame's columns, one per measure the registry's targets read
+    (:func:`_target_rows_for_registry`), until the checkpoint stores rows
+    itself. Otherwise :func:`_materialize_target_frame_and_rows` computes them
+    all, in the worker pool when ``target_compilation_workers`` asks for it,
+    the rows holding every household column it writes, and the frame is
+    written to the checkpoint when a path is given.
+    """
     if (
         target_frame_checkpoint_path is not None
         and target_frame_checkpoint_identity is None
@@ -9942,16 +10522,24 @@ def _load_or_materialize_target_frame(
             gate_congressional_district_targets=gate_congressional_district_targets,
         )
         if loaded is not None:
-            return loaded
+            target_frame, registry, compilation = loaded
+            return (
+                target_frame,
+                _target_rows_for_registry(target_frame, registry),
+                registry,
+                compilation,
+            )
 
-    target_frame, registry, compilation = _materialize_target_frame(
-        base_frame,
-        target_specs,
-        maximum_microsim_batch_size=maximum_microsim_batch_size,
-        target_materialization_cache_dir=target_materialization_cache_dir,
-        target_materialization_cache_context=target_materialization_cache_context,
-        gate_congressional_district_targets=gate_congressional_district_targets,
-        target_compilation_workers=target_compilation_workers,
+    target_frame, target_rows, registry, compilation = (
+        _materialize_target_frame_and_rows(
+            base_frame,
+            target_specs,
+            maximum_microsim_batch_size=maximum_microsim_batch_size,
+            target_materialization_cache_dir=target_materialization_cache_dir,
+            target_materialization_cache_context=target_materialization_cache_context,
+            gate_congressional_district_targets=gate_congressional_district_targets,
+            target_compilation_workers=target_compilation_workers,
+        )
     )
     if (
         target_frame_checkpoint_path is not None
@@ -9973,7 +10561,40 @@ def _load_or_materialize_target_frame(
         **dict(compilation),
         "target_frame_checkpoint": checkpoint_payload,
     }
-    return target_frame, registry, compilation
+    return target_frame, target_rows, registry, compilation
+
+
+def _target_rows_for_registry(
+    target_frame: Frame, registry: TargetRegistry
+) -> TargetRows:
+    """The household columns the registry's targets read, as sparse rows.
+
+    One row per measure, in the order the targets first read it, built from
+    the target frame's columns by
+    :func:`~microcosm.build.us_runtime.target_rows.target_rows_from_household_columns`.
+    """
+
+    measures = tuple(
+        dict.fromkeys(
+            spec.measure for spec in registry.specs if isinstance(spec.measure, str)
+        )
+    )
+    return target_rows_from_household_columns(target_frame.table("household"), measures)
+
+
+def _stored_target_rows(target_rows: TargetRows) -> StoredTargetRows:
+    """The rows as the calibration kernel reads them, over the same matrix.
+
+    A target whose measure names a row reads it by household ID, on the pool
+    and on the subsets the L0 and exact-k refits calibrate on; any other
+    target is compiled from the frame's columns (decision 1.1 · 3).
+    """
+
+    return StoredTargetRows(
+        matrix=target_rows.matrix,
+        record_ids=target_rows.household_ids,
+        row_names=target_rows.names,
+    )
 
 
 def _base_simulation_household_columns(
@@ -10634,7 +11255,7 @@ class _TargetCompilationPooling:
     :func:`_materialize_target_frame` (:func:`_target_compilation_pooling`);
     every other caller passes none and compiles in its own process. With a
     request, compilation plans its workers from ``environment``
-    (``MICROCOSM_TARGET_COMPILATION_WORKERS``, ``MICROCOSM_MEMORY_BUDGET``,
+    (``MICROCOSM_BUILD_ENGINE_WORKERS``, ``MICROCOSM_MEMORY_BUDGET``,
     ``MICROCOSM_MAX_CORES``) when it starts, prints the plan, hands its
     record to ``report`` (or nowhere, when ``None``), and writes its batch
     files in a directory of its own inside ``batch_parent``.
@@ -10643,7 +11264,7 @@ class _TargetCompilationPooling:
     worker with the release tool it loaded, before the worker's state is
     built; tests install their fake engine with it. ``total_memory_bytes``
     and ``usable_cores`` replace the machine's readings, for tests. A
-    ``MICROCOSM_TARGET_COMPILATION_WORKERS`` that is not a setting stops the
+    ``MICROCOSM_BUILD_ENGINE_WORKERS`` that is not a setting stops the
     command here, so a build stops before its first stage rather than at
     compilation. (A plain class, for the reason :class:`_ReleaseDryRun`
     gives.)
@@ -10660,8 +11281,8 @@ class _TargetCompilationPooling:
         usable_cores: int | None = None,
     ) -> None:
         try:
-            requested_target_compilation_workers(environment)
-        except TargetCompilationWorkersError as error:
+            requested_build_engine_workers(environment)
+        except BuildEngineWorkersError as error:
             raise SystemExit(str(error)) from None
         self.batch_parent = Path(batch_parent)
         self.environment = environment
@@ -10722,7 +11343,7 @@ def _plan_target_compilation(
             total_memory_bytes=pooling.total_memory_bytes,
             usable_cores=pooling.usable_cores,
         )
-    except TargetCompilationWorkersError as error:
+    except BuildEngineWorkersError as error:
         raise SystemExit(str(error)) from None
     print(plan.describe(), flush=True)
     if pooling.report is not None:
@@ -10863,26 +11484,26 @@ def _describe_target_compilation_unit(index: int, unit: TargetCompilationUnit) -
     return unit.describe()
 
 
-def _raise_target_compilation_failure(failure: WorkerFailure):
+def _raise_pool_unit_failure(failure: WorkerFailure):
     """Raise what a worker's unit raised, with its own class and message, as
-    the serial loop would have, chained to the worker's traceback."""
+    the loop in this process would have, chained to the worker's
+    traceback."""
     error = failure.exception(release_tool=SimpleNamespace(**globals()))
     raise error from WorkerTracebackError(failure.traceback)
 
 
-def _target_compilation_pool_settings(
-    plan: TargetCompilationWorkerPlan, *, units: int
+def _release_pool_settings(
+    settings: WorkerPoolSettings, *, units: int
 ) -> WorkerPoolSettings:
-    """The plan's pool settings, with no more workers than ``units``, and this
-    process's policyengine-us lock-check record added to each worker's
-    environment, as post-export scoring adds it
+    """A worker plan's pool ``settings``, with no more workers than
+    ``units``, and this process's policyengine-us lock-check record added to
+    each worker's environment, as post-export scoring adds it
     (``_post_export_worker_settings``). Workers otherwise inherit this
     process's environment, its thread variables included."""
     from microcosm.build.us_runtime.take_up_contract import (
         us_engine_abi_lock_check_environment,
     )
 
-    settings = plan.pool_settings()
     environment = {
         **(settings.worker_environment or {}),
         **us_engine_abi_lock_check_environment(),
@@ -10936,7 +11557,7 @@ def _compile_targets_in_pool(
     reform batch's ``income_tax`` likewise; ``reform_compiled(reform_spec,
     values)`` is called as each reform's last unit is placed. The first
     failure in unit order is raised as the serial loop would raise it
-    (:func:`_raise_target_compilation_failure`). The batch files are removed
+    (:func:`_raise_pool_unit_failure`). The batch files are removed
     when this returns or raises. With ``target_rows``, each base batch's
     columns are also added to it as sparse rows as they are placed.
 
@@ -10983,7 +11604,7 @@ def _compile_targets_in_pool(
             label=_TARGET_COMPILATION_BATCH_FILE_LABEL,
             writer=_TARGET_COMPILATION_BATCH_FILE_WRITER,
         )
-        settings = _target_compilation_pool_settings(plan, units=len(units))
+        settings = _release_pool_settings(plan.pool_settings(), units=len(units))
         print(
             f"Materializing base target columns and {len(reforms)} JCT reform "
             f"target(s) in {len(units)} pool units over {len(batches)} household "
@@ -11018,7 +11639,7 @@ def _compile_targets_in_pool(
             for unit in units:
                 result = next(results)
                 if result.failure is not None:
-                    _raise_target_compilation_failure(result.failure)
+                    _raise_pool_unit_failure(result.failure)
                 if unit.measure is None:
                     (batch_columns,) = result.values
                     del result
@@ -14685,8 +15306,14 @@ def _write_release_calibration_diagnostics(
     exact_k_ladder: Mapping[str, object] | None = None,
     calibration_runtime: Mapping[str, object] | None = None,
     post_export_scoring: Mapping[str, object] | None = None,
+    input_run_workers: Mapping[str, object] | None = None,
 ) -> DiagnosticsWriteOutcome:
-    """Write calibration diagnostics even when hard release gates fail."""
+    """Write calibration diagnostics even when hard release gates fail.
+
+    ``input_run_workers`` is each input run's worker plan and pool report
+    (``None`` for a run in the build process; :class:`_InputRunPooling`), run
+    metadata recorded under ``build.input_run_workers`` when given.
+    """
     failures = list(gate_failures)
     incumbent_rows = incumbent_diagnostics or {}
     incumbent_payload = (
@@ -14710,6 +15337,13 @@ def _write_release_calibration_diagnostics(
         build={
             "base_dataset_sha256": base_dataset_sha256,
             "target_compilation": compilation,
+            # Run metadata: how the input runs ran, which the outputs do not
+            # depend on (tools/compare_us_sample_builds.py ignores it).
+            **(
+                {"input_run_workers": dict(input_run_workers)}
+                if input_run_workers is not None
+                else {}
+            ),
             "target_loss_weighting": US_FISCAL_TARGET_LOSS_WEIGHTING,
             "target_loss_family_multipliers": (
                 dict(target_loss_family_multipliers)
@@ -15509,7 +16143,6 @@ def _build_manifests(
     git_commit: str | None = None,
     built_at: str | None = None,
     runtime_versions: Mapping[str, str] | None = None,
-    certification: Mapping[str, object] | None = None,
     resource_plan: Mapping[str, object] | None = None,
     stage_resource_use: Mapping[str, object] | None = None,
 ) -> None:
@@ -15652,10 +16285,6 @@ def _build_manifests(
             "git_commit": commit,
             "git_dirty": False,
         },
-        # The certification beside the build's code (microcosm#1585 item 11):
-        # the commit that certified it, which may follow the build's, and the
-        # tier it chose. Additive; the release contract reads ``code``.
-        **({"certification": dict(certification)} if certification is not None else {}),
         "runtime": runtime,
         "timing": timing_payload,
         # The build run's and certification's resource plans, run metadata
@@ -15915,11 +16544,6 @@ def _build_manifests(
         "build": {
             "build_id": release_id,
             "built_at": built_at,
-            **(
-                {"certification": dict(certification)}
-                if certification is not None
-                else {}
-            ),
             "built_with_core_package": {
                 "name": "policyengine-core",
                 "version": runtime["policyengine-core"],
@@ -16157,7 +16781,7 @@ def _build_manifests(
                 else {}
             ),
             # The scorecard of certification's comparison with a build of
-            # the national release, which the certification block names.
+            # the national release, which the certification record names.
             **(
                 {
                     "us_certification_comparison": _artifact_entry(
@@ -16196,6 +16820,21 @@ def _build_manifests(
             ),
             **scf_education_debt_fit_artifacts,
             **gate_evidence_artifacts,
+            # Certification's record, written before the manifests
+            # (tracker task 7b · 6). It records the certifying commit and
+            # tier that the manifests' ``certification`` block used to.
+            **(
+                {
+                    RELEASE_CERTIFICATION_ARTIFACT_KEY: _artifact_entry(
+                        RELEASE_CERTIFICATION_FILENAME,
+                        _sha256(release_dir / RELEASE_CERTIFICATION_FILENAME),
+                        kind=RELEASE_CERTIFICATION_ARTIFACT_KIND,
+                        revision=release_id,
+                    )
+                }
+                if (release_dir / RELEASE_CERTIFICATION_FILENAME).exists()
+                else {}
+            ),
         },
     }
     if evidence_known_failures is not None:
@@ -18273,10 +18912,10 @@ class _BuildFailedReleaseGatesError(RuntimeError):
 #: The build record a build leaves beside ``artifacts/`` and ``build/``
 #: (microcosm#1585 item 11, PR 4a). The build ends once its H5, calibration
 #: weights, diagnostics and gate evidence are written; certification is a
-#: separate step (``tools/certify_us_national_build.py``) that runs the
-#: release's post-export checks from this record, places the build in the
-#: release of the tier it chooses and writes the manifests the publisher
-#: requires.
+#: separate step (``tools/certify_build.py``) that runs the release's
+#: post-export checks from this record, places the build in the release of
+#: the tier it chooses and writes its certification record and the manifests
+#: the publisher requires.
 US_BUILD_RECORD_FILENAME = "build_record.json"
 US_BUILD_RECORD_KIND = "microcosm_us_national_build_record"
 #: Schema 2 added the build's provenance (``built_at``, ``runtime``), its
@@ -18676,14 +19315,19 @@ class _USBuildRecord:
     Paths are relative to the record's directory, so a build folder moved to
     another machine certifies in place. ``build_dir`` holds the build's own
     files; certification copies them into the release directory of the tier
-    it chooses (microcosm#1585 item 11). (A plain class, for the reason
+    it chooses (microcosm#1585 item 11). ``file_sha256`` is the SHA-256 of
+    the record file's bytes as certification read them, which the
+    certification record names it by. (A plain class, for the reason
     :class:`_RecordedCalibrationResult` gives.)
     """
 
-    def __init__(self, payload: Mapping[str, Any], *, release_root: Path) -> None:
+    def __init__(
+        self, payload: Mapping[str, Any], *, release_root: Path, file_sha256: str
+    ) -> None:
         layout = payload["layout"]
         self.payload = payload
         self.release_root = release_root
+        self.file_sha256 = file_sha256
         self.build = str(payload["build"])
         self.commit = str(payload["code"]["git_commit"])
         self.built_at = str(payload["built_at"])
@@ -18793,7 +19437,8 @@ def _read_us_build_record(path: Path) -> _USBuildRecord:
 
     path = Path(path)
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        record_bytes = path.read_bytes()
+        payload = json.loads(record_bytes.decode("utf-8"))
     except (OSError, ValueError) as error:
         raise RuntimeError(f"Cannot read the build record {path}: {error}") from error
     if not isinstance(payload, dict) or payload.get("kind") != US_BUILD_RECORD_KIND:
@@ -18836,7 +19481,11 @@ def _read_us_build_record(path: Path) -> _USBuildRecord:
                 f"Build {payload['build']}: {file_path} ({role}) is not a file "
                 "the build recorded; it appeared after the build finished."
             )
-    return _USBuildRecord(payload, release_root=release_root)
+    return _USBuildRecord(
+        payload,
+        release_root=release_root,
+        file_sha256=hashlib.sha256(record_bytes).hexdigest(),
+    )
 
 
 #: Files certification writes into the release directory, beside the
@@ -18854,20 +19503,35 @@ US_CERTIFICATION_OUTPUT_FILES = (
     "us_aca_take_up.json",
     "us_medicaid_take_up.json",
     "us_snap_state_take_up.json",
+    RELEASE_CERTIFICATION_FILENAME,
     US_CERTIFICATION_COMPARISON_FILE,
     "build_manifest.json",
 )
+#: The check reports certification's record names, keyed by their
+#: release-manifest artifact key (tracker task 7b · 6): the reports
+#: certification writes, then the build's check evidence
+#: (:data:`US_RELEASE_GATE_EVIDENCE_FILES`; a test holds them within it).
+#: Each is named only when present. The release contract requires the record
+#: to name each one the release manifest lists, so the set is the shared
+#: record module's. Of the files above, the manifests, the record and reform
+#: validation (the record's own ``reform_validation`` field) are not check
+#: reports; and the take-up participation, Medicaid take-up and SNAP state
+#: take-up diagnostics are left out because the release manifest does not
+#: list them, so they have no artifact key and do not ship.
+US_CERTIFICATION_CHECK_FILES: Mapping[str, str] = RELEASE_CERTIFICATION_US_CHECK_FILES
 
 
 def _certify_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="certify_us_national_build.py",
+        prog="certify_build.py",
         description=(
             "Certify a finished US national build: run the release's "
             "post-export checks (the reform-coverage smoke, reform validation, "
             "demographics and the holdouts) on its written H5, place the build "
-            "in the release of the tier chosen here and write the manifests "
-            "that microcosm-publish-release-build requires. The build is the "
+            "in the release of the tier chosen here and write its "
+            f"certification record ({RELEASE_CERTIFICATION_FILENAME}) and the "
+            "manifests that microcosm-publish-release-build requires. The "
+            "build is the "
             "--out directory of tools/build_us_fiscal_refresh_release.py, "
             f"which holds {US_BUILD_RECORD_FILENAME}. A build has no tier "
             "(microcosm#1585 item 11): the certified tier is the default, and "
@@ -18955,7 +19619,7 @@ def _certify_parser() -> argparse.ArgumentParser:
             f"The build of {US_NATIONAL_RELEASE_ID} to score this build "
             "against, instead of the release's current build: any build the "
             "Hub's releases.json lists that is not withdrawn. Recorded as "
-            "pinned in the manifests' certification block."
+            "pinned in the certification record's comparison."
         ),
     )
     parser.add_argument(
@@ -19208,8 +19872,9 @@ class _Certification:
     of the national release reads: the feed (``--ledger-facts``, else the
     path the build recorded) and the build to compare with
     (``--reference-build``, else the release's current build).
-    ``comparison`` is the comparison's record once it is scored, which both
-    manifests carry. (A plain class, for the reason
+    ``comparison`` is the comparison's record once it is scored: the build
+    compared with and the scorecard, which the certification record names
+    in its ``comparison``. (A plain class, for the reason
     :class:`_RecordedCalibrationResult` gives.)
     """
 
@@ -19245,43 +19910,133 @@ class _Certification:
         )
         self.allow_missing_staging = bool(allow_missing_staging)
 
-    def manifest_block(self, record: _USBuildRecord) -> dict[str, object]:
-        """Both manifests' ``certification`` block, beside the build's ``code``.
+    def evidence_failure_owners(self) -> dict[str, object] | None:
+        """Who owns each failure an evidence-tier build ships with.
 
-        The manifests' ``code`` is the build's commit, as the release
-        contract reads it; this records the commit that certified it, what
-        changed between the two, the tier, the record certified and, once
-        scored, the comparison with a build of the national release.
+        The digests of the bytes that decided ownership, taken when they
+        were read: the standing register at import, the per-run file before
+        any scoring (review of #1681). None at the certified tier.
         """
 
-        block: dict[str, object] = {
-            "tier": "evidence" if self.evidence_release else "certified",
-            "code": {
+        if not self.evidence_release:
+            return None
+        return {
+            "standing_register": {
+                "path": US_EVIDENCE_FAILURE_OWNERS_REGISTER,
+                "sha256": US_EVIDENCE_FAILURE_OWNERS_SHA256,
+            },
+            "per_run_file_sha256": self.owners_file_sha256,
+        }
+
+    def release_certification(
+        self,
+        record: _USBuildRecord,
+        *,
+        dataset_path: Path,
+        dataset_sha256: str,
+    ) -> dict[str, object]:
+        """The certification record of this build (tracker task 7b · 6).
+
+        It names the release (the directory certification placed the build
+        in), the ID the build is published under and the tier; the dataset
+        both manifests pin; the commit that certified the build, the build's
+        commit and what changed between the two; the SHA-256 of the build
+        record file's bytes, as a UK record names its build record (not the
+        digest the record carries of itself, ``record_sha256``); and each
+        check report in the release directory
+        (:data:`US_CERTIFICATION_CHECK_FILES`) and reform validation, when
+        written; the build of the national release it was compared with and
+        the comparison's scorecard, once scored, with the comparison's
+        summary in the US part; and the overrides of the build checks
+        certification was given. The build manifest's ``build_checks`` record
+        lists the same once those checks pass; when they refuse the build,
+        this record still lists them. The manifests' ``code`` stays the build's commit, as the
+        release contract reads it.
+        """
+
+        release_dir = self.release_dir
+
+        def file_reference(filename: str) -> dict[str, str]:
+            return {"filename": filename, "sha256": _sha256(release_dir / filename)}
+
+        return compose_release_certification(
+            country="us",
+            release=release_dir.name,
+            build=self.build,
+            tier="evidence" if self.evidence_release else "certified",
+            dataset={
+                "filename": dataset_path.name,
+                "sha256": dataset_sha256,
+                "size_bytes": dataset_path.stat().st_size,
+            },
+            code={
                 "repository": "PolicyEngine/microcosm",
                 "git_commit": self.commit,
                 "git_dirty": False,
             },
-            "build_commit": record.commit,
-            "changed_since_build": list(self.changed_since_build),
-            "build_record": {
-                "build": record.build,
-                "sha256": record.payload["record_sha256"],
+            build_commit=record.commit,
+            changed_since_build=self.changed_since_build,
+            build_record={"sha256": record.file_sha256},
+            checks={
+                key: file_reference(filename)
+                for key, filename in US_CERTIFICATION_CHECK_FILES.items()
+                if (release_dir / filename).is_file()
             },
-        }
-        if self.evidence_release:
-            # The digests of the bytes that decided ownership, taken when they
-            # were read: the standing register at import, the per-run file
-            # before any scoring (review of #1681).
-            block["evidence_failure_owners"] = {
-                "standing_register": {
-                    "path": US_EVIDENCE_FAILURE_OWNERS_REGISTER,
-                    "sha256": US_EVIDENCE_FAILURE_OWNERS_SHA256,
-                },
-                "per_run_file_sha256": self.owners_file_sha256,
-            }
-        if self.comparison is not None:
-            block["comparison"] = self.comparison
-        return block
+            reform_validation=(
+                file_reference("reform_validation.json")
+                if (release_dir / "reform_validation.json").is_file()
+                else None
+            ),
+            comparison=(
+                None
+                if self.comparison is None
+                else {
+                    "reference": self.comparison["comparison_build"],
+                    # The scorecard scoring copied into the release folder.
+                    "report": {
+                        "filename": self.comparison["scorecard"]["path"],
+                        "sha256": self.comparison["scorecard"]["sha256"],
+                    },
+                }
+            ),
+            overrides=[
+                option
+                for option, given in (
+                    (
+                        ALLOW_INCOMPLETE_REFORM_VALIDATION,
+                        self.allow_incomplete_reform_validation,
+                    ),
+                    (ALLOW_MISSING_STAGING, self.allow_missing_staging),
+                )
+                if given
+            ],
+            us={
+                "evidence_failure_owners": self.evidence_failure_owners(),
+                # Each build's weighted loss and how many targets each fits
+                # more closely, as both manifests' certification block
+                # recorded them before this record.
+                "comparison_summary": (
+                    None if self.comparison is None else self.comparison["summary"]
+                ),
+            },
+        )
+
+    def write_release_certification(
+        self,
+        record: _USBuildRecord,
+        *,
+        dataset_path: Path,
+        dataset_sha256: str,
+    ) -> Path:
+        """Write :meth:`release_certification` beside the manifests, which
+        list it, and return its path."""
+
+        path = self.release_dir / RELEASE_CERTIFICATION_FILENAME
+        certification_record = self.release_certification(
+            record, dataset_path=dataset_path, dataset_sha256=dataset_sha256
+        )
+        path.write_text(json.dumps(certification_record, indent=2) + "\n")
+        return path
 
 
 def _place_build_for_certification(record: _USBuildRecord, release_dir: Path) -> None:
@@ -19558,7 +20313,7 @@ def _certify_main_with_close_out(argv: Sequence[str] | None) -> None:
 
 #: The certification command, as the build manifest's record of the build
 #: checks names it.
-US_CERTIFY_COMMAND = "tools/certify_us_national_build.py"
+US_CERTIFY_COMMAND = "tools/certify_build.py"
 
 
 def _certify_command(release_root: Path, *, evidence_release: bool = False) -> str:
@@ -20631,16 +21386,22 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             epoch_every=_calibration_epoch_every(args),
         )
         _ACTIVE_PROGRESS = telemetry
-    # The build's target compilation, and its export audit's, run in the
-    # shared worker pool when MICROCOSM_TARGET_COMPILATION_WORKERS and the
-    # machine allow (tracker task 2.3 · 1), with batch files under --out. A
-    # value that is not a setting stops the build here.
+    # The build's target compilation, and its export audit's (tracker task
+    # 2.3 · 1), and its five population-wide input runs and their whole-frame
+    # reruns after calibration (2.3 · 2), run in the shared worker pool when
+    # MICROCOSM_BUILD_ENGINE_WORKERS and the machine allow, with batch files
+    # under --out. A value that is not a setting stops the build here. A dry
+    # run creates nothing under --out, and it stops before target compilation
+    # and the reruns, so its input runs get no request and run in this
+    # process, as before.
     target_compilation_pooling = _target_compilation_pooling(
         release_root, telemetry=telemetry, stage="target_compilation"
     )
     export_audit_pooling = _target_compilation_pooling(
         release_root, telemetry=telemetry, stage="post_export_audit"
     )
+    input_run_pooling = _input_run_pooling(release_root, telemetry=telemetry)
+    first_input_run_request = None if dry_run is not None else input_run_pooling
     if telemetry is not None:
         telemetry.stage(
             "target_registry",
@@ -21946,6 +22707,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     ssi_uncapped_amount = _ssi_person_uncapped_amount(
         base_frame,
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+        input_run_workers=first_input_run_request,
     )
     # The post-calibration measurement reuses these values for every
     # household whose December SSI inputs are unchanged on the export frame.
@@ -22242,6 +23004,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         target_specs,
         seed=args.seed,
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+        input_run_workers=first_input_run_request,
         diagnostics_out=aca_take_up_diagnostics,
     )
     health_input_gate = _shadow_frame_gate(
@@ -22281,6 +23044,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         seed=args.seed,
         substitutions=medicaid_enrollment_substitutions,
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+        input_run_workers=first_input_run_request,
         eligibility_recorder=(
             None
             if dry_run is not None
@@ -22331,6 +23095,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         target_specs,
         seed=args.seed,
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+        input_run_workers=first_input_run_request,
     )
     snap_state_take_up_gate = shadow_gate(
         "us_national_snap_state_take_up",
@@ -22367,6 +23132,15 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         seed=args.seed,
         time_period=PERIOD,
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+        run_batches=(
+            None
+            if first_input_run_request is None
+            else partial(
+                _run_input_batches,
+                run=OTHER_HEALTH_INSURANCE_PREMIUM_RUN,
+                input_run_workers=first_input_run_request,
+            )
+        ),
     )
     other_health_insurance_gate = _shadow_frame_gate(
         "us_national_other_health_insurance",
@@ -22709,53 +23483,58 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 ),
             },
         )
-    target_frame, registry, compilation = _load_or_materialize_target_frame(
-        base_frame,
-        target_specs,
-        target_frame_checkpoint_path=target_frame_checkpoint_path,
-        target_frame_checkpoint_identity=target_frame_checkpoint_identity,
-        target_frame_checkpoint_build_commit=full_commit,
-        maximum_microsim_batch_size=args.maximum_microsim_batch_size,
-        target_compilation_workers=target_compilation_pooling,
-        target_materialization_cache_dir=target_materialization_cache_dir,
-        target_materialization_cache_context={
-            "base_dataset_sha256": base_dataset_sha256,
-            "weeks_unemployed_source_sha256": (
-                ASEC_2023_WEEKS_UNEMPLOYED_SOURCE_SHA256
-            ),
-            "build_commit": full_commit,
-            "policyengine_us_version": policyengine_us_version,
-            "seed": args.seed,
-            "target_period": PERIOD,
-            "target_registry_version": active_target_registry.version,
-            "congressional_district_vintage_crosswalk_sha256": (
-                congressional_district_vintage_crosswalk_metadata or {}
-            ).get("sha256"),
-            # Conservative on purpose: a changed SSI assignment invalidates
-            # every cached materialized column, not only the SSI-dependent
-            # ones — correctness over cache warmth (microcosm#507/#508).
-            "ssi_take_up_assignment_sha256": ssi_take_up_assignment_sha256,
-            # Reform vectors are computed over the selected support. Thread
-            # the source identity-set digest directly; the report manifest
-            # intentionally does not carry this cache identity.
-            "selection_identities_sha256": (
-                None if selection_source is None else selection_source.identities_sha256
-            ),
-            # Reform caches store absolute income-tax vectors, which are
-            # subtracted from a freshly materialized baseline. Bind both sides
-            # to one complete materializer identity (microcosm#557).
-            "target_frame_materializer_identity_sha256": (
-                target_frame_materializer_identity_sha256
-            ),
-        },
-        gate_congressional_district_targets=args.gate_congressional_district_targets,
+    target_frame, target_rows, registry, compilation = (
+        _load_or_materialize_target_frame(
+            base_frame,
+            target_specs,
+            target_frame_checkpoint_path=target_frame_checkpoint_path,
+            target_frame_checkpoint_identity=target_frame_checkpoint_identity,
+            target_frame_checkpoint_build_commit=full_commit,
+            maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+            target_compilation_workers=target_compilation_pooling,
+            target_materialization_cache_dir=target_materialization_cache_dir,
+            target_materialization_cache_context={
+                "base_dataset_sha256": base_dataset_sha256,
+                "weeks_unemployed_source_sha256": (
+                    ASEC_2023_WEEKS_UNEMPLOYED_SOURCE_SHA256
+                ),
+                "build_commit": full_commit,
+                "policyengine_us_version": policyengine_us_version,
+                "seed": args.seed,
+                "target_period": PERIOD,
+                "target_registry_version": active_target_registry.version,
+                "congressional_district_vintage_crosswalk_sha256": (
+                    congressional_district_vintage_crosswalk_metadata or {}
+                ).get("sha256"),
+                # Conservative on purpose: a changed SSI assignment invalidates
+                # every cached materialized column, not only the SSI-dependent
+                # ones — correctness over cache warmth (microcosm#507/#508).
+                "ssi_take_up_assignment_sha256": ssi_take_up_assignment_sha256,
+                # Reform vectors are computed over the selected support. Thread
+                # the source identity-set digest directly; the report manifest
+                # intentionally does not carry this cache identity.
+                "selection_identities_sha256": (
+                    None
+                    if selection_source is None
+                    else selection_source.identities_sha256
+                ),
+                # Reform caches store absolute income-tax vectors, which are
+                # subtracted from a freshly materialized baseline. Bind both sides
+                # to one complete materializer identity (microcosm#557).
+                "target_frame_materializer_identity_sha256": (
+                    target_frame_materializer_identity_sha256
+                ),
+            },
+            gate_congressional_district_targets=args.gate_congressional_district_targets,
+        )
     )
     # A sample build calibrates to the state targets its sampled source
-    # households support (US_SAMPLE_STATE_TARGET_MIN_SOURCE_HOUSEHOLDS).
+    # households support (US_SAMPLE_STATE_TARGET_MIN_SOURCE_HOUSEHOLDS),
+    # counted from the stored target rows.
     sample_state_targets: dict[str, object] | None = None
     if args.sample is not None:
         sample_target_specs, sample_state_targets = _sample_supported_targets(
-            registry.specs, target_frame.table("household")
+            registry.specs, target_frame.table("household"), target_rows=target_rows
         )
         registry = TargetRegistry(sample_target_specs, country="us")
     if congressional_district_vintage_crosswalk_metadata is not None:
@@ -22855,6 +23634,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # calibration_diagnostics.json (every run, gate-failed ones included) and
     # both manifests.
     calibration_runtime = _calibration_runtime()
+    # The kernel's view of the stored target rows, over the same matrix, for
+    # whichever solve runs. Built here, not inside the solve calls, so no call
+    # whose result outlives the constraint-matrix drop below names a function
+    # that reads the matrix.
+    stored_target_rows = _stored_target_rows(target_rows)
     ladder_outcome = None
     exact_k_puf_tail_gate: GateResult | None = None
     if args.exact_k is None:
@@ -22885,6 +23669,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         ladder_outcome = calibrate_exact_k_ladder(
             target_frame,
             registry.to_target_set(),
+            target_rows=stored_target_rows,
             k=args.exact_k,
             pi_hi=args.exact_k_pi_hi,
             seed=args.seed,
@@ -22962,6 +23747,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         result = calibrate(
             target_frame,
             registry.to_target_set(),
+            target_rows=stored_target_rows,
             epochs=args.epochs,
             learning_rate=args.learning_rate,
             max_weight_ratio=args.max_weight_ratio,
@@ -22991,6 +23777,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         result = calibrate_l0_refit(
             target_frame,
             registry.to_target_set(),
+            target_rows=stored_target_rows,
             epochs=args.epochs,
             refit_epochs=args.epochs,
             learning_rate=args.learning_rate,
@@ -23034,8 +23821,13 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # it, so the tables are freed only once both references are gone: drop
     # the input now, and replace those result frames after building the
     # clean export from base_frame and the calibrated weights below. The
-    # dense calibration builds no calibrated frame.
-    del target_frame
+    # dense calibration builds no calibrated frame. The stored target rows
+    # go too; when a constraint matrix is the stored matrix itself (a solve
+    # on the whole pool that reads every stored row in order, as the dense
+    # calibration or an L0 or exact-k selection stage can on a target-frame
+    # checkpoint hit), without_constraint_matrix below drops the last
+    # reference.
+    del target_frame, target_rows, stored_target_rows
     if telemetry is not None:
         telemetry.stage(
             "take_up_final_diagnostics",
@@ -23084,10 +23876,15 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         export_frame,
         # A rerun of only some households holds part of the population, so
         # the population-aggregate refusal is on whatever its batch count.
+        # Only a rerun of the whole export frame runs in the pool: the reuse
+        # hands every other rerun at most one batch of households.
         recompute=lambda frame: _ssi_person_uncapped_amount(
             frame,
             maximum_microsim_batch_size=args.maximum_microsim_batch_size,
             refuse_population_aggregates=None if frame is export_frame else True,
+            input_run_workers=(
+                input_run_pooling.after_calibration() if frame is export_frame else None
+            ),
         ),
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
         description="December SSI candidate amounts",
@@ -23197,6 +23994,12 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                             ),
                             refuse_population_aggregates=(
                                 None if frame is export_frame else True
+                            ),
+                            # As for SSI, only a whole-frame rerun is pooled.
+                            input_run_workers=(
+                                input_run_pooling.after_calibration()
+                                if frame is export_frame
+                                else None
                             ),
                         ),
                         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
@@ -23621,6 +24424,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         exact_k_ladder=exact_k_ladder_provenance,
         calibration_runtime=calibration_runtime,
         post_export_scoring=post_export_scoring_plan.record(),
+        input_run_workers=input_run_pooling.records,
     )
     # Terminal-gate batching: evaluate EVERY terminal gate
     # group and raise once with the full failure list, instead of aborting at
@@ -24549,9 +25353,9 @@ def _score_against_comparison_build(
     kept scorecard that scored the same two H5s, feed, crosswalk and target
     options at this commit. The scorecard is copied
     into the release directory, which the release manifest declares, and
-    the returned record, the certification block's ``comparison`` in both
-    manifests, names the build compared with, the scorecard's digest and
-    its losses.
+    the returned record names the build compared with, the scorecard's
+    digest and its losses; the certification record's ``comparison`` names
+    the first two.
     """
 
     if telemetry is not None:
@@ -24636,15 +25440,17 @@ def _certify_us_build(
     gate evidence and :data:`US_BUILD_RECORD_FILENAME` are written. This
     scores the written H5 (the reform-coverage smoke, reform validation,
     demographics and the holdouts), writes the source-coverage and take-up
-    receipts and both manifests, and leaves the release directory in the
-    build-folder layout for ``microcosm-publish-release-build``
+    receipts, the certification record (``release_certification.json``,
+    tracker task 7b · 6) and both manifests, and leaves the release directory
+    in the build-folder layout for ``microcosm-publish-release-build``
     (microcosm#1585 item 11, PR 4a). Every input is the record, or a file
     whose digest the record pins: nothing is read from the build's process.
     The manifests' provenance (the commit, ``built_at`` and the built-with
     packages) is the build's, from the record. A build has no tier:
     ``certification`` is the tier certification chose, the release directory
     it placed the build's files in and the ID it publishes the build under,
-    and both manifests record it beside the build's provenance. With
+    and the certification record names it, with the certifying commit, beside
+    the manifests, which list the record. With
     ``post_export_pooling`` the post-export stages' baseline passes run in
     this process and their reform passes in the shared worker pool
     (``_PooledPostExportScorer``); without it, every pass runs in this
@@ -25139,6 +25945,19 @@ def _certify_us_build(
         telemetry.stage("manifests", message="Writing release manifests.")
     timing["certify_seconds"] = time.perf_counter() - certify_started
     timing["total_build_seconds"] = timing["build_seconds"] + timing["certify_seconds"]
+    # The record of this certification, beside the manifests, which list it
+    # (tracker task 7b · 6). The scorer's digest is the dataset's when a
+    # post-export stage ran; _build_manifests refuses a dataset whose bytes
+    # changed after that.
+    certification.write_release_certification(
+        record,
+        dataset_path=dataset_path,
+        dataset_sha256=(
+            scored_dataset_sha256
+            if scored_dataset_sha256 is not None
+            else _sha256(dataset_path)
+        ),
+    )
     _build_manifests(
         release_id=release_id,
         release_dir=release_dir,
@@ -25195,7 +26014,6 @@ def _certify_us_build(
         git_commit=record.commit,
         built_at=record.built_at,
         runtime_versions=record.runtime,
-        certification=certification.manifest_block(record),
         resource_plan=resource_plan,
         stage_resource_use=_certified_stage_resource_use(record, telemetry),
     )
@@ -25223,9 +26041,10 @@ def _certify_us_build(
     except BaseException as stopped:
         # The scored build keeps its manifests, without the record that its
         # checks ran: upload runs them again for it (review of #1882), so a
-        # fix or an override needs no new scoring. The attempt joins the
-        # build's certification failures, so the kept manifests make its
-        # files no reference (_certification_checks_failed).
+        # fix or an override needs no new scoring, and records them once
+        # they pass. The attempt joins the build's certification failures,
+        # so the kept manifests make its files no reference until then
+        # (_certification_checks_failed).
         failures = (
             list(stopped.failures)
             if isinstance(stopped, ReleaseContractError)
@@ -25275,7 +26094,9 @@ def _certify_us_build(
             "publishes the build, once the file or the release contract at "
             f"fault is fixed, and takes {ALLOW_INCOMPLETE_REFORM_VALIDATION} "
             f"and {ALLOW_MISSING_STAGING} for its reform-validation and "
-            f"staging refusals: {publication['publish_command']}. To certify "
+            "staging refusals; it records the checks in the build manifest, "
+            "with those overrides and the ones given here: "
+            f"{publication['publish_command']}. To certify "
             "the build again instead, at the same tier (the other tier "
             "refuses it), remove both manifests deliberately; that scores it "
             "again."
