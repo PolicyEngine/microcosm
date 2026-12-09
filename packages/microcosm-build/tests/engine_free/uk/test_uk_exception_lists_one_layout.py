@@ -17,6 +17,10 @@ from importlib import resources
 import pytest
 
 from microcosm.build.reviewed_exclusions import reviewed_exclusion_list
+from microcosm.build.uk_runtime.candidate_score import (
+    UK_REFERENCE_UNRESOLVABLE_REGISTER,
+    load_uk_reference_unresolvable_register,
+)
 from microcosm.build.uk_runtime.weighted_integrity import (
     UK_INPUT_MASS_EXCLUSION_REGISTER_RESOURCE,
     UKReviewedExclusion,
@@ -91,3 +95,30 @@ def test_the_area_support_entries_and_bound_families_are_unchanged() -> None:
         assert _payloads(loaded[block]) == _payloads(
             coerce_reviewed_exclusions(before[block], label=block)
         )
+
+
+def test_the_scoring_register_keeps_its_own_layout() -> None:
+    """``reference_unresolvable_measures.json`` is the scorer's register of
+    the measures it may prune for one reference build, not a check's
+    exception list. It keeps its layout, keyed by reference build and then
+    measure, because score receipts record the SHA-256 of its bytes (review
+    round 1 of tracker task 7b · 10)."""
+
+    text = (
+        resources.files("microcosm.build.uk")
+        .joinpath(UK_REFERENCE_UNRESOLVABLE_REGISTER)
+        .read_text("utf-8")
+    )
+    payload = json.loads(text)
+    assert set(payload) == {"schema_version", "description", "references"}
+    assert payload["schema_version"] == 3
+
+    loaded = load_uk_reference_unresolvable_register()
+
+    assert loaded
+    assert {
+        reference: _payloads(measures) for reference, measures in loaded.items()
+    } == {
+        reference: _payloads(coerce_reviewed_exclusions(measures, label=reference))
+        for reference, measures in payload["references"].items()
+    }

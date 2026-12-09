@@ -961,6 +961,7 @@ def _past_the_checks(monkeypatch, *, run_checks=None) -> dict[str, object]:
         monkeypatch.setattr(certifier, name, stand_in)
     composed: dict[str, object] = {
         "report": {
+            "kind": "microcosm_verification_report",
             "release": "microcosm-uk-2024-25-national",
             "build": "uk-frs-calibration-attempt-20261201T090000Z-0a1b2c3d",
             "groups": {

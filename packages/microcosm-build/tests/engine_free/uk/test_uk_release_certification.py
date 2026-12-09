@@ -230,24 +230,66 @@ def test_compose_refuses_entry_id_gap(green_certification_inputs):
         compose_uk_verification_report(**green_certification_inputs)
 
 
-def test_a_blocked_part_fails_the_build_group(green_certification_inputs):
-    spine_path = green_certification_inputs["spine_report_path"]
+def _rewrite_spine_part(inputs, mutate):
+    """Mutate the spine part and keep the sidecar's and the build record's
+    byte pins in step, so the outcome under test is the one that fires."""
+
+    spine_path = inputs["spine_report_path"]
     payload = json.loads(spine_path.read_text(encoding="utf-8"))
-    payload["blocked_at_phase"] = "transferred"
+    mutate(payload)
     spine_path.write_text(
         json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8"
     )
-    green_certification_inputs["spine_sidecar"]["spine_gate_report"]["sha256"] = _sha(
+    inputs["spine_sidecar"]["spine_gate_report"]["sha256"] = _sha(spine_path)
+    inputs["build_record"]["spine_provenance"]["spine_gate_report"]["sha256"] = _sha(
         spine_path
     )
-    green_certification_inputs["build_record"]["spine_provenance"]["spine_gate_report"][
-        "sha256"
-    ] = _sha(spine_path)
-    # A part that blocked is recorded, not refused: the checks it did not
-    # reach fail the build group.
+
+
+def _blocking_check_at(payload, phase: str) -> str:
+    """A release-blocking check the part ran at ``phase``."""
+
+    entries = {entry.id: entry for entry in load_country_spec("uk").gates.gates}
+    return next(
+        check_id
+        for check_id in sorted(payload["gates"])
+        if entries[check_id].phase == phase
+        and entries[check_id].criticality == "release_blocking"
+    )
+
+
+def test_a_blocked_part_fails_the_build_group(green_certification_inputs):
+    """A part that blocked is recorded, not refused: the blocking check that
+    failed at the phase it stopped at fails the build group."""
+
+    def block(payload):
+        payload["blocked_at_phase"] = "transferred"
+        payload["gates"][_blocking_check_at(payload, "transferred")]["status"] = (
+            "failed"
+        )
+
+    _rewrite_spine_part(green_certification_inputs, block)
     report = compose_uk_verification_report(**green_certification_inputs)
     assert report["groups"]["build"]["verdict"] == "failed"
     assert not verified_for_release(report)
+
+
+def test_a_part_that_blocked_with_every_check_passed_is_refused(
+    green_certification_inputs,
+):
+    """A runner blocks only on a blocking check that did not pass, so a part
+    that says it blocked while every check it records passed contradicts
+    itself, and is refused rather than read as a pass."""
+
+    def block_without_a_failure(payload):
+        payload["blocked_at_phase"] = "transferred"
+
+    _rewrite_spine_part(green_certification_inputs, block_without_a_failure)
+    with pytest.raises(
+        UKReleaseCertificationError,
+        match="blocked at phase 'transferred'.*every check it records passed",
+    ):
+        compose_uk_verification_report(**green_certification_inputs)
 
 
 def test_a_failing_blocking_check_fails_the_build_group(green_certification_inputs):
@@ -330,6 +372,26 @@ def test_compose_refuses_a_seam_fence_without_a_projection_source(
     _rewrite_seam_part(green_certification_inputs, drop_source)
     with pytest.raises(UKReleaseCertificationError, match="projection_engine"):
         compose_uk_verification_report(**green_certification_inputs)
+
+
+def test_a_failed_projection_check_without_its_source_fails_the_build_group(
+    green_certification_inputs,
+):
+    """The projection source is checked only on a projection check that
+    passed: a failed one, which may record no details, fails the build group
+    through its status, and the report is written, as ``report`` mode needs
+    (review round 1 of tracker task 7b · 10)."""
+
+    def fail_without_details(payload):
+        entry = payload["gates"]["uk_cgt_projection_entrants"]
+        entry["status"] = "failed"
+        entry["details"] = {}
+
+    _rewrite_seam_part(green_certification_inputs, fail_without_details)
+    report = compose_uk_verification_report(**green_certification_inputs)
+    assert report["results"]["uk_cgt_projection_entrants"]["status"] == "failed"
+    assert report["groups"]["build"]["verdict"] == "failed"
+    assert not verified_for_release(report)
 
 
 def test_compose_refuses_sidecar_report_mismatch(green_certification_inputs):

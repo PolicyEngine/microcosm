@@ -316,17 +316,19 @@ def _certify_parser_options() -> set[str]:
 def test_the_us_options_are_the_us_certification_s() -> None:
     """The command declares the US certification's options, so its help
     names them; a UK build refuses each but the staging override, which a UK
-    build takes too. The lists move together."""
+    build takes too, and a US build refuses ``--checks``. The lists move
+    together."""
     declared = {
         option
         for action in verify_build._parser()._actions
         for option in action.option_strings
         if option not in {"-h", "--help"}
     }
-    assert declared == _certify_parser_options()
+    assert declared - {verify_build.CHECKS_OPTION} == _certify_parser_options()
     assert declared == {
         *verify_build.US_OPTIONS.values(),
         *verify_build.BOTH_COUNTRIES_OPTIONS.values(),
+        verify_build.CHECKS_OPTION,
     }
     assert verify_build.BOTH_COUNTRIES_OPTIONS == {
         "allow_missing_staging": "--allow-missing-staging"
