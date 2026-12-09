@@ -12,9 +12,10 @@ Invariants:
 - Examples: a calibration row on the holdout's column, the same measure on
   another entity, a pre-calibration row, a mass row and a pre-calibration
   stage output on another entity each refuse with both rows named.
-- No packaged spec (AM, BE, NZ, UK, US) trips the guard, over every packaged
+- No packaged spec (AM, BE, CA, NZ, UK, US) trips the guard, over every packaged
   reference document. The guard leaves each packaged activation outcome
-  unchanged. Belgium refuses on the missing receipt contract.
+  unchanged. Belgium refuses on the missing receipt contract. Canada's
+  package loads, and activation refuses it on its parked calibration rows.
   A separate test runs the stage guard on each country's real
   pre-calibration stages.
 - Branches: the guard reads the mass document when no node selects it,
@@ -64,7 +65,7 @@ from test_support.microcosm_build.transport_composed import (
 from test_support.microcosm_build.transport_graph import reference_row
 from test_support.paths import paths_for
 
-PACKAGED_COUNTRIES = ("am", "be", "nz", "uk", "us")
+PACKAGED_COUNTRIES = ("am", "be", "ca", "nz", "uk", "us")
 SEPARATION = "holdout separation"
 #: Belgium's reference sets and the documents that hold them.
 BE_SETS = {
@@ -267,6 +268,36 @@ def test_packaged_activation_outcome_is_unchanged(country, monkeypatch):
     )
     assert _activation_error(spec) == guarded
     assert _separation_gaps(guarded) == []
+
+
+def test_canada_activation_refuses_on_its_parked_calibration_rows():
+    """Canada's package loads, and the TRANSPORT preflight refuses it.
+
+    ``load_transport_spec("ca")`` succeeds. ``validate_transport_activation``
+    refuses, naming each parked calibration row, with no holdout-separation
+    gap.
+    """
+
+    spec = load_transport_spec("ca")
+    with pytest.raises(
+        ValueError,
+        match=(
+            r"^Transport spec is not activated: .*"
+            r"placeholder reference target_references\.ca22_"
+        ),
+    ) as refused:
+        validate_transport_activation(spec)
+    message = str(refused.value)
+    gaps = (
+        message.removeprefix("Transport spec is not activated: ")
+        .removesuffix(".")
+        .split("; ")
+    )
+    assert [gap for gap in gaps if gap.startswith("placeholder reference ")] == [
+        f"placeholder reference target_references.{row['name']}"
+        for row in _rows(spec, "target_references")
+    ]
+    assert _separation_gaps(message) == []
 
 
 @pytest.mark.parametrize("country", PACKAGED_COUNTRIES)
