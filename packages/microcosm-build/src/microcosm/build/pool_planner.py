@@ -396,9 +396,9 @@ def _stage_planned_when_it_starts(
 
 #: The release tool's target compilation and its export audit's
 #: (``microcosm.build.us_runtime.target_compilation_pool``, tracker task
-#: 2.3 · 1). The cost model's ``target_compilation`` entry, read from builds
-#: that compiled in the build process, is the release stage's; this one is
-#: the pool's.
+#: 2.3 · 1). The cost model's ``target_compilation`` entry is the release
+#: stage's whole, read from its telemetry stage (which holds the pool's
+#: workers when it ran one); this one is the pool's.
 TARGET_COMPILATION: Final = _stage_planned_when_it_starts(
     "pooled_target_compilation", "target compilation", "unit"
 )

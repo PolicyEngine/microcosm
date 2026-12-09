@@ -3054,7 +3054,7 @@
       "sample_fraction": 1.0,
       "batch_band": "up_to_2000",
       "pooled": true,
-      "unmeasured": "No full-size release build has run the ACA source-input run in the worker pool and sent its pool's report to telemetry yet: the release build sends it once the pool has closed from tracker task 2.6 \u00b7 5 on. Until one reports, the pooled-stage planner plans each worker with the stage's interim figure, post-export scoring's (tracker decision 1.4 \u00b7 6), and the build process from its footprint when the stage starts.",
+      "unmeasured": "No reading yet: the entry was added with tracker task 2.6 \u00b7 5, after the model was last refreshed (5 December 2026). The release build has sent the ACA source-input run's pool report to telemetry since tracker task 2.3 \u00b7 2, so a refresh reads any full-size release build that ran it in the worker pool. Until a refresh reads one, the pooled-stage planner plans each worker with the stage's interim figure, post-export scoring's (tracker decision 1.4 \u00b7 6), and the build process from its footprint when the stage starts.",
       "readings": []
     },
     {
@@ -3064,7 +3064,7 @@
       "sample_fraction": 1.0,
       "batch_band": "over_2000",
       "pooled": true,
-      "unmeasured": "No full-size release build has run the ACA source-input run in the worker pool and sent its pool's report to telemetry yet: the release build sends it once the pool has closed from tracker task 2.6 \u00b7 5 on. Until one reports, the pooled-stage planner plans each worker with the stage's interim figure, post-export scoring's (tracker decision 1.4 \u00b7 6), and the build process from its footprint when the stage starts.",
+      "unmeasured": "No reading yet: the entry was added with tracker task 2.6 \u00b7 5, after the model was last refreshed (5 December 2026). The release build has sent the ACA source-input run's pool report to telemetry since tracker task 2.3 \u00b7 2, so a refresh reads any full-size release build that ran it in the worker pool. Until a refresh reads one, the pooled-stage planner plans each worker with the stage's interim figure, post-export scoring's (tracker decision 1.4 \u00b7 6), and the build process from its footprint when the stage starts.",
       "readings": []
     },
     {
@@ -3191,7 +3191,7 @@
       "sample_fraction": 1.0,
       "batch_band": "up_to_2000",
       "pooled": true,
-      "unmeasured": "No full-size release build has run the December SSI run in the worker pool and sent its pool's report to telemetry yet: the release build sends it once the pool has closed from tracker task 2.6 \u00b7 5 on. Until one reports, the pooled-stage planner plans each worker with the stage's interim figure, post-export scoring's (tracker decision 1.4 \u00b7 6), and the build process from its footprint when the stage starts.",
+      "unmeasured": "No reading yet: the entry was added with tracker task 2.6 \u00b7 5, after the model was last refreshed (5 December 2026). The release build has sent the December SSI run's pool report to telemetry since tracker task 2.3 \u00b7 2, so a refresh reads any full-size release build that ran it in the worker pool. Until a refresh reads one, the pooled-stage planner plans each worker with the stage's interim figure, post-export scoring's (tracker decision 1.4 \u00b7 6), and the build process from its footprint when the stage starts.",
       "readings": []
     },
     {
@@ -3201,7 +3201,7 @@
       "sample_fraction": 1.0,
       "batch_band": "over_2000",
       "pooled": true,
-      "unmeasured": "No full-size release build has run the December SSI run in the worker pool and sent its pool's report to telemetry yet: the release build sends it once the pool has closed from tracker task 2.6 \u00b7 5 on. Until one reports, the pooled-stage planner plans each worker with the stage's interim figure, post-export scoring's (tracker decision 1.4 \u00b7 6), and the build process from its footprint when the stage starts.",
+      "unmeasured": "No reading yet: the entry was added with tracker task 2.6 \u00b7 5, after the model was last refreshed (5 December 2026). The release build has sent the December SSI run's pool report to telemetry since tracker task 2.3 \u00b7 2, so a refresh reads any full-size release build that ran it in the worker pool. Until a refresh reads one, the pooled-stage planner plans each worker with the stage's interim figure, post-export scoring's (tracker decision 1.4 \u00b7 6), and the build process from its footprint when the stage starts.",
       "readings": []
     },
     {
@@ -3601,7 +3601,7 @@
       "sample_fraction": 1.0,
       "batch_band": "up_to_2000",
       "pooled": true,
-      "unmeasured": "No full-size release build has run the Medicaid eligibility run in the worker pool and sent its pool's report to telemetry yet: the release build sends it once the pool has closed from tracker task 2.6 \u00b7 5 on. Until one reports, the pooled-stage planner plans each worker with the stage's interim figure, post-export scoring's (tracker decision 1.4 \u00b7 6), and the build process from its footprint when the stage starts.",
+      "unmeasured": "No reading yet: the entry was added with tracker task 2.6 \u00b7 5, after the model was last refreshed (5 December 2026). The release build has sent the Medicaid eligibility run's pool report to telemetry since tracker task 2.3 \u00b7 2, so a refresh reads any full-size release build that ran it in the worker pool. Until a refresh reads one, the pooled-stage planner plans each worker with the stage's interim figure, post-export scoring's (tracker decision 1.4 \u00b7 6), and the build process from its footprint when the stage starts.",
       "readings": []
     },
     {
@@ -3611,7 +3611,7 @@
       "sample_fraction": 1.0,
       "batch_band": "over_2000",
       "pooled": true,
-      "unmeasured": "No full-size release build has run the Medicaid eligibility run in the worker pool and sent its pool's report to telemetry yet: the release build sends it once the pool has closed from tracker task 2.6 \u00b7 5 on. Until one reports, the pooled-stage planner plans each worker with the stage's interim figure, post-export scoring's (tracker decision 1.4 \u00b7 6), and the build process from its footprint when the stage starts.",
+      "unmeasured": "No reading yet: the entry was added with tracker task 2.6 \u00b7 5, after the model was last refreshed (5 December 2026). The release build has sent the Medicaid eligibility run's pool report to telemetry since tracker task 2.3 \u00b7 2, so a refresh reads any full-size release build that ran it in the worker pool. Until a refresh reads one, the pooled-stage planner plans each worker with the stage's interim figure, post-export scoring's (tracker decision 1.4 \u00b7 6), and the build process from its footprint when the stage starts.",
       "readings": []
     },
     {
@@ -3816,7 +3816,7 @@
       "sample_fraction": 1.0,
       "batch_band": "up_to_2000",
       "pooled": true,
-      "unmeasured": "No full-size release build has run the other-health-insurance premium run in the worker pool and sent its pool's report to telemetry yet: the release build sends it once the pool has closed from tracker task 2.6 \u00b7 5 on. Until one reports, the pooled-stage planner plans each worker with the stage's interim figure, post-export scoring's (tracker decision 1.4 \u00b7 6), and the build process from its footprint when the stage starts.",
+      "unmeasured": "No reading yet: the entry was added with tracker task 2.6 \u00b7 5, after the model was last refreshed (5 December 2026). The release build has sent the other-health-insurance premium run's pool report to telemetry since tracker task 2.3 \u00b7 2, so a refresh reads any full-size release build that ran it in the worker pool. Until a refresh reads one, the pooled-stage planner plans each worker with the stage's interim figure, post-export scoring's (tracker decision 1.4 \u00b7 6), and the build process from its footprint when the stage starts.",
       "readings": []
     },
     {
@@ -3826,7 +3826,7 @@
       "sample_fraction": 1.0,
       "batch_band": "over_2000",
       "pooled": true,
-      "unmeasured": "No full-size release build has run the other-health-insurance premium run in the worker pool and sent its pool's report to telemetry yet: the release build sends it once the pool has closed from tracker task 2.6 \u00b7 5 on. Until one reports, the pooled-stage planner plans each worker with the stage's interim figure, post-export scoring's (tracker decision 1.4 \u00b7 6), and the build process from its footprint when the stage starts.",
+      "unmeasured": "No reading yet: the entry was added with tracker task 2.6 \u00b7 5, after the model was last refreshed (5 December 2026). The release build has sent the other-health-insurance premium run's pool report to telemetry since tracker task 2.3 \u00b7 2, so a refresh reads any full-size release build that ran it in the worker pool. Until a refresh reads one, the pooled-stage planner plans each worker with the stage's interim figure, post-export scoring's (tracker decision 1.4 \u00b7 6), and the build process from its footprint when the stage starts.",
       "readings": []
     },
     {
@@ -3836,7 +3836,7 @@
       "sample_fraction": 1.0,
       "batch_band": "up_to_2000",
       "pooled": true,
-      "unmeasured": "No full-size release build has run pooled target compilation and sent its pool's report to telemetry yet: the release build sends it once the pool has closed from tracker task 2.6 \u00b7 5 on. Until one reports, the pooled-stage planner plans each worker with the stage's interim figure, post-export scoring's (tracker decision 1.4 \u00b7 6), and the build process from its footprint when the stage starts.",
+      "unmeasured": "No full-size release build has sent target compilation's pool report to telemetry yet: the release build sends it once the pool has closed from tracker task 2.6 \u00b7 5 on. Until a refresh reads one, the pooled-stage planner plans each worker with the stage's interim figure, post-export scoring's (tracker decision 1.4 \u00b7 6), and the build process from its footprint when the stage starts.",
       "readings": []
     },
     {
@@ -3846,7 +3846,7 @@
       "sample_fraction": 1.0,
       "batch_band": "over_2000",
       "pooled": true,
-      "unmeasured": "No full-size release build has run pooled target compilation and sent its pool's report to telemetry yet: the release build sends it once the pool has closed from tracker task 2.6 \u00b7 5 on. Until one reports, the pooled-stage planner plans each worker with the stage's interim figure, post-export scoring's (tracker decision 1.4 \u00b7 6), and the build process from its footprint when the stage starts.",
+      "unmeasured": "No full-size release build has sent target compilation's pool report to telemetry yet: the release build sends it once the pool has closed from tracker task 2.6 \u00b7 5 on. Until a refresh reads one, the pooled-stage planner plans each worker with the stage's interim figure, post-export scoring's (tracker decision 1.4 \u00b7 6), and the build process from its footprint when the stage starts.",
       "readings": []
     },
     {
@@ -4402,7 +4402,7 @@
       "sample_fraction": 1.0,
       "batch_band": "up_to_2000",
       "pooled": true,
-      "unmeasured": "No full-size release build has run the SNAP eligibility run in the worker pool and sent its pool's report to telemetry yet: the release build sends it once the pool has closed from tracker task 2.6 \u00b7 5 on. Until one reports, the pooled-stage planner plans each worker with the stage's interim figure, post-export scoring's (tracker decision 1.4 \u00b7 6), and the build process from its footprint when the stage starts.",
+      "unmeasured": "No reading yet: the entry was added with tracker task 2.6 \u00b7 5, after the model was last refreshed (5 December 2026). The release build has sent the SNAP eligibility run's pool report to telemetry since tracker task 2.3 \u00b7 2, so a refresh reads any full-size release build that ran it in the worker pool. Until a refresh reads one, the pooled-stage planner plans each worker with the stage's interim figure, post-export scoring's (tracker decision 1.4 \u00b7 6), and the build process from its footprint when the stage starts.",
       "readings": []
     },
     {
@@ -4412,7 +4412,7 @@
       "sample_fraction": 1.0,
       "batch_band": "over_2000",
       "pooled": true,
-      "unmeasured": "No full-size release build has run the SNAP eligibility run in the worker pool and sent its pool's report to telemetry yet: the release build sends it once the pool has closed from tracker task 2.6 \u00b7 5 on. Until one reports, the pooled-stage planner plans each worker with the stage's interim figure, post-export scoring's (tracker decision 1.4 \u00b7 6), and the build process from its footprint when the stage starts.",
+      "unmeasured": "No reading yet: the entry was added with tracker task 2.6 \u00b7 5, after the model was last refreshed (5 December 2026). The release build has sent the SNAP eligibility run's pool report to telemetry since tracker task 2.3 \u00b7 2, so a refresh reads any full-size release build that ran it in the worker pool. Until a refresh reads one, the pooled-stage planner plans each worker with the stage's interim figure, post-export scoring's (tracker decision 1.4 \u00b7 6), and the build process from its footprint when the stage starts.",
       "readings": []
     },
     {

@@ -204,8 +204,8 @@ def test_the_packaged_stage_start_pool_entries_are_unmeasured_and_say_why() -> N
     """Tracker task 2.6 · 5 (Anthony, 9 December 2026): pooled target
     compilation and each pooled input run hold entries of their own, one for
     each batch band, beside the release's stage entries; no pooled build has
-    reported, so they hold no figures. Target compilation's own entry, read
-    from builds that compiled in the build process, stays as it is."""
+    reported, so they hold no figures. Target compilation's own entry, the
+    release stage's whole, stays as it is."""
     model = load_stage_cost_model()
     for stage in STAGE_START_POOLS:
         for size in (2_000, 5_000):

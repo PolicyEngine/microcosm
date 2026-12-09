@@ -621,6 +621,22 @@ def test_a_value_that_is_not_a_setting_stops_the_build_at_its_request(
         builder._TargetCompilationPooling(tmp_path, environment={VARIABLE: "two"})
 
 
+def test_a_cost_model_that_cannot_be_read_stops_the_build_at_its_request(
+    builder, monkeypatch, tmp_path
+) -> None:
+    """The pooled-stage planner plans target compilation's pools from the packaged stage
+    cost model; one that cannot be read stops the build as it makes its
+    requests, before its first stage."""
+    from microcosm.build.stage_cost_model import StageCostModelError
+
+    def unreadable_model():
+        raise StageCostModelError("the packaged stage cost model is not one")
+
+    monkeypatch.setattr(builder, "load_stage_cost_model", unreadable_model)
+    with pytest.raises(SystemExit, match="the packaged stage cost model is not one"):
+        builder._TargetCompilationPooling(tmp_path, environment={VARIABLE: "auto"})
+
+
 def test_targets_with_no_jct_reform_run_only_base_units(
     builder, monkeypatch, tmp_path
 ) -> None:

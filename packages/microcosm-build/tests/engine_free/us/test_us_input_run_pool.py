@@ -35,6 +35,8 @@ import pytest
 from microcosm.build import host_resources, stage_cost_model
 from microcosm.build.pool_planner import (
     INPUT_RUN_STAGES,
+    INTERIM,
+    MEASURED,
     PLANNER,
     TARGET_COMPILATION,
     PoolPlanError,
@@ -74,6 +76,7 @@ def _plan(
     footprint=20 * GIB,
     batches=NATIONAL_BATCHES,
     batch=2_000,
+    model=EMPTY_MODEL,
 ):
     return pool_module.plan_input_run_workers(
         run,
@@ -83,8 +86,78 @@ def _plan(
         maximum_batch_size=batch,
         total_memory_bytes=int(memory),
         usable_cores=cores,
-        model=EMPTY_MODEL,
+        model=model,
     )
+
+
+def _measured_model(run: str, worker_bytes: int):
+    """A cost model whose only entry is ``run``'s pool for batches of up to
+    2,000 households, which measured ``worker_bytes`` in one worker."""
+    reading = {
+        "run_id": "run-a",
+        "run_started_at": "2026-12-10T10:00:00+00:00",
+        "stage_ended_at": "2026-12-10T12:00:00+00:00",
+        "commit": "c" * 40,
+        "machine": {
+            "kind": "local",
+            "os": "Darwin",
+            "architecture": "arm64",
+            "cpu_model": "Apple M5 Max",
+            "logical_cpus": 18,
+            "memory_total_bytes": 128 * GIB,
+        },
+        "threads": None,
+        "batch_size": 2_000,
+        "tree_peak": None,
+        "main_process_peak": None,
+        "worker_peak": {
+            "bytes": worker_bytes,
+            "measure": "footprint",
+            "source": "pool_report",
+        },
+        "cpu_seconds": None,
+        "wall_seconds": None,
+    }
+    return read_stage_cost_model_document(
+        {
+            "kind": stage_cost_model.MODEL_KIND,
+            "schema_version": stage_cost_model.SCHEMA_VERSION,
+            "runs_kept": stage_cost_model.RUNS_KEPT,
+            "entries": [
+                {
+                    "pipeline": "us_fiscal_refresh",
+                    "run_kind": "release",
+                    "stage": run,
+                    "sample_fraction": 1.0,
+                    "batch_band": stage_cost_model.SMALL_BATCHES,
+                    "pooled": True,
+                    "unmeasured": None,
+                    "readings": [reading],
+                }
+            ],
+        }
+    )
+
+
+def test_a_run_s_measured_worker_peak_is_planned_a_quarter_above_it() -> None:
+    """Once a pooled build has reported a run's pool, that run's worker
+    peak replaces the interim figure in its band; another run, and the
+    larger batches, keep theirs."""
+    model = _measured_model(pool_module.MEDICAID_ELIGIBILITY_RUN, 4 * GIB)
+    measured = _plan(run=pool_module.MEDICAID_ELIGIBILITY_RUN, model=model)
+    assert (measured.worker_peak.bytes, measured.worker_peak.source) == (
+        5 * GIB,
+        MEASURED,
+    )
+    assert measured.workers == min(15, (75 * GIB) // (5 * GIB))
+    assert measured.pool_settings().planned_worker_peak_bytes == 5 * GIB
+    other_run = _plan(run=pool_module.SNAP_ELIGIBILITY_RUN, model=model)
+    assert (other_run.worker_peak.bytes, other_run.worker_peak.source) == (
+        6 * GIB,
+        INTERIM,
+    )
+    larger = _plan(run=pool_module.MEDICAID_ELIGIBILITY_RUN, model=model, batch=5_000)
+    assert (larger.worker_peak.bytes, larger.worker_peak.source) == (8 * GIB, INTERIM)
 
 
 def test_each_run_is_a_stage_the_planner_plans_when_it_starts() -> None:

@@ -910,6 +910,74 @@ def test_a_pooled_compilation_and_input_run_give_their_pools_readings(
     }
 
 
+def _add_compilation_pool(
+    events: _Events,
+    stage: str,
+    start: float,
+    *,
+    worker_gib: int,
+    main_gib: int,
+    tree_gib: int,
+) -> _Events:
+    """``events`` with ``stage`` (``target_compilation``, or the export
+    audit's ``post_export_audit``) compiling in a pool whose workers reached
+    ``worker_gib``, and ending with the build's figures."""
+    plan = _stage_start_plan("pooled_target_compilation")
+    return (
+        events.stage(stage, "started", start)
+        .stage(
+            stage,
+            "progress",
+            start + 10,
+            target_compilation_workers={"plan": plan},
+        )
+        .stage(
+            stage,
+            "progress",
+            start + 90,
+            target_compilation_workers={
+                "plan": plan,
+                "units": {"base": 177, "reform": 46, "reform_unit_batches": 8},
+                "pool": _pool_report(worker_gib * GIB),
+            },
+        )
+        .stage(
+            stage,
+            "completed",
+            start + 100,
+            **_figures(
+                tree=tree_gib * GIB,
+                main=main_gib * GIB,
+                child=worker_gib * GIB,
+                cpu_user=100.0,
+                cpu_system=1.0,
+                wall=100.0,
+            ),
+        )
+    )
+
+
+def test_the_build_s_and_the_export_audit_s_compilations_give_one_reading() -> None:
+    """Target compilation plans its pool twice in a release build: in its
+    own stage and in the export audit's. Both are the same pool's figures,
+    so they give one reading of the larger peaks, ending when the later
+    stage ended."""
+    events = _add_compilation_pool(
+        _Events(), "target_compilation", 0, worker_gib=6, main_gib=40, tree_gib=80
+    )
+    _add_compilation_pool(
+        events, "post_export_audit", 200, worker_gib=7, main_gib=45, tree_gib=70
+    )
+    result = readings_from_run(_run(events, resource_plan=FULL_RELEASE_PLAN))
+    compilation = _only(result.readings, "pooled_target_compilation")
+    assert compilation.key.batch_band == SMALL_BATCHES
+    reading = compilation.reading
+    assert reading.worker_peak.bytes == 7 * GIB
+    assert reading.main_process_peak.bytes == 45 * GIB
+    assert reading.tree_peak.bytes == 80 * GIB
+    assert reading.stage_ended_at == _at(300)
+
+
 def test_a_pool_that_reported_no_worker_peak_or_did_not_end_gives_no_reading() -> None:
     """Only a pool whose report reached telemetry, with a worker's peak, in
     a stage that completed gives a reading; a plan that ran in the build

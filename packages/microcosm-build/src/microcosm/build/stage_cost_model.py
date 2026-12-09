@@ -196,8 +196,9 @@ class StageKey:
     Attributes:
         pipeline: The telemetry pipeline, such as ``us_fiscal_refresh``.
         run_kind: The telemetry run kind, such as ``release``.
-        stage: The telemetry stage ID; for the post-export worker pool,
-            ``post_export_scoring``.
+        stage: The telemetry stage ID; for a worker pool the pooled-stage
+            planner plans, the planner's stage name (``post_export_scoring``,
+            ``pooled_target_compilation``, or an input run's name).
         sample_fraction: The fraction of the households the run built on; 1.0
             for a full-size run.
         batch_band: For a pooled stage, :data:`SMALL_BATCHES` or
