@@ -10,11 +10,10 @@ used to pass with ``--qrf-tail-concentration-exclusions``, which carried a
 reason per column and nothing else.
 
 The list is ``us/qrf_tail_concentration_reviewed_exclusions.json``, in the
-layout the UK exception lists use (schema 2: ``schema_version``,
-``description``, and ``exclusions`` keyed by column). Until the shared receipt
-module lands (tracker task 7b · 10), the receipts are read with the UK
-loader and dataclass, which hold no UK-specific rule for an entry without
-``release_lines``; this list refuses ``release_lines``.
+layout every country's exception lists share
+(:mod:`microcosm.build.reviewed_exclusions`, tracker task 7b · 10: schema 2,
+``schema_version``, ``description``, and ``exclusions`` keyed by column). Its
+entries name no release series, so ``release_lines`` is refused.
 
 An entry is in force from ``approved_on`` through ``expires_on``. The check
 reads only entries in force. An expired entry, or one whose ``approved_on``
@@ -28,17 +27,18 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from datetime import date
 from importlib.resources import files
 from pathlib import Path
 from types import MappingProxyType
 
-from microcosm.build.uk_runtime.weighted_integrity import (
-    UKReviewedExclusion,
-    exclusion_evaluation_date,
-    load_uk_reviewed_exclusion_register,
+from microcosm.build.declared_registers import DeclaredRegisterError, read_strict_json
+from microcosm.build.reviewed_exclusions import (
+    ReviewedExclusion,
+    reviewed_exclusion_list,
 )
+from microcosm.build.uk_runtime.weighted_integrity import exclusion_evaluation_date
 
 #: The committed list's file name, in the ``microcosm.build.us`` package.
 US_QRF_TAIL_EXCEPTION_LIST_RESOURCE = "qrf_tail_concentration_reviewed_exclusions.json"
@@ -51,23 +51,25 @@ US_QRF_TAIL_EXCEPTION_LIST_LABEL = f"us/{US_QRF_TAIL_EXCEPTION_LIST_RESOURCE}"
 US_QRF_TAIL_RECEIPT_PREFIX = "QRF tail-concentration exception receipt out of force:"
 
 
+class QRFTailReviewedExclusion(ReviewedExclusion):
+    """One entry of the list: a receipt that names no release series."""
+
+    message_prefix = "US QRF tail-concentration exception"
+
+
 @dataclass(frozen=True)
 class QRFTailExceptionList:
     """The exception list as read: where from, its bytes' SHA-256, its receipts."""
 
     label: str
     sha256: str
-    receipts: Mapping[str, UKReviewedExclusion]
+    receipts: Mapping[str, QRFTailReviewedExclusion]
 
     def receipt_records(self) -> dict[str, dict[str, object]]:
         """Each receipt as the JSON object it was read from."""
 
         return {
-            column: {
-                field_name: value
-                for field_name, value in asdict(receipt).items()
-                if value is not None
-            }
+            column: receipt.policy_payload()
             for column, receipt in self.receipts.items()
         }
 
@@ -110,19 +112,13 @@ def load_qrf_tail_exception_list(
         label = str(source)
     raw = path.read_bytes()
     try:
-        receipts = load_uk_reviewed_exclusion_register(
-            path, resource=US_QRF_TAIL_EXCEPTION_LIST_RESOURCE
+        receipts = reviewed_exclusion_list(
+            read_strict_json(raw.decode("utf-8"), label=label),
+            label=label,
+            receipt=QRFTailReviewedExclusion,
         )
-    except TypeError as error:
+    except (DeclaredRegisterError, TypeError) as error:
         raise ValueError(str(error)) from error
-    scoped = sorted(
-        column for column, receipt in receipts.items() if receipt.release_lines
-    )
-    if scoped:
-        raise ValueError(
-            f"{label}: US QRF tail-concentration exceptions take no "
-            f"release_lines; remove them from {scoped}."
-        )
     return QRFTailExceptionList(
         label=label,
         sha256=hashlib.sha256(raw).hexdigest(),
