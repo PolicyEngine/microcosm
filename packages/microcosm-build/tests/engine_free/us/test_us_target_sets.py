@@ -71,12 +71,17 @@ PINNED_NATIONAL = {
 PINNED_HELD_OUT = {
     "soi_state_charitable_rows_with_no_us_total_of_their_file": 102,
 }
+#: Measured again when the ACS local compile stopped keeping the stale SOI
+#: premium tax credit rows (microcosm#1720; 4,584, 255 and 25,463 before): the
+#: CMS 2024 ACA rows supersede the 102 state rows, as in the national build,
+#: and the local families have no cms_aca yet (microcosm#1994), so ``totals``
+#: keeps no SOI row.
 PINNED_LOCAL = {
-    "state": (4_584, "87e120627519"),
-    "totals": (255, "90e0995f7349"),
-    "full": (25_463, "f13dbab3dba0"),
-    "state_cd": (25_463, "f13dbab3dba0"),
-    "state_county": (4_584, "87e120627519"),
+    "state": (4_482, "ae41a53d3d68"),
+    "totals": (153, "b36bca3f10f8"),
+    "full": (25_361, "980d84cc391c"),
+    "state_cd": (25_361, "980d84cc391c"),
+    "state_county": (4_482, "ae41a53d3d68"),
 }
 #: The compiled targets of the local families that each local mode leaves out
 #: because of their level, on the pinned feed: (family, level) -> targets.
@@ -86,8 +91,10 @@ PINNED_LOCAL = {
 _COUNTRY_ROWS_LEFT_OUT = {
     ("cms_medicaid", "country"): 3,
     # 387 before the rule of one target for each cell (two equal national
-    # rows of Table 1.2 stop binding).
-    ("irs_soi", "country"): 385,
+    # rows of Table 1.2 stop binding), 385 before the CMS ACA rows supersede
+    # the two US SOI premium tax credit rows in the local compile too
+    # (microcosm#1720).
+    ("irs_soi", "country"): 383,
     ("usda_snap", "country"): 2,
 }
 _STATE_ROWS_LEFT_OUT = {
@@ -128,12 +135,14 @@ PINNED_NATIONAL_STATE_CENSUS = {
     ("usda_snap", "state"): 102,
 }
 #: The local default with the PUMA ladder's state and district totals
-#: (--geographies state,cd): microcosm#1728's 4,867, and 5,071 since the feed
-#: re-pin to Chronicle 13294b93 (204 Historic Table 2 state rows more).
+#: (--geographies state,cd): microcosm#1728's 4,867, 5,071 since the feed
+#: re-pin to Chronicle 13294b93 (204 Historic Table 2 state rows more), and
+#: 4,969 since the CMS ACA rows supersede the 102 state SOI premium tax credit
+#: rows (microcosm#1720).
 PINNED_LADDER_SHA256 = (
     "39a2ab2abeab07a88362af7ab2940e0e1d50a297c919e4bbc6fb65bab51147d8"
 )
-PINNED_LOCAL_DEFAULT_WITH_POPULATION = (5_071, "8f515ec0b209")
+PINNED_LOCAL_DEFAULT_WITH_POPULATION = (4_969, "33fd4adc0f92")
 
 
 def _load_tool(name: str):

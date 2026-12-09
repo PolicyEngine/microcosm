@@ -818,15 +818,18 @@ def _compiled_fiscal_registry(feed: str | Path, *, crosswalk=None):
         crosswalk = load_congressional_district_vintage_crosswalk(
             default_congressional_district_vintage_crosswalk_path()
         )
+    # The CMS 2024 ACA rows supersede the TY2022 SOI premium tax credit rows
+    # here too, as in the national build (decision d3800, microcosm#1905).
+    # ACS local's families (snap, medicaid, soi) have no cms_aca yet
+    # (microcosm#1994), so the solve fits no state ACA row: the ACA take-up
+    # stage alone meets the CMS 2024 APTC recipients. The SOI return counts
+    # are TY2022 and never aged, so fitting them would pull the takers'
+    # weights back toward 2022 enrollment (microcosm#1720, item 15).
     registry = compile_us_fiscal_target_registry(
         artifact.facts,
         target_period=PERIOD,
         congressional_district_vintage_crosswalk=crosswalk,
         age_targets=True,
-        # ACS local's declared family allowlist ({snap, medicaid, soi}) omits
-        # cms_aca, so dropping SOI PTC rows here would leave ACS local with no
-        # state ACA fiscal controls (d3800 applies to the national build).
-        supersede_stale_soi_ptc_with_cms_aca=False,
     )
     return apply_us_medicaid_enrollment_substitutions(registry)
 
@@ -7103,12 +7106,12 @@ def finalize_reviewed_limitations(
                 "computed against the residual after the kept anchors, so "
                 "the takers follow the state's FPL-band mix, and the CMS "
                 "APTC recipient residual binds; the stage reads no IRS SOI "
-                "premium tax credit table. R2's solve still fits the state "
-                "SOI premium tax credit returns and amounts (TY2022), which "
-                "microcosm#1905 keeps for this lane because its target "
-                "families omit cms_aca; where they disagree with the "
-                "stage's CMS 2024 people, the solve closes the gap through "
-                "the weights. The anchor is "
+                "premium tax credit table. R2's solve fits no state ACA row: "
+                "the CMS 2024 rows supersede the state SOI premium tax "
+                "credit returns and amounts (TY2022), as in the national "
+                "build, and this lane's target families omit cms_aca "
+                "(microcosm#1994), so the weights can move the takers away "
+                "from the stage's CMS 2024 count. The anchor is "
                 "the manifest stage's own column, "
                 "reported_has_subsidized_marketplace_health_coverage_at_interview, "
                 "which staging writes on ACS persons from the PUMS subsidy "
