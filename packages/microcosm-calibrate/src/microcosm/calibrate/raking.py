@@ -57,8 +57,9 @@ The solver never trusts its own arithmetic for the answer. A scale that the
 scaled rows, their squares or the starting weights cannot hold in float64 is
 refused before the solve, and so is a margin whose Levenberg-Marquardt
 damping (the sum of its rows' squares times the current weights) is not
-finite, though each square is, at the start or at any later iterate. An
-iterate with a non-finite value stops the solve, and a ``NaN`` error never
+finite, though each square is, at the start or at any later iterate (the
+last one included, when the solve runs out of iterations). An iterate with
+a non-finite value stops the solve, and a ``NaN`` error never
 counts as within tolerance. Before returning, it recomputes every margin
 from the original matrix and the weights it returns, and every ratio from
 the original starting weights, and raises if any margin or bound is missed.
@@ -270,8 +271,18 @@ class _Dual:
         second-order part of the change, non-negative by convexity. Taking
         it apart from the first-order part keeps the line search exact near
         the solution, where the full difference sinks below rounding.
+
+        A trial step can be large enough that ``u + s``, ``expm1(s)`` or the
+        series' powers overflow (``np.where`` evaluates both branches on
+        every ``s``), and the remainder is then infinite in float64. That is
+        its value, not an error, so the overflow is not warned about (which
+        changes no value): a total that is not finite is returned as
+        ``inf``, and the one caller, the line search, halves the step unless
+        the remainder is at most its Armijo bound, which ``inf`` exceeds
+        whenever the bound is finite.
         """
-        moved = u + step
+        with np.errstate(over="ignore"):
+            moved = u + step
         both_inside = (
             (u > self.log_lower)
             & (u < self.log_upper)
@@ -282,11 +293,12 @@ class _Dual:
         if both_inside.any():
             s = step[both_inside]
             small = np.abs(s) < _SERIES_BELOW
-            excess = np.where(
-                small,
-                s * s * (0.5 + s * (1.0 / 6.0 + s / 24.0)),
-                np.expm1(s) - s,
-            )
+            with np.errstate(over="ignore"):
+                excess = np.where(
+                    small,
+                    s * s * (0.5 + s * (1.0 / 6.0 + s / 24.0)),
+                    np.expm1(s) - s,
+                )
             with np.errstate(over="ignore", invalid="ignore"):
                 terms[both_inside] = np.exp(u[both_inside]) * excess
         rest = ~both_inside
@@ -392,7 +404,12 @@ def _check_damping(
     ``sum_h x_hk ** 2 d_h r_h`` (over the scaled rows and starting weights
     when ``distance_scale`` is set); ``damping`` is that sum at the iterate
     a step is about to be formed from: the start (``iterate`` 0, where every
-    ratio ``r_h`` is 1) or the weights after iteration ``iterate``. The sum
+    ratio ``r_h`` is 1) or the weights after iteration ``iterate``. When the
+    solve runs out of iterations, its last iterate's damping is checked too,
+    though no step is formed from it: if it is not finite there, no further
+    step could move those multipliers, so more iterations would not help,
+    and the error says so rather than leaving the failure to the linear
+    program's verdict. The sum
     can overflow though each square is finite: at the start (``x = 1e154``
     and ``d = 2`` give ``2e308``), or at a later iterate whose ratios have
     grown (``x = 1e150``, ``d = 1``: the start's ``1e300`` is finite, but the
@@ -586,7 +603,8 @@ def bounded_raking(
             starting weight ``c * d`` non-finite, a positive entry of
             ``x / c`` zero, or ``c * d`` zero; or if a margin's damping, the
             sum of its rows' squares times the current weights (scaled or
-            not), is not finite at the start or at any later iterate.
+            not), is not finite at the start or at any later iterate, the
+            last one included when the solve runs out of iterations.
         RakingInfeasibleError: If no weights within the bounds meet the
             margins: a margin has no supporting record, a margin alone needs
             a ratio outside the bounds (checked only when the start misses a
@@ -774,6 +792,19 @@ def bounded_raking(
         mu = max(mu * 0.1, _MU_MIN) if step == 1.0 else min(mu * 10.0, _MU_MAX)
 
     if stop is None and not (error <= tolerance):
+        # The solve ran out of iterations, so no step was formed from its
+        # last iterate and that iterate's damping was never checked. Check it
+        # now: if it overflowed there, no further step could move those
+        # multipliers and more iterations would not help, which the error
+        # says, where the linear program's verdict below would only say the
+        # solve stopped. Only this failure path forms it; a solve that met
+        # the margins needs no further step.
+        _check_damping(
+            dual.squared_transpose @ (base_active * ratio),
+            names,
+            scaled=distance_scale is not None,
+            iterate=iterations,
+        )
         stop = f"{max_iterations} iterations"
     if stop is not None:
         errors = _relative_errors(estimates, targets)

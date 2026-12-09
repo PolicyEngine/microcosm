@@ -9,6 +9,8 @@ other way: a closed form, an independent primal solver, or a linear program.
 from __future__ import annotations
 
 import math
+import re
+import warnings
 from fractions import Fraction
 
 import numpy as np
@@ -492,6 +494,58 @@ def test_a_damping_sum_that_overflows_at_a_later_iterate_is_refused(scale) -> No
             distance_scale=None if scale is None else np.array([scale]),
         )
     assert type(caught.value) is RakingError
+
+
+@pytest.mark.parametrize("scale", [None, 1.0])
+def test_the_later_iterate_damping_refusal_warns_of_no_overflow(scale) -> None:
+    """r4 verifier: on the way to that refusal the line search tries steps
+    whose remainder overflows ``expm1``. The remainder is then infinite,
+    which the line search reads as no descent, but the overflow was also
+    warned about, so under ``-W error`` the solve raised ``RuntimeWarning``
+    instead of the ``RakingError``. The remainder now computes under
+    ``np.errstate``, and the same case raises the same error with every
+    ``RuntimeWarning`` an error."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        with pytest.raises(
+            RakingError,
+            match=r"damping.*not finite in float64 for cell at the weights after "
+            r"iteration [1-9]",
+        ) as caught:
+            bounded_raking(
+                np.array([[1e150]]),
+                np.array([1e160]),
+                np.array([1.0]),
+                names=["cell"],
+                distance_scale=None if scale is None else np.array([scale]),
+            )
+    assert type(caught.value) is RakingError
+
+
+@pytest.mark.parametrize("scale", [None, 1.0])
+def test_a_damping_that_overflows_at_the_last_iterate_is_refused(scale) -> None:
+    """r4 verifier: the damping was checked only where a step was formed, so
+    when the iterate whose damping overflows was the last one the iteration
+    cap allowed, no check saw it, and the solve ended in the linear
+    program's verdict (raise ``max_iterations``), though no further step
+    could move the margin. The last iterate's damping is now checked too.
+    The cap is set to the iterate the uncapped solve names."""
+    common = {
+        "names": ["cell"],
+        "distance_scale": None if scale is None else np.array([scale]),
+    }
+    problem = (np.array([[1e150]]), np.array([1e160]), np.array([1.0]))
+    with pytest.raises(RakingError, match=r"after iteration ([1-9][0-9]*),") as caught:
+        bounded_raking(*problem, **common)
+    last = int(re.search(r"after iteration ([0-9]+),", str(caught.value)).group(1))
+    assert last < raking_module.DEFAULT_MAX_ITERATIONS
+    with pytest.raises(
+        RakingError,
+        match=r"damping.*not finite in float64 for cell at the weights after "
+        rf"iteration {last}, so no step",
+    ) as capped:
+        bounded_raking(*problem, max_iterations=last, **common)
+    assert type(capped.value) is RakingError
 
 
 def test_the_damping_check_names_each_margin_and_the_iterate() -> None:

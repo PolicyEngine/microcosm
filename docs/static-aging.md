@@ -93,9 +93,15 @@ age holds everyone that age and older.
 The readers check every row before they sum rows into cells, because a bad
 row would change a cell's count without failing. Each check that compares a
 number runs on the parsed float, before any integer cast, which would
-truncate `40.5` to 40 or wrap a huge value into a plausible one.
+truncate `40.5` to 40 or wrap a huge value into a plausible one. Each reader
+checks its arguments first (`label` for a buffer, then `age_top` and
+`age_bands` or the band edges), and a file pandas cannot parse at all (an
+empty one, say) raises pandas' own error. Then:
 
-- SSA (`ssa_population_projection`, `ssa_marital_projection`): years must be
+- SSA (`ssa_population_projection`, `ssa_marital_projection`): a file
+  missing a column the reader reads (`Year`, `Age`, and `M Tot` and `F Tot`
+  or the eight marital columns) is refused, and so is one with a header but
+  no data rows. Years must be
   whole numbers from 1900 to 2300 and ages whole numbers from 0 to 150; each
   (`Year`, `Age`) may appear once; and every year must hold the same ages
   (they need not be contiguous). A missing pair is refused, naming it and
@@ -110,13 +116,17 @@ truncate `40.5` to 40 or wrap a huge value into a plausible one.
   Booleans, which a float cast would turn into 1 and 0. pandas reads `NA`,
   `null` and its other missing-value markers as blank, so they are reported
   as blank counts.
-- CBO (`cbo_population_projection`, `cbo_marital_projection`): every year
+- CBO (`cbo_population_projection`, `cbo_marital_projection`): a file
+  missing a column the reader reads (`year`, `age`, `marital`, `sex`,
+  `number_of_people`) is refused. Every year
   and numeric age label must be a whole number written in digits (`15`, or
   `15.0`), and the open top label digits and `+`. A float parse would read
   `15.00000000000000001`, `2024.0000000000000001`, `1e1` and `-0` as the
   whole numbers 15, 2024, 10 and 0, so each is refused, naming the first
-  bad row (counted from 1 after the header). Years must run from 1900 to
-  2300; there must be exactly one open top label `N+` (`N` at most 150)
+  bad row (counted from 1 after the header); an age label of digits too
+  long for float64 is refused as unreadable. Years must run from 1900 to
+  2300; there must be exactly one open top label `N+` (`N` at most 150; a
+  file with a header but no data rows has none, and is refused here)
   and no numeric age at or above `N`; sex and marital codes must be CBO's;
   and each (year, age, sex, marital) key may appear once. The panel must be
   complete: every year holds every age from 0 to the open top age, for both
@@ -226,9 +236,18 @@ The solver does not trust its own arithmetic for the answer:
   largest value). Such a cell's multiplier could not move, and the solve
   would stall and end in an error naming the wrong cause (on the first
   case, an infeasibility the margin does not have). The damping is checked
-  each time a step is formed from it, and a non-finite one is refused with
-  a `RakingError` naming the cells and the iterate, with or without a
-  scale.
+  each time a step is formed from it, and at the last iterate when the
+  solve runs out of iterations: no step is formed there, but a non-finite
+  damping means no further step could move the cell, so more iterations
+  would not help, which the linear program's verdict would not say. A
+  non-finite damping is refused with a `RakingError` naming the cells and
+  the iterate, with or without a scale.
+- The line search's second-order remainder is computed with float64
+  overflow warnings off: a trial step can overflow it (`expm1` of a large
+  step), and the infinite remainder is its value, which rejects the step,
+  not an error. So a caller running with `RuntimeWarning` as an error no
+  longer gets one from the line search in place of the solve's own result
+  or `RakingError`.
 - It stops on any non-finite iterate, and its tolerance tests are written so
   that a `NaN` error never counts as within tolerance.
 - Before returning, it recomputes every cell's total from the original
@@ -417,13 +436,24 @@ base person overflows when its base-year weighted count is tiny (as with
 subnormal frame weights), and a group's unscaled cell targets, each finite,
 can still sum past float64's largest value when a tiny base-year
 projection count gives a cell a huge growth. It also raises, naming the
-year, the group and the cell, when a supported cell with a positive share
-of a positive group target gets a target of 0 or below float64's smallest
-normal value (about `2.2e-308`), as a subnormal group target gives: Adam
-would target the cell at 0 and raking refuse it as a zero target, neither
-naming why. A group whose target is 0 gives its cells zero targets, and a
-cell with a zero share a zero target (CBO counts nobody aged 15 to 24
-widowed); neither is refused here.
+year, the margin, the group and the cell, when a supported cell with a
+positive count, in a group with a positive target, gets a target of 0 or
+below float64's smallest normal value (about `2.2e-308`). A subnormal
+group target does that, and so does a count whose share of its group, or
+whose growth, rounds away: under `anchor="projection"` a count of `1e-322`
+in a group of about `3e4` is a share of 0, and under `anchor="frame"` a
+count of `1e-322` over a base-year count of 500 is a growth of 0, so the
+cell's count before scaling is 0 too. The count read is the projected
+count, or under `anchor="frame"` the frame's count kept from zero to zero,
+never the share or the scaled count. Without the check, Adam would target
+such a cell at 0 or at the subnormal value without a word. Raking would
+refuse a target of exactly 0 as a zero target, and the subnormal targets
+tested ran it to its iteration cap, ending in `RakingConvergenceError`;
+neither said the target had been rounded away. A group whose target is 0
+gives its cells zero targets, and a cell the projection counts 0 in the
+year a zero target (CBO counts nobody aged 15 to 24 widowed), unless
+`anchor="frame"` keeps the frame's count of a cell counted 0 in both
+years; neither is refused here.
 
 `anchor="projection"` would impose the projection's split on the frame's
 level, which is only right once the frame's own split is calibrated. Both

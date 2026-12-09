@@ -2476,10 +2476,11 @@ def test_projection_anchor_raking_refuses_a_cell_only_zero_weight_records_hold(
 def test_a_cell_only_zero_weight_records_hold_is_listed_by_raking_and_adam(
     method, anchor
 ) -> None:
-    """Listed under either method: raking leaves the cell out (frame
-    anchor); Adam targets it at 0 under the frame anchor, and at its
-    projected count, positive here, which it cannot meet, under the
-    projection anchor (raking refuses that case)."""
+    """Listed by raking under the frame anchor and by Adam under both
+    anchors: raking leaves the cell out; Adam targets it at 0 under the
+    frame anchor, and at its projected count, positive here, which it cannot
+    meet, under the projection anchor (raking refuses that case, so the
+    projection anchor runs Adam only)."""
     frame, projection = _old_women_at_zero_weight()
     options = {"epochs": 20} if method == ADAM else {"max_weight_ratio": None}
     year = static_aging(
@@ -2809,6 +2810,14 @@ def _projected_in_2025(
     return frame, projection, margin
 
 
+#: The opening of the refusal of nested targets float64 rounds away.
+_LOST = (
+    r"^2025: nested\[0\] cells with a positive count in a parent group with a "
+    r"positive target get targets of 0 or below float64's smallest normal "
+    r"value \(2\.22507e-308\): "
+)
+
+
 @pytest.mark.parametrize(
     "cell, lost",
     [
@@ -2818,23 +2827,26 @@ def _projected_in_2025(
         (_WIDOWED_65, "marital_status=widowed"),
     ],
 )
+@pytest.mark.parametrize("anchor", ["frame", "projection"])
 @pytest.mark.parametrize("method", [ADAM, RAKING])
 def test_a_nested_target_rounded_below_float64s_normal_values_is_refused(
-    method, cell, lost
+    method, anchor, cell, lost
 ) -> None:
-    """r3 verifier: under ``anchor="projection"`` a group target of about
-    1e-310 (or one cell's count of 1e-310) times a supported cell's positive
-    share rounds to a subnormal target or to 0. Adam targeted the cell there
-    silently and raking refused a zero target without naming why. Now the
-    year raises, naming the year, the parent group and the cell."""
+    """r3 verifier: a group target of about 1e-310 (or one cell's count of
+    1e-310) times a supported cell's positive share rounds to a subnormal
+    target. Under ``anchor="projection"`` Adam targeted the cells there
+    silently, and raking, given those subnormal targets, ran to its
+    iteration cap and raised ``RakingConvergenceError`` (only a target of
+    exactly 0 met raking's zero-target refusal); neither named the rounding.
+    Now the year raises, naming the year, the margin, the parent group and
+    the cell. Under ``anchor="frame"`` the frame's counts grow by the same
+    tiny factor, so their targets round the same way."""
     frame, projection, margin = _projected_in_2025(cell, 1e-310)
     with pytest.raises(
         ValueError,
-        match=r"^2025: nested\[0\] cells with a positive share of a positive "
-        r"parent group target get targets of 0 or below float64's smallest "
-        r"normal value \(2\.22507e-308\): age_group=65,is_female=True,"
-        rf"{lost} in parent group age_group=65,is_female=True \(group target ",
-    ):
+        match=_LOST + rf"age_group=65,is_female=True,{lost} in parent group "
+        r"age_group=65,is_female=True \(projected count ",
+    ) as caught:
         static_aging(
             frame,
             base_year=BASE_YEAR,
@@ -2842,8 +2854,91 @@ def test_a_nested_target_rounded_below_float64s_normal_values_is_refused(
             demographics=projection,
             nested=(margin,),
             method=method,
-            anchor="projection",
+            anchor=anchor,
         )
+    assert type(caught.value) is ValueError
+
+
+@pytest.mark.parametrize("anchor", ["frame", "projection"])
+@pytest.mark.parametrize("method", [ADAM, RAKING])
+def test_a_positive_nested_count_whose_share_or_growth_underflows_is_refused(
+    method, anchor
+) -> None:
+    """r4 verifier: the refusal above read a cell's positivity from its
+    share, so a supported cell with a positive count whose share of its
+    group (``anchor="projection"``: 1e-322 against a group of about 3e4) or
+    whose growth (``anchor="frame"``: 1e-322 over a base-year count of at
+    least 500) underflows to exactly 0 still got a zero target, which Adam
+    took silently and raking refused as a zero target, neither naming the
+    rounding. Positivity is now read from the projected count, so the year
+    raises, naming the year, the margin, the group and that one cell."""
+    count = 1e-322
+    assert count > 0.0 and count / 500.0 == 0.0  # the premise: it underflows
+    frame, projection, margin = _projected_in_2025(_WIDOWED_65, count)
+    # Under the frame anchor the count before scaling is the frame's count
+    # times the growth, which is the 0 that rounds away.
+    raw = count if anchor == "projection" else 0.0
+    with pytest.raises(
+        ValueError,
+        match=_LOST
+        + re.escape(
+            "age_group=65,is_female=True,marital_status=widowed in parent group "
+            f"age_group=65,is_female=True (projected count {count:.6g}, count "
+            f"before scaling {raw:.6g}, group target "
+        )
+        + r"[^,]+, share 0, target 0\)\. Each cell's target",
+    ) as caught:
+        static_aging(
+            frame,
+            base_year=BASE_YEAR,
+            years=(2025,),
+            demographics=projection,
+            nested=(margin,),
+            method=method,
+            anchor=anchor,
+        )
+    assert type(caught.value) is ValueError
+
+
+@pytest.mark.parametrize("method", [ADAM, RAKING])
+def test_a_frame_count_kept_from_zero_to_zero_is_refused_when_rounded_away(
+    method,
+) -> None:
+    """Under ``anchor="frame"`` a cell the projection counts 0 in both years
+    keeps the frame's count, so its count before scaling is positive though
+    its projected count is 0. Here it is its group's only cell with a count
+    in 2025 (the others fall to 0), in a group whose target is about
+    1e-310, so its target is subnormal. The refusal reads its positivity
+    from that kept count and names it alone."""
+    frame, projection, margin = _projected_in_2025(_WOMEN_65, 1e-310)
+    counts = margin.projection
+    table = counts.counts
+    in_group = table["age_group"].eq(65) & table["is_female"] & table["year"].eq(2025)
+    statuses = table.loc[in_group, "marital_status"].tolist()
+    assert "widowed" in statuses and len(statuses) > 1
+    for status in statuses:
+        years = {BASE_YEAR: 0.0, 2025: 0.0} if status == "widowed" else {2025: 0.0}
+        counts = _source_counts(counts, {**_WOMEN_65, "marital_status": status}, years)
+    margin = NestedMargin(projection=counts, within=margin.within)
+    with pytest.raises(
+        ValueError,
+        match=_LOST
+        + re.escape(
+            "age_group=65,is_female=True,marital_status=widowed in parent group "
+            "age_group=65,is_female=True (projected count 0, count before "
+            "scaling "
+        )
+        + r"[^,]+, group target [^,]+, share 1, target [^)]+\)\. Each cell's",
+    ) as caught:
+        static_aging(
+            frame,
+            base_year=BASE_YEAR,
+            years=(2025,),
+            demographics=projection,
+            nested=(margin,),
+            method=method,
+        )
+    assert type(caught.value) is ValueError
 
 
 @pytest.mark.parametrize(
@@ -2852,17 +2947,21 @@ def test_a_nested_target_rounded_below_float64s_normal_values_is_refused(
         # A group the projection counts empty: every cell's target is 0.
         (_WOMEN_65, "population[age_group=65,is_female=True]"),
         # A cell it counts 0 in a group it does not (as CBO counts nobody
-        # aged 15 to 24 widowed): that cell's share and target are 0.
+        # aged 15 to 24 widowed): that cell's count before scaling, share
+        # and target are 0.
         (_WIDOWED_65, "population[age_group=65,is_female=True,marital_status=widowed]"),
     ],
 )
+@pytest.mark.parametrize("anchor", ["frame", "projection"])
 @pytest.mark.parametrize("method", [ADAM, RAKING])
-def test_a_zero_group_target_or_share_gives_zero_nested_targets(
-    method, cell, zero
+def test_a_zero_group_target_or_cell_count_gives_zero_nested_targets(
+    method, anchor, cell, zero
 ) -> None:
-    """A zero target is no rounding: the refusal above leaves it alone. Adam
-    targets the cells at 0; raking refuses a zero target on supported
-    records, as it always has, naming the target."""
+    """A zero target is no rounding: the refusals above leave it alone,
+    under either anchor (under ``anchor="frame"`` a 2025 count of 0 is a
+    growth of 0 from a positive base-year count). Adam targets the cells at
+    0; raking refuses a zero target on supported records, as it always has,
+    naming the target."""
     frame, projection, margin = _projected_in_2025(cell, 0.0)
     common = {
         "base_year": BASE_YEAR,
@@ -2870,7 +2969,7 @@ def test_a_zero_group_target_or_share_gives_zero_nested_targets(
         "demographics": projection,
         "nested": (margin,),
         "method": method,
-        "anchor": "projection",
+        "anchor": anchor,
     }
     if method == RAKING:
         with pytest.raises(

@@ -74,7 +74,12 @@ without `A_MARITL` or a person aged 15 or over whose code it does not map.
 That view, `A_MARITL_SS_AREA_STATUS`, is derived beside the CPS code table
 `A_MARITL_STATUS` in `microcosm.build.cps_constants`, which imports only the
 standard library, so importing the builder does not load
-`microcosm.build.us_runtime`.
+`microcosm.build.us_runtime`. A year in which a marital cell with a
+positive count, in an age-sex group with a positive target, gets a target
+that float64 rounds to 0 or below its smallest normal value stops the
+build, naming the year, the group and the cell
+([nested margins](static-aging.md#nested-margins)). A cell the population
+file counts 0 in the year is not refused.
 
 `--demographic-source` names the file behind the age and sex cells and the
 marital split: `ssa` (default, `--ssa-csv`) or `cbo`, CBO's Social Security

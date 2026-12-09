@@ -94,29 +94,50 @@ demographic cell and a nested cell, so the two sets never conflict. A parent
 group whose target, or whose cells' targets before that scaling, are not
 finite in float64 raises, naming the year and the group, rather than
 scaling to zero or infinite targets. So does a supported cell with a
-positive share of a positive group target whose scaled target is 0 or
-below float64's smallest normal value (a subnormal group target, say),
-naming the year, the group and the cell. A group whose target is 0 gives
-its cells zero targets, and a cell whose share is 0 a zero target.
+positive count (the projection's, or under ``anchor="frame"`` the frame's
+count kept from zero to zero), in a group with a positive target, whose
+scaled target is 0 or below float64's smallest normal value, naming the
+year, the margin, the group and the cell. A subnormal group target gives
+such a target, and so does a count whose share of its group, or whose
+growth, rounds away. A group whose target is 0 gives its cells zero
+targets, and a cell the
+projection counts 0 in the year gets a zero target (unless, under
+``anchor="frame"``, it counts the cell 0 in the base year too, which keeps
+the frame's count); neither is refused.
 
-The population readers check every row before they sum rows into cells, so
-a malformed file raises instead of changing a cell's count unnoticed:
+The population readers check the file before they sum rows into cells, so
+a malformed file raises instead of changing a cell's count unnoticed. Each
+reader first checks its arguments (``label`` for a buffer, then
+``age_top`` and ``age_bands`` or the band edges); a file pandas cannot
+parse at all (an empty one, say) raises pandas' own error. Then, in
+order:
 
 * The SSA readers (:func:`ssa_population_projection`,
-  :func:`ssa_marital_projection`) check each row's ``Year`` and ``Age`` on
-  the parsed values, before any integer cast: whole numbers, years from
-  1900 to 2300 and ages from 0 to 150, each (Year, Age) once, and every
-  year holding the same ages (:func:`_checked_ssa_keys`).
+  :func:`ssa_marital_projection`) refuse a file missing a column they read
+  (``Year``, ``Age``, and ``M Tot`` and ``F Tot`` or the eight marital
+  columns) and a file with a header but no data rows. They check each
+  row's ``Year`` and ``Age`` on the parsed values, before any integer cast:
+  whole numbers, years from 1900 to 2300 and ages from 0 to 150, each
+  (Year, Age) once, and every year holding the same ages
+  (:func:`_checked_ssa_keys`). Then come the counts (below), and last a
+  check that ``age_top`` or the top band edge is not above the file's top
+  age.
 * The CBO readers (:func:`cbo_population_projection`,
-  :func:`cbo_marital_projection`) check each row's labels as written: a
-  year or numeric age must be a whole number written in digits, and the
-  open top age its digits and ``+``, since a float parse reads
-  ``"15.00000000000000001"``, ``"1e1"`` or ``"-0"`` as a whole number. Years
-  run from 1900 to 2300; there is one open top age, no older than 150, and
-  no numeric age at or above it; sex and marital codes are CBO's; each
-  (year, age, sex, marital) appears once; and the panel is complete
-  (:func:`_read_cbo_ss_area`).
-* Then every reader checks, on every row and before any cast or sum, each
+  :func:`cbo_marital_projection`) refuse a file missing a column they read
+  (``year``, ``age``, ``marital``, ``sex``, ``number_of_people``). They
+  check each row's labels as written: a numeric age must be a whole number
+  written in digits, and the open top age its digits and ``+``, since a
+  float parse reads ``"15.00000000000000001"``, ``"1e1"`` or ``"-0"`` as a
+  whole number; an age label of digits too long for float64 is refused as
+  unreadable.
+  There is one open top age (a file with no data rows has none, and is
+  refused here), no older than 150, and no numeric age at or above it.
+  Years are whole numbers written in digits, from 1900 to 2300; sex and
+  marital codes are CBO's; each (year, age, sex, marital) appears once; and
+  the panel is complete (:func:`_read_cbo_ss_area`). Then come the counts
+  (below), and last a check that ``age_top`` or the top band edge is not
+  above the open top age.
+* Every reader checks, on every row and before any cast or sum, each
   count it sums (SSA's ``M Tot`` and ``F Tot``, or its eight marital
   columns, ages below the first band included; CBO's ``number_of_people``),
   and refuses a blank count (pandas reads ``NA`` and ``null`` as blank),
@@ -124,6 +145,9 @@ a malformed file raises instead of changing a cell's count unnoticed:
   float64 or a negative one, naming the first bad row's key and its value
   (:func:`_checked_counts`): a sum would skip a blank count and let a
   negative one cancel another row's.
+
+The :class:`DemographicProjection` a reader returns checks the summed
+counts again (see its docstring).
 
 Each reader takes a path or an open binary buffer of the file's bytes (with
 ``label`` naming the file), so a caller can parse the bytes it checked
@@ -2316,11 +2340,16 @@ class _NestedPart:
             ValueError: Naming the year and the parent groups, when a group's
                 target or its cells' targets before scaling are not finite,
                 or a group has a positive target but no supported cell with a
-                positive projected count; and naming the year, the group and
-                the cell, when a supported
-                cell with a positive share of a positive group target gets a
-                target of 0 or below float64's smallest normal value. A
-                group target of 0, or a share of 0, gives a zero target.
+                positive projected count; and naming the year, the margin,
+                the group and the cell, when a supported cell with a
+                positive projected count (or, under ``anchor="frame"``, a
+                frame count kept from zero to zero), in a group with a
+                positive target, gets a target of 0 or below float64's
+                smallest normal value: a subnormal group target, or a share
+                of the group or a growth that rounds away. A group target of
+                0 gives its cells zero targets, and a projected count of 0
+                its cell a zero target (unless ``anchor="frame"`` keeps the
+                cell at the frame's count from zero to zero).
         """
         projection = self.margin.projection
         cells = projection.for_year(year)
@@ -2425,29 +2454,42 @@ class _NestedPart:
         )
         group_target = parent_total[self.cell_parent]
         values = group_target * share
-        # A positive group target times a supported cell's positive share can
-        # round to 0, or to a subnormal value, when the group's target is
-        # itself tiny (subnormal, say) or the share is. Adam would then target
-        # the cell at 0 and raking refuse it as a zero target, neither naming
-        # why. A group whose target is 0, or a cell whose share is 0 (CBO's
-        # widowed 15 to 24, say), gives a zero target and is not refused.
-        lost = np.flatnonzero(
-            self.supported & (share > 0.0) & (group_target > 0.0) & ~(values >= _TINY)
-        )
+        # A supported cell with a positive count, in a group with a positive
+        # target, has a positive target in exact arithmetic, but in float64 it
+        # can round to 0 or to a subnormal value: when the group's target is
+        # itself tiny (subnormal, say), when the cell's share of the group
+        # underflows (a count of 1e-322 against a group's 3e4 is a share of
+        # 0), or, under anchor="frame", when its growth over a base-year count
+        # does (1e-322 over 500 is 0, so its count before scaling, ``raw``, is
+        # 0 too). So positivity is read from the projected count, never from
+        # the share or ``raw``; ``raw > 0`` adds the cells anchor="frame"
+        # keeps at the frame's count from zero to zero. Without this check
+        # Adam targets such a cell at 0 or at the subnormal value, silently.
+        # Raking refuses a target of exactly 0 as a zero target, and cannot
+        # meet a subnormal one (the subnormal cases tested ran to its
+        # iteration cap and raised RakingConvergenceError); neither names
+        # the rounding. A group whose target is 0, or a cell the projection
+        # counts 0 (CBO's widowed 15 to 24, say), gives a zero target and is
+        # not refused.
+        positive = self.supported & ((projected > 0.0) | (raw > 0.0))
+        lost = np.flatnonzero(positive & (group_target > 0.0) & ~(values >= _TINY))
         if lost.size:
             named = "; ".join(
                 f"{self.labels[i]} in parent group "
-                f"{self.parent_labels[self.cell_parent[i]]} (group target "
-                f"{group_target[i]:.6g}, share {share[i]:.6g}, target "
+                f"{self.parent_labels[self.cell_parent[i]]} (projected count "
+                f"{projected[i]:.6g}, count before scaling {raw[i]:.6g}, group "
+                f"target {group_target[i]:.6g}, share {share[i]:.6g}, target "
                 f"{values[i]:.6g})"
                 for i in lost[:10]
             )
             raise ValueError(
-                f"{year}: {self.name} cells with a positive share of a positive "
-                "parent group target get targets of 0 or below float64's "
-                f"smallest normal value ({_TINY:.6g}): {named}. Each cell's "
-                "target is its group's target times its share of the group, "
-                "and a tiny group target or share rounds it away. Check the "
+                f"{year}: {self.name} cells with a positive count in a parent "
+                "group with a positive target get targets of 0 or below "
+                f"float64's smallest normal value ({_TINY:.6g}): {named}. Each "
+                "cell's target is its group's target times its share of the "
+                "group's counts (under anchor='frame', each count is the "
+                "frame's base-year count times the projection's growth), and a "
+                "tiny group target, count or growth rounds it away. Check the "
                 "projection's counts for the group, or pool the cells."
             )
         result = []
