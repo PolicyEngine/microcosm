@@ -13,9 +13,11 @@ the compile and not on the operator, or a known gap. These tests read it:
   a declaration whose rows are gone, a compile rule whose marker is on no
   row, a subset that is larger than its whole, and a whole that is not one
   positive row;
-- on the pinned feed, the compiled registry has no violation. That test runs
-  only when ``MICROCOSM_US_CHRONICLE_FACTS`` names the pinned feed, because
-  ``main`` has no committed list of the US families and levels.
+- on the pinned feed, the compiled registry has no violation but the stale
+  relations of the SOI premium tax credit rows, which the newer CMS ACA rows
+  supersede. That test runs only when ``MICROCOSM_US_CHRONICLE_FACTS`` names
+  the pinned feed, because ``main`` has no committed list of the US families
+  and levels.
 
 The check is a test of the declaration. No build calls it and it refuses
 nothing.
@@ -328,6 +330,19 @@ def test_no_build_code_calls_the_coverage_check() -> None:
     ]
 
 
+#: The relation sides whose rows no compile of the pinned feed holds. The CMS
+#: 2024 ACA rows supersede the TY2022 SOI premium tax credit rows, state and
+#: US: in the national compile since microcosm#1905 (decision d3800), and in
+#: the ACS local compile since microcosm#1720. The relations stay for a feed
+#: whose CMS rows are not newer than the SOI rows, which keeps the SOI rows.
+_SUPERSEDED_ON_THE_PINNED_FEED = (
+    "irs_soi.aca_ptc_returns@state",
+    "irs_soi.aca_ptc_returns@country",
+    "irs_soi.aca_spending@state",
+    "irs_soi.aca_spending@country",
+)
+
+
 def test_the_pinned_feeds_compiled_registry_is_covered() -> None:
     feed = os.environ.get("MICROCOSM_US_CHRONICLE_FACTS", "")
     if not feed or not Path(feed).exists():
@@ -342,16 +357,23 @@ def test_the_pinned_feeds_compiled_registry_is_covered() -> None:
     registry, _substitutions = tool._compiled_fiscal_registry(feed)
 
     # No violation: each family that the registry holds below the national
-    # level is covered, no declaration names rows that are gone, each compile
-    # rule's marker is on its rows, and no subset is larger than its whole.
+    # level is covered, no declaration names rows that are gone (but the
+    # superseded SOI premium tax credit rows), each compile rule's marker is on
+    # its rows, and no subset is larger than its whole.
     receipt = declarations.us_cross_grain_coverage_receipt(registry.specs)
-    assert receipt["violations"] == []
+    assert sorted(
+        (violation["kind"], violation["where"]) for violation in receipt["violations"]
+    ) == sorted(
+        ("stale_declaration", target) for target in _SUPERSEDED_ON_THE_PINNED_FEED
+    )
     assert receipt["checked_specs"] == len(registry.specs)
     # The relations read real rows: each side holds at least one.
     declared = _declared()
     grains = tuple(declared["grain_precedence"])
     for relation in declared["relations"]:
         for target in relation["targets"]:
+            if target in _SUPERSEDED_ON_THE_PINNED_FEED:
+                continue
             family, role, level = declarations._relation_target(target, grains)
             assert [
                 row

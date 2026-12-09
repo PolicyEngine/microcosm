@@ -98,14 +98,19 @@ _US_RUNTIME = _TEST_PATHS.package / "src" / "microcosm" / "build" / "us_runtime"
 #: Functions that still copy every table of a frame, with the reason each one
 #: stays. The graph kernel copies a frame it has just loaded from its source
 #: files and builds its result with the validating constructor; it is a graph
-#: kernel rather than a stage function and outside this change.
+#: kernel rather than a stage function and outside this change. The two
+#: ``acs_local_*`` steps, added by microcosm#1754, are ACS local steps like
+#: those below, which tracker task 2.2 · 5 moves to ``Frame.replace_tables``.
 _ALLOWED_TABLE_COPIES = {
     "graph_kernels.USPostTransferCreateKernel.run",
+    "acs_local_se_health_premiums.with_acs_local_se_health_premiums",
+    "acs_local_status_inputs.map_acs_local_status_inputs",
 }
 #: Functions that may still pass every table of a frame to the ``Frame``
 #: constructor: the ``acs_local_*`` steps of the local-area release tool and
 #: of the ACS staging builder whose H5 it reads, which tracker task 2.2 · 5
-#: moves to ``Frame.replace_tables``.
+#: moves to ``Frame.replace_tables``. The last seven were added by
+#: microcosm#1754.
 _ALLOWED_TABLE_REBUILDS = {
     "acs_local_hours._with_person",
     "acs_local_immigration.with_acs_local_immigration_inputs",
@@ -115,6 +120,13 @@ _ALLOWED_TABLE_REBUILDS = {
     "acs_local_ssi_medicaid_take_up._with_person",
     "acs_local_take_up.with_acs_local_take_up_inputs",
     "acs_local_work_disability.map_acs_local_work_disability_inputs",
+    "acs_local_aca_take_up._with_tax_unit",
+    "acs_local_coverage_anchors.with_acs_local_coverage_anchors",
+    "acs_local_group_quarters_housing.with_acs_local_group_quarters_housing",
+    "acs_local_se_health_premiums.with_acs_local_se_health_premiums",
+    "acs_local_status_inputs.map_acs_local_status_inputs",
+    "acs_local_voluntary_filing.with_acs_local_voluntary_filing",
+    "acs_local_weeks_deferrals._with_person",
 }
 
 

@@ -39,7 +39,7 @@ _TEST_PATHS = paths_for("microcosm-build")
 
 COUNTRY_PACKAGE_ROOT = _TEST_PATHS.package / "src/microcosm/build"
 GOLDEN_ROOT = _TEST_PATHS.tests / "golden"
-GOLDEN_COUNTRIES = ("am", "be", "nz")
+GOLDEN_COUNTRIES = ("am", "be", "ca", "nz")
 FORBIDDEN_TARGET_VALUE_KEYS = {"value", "values", "observed", "observed_value"}
 
 
@@ -56,7 +56,10 @@ def _loaded_spec_summary(country: str) -> dict[str, object]:
             reference.name for reference in spec.target_references
         ],
         "gate_ids": [gate.id for gate in spec.gates.gates],
-        "release": {
+        # Canada's TRANSPORT package (d3930) declares no release contract.
+        "release": None
+        if spec.release_contract is None
+        else {
             "builder": spec.release_contract.builder,
             "artifact_repo": spec.release_contract.artifact_repo,
             "staging_repo": spec.release_contract.staging_repo,

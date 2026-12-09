@@ -59,7 +59,7 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # The US runtime stage functions building their results without
     # copying every table move the attested us_runtime modules' bytes again.
     assert first.spec_sha256 == (
-        "3213b1e13b97989326a89de6828ab1d48dea9a7a1c46a6d3d9fa098acd0f54e4"
+        "2b311065e4af9f65ff420793c29ba7c4f38ea61062d761ad83bf4be5f084a3f6"
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

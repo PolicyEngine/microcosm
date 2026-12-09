@@ -506,7 +506,7 @@
       "sample_fraction": 1.0,
       "batch_band": "up_to_2000",
       "pooled": true,
-      "unmeasured": "No full-size certification has run pooled post-export scoring and reported it yet: the 27 November 2026 certification scored the written H5 serially. A reading needs the build's stage figures (tracker task 1.8 \u00b7 2) and scoring progress that reports the pool's workers (tracker task 2.6 \u00b7 1). Until one reports, the planner keeps its own setting for post-export scoring.",
+      "unmeasured": "No full-size certification has run pooled post-export scoring and reported it yet: the 27 November 2026 certification scored the written H5 serially. A reading needs the build's stage figures (tracker task 1.8 \u00b7 2) and scoring progress that reports the pool's workers (tracker task 2.6 \u00b7 1). Until one reports, the pooled-stage planner plans post-export scoring with its interim figures (tracker decision 1.4 \u00b7 6).",
       "readings": []
     },
     {
@@ -516,7 +516,7 @@
       "sample_fraction": 1.0,
       "batch_band": "over_2000",
       "pooled": true,
-      "unmeasured": "No full-size certification has run pooled post-export scoring and reported it yet: the 27 November 2026 certification scored the written H5 serially. A reading needs the build's stage figures (tracker task 1.8 \u00b7 2) and scoring progress that reports the pool's workers (tracker task 2.6 \u00b7 1). Until one reports, the planner keeps its own setting for post-export scoring.",
+      "unmeasured": "No full-size certification has run pooled post-export scoring and reported it yet: the 27 November 2026 certification scored the written H5 serially. A reading needs the build's stage figures (tracker task 1.8 \u00b7 2) and scoring progress that reports the pool's workers (tracker task 2.6 \u00b7 1). Until one reports, the pooled-stage planner plans post-export scoring with its interim figures (tracker decision 1.4 \u00b7 6).",
       "readings": []
     },
     {
