@@ -1315,17 +1315,31 @@ The other options are the full build's.
   matches every person of the file by `PERIDNUM`, so it needs the whole file)
   and after the relationship recode. The PUF, the ACS and the other donor
   files stay whole.
-- **Unit and count.** The draw's unit is the Census household (`H_SEQ`), which
-  enters with every one of its persons. A year of N households keeps
-  `min(N, max(2, floor(fraction * N)))`, the base sampler's count rule.
-- **Draw.** `numpy.random.default_rng((seed, year))` chooses that many of the
-  year's sorted household IDs without replacement, so a year's draw depends
-  only on its file, the seed and the year.
+- **Unit.** The Census household (`H_SEQ`), which enters with every one of
+  its persons.
+- **Households kept whatever the draw.** Within each year, the release
+  sampler's two rules, at its defaults, keep households by seven
+  Census-reported amounts: wages (`WSAL_VAL`), self-employment (`SEMP_VAL`),
+  interest (`INT_VAL`), dividends (`DIV_VAL`), capital gains (`CAP_VAL`),
+  rent (`RNT_VAL`) and farm income (`FRSE_VAL`). When fewer than 30 of an
+  amount's holders would be drawn, every holder is kept. A holder whose
+  weighted amount (its weight times the sum of its persons' absolute values)
+  is at least twice what one drawn holder stands for is kept, and that rule
+  repeats on the other holders until none qualifies. Kept households enter at
+  their own weight. The base build later ranks tax units by these amounts to
+  give them PUF tax detail, so a draw must not miss the largest ones. A
+  sampled year without one of the seven columns is refused.
+- **Count and draw.** Of a year's N other households,
+  `min(N, max(2, floor(fraction * N)))` are drawn, the base sampler's count
+  rule. `numpy.random.default_rng((seed, year))` chooses them from their
+  sorted household IDs without replacement, so a year's draw depends only on
+  its file, the seed and the year.
 - **Weights.** Every drawn household's `HSUP_WGT` is multiplied by one factor
-  per year, so the year's weighted person count equals the whole file's. The
-  pool then scales each year to the anchor year's weighted person count times
-  the year's share, so every year's scale, and the pooled population, equal
-  the full build's. A draw whose households all weigh 0 is refused.
+  per year, so the drawn households carry the weighted person count of the
+  households not kept, and the year's equals the whole file's. The pool then
+  scales each year to the anchor year's weighted person count times the
+  year's share, so every year's scale, and the pooled population, equal the
+  full build's. A draw whose households all weigh 0 is refused.
 - **Options.** `--asec-sample-fraction` is above 0 and below 1.
   `--asec-sample-seed` (default 0) is separate from `--seed`, so the sample
   can change without changing the models' random numbers. Both are refused
@@ -1333,10 +1347,11 @@ The other options are the full build's.
   `--asec-max-households`, which keeps each year's first households in file
   order. A seed without a fraction is refused.
 - **Records.** Each pooled year's entry in the pool metadata holds a `sample`
-  record (the fraction and seed, the year's household, person and weighted
-  person counts, the drawn ones, the weight factor and the SHA-256 of the
-  drawn household IDs), and each year in the source receipt names the
-  fraction and seed. The run config locked in a `--checkpoint-dir` holds
+  record: the fraction and seed; the year's household, person and weighted
+  person counts; the kept (`certainty_*`) and drawn ones, with the SHA-256 of
+  each list of household IDs; the weight factor; and, for each amount, its
+  holders and the households each rule kept. Each year in the source receipt
+  names the fraction and seed. The run config locked in a `--checkpoint-dir` holds
   `asec_sample`, so a sampled build's checkpoints never resume as a full
   build's, nor a full build's as a sampled one's. The resource plan records
   `sample` with the fraction. Every stage process gets both options.
@@ -1345,10 +1360,12 @@ The other options are the full build's.
   after the H5 and its summary are written, it is replaced by the complete
   receipt (receipt `kind` `us_base_build_asec_household_sample`). It names
   each ASEC file (path, SHA-256, households, persons, weighted persons), the
-  PUF, its source-year CSV and the ACS (path and SHA-256), the draw's rules,
-  each year's draw record under `strata`, the drawn Census households
-  (`selection.source_households`) and persons, the base households in the H5
-  (`selection.households`), and the H5 (path, SHA-256, size). A full build
+  PUF, its source-year CSV and the ACS (path and SHA-256), the rules (named as
+  the base sampler's receipt names its own), each year's record under
+  `strata`, the Census households in the sample (`selection.source_households`,
+  split into `certainty_source_households` and `drawn_source_households`) and
+  their persons, the base households in the H5 (`selection.households`), and
+  the H5 (path, SHA-256, size). A full build
   into the same `--out` removes a receipt of this kind naming its H5, and
   leaves any other.
 

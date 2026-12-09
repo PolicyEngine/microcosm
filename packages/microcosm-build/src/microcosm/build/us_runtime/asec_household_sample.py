@@ -13,18 +13,30 @@ with :func:`draw_asec_households`:
   matches every person of the file by exact ``PERIDNUM``, and after the
   relationship recode. Only the ASEC years are sampled: the PUF, the ACS and
   the other donor files stay whole.
-- **Unit.** The Census household (``H_SEQ``): a drawn household enters with
-  every one of its persons.
-- **Count.** :data:`COUNT_RULE`, the release's samplers' rule
-  (``tools/sample_us_base_households.py``) applied to a year's households.
+- **Unit.** The Census household (``H_SEQ``): a household in the sample
+  enters with every one of its persons.
+- **Households kept whatever the draw** (tracker task 2.7 · 1's decision,
+  question 1, answer (b)). The release sampler's two rules
+  (``tools/sample_us_export_households.py``, at its defaults), applied within
+  the year to each Census-reported amount of
+  :data:`ASEC_HOUSEHOLD_SAMPLE_AMOUNT_COLUMNS`: :data:`CERTAINTY_RULE` keeps
+  every household holding an amount too few households hold for a draw to
+  catch, and :data:`SIZE_CERTAINTY_RULE` every household holding a large
+  share of an amount's weighted total. Kept households enter at their own
+  weight. The base build later ranks tax units by these amounts to give
+  them PUF tax detail, so the largest Census-reported amounts are the ones a
+  draw must not miss.
+- **Count.** :data:`NONCERTAINTY_COUNT_RULE`, the release samplers' rule,
+  applied to the year's other households.
 - **Draw.** :data:`DRAW_RULE`: one ``numpy.random.default_rng((seed, year))``
-  stream per year over the year's sorted household IDs, so a year's draw
-  depends only on its file, the seed and the year, not on the other years
-  pooled or the file's row order.
+  stream per year over the sorted IDs of the year's other households, so a
+  year's draw depends only on its file, the seed and the year, not on the
+  other years pooled or the file's row order.
 - **Weights.** :data:`WEIGHT_RULE`: every drawn household's ``HSUP_WGT`` is
-  multiplied by one factor per year, so the year's weighted person count
-  (each person at its household's weight) equals the whole file's. The pool
-  then scales each year to the anchor year's weighted person count times the
+  multiplied by one factor per year, so the drawn households carry the
+  weighted person count (each person at its household's weight) of the
+  households not kept, and the year's equals the whole file's. The pool then
+  scales each year to the anchor year's weighted person count times the
   year's share, so with this factor every year's scale, and the pooled
   population, equal the full build's.
 
@@ -36,8 +48,10 @@ it writes beside the base H5 as :data:`ASEC_HOUSEHOLD_SAMPLE_RECEIPT_FILENAME`
 since it names the raw inputs where the release sampler's receipt names a
 full base, and keeps the release sampler's paths for the fields the release
 reads: ``design.fraction``, ``design.seed``, ``selection.households`` (base
-households in the H5), ``selection.source_households`` (drawn Census
-households), ``output.path`` and ``output.sha256``.
+households in the H5), ``selection.source_households`` (Census households in
+the sample, kept and drawn), ``output.path`` and ``output.sha256``. Where the
+two receipts record the same thing, such as the kept (``certainty``)
+households and the rules, they use the same names.
 """
 
 from __future__ import annotations
@@ -56,9 +70,12 @@ import pandas as pd
 from microcosm.build.artifact_files import materialize_bytes
 
 __all__ = [
+    "ASEC_HOUSEHOLD_SAMPLE_AMOUNT_COLUMNS",
+    "ASEC_HOUSEHOLD_SAMPLE_CERTAINTY_THRESHOLD",
     "ASEC_HOUSEHOLD_SAMPLE_RECEIPT_FILENAME",
     "ASEC_HOUSEHOLD_SAMPLE_RECEIPT_KIND",
     "ASEC_HOUSEHOLD_SAMPLE_RECEIPT_SCHEMA_VERSION",
+    "ASEC_HOUSEHOLD_SAMPLE_SIZE_CERTAINTY_MULTIPLIER",
     "ASEC_HOUSEHOLD_SAMPLE_TOOL",
     "AsecHouseholdSample",
     "asec_household_sample_count",
@@ -77,10 +94,23 @@ ASEC_HOUSEHOLD_SAMPLE_RECEIPT_SCHEMA_VERSION = 1
 #: base H5 (``_base_sample_receipt_beside``), as for the release sampler's.
 ASEC_HOUSEHOLD_SAMPLE_RECEIPT_FILENAME = "sample_receipt.json"
 ASEC_HOUSEHOLD_SAMPLE_TOOL = "tools/build_us_puf_support_base.py"
-# Placeholders for the keep rules (tracker task 2.7 · 1's decision).
-ASEC_HOUSEHOLD_SAMPLE_AMOUNT_COLUMNS: dict[str, str] = {}
-ASEC_HOUSEHOLD_SAMPLE_CERTAINTY_THRESHOLD = 0.0
-ASEC_HOUSEHOLD_SAMPLE_SIZE_CERTAINTY_MULTIPLIER = 0.0
+#: The Census-reported amounts the keep rules read, by the raw ASEC person
+#: column the base build later reads each from (``cps_carried``). The base
+#: splits dividends and capital gains and takes a fixed share of interest,
+#: each by a constant fraction, so the households kept are the same.
+ASEC_HOUSEHOLD_SAMPLE_AMOUNT_COLUMNS: dict[str, str] = {
+    "wages": "WSAL_VAL",
+    "self_employment": "SEMP_VAL",
+    "interest": "INT_VAL",
+    "dividends": "DIV_VAL",
+    "capital_gains": "CAP_VAL",
+    "rent": "RNT_VAL",
+    "farm": "FRSE_VAL",
+}
+#: The release sampler's defaults (``DEFAULT_CERTAINTY_THRESHOLD`` and
+#: ``DEFAULT_SIZE_CERTAINTY_MULTIPLIER`` in tools/sample_us_export_households.py).
+ASEC_HOUSEHOLD_SAMPLE_CERTAINTY_THRESHOLD = 30.0
+ASEC_HOUSEHOLD_SAMPLE_SIZE_CERTAINTY_MULTIPLIER = 2.0
 
 UNIT_RULE = (
     "the draw's unit is the Census household (H_SEQ) of one pooled ASEC "
@@ -92,18 +122,34 @@ GROUP_RULE = (
     "relationship recode; the PUF, the ACS and the other donor files are not "
     "sampled"
 )
-COUNT_RULE = (
-    "min(N, max(2, floor(fraction * N))) of a year's N households (N when N < 2)"
+CERTAINTY_RULE = (
+    "within a year, an amount's carriers are the households in which a person "
+    "has a nonzero value of its column (missing counts as 0); every carrier of "
+    "an amount with 0 < fraction * carriers < certainty_threshold is a "
+    "certainty household"
+)
+SIZE_CERTAINTY_RULE = (
+    "within a year, a household's mass in an amount is its HSUP_WGT times the "
+    "sum of its persons' absolute values of the column; amount by amount, "
+    "every carrier with mass >= size_certainty_multiplier * residual mass / "
+    "max(fraction * residual carriers, 1) is a certainty household, repeated "
+    "on the rest until none qualifies"
+)
+NONCERTAINTY_COUNT_RULE = (
+    "min(N, max(2, floor(fraction * N))) of a year's N non-certainty "
+    "households (N when N < 2)"
 )
 DRAW_RULE = (
-    "numpy.random.default_rng((seed, year)).choice(the year's sorted H_SEQ, "
-    "count, replace=False); a year that keeps every household consumes no draws"
+    "numpy.random.default_rng((seed, year)).choice(the sorted H_SEQ of the "
+    "year's non-certainty households, count, replace=False); a year that takes "
+    "every non-certainty household consumes no draws"
 )
 WEIGHT_RULE = (
-    "every drawn household's HSUP_WGT is multiplied by P / p, P the year's "
-    "weighted person count over the whole file and p the drawn households' "
-    "(each person at its household's HSUP_WGT), so the year's weighted "
-    "person count equals the whole file's"
+    "certainty households keep their HSUP_WGT; every drawn household's "
+    "HSUP_WGT is multiplied by E / e, E the weighted person count of the "
+    "year's non-certainty households and e the drawn households' (each person "
+    "at its household's HSUP_WGT), so the year's weighted person count equals "
+    "the whole file's"
 )
 
 
@@ -160,11 +206,90 @@ class AsecHouseholdSample:
 
 
 def asec_household_sample_count(households: int, fraction: float) -> int:
-    """How many of a year's ``households`` the draw keeps (:data:`COUNT_RULE`)."""
+    """How many of a year's non-certainty ``households`` the draw takes
+    (:data:`NONCERTAINTY_COUNT_RULE`)."""
 
     if households < 2:
         return int(households)
     return min(households, max(2, math.floor(fraction * households)))
+
+
+def _size_certainty(mass: np.ndarray, fraction: float) -> np.ndarray:
+    """Households :data:`SIZE_CERTAINTY_RULE` keeps for one amount."""
+
+    residual = mass > 0.0
+    certain = np.zeros(len(mass), dtype=bool)
+    while residual.any():
+        expected = fraction * int(residual.sum())
+        cutoff = (
+            ASEC_HOUSEHOLD_SAMPLE_SIZE_CERTAINTY_MULTIPLIER
+            * float(mass[residual].sum())
+            / max(expected, 1.0)
+        )
+        large = residual & (mass >= cutoff)
+        if not large.any():
+            break
+        certain |= large
+        residual &= ~large
+    return certain
+
+
+def _certainty_households(
+    person: pd.DataFrame,
+    *,
+    positions: np.ndarray,
+    weights: np.ndarray,
+    fraction: float,
+    year: int,
+) -> tuple[np.ndarray, dict[str, dict[str, object]]]:
+    """The year's certainty households, and a record per amount.
+
+    ``positions`` gives each person's household position in the sorted
+    household IDs and ``weights`` those households' ``HSUP_WGT``. Refuses a
+    person table without one of the amount columns, since the rules could
+    not then see that amount's carriers.
+    """
+
+    missing = [
+        column
+        for column in ASEC_HOUSEHOLD_SAMPLE_AMOUNT_COLUMNS.values()
+        if column not in person.columns
+    ]
+    if missing:
+        raise ValueError(
+            f"ASEC {year}'s person table lacks the Census-reported amount "
+            f"column(s) {missing}: a household sample keeps every household the "
+            "release sampler's rules keep on those amounts, and could not see "
+            "their carriers."
+        )
+    certain = np.zeros(len(weights), dtype=bool)
+    amounts: dict[str, dict[str, object]] = {}
+    for name, column in ASEC_HOUSEHOLD_SAMPLE_AMOUNT_COLUMNS.items():
+        values = (
+            pd.to_numeric(person[column], errors="coerce")
+            .fillna(0.0)
+            .to_numpy(dtype=np.float64)
+        )
+        held = np.zeros(len(weights), dtype=np.float64)
+        np.add.at(held, positions, np.abs(values))
+        carriers = held > 0.0
+        carrier_count = int(carriers.sum())
+        expected = fraction * carrier_count
+        rare = bool(
+            carrier_count > 0 and expected < ASEC_HOUSEHOLD_SAMPLE_CERTAINTY_THRESHOLD
+        )
+        by_size = _size_certainty(held * weights, fraction)
+        kept = by_size | carriers if rare else by_size
+        certain |= kept
+        amounts[name] = {
+            "column": column,
+            "carriers": carrier_count,
+            "expected_drawn_carriers": expected,
+            "rare": rare,
+            "size_certainty_households": int(by_size.sum()),
+            "certainty_households": int(kept.sum()),
+        }
+    return certain, amounts
 
 
 def draw_asec_households(
@@ -175,18 +300,19 @@ def draw_asec_households(
     sample: AsecHouseholdSample,
     weight_scale: float,
 ) -> tuple[pd.DataFrame, pd.DataFrame, dict[str, Any]]:
-    """One ASEC year's drawn households, their persons, and the draw's record.
+    """One ASEC year's sampled households, their persons, and the record.
 
     ``household`` and ``person`` are the year's whole tables, after the
-    Census person columns are restored. Returns the drawn households, with
-    ``HSUP_WGT`` scaled by :data:`WEIGHT_RULE`'s factor, their persons in file
+    Census person columns are restored. Returns the certainty households at
+    their own ``HSUP_WGT`` and the drawn households with ``HSUP_WGT`` scaled
+    by :data:`WEIGHT_RULE`'s factor, in file order, their persons in file
     order, and the record the pool metadata keeps for the year. Weighted
     person counts in the record are in the pool's units (``HSUP_WGT`` times
     ``weight_scale``).
 
     Refuses a household table that repeats an ``H_SEQ``, a person whose
-    household is not in it, and a draw whose households weigh 0 while the
-    file does not.
+    household is not in it, a person table without an amount column, and a
+    draw whose households weigh 0 while the non-certainty households do not.
     """
 
     household_ids = household["H_SEQ"]
@@ -207,42 +333,69 @@ def draw_asec_households(
         pd.to_numeric(household["HSUP_WGT"], errors="coerce").fillna(0.0).astype(float)
     )
     weight_by_id = pd.Series(weights.to_numpy(), index=household_ids.to_numpy())
-    person_weights = person["PH_SEQ"].map(weight_by_id).astype(float)
+    person_weights = person["PH_SEQ"].map(weight_by_id).astype(float).to_numpy()
 
+    # Work in household-ID order, so nothing depends on the file's row order.
     sorted_ids = np.sort(household_ids.to_numpy())
-    count = asec_household_sample_count(len(sorted_ids), sample.fraction)
-    if count == len(sorted_ids):
-        drawn_ids = sorted_ids
+    positions = pd.Index(sorted_ids).get_indexer(person["PH_SEQ"].to_numpy())
+    certain, amounts = _certainty_households(
+        person,
+        positions=positions,
+        weights=weight_by_id.reindex(sorted_ids).to_numpy(dtype=np.float64),
+        fraction=sample.fraction,
+        year=year,
+    )
+    certainty_ids = sorted_ids[certain]
+    eligible_ids = sorted_ids[~certain]
+    count = asec_household_sample_count(len(eligible_ids), sample.fraction)
+    if count == len(eligible_ids):
+        drawn_ids = eligible_ids
     else:
         rng = np.random.default_rng((sample.seed, int(year)))
-        drawn_ids = np.sort(rng.choice(sorted_ids, size=count, replace=False))
-    drawn_households = household_ids.isin(drawn_ids).to_numpy()
-    drawn_persons = person["PH_SEQ"].isin(drawn_ids).to_numpy()
+        drawn_ids = np.sort(rng.choice(eligible_ids, size=count, replace=False))
 
+    certain_persons = person["PH_SEQ"].isin(certainty_ids).to_numpy()
+    drawn_persons = person["PH_SEQ"].isin(drawn_ids).to_numpy()
     whole_weight = float(person_weights.sum())
+    certainty_weight = float(person_weights[certain_persons].sum())
+    eligible_weight = float(person_weights[~certain_persons].sum())
     drawn_weight = float(person_weights[drawn_persons].sum())
-    if whole_weight > 0.0 and drawn_weight <= 0.0:
+    if eligible_weight > 0.0 and drawn_weight <= 0.0:
         raise ValueError(
             f"ASEC {year}'s {count} drawn household(s) weigh 0 against "
-            f"{whole_weight * weight_scale:,.3f} weighted persons in the whole "
-            "file, so their weights cannot be scaled up to it. Raise the "
-            "fraction or change the seed."
+            f"{eligible_weight * weight_scale:,.3f} weighted persons in the "
+            "households not kept whatever the draw, so their weights cannot "
+            "be scaled up to them. Raise the fraction or change the seed."
         )
-    factor = whole_weight / drawn_weight if whole_weight > 0.0 else 1.0
+    factor = eligible_weight / drawn_weight if eligible_weight > 0.0 else 1.0
 
-    sampled_household = household.loc[drawn_households].copy()
-    sampled_household["HSUP_WGT"] = weights.loc[drawn_households] * factor
-    sampled_person = person.loc[drawn_persons].copy()
+    certain_households = household_ids.isin(certainty_ids).to_numpy()
+    drawn_households = household_ids.isin(drawn_ids).to_numpy()
+    sampled = certain_households | drawn_households
+    sampled_household = household.loc[sampled].copy()
+    sampled_household["HSUP_WGT"] = np.where(
+        drawn_households[sampled],
+        weights.to_numpy()[sampled] * factor,
+        weights.to_numpy()[sampled],
+    )
+    sampled_person = person.loc[certain_persons | drawn_persons].copy()
     record: dict[str, Any] = {
         **sample.record(),
         "households": int(len(sorted_ids)),
         "persons": int(len(person)),
+        "weighted_persons": whole_weight * weight_scale,
+        "certainty_households": int(len(certainty_ids)),
+        "certainty_persons": int(certain_persons.sum()),
+        "certainty_weighted_persons": certainty_weight * weight_scale,
+        "certainty_household_ids_sha256": _ids_sha256(certainty_ids),
+        "eligible_households": int(len(eligible_ids)),
+        "eligible_weighted_persons": eligible_weight * weight_scale,
         "drawn_households": int(len(drawn_ids)),
         "drawn_persons": int(drawn_persons.sum()),
-        "weighted_persons": whole_weight * weight_scale,
         "drawn_weighted_persons": drawn_weight * weight_scale,
         "weight_factor": factor,
         "drawn_household_ids_sha256": _ids_sha256(drawn_ids),
+        "amounts": amounts,
     }
     return sampled_household, sampled_person, record
 
@@ -253,7 +406,12 @@ def _design(sample: AsecHouseholdSample) -> dict[str, object]:
         "unit_rule": UNIT_RULE,
         **sample.record(),
         "group_rule": GROUP_RULE,
-        "count_rule": COUNT_RULE,
+        "amounts": dict(ASEC_HOUSEHOLD_SAMPLE_AMOUNT_COLUMNS),
+        "certainty_threshold": ASEC_HOUSEHOLD_SAMPLE_CERTAINTY_THRESHOLD,
+        "certainty_rule": CERTAINTY_RULE,
+        "size_certainty_multiplier": ASEC_HOUSEHOLD_SAMPLE_SIZE_CERTAINTY_MULTIPLIER,
+        "size_certainty_rule": SIZE_CERTAINTY_RULE,
+        "noncertainty_count_rule": NONCERTAINTY_COUNT_RULE,
         "draw_rule": DRAW_RULE,
         "weight_rule": WEIGHT_RULE,
     }
@@ -339,6 +497,12 @@ def asec_household_sample_receipt(
                 "weighted_persons": record["weighted_persons"],
             }
         )
+    certainty_households = sum(
+        int(record["certainty_households"]) for record in records.values()
+    )
+    drawn_households = sum(
+        int(record["drawn_households"]) for record in records.values()
+    )
     return {
         "kind": ASEC_HOUSEHOLD_SAMPLE_RECEIPT_KIND,
         "schema_version": ASEC_HOUSEHOLD_SAMPLE_RECEIPT_SCHEMA_VERSION,
@@ -351,10 +515,13 @@ def asec_household_sample_receipt(
         "design": _design(sample),
         "strata": strata,
         "selection": {
-            "source_households": sum(
-                int(record["drawn_households"]) for record in records.values()
+            "source_households": certainty_households + drawn_households,
+            "certainty_source_households": certainty_households,
+            "drawn_source_households": drawn_households,
+            "persons": sum(
+                int(record["certainty_persons"]) + int(record["drawn_persons"])
+                for record in records.values()
             ),
-            "persons": sum(int(record["drawn_persons"]) for record in records.values()),
             "households": int(households),
         },
         "output": {
