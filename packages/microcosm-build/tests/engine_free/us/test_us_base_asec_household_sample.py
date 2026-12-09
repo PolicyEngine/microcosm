@@ -618,6 +618,14 @@ def _parse_refusal(builder, argv: list[str], capsys) -> str:
     return ""
 
 
+def _error_message(refusal: str) -> str:
+    """argparse's error message alone, without the usage text, which names
+    every option."""
+
+    assert "error:" in refusal, refusal
+    return refusal.rsplit("error:", 1)[1]
+
+
 def test_the_base_build_takes_a_sample_fraction_and_seed(tmp_path: Path) -> None:
     builder = _tool("build_us_puf_support_base.py")
 
@@ -670,8 +678,8 @@ def test_the_base_build_refuses_a_sample_it_cannot_draw(tmp_path: Path, capsys) 
         ),
     )
     for argv, named in refusals:
-        refusal = _parse_refusal(builder, argv, capsys)
-        assert named in refusal, argv
+        message = _error_message(_parse_refusal(builder, argv, capsys))
+        assert named in message, (argv, message)
 
 
 def test_every_pooled_year_carries_the_sample(
@@ -1068,6 +1076,50 @@ def test_a_full_build_removes_an_earlier_sampled_builds_receipt(
         receipt_path.write_text(json.dumps(kept))
         builder._write_asec_household_sample_receipt(full_args, summary)
         assert json.loads(receipt_path.read_text()) == kept
+
+
+def test_a_sampled_build_refuses_an_out_holding_another_samples_receipt(
+    tmp_path: Path, capsys
+) -> None:
+    """One receipt file serves a whole --out, and the release finds a
+    sample only by a receipt there naming it. A sampled build for another
+    target year, or beside the base sampler's sample, would replace that
+    receipt and leave the other sample to run as a full build."""
+
+    builder = _tool("build_us_puf_support_base.py")
+    summary = _sampled_summary(tmp_path, b"sampled 2024 base")
+    builder._write_asec_household_sample_receipt(_sampled_args(tmp_path), summary)
+    receipt_path = tmp_path / "out" / ASEC_HOUSEHOLD_SAMPLE_RECEIPT_FILENAME
+    before = receipt_path.read_bytes()
+    later_year = SimpleNamespace(
+        out=tmp_path / "out",
+        target_year=2025,
+        asec_sample_fraction=0.05,
+        asec_sample_seed=None,
+    )
+    later_h5 = tmp_path / "out" / "base_populace_us_2025_puf_support.h5"
+
+    with pytest.raises(ValueError, match="another --out"):
+        builder._reset_asec_household_sample_receipt(later_year, later_h5)
+    assert receipt_path.read_bytes() == before
+
+    # The parser refuses such an --out before the build starts.
+    other = tmp_path / "out" / "base_sampler_sample.h5"
+    other.write_bytes(b"base sampler's sample")
+    receipt_path.write_text(
+        json.dumps({"kind": _RELEASE_SAMPLER_KIND, "output": {"path": str(other)}})
+    )
+    message = _error_message(
+        _parse_refusal(
+            builder, _base_argv(tmp_path, "--asec-sample-fraction", "0.05"), capsys
+        )
+    )
+    assert str(receipt_path) in message
+
+    # A receipt naming a file no longer there holds nothing.
+    other.unlink()
+    builder._reset_asec_household_sample_receipt(later_year, later_h5)
+    assert json.loads(receipt_path.read_text())["output"]["path"] == str(later_h5)
 
 
 def _full_args(tmp_path: Path) -> SimpleNamespace:
