@@ -2314,13 +2314,19 @@ def test_version_3_parses_each_offered_value_and_is_built_on_version_1():
             **CHOICES,
             "zero_rent_in_rented_tenure": value,
         }
-    # The unknown-version refusal lists every declared pair, version 3 now
-    # among them.
-    with pytest.raises(
-        ValueError, match=re.escape("('populace-us-cps-asec', 3)]")
-    ) as unknown:
-        parse_donor_profile(_canonical(_with(BASE, 4, "version")))
-    assert "version 4" in str(unknown.value)
+    # The unknown-version and unknown-name refusals list every declared pair,
+    # version 3 now among them, in full.
+    declared = (
+        "declared: [('populace-us-cps-asec', 1), ('populace-us-cps-asec', 2), "
+        "('populace-us-cps-asec', 3)]."
+    )
+    for document, unknown in (
+        (_with(BASE, 4, "version"), "'populace-us-cps-asec' version 4"),
+        (_with(BASE, "populace-us", "profile"), "'populace-us' version 1"),
+    ):
+        with pytest.raises(ValueError) as refusal:
+            parse_donor_profile(_canonical(document))
+        assert str(refusal.value) == f"Unknown donor profile {unknown}; {declared}"
 
 
 @pytest.mark.parametrize(
@@ -2403,6 +2409,116 @@ def test_keep_zero_gives_the_version_1_frame_and_record_plus_counts(donor, value
         v1_tables["household"],
         weights[v3_tables["household"]["household_id"]].to_numpy(dtype=np.float64),
     )
+
+
+def _oracle_enrollment(age, code, choices):
+    """Version 2's ``education_enrollment``, worked out independently of the
+    module's code from the age bands and code map its documentation states."""
+    if age >= 16:
+        return {
+            0: "not_enrolled",
+            1: choices["school_enrollment_high_school"],
+            2: choices["school_enrollment_college"],
+        }[code]
+    if choices["school_enrollment_under_16"] == "not_enrolled" or age <= 2:
+        return "not_enrolled"
+    if age <= 5:
+        return "early_childhood"
+    if age <= 11:
+        return "primary"
+    return "lower_secondary"
+
+
+@PROPERTY
+@given(
+    donor=_renting_donors(),
+    value=st.sampled_from(OFFERED["assisted_renter_tenure"]),
+    school=st.tuples(*(st.sampled_from(values) for values in SCHOOL_OFFERED.values())),
+    data=st.data(),
+)
+def test_version_2_on_drawn_donors_matches_its_oracle_without_payer_zeros(
+    donor, value, school, data
+):
+    """P2's drawn-donor half (the frozen toy pairs live in the build
+    package): on the donors the fill tests draw, version 2 stages the
+    oracle's tenure, rent and enrollment, gives version 1's household frame
+    bit for bit and version 1's person frame plus enrollment, and its record
+    is version 1's plus ``education_enrollment``, with no ``payer_zeros``
+    key. Its zero rents stay zero."""
+    households, units, persons, order = donor
+    n_persons = len(persons)
+    persons = persons.assign(
+        age=data.draw(
+            st.lists(
+                st.integers(0, 20) | st.integers(21, 90),
+                min_size=n_persons,
+                max_size=n_persons,
+            )
+        ),
+        A_HSCOL=data.draw(
+            st.lists(st.sampled_from([0, 1, 2]), min_size=n_persons, max_size=n_persons)
+        ),
+    )
+    choices = dict(zip(SCHOOL_OFFERED, school, strict=True))
+    v1_tables, v1 = _stage(
+        households,
+        units,
+        persons,
+        _profile("f" * 64, assisted_renter_tenure=value),
+        order,
+    )
+    v2_tables, v2 = _stage(
+        households,
+        units,
+        persons,
+        _profile("f" * 64, version=2, assisted_renter_tenure=value, **choices),
+        order,
+    )
+    assert "payer_zeros" not in v1
+    assert "payer_zeros" not in v2
+    household = v2_tables["household"]
+    assert _frame_bits(household) == _frame_bits(v1_tables["household"])
+    tenure_by_id = {
+        row.household_id: _oracle_tenure(row, units, value)
+        for row in households.itertuples()
+    }
+    by_id = households.set_index("household_id")
+    assert household["tenure"].tolist() == [
+        tenure_by_id[i] for i in household["household_id"]
+    ]
+    assert _float_bits(household["rent"]) == _float_bits(
+        [
+            by_id.rent[i] if tenure_by_id[i] in RENTED_TENURES else 0.0
+            for i in household["household_id"]
+        ]
+    )
+    person = v2_tables["person"]
+    assert _frame_bits(person.drop(columns="education_enrollment")) == _frame_bits(
+        v1_tables["person"]
+    )
+    by_person = persons.set_index("person_id")
+    expected = [
+        _oracle_enrollment(int(by_person.age[i]), int(by_person.A_HSCOL[i]), choices)
+        for i in person["person_id"]
+    ]
+    assert person["education_enrollment"].tolist() == expected
+    assert [key for key in v2 if key != "education_enrollment"] == list(v1)
+    assert {
+        k: v for k, v in v2.items() if k not in {*DECLARED_ONLY, "education_enrollment"}
+    } == {k: v for k, v in v1.items() if k not in DECLARED_ONLY}
+    assert (v2["version"], v2["choices"]) == (
+        2,
+        {**CHOICES, "assisted_renter_tenure": value, **choices},
+    )
+    under_16 = persons["age"] < 16
+    assert v2["education_enrollment"] == {
+        "source_column": "A_HSCOL",
+        "count_by_enrollment": {
+            enrollment: expected.count(enrollment) for enrollment in ENROLLMENT_DOMAIN
+        },
+        "under_16_persons": int(under_16.sum()),
+        "under_16_codes_replaced": int((under_16 & (persons["A_HSCOL"] != 0)).sum()),
+    }
 
 
 @PROPERTY
@@ -2690,7 +2806,8 @@ def test_fixed_picks_use_the_unweighted_pool_and_skip_conflicting_renters():
     """P11 and P22 on fixed rows. The picks follow from each recipient's
     seed (P21 pins seeds) and the pool sorted by amount: 100 to 600 at
     positions 0 to 5. A pool weighted by design weight would give 21, 22 and
-    23 the 100 rent, and an index off by one would shift every pick."""
+    23 the 100 rent, and an index off by one would shift every pick below
+    the top."""
     households, units, persons = _spec_tables(FIXED_ROWS)
     tables, record = _stage3(households, units, persons, _v3(FILL))
     household = tables["household"]
@@ -2889,6 +3006,39 @@ def test_a_fill_without_a_rent_column_refuses_and_keep_zero_records_it_absent():
     assert record["payer_zeros"]["mortgage_interest"]["choice"] == "not_offered"
 
 
+def test_a_negative_zero_rent_counts_as_a_zero():
+    """A rent of -0.0 in a rented tenure equals 0.0, as ``tenure_wins``
+    reads it: ``keep_zero`` keeps its bits and counts it, and the fill fills
+    it like any other zero."""
+    rows = [
+        (10, "RENTED", "RENTER", False, 80.0, 0.0, 1.0),
+        (20, "RENTED", "RENTER", False, -0.0, 0.0, 1.0),
+        (30, "RENTED", "RENTER", False, 0.0, 0.0, 1.0),
+    ]
+    ids = [10, 20, 30]
+    kept_tables, kept = _stage3(*_spec_tables(rows), _v3("keep_zero"))
+    assert _rent_bits_by_id(kept_tables) == dict(
+        zip(ids, _float_bits([80.0, -0.0, 0.0]), strict=True)
+    )
+    rent = kept["payer_zeros"]["rent"]
+    assert (
+        rent["zero_households"],
+        rent["pool_households"],
+        rent["zero_households_after"],
+    ) == (2, 1, 2)
+    filled_tables, filled = _stage3(*_spec_tables(rows), _v3(FILL))
+    assert _rent_bits_by_id(filled_tables) == dict(
+        zip(ids, _float_bits([80.0, 80.0, 80.0]), strict=True)
+    )
+    rent = filled["payer_zeros"]["rent"]
+    assert (
+        rent["zero_households"],
+        rent["filled_households"],
+        rent["zero_households_after"],
+        rent["fill_map_sha256"],
+    ) == (2, 2, 0, _map_digest([[20, 10], [30, 10]]))
+
+
 def test_refuse_with_the_fill_refuses_a_contradiction_before_the_fill_runs(
     monkeypatch,
 ):
@@ -2967,7 +3117,9 @@ def test_the_reader_validates_the_filled_frame(tmp_path):
     for entity in ("person", "household"):
         for column in v1.tables[entity].columns.drop("rent", errors="ignore"):
             pd.testing.assert_series_equal(
-                filled.tables[entity][column], v1.tables[entity][column]
+                filled.tables[entity][column],
+                v1.tables[entity][column],
+                check_exact=True,
             )
     json.dumps(filled.donor_profile, allow_nan=False)
 
@@ -2991,6 +3143,17 @@ def test_the_pool_index_is_exact_integer_arithmetic(k, n):
     assert type(index) is int
     assert index == k * n // 2**53
     assert 0 <= index <= n - 1
+
+
+@pytest.mark.parametrize(
+    ("k", "n", "index"),
+    [(189433229379971, 6419, 134), (1063288887632839, 1025, 120)],
+)
+def test_the_pool_index_is_not_the_float_product(k, n, index):
+    """P21: at these keys the float form ``int(k / 2**53 * n)`` lands one
+    rank too high, so only the exact integer index passes."""
+    assert int(k / 2**53 * n) == index + 1
+    assert transport_module._payer_zero_index(k, n) == index == k * n // 2**53
 
 
 def test_the_pool_index_takes_python_ints_only():
@@ -3083,10 +3246,28 @@ tables = {
 }
 weights = households["weight"].to_numpy(dtype=np.float64)
 record = transport._attach_donor_profile(staged, tables, weights)
-rent = tables["household"]["rent"].to_numpy(dtype=np.float64)
+
+
+def frame_bits(table):
+    return [
+        [
+            name,
+            str(table[name].dtype),
+            table[name].to_numpy(dtype=np.float64).view(np.uint64).tolist()
+            if table[name].dtype.kind == "f"
+            else table[name].tolist(),
+        ]
+        for name in table.columns
+    ]
+
+
 print(
     json.dumps(
-        {"rent": rent.view(np.uint64).tolist(), "payer_zeros": record["payer_zeros"]},
+        {
+            "household": frame_bits(tables["household"]),
+            "person": frame_bits(tables["person"]),
+            "payer_zeros": record["payer_zeros"],
+        },
         allow_nan=False,
         sort_keys=True,
     )
@@ -3097,17 +3278,23 @@ print(
 def test_two_reads_and_two_subprocess_reads_give_identical_fills(tmp_path):
     """P5: two reads in this process, and one each in subprocesses with
     PYTHONHASHSEED 0 and 4242 (at least one differs from this process's),
-    give identical rent bits, records and map digests."""
+    give identical household and person frames (every column's name, dtype
+    and values, floats as float64 bit views), records and map digests."""
     households, units, persons = _spec_tables(_large_rows())
     profile = _v3(FILL)
     runs = []
     for _ in range(2):
         tables, record = _stage3(households, units, persons, profile)
         runs.append(
-            {
-                "rent": _float_bits(tables["household"]["rent"]),
-                "payer_zeros": json.loads(json.dumps(record["payer_zeros"])),
-            }
+            json.loads(
+                json.dumps(
+                    {
+                        "household": _frame_bits(tables["household"]),
+                        "person": _frame_bits(tables["person"]),
+                        "payer_zeros": record["payer_zeros"],
+                    }
+                )
+            )
         )
     path = tmp_path / "donor.pickle"
     with path.open("wb") as handle:
@@ -3124,4 +3311,15 @@ def test_two_reads_and_two_subprocess_reads_give_identical_fills(tmp_path):
         )
         runs.append(json.loads(completed.stdout))
     assert all(run == runs[0] for run in runs)
+    assert [column[0] for column in runs[0]["household"]] == [
+        "household_id",
+        "rent",
+        "mortgage_interest",
+        "tenure",
+    ]
+    assert [column[0] for column in runs[0]["person"]] == [
+        "person_id",
+        "person_household_id",
+        *STAGED["person"],
+    ]
     assert runs[0]["payer_zeros"]["rent"]["fill_map_sha256"] is not None

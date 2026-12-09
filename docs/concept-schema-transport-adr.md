@@ -482,7 +482,9 @@ These hold for every input and are tested (Hypothesis properties unless noted):
   household staged in a rented tenure, after
   `housing_cost_contradicting_tenure` has run, as missing: the CPS ASEC
   carries no rent amount, so such a zero on a household that answered that
-  it rents is a build artefact, not a reported zero. A renter whose SPM unit
+  it rents is a build artefact, not a reported zero. A rent of `-0.0`
+  equals `0.0`, as it does under `tenure_wins`, so it counts as a zero and
+  the fill fills it; `keep_zero` keeps its sign bit. A renter whose SPM unit
   says owner keeps its zero under either value and is counted as excluded,
   because its answers conflict on whether it rents. The pool is every
   rented-tenure household with a positive rent (conflicting renters
@@ -517,7 +519,9 @@ These hold for every input and are tested (Hypothesis properties unless noted):
   `json.dumps(["microcosm.donor-profile.payer-zero-fill-map/1", pairs],
   separators=(",", ":"))`, where `pairs` is the list of
   `[recipient id, donor id]` integer pairs sorted by recipient id; it is
-  `null` when nothing was filled. Every value is a count, a sum or a
+  `null` when nothing was filled. The `draw` rule is `null` unless the
+  choice is `draw_from_paying_renters`, so a `keep_zero` or `not_offered`
+  entry names no draw it did not make. Every value is a count, a sum or a
   digest, so the receipt stays aggregate, and anyone holding the donor,
   the document and this code can recompute the map and check it against
   the digest. Mortgage interest and principal are `not_offered`: counted,

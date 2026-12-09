@@ -673,7 +673,7 @@ def test_the_fill_through_create_changes_only_eligible_zero_rents(tmp_path, kern
         after = filled.frame.table(entity)
         if entity == "household":
             before, after = before.drop(columns="rent"), after.drop(columns="rent")
-        pd.testing.assert_frame_equal(after, before)
+        pd.testing.assert_frame_equal(after, before, check_exact=True)
     for entity in filled.frame.weighted_entities:
         np.testing.assert_array_equal(
             filled.frame.weights_for(entity).values,
