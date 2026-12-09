@@ -61,8 +61,9 @@ cells inside it).
   moves on its members' mean multiplier
   ([distance form](static-aging.md#distance-form)).
 - `--raking-bounds ladder` (the default) sets each year's household weight
-  ratio bounds from its cell growth and, if no bounds meet the cells, pools
-  single ages below 80 into five-year bands
+  ratio bounds from its cell growth and, when every rung at a pooling step
+  fails (a proof of infeasibility, a stalled solve or a numerical failure),
+  pools single ages below 80 into five-year bands
   ([bounds ladder](static-aging.md#bounds-ladder)). It refuses
   `--min-weight-ratio` and `--max-weight-ratio`.
 - `--raking-bounds fixed` keeps each household's ratio between
@@ -183,8 +184,8 @@ It contains:
     with a zero base weight) and `unavailable_distances` the reason for any
     null distance ([person-level bounds](static-aging.md#person-level-bounds),
     [distances in float64](static-aging.md#distances-in-float64)). A raking
-    year's distances sit at or above its bounds; an Adam year's can sit
-    below them.
+    year's distances sit at or above its bounds, up to float64 rounding; an
+    Adam year's can sit below them.
   - `skipped_cells`: every cell no record with positive weight holds,
     demographic or marital, under either method, each with its share of the
     projected population, the reason and the value the solver targets it at
@@ -223,16 +224,30 @@ It contains:
     `married_share_unavailable` or `unavailable`, when the base has no
     `A_MARITL` or any person in its population holds an unmapped code, a
     missing one included: a share over the mapped codes alone would leave
-    those persons out.
+    those persons out. A share, count or mean is also null, with its
+    reason, when its group has no weight, when a weighted sum is past
+    float64's largest value (two households of `1e308` made a married
+    share of one half come out 0), or when the quotient is past that value
+    or nonzero and below float64's smallest normal value: a married
+    share's reason is in `married_share_unavailable`, which is null exactly
+    when the share is given, and every other one in the record's top-level
+    `unavailable`, keyed by its path; on ordinary weights that is empty.
   - `geography_shares`: each state's (and, where the base has one, each
     county's) weighted household share in the base and the year, with the
-    largest change, on the national line as on the local one.
+    largest change, on the national line as on the local one. Weights
+    whose total is not finite in float64 (two households of `1e308` made
+    each share 0), or that give a value a positive share below float64's
+    smallest normal value, stop the build, naming the cause, rather than
+    write a share of 0 or one that lost its digits.
   - `vintages`: the population paths the year rests on.
     `demographic` is the file behind the weights' cells (path, SHA-256,
     source, its population in the year and its growth since the base year).
     `weights` is the weights' own growth, targeted and achieved; the weights
-    take each cell's growth, not the file's level, so they grow at the
-    file's rate only when the frame's age-sex mix matches the file's.
+    take each cell's growth, not the file's level, so their targeted growth
+    averages the cells' growths over the frame's age-sex mix, where the
+    file's growth averages them over the file's. A frame mix that matches
+    the file's is enough for the two to agree, but not needed: when every
+    cell grows at one rate they agree whatever the mix.
     `factor_demographics` is the comparison with CBO's January 2026 Social
     Security area projection (`vintage` `cbo_2026_01`), the pinned
     comparison baseline; it does not attest that the model's factors were
@@ -249,7 +264,19 @@ It contains:
     weights with that series. `references` lists what each chain
     parameter's metadata cites; the receipt does not say which vintage the
     series or the totals follow. The record shows each gap; it does not
-    remove one.
+    remove one. A population, growth or ratio float64 cannot give is null,
+    never 0, infinite or NaN, and does not stop the year: one over a zero
+    denominator (a file that counts nobody in the base year, as an all-zero
+    file does: its held cells then each keep the frame's count, since a
+    file that grows a held cell from zero stops the build earlier, under
+    [anchoring](static-aging.md#anchoring)), a sum or quotient past
+    float64's largest value, a nonzero quotient below its smallest normal
+    value, or a ratio of a withheld growth. `unavailable`
+    gives the reason for each null value, keyed by its path
+    (`demographic.growth`, `growth_ratio`). It is empty when the comparison
+    is made and nothing is withheld. On ordinary counts each value is the
+    plain quotient, and a default build's `unavailable` holds only
+    `growth_ratio`, since it makes no comparison.
 
 A complete candidate is not a certified release. It is published only as a
 build of its own release, after a separate acceptance report passes and the

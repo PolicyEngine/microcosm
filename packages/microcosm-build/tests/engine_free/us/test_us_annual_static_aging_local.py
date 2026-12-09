@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import warnings
 import weakref
 from dataclasses import replace
 from pathlib import Path
@@ -29,6 +30,7 @@ from hypothesis import strategies as st
 
 from microcosm.build import us_annual_static_aging as annual
 from microcosm.calibrate import (
+    DemographicProjection,
     RakingInfeasibleError,
     cbo_population_projection,
     ssa_population_projection,
@@ -49,6 +51,7 @@ from test_support.microcosm_build.us_annual_local import (
     local_build_kwargs,
     local_frame,
     multi_year_export,
+    provenance_map,
     read_tables,
     scaling_static_aging,
     sha256,
@@ -620,6 +623,43 @@ def test_share_drift_reports_each_county_s_change_under_nonuniform_weights(vinta
     assert state["max_abs_share_change"] == 0.0
 
 
+def _two_state_households() -> pd.DataFrame:
+    return pd.DataFrame({"state_fips": [6, 36], "county_fips": ["06001", "36061"]})
+
+
+def test_share_drift_keeps_the_plain_shares_on_ordinary_weights():
+    """Each share is the group's total over the weights' total, as before,
+    bit for bit: weights [1, 3] to [2, 2] are shares 1/4 and 3/4, then 1/2."""
+    households = _two_state_households()
+    base, year = np.array([1.0, 3.0]), np.array([2.0, 2.0])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        drift = annual.geography_share_drift(households, base, year)
+    state = drift["state_fips"]
+    assert state["values"] == {
+        "6": {"base_share": 1.0 / base.sum(), "projected_share": 2.0 / year.sum()},
+        "36": {"base_share": 3.0 / base.sum(), "projected_share": 2.0 / year.sum()},
+    }
+    assert state["max_abs_share_change"] == 0.25
+    assert drift["county_fips"]["values"]["06001"]["base_share"] == 0.25
+
+
+def test_share_drift_refuses_totals_and_shares_float64_cannot_hold():
+    """Two households of ``1e308`` each sum past float64's largest value: each
+    share came out 0 (``1e308 / inf``), a wrong number the receipt wrote. A
+    household of ``1e-300`` beside one of ``1e10`` has a share of ``1e-310``,
+    below float64's smallest normal value, where it rounds or loses digits.
+    Both are refused, naming the cause, rather than written."""
+    households = _two_state_households()
+    ordinary = np.array([1.0, 1.0])
+    with pytest.raises(ValueError, match="finite in float64"):
+        annual.geography_share_drift(households, np.array([1e308, 1e308]), ordinary)
+    with pytest.raises(ValueError, match="finite in float64"):
+        annual.geography_share_drift(households, ordinary, np.array([1e308, 1e308]))
+    with pytest.raises(ValueError, match=r"state_fips \['6'\].*smallest normal"):
+        annual.geography_share_drift(households, np.array([1e-300, 1e10]), ordinary)
+
+
 # --- Refusals ---------------------------------------------------------------------
 
 
@@ -960,6 +1000,206 @@ def test_the_default_ssa_build_records_the_vintage_comparison_as_not_made(
     assert factor["compared"] is False
     assert factor["reason"].startswith("no vintage_cbo_csv was given")
     assert receipt["vintages"]["growth_ratio"] is None
+    assert receipt["vintages"]["unavailable"] == {
+        "growth_ratio": "the comparison with the factor demographics was not "
+        "made; factor_demographics.reason says why"
+    }
+
+
+#: The stand-in series provenance over the vintage records' years.
+_PROVENANCE = provenance_map(["wages"], (2024, 2025, 2026), system=None)
+_INPUT = {"path": "ssa.csv", "sha256": "f" * 64}
+
+
+def _projection(counts: dict[int, list[float]]) -> DemographicProjection:
+    """Men and women aged 70, counted ``[men, women]`` in each year."""
+    rows = [
+        {"year": year, "age": 70, "is_female": female, "count": count}
+        for year, pair in counts.items()
+        for female, count in zip((False, True), pair, strict=True)
+    ]
+    return DemographicProjection(
+        pd.DataFrame(rows), cells=("age", "is_female"), source="synthetic"
+    )
+
+
+def _not_compared() -> annual._VintageComparison:
+    return annual._VintageComparison(
+        required_sha256=annual.CBO_JANUARY_2026_SHA256,
+        reason="no vintage_cbo_csv was given",
+    )
+
+
+def test_a_zero_source_year_records_its_file_growth_as_withheld():
+    """The reviewer's case: a balanced source that counts nobody in the base
+    year or the year. Frame anchoring keeps each held cell's frame count, so
+    the fit is 100 before and after, but the file's growth is 0 over 0,
+    which raised ZeroDivisionError and stopped the year. It is now null,
+    with the reason, and the rest are the plain quotients."""
+    fit = pd.DataFrame({"base": [100.0], "target": [100.0], "achieved": [100.0]})
+    zero = _projection({2024: [0.0, 0.0], 2026: [0.0, 0.0]})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        record = annual._vintage_record(
+            2026, 2024, fit, zero, _INPUT, _not_compared(), _PROVENANCE
+        )
+    assert record["demographic"]["population"] == 0.0
+    assert record["demographic"]["growth"] is None
+    assert record["unavailable"]["demographic.growth"] == (
+        "withheld: the file's population in 2024 is 0, so the quotient is undefined"
+    )
+    assert record["weights"] == {"target_growth": 1.0, "achieved_growth": 1.0}
+    # The file counts nobody in the year: its level is 0 of PolicyEngine-US's.
+    assert record["population_ratio"] == 0.0
+    series_growth = _PROVENANCE["population"][2026] / _PROVENANCE["population"][2024]
+    assert record["aggregate"]["growth"] == series_growth
+    assert record["policyengine_us_growth_ratio"] == 1.0 / series_growth
+    assert record["growth_ratio"] is None
+    assert set(record["unavailable"]) == {"demographic.growth", "growth_ratio"}
+    json.dumps(record, allow_nan=False)
+
+
+def test_a_build_on_a_source_that_counts_nobody_completes_its_year(
+    tmp_path, monkeypatch
+):
+    """The same case through the builder: an SSA file whose every count is
+    zero in every year passes the reader, each held cell keeps its frame
+    count, and the year's receipt is written, the file's growth null with
+    its reason."""
+    install_engine_stand_ins(monkeypatch)
+    kwargs = local_build_kwargs(tmp_path)
+    ssa = pd.read_csv(kwargs["ssa_csv"])
+    ssa[["M Tot", "F Tot"]] = 0.0
+    ssa.to_csv(kwargs["ssa_csv"], index=False)
+    kwargs["ssa_sha256"] = sha256(kwargs["ssa_csv"])
+    annual.build_annual_static_aging(**kwargs, years=[2026])
+    receipt = json.loads((kwargs["output_dir"] / "projection_2026.json").read_text())
+    assert receipt["zero_source_cells"]
+    vintages = receipt["vintages"]
+    assert vintages["demographic"]["population"] == 0.0
+    assert vintages["demographic"]["growth"] is None
+    assert vintages["unavailable"]["demographic.growth"] == (
+        "withheld: the file's population in 2024 is 0, so the quotient is undefined"
+    )
+    assert vintages["weights"]["target_growth"] == 1.0
+    assert vintages["population_ratio"] == 0.0
+    status = json.loads((kwargs["output_dir"] / "build_status.json").read_text())
+    assert status == {"status": "complete", "completed_years": [2026]}
+
+
+def test_the_vintage_record_keeps_the_plain_quotients_on_ordinary_counts():
+    """With the comparison made and every count ordinary, each value is the
+    quotient the receipt wrote before, bit for bit, and nothing is withheld."""
+    weights_file = _projection({2024: [300.0, 500.0], 2026: [330.0, 540.0]})
+    comparison_file = _projection({2024: [310.0, 490.0], 2026: [325.0, 520.0]})
+    comparison = annual._VintageComparison(
+        required_sha256=annual.CBO_JANUARY_2026_SHA256,
+        path=Path("ss_area_population_2026-01.csv"),
+        projection=comparison_file,
+    )
+    fit = pd.DataFrame(
+        {"base": [30.0, 52.5], "target": [33.0, 56.7], "achieved": [32.9, 56.8]}
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        record = annual._vintage_record(
+            2026, 2024, fit, weights_file, _INPUT, comparison, _PROVENANCE
+        )
+    # The expressions the receipt used before, on the same doubles.
+    base = float(fit["base"].sum())
+    target_growth = float(fit["target"].sum()) / base
+    file_population = float(weights_file.total(2026))
+    file_growth = file_population / float(weights_file.total(2024))
+    factor_growth = float(comparison_file.total(2026)) / float(
+        comparison_file.total(2024)
+    )
+    series_population = float(_PROVENANCE["population"][2026])
+    series_growth = series_population / float(_PROVENANCE["population"][2024])
+    assert record["unavailable"] == {}
+    assert record["demographic"]["population"] == file_population
+    assert record["demographic"]["growth"] == file_growth
+    assert record["weights"] == {
+        "target_growth": target_growth,
+        "achieved_growth": float(fit["achieved"].sum()) / base,
+    }
+    factor = record["factor_demographics"]
+    assert factor["population"] == float(comparison_file.total(2026))
+    assert factor["growth"] == factor_growth
+    assert record["aggregate"]["population"] == series_population
+    assert record["aggregate"]["growth"] == series_growth
+    assert record["growth_ratio"] == target_growth / factor_growth
+    assert record["policyengine_us_growth_ratio"] == target_growth / series_growth
+    assert record["population_ratio"] == file_population / series_population
+
+
+def test_the_vintage_record_withholds_what_float64_cannot_hold():
+    """Each population, growth and ratio float64 cannot give is null with its
+    reason, never ``inf``, ``NaN`` or a rounded 0, and the record stays
+    writable as JSON: the file's year counts sum past float64's largest value;
+    the comparison file grows from ``1e-300`` to ``1e10`` (a growth of
+    ``1e310``); the achieved count falls from ``1e300`` to ``1e-10`` (a
+    growth of ``1e-310``, below the smallest normal value); and the model's
+    base-year population is 0."""
+    weights_file = _projection({2024: [1.0, 1.0], 2026: [1e308, 1e308]})
+    comparison = annual._VintageComparison(
+        required_sha256=annual.CBO_JANUARY_2026_SHA256,
+        path=Path("ss_area_population_2026-01.csv"),
+        projection=_projection({2024: [1e-300, 0.0], 2026: [1e10, 0.0]}),
+    )
+    fit = pd.DataFrame({"base": [1e300], "target": [1e300], "achieved": [1e-10]})
+    provenance = {**_PROVENANCE, "population": {2024: 0.0, 2026: 5.0}}
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        record = annual._vintage_record(
+            2026, 2024, fit, weights_file, _INPUT, comparison, provenance
+        )
+    json.dumps(record, allow_nan=False)
+    unavailable = record["unavailable"]
+    assert record["demographic"]["population"] is None
+    assert unavailable["demographic.population"] == (
+        "withheld: the file's population in 2026 is not finite in float64"
+    )
+    assert record["demographic"]["growth"] is None
+    assert unavailable["demographic.growth"] == (
+        "withheld: the value divided by the file's population in 2024 is not "
+        "finite in float64"
+    )
+    assert record["factor_demographics"]["growth"] is None
+    assert unavailable["factor_demographics.growth"] == (
+        "withheld: the quotient by the comparison file's population in 2024 is "
+        "past float64's largest value"
+    )
+    assert record["factor_demographics"]["population"] == 1e10
+    assert record["weights"]["target_growth"] == 1.0
+    assert record["weights"]["achieved_growth"] is None
+    assert unavailable["weights.achieved_growth"].startswith(
+        "withheld: the quotient by the base-year weighted count of the 2026 "
+        "demographic cells is nonzero but below float64's smallest normal value"
+    )
+    assert record["aggregate"]["growth"] is None
+    assert unavailable["aggregate.growth"] == (
+        "withheld: PolicyEngine-US's population in 2024 is 0, so the quotient "
+        "is undefined"
+    )
+    assert record["growth_ratio"] is None
+    assert unavailable["growth_ratio"] == (
+        "withheld: factor_demographics.growth is withheld"
+    )
+    assert record["policyengine_us_growth_ratio"] is None
+    assert unavailable["policyengine_us_growth_ratio"] == (
+        "withheld: aggregate.growth is withheld"
+    )
+    assert record["population_ratio"] is None
+    assert set(unavailable) == {
+        "demographic.population",
+        "demographic.growth",
+        "factor_demographics.growth",
+        "weights.achieved_growth",
+        "aggregate.growth",
+        "growth_ratio",
+        "policyengine_us_growth_ratio",
+        "population_ratio",
+    }
 
 
 def test_the_pinned_digest_is_a_sha256():
@@ -1621,6 +1861,130 @@ def test_an_unknown_marital_code_makes_the_statistics_it_touches_unavailable():
     }
     assert composition["groups"]["65_plus_female"]["married_share"] is None
     assert composition["marital_counts"]["60_plus"]["widowed"] is None
+
+
+def test_composition_keeps_the_plain_quotients_on_ordinary_weights():
+    """On the fixture's weights every share, count and mean is the quotient
+    or sum the receipt wrote before, bit for bit, and nothing is withheld."""
+    frame = local_frame(default_households()).with_columns("person", A_MARITL=_A_MARITL)
+    weights = np.array([120.0, 80.5, 200.0, 55.25, 64.0])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        composition = annual.composition_diagnostics(frame, weights)
+    assert composition["unavailable"] == {}
+    person = frame.person
+    schema = frame.schema
+    ids = frame.table("household")[schema.entity_id_column("household")].to_numpy()
+    membership = person[schema.membership_column("household")].to_numpy()
+    member = np.array([int(np.flatnonzero(ids == m)[0]) for m in membership])
+    person_weight = weights[member]
+    size = np.bincount(member, minlength=len(weights))
+    alone = size[member] == 1
+    age = person["age"].to_numpy()
+    female = person["is_female"].to_numpy(dtype=bool)
+    married = np.isin(np.array(_A_MARITL), [1, 2, 3, 6])
+    for lower in (65, 85):
+        for sex, is_female in (("female", True), ("male", False)):
+            chosen = (age >= lower) & (female == is_female)
+            total = float(person_weight[chosen].sum())
+            group = composition["groups"][f"{lower}_plus_{sex}"]
+            assert group == {
+                "persons": total,
+                "living_alone_share": float(person_weight[chosen & alone].sum())
+                / total,
+                "married_share": float(person_weight[chosen & married].sum()) / total,
+                "married_share_unavailable": None,
+            }
+    assert composition["mean_household_size"] == float(
+        (weights * size).sum() / weights.sum()
+    )
+    assert composition["multigenerational_share_65_plus"] == 0.0
+    assert composition["marital_codes"]["coverage"] == 1.0
+
+
+def test_composition_gives_the_reason_for_each_share_of_an_empty_group():
+    """A woman of 70 and a man of 68: no one is 85 or over, so each 85-plus
+    share is 0 over 0. It was a bare null; it is now null with its reason,
+    the married share's in ``married_share_unavailable`` and the others' in
+    ``unavailable``."""
+    households = [
+        Household(6, 1, 40.0, ((70, True, False, 0, 0, 0.0, 0.0),)),
+        Household(6, 3, 60.0, ((68, False, False, 0, 0, 0.0, 0.0),)),
+    ]
+    frame = local_frame(households).with_columns("person", A_MARITL=[4, 1])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        composition = annual.composition_diagnostics(frame, np.array([40.0, 60.0]))
+    for sex in ("female", "male"):
+        empty = f"withheld: the weighted count of {sex} persons 85 and over is 0"
+        assert composition["groups"][f"85_plus_{sex}"] == {
+            "persons": 0.0,
+            "living_alone_share": None,
+            "married_share": None,
+            "married_share_unavailable": f"{empty}, so the quotient is undefined",
+        }
+        assert composition["unavailable"][
+            f"groups.85_plus_{sex}.living_alone_share"
+        ] == (f"{empty}, so the quotient is undefined")
+    assert set(composition["unavailable"]) == {
+        "groups.85_plus_female.living_alone_share",
+        "groups.85_plus_male.living_alone_share",
+    }
+    assert composition["groups"]["65_plus_female"] == {
+        "persons": 40.0,
+        "living_alone_share": 1.0,
+        "married_share": 0.0,
+        "married_share_unavailable": None,
+    }
+    json.dumps(composition, allow_nan=False)
+
+
+def test_composition_withholds_what_float64_cannot_hold():
+    """Two women of 70 and 72, one married and one widowed, each alone in a
+    household of weight ``1e308``. Their weighted count sums past float64's
+    largest value: the married share came out ``1e308 / inf``, 0, where it is
+    one half. Each share, count and mean over that sum is now null with its
+    reason, the receipt stays writable as JSON, and a count that float64
+    holds (the widowed woman's ``1e308``) is kept."""
+    households = [
+        Household(6, 1, 1.0, ((70, True, False, 0, 0, 0.0, 0.0),)),
+        Household(6, 3, 1.0, ((72, True, False, 0, 0, 0.0, 0.0),)),
+    ]
+    frame = local_frame(households).with_columns("person", A_MARITL=[1, 4])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        composition = annual.composition_diagnostics(frame, np.array([1e308, 1e308]))
+    women = "the weighted count of female persons 65 and over"
+    group = composition["groups"]["65_plus_female"]
+    assert group == {
+        "persons": None,
+        "living_alone_share": None,
+        "married_share": None,
+        "married_share_unavailable": f"withheld: {women} is not finite in float64",
+    }
+    unavailable = composition["unavailable"]
+    assert unavailable["groups.65_plus_female.persons"] == (
+        f"withheld: {women} is not finite in float64"
+    )
+    assert unavailable["groups.65_plus_female.living_alone_share"] == (
+        f"withheld: the value divided by {women} is not finite in float64"
+    )
+    for name in (
+        "multigenerational_share_65_plus",
+        "mean_household_size",
+        "marital_codes.coverage",
+    ):
+        assert unavailable[name].startswith("withheld: ")
+        assert name.split(".")[0] in composition
+    assert composition["multigenerational_share_65_plus"] is None
+    assert composition["mean_household_size"] is None
+    assert composition["marital_codes"]["coverage"] is None
+    assert composition["marital_counts"]["65_plus"] == {
+        "widowed": 1e308,
+        "never_married": 0.0,
+        "unavailable": None,
+    }
+    json.dumps(composition, allow_nan=False)
 
 
 def test_the_ss_area_marital_view_derives_from_the_cps_code_mapping():

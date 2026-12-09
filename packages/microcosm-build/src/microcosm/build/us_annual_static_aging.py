@@ -54,11 +54,16 @@ one national factor per column:
 * A column whose series is a per-person rate or a price index gets the
   index's ratio directly.
 
-It imposes no state or county target. State and county totals and shares therefore move only
-through each household's age-sex composition, bounded by ``max_weight_ratio``
-(no household's weight moves above 5 times its base weight); they are not
-re-targeted, and county rows still sum to their state by construction because
-each household keeps its one county and state. The local receipt for each
+It imposes no state or county target. State and county totals and shares
+therefore move only through each household's composition in the targeted
+cells (age and sex, and with ``marital_margin`` marital status), within the
+year's ratio bounds: ``max_weight_ratio`` under Adam and under raking with
+fixed bounds (by default no household's weight moves above 5 times its base
+weight), or under the raking ladder the rung the year keeps, whose bounds
+follow the year's cell growth and can pass 5 (the receipt's ``bounds``);
+they are not re-targeted, and county rows still sum to their state by
+construction because each household keeps its one county and state. The
+local receipt for each
 year records the drift (:func:`geography_share_drift`). Every projected year,
 2026 and 2027 included, is a forecast from the 2024 base. This module adds no
 county-level re-targeting.
@@ -88,6 +93,7 @@ import hashlib
 import importlib.metadata
 import io
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -240,6 +246,9 @@ _GENERATION_GAP = 20
 _PYTABLES_ROOT_ATTRIBUTES = frozenset(
     {"CLASS", "PYTABLES_FORMAT_VERSION", "TITLE", "VERSION"}
 )
+#: float64's smallest normal value: a nonzero quotient below it rounds to 0
+#: or keeps only some of its digits.
+_TINY = float(np.finfo(np.float64).tiny)
 
 
 def _sha256(path: Path) -> str:
@@ -890,6 +899,53 @@ def check_carried_columns(
                 ) from error
 
 
+def _receipt_quotient(
+    numerator: float, denominator: float, *, over: str
+) -> tuple[float | None, str | None]:
+    """``numerator / denominator`` for a receipt, and why it is withheld.
+
+    ``over`` names the denominator in the reason. The value is Python's own
+    division of the two floats, so wherever the old receipt code divided the
+    same two values it is that value bit for bit. It is ``None``, with the
+    reason, where it would be wrong or would stop the year's receipt from
+    being written: a numerator or denominator that is not finite (a sum past
+    float64's largest value, whose quotient came out 0 or ``NaN``), a zero
+    denominator (Python raised ``ZeroDivisionError``, numpy gave ``NaN``, and
+    the quotient is undefined), a quotient past float64's largest value
+    (``inf``, which the receipt's JSON refuses), or a nonzero quotient below
+    float64's smallest normal value, which rounds to 0 or loses digits.
+    """
+    if not math.isfinite(numerator):
+        return None, f"withheld: the value divided by {over} is not finite in float64"
+    if not math.isfinite(denominator):
+        return None, f"withheld: {over} is not finite in float64"
+    if denominator == 0.0:
+        return None, f"withheld: {over} is 0, so the quotient is undefined"
+    value = numerator / denominator
+    if not math.isfinite(value):
+        return None, (
+            f"withheld: the quotient by {over} is past float64's largest value"
+        )
+    if numerator != 0.0 and abs(value) < _TINY:
+        return None, (
+            f"withheld: the quotient by {over} is nonzero but below float64's "
+            f"smallest normal value ({_TINY:.6g}), where it rounds to 0 or "
+            "loses digits"
+        )
+    return value, None
+
+
+def _receipt_finite(value: float, what: str) -> tuple[float | None, str | None]:
+    """``value`` for a receipt, or ``None`` and why when it is not finite.
+
+    A sum of finite counts or weights past float64's largest value is
+    ``inf``, which the receipt's JSON refuses; ``what`` names it.
+    """
+    if math.isfinite(value):
+        return value, None
+    return None, f"withheld: {what} is not finite in float64"
+
+
 def geography_share_drift(
     households: pd.DataFrame,
     base_weights: np.ndarray,
@@ -901,12 +957,26 @@ def geography_share_drift(
     it, else ``county_fips``. Geography is carried unchanged, so only the
     weights differ. ``max_abs_share_change`` is the largest absolute change
     of one value's share.
+
+    Raises:
+        ValueError: When the weights are not one per household, either
+            vector's total is not positive or not finite in float64 (a total
+            past float64's largest value made every share 0 or ``NaN``), or
+            a value's positive share is below float64's smallest normal
+            value, where it rounds to 0 or loses digits.
     """
     base = np.asarray(base_weights, dtype=np.float64)
     year = np.asarray(projected_weights, dtype=np.float64)
+    with np.errstate(over="ignore"):
+        base_total, year_total = base.sum(), year.sum()
+    if not (np.isfinite(base_total) and np.isfinite(year_total)):
+        raise ValueError(
+            "share drift needs household weights whose totals are finite in "
+            f"float64; the base total is {base_total} and the year's {year_total}"
+        )
     if (
-        base.sum() <= 0
-        or year.sum() <= 0
+        base_total <= 0
+        or year_total <= 0
         or not len(base) == len(year) == len(households)
     ):
         raise ValueError("share drift needs one positive-mass weight per household")
@@ -917,8 +987,17 @@ def geography_share_drift(
         codes = households[column].astype(str).to_numpy()
         shares = pd.DataFrame({"code": codes, "base": base, "projected": year})
         totals = shares.groupby("code", sort=True)[["base", "projected"]].sum()
-        totals["base"] /= base.sum()
-        totals["projected"] /= year.sum()
+        held = totals > 0.0
+        totals["base"] /= base_total
+        totals["projected"] /= year_total
+        lost = (held & (totals < _TINY)).any(axis=1)
+        if lost.any():
+            named = sorted(str(code) for code in totals.index[lost.to_numpy()])
+            raise ValueError(
+                f"the weighted household share of {column} {named[:10]} is "
+                "positive but below float64's smallest normal value "
+                f"({_TINY:.6g}), where it rounds to 0 or loses digits"
+            )
         change = (totals["projected"] - totals["base"]).abs()
         drift[column] = {
             "values": {
@@ -966,6 +1045,9 @@ def composition_diagnostics(
       ``None`` without the column.
     * ``marital_counts``: weighted widowed and never-married persons at 60
       and over and 65 and over, each age with ``unavailable``.
+    * ``unavailable``: the reason for each other ``None`` value, keyed by its
+      path (``groups.85_plus_male.living_alone_share``,
+      ``mean_household_size``); empty on ordinary weights.
 
     A marital statistic (a group's married share, or an age's widowed and
     never-married counts) is ``None``, and its ``married_share_unavailable``
@@ -974,10 +1056,18 @@ def composition_diagnostics(
     their weight, holds a code the mapping does not map. A statistic over the
     mapped codes alone would leave those persons out: with one married man of
     70 and an equally weighted man of 72 whose code is unknown, it would
-    report half of men 65 and over married. The field is ``None`` when the
-    statistic is available. Availability turns on ages, sex and codes only,
-    so a base's and a year's receipts agree on it. A share is also ``None``
-    when its group has no weight.
+    report half of men 65 and over married. Availability on that count turns
+    on ages, sex and codes only, so a base's and a year's receipts agree on
+    it.
+
+    A share, count or mean is also ``None``, with its reason
+    (:func:`_receipt_quotient`, :func:`_receipt_finite`), when its group has
+    no weight, when a weighted sum is past float64's largest value, or when
+    the quotient is past that value or nonzero and below float64's smallest
+    normal value. A married share's reason is in
+    ``married_share_unavailable`` (``None`` exactly when the share is
+    given), and every other reason in the top-level ``unavailable``. On any
+    other weights each value is the plain quotient or sum, bit for bit.
 
     CPS-coded ages (80 for 80-84, 85 for 85 and over) fall in the same groups
     as single ages.
@@ -1003,6 +1093,24 @@ def composition_diagnostics(
     youngest = np.full(len(ids), np.inf)
     np.minimum.at(youngest, position, age)
     other_generation = age - youngest[position] >= _GENERATION_GAP
+    withheld: dict[str, str] = {}
+
+    def kept(name: str, value: float | None, reason: str | None) -> float | None:
+        """``value``, with ``reason`` recorded under ``name`` when withheld."""
+        if reason is not None:
+            withheld[name] = reason
+        return value
+
+    def weighted(mask: np.ndarray) -> float:
+        # A sum past float64's largest value is withheld where it is used.
+        with np.errstate(over="ignore"):
+            return float(person_weight[mask].sum())
+
+    def share(
+        mask: np.ndarray, flag: np.ndarray, over: str
+    ) -> tuple[float | None, str | None]:
+        return _receipt_quotient(weighted(mask & flag), weighted(mask), over=over)
+
     status = None
     mapped = None
     marital_codes: dict[str, Any] = {
@@ -1017,22 +1125,20 @@ def composition_diagnostics(
         status = np.full(len(person), None, dtype=object)
         for code, label in A_MARITL_SS_AREA_STATUS.items():
             status[codes == code] = label
-        total = float(person_weight.sum())
         unmapped_codes = sorted({str(code) for code in person["A_MARITL"][~mapped]})
+        with np.errstate(over="ignore"):
+            total = float(person_weight.sum())
         marital_codes.update(
             stored=True,
-            coverage=(
-                float(person_weight[mapped].sum()) / total if total > 0.0 else None
+            coverage=kept(
+                "marital_codes.coverage",
+                *_receipt_quotient(
+                    weighted(mapped), total, over="the weighted count of all persons"
+                ),
             ),
             unmapped_persons=int((~mapped).sum()),
             unmapped_codes=unmapped_codes[:10],
         )
-
-    def share(mask: np.ndarray, flag: np.ndarray) -> float | None:
-        total = float(person_weight[mask].sum())
-        if total <= 0.0:
-            return None
-        return float(person_weight[mask & flag].sum()) / total
 
     def unavailable(population: np.ndarray) -> str | None:
         """Why a marital statistic over ``population`` is not computed."""
@@ -1051,14 +1157,20 @@ def composition_diagnostics(
     groups = {}
     for lower in _COMPOSITION_AGES:
         for sex, is_female in (("female", True), ("male", False)):
+            name = f"{lower}_plus_{sex}"
             chosen = (age >= lower) & (female == is_female)
-            reason = unavailable(chosen)
-            groups[f"{lower}_plus_{sex}"] = {
-                "persons": float(person_weight[chosen].sum()),
-                "living_alone_share": share(chosen, alone),
-                "married_share": (
-                    None if reason is not None else share(chosen, status == "married")
+            group = f"the weighted count of {sex} persons {lower} and over"
+            married, reason = None, unavailable(chosen)
+            if reason is None:
+                married, reason = share(chosen, status == "married", group)
+            groups[name] = {
+                "persons": kept(
+                    f"groups.{name}.persons", *_receipt_finite(weighted(chosen), group)
                 ),
+                "living_alone_share": kept(
+                    f"groups.{name}.living_alone_share", *share(chosen, alone, group)
+                ),
+                "married_share": married,
                 "married_share_unavailable": reason,
             }
     marital_counts = {}
@@ -1069,17 +1181,39 @@ def composition_diagnostics(
             **{
                 kind: None
                 if reason is not None
-                else float(person_weight[population & (status == kind)].sum())
+                else kept(
+                    f"marital_counts.{lower}_plus.{kind}",
+                    *_receipt_finite(
+                        weighted(population & (status == kind)),
+                        f"the weighted count of {kind} persons {lower} and over",
+                    ),
+                )
                 for kind in ("widowed", "never_married")
             },
             "unavailable": reason,
         }
+    multigenerational = kept(
+        "multigenerational_share_65_plus",
+        *share(
+            age >= 65, other_generation, "the weighted count of persons 65 and over"
+        ),
+    )
+    with np.errstate(over="ignore"):
+        household_persons = float((weights * size).sum())
+        household_total = float(weights.sum())
+    mean_household_size = kept(
+        "mean_household_size",
+        *_receipt_quotient(
+            household_persons, household_total, over="the households' total weight"
+        ),
+    )
     return {
         "groups": groups,
-        "multigenerational_share_65_plus": share(age >= 65, other_generation),
-        "mean_household_size": float((weights * size).sum() / weights.sum()),
+        "multigenerational_share_65_plus": multigenerational,
+        "mean_household_size": mean_household_size,
         "marital_codes": marital_codes,
         "marital_counts": marital_counts,
+        "unavailable": withheld,
     }
 
 
@@ -1213,24 +1347,49 @@ class _VintageComparison:
     projection: DemographicProjection | None = None
     reason: str | None = None
 
-    def record(self, year: int, base_year: int) -> dict[str, Any]:
-        """A receipt's ``factor_demographics`` for ``year``."""
+    def record(
+        self, year: int, base_year: int
+    ) -> tuple[dict[str, Any], dict[str, str]]:
+        """A receipt's ``factor_demographics`` for ``year``, and the reason
+        for each of its ``None`` values, keyed by its field name.
+
+        The population and its growth are withheld as
+        :func:`_receipt_finite` and :func:`_receipt_quotient` say (a zero
+        base-year population, for one); on any other counts the growth is
+        the plain quotient, bit for bit.
+        """
         record = {
             "vintage": CBO_JANUARY_2026_VINTAGE,
             "required_sha256": self.required_sha256,
             "compared": self.projection is not None,
         }
         if self.projection is None:
-            return {**record, "reason": self.reason}
-        population = float(self.projection.total(year))
+            return {**record, "reason": self.reason}, {}
+        # A sum past float64's largest value is withheld, without a warning.
+        with np.errstate(over="ignore"):
+            population = float(self.projection.total(year))
+            base_population = float(self.projection.total(base_year))
+        reasons: dict[str, str] = {}
+        values = {
+            "population": _receipt_finite(
+                population, f"the comparison file's population in {year}"
+            ),
+            "growth": _receipt_quotient(
+                population,
+                base_population,
+                over=f"the comparison file's population in {base_year}",
+            ),
+        }
+        for name, (_, reason) in values.items():
+            if reason is not None:
+                reasons[name] = reason
         return {
             **record,
             "path": str(self.path),
             "sha256": self.required_sha256,
             "source": self.projection.source,
-            "population": population,
-            "growth": population / float(self.projection.total(base_year)),
-        }
+            **{name: value for name, (value, _) in values.items()},
+        }, reasons
 
 
 def _vintage_comparison(
@@ -1298,8 +1457,12 @@ def _vintage_record(
     * ``weights``: the weights' own growth since the base year, targeted
       (``sum(target) / sum(base)`` over the year's demographic cells) and
       achieved. Under the frame anchor each cell grows at the file's rate
-      for that cell, so the weights grow at the file's rate only when the
-      frame's age-sex mix equals the file's.
+      for that cell (a cell the file counts zero in both years keeps its
+      count), so the targeted growth is the cells' growths averaged over the
+      frame's age-sex mix and the file's growth the same growths averaged
+      over the file's mix. A frame mix that matches the file's is enough
+      for the two to agree, but not needed: when every cell grows at one
+      rate they agree whatever the mix.
     * ``factor_demographics``: the comparison with CBO's January 2026 Social
       Security area population (``vintage`` ``cbo_2026_01``), the baseline
       Microcosm pins for this comparison. It does not attest that the
@@ -1326,21 +1489,81 @@ def _vintage_record(
     ``policyengine_us_growth_ratio`` compares the same growth with
     PolicyEngine-US's series, and ``population_ratio`` the levels of the
     weights' file and that series. Each records a gap; none removes one.
+
+    Each population, growth and ratio is ``None`` when float64 cannot give
+    it (:func:`_receipt_finite`, :func:`_receipt_quotient`): a zero
+    denominator, as when the file counts nobody in the base year (its held
+    cells then each keep the frame's count, since a held cell the file grows
+    from zero stops the build earlier, in static aging's anchoring), a sum
+    or quotient past float64's largest value, or a nonzero quotient
+    below its smallest normal value. A ratio of a withheld growth is
+    ``None`` too. ``unavailable`` gives the reason for each ``None``, keyed
+    by its path (``demographic.growth``, ``growth_ratio``); it is empty
+    when the comparison is made and nothing is withheld. On any other inputs
+    each value is the plain quotient, bit for bit.
     """
-    file_population = float(demographics.total(year))
-    file_growth = file_population / float(demographics.total(base_year))
-    base = float(fit["base"].sum())
-    target_growth = float(fit["target"].sum()) / base
-    achieved_growth = float(fit["achieved"].sum()) / base
-    series_population = float(provenance["population"][year])
-    series_growth = series_population / float(provenance["population"][base_year])
-    factor = comparison.record(year, base_year)
-    return {
+    unavailable: dict[str, str] = {}
+
+    def kept(name: str, value: float | None, reason: str | None) -> float | None:
+        if reason is not None:
+            unavailable[name] = reason
+        return value
+
+    def ratio(
+        name: str,
+        numerator: str,
+        value: float | None,
+        denominator: str,
+        by: float | None,
+    ) -> float | None:
+        """``value / by``, withheld when either was withheld."""
+        for path, part in ((numerator, value), (denominator, by)):
+            if part is None:
+                return kept(name, None, f"withheld: {path} is withheld")
+        return kept(name, *_receipt_quotient(value, by, over=denominator))
+
+    # A sum past float64's largest value is withheld below, without a warning.
+    with np.errstate(over="ignore"):
+        file_total = float(demographics.total(year))
+        file_base = float(demographics.total(base_year))
+        base = float(fit["base"].sum())
+        targeted = float(fit["target"].sum())
+        achieved = float(fit["achieved"].sum())
+    series_total = float(provenance["population"][year])
+    weights_base = f"the base-year weighted count of the {year} demographic cells"
+    target_growth = kept(
+        "weights.target_growth",
+        *_receipt_quotient(targeted, base, over=weights_base),
+    )
+    achieved_growth = kept(
+        "weights.achieved_growth",
+        *_receipt_quotient(achieved, base, over=weights_base),
+    )
+    series_growth = kept(
+        "aggregate.growth",
+        *_receipt_quotient(
+            series_total,
+            float(provenance["population"][base_year]),
+            over=f"PolicyEngine-US's population in {base_year}",
+        ),
+    )
+    factor, factor_reasons = comparison.record(year, base_year)
+    for name, reason in factor_reasons.items():
+        unavailable[f"factor_demographics.{name}"] = reason
+    record = {
         "demographic": {
             **demographic_input,
             "source": demographics.source,
-            "population": file_population,
-            "growth": file_growth,
+            "population": kept(
+                "demographic.population",
+                *_receipt_finite(file_total, f"the file's population in {year}"),
+            ),
+            "growth": kept(
+                "demographic.growth",
+                *_receipt_quotient(
+                    file_total, file_base, over=f"the file's population in {base_year}"
+                ),
+            ),
         },
         "weights": {
             "target_growth": target_growth,
@@ -1349,17 +1572,50 @@ def _vintage_record(
         "factor_demographics": factor,
         "aggregate": {
             "population_series": provenance["population_series"],
-            "population": series_population,
+            "population": kept(
+                "aggregate.population",
+                *_receipt_finite(
+                    series_total, f"PolicyEngine-US's population in {year}"
+                ),
+            ),
             "growth": series_growth,
             "series": provenance["series"],
             "references": provenance["references"],
         },
         "growth_ratio": (
-            target_growth / factor["growth"] if factor["compared"] else None
+            ratio(
+                "growth_ratio",
+                "weights.target_growth",
+                target_growth,
+                "factor_demographics.growth",
+                factor["growth"],
+            )
+            if factor["compared"]
+            else kept(
+                "growth_ratio",
+                None,
+                "the comparison with the factor demographics was not made; "
+                "factor_demographics.reason says why",
+            )
         ),
-        "policyengine_us_growth_ratio": target_growth / series_growth,
-        "population_ratio": file_population / series_population,
+        "policyengine_us_growth_ratio": ratio(
+            "policyengine_us_growth_ratio",
+            "weights.target_growth",
+            target_growth,
+            "aggregate.growth",
+            series_growth,
+        ),
+        "population_ratio": kept(
+            "population_ratio",
+            *_receipt_quotient(
+                file_total,
+                series_total,
+                over=f"PolicyEngine-US's population in {year}",
+            ),
+        ),
     }
+    record["unavailable"] = unavailable
+    return record
 
 
 def build_annual_static_aging(
@@ -2105,7 +2361,7 @@ def command_parser() -> argparse.ArgumentParser:
         help=(
             "Static aging's weight step: adam (default, as before) or raking "
             "(the weights nearest the base weights that meet every target the "
-            "year keeps)."
+            "year keeps to --margin-tolerance, or the year fails)."
         ),
     )
     parser.add_argument(
@@ -2130,8 +2386,8 @@ def command_parser() -> argparse.ArgumentParser:
         choices=RATIO_BOUNDS,
         help=(
             "Raking only: ladder (default) sets each year's ratio bounds from "
-            "its cell growth and pools single ages into five-year bands if no "
-            "bounds meet the cells; fixed uses --min-weight-ratio and "
+            "its cell growth and pools single ages into five-year bands when "
+            "every rung at a step fails; fixed uses --min-weight-ratio and "
             "--max-weight-ratio."
         ),
     )

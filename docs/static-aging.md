@@ -167,9 +167,12 @@ file's bytes. A buffer needs `label`, the file name the projection's
 `source` gives, so a caller can parse the very bytes it checked against a
 pinned digest.
 
-The US annual builder compares each year's weight growth with CBO's January
-2026 file, pinned by its SHA-256; see
-[the annual guide](us-annual-static-aging.md).
+The US annual builder can compare each year's weight growth with CBO's
+January 2026 file, pinned by its SHA-256, and does so only when the build is
+given that file (`--vintage-cbo-csv`, or under the CBO source a `--cbo-csv`
+with that digest). A default build (the SSA source, no `--vintage-cbo-csv`)
+makes no comparison: each receipt records `compared: false`, with the
+reason. See [the annual guide](us-annual-static-aging.md).
 
 ## Bounds
 
@@ -229,8 +232,9 @@ an overflow in the scaled problem or the damping, float64 rounding that
 moves a returned weight outside its bounds or to zero, or a zero target
 under a lower bound of 0 (the solver's weights stay positive, but a weight
 of 0 lies inside those bounds). Fine cells held only by households that
-also hold other cells may have no exact solution; Adam misses them
-silently, and raking refuses them.
+also hold other cells may have no exact solution; Adam misses them without
+raising (the year's `demographic_fit` shows by how much), and raking
+refuses them.
 
 What one raking solve enforces: it never loosens its own bounds and never
 drops a cell it was given. Every weight it returns has a ratio `w / d`
@@ -320,7 +324,10 @@ and the couple share of the cell rises.
 `distance_form="mean"` sums the distance over persons instead: each record's
 term is weighted by its persons `c_h`, so `w_h = d_h exp(x_h' lambda / c_h)`
 and a household moves on its members' mean multiplier. When every cell grows
-by the same `g`, every household's ratio is `g`. The mean form is raking with
+by the same `g` and every person holds one demographic cell, every
+household's ratio is `g` (`c_h` counts all of a household's persons, so a
+household with a person in no cell moves on a smaller mean, and the ratios
+then differ). The mean form is raking with
 rows `x_h / c_h` and starting weights `c_h d_h` (`bounded_raking`'s
 `distance_scale`), so the solver is the same. Neither form is neutral to
 household composition when cells grow at different rates; compare the two
@@ -383,13 +390,19 @@ a year is recorded static aging releases its kept step before the next
 year's ladder begins. An
 unpooled cell reuses the year's own count and person-mask arrays, which are
 read-only (a write raises instead of changing every step and year); only a
-pooled cell gets new arrays. Step 0 copies nothing. On the standard 164-cell
-US ladder (steps 0 to 16), building every step up front held 1,700 copied
-count and mask pairs, about 1.7 GB at 100,000 households and 200,000
-persons; built on demand, the largest step adds 32 pooled pairs to the 164
-shared ones. A year kept at a pooled step keeps that step's pooled count
-vectors in its result (its targets measure them), but not its pooled
-person masks. Weights, rungs and receipts are the same either way.
+pooled cell gets new arrays. Step 0 copies nothing. The sizes that follow
+are arithmetic, not a measurement. The standard US ladder has 164 cells at
+step 0 (82 age cells by 2 sexes) and steps 0 to 16, each step pooling one
+more five-year band below 80 for both sexes (8 fewer cells), so the steps
+hold `164 + 156 + ... + 36 = 1,700` cells. Building every step up front held
+a count and mask pair for each: at 100,000 households and 200,000 persons a
+pair is an 8-byte count per household (800,000 bytes) and a 1-byte mask
+entry per person (200,000 bytes), so about 1.7 GB in all. Built on demand,
+the largest step adds 32 pooled pairs (16 bands by 2 sexes, about 32 MB at
+that size) to the 164 shared ones. A year kept at a pooled step keeps that
+step's pooled count vectors in its result (its targets measure them), but
+not its pooled person masks. Weights, rungs and receipts are the same either
+way.
 
 ### Receipts
 
@@ -454,8 +467,9 @@ projection's fit covers only the persons in its cells: `demographic_fit`,
 the largest cell error and `skipped_cells` say nothing about the rest, whom
 the weights move only through their households. With two one-person
 households of weight 100, aged 40 and 65, and a projection of age 40 alone
-growing from 100 to 200, raking returns weights 200 and 100, meets its one
-cell exactly and skips no cell; `uncovered` records one person, half the
+growing from 100 to 200, raking returns weights of 200 and 100 (to its
+tolerance), meets its one cell and skips no cell; `uncovered` records one
+person, half the
 base population and a third of the year's. Static aging does not refuse
 such a projection: a caller that ages only some persons (or, like the US
 annual builder, refuses any person outside the projection's cells itself)
@@ -470,10 +484,11 @@ size with its own weights scaled the same way. Both distances are unchanged
 when the two weight vectors are scaled by one factor, and an effective
 sample size when its vector is, so the scaling changes nothing in exact
 arithmetic. It is exact in float64 unless a scaled weight overflows or falls
-below the normal range, so on any weights a frame holds the chi-square
-distance and the effective sample sizes are the unscaled values bit for
-bit. Unscaled, their squares underflowed to 0 for base weights of a few
-times `2 ** -1074` and overflowed to `inf` near `1e308`.
+below the normal range, so on ordinary weights, where neither the scaled nor
+the unscaled computation leaves the normal range, the chi-square distance
+and the effective sample sizes are the unscaled values bit for bit.
+Unscaled, their squares underflowed to 0 for base weights of a few times
+`2 ** -1074` and overflowed to `inf` near `1e308`.
 
 The KL distance sums a term with `|w / d - 1| <= 1 / 2` by its Taylor
 series, `(w - d) u P(u)` with `u = w / d - 1`, rather than the direct form
@@ -537,7 +552,8 @@ and floored at 0. By weak duality, no such weights sit closer to the base
 than the bound, however inexactly the multipliers were solved for.
 
 - A raking year's `tau` is its `margin_tolerance`, so its own weights are
-  among those the bound covers: its distances sit at or above its bounds.
+  among those the bound covers: its distances sit at or above its bounds,
+  up to the float64 rounding of the distances and of the cell check.
   Household weights move every member together, and reach the bounds only
   when every member's best ratio agrees, so the gap measures what keeping
   households whole costs.

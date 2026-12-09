@@ -87,8 +87,8 @@ Adam year's can miss the cells by more and sit below them); every
 unsupported cell (:attr:`YearProjection.skipped_cells`); its
 zero-source cells; and the persons in no demographic cell
 (:class:`UncoveredPersons`), whom no target reaches. A projection that
-names only some of the frame's cells can fit them exactly while those
-persons move freely: the fit covers only the persons in its cells. The KL
+names only some of the frame's cells can fit them (raking, to its
+tolerance) while those persons move freely: the fit covers only the persons in its cells. The KL
 bound comes from unbounded person-level raking
 under either method, so :mod:`microcosm.calibrate.raking` runs on the Adam
 path too, without changing its weights. The distances, effective sample
