@@ -395,10 +395,14 @@ call to the same command with `--promote`, and withdrawing one is
 its `withdrawn` flag through the same release writer. Each US builder writes its build to
 `releases/<release>/`, except the national builder, whose build has no tier:
 it builds into `<out>/build/` and stops at `<out>/build_record.json`, printing
-the commands that certify the build. `tools/certify_us_national_build.py`
+the commands that certify the build. `tools/certify_build.py`
 chooses the tier (certified, or `--evidence-release`), runs the release's
 post-export checks, places the build in that tier's release directory, writes
-the manifests and prints both commands (microcosm#1585 item 11). The ACS
+the manifests and prints both commands (microcosm#1585 item 11). On a UK
+national build, in the folder `tools/run_uk_cut.py` builds it in, the same
+command runs the UK certification and then assembles the release directory.
+Both countries' release directories carry the same `release_certification.json`
+(kind `microcosm_release_certification`). The ACS
 package stage prints both commands itself.
 A spec country's transport build (BE's releases) goes through
 `tools/assemble_spec_release_dir.py`, which reads the build's `--out` folder,
@@ -529,7 +533,7 @@ Before a release rerun, run the small-H5 guard sweep described in
 That fixture check is separate from full-export timing and release
 certification.
 A US national build stops before its post-export checks; certify it with
-`tools/certify_us_national_build.py <out>` only when it is to be published
+`tools/certify_build.py <out>` only when it is to be published
 (the release build rule's
 [Build, then certify](us-release-build-rule.md#build-then-certify)). A build
 has no tier: certification chooses it, and `--evidence-release` with an owner
@@ -623,16 +627,10 @@ worked-last-year inputs on every final person row and binds that verdict to
 the H5 hash. ACS staging checks its preserved ASEC donor before acquisition;
 historical donors and staging files missing these inputs must be rebuilt
 through the exact ASEC restoration/fiscal carry and native ACS mapping.
-The one reviewed exception is the County Files proof of concept
-(microcosm#922): `tools/patch_us_acs_donor_columns.py` writes a patched copy of
-766b7c7's donor, with the three work columns restored from the pinned ASEC
-person files by source year and `PERIDNUM`, and a receipt (and, when asked, a
-build-folder release manifest for the copy, for `--donor-release-manifest`),
-and the staging builder's
-`--allow-default-donor-column COLUMN=REASON` accepts named all-default donor
-columns and records each one in the staging summary. Neither changes a
-default. Both are temporary for the County Files proof of concept
-(microcosm#1647; removal tracked in microcosm#1661): do not use them for the
+The staging builder's `--allow-default-donor-column COLUMN=REASON` accepts
+named all-default donor columns and records each one in the staging summary;
+it changes no default. It is temporary, from the County Files proof of concept
+(microcosm#1647; removal tracked in microcosm#1661): do not use it for the
 final County Files build, whose donor is a new national build.
 US household ladders carry both `county_fips` (2020 counties for the locked
 policyengine-us rules) and `county_fips_2023` (3,144 county-equivalents for

@@ -120,13 +120,13 @@ content hash. The last column gives the counts on the previous pin,
 
 | Product | Mode | Targets | Registry version | On `41b2fb2` |
 |---|---|---:|---|---:|
-| `national` | `full` | 28,099 | `e630858e12b1` | 31,748 |
-| `national` | `national_state` | 6,197 | `0bf9adfacd17` | 6,102 |
-| `local` | `state` | 4,584 compiled + 487 population = **5,071** | `87e120627519` (compiled), `8f515ec0b209` (with population) | 4,380 + 487 = 4,867 |
-| `local` | `totals` | 255 compiled | `90e0995f7349` | 255 |
-| `local` | `full` | 25,463 compiled | `f13dbab3dba0` | 29,977 |
-| `local` | `state_cd` | 25,463 compiled | `f13dbab3dba0` | 26,425 |
-| `local` | `state_county` | 4,584 compiled, then the county rows | `87e120627519` (compiled) | 4,380 |
+| `national` | `full` | 28,048 | `129b1df58dee` | 31,748 |
+| `national` | `national_state` | 6,146 | `5d9b9a958936` | 6,102 |
+| `local` | `state` | 4,482 compiled + 487 population = **4,969** | `ae41a53d3d68` (compiled), `33fd4adc0f92` (with population) | 4,380 + 487 = 4,867 |
+| `local` | `totals` | 153 compiled | `b36bca3f10f8` | 255 |
+| `local` | `full` | 25,361 compiled | `980d84cc391c` | 29,977 |
+| `local` | `state_cd` | 25,361 compiled | `980d84cc391c` | 26,425 |
+| `local` | `state_county` | 4,482 compiled, then the county rows | `ae41a53d3d68` (compiled) | 4,380 |
 
 At the re-pin `full` began to nest its district rows in the Historic Table 2
 state row, as `state_cd` does, and the district file lost its own state rows,
@@ -146,6 +146,15 @@ that Table 1.1 and Table 1.2 both give with one value: the TY2023 return
 count and adjusted gross income. That takes `full` from 28,101 to 28,099
 and `national_state` from 6,199 to 6,197.
 
+Since microcosm#1905 (decision d3800) the compile lets the newer CMS 2024
+ACA rows supersede the stale TY2022 SOI premium tax credit rows: 53 CMS rows
+come in (51 state, 2 US) and 104 SOI rows go out (102 state, 2 US). That
+takes `full` to 28,048 and `national_state` to 6,146. Since microcosm#1720
+the local compile does the same: the 102 state rows go out of every local
+mode, and `totals` keeps no SOI row. No local family takes `cms_aca` yet
+(microcosm#1994), so the local solve fits no state ACA row: the ACS stage
+that draws ACA take-up meets the CMS 2024 APTC recipients by itself.
+
 The 487 population rows are 51 state and 436 district totals from the
 ladder with SHA256 `39a2ab2a…` (`--geographies state,cd`).
 `packages/microcosm-build/tests/engine_free/us/test_us_target_sets.py` pins
@@ -160,19 +169,21 @@ builds use `state`. Their state rows, by family:
 
 | Family | `national` `national_state` | `local` `state` |
 |---|---:|---:|
-| `irs_soi` | 4,329 | 4,431 |
+| `irs_soi` | 4,227 | 4,329 |
 | `usda_snap` | 102 | 102 |
 | `cms_medicaid` | 132 | 51 (enrollment only) |
 | `census_population` | 918 (51 states × 18 age bands) | 51 (ladder totals, built) |
-| `cms_aca` | 102 | — |
+| `cms_aca` | 153 | — (microcosm#1994) |
 | `ssa` | 102 | — |
 | `state_income_tax` | 44 | — |
 | `hhs_acf_tanf` | 29 | — |
-| **State rows** | **5,758** | **4,635** |
+| **State rows** | **5,707** | **4,533** |
 
 The two modes differ by 102 IRS SOI state rows: the state rows of the
 charitable deduction, which a known gap holds out of the national solve.
-`national_state` also has 441 country rows. `local` `state` has none, and it
+Neither keeps the SOI premium tax credit rows: the national build fits the
+CMS ACA rows in their place, and the local build fits no ACA row yet.
+`national_state` also has 439 country rows. `local` `state` has none, and it
 has 436 district population rows. Whether the local build fits the national
 rows and the full state set is decision 1 of microcosm#1728.
 

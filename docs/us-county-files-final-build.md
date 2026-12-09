@@ -5,8 +5,7 @@ ACS staging (R1), the 2024 county release (R2), then the projection to 2026
 and 2027. It runs on the next US national build as its donor, on
 policyengine-us 2.145.3 (microcosm#1676). The proof of concept (#1660,
 #1647) ran with a temporary setup. None of it is used here: no patched donor,
-no `--allow-default-donor-column`, no `--county-drop-empty-soi-rows`, and a
-published donor manifest.
+no `--allow-default-donor-column`, and a published donor manifest.
 
 The final run starts once the national build is certified and published.
 Before that, the same commands run files-only as a rehearsal (section 5).
@@ -201,6 +200,14 @@ clean && r2 --stage package --out "$RUN/release"
   minutes. It then computes each household's AGI (minutes) and runs minimum
   support, SOI support included (`county_support.json`). The engine pass
   takes about 3 hours.
+- Before the AGI, after the SSI and Medicaid take-up, materialize draws the
+  ACS tax units' ACA take-up and plan ratio after one more engine pre-pass
+  (time not measured yet) and writes `acs_local_aca_take_up.npz` to the
+  checkpoint (microcosm#1720). Reported subsidized coverage (HIMRKS)
+  anchors take-up, thinned by a keyed draw where a state's anchors exceed
+  its remaining CMS APTC recipient count; as on the donor, the other takers
+  follow each state's CMS 2024 FPL-band mix (microcosm#1905). Its grade in
+  `run_identity.json` is report-only: it never stops the run.
 - If the register or the donor's lineage entry is not in the checkout yet,
   commit it after materialize and before calibrate (section 3). The `clean`
   check before calibrate then holds, and calibrate refuses a donor without
