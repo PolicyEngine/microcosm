@@ -2090,15 +2090,18 @@ def _assert_invariants(
     for family in families:
         by_stage.setdefault(str(family["stage"]), []).append(family)
     expected = {
-        "gap_fill_stacked_spine": (13, 48),
+        # microcosm#1068 adds taxable_public_pension_income and
+        # tax_exempt_public_pension_income to the early gap-fill surface and
+        # taxable_public_pension_income to primary_puf_qrf.
+        "gap_fill_stacked_spine": (13, 50),
         # policyengine-us#9605 retired the PUF QRF's two tax-unit
         # first/second_home_mortgage_interest outputs (one of them late).
-        "primary_puf_qrf": (1, 64),
+        "primary_puf_qrf": (1, 65),
         "late_producer_dag": (19, 71),
     }
     expected_dtypes = {
-        "gap_fill_stacked_spine": {"bool": 20, "float": 27, "int": 1},
-        "primary_puf_qrf": {"bool": 8, "float": 54, "int": 2},
+        "gap_fill_stacked_spine": {"bool": 20, "float": 29, "int": 1},
+        "primary_puf_qrf": {"bool": 8, "float": 55, "int": 2},
         "late_producer_dag": {"bool": 17, "float": 51, "int": 1, "str": 2},
     }
     for stage, (family_count, target_count) in expected.items():
@@ -2155,8 +2158,12 @@ def _assert_invariants(
     )
     # (2744, 92, 227, 35, 0, 212) before primary_puf_qrf bound optional
     # household.tenure_type and spm_unit.spm_unit_tenure_type for housing-tenure
-    # conditioning (+2 inputs, +2 optional-absence receipts).
-    expected_graph_counts = (2746, 92, 227, 35, 0, 214)
+    # conditioning (+2 inputs, +2 optional-absence receipts, #1910), and before
+    # microcosm#1068 added taxable_public_pension_income and
+    # tax_exempt_public_pension_income to the late optional retirement inputs
+    # and taxable_public_pension_income to primary_puf_qrf (+20 inputs,
+    # +1 compiled output, +1 optional-absence receipt).
+    expected_graph_counts = (2767, 92, 228, 35, 0, 215)
     if graph_counts != expected_graph_counts:
         raise RuntimeError(
             "US producer graph input/output/absence counts changed: "

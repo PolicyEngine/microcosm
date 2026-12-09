@@ -1,0 +1,6 @@
+The UK spine's stages that still pool the geographic clones are recorded as pooling by design (#1815; María's ruling of 4 December 2026). Sixteen stages after the clones rake, walk, solve, rank or scale against a total, a rate or a share that they read with the frame's weights, so the whole frame meets each figure at every clone count. After such a stage clone 0 is not the one-clone spine on the stage's columns, and one clone alone need not meet the figure. None of these stages fits a model on cloned rows, and no floor among them counts rows: each counts distinct source households, or weight.
+
+- `docs/geography-assignment.md` lists the sixteen stages with what each meets, and the stages that take their statistics within each clone.
+- The after-merge test `test_h2_clone_first.py` names the nine of them that its fixture shows (`_POOLS_THE_CLONES`) and the seven that it does not (`_POOLS_THE_CLONES_UNSEEN_HERE`), each with its reason. A stage that starts to differ fails the test until it is listed with what it meets; a new fit on cloned rows or a count of rows against a floor is fixed, not listed.
+- The docs on the FRS-trained fits now say what the code does since they began to train on clone 0's rows: no fold of a record's clones into a summed-weight row.
+- No build result moves: the change is in docs and in one test's names and text.

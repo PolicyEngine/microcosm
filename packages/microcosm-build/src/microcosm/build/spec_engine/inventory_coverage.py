@@ -359,17 +359,17 @@ EXPECTED_LEGACY_RELEASE_REGEX = EXPECTED_RELEASE_REGEX.replace(
 EXPECTED_HASHES = {
     "acs_group_predictors": "a927bb7ecf3e84f54c93583ab79318654514ac546aefafba67da5285615fbd60",
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
-    "authority": "fcb0cd21ab97af6db8bfa41dbbcbfc72f5d0ceddc7a11d7e686c0cb927d8bf06",
-    "early_families": "4aa9f736fd76e83955477ad1667e58f48f264783f05bdc7f0102cd32d61323bd",
-    "full_checkpoint": '1a4c1f4b3ff196e0496a570e19d53ae5c748bcb8659eac0ae72f79e76c98cc30',
-    "gap_fill_schedule": "1c31f9868f7884347cc19cf1ff65da43f950b9114941a715bab168246db414a7",
-    "graph_nodes": "ad903571851542982fe4be283b5cce3260b15467c7b689f56247467df4a061ae",
+    "authority": '7c8d3cd358e4e3a990c8051d34ecbfec0be67f9f66ddd07225ef68ad5f31467a',
+    "early_families": 'acd744c5adfb889dda0fb749f765f0f442b9ee94a730ab8ec5b435f5170cceed',
+    "full_checkpoint": '4ac4234adb282663c08ea000ea06cfd8ecb2b17605aeee38affe6c04c41cf6e0',
+    "gap_fill_schedule": '153ce46f06fe149e0306a99d066f317292683976adb6b807e7be5e7030cbf358',
+    "graph_nodes": 'c01ab478e44a4c975b28c2514d5b68c7ebc6a698649246fbb9bfb79bcade367a',
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
     "late_families": "69134b2aece677e1e71d98f423f2c92e5a82380aa7ebf4d415ffba9142d0e31e",
-    "late_resource_semantics": 'e08990e8279fa8d0b69112fcbb7ecfbe8c558c24991e3c05668b9c27bbc1cda9',
-    "late_schedule": "9f06e7710b13fa858aa73f5ac1af4424bc6bc5bd579e6a9e22933c4281207bbb",
+    "late_resource_semantics": 'c09fefeb977b5e9f479f2c58137d6f7c26bc7ca9e735b5d9425cbc1443760d2f',
+    "late_schedule": '35373497ba30372a75c32417f80e20cf7a981cddbc7f7a643e5f931f5299c708',
     "ownership": "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356",
-    "primary_tuples": "dbb5314f85727d4734a37b5e2de9d775a3044e362a18d831521460e1d261ac98",
+    "primary_tuples": '453df61931edfa252f06178cbe12de64ea403303409ce167d848a39ae7197e4a',
     # #1258: puf_support's source bytes carry the S-corp leaf from the
     # source-year rows (no zero alias); the primary chain order is unchanged.
     # #1239: puf_support's source bytes and the primary chain order gain the
@@ -434,14 +434,24 @@ EXPECTED_HASHES = {
     # move both again; stable_identity_uniforms, the one function the US
     # keyed draws call, is unchanged, so no draw changes.
     # Merging the policyengine-us 2.145.3 engine refresh (#1676) moves both again.
+    # microcosm#1720 moves both again: the ACS local lane's weeks and
+    # deferrals pass makes the donor's weeks-unemployed and
+    # retirement-contribution post-processing two shared functions, which the
+    # PUF-half stages call with the same clip, rounding and zero rules; no
+    # draw changes.
     # Pinning the SCF 2022 reissue and caching SCF members by digest move both
     # again: scf_wealth's and scf_auto_loans' attested bytes change; no draw
     # does.
-    "seed_map": '328f2b0f21670fc8a42c6dd99086c63aaf9ae03a7cae3c3249da0494138be983',
-    "seed_protocol": 'd46ae3da4c932f0efd2b908bc95daaa25706e4827b1711e42dadaa7e3d140436',
-    "source_manifest": '7e12a2540a347ee5664292188500bc273403db53260ab0478f07d9e97a1ee203',
+    # The QRF draw filling its grid from a forest trained on a single value, in
+    # place of querying it, moves both again: the draws are byte-identical.
+    # Calibration from stored target rows, a target_rows argument on solve's
+    # entries, moves both again: solve's attested bytes change; without the
+    # argument no solve changes, and no draw does.
+    "seed_map": '13b707f724aaffc7d5be22868fa86b5fc7b8084251ca5de6b27fda5592bef138',
+    "seed_protocol": 'cdb5c71493b11fcc7403ce3af7d7ab476a87b36c9569c3e82dbab9e73ac5f157',
+    "source_manifest": '0b8bc5b756c56c10a01b16135521dae026158bd9066d16ff3b89a0a4274297aa',
     "take_up": "ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c",
-    "tail": "f7f8282d48dbf1e01016cd551f5a0de289911140048d20812c920ace0d092936",
+    "tail": 'ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04',
 }
 
 INVENTORY_REPORT_SCHEMA_VERSION = 1
@@ -496,22 +506,22 @@ EXPECTED_INVENTORY_COUNTS: Mapping[str, int] = {
     "adapter_surfaces": 13,
     "authority_components": 9,
     "early_families": 13,
-    "early_targets": 48,
+    "early_targets": 50,
     "itemization_batches": 5,
     "itemization_targets": 39,
     "late_groups": 19,
     "late_targets": 71,
     "ownership_rows": 18,
-    "primary_effective_predictor_tuples": 64,
+    "primary_effective_predictor_tuples": 65,
     "primary_families": 1,
-    "primary_targets": 64,
+    "primary_targets": 65,
     "producer_authored_outputs": 92,
-    "producer_compiled_outputs": 227,
-    "producer_inputs": 2746,
+    "producer_compiled_outputs": 228,
+    "producer_inputs": 2767,
     "producer_nodes": 38,
     "producer_virtual_resources": 75,
     "release_rungs": 5,
-    "resolved_references": 343,
+    "resolved_references": 345,
     "seed_owner_bindings": 111,
     "seed_owner_rows": 54,
     "seed_sites": 52,
@@ -521,11 +531,11 @@ EXPECTED_INVENTORY_COUNTS: Mapping[str, int] = {
     "stacked_checkpoint_full_components": 13,
     "stacked_checkpoint_pool_code_components": 19,
     "stacked_checkpoint_static_components": 10,
-    "tail_control_fields": 938,
+    "tail_control_fields": 939,
     "take_up_pipeline_steps": 32,
     "take_up_programs": 21,
     "typed_artifacts": 84,
-    "typed_columns": 179,
+    "typed_columns": 181,
     "typed_entities": 8,
     "typed_scopes": 7,
 }
@@ -803,7 +813,7 @@ def build_inventory_coverage(
         "early_gap_fill_plan_exact",
         clauses={
             "early family count differs": len(early) == 13,
-            "early target count differs": early_targets == 48,
+            "early target count differs": early_targets == 50,
             "early family content digest differs": sha256_json(early)
             == EXPECTED_HASHES["early_families"],
             "compiled gap-fill plan differs": _json_equal(
@@ -820,7 +830,7 @@ def build_inventory_coverage(
         },
         expected={
             "families": 13,
-            "targets": 48,
+            "targets": 50,
             "sha256": EXPECTED_HASHES["early_families"],
         },
     )
@@ -907,7 +917,7 @@ def build_inventory_coverage(
         "primary_predictor_tuples_exact",
         clauses={
             "primary family is not unique": len(primary) == 1,
-            "effective tuple count differs": len(primary_tuples) == 64,
+            "effective tuple count differs": len(primary_tuples) == 65,
             "effective tuple digest differs": sha256_json(primary_tuples)
             == EXPECTED_HASHES["primary_tuples"],
             "legacy target order differs": _mapping(
@@ -918,7 +928,7 @@ def build_inventory_coverage(
         homes=("/imputation/families", "/imputation/predictor_blocks/puf_tax_detail"),
         consumers=("compiler_ir.node_slices", "legacy_adapter.imputation.primary_qrf"),
         observed={"tuples": len(primary_tuples), "sha256": sha256_json(primary_tuples)},
-        expected={"tuples": 64, "sha256": EXPECTED_HASHES["primary_tuples"]},
+        expected={"tuples": 65, "sha256": EXPECTED_HASHES["primary_tuples"]},
     )
     qrf_params = _mapping(
         _mapping(
@@ -1091,7 +1101,7 @@ def build_inventory_coverage(
         "producer_inputs_exact",
         clauses={
             "producer input rows differ": inputs_exact,
-            "input row count differs": input_count == 2746,
+            "input row count differs": input_count == 2767,
         },
         homes=("/imputation/producer_graph/nodes/*/inputs",),
         consumers=(
@@ -1099,7 +1109,7 @@ def build_inventory_coverage(
             "compiler_ir.node_slices",
         ),
         observed={"rows": input_count},
-        expected={"rows": 2746, "relation": "source rows preserved exactly"},
+        expected={"rows": 2767, "relation": "source rows preserved exactly"},
     )
     outputs_exact = set(expected_outputs) == set(compiled_by_id) and all(
         _json_equal(
@@ -1117,7 +1127,7 @@ def build_inventory_coverage(
             "compiled outputs differ from typed closure": outputs_exact,
             "authored output count differs": authored_output_count == 92,
             "compiled output count differs": compiled.producer_graph.compiled_output_count
-            == 227,
+            == 228,
         },
         homes=(
             "/imputation/producer_graph/nodes/*/outputs",
@@ -1133,7 +1143,7 @@ def build_inventory_coverage(
         },
         expected={
             "authored_rows": 92,
-            "compiled_rows": 230,
+            "compiled_rows": 228,
             "relation": "typed closure exact",
         },
     )
@@ -1490,7 +1500,7 @@ def build_inventory_coverage(
     add(
         "capital_gains_tail_contract_exact",
         clauses={
-            "tail terminal field count differs": tail_count == 938,
+            "tail terminal field count differs": tail_count == 939,
             "resolved calibration tails differ": _json_equal(
                 legacy.get("calibration_tail_contracts"),
                 expected_legacy["calibration_tail_contracts"],
@@ -1518,7 +1528,7 @@ def build_inventory_coverage(
             "legacy_adapter.stacked_checkpoint_static_components",
         ),
         observed={"terminal_fields": tail_count, "sha256": sha256_json(tail_bundle)},
-        expected={"terminal_fields": 938, "sha256": EXPECTED_HASHES["tail"]},
+        expected={"terminal_fields": 939, "sha256": EXPECTED_HASHES["tail"]},
     )
 
     add(

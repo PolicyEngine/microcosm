@@ -3,7 +3,7 @@
 The release step for a country whose builds run through the spec-driven
 transport command (:mod:`microcosm.build.transport.cli`), as
 ``tools/assemble_uk_release_dir.py`` is for the UK national release and
-``tools/certify_us_national_build.py`` for the US national one (tracker
+``tools/certify_build.py`` for the US national one (tracker
 5b · 13). Like them it reads the build's own outputs, here what the transport
 command wrote under ``--out``:
 
@@ -23,10 +23,12 @@ references and the Chronicle pin. It then writes the release directory
 ``<out-dir>/<release>/``, holding each file the contract requires
 (:mod:`microcosm.build.spec_release_files` writes the source coverage, the
 demographics and the reform validation), puts the H5 and a weights file
-beside the build under the names the manifests give them, validates the
-directory with the release contract and prints the
-``microcosm-publish-release-build`` commands that publish the build and then
-make it current. Nothing is uploaded.
+beside the build under the names the manifests give them, runs the build
+checks on the directory (:func:`microcosm.data.build_checks.complete_build_checks`:
+the release contract, data checks included, then the record in the build
+manifest that they ran) and prints the ``microcosm-publish-release-build``
+commands that publish the build and then make it current. Nothing is
+uploaded.
 
 The release is ``microcosm-<country>-<year>-national`` for the export's
 period, refused unless :func:`microcosm.data.contract.publishes_to_build_folder`
@@ -64,12 +66,12 @@ from microcosm.build.spec_release_files import (
 from microcosm.build.transport.cli import EXPORT_FILENAME
 from microcosm.build.transport.compose import load_transport_spec
 from microcosm.build.transport.terminal_kernels import validate_export
+from microcosm.data.build_checks import complete_build_checks
 from microcosm.data.contract import (
     REQUIRED_RELEASE_FILES,
     ReleaseContractError,
     publishes_to_build_folder,
     release_artifact_role,
-    validate_release_dir,
 )
 from microcosm.diagnostics import SUPPORTED_CALIBRATION_DIAGNOSTICS_SCHEMA_VERSIONS
 from microcosm.frame.adapters.axiom import AxiomEntityTableDataset
@@ -788,7 +790,7 @@ def assemble_spec_release(
         _write_json(staged / "build_manifest.json", build_manifest)
         _write_json(staged / "release_manifest.json", release_manifest)
         try:
-            validate_release_dir(staged)
+            complete_build_checks(staged, command="tools/assemble_spec_release_dir.py")
         except ReleaseContractError as error:
             raise SpecReleaseAssemblyError(
                 "The release contract refuses the assembled directory: "

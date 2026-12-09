@@ -130,7 +130,7 @@ LEGACY_COMPATIBILITY_PROJECTIONS = {
 # frozen files, is the forward YAML -> legacy-payload path.
 FROZEN_LEGACY_RESOURCE_SHA256 = {
     "source_stages.json": (
-        '96cc8519cf2f8249a7fccbbea8991d52d77ac6bb7f864560adab27c762bcecc6'
+        '6b1205d62e9978221265b8b029484ad13e3b5a4014555d6ac43993b13445054e'
     ),
     "support_spine.json": (
         "68f37dc6ae6e0cde7ebccb53f88dd4a800e63456f838fa214ff98d1db8d815be"
@@ -150,6 +150,9 @@ LEGACY_RESOURCE_PATHS = (
     "chronicle_county_facts_scope.json",
     "chronicle_feed.json",
     "chronicle_feed_scope.json",
+    # The US nesting declarations of the shared cross-grain operator
+    # (microcosm#1760).
+    "cross_grain_declarations.json",
     "ecps_parity_known_gaps.json",
     "ecps_parity_reference.json",
     "federal_eitc_by_state.json",

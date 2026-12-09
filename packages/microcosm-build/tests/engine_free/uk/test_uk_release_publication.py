@@ -1191,6 +1191,9 @@ def test_preflight_checks_the_build_without_an_emitter(
     )
 
     assert code == 0
+    # The preflight runs the build's simulation too (tracker 7b · 7), which
+    # the shard's conftest lets pass without uv.
+    assert output.pop("simulation")["status"] == "passed"
     assert output == {
         "valid": True,
         "published": False,
@@ -1303,15 +1306,16 @@ def test_the_command_refuses_a_build_whose_staging_never_arrived(
     assert "refusing to publish" in error
     assert client.release_requests == []
 
-    code, _, _ = _run(
-        [
-            str(national),
-            "--artifact-root",
-            str(artifact_root),
-            "--allow-missing-staging",
-        ],
-        capsys,
-    )
+    # The national assembler refuses such a build itself, or records the
+    # --allow-missing-staging it was given; upload then leaves it to that.
+    manifest["build_checks"] = {
+        "schema_version": 1,
+        "build": manifest["build"],
+        "command": "tools/assemble_uk_release_dir.py",
+        "overrides": ["--allow-missing-staging"],
+    }
+    path.write_text(json.dumps(manifest))
+    code, _, _ = _run([str(national), "--artifact-root", str(artifact_root)], capsys)
     assert code == 0
 
 
@@ -1639,7 +1643,7 @@ def test_the_current_build_cannot_be_withdrawn() -> None:
     assert not outcome.succeeded
     assert outcome.receipt["error_code"] == "WITHDRAWING_CURRENT_BUILD"
     assert outcome.as_json()["withdrawn"] is False
-    assert "--promote" in outcome.explanation()
+    assert "microcosm-promote-release-build" in outcome.explanation()
     entry = _record(client)["releases"][UK_NATIONAL_RELEASE_ID]
     assert entry["builds"][UK_EARLIER_BUILD]["withdrawn"] is False
 
