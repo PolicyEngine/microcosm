@@ -161,6 +161,35 @@ def test_a_code_that_matches_no_populated_block_names_only_its_input(bad, fields
     assert caught.value.fields == fields
 
 
+# Zero is the spine's missing-value marker for the place, CBSA and PUMA columns,
+# so a zero code would select a block outside any place, CBSA or PUMA. It is
+# refused, naming its input. Five zeros stay an explicit omission.
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        pytest.param("place_fips", "0", id="place_str_0"),
+        pytest.param("place_fips", "000", id="place_str_000"),
+        pytest.param("place_fips", 0, id="place_int_0"),
+        # A seven-digit place GEOID: state 06 with place 00000.
+        pytest.param("place_fips", "0600000", id="place_geoid_0600000"),
+        pytest.param("cbsa_code", "0", id="cbsa_str_0"),
+        pytest.param("cbsa_code", 0, id="cbsa_int_0"),
+        pytest.param("puma", "0", id="puma_str_0"),
+        pytest.param("puma", "0000000", id="puma_geoid_0000000"),
+    ],
+)
+def test_a_zero_place_cbsa_or_puma_code_raises_naming_its_input(key, value):
+    with pytest.raises(GeographyConflictError) as caught:
+        resolve("us", {key: value})
+    assert caught.value.fields == (key,)
+    assert str(caught.value) == f"Invalid {key}={value!r}."
+
+
+@pytest.mark.parametrize("key", ["place_fips", "cbsa_code", "puma"])
+def test_five_zeros_still_mean_the_input_is_omitted(key):
+    assert resolve("us", {key: "00000"}).anchor == resolve("us", {}).anchor
+
+
 def test_an_earlier_incompatible_pair_is_named_in_place_of_a_later_unknown_code():
     # Inputs are applied in sorted key order, and matching stops at the first
     # one that empties the intersection, so the unknown ZCTA is never reached.
