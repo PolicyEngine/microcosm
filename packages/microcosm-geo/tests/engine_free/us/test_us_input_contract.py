@@ -56,6 +56,27 @@ def test_utf8_bytes_are_still_read_as_text():
     assert resolve("us", {"zip_code": b"75201"}).attributes["zcta"] == "75201"
 
 
+@pytest.mark.parametrize("key", ["county", "county_str"])
+def test_a_custom_county_resolver_is_not_called_for_bytes_that_are_not_utf8(key):
+    calls = []
+
+    def county_resolver(name, raw):
+        calls.append((name, raw))
+        return "35013"
+
+    resolver = USGeographyResolver(county_resolver=county_resolver)
+    # "Doña Ana" in Latin-1, which is not UTF-8.
+    with pytest.raises(GeographyConflictError) as caught:
+        resolver.resolve({key: b"Do\xf1a Ana"})
+    assert caught.value.fields == (key,)
+    assert isinstance(caught.value.__cause__, UnicodeDecodeError)
+    assert calls == []
+
+    # The same resolver is still called for text.
+    assert resolver.resolve({key: "Doña Ana"}).attributes["county_fips"] == "35013"
+    assert calls == [(key, "Doña Ana")]
+
+
 @pytest.mark.parametrize(
     ("bad", "fields"),
     [
@@ -76,6 +97,14 @@ def test_a_code_that_matches_no_populated_block_names_only_its_input(bad, fields
     assert caught.value.fields == fields
 
 
+def test_an_earlier_incompatible_pair_is_named_in_place_of_a_later_unknown_code():
+    # Inputs are applied in sorted key order, and matching stops at the first
+    # one that empties the intersection, so the unknown ZCTA is never reached.
+    with pytest.raises(GeographyConflictError) as caught:
+        resolve("us", {"county_fips": "36061", "state_code": "CA", "zcta": "99999"})
+    assert caught.value.fields == ("county_fips", "state_code")
+
+
 def test_an_unknown_code_leaves_the_message_unchanged():
     with pytest.raises(GeographyConflictError) as caught:
         resolve("us", {"state_code": "CA", "zcta": "99999"})
@@ -83,6 +112,16 @@ def test_an_unknown_code_leaves_the_message_unchanged():
         "Incompatible or unknown geographic inputs {'state_code': 'CA', "
         "'zcta': '99999'}: No populated block_geoid matches constraints: "
         "[state_fips=6, zcta=99999]."
+    )
+
+
+def test_an_unknown_code_on_the_zip_prefix_path_leaves_the_message_unchanged():
+    with pytest.raises(GeographyConflictError) as caught:
+        resolve("us", {"three_digit_zip_code": "840", "tract_geoid": "49999999999"})
+    assert str(caught.value) == (
+        "Incompatible or unknown geographic inputs {'three_digit_zip_code': "
+        "'840', 'tract_geoid': '49999999999'}: No populated block_geoid matches "
+        "constraints: [three_digit_zip_code=840, tract_geoid=49999999999]."
     )
 
 

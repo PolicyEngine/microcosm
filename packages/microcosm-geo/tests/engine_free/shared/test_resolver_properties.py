@@ -64,10 +64,22 @@ def _own_codes(country: str, anchor: str) -> dict[str, object]:
     return {k: v for k, v in codes.items() if v not in ("", 0)}
 
 
+def _five_digit_puma(block: str) -> str:
+    """The block's 5-digit PUMA code, read from its spine row."""
+    spine = us_module.load_us_spine()
+    puma = spine.get_value_at(spine.find_anchor_index(block), "puma")
+    return _digits(puma % 100_000, 5)
+
+
 def _materialized_codes(country: str, anchor_name: str, anchor: str) -> dict:
-    """The same codes as ``resolve`` reports them for the exact anchor."""
+    """The same codes as ``resolve`` reports them for the exact anchor.
+
+    ``resolve`` reports the US PUMA twice: the 7-digit ``puma_geoid``, the form
+    ``_own_codes`` holds, and the 5-digit ``puma``, checked against the spine here.
+    """
     attrs = resolve(country, {anchor_name: anchor}).attributes
     if country == "us":
+        assert attrs["puma"] == _five_digit_puma(anchor), anchor
         attrs = {**attrs, "puma": attrs["puma_geoid"]}
     names = US_CODES if country == "us" else UK_CODES
     return {k: attrs[k] for k in names if attrs[k] not in ("", 0)}

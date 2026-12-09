@@ -53,6 +53,16 @@ def test_a_code_that_matches_no_output_area_names_only_its_input(bad, fields):
     assert caught.value.fields == fields
 
 
+def test_an_earlier_incompatible_pair_is_named_in_place_of_a_later_unknown_code():
+    # E06000025 is in England. Inputs are applied in sorted key order, and
+    # matching stops at the first one that empties the intersection, so the
+    # unknown LSOA is never reached.
+    bad = {"country": "WALES", "la_code_oa": "E06000025", "lsoa_code": "E01999999"}
+    with pytest.raises(GeographyConflictError) as caught:
+        resolve("uk", bad)
+    assert caught.value.fields == ("country", "la_code_oa")
+
+
 def test_an_unknown_code_leaves_the_message_unchanged():
     with pytest.raises(GeographyConflictError) as caught:
         resolve("uk", {"country": "ENGLAND", "la_code_oa": "E99999999"})
