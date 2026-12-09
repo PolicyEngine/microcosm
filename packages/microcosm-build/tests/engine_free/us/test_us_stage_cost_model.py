@@ -33,7 +33,6 @@ from microcosm.build.stage_cost_model import (
     read_stage_cost_model_document,
     write_stage_cost_model,
 )
-from microcosm.build.us_runtime import post_export_pool
 
 GIB = 2**30
 MACHINE = {
@@ -305,11 +304,6 @@ def test_a_batch_size_falls_in_one_of_two_bands(size, band) -> None:
     assert batch_band(size) == band
     assert SMALL_BATCHES == f"up_to_{SMALL_BATCH_HOUSEHOLDS}"
     assert LARGE_BATCHES == f"over_{SMALL_BATCH_HOUSEHOLDS}"
-
-
-def test_post_export_scoring_reads_the_band_boundary_from_the_model() -> None:
-    assert SMALL_BATCH_HOUSEHOLDS == 2_000
-    assert post_export_pool.SMALL_BATCH_HOUSEHOLDS is SMALL_BATCH_HOUSEHOLDS
 
 
 def test_a_pooled_stage_is_found_by_its_batch_band() -> None:

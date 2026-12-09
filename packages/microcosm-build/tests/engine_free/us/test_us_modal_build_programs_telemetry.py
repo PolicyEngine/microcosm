@@ -910,6 +910,11 @@ def test_the_acs_staging_builder_records_its_phases_up_to_a_failure(
     monkeypatch.setattr(
         module, "_load_ssi_disability_donor", lambda path, *, period: (None, {})
     )
+    # microcosm#1720: the voluntary-filing donor reads the SIPP file the SSI
+    # loader resolved, which the stand-in above does not name.
+    monkeypatch.setattr(
+        module, "_load_voluntary_filing_donor", lambda ssi_identity: (None, {})
+    )
     monkeypatch.setattr(module, "_row_counts", lambda frame: {})
     monkeypatch.setattr(module, "load_us_puma_ladder", lambda path: None)
 
