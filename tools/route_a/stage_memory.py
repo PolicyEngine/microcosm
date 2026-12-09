@@ -297,23 +297,24 @@ def main(
     try:
         budget = modules.host_resources.resource_budget(environment)
         model = modules.stage_cost_model.load_stage_cost_model()
-        plans: dict[str, list[PooledStagePlan]] = {}
-        problems: list[str] = []
-        for stage in stages:
-            try:
-                plans[stage] = stage_plans(
-                    stage,
-                    modules=modules,
-                    budget=budget,
-                    model=model,
-                    environment=environment,
-                    release_args=arguments.release_args,
-                    build_record=arguments.build_record,
-                )
-            except refused as error:
-                problems.append(f"{stage}: {error}")
     except refused as error:
-        problems = [str(error)]
+        print(error, file=sys.stderr)
+        return 1
+    plans: dict[str, list[PooledStagePlan]] = {}
+    problems: list[str] = []
+    for stage in stages:
+        try:
+            plans[stage] = stage_plans(
+                stage,
+                modules=modules,
+                budget=budget,
+                model=model,
+                environment=environment,
+                release_args=arguments.release_args,
+                build_record=arguments.build_record,
+            )
+        except refused as error:
+            problems.append(f"{stage}: {error}")
     if problems:
         print("\n".join(problems), file=sys.stderr)
         return 1

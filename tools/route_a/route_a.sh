@@ -881,6 +881,11 @@ result_accepted() {  # $1 dir, $2 accepted return codes ("0" or "0 2")
 # A stage that will not start again: accepted, or finished by the supervisor
 # of an earlier, stopped driver with a return code run_stage accepts.
 stage_kept() { stage_done "$1" || result_accepted "$RUN/$1-sup" "$2" >/dev/null; }
+# A supervisor an earlier, stopped driver left running the stage, which this
+# driver waits for (wait_prior_supervisor) and whose result it keeps.
+supervisor_running() { pgrep -f "supervise\.py $RUN/$1-sup " >/dev/null 2>&1; }
+# A stage this run may start: neither kept nor still running.
+stage_will_start() { ! stage_kept "$1" "$2" && ! supervisor_running "$1"; }
 
 # --- 1. Clean worktree(s) at pushed commits, with a locked environment. Light
 # (git worktree add + uv sync), so it runs before the wait and fails early. ---
@@ -924,29 +929,30 @@ PEUS=$("$PY" -c 'import importlib.metadata as m; print(m.version("policyengine-u
 log "build worktree $W (policyengine-us $PEUS); preflight worktree $PW"
 # The pool planner plans every pooled stage this run will start, now, before
 # the first stage: the run is refused here when the planner refuses one
-# (stage_memory.py, tracker task 2.6 · 4). A stage an earlier run kept is not
-# started again, so it is not planned; the dry run is planned whenever the
-# release is, since it is kept only for the settings it checked. --rebuild
-# sets the accepted build aside after this check, so it plans the release it
-# builds again. Certification of an accepted build is planned at the batch
+# (stage_memory.py, tracker task 2.6 · 4). A stage an earlier run kept, or an
+# earlier driver's supervisor is still running, is not started again, so it is
+# not planned; the dry run is planned whenever the release is, since it is
+# kept only for the settings it checked. --rebuild sets the accepted build
+# aside after this check, so it plans the release it builds again. Certification of an accepted build is planned at the batch
 # size its build recorded, as at its own stage; of a build this run will
 # make, at the one RELEASE_EXTRA_ARGS gives the release, which records it.
 release_accepted() { stage_kept release "0 $BUILT_FAILED_GATES_RC"; }
 release_kept() { [ "$REBUILD" != 1 ] && release_accepted; }
+release_will_run() { [ "$REBUILD" = 1 ] || stage_will_start release "0 $BUILT_FAILED_GATES_RC"; }
 accepted_release_id() {  # the accepted release's build ID, from its command
   "$PY" -c 'import json,sys; a=json.load(open(sys.argv[1]))["argv"]; print(a[a.index("--release-id")+1])' "$RUN/release-sup/COMMAND.json"
 }
 RUN_STAGES=()
 RUN_BUILD_RECORD=()
 if [ "$CERTIFY_ONLY" != 1 ] || [ "$REBUILD" = 1 ]; then
-  [ "$MODE" = sample ] || stage_kept base 0 || RUN_STAGES+=(base)
-  if ! release_kept; then
+  if [ "$MODE" != sample ] && stage_will_start base 0; then RUN_STAGES+=(base); fi
+  if release_will_run; then
     [ "$ROUTE_A_DRY_RUN" = 1 ] && RUN_STAGES+=(release-dry-run)
     RUN_STAGES+=(release)
   fi
 fi
-[ "$MODE" = probe ] && ! stage_kept probe 0 && RUN_STAGES+=(probe)
-if [ "$MODE" = run ] && [ "$ROUTE_A_CERTIFY" = 1 ] && ! stage_kept certify 0; then
+if [ "$MODE" = probe ] && stage_will_start probe 0; then RUN_STAGES+=(probe); fi
+if [ "$MODE" = run ] && [ "$ROUTE_A_CERTIFY" = 1 ] && stage_will_start certify 0; then
   RUN_STAGES+=(certify)
   if release_kept && ACCEPTED_RID=$(accepted_release_id 2>/dev/null) \
       && [ -f "$RUN/release-out/$ACCEPTED_RID/build_record.json" ]; then
@@ -1063,7 +1069,7 @@ EOF
 }
 
 wait_prior_supervisor() {  # $1 name: a killed driver can leave its supervisor running
-  while pgrep -f "supervise\.py $RUN/$1-sup " >/dev/null 2>&1; do
+  while supervisor_running "$1"; do
     log "$1: a supervisor from an earlier driver is still running it; waiting"; sleep 300
   done
 }

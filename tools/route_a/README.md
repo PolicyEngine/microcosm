@@ -519,9 +519,12 @@ stage has a memory figure of its own (tracker task 2.6 · 4):
 - Before its first stage, the driver plans every pooled stage the run will
   start, logs the budget and each plan, and refuses the run with the
   planner's refusal when the planner refuses one. A stage that will not start
-  again, because a driver accepted it or the supervisor of an earlier,
-  stopped driver finished it, is not planned, here or at its own stage; the
-  dry run is planned whenever the release is. Certification of a build
+  again is not planned: one a driver accepted, one the supervisor of an
+  earlier, stopped driver finished, and one such a supervisor is still
+  running, which the driver waits for. At their own stages the release,
+  certify and the probe do not write the config, which plans the stage, for
+  a result an earlier supervisor finished; the other stages, which run no
+  pooled stage, still do. The dry run is planned whenever the release is. Certification of a build
   already accepted is planned at the batch size its build recorded, as at
   its own stage. `--rebuild` sets the accepted build aside after this check,
   so the check plans the release it builds again.
