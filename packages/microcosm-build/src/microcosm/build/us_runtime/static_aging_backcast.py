@@ -100,7 +100,6 @@ from microcosm.calibrate.backcast import (
     POPULATION_INPUT,
     PROJECTION,
     REALIZED,
-    SAME_SERIES_GROWTH_RTOL,
     VINTAGES,
     Actual,
     ActualSet,
@@ -112,6 +111,7 @@ from microcosm.calibrate.backcast import (
     Quantity,
     Source,
     _factor_text,
+    _log_gap,
     _log_growth,
     _read_collection,
     _same_growth,
@@ -144,7 +144,6 @@ __all__ = [
     "ENGINE_OUTTURNS",
     "ENGINE_SERIES_PREFIX",
     "FNS_SNAP_SERIES",
-    "SAME_GROWTH_RTOL",
     "SOI_SOCIAL_SECURITY_SERIES",
     "SOI_WAGES_SERIES",
     "SSA_PAYMENTS_SERIES",
@@ -1339,9 +1338,11 @@ def chronicle_soi_actuals(
     The file's sha256 must equal ``expected_sha256``, by default the pinned
     feed's ``facts_sha256`` (``us/chronicle_feed.json``). Each year needs
     exactly one all-returns row per measure in :data:`SOI_WAGE_MEASURES` from
-    record set ``irs_soi.ty<year>.table_1_4``; years the feed lacks are
-    skipped, and :func:`run_us_backcast` then reports the quantity as not
-    scored.
+    record set ``irs_soi.ty<year>.table_1_4``. A year with some of the
+    measures and not others is refused. A year the feed lacks is skipped,
+    and :func:`run_us_backcast` then reports the quantity as not scored; a
+    feed with no wage rows for any of ``years`` (both years of a run) is
+    refused.
     """
     from microcosm.build.us_runtime.chronicle_feed import load_us_chronicle_feed
 
@@ -1969,12 +1970,6 @@ ENGINE_OUTTURNS: Mapping[str, tuple[EngineOutturn, ...]] = MappingProxyType(
     }
 )
 
-#: Tolerance within which an engine total's log growth over a pair of years
-#: counts as its outturn's: the harness's own tolerance for two growth rates
-#: from one series, compared as the harness compares them, not a second
-#: definition.
-SAME_GROWTH_RTOL = SAME_SERIES_GROWTH_RTOL
-
 
 def engine_outturn_identities(
     chosen: SeriesInputs,
@@ -2006,7 +2001,9 @@ def engine_outturn_identities(
     The actuals corroborate the mapping and never extend it. For each
     unfiltered quantity whose amount sums exactly the columns a renamed
     total measures, an outturn actual of that series must grow as the total
-    does within :data:`SAME_GROWTH_RTOL`, or the run is refused: the actual
+    does (log growths within the harness's
+    :data:`~microcosm.calibrate.backcast.SAME_SERIES_GROWTH_RTOL`, compared
+    as the harness compares them), or the run is refused: the actual
     is another vintage of the series, which the engine does not hold. A
     quantity over other columns, or filtered, measures another statistic and
     tests nothing. A version
@@ -2122,9 +2119,9 @@ def engine_outturn_identities(
                 f"{outturn.parameter} from {base_year} to {target_year} "
                 f"({outturn.note}), but the total grows by "
                 f"{_factor_text(growth)} and the {quantity.name} actual by "
-                f"{_factor_text(published)}: the actual is another vintage of "
-                "the series. Pass a --series file naming the series each total "
-                "holds."
+                f"{_factor_text(published)} ({_log_gap(growth, published)}): "
+                "the actual is another vintage of the series. Pass a --series "
+                "file naming the series each total holds."
             )
     return replace(
         chosen,

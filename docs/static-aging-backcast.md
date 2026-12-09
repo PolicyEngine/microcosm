@@ -56,7 +56,9 @@ such as bounded raking or added margins, plug in the same way.
   when the method fits it by construction, and fits the series and kind the
   row scores:
   - an unfiltered amount over exactly the columns one national total
-    measures, on the entity whose weights preserve it, under a method that
+    measures (a positive total: the amount and its actuals are positive, so
+    a negative total measures another statistic, however it grows), on the
+    entity whose weights preserve it, under a method that
     preserves that total, scored against that total's series. When other
     columns follow the total too, in the base frame or the projected one
     (in 2.145.3, 24 variables, from tips to
@@ -83,7 +85,9 @@ such as bounded raking or added margins, plug in the same way.
   units with a positive amount, is not the population.
 
   The frames show a total's identity only approximately: weights that nest
-  or scale to a relative 1e-9, amounts of both signs that cancel, a column
+  to a relative 1e-9 or scale by one factor within 1e-9 in log (ratios are
+  compared as logs, so ratios a float cannot hold never pass for one),
+  amounts of both signs that cancel, a column
   the method creates, a column whose own total is zero. The population's
   rests on the method's `targets_population` declaration, which no frame
   check reads. So a population or amount row is targeted only when,
@@ -93,13 +97,24 @@ such as bounded raking or added margins, plug in the same way.
   and a prediction that matches never targets a row by itself. A
   structurally matched row whose input and actual are of one kind is
   checked before the prediction is: if they grow apart, the run is refused
-  (below). A targeted row therefore scores an error of at most 2e-9: its
+  (below). A targeted row therefore scores an absolute log growth error of
+  at most 2e-9, give or take rounding: its
   predicted log growth is within 1e-9 of its input's, which is within 1e-9
   of its actual's. Growth is compared and scored as a difference of logs of
   the levels, `log(target) - log(base)`, not as a ratio of factors, so a
   growth factor that would underflow or overflow a float keeps its
-  precision; actual levels are finite and positive, so a targeted row is
-  always scorable.
+  precision. A frame's average grows as its amount less its count, each
+  read this way, so an amount per count that rounds below a float's full
+  precision keeps its growth; an actual's average derived from its amount
+  and count is refused below that precision. A frame's count is the sum of
+  its weights and its amount the sum of each weight times each value, each
+  rounded once (`math.fsum`, with each product's rounding error added back
+  by `math.fma`), so values of both signs that cancel keep their precision.
+  Only a product below a float's normal range can still round, by at most
+  half the smallest subnormal; an amount whose products' rounding could
+  exceed 1e-12 of it (`MEASUREMENT_RTOL`) is not measured at full precision. A base or survey frame with one is refused,
+  and a prediction with one is unscorable. Actual levels are finite and
+  positive, so a targeted row is always scorable.
 
   A count of cells the method fits, one or several, is held out. When the
   method fits each cell's growth (`fits_cell_growth`), every person it
@@ -184,7 +199,8 @@ such as bounded raking or added margins, plug in the same way.
   cover different quantities. `common_summary()` scores every method on the
   rows all of them hold out.
 - **Failures count.** A method whose predicted target-year level for a row
-  is zero, negative or not finite has no growth error there (the base
+  (for an average, its amount or count) is zero, negative, not finite or not
+  measured at full precision (above) has no growth error there (the base
   frame's levels and the actuals are checked finite and positive first).
   Its summaries for that metric, including the common summary, are then
   `complete: false`, with no mean or maximum. The report lists each such
@@ -199,10 +215,13 @@ such as bounded raking or added margins, plug in the same way.
   mixed.
 
 The harness fails closed. It refuses a missing or non-positive actual, or
-one whose amount per count a float cannot hold at full precision, a period
+one whose amount per count a float cannot hold at full precision, a base or
+survey frame whose amount it cannot measure at full precision, a period
 type or series that changes between the two years, a frame for the wrong
 year, inputs that do not cover both years, leave a total's series unnamed
-or grow by a factor that is not a finite positive number, an input and an
+or map a column to a total that grows by a factor that is not a finite
+positive number (uniform growth refuses such a population growth; static
+aging, which does not read the population, runs), an input and an
 actual of one statistic and kind that grow apart, a value that is not a
 number a float can hold, a quantity whose column the frame lacks, a filter
 column with missing values, a count margin that does not decide its count,
@@ -397,7 +416,8 @@ any frame:
   averages can. Uniform aggregate growth, which also grows every weight by
   population growth, predicts each at the total's growth times population
   growth.
-- A targeted row scores an error of at most 2e-9, so the gate needs no
+- A targeted row scores an absolute log growth error of at most 2e-9, give
+  or take rounding, so the gate needs no
   tolerance of its own on targeted rows. A cell static aging could not reach
   within its weight bounds shows in the held-out counts of its cells.
 

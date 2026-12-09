@@ -768,6 +768,13 @@ def test_series_files_need_a_source_year_keys_and_series_ids(tmp_path):
     path.write_text(json.dumps({"source": "x", "population": {"2023": 1.0}}))
     with pytest.raises(BackcastInputError, match="no population_series"):
         us.read_series(path)
+    # A JSON integer too large for a float is refused by name and year.
+    path.write_text(
+        '{"source": "x", "totals": {"a": {"2023": 1' + "0" * 400 + "}}, "
+        '"series_ids": {"a": "s"}}'
+    )
+    with pytest.raises(BackcastInputError, match="2023 is an integer too large"):
+        us.read_series(path)
 
 
 def test_series_files_name_their_projected_inputs_by_slot(tmp_path):

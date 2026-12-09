@@ -16,7 +16,7 @@ import pytest
 import yaml
 
 from microcosm.build.us_runtime import static_aging_backcast as us
-from microcosm.calibrate.backcast import BackcastInputError
+from microcosm.calibrate.backcast import BackcastInputError, _log_growth, _same_growth
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 
 YEARS = (2024, 2025)
@@ -206,6 +206,7 @@ def test_engine_outturns_registry_matches_the_installed_parameters(system) -> No
     assert get_parameter(system.parameters, soi).metadata["uprating"] == cbo
     start = extended.first_year
     for year in range(start + 1, extended.last_year + 1):
-        assert value(soi, year) / value(soi, start) == pytest.approx(
-            payments[year] / payments[start], rel=us.SAME_GROWTH_RTOL
+        assert _same_growth(
+            _log_growth(value(soi, start), value(soi, year)),
+            _log_growth(payments[start], payments[year]),
         ), year
