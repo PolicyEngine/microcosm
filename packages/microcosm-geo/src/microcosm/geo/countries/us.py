@@ -1,9 +1,12 @@
 """US 2020 Census block geography spine and set-intersection resolver.
 
 Pure-NumPy implementation with zero dependency on ``policyengine-core`` or
-Axiom. Resolves any compatible subset of US geographic constraints to the
-lexicographically first populated 15-digit 2020 Census block GEOID and
-materializes every derived geographic attribute deterministically.
+Axiom. Resolves any compatible subset of coarse US geographic constraints to
+the lexicographically first populated 15-digit 2020 Census block GEOID that
+matches them all, and materializes every derived geographic attribute
+deterministically. An exact ``block_geoid`` resolves to itself, populated or
+not: the spine admits every 2020 tabulation block, so a block with no 2020
+residents (for example one built on since) can still be given.
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ from microcosm.geo.spine import (
     GeographySpine,
     ResolvedGeography,
     _caller_fields,
+    _require_utf8,
     file_sha256,
 )
 
@@ -708,6 +712,7 @@ def _normalize_us_constraints(
     When ``sources`` is given, it maps each canonical key to the caller's input
     fields that produced it.
     """
+    _require_utf8(constraints, US_CONSTRAINT_VARIABLES)
     has_military_state = any(
         _normalize_military_state_code(constraints.get(k)) is not None
         for k in ("state_name", "state_code", "state_code_str")
@@ -749,7 +754,8 @@ def _normalize_us_constraints(
 
     for key in sorted(constraints):
         raw = constraints[key]
-        if raw is None:
+        # An unknown key reaches the final ``else`` and raises, even with None.
+        if raw is None and key in US_CONSTRAINT_VARIABLES:
             continue
         if key == "block_geoid":
             text = _as_text(raw)
@@ -1520,18 +1526,9 @@ def _resolve_us_canonical_cached(
             predicates, error_context=f"[{formatted}]", fields=predicate_keys
         )
 
-    mask = spine.populated_mask.copy()
-    if not mask.any():
-        raise GeographyConflictError(
-            f"No populated {spine.anchor_name} matches constraints: [{formatted}]."
-        )
-    for position, pred in enumerate(predicates):
-        mask &= pred(spine)
-        if not mask.any():
-            raise GeographyConflictError(
-                f"No populated {spine.anchor_name} matches constraints: [{formatted}].",
-                fields=tuple(dict.fromkeys(predicate_keys[: position + 1])),
-            )
+    mask = spine._intersect_mask(
+        predicates, error_context=f"[{formatted}]", fields=predicate_keys
+    )
     states_in_mask = np.unique(spine.int_columns["state_fips"][mask])
     if len(states_in_mask) > 1:
         raise GeographyConflictError(
@@ -1566,7 +1563,11 @@ class USGeographyResolver:
 
     def default_anchor(self) -> str:
         """Default populated CA block (consistent with California default state)."""
-        return self.resolve({"state_fips": 6}).anchor
+        try:
+            return self.resolve({"state_fips": 6}).anchor
+        except GeographyConflictError as exc:
+            # The caller gave no input, so the default's own key is not theirs.
+            raise GeographyConflictError(*exc.args) from exc
 
     def first_county_fips_for_state(self, state_fips: int) -> str:
         """Return the 5-digit county FIPS of the first populated block in ``state_fips``."""
@@ -1610,7 +1611,12 @@ class USGeographyResolver:
         *,
         county_resolver: Callable[[str, Any], str | None] | None = None,
     ) -> ResolvedGeography:
-        """Resolve any compatible subset of US geographic inputs to one block."""
+        """Resolve any compatible subset of US geographic inputs to one block.
+
+        Coarse inputs return the smallest populated block that matches them
+        all. An exact ``block_geoid`` is returned as given, populated or not,
+        once every other input agrees with its row.
+        """
         effective_county_resolver = county_resolver or self._county_resolver
         aliases_applied: dict[str, str] = {}
         sources: dict[str, list[str]] = {}

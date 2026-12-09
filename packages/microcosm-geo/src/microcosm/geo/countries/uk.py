@@ -1,12 +1,14 @@
 """UK Output Area (2021 EW / 2022 Scotland / 2021 NI DZ) geography spine and resolver.
 
 Pure-NumPy implementation with zero dependency on ``policyengine-core`` or
-Axiom. Resolves any compatible subset of UK geographic constraints to the
-lexicographically first populated Output Area / Data Zone (``oa_code``) and
-materializes every derived geographic attribute deterministically:
-``country``, ``region``, ``region_code``, ``local_authority``,
-``local_authority_code``, ``constituency_code``, ``ward_code``, ``lsoa_code``,
-``msoa_code``, ``itl3_code``, ``itl2_code``, ``itl1_code``, and ``brma``.
+Axiom. Resolves any compatible subset of coarse UK geographic constraints to
+the lexicographically first populated Output Area / Data Zone (``oa_code``)
+that matches them all, and materializes every derived geographic attribute
+deterministically: ``country``, ``region``, ``region_code``,
+``local_authority``, ``local_authority_code``, ``constituency_code``,
+``ward_code``, ``lsoa_code``, ``msoa_code``, ``itl3_code``, ``itl2_code``,
+``itl1_code``, and ``brma``. An exact ``oa_code`` resolves to itself, populated
+or not; every row of the shipped spine is populated.
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ from microcosm.geo.spine import (
     GeographySpine,
     ResolvedGeography,
     _caller_fields,
+    _require_utf8,
     load_flat_spine_npz,
 )
 
@@ -297,6 +300,7 @@ def _normalize_uk_constraints(
     When ``sources`` is given, it maps each canonical key to the caller's input
     fields that produced it.
     """
+    _require_utf8(constraints, UK_CONSTRAINT_VARIABLES)
     items: list[tuple[str, str]] = []
 
     def add(key: str, item: tuple[str, str]) -> None:
@@ -306,7 +310,8 @@ def _normalize_uk_constraints(
 
     for key in sorted(constraints):
         raw = constraints[key]
-        if raw is None:
+        # An unknown key reaches the final ``else`` and raises, even with None.
+        if raw is None and key in UK_CONSTRAINT_VARIABLES:
             continue
         col = UK_COLUMN_ALIASES.get(key, key)
         if col == "oa_code":
@@ -503,10 +508,19 @@ class UKGeographyResolver:
 
     def default_anchor(self) -> str:
         """Default populated London OA (consistent with Region.LONDON default)."""
-        return self.resolve({"region": "LONDON"}).anchor
+        try:
+            return self.resolve({"region": "LONDON"}).anchor
+        except GeographyConflictError as exc:
+            # The caller gave no input, so the default's own key is not theirs.
+            raise GeographyConflictError(*exc.args) from exc
 
     def resolve(self, constraints: Mapping[str, Any]) -> ResolvedGeography:
-        """Resolve any compatible subset of UK geographic inputs to one OA."""
+        """Resolve any compatible subset of UK geographic inputs to one OA.
+
+        Coarse inputs return the smallest populated Output Area that matches
+        them all. An exact ``oa_code`` is returned as given, populated or not,
+        once every other input agrees with its row.
+        """
         spine = self.load_spine()
         aliases_applied: dict[str, str] = {}
         sources: dict[str, list[str]] = {}

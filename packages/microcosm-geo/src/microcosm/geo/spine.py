@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -59,6 +59,23 @@ def _caller_fields(
     return tuple(sorted({name for key in keys for name in sources.get(key, ())}))
 
 
+def _require_utf8(constraints: Mapping[str, Any], keys: Collection[str]) -> None:
+    """Raise if the ``bytes`` value of a caller input in ``keys`` is not UTF-8.
+
+    Resolvers read ``bytes`` inputs as strict UTF-8 text. The error names the
+    caller's field and chains the decoding error.
+    """
+    for key in sorted(k for k in constraints if k in keys):
+        raw = constraints[key]
+        if isinstance(raw, bytes):
+            try:
+                raw.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                raise GeographyConflictError(
+                    f"Invalid {key}={raw!r}: {exc}.", fields=(key,)
+                ) from exc
+
+
 @dataclass(frozen=True)
 class ResolvedGeography:
     """Canonical result of resolving coarse or exact geographic constraints."""
@@ -83,7 +100,8 @@ class GeographySpine:
     - ``mode == "rle_int"``: sorted disjoint integer intervals
       ``[start_anchor[i], end_anchor[i]]`` with ``first_populated_anchor[i]``
       (0 when a run has no populated anchor) and zero-padded width
-      ``anchor_width``. Used for the 8.17M US 2020 Census blocks (~1.54M runs).
+      ``anchor_width``. Used for the 8,174,955 US 2020 Census blocks (1,628,603
+      runs in the shipped spine).
     - ``mode == "flat_str"``: sorted unique string anchor codes ``anchors``
       (e.g. UK 2021/2022 Output Areas / NI Data Zones) with ``populated_mask``.
 
@@ -260,32 +278,51 @@ class GeographySpine:
         """Intersect predicates over populated rows and return ``(idx, min_anchor)``.
 
         ``fields`` optionally names the input field behind each predicate, in
-        the same order. When the intersection becomes empty, the error's
-        ``fields`` are the names of every predicate applied up to and including
-        the one that emptied it, without repeats: together those inputs match
-        no populated anchor. A spine with no populated rows names none.
+        the same order. When the intersection becomes empty and the predicate
+        that emptied it matches no populated row on its own (an unknown code,
+        or one whose rows are all unpopulated), the error's ``fields`` name
+        that predicate alone. Otherwise they are the names of every predicate
+        applied up to and including that one, without repeats: together those
+        inputs match no populated anchor. A spine with no populated rows names
+        none.
+        """
+        mask = self._intersect_mask(
+            predicates, error_context=error_context, fields=fields
+        )
+        best_idx = int(np.argmax(mask))
+        return best_idx, self.format_anchor_at(best_idx)
+
+    def _intersect_mask(
+        self,
+        predicates: Sequence[Callable[[GeographySpine], np.ndarray]],
+        *,
+        error_context: str = "",
+        fields: Sequence[str] = (),
+    ) -> np.ndarray:
+        """Return the populated rows that every predicate admits.
+
+        Raises :class:`GeographyConflictError` as :meth:`resolve_mask` describes.
         """
         if fields and len(fields) != len(predicates):
             raise ValueError(
                 f"fields names {len(fields)} inputs for {len(predicates)} predicates."
             )
+        msg = f"No populated {self.anchor_name} matches constraints" + (
+            f": {error_context}." if error_context else "."
+        )
         mask = self.populated_mask.copy()
         if not mask.any():
-            msg = f"No populated {self.anchor_name} matches constraints" + (
-                f": {error_context}." if error_context else "."
-            )
             raise GeographyConflictError(msg)
         for position, pred in enumerate(predicates):
-            mask &= pred(self)
+            own = pred(self)
+            mask &= own
             if not mask.any():
-                msg = f"No populated {self.anchor_name} matches constraints" + (
-                    f": {error_context}." if error_context else "."
-                )
-                raise GeographyConflictError(
-                    msg, fields=tuple(dict.fromkeys(fields[: position + 1]))
-                )
-        best_idx = int(np.argmax(mask))
-        return best_idx, self.format_anchor_at(best_idx)
+                if fields and not (own & self.populated_mask).any():
+                    named = (fields[position],)
+                else:
+                    named = tuple(dict.fromkeys(fields[: position + 1]))
+                raise GeographyConflictError(msg, fields=named)
+        return mask
 
 
 def load_flat_spine_npz(
