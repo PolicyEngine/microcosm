@@ -3774,6 +3774,10 @@ def test_driver_builds_the_geographic_clone_count_it_is_asked_for(
             *_driver_arguments(raw_dir, output, spi_tab, hmrc_ods),
             "--n-clones",
             str(clones),
+            # The invented fixture is a few households: no memory floor
+            # (microcosm#1815), whatever machine runs the test.
+            "--min-memory-gib",
+            "0",
         ]
         prepared = tool.prepare_uk_spine_execution(tool.parse_uk_spine_args(argv))
         expand = prepared.graph.node("geographic_expand")
@@ -7633,3 +7637,104 @@ def test_a_tab_that_carries_a_column_its_vintage_derives_is_refused(
 
     with pytest.raises(ValueError, match="already carries 'ctpaid'"):
         frs_spine.read_pinned_tab(path, artifact)
+
+
+# --- the memory floor of a spine of several clones (microcosm#1815) -------------------
+
+
+def _floor_args(tool, tmp_path, *extra):
+    """A licensed-input spine request whose files exist, so that validation
+    reaches the memory floor."""
+
+    raw_dir = tmp_path / "raw"
+    raw_dir.mkdir(exist_ok=True)
+    spi = tmp_path / "put2223uk.tab"
+    spi.write_text("synthetic\n", encoding="utf-8")
+    hmrc_ods = tmp_path / "Collated_Tables_3_1_to_3_11_2324.ods"
+    hmrc_ods.write_text("synthetic\n", encoding="utf-8")
+    return tool._parse_args(
+        [
+            "--frs-raw-dir",
+            str(raw_dir),
+            "--spine-h5",
+            str(tmp_path / "spine.h5"),
+            "--spi-tab",
+            str(spi),
+            "--hmrc-ods",
+            str(hmrc_ods),
+            *extra,
+        ]
+    )
+
+
+def test_a_full_sample_spine_of_several_clones_is_held_to_the_memory_floor(
+    tmp_path, monkeypatch
+) -> None:
+    """``tools/build_uk_frs_spine.py --n-clones K`` held no floor: a host too
+    small stopped hours in, at the SPI income stage. The spine build now
+    refuses it before any input is read, naming the figure, its source and
+    the floor; ``--min-memory-gib`` sets another floor, and 0 none."""
+
+    from microcosm.build import host_resources
+    from microcosm.build.uk_runtime.spine_memory_floor import (
+        UK_MULTI_CLONE_SPINE_MIN_MEMORY_GIB,
+    )
+
+    tool = _load_tool()
+    monkeypatch.setattr(
+        host_resources, "memory_ceiling", lambda: (64 * 2**30, "cgroup_limit")
+    )
+    args = _floor_args(tool, tmp_path, "--n-clones", "15")
+    assert args.min_memory_gib == UK_MULTI_CLONE_SPINE_MIN_MEMORY_GIB
+    with pytest.raises(ValueError) as refused:
+        tool._validate_args(args)
+    assert str(refused.value) == (
+        "A full-sample spine of 15 geographic clones is held to a memory floor: "
+        "64.0 GiB (a control group's memory limit); floor 72 GiB: too little for "
+        "the peak of a full-sample spine of several geographic clones; "
+        "--min-memory-gib lowers the floor."
+    )
+    tool._validate_args(
+        _floor_args(tool, tmp_path, "--n-clones", "15", "--min-memory-gib", "60")
+    )
+    tool._validate_args(
+        _floor_args(tool, tmp_path, "--n-clones", "15", "--min-memory-gib", "0")
+    )
+    monkeypatch.setattr(
+        host_resources, "memory_ceiling", lambda: (96 * 2**30, "physical_memory")
+    )
+    tool._validate_args(args)
+
+    def unreadable():
+        raise host_resources.HostResourcesError("no physical memory")
+
+    monkeypatch.setattr(host_resources, "memory_ceiling", unreadable)
+    with pytest.raises(ValueError, match="could not be read; floor 72 GiB"):
+        tool._validate_args(args)
+    for value in ("nan", "inf", "many"):
+        with pytest.raises(SystemExit):
+            _floor_args(tool, tmp_path, "--min-memory-gib", value)
+
+
+def test_a_one_clone_a_sampled_and_a_synthetic_spine_are_not_held_to_the_floor(
+    tmp_path, monkeypatch
+) -> None:
+    from microcosm.build import host_resources
+    from microcosm.build.uk_runtime.spine_memory_floor import (
+        uk_spine_memory_floor_applies,
+    )
+
+    def never_read():
+        raise AssertionError("the memory is not read where no floor applies")
+
+    monkeypatch.setattr(host_resources, "memory_ceiling", never_read)
+    tool = _load_tool()
+    tool._validate_args(_floor_args(tool, tmp_path, "--n-clones", "1"))
+    tool._validate_args(
+        _floor_args(tool, tmp_path, "--n-clones", "15", "--sample-fraction", "0.1")
+    )
+    applies = uk_spine_memory_floor_applies
+    assert applies(clones=2, sample_fraction=1.0, synthetic=False)
+    assert not applies(clones=1, sample_fraction=1.0, synthetic=False)
+    assert not applies(clones=15, sample_fraction=0.1, synthetic=False)
+    assert not applies(clones=15, sample_fraction=1.0, synthetic=True)

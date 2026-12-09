@@ -39,6 +39,7 @@ def _us_frame(**person_extra: object) -> Frame:
             "is_spm_independent_minor_role": [True, True, False],
             "is_separated": [False, False, True],
             "is_surviving_spouse": [False, True, False],
+            "is_unmarried_partner_of_household_head": [False, False, True],
             "is_disabled": [False, True, False],
             "is_blind": [False, False, True],
             "is_full_time_college_student": [False, False, True],

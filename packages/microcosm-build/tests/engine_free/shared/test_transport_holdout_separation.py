@@ -13,9 +13,9 @@ Invariants:
   another entity, a pre-calibration row, a mass row and a pre-calibration
   stage output on another entity each refuse with both rows named.
 - No packaged spec (AM, BE, NZ, UK, US) trips the guard, over every packaged
-  reference document. Every packaged spec refuses activation today on missing
-  bindings; that refusal holds no guard line, and the guard leaves it
-  unchanged. A separate test runs the stage guard on each country's real
+  reference document. The guard leaves each packaged activation outcome
+  unchanged. Belgium refuses on the missing receipt contract.
+  A separate test runs the stage guard on each country's real
   pre-calibration stages.
 - Branches: the guard reads the mass document when no node selects it,
   counts a parked holdout as a holdout, and reads profile-selected views.
@@ -66,10 +66,11 @@ from test_support.paths import paths_for
 
 PACKAGED_COUNTRIES = ("am", "be", "nz", "uk", "us")
 SEPARATION = "holdout separation"
-#: Belgium's three reference sets and the documents that hold them.
+#: Belgium's reference sets and the documents that hold them.
 BE_SETS = {
     "calibration": "target_references",
     "precal": "precal_references",
+    "mass": "mass_references",
     "holdout": "holdout_references",
 }
 _BE_TEST = (
@@ -253,13 +254,10 @@ def test_packaged_reference_documents_pass_the_guard(country):
 
 @pytest.mark.parametrize("country", PACKAGED_COUNTRIES)
 def test_packaged_activation_outcome_is_unchanged(country, monkeypatch):
-    """The guard adds no line to any packaged spec's activation refusal.
+    """The guard preserves each packaged spec's activation outcome.
 
-    Every packaged spec refuses activation today on missing bindings, and
-    ``validate_transport_activation`` joins the guard's gaps into that same
-    refusal, so the refusal holds no guard line and equals the refusal with
-    the guard patched out. ``test_packaged_precalibration_stages_pass_the_stage_guard``
-    covers the stage guard, which activation's refusal never reaches.
+    ``validate_transport_activation`` includes any guard gaps in its refusal.
+    Each country succeeds or gives the same refusal with the guard patched out.
     """
 
     spec, _ = _packaged_reference_documents(country)
@@ -275,9 +273,8 @@ def test_packaged_activation_outcome_is_unchanged(country, monkeypatch):
 def test_packaged_precalibration_stages_pass_the_stage_guard(country):
     """Each country's real stages pass the measure-keyed stage guard.
 
-    Activation refuses every packaged spec today, so composition never
-    reaches ``_precalibration_stages`` with real stages; this calls it
-    directly. NZ is the one packaged spec with both stages and holdouts.
+    Call ``_precalibration_stages`` directly to exercise the stage guard for
+    every country. NZ is the one packaged spec with both stages and holdouts.
     """
 
     stages = compose_module._precalibration_stages(load_transport_spec(country))

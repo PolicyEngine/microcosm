@@ -31,6 +31,9 @@ from microcosm.build.uk_runtime.geographic_clones import (
 from microcosm.build.uk_runtime.hmrc_income import (
     HMRC_SPI_ASSESSABLE_INCOME_COLUMN,
 )
+from microcosm.build.uk_runtime.support_channel_names import (
+    SPI_SUPPORT_COPY_ID_FIELD,
+)
 from microcosm.build.uk_runtime.terminal_gates import (
     UKZeroWeightStratumDeclaration,
     uk_zero_weight_strata_gate,
@@ -46,7 +49,6 @@ SPI_SYNTHETIC_SUPPORT_CHANNEL = "spi"
 UK_SPI_SUPPORT_STAGE_NAME = "spi_support_channel"
 #: The copy-id field the SPI copies (ordinal 1) and the income band donors
 #: (ordinal 2) take (microcosm#931).
-SPI_SUPPORT_COPY_ID_FIELD = "spi_support_channel"
 #: The id rule the stage manifest restates.
 SPI_SUPPORT_ID_REMAPPING = (
     "copy-id table field spi_support_channel; the SPI copy takes every entity "

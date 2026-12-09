@@ -1973,15 +1973,16 @@ def _with_one_differing_clone(support):
     return _replace(support, person=person), key
 
 
-def test_differing_clones_with_spine_keys_train_apart_under_their_own_keys(
+def test_differing_clones_with_spine_keys_leave_the_training_rows_as_they_are(
     monkeypatch, tmp_path
 ) -> None:
     """On the clone-first spine geographic_expand mints each clone's ids
     before the support channel keys every row on its own id, so each clone's
-    FRS rows carry their own transport key. Two clones of one record that
-    differ on what the forests read stay training rows of their own after the
-    fold, each under its own key, and the stage runs; clone 1's copies of the
-    record find their twin on clone 1's row (microcosm#931)."""
+    FRS rows carry their own transport key. The forests train on geographic
+    clone 0's rows alone (microcosm#1815), so a record whose clone 1 differs
+    on what the forests read trains as it trains when its clones agree:
+    clone 1's key reaches neither the training rows nor the twins, which
+    stay clone 0's. The receipt still counts the record that varies."""
 
     support = _dead_support()
     donor_path = tmp_path / SPI_DONOR_FILENAME
@@ -2001,52 +2002,42 @@ def test_differing_clones_with_spine_keys_train_apart_under_their_own_keys(
     )
     keys = differing["training_identities"]
     assert pd.Index(keys).is_unique
-    assert sorted(keys.tolist()) == sorted([*folded_keys, key])
-    assert key in differing["twin_identities"].tolist()
+    assert keys.tolist() == folded_keys
+    assert key not in differing["twin_identities"].tolist()
+    assert differing["twin_identities"].tolist() == agreeing["twin_identities"].tolist()
     assert agreeing_result.geographic_fold["varied_records"] == 0
     assert differing_result.geographic_fold["varied_records"] != 0
 
 
-def test_differing_clones_that_share_a_key_are_refused_before_the_transport(
+def test_differing_clones_that_share_a_key_meet_the_transport_once(
     monkeypatch, tmp_path
 ) -> None:
     """Clones made after the support channel, as the dense pool makes them,
     keep their record's transport key. Two that differ on what the forests
-    read stay training rows of their own after the fold, so the stage refuses
-    the frame by its cause before the transport meets the repeated key
-    (microcosm#931)."""
+    read no longer meet the transport under one key: only clone 0's row
+    trains (microcosm#1815), so the stage runs, on the training rows it takes
+    when the clones agree."""
 
     support = _dead_support()
     donor_path = tmp_path / SPI_DONOR_FILENAME
     _write_donor(donor_path)
     monkeypatch.setattr(spi_income, "QRF", _FakeQRF)
     _bypass_reviewed_donor_identity(monkeypatch)
-    pooled, key = _with_one_differing_clone(_geographic_clones_of(support))
+    agreeing_support = _geographic_clones_of(support)
+    pooled, key = _with_one_differing_clone(agreeing_support)
     frs = pooled.person[support_channel_column("person")].eq(
         spi_income.BASE_FRS_SUPPORT_CHANNEL
     )
     assert int((frs & pooled.person["person_source_id"].eq(key)).sum()) == 2
 
-    calls = []
-    monkeypatch.setattr(
-        spi_income,
-        "cross_fit_transport",
-        lambda *args, **kwargs: calls.append(kwargs),
+    _, agreeing, _ = _impute_recording_transport(
+        monkeypatch, agreeing_support, donor_path
     )
-    with pytest.raises(
-        ValueError, match="made after the support channel share its key"
-    ):
-        impute_uk_spi_income_support(
-            pooled,
-            donor_path,
-            seed=9,
-            n_estimators=3,
-            donor_sample_size=None,
-            state_pension_age=66,
-            allow_in_sample_reference=True,
-            stage1_gate_calibration="cross_fitted",
-        )
-    assert not calls
+    _, differing, _ = _impute_recording_transport(monkeypatch, pooled, donor_path)
+    keys = differing["training_identities"]
+    assert pd.Index(keys).is_unique
+    assert keys.tolist() == agreeing["training_identities"].tolist()
+    assert keys.tolist().count(key) == 1
 
 
 def test_the_dominant_draw_rule_reads_each_recipients_clone_and_true_source(

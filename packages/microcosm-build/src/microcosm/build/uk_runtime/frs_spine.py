@@ -49,6 +49,7 @@ from microcosm.build.uk_runtime.receipt_counts import (
     support_band,
 )
 from microcosm.build.uk_runtime.uc_relationships import frs_uc_claimant_mask
+from microcosm.build.uk_runtime.weekly_annualisation import WEEKS_IN_YEAR
 from microcosm.frame import Frame, WeightKind
 
 __all__ = [
@@ -120,8 +121,8 @@ FRS_SPINE_TABLES = (
 #: Pension read above the full rate before María's ruling of 2026-10-20 made it
 #: the first amount at 52. LCFS spending keeps 365.25 / 7
 #: (``lcfs_consumption``) and NTS trips 52.14 (``nts_bus_travel``): no weekly
-#: rule reads them back.
-WEEKS_IN_YEAR = 52
+#: rule reads them back. The figure is ``weekly_annualisation``'s, which the
+#: rent stage reads too (microcosm#1815).
 TIME_PERIOD = "2024"
 #: The artifact role of a pinned raw FRS tab in a stage declaration.
 FRS_TABLE_ROLE = "frs_table"

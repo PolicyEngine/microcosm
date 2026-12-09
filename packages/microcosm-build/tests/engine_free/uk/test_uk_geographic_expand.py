@@ -374,7 +374,8 @@ def test_the_declaration_is_the_copy_id_tables_field_through_named_functions() -
     assert GEOGRAPHIC_CLONE_LIMIT == copy_id_table.ordinal_bound(
         GEOGRAPHIC_COPY_ID_FIELD
     )
-    assert GEOGRAPHIC_COPY_ID_FIELD == GEOGRAPHIC_SUPPORT_BRANCH
+    # One definition: the lineage's branch takes the leaf's field name.
+    assert GEOGRAPHIC_SUPPORT_BRANCH is GEOGRAPHIC_COPY_ID_FIELD
     assert dict(UK_GEOGRAPHIC_CLONES.clone_index_columns) == {
         entity: ladder_clone_index_column(entity)
         for entity in UK_NATIONAL_SCHEMA.entities
@@ -621,12 +622,13 @@ def test_the_node_lists_each_table_s_new_cells_in_the_order_g1_writes_them(
 
 
 def test_the_source_columns_are_named_once_in_the_geographic_clones_leaf() -> None:
-    """G1's source columns are named in the geographic_clones leaf, which
-    imports nothing first-party, so the leaf spells the source id itself: it
-    is the Frame's source column, which the shared core writes. G1, the SPI
-    support channel and the dense line's crosswalk read the leaf's own tuple
-    (microcosm#931)."""
+    """G1's source columns are named in the geographic_clones leaf, whose
+    source id is the Frame's source column, which the shared core writes: the
+    leaf reads the frame's name for it, where it spelled it before
+    (microcosm#1815). G1, the SPI support channel and the dense line's
+    crosswalk read the leaf's own tuple (microcosm#931)."""
 
+    assert geographic_clones.SOURCE_HOUSEHOLD_ID_COLUMN is SOURCE_HOUSEHOLD_ID_COLUMN
     assert geographic_clones.UK_GEOGRAPHIC_SOURCE_COLUMNS == (
         SOURCE_HOUSEHOLD_ID_COLUMN,
         SOURCE_YEAR_COLUMN,

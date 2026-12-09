@@ -75,6 +75,7 @@ from microcosm.build.uk_runtime.rowwise_cli import (
     BUDGET_ITERS,
     MANIFEST_FILENAME,
     SIZE_RUN_ONLY_OUTPUTS,
+    build_files_directory,
     json_text,
     posture_of,
 )
@@ -215,7 +216,9 @@ def create_staging_run_bundle(
     if args.no_staging:
         return None
     local_only = bool(args.staging_local_only)
-    out_dir = args.out.expanduser().resolve()
+    # The national role keeps its telemetry bundle in the build folder's
+    # ``build/``, with every other file but its dataset and build record.
+    files_dir = build_files_directory(args.out.expanduser().resolve(), posture=posture)
     return StagingRunBundleWriterV2(
         run_id=run_id,
         country_code="GB",
@@ -223,7 +226,7 @@ def create_staging_run_bundle(
         pipeline_id=posture.pipeline,
         pipeline_version=metadata.version("microcosm-build"),
         candidate_id=args.staging_candidate_id or build_id,
-        local_dir=args.staging_dir or out_dir / "staging",
+        local_dir=args.staging_dir or files_dir / "staging",
         run_kind="calibration",
         delivery_mode="local_only" if local_only else "local_and_remote",
         repo_id=None if local_only else args.staging_repo_id,
@@ -729,7 +732,9 @@ def stage_dataset(
 
     The bundle is every file the manifest registers as an output plus the
     manifest and two sidecars, verified from disk against the manifest's own
-    digests. Nothing else in the run directory is eligible. The build's
+    digests. Nothing else in the run directory is eligible; a national
+    build's dataset and build record are found where its folder keeps them,
+    outside the manifest's directory (``output_paths``). The build's
     emitter uploads it; the result says which bundle files the build may
     rewrite afterwards. The hand-over names the build for the collector
     (:func:`collector_provenance`) by ``build_id``, the build's attempt ID.
@@ -754,10 +759,16 @@ def stage_dataset(
         repository=repository,
     )
     statuses = gate_statuses(getattr(args, "_gate_report", {}) or {})
+    run_dir = output_paths["manifest"].parent
     bundle = StagedDatasetBundle.from_manifest(
-        output_paths["manifest"].parent,
+        run_dir,
         run_id=run_id,
         manifest_name=MANIFEST_FILENAME,
+        # A national build keeps its dataset in ``artifacts/`` and its build
+        # record at the top of its folder, outside the manifest's ``build/``.
+        output_directories=sorted(
+            {path.parent for path in output_paths.values()} - {run_dir}
+        ),
         extra_summary={
             "dataset_households": manifest["parameters"]["dataset_households"],
             "pool_rows": manifest["solve"]["pool_households"],

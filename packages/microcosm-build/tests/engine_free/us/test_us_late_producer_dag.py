@@ -356,10 +356,10 @@ def test_canonical_us_late_registry_has_exact_producer_surface() -> None:
         "late_transfer",
         "source_finalizer",
     }
-    assert len(registry[US_LATE_PRIMARY_PUF_STAGE].inputs) == 120
+    assert len(registry[US_LATE_PRIMARY_PUF_STAGE].inputs) == 121
     primary_outputs = registry[US_LATE_PRIMARY_PUF_STAGE].outputs
-    assert len(primary_outputs) == 99
-    assert sum(output.coverage_scope == "puf_clone" for output in primary_outputs) == 64
+    assert len(primary_outputs) == 100
+    assert sum(output.coverage_scope == "puf_clone" for output in primary_outputs) == 65
     assert (
         sum(output.coverage_scope == "whole_pool" for output in primary_outputs) == 34
     )
@@ -447,11 +447,11 @@ def test_late_overlap_ownership_exhausts_every_permitted_dual_write() -> None:
     } - tail_owned
     declared = set(US_LATE_OVERLAP_OWNERSHIP_TARGETS)
 
-    assert len(primary) == 64
+    assert len(primary) == 65
     assert len(source_writes) == 35
     assert len(source_writes & transfer) == 29
     assert len(transfer) == 71
-    assert len(recipient_owned) == 59
+    assert len(recipient_owned) == 60
     assert (
         callback_passthroughs
         == {
@@ -558,7 +558,7 @@ def test_primary_puf_inventory_declares_exact_read_before_write_surface() -> Non
         for requirement in US_LATE_PRIMARY_PUF_INPUT_INVENTORY.requirements
     }
 
-    assert len(requirements) == 115
+    assert len(requirements) == 116
     assert tuple(
         (item.entity, item.column, item.value_kind)
         for item in requirements["filing_status"].alternatives[0]
@@ -1406,3 +1406,12 @@ def test_legacy_schema_16_schedule_and_primary_puf_contract_remain_historical() 
     }
     assert "housing_tenure_household" not in legacy_labels
     assert "housing_tenure_spm_unit" not in legacy_labels
+    legacy_housing_source = next(
+        inv
+        for inv in receipt["source_input_inventories"]
+        if inv["operator"] == "impute_us_housing_assistance_to_puf_support"
+    )
+    legacy_housing_labels = {
+        req["label"] for req in legacy_housing_source["requirements"]
+    }
+    assert "spm_unit_tenure_type" not in legacy_housing_labels

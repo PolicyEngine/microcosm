@@ -213,7 +213,10 @@ def test__given_country_specs__then_no_python_entrypoints_are_declared() -> None
             else load_yaml12(text, source=path.relative_to(ROOT).as_posix())
         )
         _collect_executable_content(
-            payload, path.relative_to(ROOT).as_posix(), offenders
+            payload,
+            path.relative_to(ROOT).as_posix(),
+            offenders,
+            resource_path=path.relative_to(ROOT).as_posix(),
         )
 
     # Then
@@ -246,6 +249,101 @@ def test__given_a_concept_mapping_module__then_only_a_rulespec_path_is_data(
     offenders = []
     _collect_executable_content({"module": value}, location, offenders)
     assert (f"{location}.module" in offenders) is refused
+
+
+@pytest.mark.parametrize(
+    ("resource_path", "document", "refused"),
+    [
+        (
+            "packages/microcosm-build/src/microcosm/build/nz/gates.json",
+            {
+                "gates": [
+                    {
+                        "name": "exported_nonzero",
+                        "parameters": {
+                            "exemptions": {
+                                "social_security_only_temporary_entry_class_visa_holder": (
+                                    "Axiom input closure default (False): not observed."
+                                ),
+                            }
+                        },
+                    }
+                ]
+            },
+            False,
+        ),
+        (
+            "packages/microcosm-build/src/microcosm/build/nz/gates.json",
+            {
+                "gates": [
+                    {
+                        "name": "exported_nonzero",
+                        "parameters": {
+                            "exemptions": {
+                                "social_security_only_temporary_entry_class_visa_holder": (
+                                    "pkg.mod:callable"
+                                ),
+                            }
+                        },
+                    }
+                ]
+            },
+            True,
+        ),
+        (
+            "packages/microcosm-build/src/microcosm/build/nz/transport_graph.json",
+            {
+                "gates": [
+                    {
+                        "parameters": {
+                            "exemptions": {
+                                "social_security_only_temporary_entry_class_visa_holder": (
+                                    "Axiom input closure default (False): not observed."
+                                ),
+                            }
+                        }
+                    }
+                ]
+            },
+            True,
+        ),
+        (
+            "packages/microcosm-build/src/microcosm/build/nz/transport_graph.json",
+            {
+                "pkg/nz/gates.json.gates[0].parameters.exemptions": {
+                    "social_security_only_temporary_entry_class_visa_holder": (
+                        "Axiom input closure default (False): not observed."
+                    ),
+                }
+            },
+            True,
+        ),
+        (
+            "packages/microcosm-build/src/microcosm/build/nz/gates.json",
+            {
+                "gates[0].parameters.exemptions": {
+                    "social_security_only_temporary_entry_class_visa_holder": (
+                        "Axiom input closure default (False): not observed."
+                    ),
+                }
+            },
+            True,
+        ),
+    ],
+)
+def test__given_a_gate_exemption_column__then_only_structural_gates_exemptions_are_data(
+    resource_path,
+    document,
+    refused,
+) -> None:
+    offenders = []
+    _collect_executable_content(
+        document,
+        resource_path,
+        offenders,
+        resource_path=resource_path,
+    )
+    assert bool(offenders) is refused
 
 
 def _partition_fact_key_roster() -> dict:
@@ -393,10 +491,66 @@ def test__given_untyped_raw_fact_keys__then_entrypoint_shapes_are_rejected(
     assert expected in offenders
 
 
+def test__given_ledger_selector_aggregate_fact_key_list__then_fact_ids_are_data() -> (
+    None
+):
+    payload = {
+        "target_references": [
+            {
+                "ledger_selector": {
+                    "aggregate_fact_key": [
+                        "ledger.aggregate_fact.v2:" + "a" * 24,
+                        "ledger.aggregate_fact.v2:" + "b" * 24,
+                    ]
+                }
+            }
+        ]
+    }
+    offenders: list[str] = []
+    _collect_executable_content(payload, "references", offenders)
+    assert offenders == []
+
+
+@pytest.mark.parametrize(
+    ("defect", "expected"),
+    [
+        ("callable_member", "references.ledger_selector.aggregate_fact_key[1]"),
+        ("malformed_digest", "references.ledger_selector.aggregate_fact_key[0]"),
+        ("duplicate_key", "references.ledger_selector.aggregate_fact_key[0]"),
+        ("outside_ledger_selector", "references.other.aggregate_fact_key[0]"),
+    ],
+)
+def test__given_untyped_aggregate_fact_key_list__then_entrypoint_shapes_are_rejected(
+    defect: str,
+    expected: str,
+) -> None:
+    key_a = "ledger.aggregate_fact.v2:" + "a" * 24
+    if defect == "callable_member":
+        payload: dict = {
+            "ledger_selector": {"aggregate_fact_key": [key_a, "pkg.mod:fn"]}
+        }
+    elif defect == "malformed_digest":
+        payload = {
+            "ledger_selector": {
+                "aggregate_fact_key": ["ledger.aggregate_fact.v2:callable"]
+            }
+        }
+    elif defect == "duplicate_key":
+        payload = {"ledger_selector": {"aggregate_fact_key": [key_a, key_a]}}
+    else:
+        payload = {"other": {"aggregate_fact_key": [key_a]}}
+    offenders: list[str] = []
+    _collect_executable_content(payload, "references", offenders)
+    assert expected in offenders
+
+
 def _collect_executable_content(
     value: object,
     location: str,
     offenders: list[str],
+    *,
+    resource_path: str | None = None,
+    ancestry: tuple[str | int, ...] = (),
 ) -> None:
     if isinstance(value, dict):
         for key, child in value.items():
@@ -411,6 +565,8 @@ def _collect_executable_content(
                 key=key,
                 value=child,
                 location=location,
+                resource_path=resource_path,
+                ancestry=ancestry,
             )
             if (
                 _is_executable_key(key)
@@ -425,10 +581,22 @@ def _collect_executable_content(
                 or _is_reconciliation_raw_fact_keys(key=key, value=child, parent=value)
             ):
                 continue
-            _collect_executable_content(child, child_location, offenders)
+            _collect_executable_content(
+                child,
+                child_location,
+                offenders,
+                resource_path=resource_path,
+                ancestry=(*ancestry, key),
+            )
     elif isinstance(value, list):
         for index, child in enumerate(value):
-            _collect_executable_content(child, f"{location}[{index}]", offenders)
+            _collect_executable_content(
+                child,
+                f"{location}[{index}]",
+                offenders,
+                resource_path=resource_path,
+                ancestry=(*ancestry, index),
+            )
     elif isinstance(value, str) and _looks_like_python_entrypoint(value):
         offenders.append(location)
 
@@ -611,7 +779,14 @@ def _is_reconciliation_raw_fact_keys(*, key: str, value: object, parent: dict) -
     )
 
 
-def _is_compiler_identity_field(*, key: str, value: object, location: str) -> bool:
+def _is_compiler_identity_field(
+    *,
+    key: str,
+    value: object,
+    location: str,
+    resource_path: str | None = None,
+    ancestry: tuple[str | int, ...] = (),
+) -> bool:
     """Admit inert legacy-identity fields inside the typed compiler surface.
 
     F0 must reproduce the generation-0 resource-semantics receipt exactly, so
@@ -638,10 +813,23 @@ def _is_compiler_identity_field(*, key: str, value: object, location: str) -> bo
     # addressing data, never an entrypoint; the colon separates the key kind
     # from its digest and the digest can happen to start with a letter. A
     # diagnostic reference pins the same identity as its ``ledger_fact_key``.
+    # A composed ``sum`` selector pins a non-empty list of unique aggregate
+    # fact keys under ``ledger_selector.aggregate_fact_key``.
     ledger_fact_identity = (
         key in {"aggregate_fact_key", "ledger_fact_key"}
         and isinstance(value, str)
         and re.fullmatch(r"ledger\.[a-z_]+\.v\d+:[0-9a-f]{24}", value) is not None
+    ) or (
+        key == "aggregate_fact_key"
+        and ancestry[-1:] == ("ledger_selector",)
+        and isinstance(value, list)
+        and bool(value)
+        and all(
+            isinstance(item, str)
+            and re.fullmatch(_AGGREGATE_FACT_KEY, item) is not None
+            for item in value
+        )
+        and len(set(value)) == len(value)
     )
     # A concept mapping's ``module`` names the RuleSpec file that scopes one
     # binding. ``ConceptMapping.from_dict`` reads that field and the transport
@@ -654,9 +842,29 @@ def _is_compiler_identity_field(*, key: str, value: object, location: str) -> bo
         is not None
         and re.search(r"/concept_mapping\.json\.bindings\[\d+\]$", location) is not None
     )
+    # A gate's ``parameters.exemptions`` maps exported column names to plain
+    # rationale strings (e.g. NZ's ``social_security_only_temporary_entry_class_visa_holder``
+    # contains the statutory word ``entry``). Admit only identifier keys at the
+    # exact structural ``gates[i].parameters.exemptions`` path inside
+    # ``gates.json`` whose values are non-empty plain-text rationales that do
+    # not look like Python entrypoints.
+    gate_exemption_column = (
+        resource_path is not None
+        and PurePosixPath(resource_path).name == "gates.json"
+        and len(ancestry) == 4
+        and ancestry[0] == "gates"
+        and type(ancestry[1]) is int
+        and ancestry[2] == "parameters"
+        and ancestry[3] == "exemptions"
+        and re.fullmatch(r"[a-z][a-z0-9_]*", key) is not None
+        and isinstance(value, str)
+        and bool(value)
+        and not _looks_like_python_entrypoint(value)
+    )
     return (
         virtual_resource_label
         or generated_lock_count
         or ledger_fact_identity
         or concept_mapping_module
+        or gate_exemption_column
     )

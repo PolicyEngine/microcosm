@@ -120,21 +120,38 @@ def _registered_supports(monkeypatch) -> None:
 
 
 def _staging_delivery(**overrides) -> dict:
-    """A validated version 2 telemetry receipt the run carried (local-only)."""
+    """A validated version 2 telemetry receipt the run carried: its progress
+    uploads reached the staging repository and read back."""
 
     return {
         "contract_version": 2,
         "enabled": True,
-        "mode": "local_only",
+        "mode": "local_and_remote",
         "run_id": ATTEMPT,
-        "configured_repository": None,
-        "upload_attempts": 0,
-        "upload_successes": 0,
-        "read_back": "not_requested",
+        "configured_repository": "policyengine/populace-uk-staging",
+        "upload_attempts": 3,
+        "upload_successes": 3,
+        "read_back": "passed",
         "last_error_code": None,
         "opt_out_reason": None,
         **overrides,
     }
+
+
+#: A run that staged on its own machine only, so it was never on the staging
+#: dashboard.
+_LOCAL_ONLY_STAGING = {
+    "contract_version": 2,
+    "enabled": True,
+    "mode": "local_only",
+    "run_id": ATTEMPT,
+    "configured_repository": None,
+    "upload_attempts": 0,
+    "upload_successes": 0,
+    "read_back": "not_requested",
+    "last_error_code": None,
+    "opt_out_reason": None,
+}
 
 
 #: A reviewed target-fit exclusion the synthetic full gate report stood on.
@@ -697,6 +714,14 @@ def test_assembler_stages_a_contract_valid_dense_release(
     # The national assembler's rule: the run's staging receipt rides into the
     # build manifest unchanged, where publication reads it.
     assert build_manifest["staging"] == _staging_delivery()
+    # The assembler ran the release contract's data checks and recorded that it
+    # did, so upload checks only the files, their digests and the manifests.
+    assert build_manifest["build_checks"] == {
+        "schema_version": 1,
+        "build": ATTEMPT,
+        "command": "tools/assemble_uk_dense_release_dir.py",
+        "overrides": [],
+    }
     # The contract re-validates the finished directory, and so does the pre-flight.
     dc.validate_release_dir(release_dir)
     preflight = _load("preflight_uk_local_release_candidate")
@@ -822,6 +847,39 @@ def test_assembler_override_assembles_a_pre_lane_run_with_a_recorded_opt_out(
     assert build_manifest["staging"]["enabled"] is False
     assert "--allow-missing-staging" in build_manifest["staging"]["opt_out_reason"]
     dc.validate_release_dir(out / UK_DENSE_RELEASE_ID)
+
+
+def test_assembler_refuses_a_run_whose_progress_uploads_never_arrived(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """A run that staged on its own machine only was never on the staging
+    dashboard: the assembler refuses it, leaving no release, unless told to go
+    on, records that it was told, and gives the checksum ledger the build
+    manifest's new digest."""
+    assembler = _load("assemble_uk_dense_release_dir")
+    candidate, spine, incumbent = _candidate_dir(tmp_path)
+    manifest_path = candidate / "rowwise_candidate_manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["staging_delivery"] = _LOCAL_ONLY_STAGING
+    manifest_path.write_text(json.dumps(manifest))
+    out = tmp_path / "releases"
+    argv = _assemble_args(candidate, spine, incumbent, out)
+
+    with pytest.raises(dc.ReleaseContractError, match="--allow-missing-staging"):
+        assembler.main(argv)
+    assert not (out / UK_DENSE_RELEASE_ID).exists()
+
+    assert assembler.main([*argv, "--allow-missing-staging"]) == 0
+    capsys.readouterr()
+    release_dir = out / UK_DENSE_RELEASE_ID
+    build_manifest = json.loads((release_dir / "build_manifest.json").read_text())
+    assert build_manifest["staging"] == _LOCAL_ONLY_STAGING
+    assert build_manifest["build_checks"]["overrides"] == ["--allow-missing-staging"]
+    digest = hashlib.sha256((release_dir / "build_manifest.json").read_bytes())
+    assert f"{digest.hexdigest()}  build_manifest.json" in (
+        (release_dir / "sha256sums.txt").read_text().splitlines()
+    )
+    dc.validate_release_dir(release_dir)
 
 
 @pytest.mark.parametrize(
@@ -1367,8 +1425,16 @@ def test_assembler_stages_a_graph_built_dense_candidate(
         )
     assembler = _load("assemble_uk_dense_release_dir")
     out = tmp_path / "releases"
+    # The graph driver ran with --staging-local-only, so its progress uploads
+    # never left this machine and the assembler needs the override.
     assert (
-        assembler.main(_assemble_args(candidate, spine, incumbent_manifest, out)) == 0
+        assembler.main(
+            [
+                *_assemble_args(candidate, spine, incumbent_manifest, out),
+                "--allow-missing-staging",
+            ]
+        )
+        == 0
     )
     summary = json.loads(capsys.readouterr().out)
     release_dir = out / UK_DENSE_RELEASE_ID

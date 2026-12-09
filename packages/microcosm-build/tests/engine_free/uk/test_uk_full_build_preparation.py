@@ -25,6 +25,8 @@ from microcosm.build.uk_runtime.national_frame import (
 from microcosm.graph import ContentStore, compile_graph, run_graph
 from test_support.microcosm_build.uk_calibration_run import _bound_checkpoint
 from test_support.microcosm_build.uk_full_build_cli import (
+    EARLY_SUPPORT_CHECK,
+    early_support_check_calls,  # noqa: F401 - an autouse fixture
     geography_first_sidecar_fields,
     patch_support_register,
     release_spine_supports,
@@ -1157,3 +1159,60 @@ def test_a_spine_requests_binding_carries_the_block_its_preparation_composes(
     assert cli._bound_spine_binding(
         {"geographic_clone_count": 4, "frs_vintages": ["2023_24", "2024_25"]}
     )["frs_vintages"] == ["2023_24", "2024_25"]
+
+
+# --- the early support check (microcosm#1815) ------------------------------------------
+
+
+def test_a_dense_build_on_a_bound_spine_runs_the_early_support_check(
+    request,
+    tmp_path,
+    monkeypatch,
+    early_support_check_calls,  # noqa: F811
+) -> None:
+    """A dense build that binds a spine hands the early support check the
+    posture's local rows, the spine's sample and the build's levels, once,
+    before it returns; a build that requests its spine has no frame to
+    check."""
+
+    args = _dense_args("input_h5", request, tmp_path, clones=7)
+    cli.prepare_full_build(args, attempt=_attempt(monkeypatch))
+    assert early_support_check_calls == [
+        {
+            "local_rows": True,
+            "sample_fraction": 1.0,
+            "geography_levels": None,
+            "households_only": False,
+        }
+    ]
+    early_support_check_calls.clear()
+    requested = _dense_args("spine_request", request, tmp_path / "request", clones=7)
+    cli.prepare_full_build(requested, attempt=_attempt(monkeypatch))
+    assert early_support_check_calls == []
+
+
+def test_the_early_support_check_refuses_a_spine_that_supports_no_active_cell() -> None:
+    """The check itself on the toy spine, which holds four households and so
+    supports none of the real local authorities: at the full sample with
+    local rows it refuses with the dense problem's own text; a role without
+    local rows, a sampled spine and a build without a local level check
+    nothing."""
+
+    frame = spine_frame()
+    full = dict(
+        local_rows=True,
+        sample_fraction=1.0,
+        geography_levels=None,
+        households_only=False,
+    )
+    with pytest.raises(
+        ValueError, match="nonzero target but zero household support"
+    ) as refused:
+        EARLY_SUPPORT_CHECK(frame, **full)
+    assert "before any engine work" in str(refused.value)
+    for changed in (
+        {"local_rows": False},
+        {"sample_fraction": 0.1},
+        {"geography_levels": ("country", "region")},
+    ):
+        assert EARLY_SUPPORT_CHECK(frame, **{**full, **changed}) is None

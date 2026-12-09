@@ -1,39 +1,59 @@
 """Certify a calibrated UK national candidate for release.
 
-The release-cut certification producer (microcosm#757 item B5): runs the 18
-declared national preflight/terminal gates over the calibrated candidate —
-the executable home the June driver's retirement left empty — then composes
-the multi-part certification over the spine build's battery report, the
-calibration seam's battery report, and the fresh release-cut report. The
-parts must union to the full declared gate-entry set with no gap and no
-overlap beyond the declared shared ids, each recorded by its SHA-256, over
-one closed identity join (spine report -> sidecar -> build record ->
-diagnostics -> candidate bytes). The spine's build sidecar must be the one
-the build record's digest names, and its geography binding a release's: one
-geographic clone, the areas drawn on the conditioned supports sources.yaml
-registers, under the definition those supports compose (recomputed from the
-three ``--spine-support-*`` files), with the resource and stage artifact
-pins of the package the certifier runs from, all checked before any gate
-runs; the candidate must carry no geographic clone index (microcosm#931). A
-candidate's shippability verdict comes only from the certification this
-driver writes.
+The release-cut certification producer (microcosm#757 item B5), moved here
+from ``tools/certify_uk_release_cut.py`` and run by ``tools/certify_build.py``
+on a UK build folder: runs the 18 declared national preflight/terminal gates
+over the calibrated candidate — the executable home the June driver's
+retirement left empty — then composes the multi-part certification over the
+spine build's battery report, the calibration seam's battery report, and the
+fresh release-cut report. The parts must union to the full declared
+gate-entry set with no gap and no overlap beyond the declared shared ids,
+each recorded by its SHA-256, over one closed identity join (spine report ->
+sidecar -> build record -> diagnostics -> candidate bytes). The spine's
+build sidecar must be the one the build record's digest names, and its
+geography binding a release's: one geographic clone, the areas drawn on the
+conditioned supports sources.yaml registers, under the definition those
+supports compose (recomputed from the three supports in
+``UKReleaseCutCertificationInputs.spine_supports``), with the resource and
+stage artifact pins of the package the certifier runs from, all checked
+before any gate runs; the candidate must carry no geographic clone index
+(microcosm#931). A candidate's shippability verdict comes only from the
+certification this module writes.
 
 The battery always runs at release-candidate strictness: evidence_absent
 gaps block. The head-to-head score receipt is cross-pinned into the
 certification (the audit's third carried defect), so the comparison is
-recorded run evidence rather than a null slot. The certification names the reference
-the cut was compared with, the current national build the cut recorded
-(``--reference-record``, microcosm#1095), and refuses a receipt measured
-against any other.
+recorded run evidence rather than a null slot. The certification names the
+reference the cut was compared with, the current national build the cut
+recorded (``reference_record``, microcosm#1095), and refuses a receipt
+measured against any other. It refuses a candidate whose reform validation
+(``UKReleaseCutCertificationInputs.reform_validation``, HMRC's
+ready-reckoner changes scored on the candidate by
+``tools/validate_uk_reforms.py``) is missing or incomplete, before any gate
+runs, and records the file's digest.
+
+The certification is the shared record ``release_certification.json``
+(:func:`microcosm.build.uk_runtime.release_certification.compose_uk_release_certification`).
+It names the commit that certified the build, which must be a clean
+checkout, the commit that built it and the paths changed between the two;
+both are read before any check runs.
+
+Every certification attempt records one Logbook row, under the pipeline
+``UK_RELEASE_CUT_CERTIFICATION_PIPELINE``, in a ``logbook-spool/`` folder
+beside the record: a successful attempt as ``certified``, a failed one as
+``failed`` (``discarded`` when interrupted) with an error report in
+``logbook-receipts/``.
 """
 
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
 import re
+import subprocess
 import time
+from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -66,6 +86,9 @@ from microcosm.build.uk_runtime.measure_simulation import (
     apply_uk_calibration_measure_exclusions,
     load_uk_calibration_measure_exclusions,
 )
+from microcosm.build.uk_runtime.national_build_folder import (
+    UK_RELEASE_CUT_CERTIFICATION_PIPELINE,
+)
 from microcosm.build.uk_runtime.national_frame import (
     UK_NATIONAL_EXPORT_DROPPED_COLUMNS,
     load_uk_national_frame,
@@ -77,6 +100,7 @@ from microcosm.build.uk_runtime.release_certification import (
     compose_uk_release_certification,
     rehydrate_uk_fit_weight_records,
     run_uk_release_cut_battery,
+    uk_reform_validation_record,
     uk_release_parity_evidence,
 )
 from microcosm.build.uk_runtime.release_identity import UK_NATIONAL_RELEASE_ID
@@ -94,11 +118,70 @@ from microcosm.build.uk_runtime.weighted_integrity import (
     load_uk_input_mass_reference,
 )
 
+__all__ = [
+    "UK_RELEASE_CUT_CERTIFICATION_PIPELINE",
+    "UKReleaseCutCertificationInputs",
+    "certify_uk_release_cut",
+]
+
 _SHA256 = re.compile(r"[0-9a-f]{64}")
-_REPOSITORY = Path(__file__).resolve().parents[1]
-_PIPELINE = "uk-frs-release-certification"
+_GIT_COMMIT = re.compile(r"[0-9a-f]{40}")
+#: The checkout the certifying commit and the Logbook references come from
+#: (the workspace root above ``packages/``); the current directory when the
+#: package runs installed.
+REPOSITORY = next(
+    (
+        parent
+        for parent in Path(__file__).resolve().parents
+        if (parent / "pyproject.toml").is_file() and (parent / "packages").is_dir()
+    ),
+    Path.cwd(),
+)
+_CODE_REPOSITORY = "PolicyEngine/microcosm"
+_PIPELINE = UK_RELEASE_CUT_CERTIFICATION_PIPELINE
 _LEDGER_COMPILE_PARITY_PERIODS = (2025,)
 _LOCAL_COMPILE_PARITY_PERIOD = 2025
+
+
+@dataclass(frozen=True)
+class UKReleaseCutCertificationInputs:
+    """Everything one UK release-cut certification reads and writes.
+
+    ``tools/certify_build.py`` derives each from a UK build folder. The
+    spine's three conditioned supports, ``spine_supports``, are keyed by
+    their system (``spine_build.SPINE_SUPPORT_FLAGS``); the certifier
+    recomputes the spine's area definition from them (microcosm#931).
+    ``logbook_prev_row_digest`` is the Logbook row the certification's row
+    follows: the national build's own. ``repository`` is the checkout whose
+    commit certifies the build. ``overrides`` are the overrides of the build
+    checks the certification was given, which its record lists.
+    ``reform_validation`` is the candidate's reform validation, which
+    ``tools/validate_uk_reforms.py`` writes.
+    """
+
+    candidate_h5: Path
+    candidate_sha256: str
+    candidate_name: str
+    spine_h5: Path
+    spine_sha256: str
+    diagnostics_json: Path
+    build_record_json: Path
+    seam_gate_report: Path
+    ledger_facts: Path
+    ledger_facts_sha256: str
+    ledger_manifest_sha256: str
+    input_mass_reference: Path
+    reference_surface: Path
+    score_receipt: Path
+    reform_validation: Path
+    reference_record: Path
+    release_id: str
+    release_cut_gate_json: Path
+    certification_json: Path
+    spine_supports: Mapping[str, Path]
+    logbook_prev_row_digest: str | None = None
+    repository: Path = REPOSITORY
+    overrides: tuple[str, ...] = ()
 
 
 def _ledger_facts_size(path: Path) -> int:
@@ -108,28 +191,38 @@ def _ledger_facts_size(path: Path) -> int:
     return facts.stat().st_size
 
 
-def main(argv: list[str] | None = None) -> int:
-    args = _parse_args(argv)
+def certify_uk_release_cut(
+    inputs: UKReleaseCutCertificationInputs,
+) -> dict[str, object]:
+    """Certify the candidate ``inputs`` names, write its record and return a
+    summary of the certification.
+
+    Raises:
+        SystemExit: Naming the check that refused the candidate. The
+            attempt's Logbook row and error report are written first.
+    """
+
+    _refuse_malformed_inputs(inputs)
     # The engine freeze, before either H5 is hashed (microcosm#1095).
     assert_installed_engine_is_pinned()
     started_at = time.perf_counter()
     started_ts = datetime.now(UTC)
-    code_pin = git_code_pin(_REPOSITORY)
-    predecessor = resolve_predecessor(args.logbook_prev_row_digest)
+    code_pin = git_code_pin(inputs.repository)
+    predecessor = resolve_predecessor(inputs.logbook_prev_row_digest)
     # Logbook pin roles carry exactly the digest and the byte size, as the
     # builds' do; a digest alone refused every real certification up front.
     source_pins = {
         "candidate_h5": {
-            "sha256": args.candidate_sha256,
-            "size_bytes": args.candidate_h5.stat().st_size,
+            "sha256": inputs.candidate_sha256,
+            "size_bytes": inputs.candidate_h5.stat().st_size,
         },
         "ledger_facts": {
-            "sha256": args.ledger_facts_sha256,
-            "size_bytes": _ledger_facts_size(args.ledger_facts),
+            "sha256": inputs.ledger_facts_sha256,
+            "size_bytes": _ledger_facts_size(inputs.ledger_facts),
         },
         "spine_h5": {
-            "sha256": args.spine_sha256,
-            "size_bytes": args.spine_h5.stat().st_size,
+            "sha256": inputs.spine_sha256,
+            "size_bytes": inputs.spine_h5.stat().st_size,
         },
     }
     state = AttemptState(
@@ -138,8 +231,8 @@ def main(argv: list[str] | None = None) -> int:
             json.dumps(
                 {
                     "pipeline": _PIPELINE,
-                    "release_id": args.release_id,
-                    "candidate_sha256": args.candidate_sha256,
+                    "release_id": inputs.release_id,
+                    "candidate_sha256": inputs.candidate_sha256,
                 },
                 sort_keys=True,
             ).encode("utf-8")
@@ -148,13 +241,13 @@ def main(argv: list[str] | None = None) -> int:
         phases_reached=["attempt_started"],
         gate_verdicts={},
     )
-    spool_dir = args.certification_json.parent / "logbook-spool"
+    spool_dir = inputs.certification_json.parent / "logbook-spool"
     try:
-        summary = _run(args, state)
+        summary = _run(inputs, state, certifying_commit=code_pin)
     except BaseException as error:
         error_path = write_error_receipt(
             error_receipt_path(
-                args.certification_json.parent / "logbook-receipts",
+                inputs.certification_json.parent / "logbook-receipts",
                 build_id=state.build_id,
             ),
             state=state,
@@ -163,7 +256,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         apply_error_verdict(
             state,
-            f"{local_artifact_reference(error_path, repository_hint=_REPOSITORY)}"
+            f"{local_artifact_reference(error_path, repository_hint=inputs.repository)}"
             "#/error_type",
         )
         record_terminal_attempt(
@@ -182,7 +275,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         raise
     state.artifact_location = local_artifact_reference(
-        args.certification_json, repository_hint=_REPOSITORY
+        inputs.certification_json, repository_hint=inputs.repository
     )
     record_terminal_attempt(
         state=state,
@@ -196,8 +289,141 @@ def main(argv: list[str] | None = None) -> int:
         predecessor=predecessor,
         spool_dir=spool_dir,
     )
-    print(json.dumps(summary, indent=2, sort_keys=True))
-    return 0
+    return summary
+
+
+def _refuse_malformed_inputs(inputs: UKReleaseCutCertificationInputs) -> None:
+    """Refuse a digest that is not one, and two inputs that are one file."""
+
+    for field in (
+        "candidate_sha256",
+        "spine_sha256",
+        "ledger_facts_sha256",
+        "ledger_manifest_sha256",
+    ):
+        if not _SHA256.fullmatch(str(getattr(inputs, field))):
+            raise SystemExit(f"error: {field} must be a 64-character lowercase sha256.")
+    if inputs.logbook_prev_row_digest is not None and not _SHA256.fullmatch(
+        inputs.logbook_prev_row_digest
+    ):
+        raise SystemExit(
+            "error: logbook_prev_row_digest must be a 64-character lowercase sha256."
+        )
+    distinct = {
+        field: getattr(inputs, field)
+        for field in (
+            "candidate_h5",
+            "spine_h5",
+            "diagnostics_json",
+            "build_record_json",
+            "seam_gate_report",
+            "release_cut_gate_json",
+            "certification_json",
+            "score_receipt",
+            "reform_validation",
+            "reference_record",
+            "reference_surface",
+        )
+    }
+    resolved: dict[Path, str] = {}
+    for field, file in distinct.items():
+        canonical = Path(file).resolve()
+        if canonical in resolved:
+            raise SystemExit(
+                f"error: {field} is the same file as {resolved[canonical]}: {file}"
+            )
+        resolved[canonical] = field
+
+
+def _git(repository: Path, *argv: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ("git", "-C", str(repository), *argv),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def _git_dirty_paths(repository: Path) -> list[str]:
+    """The tracked files the checkout changes, as ``git status`` lists them."""
+
+    listed = _git(repository, "status", "--porcelain", "--untracked-files=no")
+    if listed.returncode != 0:
+        raise SystemExit(
+            f"error: could not read the checkout's state at {repository}: "
+            f"{listed.stderr.strip()}"
+        )
+    return [entry for entry in listed.stdout.splitlines() if entry.strip()]
+
+
+def _changed_since_build(
+    repository: Path, *, build_commit: str, certifying_commit: str
+) -> list[str]:
+    """The paths changed between the build's commit and the certifying one.
+
+    The record carries them (``changed_since_build``). A checkout that does
+    not have the build's commit cannot say what changed, so it refuses.
+    """
+
+    if build_commit == certifying_commit:
+        return []
+    if _git(repository, "cat-file", "-e", f"{build_commit}^{{commit}}").returncode:
+        raise SystemExit(
+            f"error: the build was built at {build_commit}, which this checkout "
+            f"does not have; fetch it, so certification at {certifying_commit} "
+            "can record what changed since the build."
+        )
+    changed = _git(
+        repository,
+        "diff",
+        "--name-only",
+        "--no-renames",
+        "-z",
+        build_commit,
+        certifying_commit,
+    )
+    if changed.returncode:
+        raise SystemExit(
+            f"error: could not list the paths changed between {build_commit} and "
+            f"{certifying_commit}: {changed.stderr.strip()}"
+        )
+    return sorted(path for path in changed.stdout.split("\0") if path)
+
+
+def _certifying_code(
+    repository: Path, *, build_commit: object, certifying_commit: str
+) -> tuple[dict[str, object], list[str]]:
+    """The record's ``code`` and ``changed_since_build``, checked before any
+    gate runs.
+
+    The record names the commit that certified the build and requires a
+    clean checkout, and names the commit that built it, the build's
+    ``diagnostics.build.code_pin``, which the build record binds by digest.
+    """
+
+    if not isinstance(build_commit, str) or not _GIT_COMMIT.fullmatch(build_commit):
+        raise SystemExit(
+            "error: the build records no commit (diagnostics.build.code_pin is "
+            f"{build_commit!r}); certification records the commit that built "
+            "the build, so build it again with its Logbook row."
+        )
+    dirty = _git_dirty_paths(repository)
+    if dirty:
+        raise SystemExit(
+            "error: refusing to certify a build from a dirty checkout; the "
+            "certification records the commit it ran at: "
+            + "; ".join(dirty[:5])
+            + ("; ..." if len(dirty) > 5 else "")
+        )
+    changed = _changed_since_build(
+        repository, build_commit=build_commit, certifying_commit=certifying_commit
+    )
+    code = {
+        "repository": _CODE_REPOSITORY,
+        "git_commit": certifying_commit,
+        "git_dirty": False,
+    }
+    return code, changed
 
 
 def _nested(payload: object, *keys: str) -> object:
@@ -211,7 +437,9 @@ def _nested(payload: object, *keys: str) -> object:
     return current
 
 
-def _verify_spine_package(sidecar: dict, args: argparse.Namespace) -> None:
+def _verify_spine_package(
+    sidecar: dict, inputs: UKReleaseCutCertificationInputs
+) -> None:
     """Refuse a spine built from another package than the certifier's.
 
     The spine may have been built at another commit than the one certifying
@@ -222,7 +450,7 @@ def _verify_spine_package(sidecar: dict, args: argparse.Namespace) -> None:
     block's ``definition_sha256`` must name the definition the three
     conditioned supports compose
     (``country_adapter.uk_spine_definition_failures``). The supports are
-    ``--spine-support-ew``, ``--spine-support-scotland`` and
+    the spine's ``--spine-support-ew``, ``--spine-support-scotland`` and
     ``--spine-support-ni`` (``spine_build.SPINE_SUPPORT_FLAGS``), each held to
     sources.yaml's conditioned register first. The refusal names flags,
     fields, stages, resources and artifacts, never a digest or a path.
@@ -234,14 +462,12 @@ def _verify_spine_package(sidecar: dict, args: argparse.Namespace) -> None:
     from microcosm.build.uk_runtime.local_doctrine import UK_NATIONAL_FRS_YEARS
     from microcosm.build.uk_runtime.spine_build import (
         SPINE_SUPPORT_FLAGS,
-        _atomic_support_argument,
         registered_atomic_support_payloads,
         uk_spine_package_pin_failures,
     )
 
     paths = {
-        system: getattr(args, _atomic_support_argument(flag), None)
-        for system, flag in SPINE_SUPPORT_FLAGS.items()
+        system: inputs.spine_supports.get(system) for system in SPINE_SUPPORT_FLAGS
     }
     missing = [
         flag for system, flag in SPINE_SUPPORT_FLAGS.items() if paths[system] is None
@@ -309,30 +535,36 @@ def _refuse_clone_indexed_candidate(frame) -> None:
         )
 
 
-def _run(args: argparse.Namespace, state: AttemptState) -> dict[str, object]:
-    measured = hashlib.sha256(args.candidate_h5.read_bytes()).hexdigest()
-    if measured != args.candidate_sha256:
+def _run(
+    inputs: UKReleaseCutCertificationInputs,
+    state: AttemptState,
+    *,
+    certifying_commit: str,
+) -> dict[str, object]:
+    measured = hashlib.sha256(inputs.candidate_h5.read_bytes()).hexdigest()
+    if measured != inputs.candidate_sha256:
         raise SystemExit(
             "error: --candidate-h5 sha mismatch: "
-            f"measured {measured}, pinned {args.candidate_sha256}"
+            f"measured {measured}, pinned {inputs.candidate_sha256}"
         )
-    spine_measured = hashlib.sha256(args.spine_h5.read_bytes()).hexdigest()
-    if spine_measured != args.spine_sha256:
+    spine_measured = hashlib.sha256(inputs.spine_h5.read_bytes()).hexdigest()
+    if spine_measured != inputs.spine_sha256:
         raise SystemExit(
             "error: --spine-h5 sha mismatch: "
-            f"measured {spine_measured}, pinned {args.spine_sha256}"
+            f"measured {spine_measured}, pinned {inputs.spine_sha256}"
         )
-    sidecar_path = args.spine_h5.with_suffix(".build.json")
+    sidecar_path = inputs.spine_h5.with_suffix(".build.json")
     if not sidecar_path.is_file():
         raise SystemExit(f"error: spine build sidecar absent: {sidecar_path}")
     sidecar_bytes = sidecar_path.read_bytes()
     sidecar = json.loads(sidecar_bytes.decode("utf-8"))
-    spine_report_path = args.spine_h5.with_suffix(".spine_gates.json")
+    spine_report_path = inputs.spine_h5.with_suffix(".spine_gates.json")
 
-    diagnostics_bytes = args.diagnostics_json.read_bytes()
+    diagnostics_bytes = inputs.diagnostics_json.read_bytes()
     diagnostics = json.loads(diagnostics_bytes)
     diagnostics_sha = hashlib.sha256(diagnostics_bytes).hexdigest()
-    build_record = json.loads(args.build_record_json.read_text(encoding="utf-8"))
+    build_record_bytes = inputs.build_record_json.read_bytes()
+    build_record = json.loads(build_record_bytes.decode("utf-8"))
     recorded_diagnostics = (
         build_record.get("artifacts", {}).get("diagnostics_json", {}).get("sha256")
     )
@@ -360,13 +592,13 @@ def _run(args: argparse.Namespace, state: AttemptState) -> dict[str, object]:
     mismatched = {
         key: value
         for key, value in recorded_parents.items()
-        if value != args.spine_sha256
+        if value != inputs.spine_sha256
     }
     if mismatched:
         raise SystemExit(
             "error: --spine-h5 is not the candidate's recorded parent: the "
             f"calibration recorded {mismatched}, the supplied spine measures "
-            f"{args.spine_sha256}; the family build-state evidence must come "
+            f"{inputs.spine_sha256}; the family build-state evidence must come "
             "from the spine this candidate was calibrated from."
         )
     # The spine's build sidecar is evidence too: its stage names and
@@ -393,13 +625,31 @@ def _run(args: argparse.Namespace, state: AttemptState) -> dict[str, object]:
     # And to the package this certifier runs from, also before any gate: the
     # spine's recorded resource and stage artifact pins, and its area
     # definition, recomputed from the conditioned supports (microcosm#931).
-    _verify_spine_package(sidecar, args)
+    _verify_spine_package(sidecar, inputs)
+    # The reform validation, also before the release checks run: the
+    # composer checks it again and records it, but a candidate whose reforms
+    # were not all scored on it must not cost those checks first.
+    try:
+        uk_reform_validation_record(
+            inputs.reform_validation,
+            candidate_sha256=inputs.candidate_sha256,
+            release_id=inputs.release_id,
+        )
+    except UKReleaseCertificationError as refused:
+        raise SystemExit(f"error: {refused}") from refused
+    # The commits the record names, and a clean checkout, before any gate.
+    build_commit = _nested(diagnostics, "build", "code_pin")
+    code, changed_since_build = _certifying_code(
+        inputs.repository,
+        build_commit=build_commit,
+        certifying_commit=certifying_commit,
+    )
     append_phase(state, "inputs_bound")
 
     artifact = load_ledger_consumer_artifact(
-        args.ledger_facts,
-        expected_facts_sha256=args.ledger_facts_sha256,
-        expected_manifest_sha256=args.ledger_manifest_sha256,
+        inputs.ledger_facts,
+        expected_facts_sha256=inputs.ledger_facts_sha256,
+        expected_manifest_sha256=inputs.ledger_manifest_sha256,
     )
     # The rows' row contracts: the committed pin's on the committed feed, and
     # declared ones on any other.
@@ -462,7 +712,7 @@ def _run(args: argparse.Namespace, state: AttemptState) -> dict[str, object]:
     )
     append_phase(state, "registries_compiled")
 
-    frame, _provenance = load_uk_national_frame(args.candidate_h5)
+    frame, _provenance = load_uk_national_frame(inputs.candidate_h5)
     _refuse_clone_indexed_candidate(frame)
     # A release carries its weights at the dataset's year (microcosm#796 A19).
     # The gates stand on the solved weights, which policyengine-uk's own
@@ -470,9 +720,9 @@ def _run(args: argparse.Namespace, state: AttemptState) -> dict[str, object]:
     frame = uk_solve_year_frame(frame, solve_year=calibration_year)
     # The spine frame is the evidence for the stage families' build state
     # (importance weights, mass receipts); the candidate is calibrated.
-    spine_frame, _spine_provenance = load_uk_national_frame(args.spine_h5)
+    spine_frame, _spine_provenance = load_uk_national_frame(inputs.spine_h5)
     engine = PolicyEngineUKCoverageEngine()
-    reference_surface = _reference_surface(args)
+    reference_surface = _reference_surface(inputs)
     parity_evidence = uk_release_parity_evidence(
         frame,
         diagnostics_targets=diagnostics["targets"],
@@ -480,8 +730,8 @@ def _run(args: argparse.Namespace, state: AttemptState) -> dict[str, object]:
     )
     report = run_uk_release_cut_battery(
         frame,
-        report_path=args.release_cut_gate_json,
-        release_id=args.release_id,
+        report_path=inputs.release_cut_gate_json,
+        release_id=inputs.release_id,
         diagnostics_sha256=diagnostics_sha,
         coverage_engine=engine,
         build_stage_names=sidecar["stages"],
@@ -491,7 +741,7 @@ def _run(args: argparse.Namespace, state: AttemptState) -> dict[str, object]:
         local_ledger_unsupported=local_ledger_unsupported,
         parity_evidence=parity_evidence,
         fit_weight_records=rehydrate_uk_fit_weight_records(sidecar),
-        input_mass_reference=_input_mass_reference(args),
+        input_mass_reference=_input_mass_reference(inputs),
         reference_surface=reference_surface,
         exclusions_evaluated_on=evaluated_on,
         spine_frame=spine_frame,
@@ -500,40 +750,51 @@ def _run(args: argparse.Namespace, state: AttemptState) -> dict[str, object]:
     for gate_id, payload in report["gates"].items():
         state.gate_verdicts[gate_id] = {
             "verdict": payload["status"],
-            "receipt": (f"local://{args.release_cut_gate_json.name}#/gates/{gate_id}"),
+            "receipt": (
+                f"local://{inputs.release_cut_gate_json.name}#/gates/{gate_id}"
+            ),
         }
 
     certification = compose_uk_release_certification(
-        release_id=args.release_id,
-        candidate_name=args.candidate_name,
-        candidate_path=args.candidate_h5,
-        candidate_sha256=args.candidate_sha256,
-        spine_sha256=args.spine_sha256,
+        release_id=inputs.release_id,
+        candidate_name=inputs.candidate_name,
+        candidate_path=inputs.candidate_h5,
+        candidate_sha256=inputs.candidate_sha256,
+        spine_sha256=inputs.spine_sha256,
         spine_report_path=spine_report_path,
-        seam_report_path=args.seam_gate_report,
-        release_cut_report_path=args.release_cut_gate_json,
+        seam_report_path=inputs.seam_gate_report,
+        release_cut_report_path=inputs.release_cut_gate_json,
         spine_sidecar=sidecar,
         build_record=build_record,
-        score_receipt_path=args.score_receipt,
-        reference_record=json.loads(args.reference_record.read_text()),
+        build_record_sha256=hashlib.sha256(build_record_bytes).hexdigest(),
+        code=code,
+        build_commit=str(build_commit),
+        changed_since_build=changed_since_build,
+        score_receipt_path=inputs.score_receipt,
+        reform_validation_path=inputs.reform_validation,
+        reference_record=json.loads(inputs.reference_record.read_text()),
         exclusions_evaluated_on=evaluated_on,
-        certification_path=args.certification_json,
+        certification_path=inputs.certification_json,
+        overrides=inputs.overrides,
     )
     append_phase(state, "certification_written")
     return {
-        "certification_json": str(args.certification_json),
+        "certification_json": str(inputs.certification_json),
         "certification_sha256": hashlib.sha256(
-            args.certification_json.read_bytes()
+            inputs.certification_json.read_bytes()
         ).hexdigest(),
-        "release_cut_gate_json": str(args.release_cut_gate_json),
-        "shippable": certification["shippable"],
+        "release_cut_gate_json": str(inputs.release_cut_gate_json),
+        "release": certification["release"],
+        "build": certification["build"],
+        "certified": certification["certified"],
         "parts": {
-            name: part["statuses"] for name, part in certification["parts"].items()
+            name: part["statuses"]
+            for name, part in certification["uk"]["parts"].items()
         },
     }
 
 
-def _national_reference_record(args: argparse.Namespace) -> dict:
+def _national_reference_record(inputs: UKReleaseCutCertificationInputs) -> dict:
     """The cut's reference record, refused unless it names a national build.
 
     The certifier certifies the national line, so its reference is the
@@ -541,7 +802,7 @@ def _national_reference_record(args: argparse.Namespace) -> dict:
     agree with a dense record, so the line itself is checked here.
     """
 
-    reference = json.loads(args.reference_record.read_text())
+    reference = json.loads(inputs.reference_record.read_text())
     if reference.get("release") != UK_NATIONAL_RELEASE_ID:
         raise SystemExit(
             f"error: the reference record names {reference.get('release')}, not "
@@ -551,15 +812,15 @@ def _national_reference_record(args: argparse.Namespace) -> dict:
     return reference
 
 
-def _input_mass_reference(args: argparse.Namespace):
+def _input_mass_reference(inputs: UKReleaseCutCertificationInputs):
     """The cut's input-mass reference, refused unless it is the cut's reference.
 
     The score and the input-mass gate compare with one build (microcosm#1095):
     the reference record names it, and the input-mass file must too.
     """
 
-    reference = _national_reference_record(args)
-    loaded = load_uk_input_mass_reference(args.input_mass_reference)
+    reference = _national_reference_record(inputs)
+    loaded = load_uk_input_mass_reference(inputs.input_mass_reference)
     label = f"{reference.get('release')}@{reference.get('build')}"
     if loaded.label != label or loaded.sha256 != reference.get("sha256"):
         raise SystemExit(
@@ -570,15 +831,15 @@ def _input_mass_reference(args: argparse.Namespace):
     return loaded
 
 
-def _reference_surface(args: argparse.Namespace):
+def _reference_surface(inputs: UKReleaseCutCertificationInputs):
     """The cut's reference surface, refused unless it is the cut's reference.
 
     The export-surface and input-coverage gates compare with the build the
     score and the input-mass gate compare with (microcosm#1095).
     """
 
-    reference = _national_reference_record(args)
-    loaded = load_uk_reference_surface(args.reference_surface)
+    reference = _national_reference_record(inputs)
+    loaded = load_uk_reference_surface(inputs.reference_surface)
     label = f"{reference.get('release')}@{reference.get('build')}"
     if loaded.label != label or loaded.sha256 != reference.get("sha256"):
         raise SystemExit(
@@ -587,93 +848,3 @@ def _reference_surface(args: argparse.Namespace):
             "the cut's reference (tools/run_uk_cut.py's reference step)."
         )
     return loaded
-
-
-def _parse_args(argv: list[str] | None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--candidate-h5", required=True, type=Path)
-    parser.add_argument("--candidate-sha256", required=True, type=_sha256)
-    parser.add_argument(
-        "--candidate-name",
-        required=True,
-        help="The dataset name the certification certifies, e.g. microcosm_uk_2024.",
-    )
-    parser.add_argument("--spine-h5", required=True, type=Path)
-    parser.add_argument("--spine-sha256", required=True, type=_sha256)
-    parser.add_argument("--diagnostics-json", required=True, type=Path)
-    parser.add_argument("--build-record-json", required=True, type=Path)
-    parser.add_argument("--seam-gate-report", required=True, type=Path)
-    parser.add_argument("--ledger-facts", required=True, type=Path)
-    parser.add_argument("--ledger-facts-sha256", required=True, type=_sha256)
-    parser.add_argument("--ledger-manifest-sha256", required=True, type=_sha256)
-    parser.add_argument("--input-mass-reference", required=True, type=Path)
-    parser.add_argument(
-        "--reference-surface",
-        required=True,
-        type=Path,
-        help="The export surface and carried inputs of the cut's reference.",
-    )
-    parser.add_argument("--score-receipt", required=True, type=Path)
-    parser.add_argument(
-        "--reference-record",
-        required=True,
-        type=Path,
-        help="The cut's record of the reference it was compared with.",
-    )
-    parser.add_argument("--release-id", required=True)
-    parser.add_argument("--release-cut-gate-json", type=Path)
-    parser.add_argument("--certification-json", type=Path)
-    parser.add_argument("--logbook-prev-row-digest", type=_sha256)
-    # The spine's three conditioned supports, from which the certifier
-    # recomputes the spine's area definition; required where the inputs are
-    # bound (_verify_spine_package, microcosm#931).
-    from microcosm.build.uk_runtime.spine_build import SPINE_SUPPORT_FLAGS
-
-    for system, flag in SPINE_SUPPORT_FLAGS.items():
-        parser.add_argument(
-            flag,
-            type=Path,
-            help=(
-                f"The {system} conditioned atomic-area support the spine's "
-                "areas were drawn on, held to sources.yaml's conditioned "
-                "register; the certifier recomputes the spine's area "
-                "definition from the three (microcosm#931)."
-            ),
-        )
-    args = parser.parse_args(argv)
-    args.release_cut_gate_json = (
-        args.release_cut_gate_json
-        or args.candidate_h5.with_suffix(".release_cut_gates.json")
-    )
-    args.certification_json = args.certification_json or args.candidate_h5.with_suffix(
-        ".release_certification.json"
-    )
-    distinct = {
-        "--candidate-h5": args.candidate_h5,
-        "--spine-h5": args.spine_h5,
-        "--diagnostics-json": args.diagnostics_json,
-        "--build-record-json": args.build_record_json,
-        "--seam-gate-report": args.seam_gate_report,
-        "--release-cut-gate-json": args.release_cut_gate_json,
-        "--certification-json": args.certification_json,
-        "--score-receipt": args.score_receipt,
-        "--reference-record": args.reference_record,
-        "--reference-surface": args.reference_surface,
-    }
-    resolved: dict[Path, str] = {}
-    for flag, path in distinct.items():
-        canonical = path.resolve()
-        if canonical in resolved:
-            parser.error(f"{flag} aliases {resolved[canonical]}: {path}")
-        resolved[canonical] = flag
-    return args
-
-
-def _sha256(value: str) -> str:
-    if not _SHA256.fullmatch(value):
-        raise argparse.ArgumentTypeError("expected a 64-character lowercase sha256")
-    return value
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

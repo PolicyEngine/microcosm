@@ -168,6 +168,7 @@
         "unrecaptured_section_1250_gain",
         "non_sch_d_capital_gains",
         "taxable_private_pension_income",
+        "taxable_public_pension_income",
         "taxable_ira_distributions",
         "social_security_retirement",
         "social_security_disability",
@@ -232,6 +233,7 @@
         "long_term_capital_gains_on_collectibles",
         "unrecaptured_section_1250_gain",
         "taxable_private_pension_income",
+        "taxable_public_pension_income",
         "taxable_ira_distributions",
         "social_security_retirement",
         "social_security_disability",
@@ -2319,7 +2321,7 @@
           "kind": "public_microdata",
           "format": "census_asec",
           "vintage": "build_year",
-          "locator": "Census CPS ASEC person household sequence (PH_SEQ), within-household person sequence (P_SEQ), and marital status (A_MARITL)"
+          "locator": "Census CPS ASEC person household sequence (PH_SEQ), within-household person sequence (P_SEQ), marital status (A_MARITL), and expanded relationship to the reference person (PERRP, restored from the pinned Census person file)"
         }
       ],
       "operations": [
@@ -2334,9 +2336,10 @@
       "outputs": [
         "is_household_head",
         "is_separated",
-        "is_surviving_spouse"
+        "is_surviving_spouse",
+        "is_unmarried_partner_of_household_head"
       ],
-      "notes": "Exact measured ASEC mappings from archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe datasets/cps/cps.py lines 1069-1075 and 1209-1221: is_household_head <- P_SEQ == 1; is_separated <- A_MARITL == 6; is_surviving_spouse <- A_MARITL == 4. Nothing is imputed. The stage fails unless every frame household has exactly one P_SEQ == 1 record (PH_SEQ before support cloning, person_household_id after cloning)."
+      "notes": "Exact measured ASEC mappings from archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe datasets/cps/cps.py lines 1069-1075 and 1209-1221: is_household_head <- P_SEQ == 1; is_separated <- A_MARITL == 6; is_surviving_spouse <- A_MARITL == 4; is_unmarried_partner_of_household_head <- PERRP in {43, 44, 46, 47} (opposite-sex and same-sex unmarried partner of the reference person, with and without relatives; microcosm #38). Nothing is imputed. The stage fails unless every frame household has exactly one P_SEQ == 1 record (PH_SEQ before support cloning, person_household_id after cloning), PERRP reference-person codes 40 and 41 fall on exactly those records, and no household has more than one unmarried partner. A missing PERRP is refused, never read as no partner."
     },
     {
       "stage": "spm_independence_role",
@@ -2803,6 +2806,7 @@
             "self_employment_income",
             "social_security"
           ],
+          "tenure_filter": "RENTER",
           "target": "receives_housing_assistance",
           "take_up_output": "takes_up_housing_assistance_if_eligible",
           "take_up_assignment": "equal_to_imputed_receipt",
@@ -2823,7 +2827,7 @@
       "nonnegative_outputs": [
         "pre_subsidy_rent"
       ],
-      "notes": "Exact CPS H_TENURE and SPM carries plus the renter-conditioned 9-predictor ACS rent QRF (non-renters structurally zero). receives_housing_assistance receives the retired second-stage CPS-to-PUF QRF, and takes_up_housing_assistance_if_eligible is kept exactly equal to that measured/imputed receipt anchor. Archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe datasets/cps/cps.py lines 664-682 preserved reporters before adding eligible nonreporters from a 0.50 draw; parameters/take_up/housing_assistance.yaml lines 12-15 say 0.50 was an ad hoc eCPS benchmark adjustment pending fuller calibration. Archived db/etl_housing_assistance.py lines 35-169 use a live HUD workbook to produce household-grain state counts, not SPM-unit recipient identities; that workbook is not pinned in the hermetic build and allocating its counts to SPM units would synthesize recipients. Microcosm never turns a reporter off and does not add unobserved take-up. Rent and both tenure enums are cloned unchanged."
+      "notes": "Exact CPS H_TENURE and SPM carries plus the renter-conditioned 9-predictor ACS rent QRF (non-renters structurally zero). receives_housing_assistance receives the renter-conditioned second-stage CPS-to-PUF QRF (trained and predicted strictly on spm_unit_tenure_type == RENTER, with non-renter PUF SPM units set to False), and takes_up_housing_assistance_if_eligible is kept exactly equal to that measured/imputed receipt anchor. Archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe datasets/cps/cps.py lines 664-682 preserved reporters before adding eligible nonreporters from a 0.50 draw; parameters/take_up/housing_assistance.yaml lines 12-15 say 0.50 was an ad hoc eCPS benchmark adjustment pending fuller calibration. Archived db/etl_housing_assistance.py lines 35-169 use a live HUD workbook to produce household-grain state counts, not SPM-unit recipient identities; that workbook is not pinned in the hermetic build and allocating its counts to SPM units would synthesize recipients. Microcosm never turns a reporter off and does not add unobserved take-up. Rent and both tenure enums are cloned unchanged."
     },
     {
       "stage": "vehicle_assets",

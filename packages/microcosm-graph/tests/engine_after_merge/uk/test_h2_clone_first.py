@@ -35,14 +35,18 @@ engine-uk-after-merge job on pushes to main.
   with K = 1's carriers, and spi_copy_areas gives clone 0's copies K = 1's
   keys, and K = 1's areas where a copy's drawn band is K = 1's
   (microcosm#931).
-- **The band donors' weights:** their mass scale is reported first. The stage
-  funds every clone's donors at one scale, the smallest any clone's region
-  allows, and on this fixture's capped rung that scale at K = 4 is below one
-  clone's. So clone 0's donors weigh K = 1's times the ratio of the two
-  scales, and each funding stratum's incumbents K = 1's times one ratio of
-  the stratum's own: K x clone-0 weights nest on one clone's only where the
-  two scales are equal. Whether the stage takes a scale per clone is open
-  (microcosm#931).
+- **Every node, every column:** after every node from geographic_expand on,
+  clone 0's rows, columns and four-times weights are compared with the
+  one-clone frame's, bit for bit. The nodes after which something newly
+  differs are the stages that pool the clones by design
+  (``_POOLS_THE_CLONES``, microcosm#1815): each meets a total, a rate or a
+  share with the frame's weights. The test holds the list both ways.
+- **The band donors' weights:** each clone takes the mass scale its own
+  regions allow, so clone 0 is funded as one clone is (microcosm#1815): K x
+  its weights after spi_income_band_donors are one clone's, bit for bit apart
+  from a row an exact-total correction moved. The receipt's mass scale is the
+  least any clone takes; on this fixture's capped rung it is below one
+  clone's at K = 4, which no longer reaches clone 0.
 - **Tolerance classes:** the draws keep their K-invariant receipt fields, and
   the area stages, private_rent and council_tax_localise every receipt field
   but K; from frs_take_up on, every output every clone carries, at a weighted
@@ -55,8 +59,8 @@ engine-uk-after-merge job on pushes to main.
 - **Receipts:** the clone count in geographic_expand's, spi_support_channel's
   and spi_income_band_donors' receipts and, at K = 4 only, the support clips'
   and property components' (was_wealth's area home values block carries its
-  own at every K); the geographic fold receipts at the six folding fits at
-  K = 4, and none at one clone.
+  own at every K); the six fits' receipts of how their records' clones vary
+  at K = 4, and none at one clone. Each fit trains on clone 0's rows alone.
 - **Areas and keys, at one clone and at four:** from area_brma on every
   household carries its area, ladder, local authority, fuel-relief flag and
   BRMA; the geography keys are unique through area_brma, the SPI copies and
@@ -129,6 +133,7 @@ from microcosm.build.uk_runtime.area_home_values import (
     FRS_REGION_TO_KNOTS_REGION,
     load_committed_area_home_values_resources,
     localise_area_home_values,
+    quotients_the_uprating_returns,
 )
 from microcosm.build.uk_runtime.council_tax_band_d import uk_statutory_council_tax
 from microcosm.build.uk_runtime.council_tax_constants import UK_NATION_BY_REGION
@@ -172,6 +177,7 @@ from microcosm.build.uk_runtime.private_school_attendance import (
 )
 from microcosm.build.uk_runtime.property_localisation import (
     RANK_BASIS_COLUMN,
+    SLICE_POINT_COLUMN,
     localise_main_residence_values,
     owner_mask,
     owner_slice_uniforms,
@@ -181,6 +187,7 @@ from microcosm.build.uk_runtime.receipt_counts import (
     rounded_count,
     source_household_ids,
 )
+from microcosm.build.uk_runtime.regional_uprating import regional_reference_factors
 from microcosm.build.uk_runtime.spi_band_donors import (
     HOUSEHOLD_IS_SPI_INCOME_BAND_DONOR,
     PERSON_IS_SPI_INCOME_BAND_CARRIER,
@@ -304,9 +311,9 @@ _KEPT = (
 )
 #: The label of the spine's last population, which the key checks read too.
 _FINAL = "the last node"
-#: The fits that fold geographic clones into their survey records, each
-#: receipting the fold at K > 1 (hmrc_spi_income_spine's two forests share one
-#: receipt).
+#: The fits that train on geographic clone 0's rows (microcosm#1815), each
+#: receipting at K > 1 how many of its records' clones differ on what it reads
+#: (hmrc_spi_income_spine's two forests share one receipt).
 _FOLDING_STAGES = frozenset(
     {
         "hmrc_spi_income_spine",
@@ -368,6 +375,7 @@ class _Run:
     problems: Mapping[str, tuple[str, ...]]
     shares: Mapping[tuple[str, str], tuple[float, tuple[int, ...]]]
     frames: Mapping[str, Frame]
+    clone_zero: Mapping[str, Mapping[str, pd.DataFrame]]
     handed: Mapping[str, tuple[np.ndarray, ...]]
     evidence: Mapping[str, Mapping[str, object]]
 
@@ -426,6 +434,184 @@ def _nonzero(values: pd.Series) -> np.ndarray:
     return values.fillna("").astype(str).ne("").to_numpy()
 
 
+#: The stages that pool the geographic clones by design (María's ruling of
+#: 4 December 2026, microcosm#1815), in graph order, each with what it meets
+#: over every clone. After such a stage clone 0 differs from the one-clone
+#: frame on the stage's columns: the stage rakes, walks, solves, ranks or
+#: scales against a total, a rate or a share that it reads with the frame's
+#: weights, and K clones at 1/K of each weight sum to one clone's weight. So
+#: the whole frame meets each figure at every K, and one clone alone need
+#: not. None of these stages fits a model on cloned rows, and no floor among
+#: them counts rows: each counts distinct source households, or weight. A
+#: stage that takes its statistics within each clone is not listed: the band
+#: donors' mass scale, the gift anchor, the high-value stratum, the benefit
+#: coherence residual, the rental walk, the purchase threshold, and the six
+#: FRS-trained fits, which train on clone 0's rows.
+_POOLS_THE_CLONES: Mapping[str, str] = {
+    "lcfs_consumption": (
+        "rakes household energy to the NEED cell means and the published "
+        "levels, walks gas connections to the published meter shares, levels "
+        "road fuel, the COICOP divisions and the excise quantities to "
+        "published totals, and tops gambling participation up to its shares"
+    ),
+    "etb_services": (
+        "divides each published NHS cell total by the frame's weighted "
+        "people of the cell"
+    ),
+    "hmrc_cgt_gains_spine": (
+        "rakes the gainers' cells to HMRC's Tables 3, 5 and 6 and walks each "
+        "cell's gainers in rank order to the published gain-band masses and "
+        "means"
+    ),
+    "cgt_residential_split": (
+        "solves one logistic over every liable gainer so that the expected "
+        "residential count and gains meet Table 8a, and puts the exact-total "
+        "remainder on one household of the frame"
+    ),
+    "hmrc_cgt_asset_type_spine": (
+        "solves each Table 4.1 band's BADR logistic, rakes the type weights "
+        "to Table 7's shares and walks the gainers in gain order; it also "
+        "reads the residential arms' weights"
+    ),
+    "salary_sacrifice": (
+        "converts adults at one rate that meets the headcount target, cuts "
+        "the bonus pay cells at weighted quantiles of every clone's donors, "
+        "and walks candidates in keyed order to the OBR base"
+    ),
+    "carers_allowance_take_up": (
+        "places each take-up stratum's records in one balanced order, so "
+        "that the contract rate's share of the stratum's weight claims"
+    ),
+    "isa_subscriptions": (
+        "rakes subscriber cells to HMRC's Tables 9.7 to 9.9, walks them in "
+        "keyed order and scales the amounts to Table 9.4's totals"
+    ),
+    "uc_new_claimant_draw": (
+        "stores each unit's weighted rank among every unit of the frame, "
+        "after a draw from the frame's own donors"
+    ),
+}
+#: Seven more stages pool the clones by design, for the same reasons, and the
+#: fixture's households do not show it (private_rent re-draws no rent on it,
+#: for one). On a larger fixture a stage of this list would differ after its
+#: node; it then moves to :data:`_POOLS_THE_CLONES`.
+_POOLS_THE_CLONES_UNSEEN_HERE: Mapping[str, str] = {
+    "private_rent": (
+        "ranks each renter in the weighted distribution of FRS rents of its "
+        "region and bedroom count, and scales each region to its FRS mean"
+    ),
+    "uc_take_up": (
+        "walks each pool's units to DWP's caseload and solves the odds "
+        "ratios so that weighted claims meet DWP's counts"
+    ),
+    "uc_legacy_closure_take_up": (
+        "takes each legacy combination's weighted share that already claims, "
+        "to set the probability that meets DWP's rate"
+    ),
+    "pension_credit_take_up": (
+        "takes each band's residual rate from the entitled and the reporter "
+        "weights, so that the band meets its take-up rate"
+    ),
+    "child_benefit_take_up": (
+        "solves the non-reporters' claim rates so that each age meets HMRC's "
+        "rate, and fills the opt-out pools to the published share"
+    ),
+    "cgt_support_split": (
+        "walks households by wealth to the published support mass of each "
+        "income band, and puts the exact-total remainder on one household"
+    ),
+    "private_school_attendance": (
+        "ranks every person's household net income over the whole frame "
+        "where the engine runs clone by clone (the pooled route)"
+    ),
+}
+#: Beside clone 0's rows, each row's household weight times the clone count:
+#: one clone's weight, bit for bit, where the clones split it at a power of two.
+_SCALED_WEIGHT = "<household weight x K>"
+
+
+def _clone_zero_tables(frame: Frame, clones: int) -> dict[str, pd.DataFrame]:
+    """Clone 0's rows of every table, in id order, each with its household
+    weight times the clone count beside it."""
+
+    tables: dict[str, pd.DataFrame] = {}
+    for entity in frame.entities:
+        table = frame.table(entity)
+        zero = table[ladder_clone_index_column(entity)].eq(0).to_numpy()
+        kept = table.loc[zero].copy()
+        kept[_SCALED_WEIGHT] = _entity_weights(frame, entity)[zero] * clones
+        tables[entity] = kept.sort_values(f"{entity}_id", kind="stable").reset_index(
+            drop=True
+        )
+    return tables
+
+
+def _clone_zero_differing(
+    one: Mapping[str, pd.DataFrame], many: Mapping[str, pd.DataFrame]
+) -> set[str]:
+    """Where clone 0's tables differ from one clone's: a table's rows, and
+    each column on the rows both hold."""
+
+    differing: set[str] = set()
+    for entity, reference in one.items():
+        other = many[entity]
+        ids = f"{entity}_id"
+        if not other[ids].equals(reference[ids]):
+            differing.add(f"{entity}: rows")
+            common = np.intersect1d(reference[ids].to_numpy(), other[ids].to_numpy())
+            reference = reference.loc[reference[ids].isin(common)].reset_index(
+                drop=True
+            )
+            other = other.loc[other[ids].isin(common)].reset_index(drop=True)
+        for column in dict.fromkeys((*reference.columns, *other.columns)):
+            if column not in reference.columns or column not in other.columns:
+                differing.add(f"{entity}.{column}: at one K only")
+            elif not _same_to_rounding(other[column], reference[column]):
+                differing.add(f"{entity}.{column}")
+    return differing
+
+
+#: How far a float of clone 0 may sit from the one-clone frame's, relative to
+#: it. A stage's exact-total correction lands on one row of the whole frame,
+#: which it moves by about an ulp of the frame's total, so that row's weight,
+#: and the numbers later stages make from sums of weights, are one clone's to
+#: rounding, not bit for bit (microcosm#1815). A statistic taken over every
+#: clone moves a value by many orders more.
+_ROUNDING_RTOL = 1e-9
+
+
+def _same_to_rounding(left: pd.Series, right: pd.Series) -> bool:
+    """Whether two columns agree: a float column to :data:`_ROUNDING_RTOL`,
+    with its missing values in the same rows, every other column exactly."""
+
+    if left.dtype != right.dtype:
+        return False
+    if not pd.api.types.is_float_dtype(left.dtype):
+        return bool(left.equals(right))
+    ours = left.to_numpy(dtype=float)
+    theirs = right.to_numpy(dtype=float)
+    return bool(
+        np.isclose(ours, theirs, rtol=_ROUNDING_RTOL, atol=0.0, equal_nan=True).all()
+    )
+
+
+def _clone_zero_report(one: _Run, many: _Run) -> dict[str, tuple[str, ...]]:
+    """Per node, in graph order, what differs there on clone 0 and did not at
+    the node before."""
+
+    report: dict[str, tuple[str, ...]] = {}
+    before: set[str] = set()
+    for node in many.order:
+        if node not in many.clone_zero or node not in one.clone_zero:
+            continue
+        found = _clone_zero_differing(one.clone_zero[node], many.clone_zero[node])
+        new = tuple(sorted(found - before))
+        if new:
+            report[node] = new
+        before = found
+    return report
+
+
 def _clone_index_problems(frame: Frame, clones: int) -> tuple[str, ...]:
     """Where ``frame`` breaks the clone-index invariant: a table without its
     index, an index of another dtype or other values than exactly 0 to
@@ -482,6 +668,7 @@ def _run(directory: Path, clones: int, pending: Mapping[str, list]) -> _Run:
     problems: dict[str, tuple[str, ...]] = {}
     shares: dict[tuple[str, str], tuple[float, tuple[int, ...]]] = {}
     frames: dict[str, Frame] = {}
+    clone_zero: dict[str, dict[str, pd.DataFrame]] = {}
     handed: dict[str, tuple[np.ndarray, ...]] = {}
 
     def observe(node_id: str, population) -> None:
@@ -495,6 +682,7 @@ def _run(directory: Path, clones: int, pending: Mapping[str, list]) -> _Run:
         masses[node_id] = math.fsum(frame.weights_for("household").values)
         if order.index(node_id) >= first_clone_node:
             problems[node_id] = _clone_index_problems(frame, clones)
+            clone_zero[node_id] = _clone_zero_tables(frame, clones)
         else:
             problems[node_id] = tuple(
                 f"the {entity} table carries its clone index before {G1}"
@@ -551,6 +739,7 @@ def _run(directory: Path, clones: int, pending: Mapping[str, list]) -> _Run:
         problems=problems,
         shares=shares,
         frames=frames,
+        clone_zero=clone_zero,
         handed=handed,
         evidence={stage: document["evidence"] for stage, document in artifacts.items()},
     )
@@ -857,6 +1046,51 @@ def test_clone_zero_through_area_brma_is_the_one_clone_frame(runs) -> None:
     assert _COUNTED_WITHIN_EACH_CLONE | {_BRMA} | areas <= drawn <= compared
 
 
+def test_clone_zero_is_the_one_clone_frame_after_every_node_that_does_not_pool(
+    runs,
+) -> None:
+    """After every node from geographic_expand on, clone 0 at four clones is
+    held to the one-clone frame: the same rows of every table, and every
+    column of them. A column that is not a float is held bit for bit: ids,
+    areas, flags and categories. A float, four times each row's household
+    weight among them, is held to a relative 1e-9: a stage's exact-total
+    correction moves one row of the whole frame by about an ulp of its total,
+    so weights, and numbers made from sums of weights, are one clone's to
+    rounding. test_the_band_donors_fund_clone_zero_as_one_clone holds the
+    weights bit for bit where no correction moved them.
+
+    Something differs after a node that did not differ after the node before
+    only where the node's stage pools the clones by design
+    (:data:`_POOLS_THE_CLONES`, in graph order; María's ruling of 4 December
+    2026, microcosm#1815). The test holds that list both ways: a node that
+    starts to differ fails here until its stage is listed with what it meets
+    over every clone, and so does a listed node that no longer differs. A new
+    fit on cloned rows or a count of rows against a floor is no such reason:
+    it is fixed, not listed. The failure names nodes and columns, never a
+    value.
+
+    :data:`_POOLS_THE_CLONES_UNSEEN_HERE` names the stages that pool the same
+    way where this fixture does not show it; both lists name stages of the
+    spine, each with its reason, and no stage twice.
+    """
+
+    many = runs[_CLONES]
+    listed = (*_POOLS_THE_CLONES, *_POOLS_THE_CLONES_UNSEEN_HERE)
+    assert len(set(listed)) == len(listed)
+    assert set(listed) <= set(many.stage_names)
+    assert all(
+        reason.strip()
+        for reason in (
+            *_POOLS_THE_CLONES.values(),
+            *_POOLS_THE_CLONES_UNSEEN_HERE.values(),
+        )
+    )
+    report = _clone_zero_report(runs[1], many)
+    assert tuple(report) == tuple(_POOLS_THE_CLONES), "\n" + "\n".join(
+        f"{node}: {', '.join(new)}" for node, new in report.items()
+    )
+
+
 def test_clone_zero_s_copies_take_the_one_clone_copies_keys_and_areas(runs) -> None:
     """spi_copy_areas keys each SPI copy over its own path, which clone 0's
     copies share with one clone's, and draws its area on that key from the
@@ -951,79 +1185,22 @@ def _mass_scales(runs) -> tuple[float, float, str]:
     return one, many, report
 
 
-def test_the_band_donors_report_their_mass_scale_and_scale_clone_zero_donors_by_it(
-    runs,
-) -> None:
-    """Reported first: spi_income_band_donors' mass scale at one clone and at
-    four. Every clone's donors take one scale, the smallest any clone's region
-    allows, so each clone-0 donor weighs one clone's donor weight times the
-    ratio of the two scales, to the rounding of the two products (a few
-    ulps)."""
-
-    scale_one, scale_many, report = _mass_scales(runs)
-    one, many = runs[1].frames[DONORS], runs[_CLONES].frames[DONORS]
-    household = one.table("household").set_index("household_id")
-    donors = household.index[household[HOUSEHOLD_IS_SPI_INCOME_BAND_DONOR]]
-    assert len(donors), report
-    left = _CLONES * _weights(many).loc[donors].to_numpy() * scale_one
-    right = _weights(one).loc[donors].to_numpy() * scale_many
-    off = int((np.abs(left - right) > 4 * np.spacing(right)).sum())
-    assert off == 0, f"{off} clone-0 donor(s) off the scales' ratio; {report}."
-
-
-def test_the_band_donors_fund_each_clone_zero_stratum_at_one_ratio(runs) -> None:
-    """K x clone-0 weights after spi_income_band_donors, over one clone's.
-    The stage scales every incumbent of a funding stratum by the stratum's
-    one factor, so in each stratum of clone 0 every incumbent takes one
-    ratio, the stratum's factor at K = 4 over its factor at one clone, to the
-    rounding of the two products (a few ulps), apart from the rows an
-    exact-total correction moved; a stratum without donors takes exactly
-    one, both its factors being one; and where the two mass scales are
-    equal, every ratio is one, so K x clone-0 weights nest. On the H2
-    fixture's capped rung the scale at K = 4 is below one clone's, so the
-    strata with donors take ratios other than one. Whether the stage takes a
-    mass scale per clone is open (microcosm#931)."""
+def test_the_band_donors_fund_clone_zero_as_one_clone(runs) -> None:
+    """Each clone takes the mass scale its own regions allow
+    (microcosm#1815), so clone 0 is funded as the one-clone frame is: K x
+    each clone-0 weight after spi_income_band_donors is one clone's, bit for
+    bit, apart from the rows an exact-total correction moved, which stay
+    within rows x K x 2.2e-16 relative. The receipt's mass scale is the least
+    any clone takes, so it is at most one clone's; on the H2 fixture's capped
+    rung another clone's region binds lower, which no longer reaches clone 0.
+    """
 
     one, many = runs[1], runs[_CLONES]
     scale_one, scale_many, report = _mass_scales(runs)
-    reference = _weights(one.frames[DONORS])
-    ratio = (
-        _CLONES * _weights(many.frames[DONORS]).loc[reference.index] / reference
-    ).to_numpy()
-    household = many.frames[DONORS].table("household")
-    by_id = household["household_id"].to_numpy()
-    strata = (
-        pd.Series(spi_band_donors._funding_strata(household).to_numpy(), index=by_id)
-        .loc[reference.index]
-        .to_numpy()
-    )
-    donor = (
-        pd.Series(
-            household[HOUSEHOLD_IS_SPI_INCOME_BAND_DONOR].to_numpy(dtype=bool),
-            index=by_id,
-        )
-        .loc[reference.index]
-        .to_numpy()
-    )
-    corrected = reference.index.isin(list(_corrected(one, many, DONORS)))
-    funded = set(strata[donor])
-    ratios: dict[str, float] = {}
-    off: Counter[str] = Counter()
-    for stratum in sorted(set(strata[~donor])):
-        values = ratio[(strata == stratum) & ~donor & ~corrected]
-        if not values.size:
-            continue
-        ratios[stratum] = float(values[0])
-        if (np.abs(values - values[0]) > 8 * np.spacing(values[0])).any():
-            off["strata whose incumbents take more than one ratio"] += 1
-        if stratum not in funded and not (values == 1.0).all():
-            off["strata without donors off ratio one"] += 1
-    assert funded and funded <= set(ratios), report
-    if scale_many == scale_one and any(
-        abs(value - 1.0) > 8 * np.spacing(1.0) for value in ratios.values()
-    ):
-        off["strata off ratio one at equal mass scales"] += 1
-    assert not off, f"After {DONORS} at K={_CLONES}: {dict(off)}; {report}."
+    assert scale_many <= scale_one, report
+    classes, failures = _nesting_failures(one, many, DONORS)
+    assert classes["bitwise"], report
+    assert not failures, f"After {DONORS} at K={_CLONES}: {dict(failures)}; {report}."
 
 
 # --- tolerance classes ---------------------------------------------------------------
@@ -1605,9 +1782,12 @@ def test_on_h2_the_wealth_chain_localises_every_england_and_wales_owner(
         FRS_REGION_TO_KNOTS_REGION[name] for name in set(region[localised])
     }
     final = run.frames[_FINAL]
-    assert RANK_BASIS_COLUMN in final.table("household").columns
     released = uk_release_export_frame(final).table("household")
-    assert RANK_BASIS_COLUMN not in released.columns
+    # The draw and the point kept beside it (microcosm#1815) reach the
+    # spine's last population, and the release boundary drops both.
+    for column in (RANK_BASIS_COLUMN, SLICE_POINT_COLUMN):
+        assert column in final.table("household").columns, column
+        assert column not in released.columns, column
 
 
 def _same_column(left: pd.Series, right: pd.Series) -> bool:
@@ -1640,9 +1820,13 @@ def test_on_h2_the_uprating_lands_localised_homes_and_copies_keep_them(
     owner's rank reads, within one rounding, and a home at the knots' cap to
     the cap or a few roundings below, never above; and every high-value
     support copy equals the row the copy-id table names its parent on every
-    column but its ids, the stage's own three and the place and council tax
-    the stage draws again for it (María's ruling of 2026-11-25), its value
-    and kept draw among them (C-19), while its geography key is its own. H2
+    column but its ids, the stage's own three and the place, council tax and
+    home the stage draws or reads again for it (María's rulings of
+    2026-11-25 and 2026-11-30), its kept draw and kept point among them
+    (C-19), while its geography key is its own. A copy placed in another
+    England and Wales constituency holds that constituency's knots at its
+    parent's kept point, under the uprating's factor, and every other copy
+    its parent's home and property total bit for bit (microcosm#1815). H2
     parity cannot see these laws: its oracle and the graph run the same
     code."""
 
@@ -1722,8 +1906,52 @@ def test_on_h2_the_uprating_lands_localised_homes_and_copies_keep_them(
     assert not off, (
         f"High-value support copies at K={clones} differ from their parents on {off}."
     )
-    for column in ("main_residence_value", RANK_BASIS_COLUMN):
+    for column in (RANK_BASIS_COLUMN, SLICE_POINT_COLUMN):
         assert _same_column(copies[column], split.loc[parents, column]), column
+    seat = np.asarray(copies["constituency_code"].astype(str).to_numpy(), dtype=str)
+    former = np.asarray(
+        split.loc[parents, "constituency_code"].astype(str).to_numpy(), dtype=str
+    )
+    moved = (np.char.startswith(seat, "E") | np.char.startswith(seat, "W")) & (
+        seat != former
+    )
+    for column in ("main_residence_value", "property_wealth"):
+        held = copies[column].to_numpy(dtype=np.float64)
+        parents_held = split.loc[parents, column].to_numpy(dtype=np.float64)
+        assert np.array_equal(
+            held[~moved].view(np.int64), parents_held[~moved].view(np.int64)
+        ), f"A copy at K={clones} that kept its constituency moved its {column}."
+    if moved.any():
+        factors = regional_reference_factors(
+            run.frames[_UPRATING].table("household"),
+            resources.regional_reference,
+            denominator_column=RANK_BASIS_COLUMN,
+        )
+        parent_value = split.loc[parents, "main_residence_value"].to_numpy(
+            dtype=np.float64
+        )
+        knots_read, _ = localise_main_residence_values(
+            u=copies[SLICE_POINT_COLUMN].to_numpy(dtype=np.float64)[moved],
+            constituency_code=seat[moved],
+            tenure_type=copies["tenure_type"].to_numpy()[moved],
+            value=parent_value[moved],
+            knots=resources.knots,
+        )
+        moved_region = copies["region"].astype(str).to_numpy()[moved]
+        expected = quotients_the_uprating_returns(
+            knots_read,
+            np.ones(len(knots_read), dtype=bool),
+            moved_region,
+            factors,
+            cap=resources.knots.cap,
+        )
+        for name, factor in factors.items():
+            expected[moved_region == name] = expected[moved_region == name] * factor
+        read_again = copies["main_residence_value"].to_numpy(dtype=np.float64)[moved]
+        assert np.array_equal(read_again.view(np.int64), expected.view(np.int64)), (
+            f"A copy at K={clones} placed in another constituency does not hold "
+            "the home its kept point reads there."
+        )
     assert (
         copies["geography_household_key"].to_numpy(dtype=object)
         != split.loc[parents, "geography_household_key"].to_numpy(dtype=object)

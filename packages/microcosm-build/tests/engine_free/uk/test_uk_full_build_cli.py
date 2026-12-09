@@ -3920,10 +3920,16 @@ def test_national_interrupt_records_a_discarded_row_and_re_raises(
     monkeypatch.setattr(cli, "execute_national_build", interrupted)
     with pytest.raises(KeyboardInterrupt):
         cli.main(argv)
+    # The failure files are in the build folder's build/, beside the files
+    # the build would have written there.
     out = tmp_path / "out"
-    failure = json.loads((out / "failure.json").read_text())
+    files = out / "build"
+    assert (files / "failure.json").is_file()
+    assert not (out / "failure.json").exists()
+    failure = json.loads((files / "failure.json").read_text())
     assert failure["error_type"] == "KeyboardInterrupt"
-    rows = load_spool_rows(out / "logbook-spool")
+    assert (files / "logbook-spool").is_dir()
+    rows = load_spool_rows(files / "logbook-spool")
     assert [row.disposition for row in rows] == ["discarded"]
     assert rows[0].pipeline == "uk-frs-calibration"
 
@@ -4315,11 +4321,13 @@ def test_a_sigterm_during_the_national_build_records_a_discarded_row(
     with pytest.raises(SystemExit) as raised:
         cli.main(argv)
     assert raised.value.code == 143
-    out = tmp_path / "out"
-    assert json.loads((out / "failure.json").read_text())["error_type"] == (
+    files = tmp_path / "out" / "build"
+    assert (files / "failure.json").is_file()
+    assert json.loads((files / "failure.json").read_text())["error_type"] == (
         "BuildTerminatedError"
     )
-    rows = load_spool_rows(out / "logbook-spool")
+    assert (files / "logbook-spool").is_dir()
+    rows = load_spool_rows(files / "logbook-spool")
     assert [row.disposition for row in rows] == ["discarded"]
 
 

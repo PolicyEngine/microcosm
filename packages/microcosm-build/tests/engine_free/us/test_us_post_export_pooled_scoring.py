@@ -46,7 +46,10 @@ from pathlib import Path
 
 import pytest
 
+from microcosm.build import stage_cost_model
+from microcosm.build.stage_cost_model import read_stage_cost_model_document
 from microcosm.build.termination import BuildTerminatedError
+from microcosm.build.us_runtime.household_batch_files import HouseholdBatchFileError
 from microcosm.build.us_runtime.post_export_requests import (
     RECORDS_REQUESTS_ONLY,
     ParameterChangesReform,
@@ -611,7 +614,7 @@ def test_a_changed_batch_file_stops_pooled_scoring(
     try:
         path, _ = scorer._batches().files[1]
         Path(path).write_bytes(Path(path).read_bytes() + b"changed")
-        with pytest.raises(builder.PostExportBatchFileError, match="has SHA-256"):
+        with pytest.raises(HouseholdBatchFileError, match="has SHA-256"):
             scorer.open_consumer(
                 "reform_coverage_smoke", plan.baseline_plan("reform_coverage_smoke")
             )
@@ -631,11 +634,11 @@ def test_a_worker_batch_file_failure_is_raised_as_the_tools_own_error(builder) -
     from microcosm.build.us_runtime.post_export_pool import PostExportUnitFailure
 
     try:
-        raise builder.PostExportBatchFileError("batch 2 changed")
-    except builder.PostExportBatchFileError as error:
+        raise HouseholdBatchFileError("batch 2 changed")
+    except HouseholdBatchFileError as error:
         failure = builder._post_export_unit_failure("scoring", error)
     assert failure.batch_file_error
-    with pytest.raises(builder.PostExportBatchFileError, match="batch 2 changed"):
+    with pytest.raises(HouseholdBatchFileError, match="batch 2 changed"):
         builder._raise_post_export_worker_failure(failure)
     other = PostExportUnitFailure.from_exception("scoring", KeyError("snap"))
     with pytest.raises(KeyError) as raised:
@@ -726,6 +729,47 @@ def test_the_pool_starts_no_more_workers_than_reform_units(
     assert execution["certifying_process_footprint_bytes_at_pool_start"] > 0
 
 
+def test_pooled_reform_units_report_the_pools_workers(
+    builder,
+    pooled_reforms,
+    tmp_path,
+    monkeypatch,
+) -> None:
+    """Tracker task 2.6 · 1: the per-stage cost model reads a worker's peak
+    only from a run whose scoring progress says the pool's workers ran. Each
+    reform unit's progress names them; the baseline passes, which run in the
+    certifying process, name none."""
+    reports: list[tuple[str, dict[str, object]]] = []
+
+    class RecordingEmitter:
+        def progress(self, stage_id, **details) -> None:
+            reports.append((stage_id, details))
+
+    monkeypatch.setattr(builder, "_ACTIVE_EMITTER", RecordingEmitter())
+
+    def asks(total):
+        return [
+            (FIXTURE_REFORM, [("income_tax", 2024)]),
+            (OTHER_REFORM, [("income_tax", 2024)]),
+        ]
+
+    consumer = _fixture_consumer(asks)
+    plan = _fixture_plan(builder, consumer)
+    scorer = _pooled_scorer(builder, plan, tmp_path, 8)
+    try:
+        scoring = scorer.open_consumer("fixture", plan.baseline_plan("fixture"))
+        consumer(scoring.simulate)
+        scorer.finish_consumer(scoring)
+    finally:
+        scorer.close()
+    scoring_reports = [
+        details for stage_id, details in reports if stage_id == "post_export_scoring"
+    ]
+    with_workers = [details for details in scoring_reports if "workers" in details]
+    assert len(with_workers) == 2, scoring_reports
+    assert {details["workers"] for details in with_workers} == {2}
+
+
 def test_a_consumer_without_reforms_starts_no_pool(
     builder,
     pooled_reforms,
@@ -804,19 +848,50 @@ def test_the_plan_records_each_consumers_requests_and_passes(builder) -> None:
 
 # ---------------------------------------------------------------------------
 # Pooled scoring is certification's default (1.4 · 6's settings, approved by
-# Anthony on 27 November)
+# Anthony on 27 November), planned by the pooled-stage planner (tracker task
+# 2.6 · 2)
 # ---------------------------------------------------------------------------
 
 GIB = 2**30
 WORKERS_VARIABLE = "MICROCOSM_POST_EXPORT_WORKERS"
 
 
+def _unmeasured_cost_model():
+    """A per-stage cost model in which no run has measured post-export
+    scoring, so the planner uses its interim figures (tracker decision
+    1.4 · 6) whatever the packaged model holds after a refresh."""
+    return read_stage_cost_model_document(
+        {
+            "kind": stage_cost_model.MODEL_KIND,
+            "schema_version": stage_cost_model.SCHEMA_VERSION,
+            "runs_kept": stage_cost_model.RUNS_KEPT,
+            "entries": [
+                {
+                    "pipeline": "us_fiscal_refresh",
+                    "run_kind": "certification",
+                    "stage": "post_export_scoring",
+                    "sample_fraction": 1.0,
+                    "batch_band": band,
+                    "pooled": True,
+                    "unmeasured": "No run in this test measured it.",
+                    "readings": [],
+                }
+                for band in stage_cost_model.BATCH_BANDS
+            ],
+        }
+    )
+
+
 def test_the_environment_chooses_pooled_or_serial_scoring(builder, capsys) -> None:
-    resources = {"total_memory_bytes": 32 * GIB, "usable_cores": 10}
+    resources = {
+        "total_memory_bytes": 32 * GIB,
+        "usable_cores": 10,
+        "cost_model": _unmeasured_cost_model(),
+    }
     plan = builder._post_export_worker_plan_from_environment({}, **resources)
     assert plan.planned_peak_bytes == 22 * GIB
     pooling = builder._post_export_pooling(plan)
-    assert pooling.chosen_by == "formula"
+    assert pooling.chosen_by == "planner"
     settings = pooling.settings
     assert (settings.workers, settings.max_units_per_worker) == (2, 2)
     assert settings.memory_cap_bytes == 9 * GIB
@@ -838,7 +913,7 @@ def test_the_environment_chooses_pooled_or_serial_scoring(builder, capsys) -> No
     assert "in this process" in capsys.readouterr().out
     for environment, machine in (
         ({WORKERS_VARIABLE: "lots"}, resources),
-        ({}, {"total_memory_bytes": 8 * GIB, "usable_cores": 10}),
+        ({}, {**resources, "total_memory_bytes": 8 * GIB}),
     ):
         with pytest.raises(SystemExit, match=WORKERS_VARIABLE):
             builder._post_export_worker_plan_from_environment(environment, **machine)
@@ -855,7 +930,7 @@ def test_the_execution_record_holds_what_the_pool_did_not_the_plan(
     plan = _fixture_plan(builder, _fixture_consumer(lambda total: []))
     pooling = builder._PostExportPooling(
         WorkerPoolSettings(workers=2),
-        chosen_by="formula",
+        chosen_by="planner",
         microsimulation_cls=FakeMicrosimulation,
         dataset_from_frame=identity_dataset,
         reform_builder=build_fake_reform,
@@ -869,7 +944,7 @@ def test_the_execution_record_holds_what_the_pool_did_not_the_plan(
     )
     scorer.close()
     record = scorer.execution_record()
-    assert record["chosen_by"] == "formula"
+    assert record["chosen_by"] == "planner"
     assert "resources" not in record
 
 
@@ -894,7 +969,11 @@ def test_certification_plans_each_worker_for_the_build_s_batch_size(
     for payload in ({"post_export_scoring_plan": failed}, {}):
         assert builder._recorded_maximum_batch_size(record(payload)) is None
     plan = builder._post_export_worker_plan_from_environment(
-        {}, total_memory_bytes=128 * GIB, usable_cores=18, maximum_batch_size=2000
+        {},
+        total_memory_bytes=128 * GIB,
+        usable_cores=18,
+        maximum_batch_size=2000,
+        cost_model=_unmeasured_cost_model(),
     )
     pooling = builder._post_export_pooling(plan)
     assert pooling.settings.workers == 15
@@ -1951,6 +2030,11 @@ def _certify_with(builder, monkeypatch, make_scorer, record, certification, open
         return opened[-1]
 
     monkeypatch.setattr(builder, "_open_post_export_scorer", open_scorer)
+    # The comparison with the national release reads the Hub; these tests
+    # end before it is scored (microcosm#1889).
+    monkeypatch.setattr(
+        builder, "_prepare_certification_comparison", lambda record, certification: None
+    )
     builder._certify_us_build(record, certification=certification, telemetry=None)
 
 
