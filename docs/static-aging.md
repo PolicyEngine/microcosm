@@ -246,8 +246,8 @@ The solver does not trust its own arithmetic for the answer:
   overflow warnings off: a trial step can overflow it (`expm1` of a large
   step), and the infinite remainder is its value, which rejects the step,
   not an error. So a caller running with `RuntimeWarning` as an error no
-  longer gets one from the line search in place of the solve's own result
-  or `RakingError`.
+  longer gets that overflow warning from the remainder in place of the
+  solve's own result or `RakingError`.
 - It stops on any non-finite iterate, and its tolerance tests are written so
   that a `NaN` error never counts as within tolerance.
 - Before returning, it recomputes every cell's total from the original
