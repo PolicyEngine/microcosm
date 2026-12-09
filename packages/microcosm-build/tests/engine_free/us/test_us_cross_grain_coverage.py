@@ -177,15 +177,22 @@ def test_the_coverage_check_finds_each_kind_of_gap() -> None:
         }
         for level in ("state", "country")
     ]
-    # A local route whose rows are gone.
+    # A relation and a local route whose rows are gone: the SSI payments of
+    # the states under the US SSI total (a relation since the invariant check,
+    # microcosm#1760), and the SSA state rows.
     without_ssa = [spec for spec in covered if spec.family != "ssa"]
     assert declarations.us_cross_grain_coverage_violations(without_ssa) == [
         {
             "kind": "stale_declaration",
             "family": "ssa",
-            "level": "state",
-            "where": "ssa@state",
+            "level": level,
+            "where": where,
         }
+        for level, where in (
+            ("state", "ssa.ssi_state_payments@state"),
+            ("country", "ssa.ssi_total@country"),
+            ("state", "ssa@state"),
+        )
     ]
     # A partition with no member at its grain.
     unmarked = [spec for spec in covered if "cross_grain_control" not in spec.metadata]

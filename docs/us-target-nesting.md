@@ -62,17 +62,18 @@ controls.
 
 The model has six things, and each one is general: no construct is for one
 country only. The shared operator runs the first five. The sixth, the pairs
-that are not reconciled, is read only by the coverage check (a test and a
-receipt); no build acts on it.
+that are not reconciled, scales nothing: the invariant check at the end of
+the compile reads it to tie a row to the level above it, and so does the
+coverage check (a test and a receipt).
 
 | Thing | What it is | In the US declaration |
 |---|---|---|
-| Measurement | Two targets with the same measurement at two levels are one quantity. Nothing else is declared | `same_measurement`: none. Its one entry, the ladder population of a state and of its counties, became the county population bridge (decision 4) |
+| Measurement | Two targets with the same measurement at two levels are one quantity. Nothing else is declared | `same_measurement`: the Historic Table 2 state rows under the US row of their own file (`historic_table_2_states_under_their_us_row`); the invariant check reads it, and no pass scales by it. Its old entry, the ladder population of a state and of its counties, became the county population bridge (decision 4) |
 | Bridge | Two targets with different measurements that measure one quantity. A bridge names its sides by id, or by a selector that makes one bridge for each pair of targets | `bridge_selectors`: Historic Table 2 state rows over district-file rows; state SOI rows over county-file rows; the Census PEP state totals over the ladder's district populations, and over its county populations |
 | Derived control | A control that no source publishes as one row. Two kinds: the `sum` of the lower rows, and `scaled`, a value times the lower rows' share of their own source's total | `derived_controls`: a state's households are the sum of its county estimates (`sum_of_lower_rows`); the national level of the state rows of twenty-six SOI quantities (`scaled`): two of them through a concept bridge, two through a universe bridge, and two of one concept that Chronicle names with two ids (`concept_bridge: false`, fix 3) |
 | Bound | The limits on the factor of a bridge, around one or around the median factor across the legs, and the action out of bound: `refuse` the pass or `unbind` the leg | The two SOI selectors: +0.25 and -0.20 around the median, `unbind`. The two population selectors: the same shift around one, `refuse` |
 | Members | The members that each leg must hold. A member can stand for two geographies | `members`: the districts of the current plan; the counties of the ACS households table of the county facts, with one combined cell |
-| Not reconciled | A pair of levels that is not scaled, with a reason | `relations` (ten `subset` pairs) and `local_routes` (three families with rows that have no higher control) |
+| Not reconciled | A pair of levels that is not scaled, with a reason | `relations` (eleven `subset` pairs) and `local_routes` (three families with rows that have no higher control) |
 
 `bridges` (by id) is empty in the US file. `partitions` holds one entry:
 the state AGI bands, which divide a state's all-returns row (see "Rows 1
@@ -342,8 +343,10 @@ every concept that the district file's bound rows measure.
   `control / published national total`) and row 3 (state AGI bands, a
   partition inside one area). The follow-up PR to microcosm#1791 runs the
   three in the one call, and `compile_rules` is gone (see "Rows 1 to 3 in
-  the one call" below). The known gap (`known_gaps`) is the state age rows
-  against state totals (microcosm#1528, #1526, #1531).
+  the one call" below). The known gaps (`known_gaps`) are the state age
+  rows against state totals (microcosm#1528, #1526, #1531) and, since the
+  invariant check, the state rows of the earned income credit by number of
+  qualifying children (see "The invariant check at the end of the compile").
 
 ## One call over the SOI levels
 
@@ -934,6 +937,57 @@ returns with three or more children leaves beside its Table 2.5 cell, and
 the two rows of the generic measure id `amount` route to no variable). The
 manifest has 30 compiled families and 66 reviewed exclusions.
 
+## The invariant check at the end of the compile
+
+The compile ends with one shared check (`microcosm.build.target_invariants`,
+review of microcosm#1791, step 5). It reports every violation in one error,
+counted by invariant:
+
+| Invariant | What holds | What the US passes |
+|---|---|---|
+| I1, the record | Each typed target's value is its source value times the factors of its rescales | Nothing: the check reads the typed targets |
+| I2, the blocks | Each nested district, county and population block adds up to its state row, within its declared tolerance | The closure reports of the three nesting passes |
+| I2, the levels | A row of a column that a level above it binds is tied to the nearest such level: it took a control, or a declared relation names it | The column (`us_target_quantity` without the place), the level of a row, and `us_level_relation` |
+| I3, one value | Each column, and each ledger cell, has one target | `us_target_quantity` |
+
+The check replaces the two block checks of the compile
+(`_require_soi_blocks_close` and `_require_population_blocks_close`). It
+refuses at target compile, so a build stops before it loads a frame or runs
+the engine.
+
+**The relations that I2 reads** (`us/cross_grain_declarations.json`):
+
+- a `relations` entry that names the row's family and role and those of a
+  row above it: the SNAP, Medicaid, CHIP, TANF and premium tax credit rows,
+  and the SSI payments of the states under the US SSI total (new: the 51
+  state rows sum to 0.9998 of the national row, cells of one publication);
+- a `same_measurement` entry: one file at two levels. Its one entry,
+  `historic_table_2_states_under_their_us_row`, ties the Historic Table 2
+  state rows to the US row of their own file, where no newer national table
+  gives the quantity (26 measures, 1,326 state rows on the pinned feed);
+- a `known_gaps` entry of the family, the levels, the role and, where it
+  names them, the measures. A gap may give a date by which it is reviewed
+  (`review_by`): a test fails after that date, and the compile does not.
+
+A local route says that no row above binds, so it ties no row that has
+one. The route of the SSA state rows said so of the SSI payments, which bind
+the column of the US SSI total; they now have their relation.
+
+**On the pinned feed** the national compile and the local compile with the
+county facts and the ladder pass, and no target or version moves. I1 reads
+every target (27,339 national); I2 reads 2,153 district blocks (and 102
+county and 102 population blocks with the optional inputs). Of the rows
+below the top level of their column, 2,340 state rows and 20,987 district
+rows took a control; the rest are tied by a declared relation.
+
+**Known gaps on the pinned feed:**
+
+- `state_age_rows_and_national_age_rows` (as before);
+- `state_eitc_rows_by_qualifying_children`: the 408 Historic Table 2 state
+  rows of the credit by number of qualifying children, under the Table 2.5
+  cells (fix 3), until their US totals are ruled. Its review date, 31
+  January 2027, is a placeholder for that ruling.
+
 ## Not a gap: partnership and S corporation income
 
 The re-pin of 30 November 2026 also brought the 8 Table 1.4 rows of partnership and S corporation net income and
@@ -1369,7 +1423,11 @@ the four. Since decision 4 the US adapter makes the population rows with the
 shared ladder population specs (`ladder_population_targets`) of the declared
 US ladder (`us_runtime.local_target_construction`, which imports the shared
 hold-out declarations of `target_holdouts`), so the closure holds those
-three modules too, and the same test lists them. No UK value moves.
+three modules too, and the same test lists them. Since the typed
+adjustments (step 3 of the review of microcosm#1791) and the invariant check
+(step 5), the US compile imports the shared `target_adjustments` and
+`target_invariants`, so the closure holds those two modules too, and the same
+test lists them. No UK value moves.
 
 ## Not done yet
 
@@ -1383,3 +1441,5 @@ three modules too, and the same test lists them. No UK value moves.
   leaves beside its Table 2.5 cell, and none for zero, one or two. The
   choices: a Chronicle read of the US spreadsheet's
   cells, the sum of the states, or the rows as they are with a known gap.
+  Until the choice, a known gap with a review date holds them
+  (`state_eitc_rows_by_qualifying_children`).

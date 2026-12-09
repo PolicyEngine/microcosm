@@ -366,7 +366,16 @@
       ]
     }
   ],
-  "same_measurement": [],
+  "same_measurement": [
+    {
+      "id": "historic_table_2_states_under_their_us_row",
+      "family": "irs_soi",
+      "higher_grain": "country",
+      "lower_grain": "state",
+      "record_set_family": "historic_table_2",
+      "reason": "Historic Table 2 gives the rows of each state and a US row of the same file, tax year and concept. Where no newer national table gives the quantity, no pair of the national pass binds a control: the US row holds the national level, and the state rows bind as they are. They sum to the US row less the returns of other areas. One source at two levels (microcosm#1760, I2 of the invariant check)."
+    }
+  ],
   "partitions": [
     {
       "partition_id": "historic_table_2_state_agi_bands",
@@ -449,6 +458,16 @@
     },
     {
       "targets": [
+        "ssa.ssi_state_payments@state",
+        "ssa.ssi_total@country"
+      ],
+      "relation": "subset",
+      "part": "ssa.ssi_state_payments@state",
+      "whole": "ssa.ssi_total@country",
+      "reason": "Cells of one publication of one calendar year (the SSA Annual Statistical Supplement 2024). The state rows of SSI payments are the 50 states and DC; they sum to 0.9998 of the national SSI payments on the pinned feed, and are not scaled to it."
+    },
+    {
+      "targets": [
         "irs_soi.aca_ptc_returns@state",
         "irs_soi.aca_ptc_returns@country"
       ],
@@ -501,7 +520,7 @@
     },
     "ssa@state": {
       "route": "no_higher_control",
-      "reason": "The state rows are SSI recipients and state payments by state. No national row of the same role binds."
+      "reason": "The state rows are SSI recipients and SSI payments by state. No national row of either role binds. The payments bind the column of the US SSI total, so they have a relation."
     }
   },
   "members": {
@@ -551,6 +570,32 @@
         "microcosm#1528",
         "microcosm#1526",
         "microcosm#1531"
+      ]
+    },
+    {
+      "id": "state_eitc_rows_by_qualifying_children",
+      "family": "irs_soi",
+      "levels": [
+        "state"
+      ],
+      "higher_level": "country",
+      "roles": [
+        "soi_fiscal_distribution"
+      ],
+      "measures": [
+        "eitc_no_children_amount",
+        "eitc_no_children_claims",
+        "eitc_one_child_amount",
+        "eitc_one_child_claims",
+        "eitc_two_children_amount",
+        "eitc_two_children_claims",
+        "eitc_three_or_more_children_amount",
+        "eitc_three_or_more_children_claims"
+      ],
+      "review_by": "2027-01-31",
+      "reason": "Table 2.5 holds the national level of the earned income credit by number of qualifying children (fix 3, ruled 4 December 2026). The Historic Table 2 state rows by number of children are pairs only with a US total of their own file, and the feed has one only for three or more children (the Historic Table 2 US spreadsheet, whose row leaves beside the Table 2.5 cell). Until their US totals are ruled (a Chronicle read of the US spreadsheet, the sum of the states, or this gap), the state rows bind as they are.",
+      "issues": [
+        "microcosm#1760"
       ]
     }
   ]

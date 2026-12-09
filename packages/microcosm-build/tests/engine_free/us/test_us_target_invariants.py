@@ -1,0 +1,163 @@
+"""The US side of the invariant check: the column, the levels and the
+declared relations.
+
+The compile of US targets ends with the shared invariant check
+(:mod:`microcosm.build.target_invariants`, review of microcosm#1791, step 5).
+The US passes what only it knows: the column of a target
+(``us_target_quantity``), the level of a target and the relations that
+``us/cross_grain_declarations.json`` declares. These tests read the packaged
+declarations.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from microcosm.build.target_adjustments import Rescale, adjust
+from microcosm.build.target_invariants import LEVELS, TargetInvariantError
+from microcosm.build.us_runtime import cross_grain_declarations as declarations
+from microcosm.build.us_runtime.fiscal_targets import (
+    require_us_target_invariants,
+    us_level_relation,
+)
+from microcosm.calibrate import TargetSpec
+
+_HT2_STATE = "irs_soi.ty2023.historic_table_2.state_broad.la"
+_HT2_US = "irs_soi.ty2023.historic_table_2.us"
+_HT2_EITC = "irs_soi.ty2023.historic_table_2.state_eitc.pa"
+_TABLE_1_1 = "irs_soi.ty2023.table_1_1"
+_TABLE_2_5 = "irs_soi.ty2023.table_2_5.eitc_by_agi_children"
+
+
+def _row(
+    name: str,
+    family: str,
+    role: str,
+    level: str,
+    *,
+    record_set: str = "",
+    measure: str = "",
+    variable: str = "a_variable",
+) -> TargetSpec:
+    """A target of a variable column at a level, as the compile reads it."""
+
+    metadata = {
+        "target_role": role,
+        "ledger_geography_level": level,
+        "materializer": "policyengine_variable",
+        "base_variable": variable,
+        "measure_mode": "sum",
+    }
+    if level == "state":
+        metadata["state_fips"] = "06"
+    if record_set:
+        metadata["ledger_layout_record_set_id"] = record_set
+    if measure:
+        metadata["source_measure_id"] = measure
+    return TargetSpec(
+        name=name,
+        entity="household",
+        value=1.0,
+        measure=name,
+        period=2024,
+        source="A publisher",
+        family=family,
+        metadata=metadata,
+    )
+
+
+_SOI = "soi_fiscal_distribution"
+
+
+@pytest.mark.parametrize(
+    ("lower", "higher", "tie"),
+    [
+        # Cells of one publication, of one role at both levels.
+        pytest.param(
+            ("usda_snap", "snap_total", "", ""),
+            ("usda_snap", "snap_total", "", ""),
+            "subset: usda_snap.snap_total@state / usda_snap.snap_total@country",
+            id="one role",
+        ),
+        # The SSI payments of the states under the US SSI total: two roles.
+        pytest.param(
+            ("ssa", "ssi_state_payments", "", ""),
+            ("ssa", "ssi_total", "", ""),
+            "subset: ssa.ssi_state_payments@state / ssa.ssi_total@country",
+            id="two roles",
+        ),
+        # Historic Table 2 states under the US row of their own file.
+        pytest.param(
+            ("irs_soi", _SOI, _HT2_STATE, "qualified_dividends_amount"),
+            ("irs_soi", _SOI, _HT2_US, "qualified_dividends_amount"),
+            "historic_table_2_states_under_their_us_row",
+            id="own file",
+        ),
+        # Under a row of another table they need a pair of the national pass.
+        pytest.param(
+            ("irs_soi", _SOI, _HT2_STATE, "adjusted_gross_income"),
+            ("irs_soi", _SOI, _TABLE_1_1, "adjusted_gross_income"),
+            None,
+            id="another table",
+        ),
+        # The state rows of the credit by number of children: a known gap
+        # of its measures, until their US totals are ruled.
+        pytest.param(
+            ("irs_soi", _SOI, _HT2_EITC, "eitc_one_child_amount"),
+            ("irs_soi", _SOI, _TABLE_2_5, "eitc_amount"),
+            "state_eitc_rows_by_qualifying_children",
+            id="gap of measures",
+        ),
+        pytest.param(
+            ("irs_soi", _SOI, _HT2_EITC, "eitc_amount"),
+            ("irs_soi", _SOI, _TABLE_2_5, "eitc_amount"),
+            None,
+            id="measure outside the gap",
+        ),
+        # The state age rows: a known gap of a role.
+        pytest.param(
+            ("census_population", "population_age", "", "population"),
+            ("census_population", "population_age", "", "population"),
+            "state_age_rows_and_national_age_rows",
+            id="gap of a role",
+        ),
+        # A local route says that no row above binds, so it ties no row that
+        # has one.
+        pytest.param(
+            ("ssa", "ssi_recipients", "", ""),
+            ("ssa", "ssa_ssi_age_band_recipients", "", ""),
+            None,
+            id="local route",
+        ),
+    ],
+)
+def test_a_declared_relation_ties_a_row_to_the_level_above(lower, higher, tie) -> None:
+    declared = declarations.load_us_cross_grain_declarations()
+    family, role, record_set, measure = lower
+    row = _row("state", family, role, "state", record_set=record_set, measure=measure)
+    family, role, record_set, measure = higher
+    above = _row("us", family, role, "country", record_set=record_set, measure=measure)
+    assert us_level_relation(row, [above], declared) == tie
+
+
+def test_the_compile_refuses_a_row_that_nothing_ties_to_the_level_above() -> None:
+    """I2: a state row of a column that a country row binds, with no control
+    and no declared relation, refuses the compile. A control or a declared
+    relation ties it."""
+
+    country = _row("us", "a_publisher", "a_total", "country")
+    state = _row("state", "a_publisher", "a_total", "state")
+    with pytest.raises(
+        TargetInvariantError, match=r"I2 levels: 1 \(state, us: "
+    ) as raised:
+        require_us_target_invariants([country, state])
+    assert [violation.invariant for violation in raised.value.violations] == [LEVELS]
+    require_us_target_invariants(
+        [country, adjust(state, Rescale("a_bridge", 1.5, "us"))]
+    )
+    require_us_target_invariants(
+        [
+            _row("us", "usda_snap", "snap_total", "country"),
+            _row("state", "usda_snap", "snap_total", "state"),
+        ]
+    )

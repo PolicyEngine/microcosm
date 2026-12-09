@@ -16,6 +16,7 @@ These tests check:
 from __future__ import annotations
 
 import copy
+import datetime
 import importlib
 import json
 import sys
@@ -180,11 +181,15 @@ def test_each_pass_is_declared_once_with_its_issue_row() -> None:
         declarations.DISTRICT_POPULATION: 8,
         declarations.COUNTY_POPULATION: 8,
         declarations.NATIONAL_SOI: None,
+        "historic_table_2_states_under_their_us_row": None,
     }
     assert declarations.us_pass_grains(declarations.NATIONAL_SOI) == (
         "country",
         "state",
     )
+    assert declarations.us_pass_grains(
+        "historic_table_2_states_under_their_us_row"
+    ) == ("country", "state")
     # Districts and counties both divide a state.
     assert {pass_id: declarations.us_pass_grains(pass_id) for pass_id in PASSES} == {
         declarations.DISTRICT_SOI: ("state", "congressional_district"),
@@ -341,21 +346,25 @@ def _tampered(change) -> dict:
     return payload
 
 
-def test_every_soi_quantity_at_two_levels_is_a_pair_of_the_national_pass() -> None:
-    """No known gap is left for the SOI state rows (microcosm#1760, #1243).
+def test_each_soi_quantity_at_two_levels_is_a_pair_or_a_dated_gap() -> None:
+    """The SOI state rows nest in a pair of the national pass, or wait in a
+    known gap with a review date (microcosm#1760, #1243).
 
     The charitable deduction, the limited state and local taxes deduction and
     the real estate taxes deduction were known gaps: two national rows of two
     tax years, or state rows with no US total of their own file. They are
     pairs of the national-to-state pass now, and the hold-out of the national
     solve went with the last of them. The earned income credit of the states
-    binds under Table 2.5 (fix 3 of the quantities bound twice). The one gap
-    left is the state age rows under the national age rows of the same band.
+    binds under Table 2.5 (fix 3 of the quantities bound twice). The state
+    rows of the credit by qualifying children have no US row of their own
+    on the feed, so they wait in a gap until their US totals are ruled. The
+    state age rows sit under the national age rows of the same band.
     """
 
     declared = declarations.load_us_cross_grain_declarations()
     assert [gap["id"] for gap in declared["known_gaps"]] == [
-        "state_age_rows_and_national_age_rows"
+        "state_age_rows_and_national_age_rows",
+        "state_eitc_rows_by_qualifying_children",
     ]
     paired = {
         pair.lower_measure for pair in declarations.us_national_soi_nesting().pairs
@@ -370,6 +379,16 @@ def test_every_soi_quantity_at_two_levels_is_a_pair_of_the_national_pass() -> No
         "eitc_amount",
         "eitc_claims",
     } <= paired
+
+
+def test_no_known_gap_is_past_its_review_date() -> None:
+    """A known gap with a review date is a decision that waits: after its
+    date this test fails, and the compile never does (microcosm#1760)."""
+
+    today = datetime.date.today()
+    for gap in declarations.load_us_cross_grain_declarations()["known_gaps"]:
+        if "review_by" in gap:
+            assert datetime.date.fromisoformat(gap["review_by"]) >= today, gap["id"]
 
 
 def _scaled(payload: dict) -> dict:

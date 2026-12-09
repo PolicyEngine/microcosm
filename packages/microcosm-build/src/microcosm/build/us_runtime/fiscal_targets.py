@@ -46,6 +46,7 @@ from microcosm.build.target_adjustments import (
     saved,
     with_period,
 )
+from microcosm.build.target_invariants import Block, require_target_invariants
 from microcosm.build.us_runtime.congressional_district_vintage import (
     congressional_district_plan_prefix_of_id,
     prepare_congressional_district_vintage_crosswalk,
@@ -59,8 +60,12 @@ from microcosm.build.us_runtime.cross_grain_declarations import (
     STATE_AGI_BANDS,
     NationalSoiNesting,
     NationalSoiPair,
+    load_us_cross_grain_declarations,
+    us_county_soi_nesting,
+    us_district_soi_nesting,
     us_national_soi_nesting,
     us_pass_grains,
+    us_population_nesting,
     us_state_agi_band_partition,
 )
 from microcosm.build.us_runtime.fiscal_target_registers import (
@@ -618,11 +623,13 @@ def compile_us_fiscal_target_registry(
         ),
         cell=us_target_quantity,
     )
-    # A nested district or county block still adds up to its state row after
-    # every pass that ran after the nesting (the AGI bands, the restamps and
-    # aging), and so does a block of the population tier.
-    _require_soi_blocks_close(specs)
-    _require_population_blocks_close(specs)
+    # The invariants of the registry, with one error for all (review of
+    # microcosm#1791, step 5): each value is its source value times its
+    # factors; each nested district, county or population block still adds
+    # up to its state row after every pass that ran after the nesting (the AGI
+    # bands, the restamps and aging); a column bound at two levels is tied
+    # across them; and each column has one target.
+    require_us_target_invariants(specs)
     # The saved targets: the metadata that records each rescale is already in
     # place, so the saved registry has the bytes it had before the types.
     return TargetRegistry([saved(spec) for spec in specs], country=registry.country)
@@ -739,55 +746,154 @@ def _with_typed_adjustments(registry: TargetRegistry) -> TargetRegistry:
     )
 
 
-def _require_soi_blocks_close(specs: Sequence[TargetSpec]) -> None:
-    """Refuse a district or county block that does not add up to its state row."""
+#: The rank of each US level in I2 of the invariant check: a district and a
+#: county are both below their state.
+_US_LEVEL_RANK = {"country": 0, "state": 1, "congressional_district": 2, "county": 2}
+#: The fields of a target's column that say where it is.
+_PLACE_FIELDS = frozenset({"state_fips", "congressional_district_geoid", "county_fips"})
 
-    from microcosm.build.us_runtime import target_nesting
-    from microcosm.build.us_runtime.cross_grain_declarations import (
-        us_county_soi_nesting,
-        us_district_soi_nesting,
+
+def require_us_target_invariants(specs: Sequence[TargetSpec]) -> None:
+    """The shared invariant check, with what only the US knows.
+
+    The US passes its column (``us_target_quantity`` of
+    :mod:`~microcosm.build.us_runtime.ledger_filter_rules`), the blocks of its
+    nesting passes, the level of each target and the relations that
+    ``us/cross_grain_declarations.json`` declares (:func:`us_level_relation`).
+    """
+
+    from microcosm.build.us_runtime.ledger_filter_rules import us_target_quantity
+
+    declared = load_us_cross_grain_declarations()
+
+    def column(spec: TargetSpec) -> tuple[tuple[str, str], ...] | None:
+        quantity = us_target_quantity(spec)
+        if quantity is None:
+            return None
+        return tuple(field for field in quantity if field[0] not in _PLACE_FIELDS)
+
+    require_target_invariants(
+        specs,
+        cell=us_target_quantity,
+        blocks=_us_target_blocks(specs),
+        column=column,
+        rank=lambda spec: _US_LEVEL_RANK.get(_us_level(spec)),
+        relation=lambda spec, higher: us_level_relation(spec, higher, declared),
     )
 
-    for what, report in (
+
+def _us_level(spec: TargetSpec) -> str | None:
+    """A target's level: its fact's, or the one its pass gave it."""
+
+    metadata = spec.metadata
+    return metadata.get("ledger_geography_level") or metadata.get("geography_level")
+
+
+def _us_target_blocks(specs: Sequence[TargetSpec]) -> list[Block]:
+    """The blocks of the nesting passes: the district and county SOI blocks
+    and the population blocks, each with its declared tolerance."""
+
+    from microcosm.build.us_runtime import target_nesting
+
+    blocks = []
+    for what, rtol, closure, sum_key in (
         (
-            "district",
-            target_nesting.district_block_closure(
-                specs, rtol=us_district_soi_nesting().closure_rtol
-            ),
+            "SOI district",
+            us_district_soi_nesting().closure_rtol,
+            target_nesting.district_block_closure,
+            "district_sum",
         ),
         (
-            "county",
-            target_nesting.county_block_closure(
-                specs, rtol=us_county_soi_nesting().closure_rtol
-            ),
+            "SOI county",
+            us_county_soi_nesting().closure_rtol,
+            target_nesting.county_block_closure,
+            "county_sum",
+        ),
+        (
+            "population",
+            us_population_nesting().closure_rtol,
+            target_nesting.population_block_closure,
+            "lower_sum",
         ),
     ):
-        unreconciled = [block for block in report if not block["ok"]]
-        if unreconciled:
-            raise ValueError(
-                f"{len(unreconciled)} SOI {what} block(s) do not add up to their "
-                f"state row at the end of the compile, e.g. {unreconciled[:2]}. A "
-                f"pass after the nesting moved a state row and not its {what} rows."
+        for entry in closure(specs, rtol=rtol):
+            level = f" ({entry['level']})" if "level" in entry else ""
+            blocks.append(
+                Block(
+                    block_id=f"{what} block of {entry['parent']}{level}",
+                    parent_value=entry["parent_value"],
+                    member_sum=float(entry[sum_key]),
+                    rtol=rtol,
+                )
             )
+    return blocks
 
 
-def _require_population_blocks_close(specs: Sequence[TargetSpec]) -> None:
-    """Refuse a population block that does not add up to its state total."""
+def us_level_relation(
+    spec: TargetSpec, higher: Sequence[TargetSpec], declared: Mapping[str, Any]
+) -> str | None:
+    """The declared relation that ties a row to the level above it, or ``None``.
 
-    from microcosm.build.us_runtime import target_nesting
-    from microcosm.build.us_runtime.cross_grain_declarations import (
-        us_population_nesting,
+    I2 of the invariant check reads it for a row that took no control. In
+    ``us/cross_grain_declarations.json``:
+
+    - a ``relations`` entry that names the row's family and role at its level
+      and the family and role of a row above it (a subset, or two
+      independent measurements);
+    - a ``same_measurement`` entry: one file at two levels, where a row above
+      is of the row's own record set family;
+    - a ``known_gaps`` entry of the family, the two levels, the role and, if
+      it names them, the measures.
+
+    A local route says that no row above binds, so it ties no row that has
+    one.
+    """
+
+    metadata = spec.metadata
+    family = str(spec.family)
+    level = _us_level(spec)
+    higher_level = _us_level(higher[0])
+    role = metadata.get("target_role")
+    here = f"{family}.{role}@{level}"
+    above = {
+        f"{row.family}.{row.metadata.get('target_role')}@{higher_level}"
+        for row in higher
+    }
+    for relation in declared["relations"]:
+        targets = [str(target) for target in relation["targets"]]
+        if here in targets and not above.isdisjoint(targets):
+            return f"{relation['relation']}: {' / '.join(targets)}"
+    record_set_family = _soi_record_set_family(
+        metadata.get("ledger_layout_record_set_id", "")
     )
-
-    report = target_nesting.population_block_closure(
-        specs, rtol=us_population_nesting().closure_rtol
-    )
-    unreconciled = [block for block in report if not block["ok"]]
-    if unreconciled:
-        raise ValueError(
-            f"{len(unreconciled)} population block(s) do not add up to their "
-            f"state total at the end of the compile, e.g. {unreconciled[:2]}."
-        )
+    for entry in declared["same_measurement"]:
+        if (
+            entry["family"] == family
+            and entry["lower_grain"] == level
+            and entry["higher_grain"] == higher_level
+            and entry.get("record_set_family") == record_set_family
+            and any(
+                _soi_record_set_family(
+                    row.metadata.get("ledger_layout_record_set_id", "")
+                )
+                == record_set_family
+                for row in higher
+            )
+        ):
+            return str(entry["id"])
+    for gap in declared["known_gaps"]:
+        if (
+            gap["family"] == family
+            and level in gap["levels"]
+            and gap["higher_level"] == higher_level
+            and (not gap.get("roles") or role in gap["roles"])
+            and (
+                not gap.get("measures")
+                or metadata.get("source_measure_id") in gap["measures"]
+            )
+        ):
+            return str(gap["id"])
+    return None
 
 
 def _dropped_by_solve_filters(spec: TargetSpec) -> tuple[bool]:

@@ -244,6 +244,9 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # target_nesting, target_aging and source_vintage hold each target's
         # source value and rescales as typed data (target_adjustments).
         "microcosm.build.target_adjustments",
+        # Review of microcosm#1791, step 5: us_runtime.fiscal_targets ends its
+        # compile with the shared invariant check.
+        "microcosm.build.target_invariants",
     ]
 )
 BATTERY = "toy.gates.terminal"
