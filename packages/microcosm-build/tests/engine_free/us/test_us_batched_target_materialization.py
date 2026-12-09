@@ -684,8 +684,8 @@ def _load_through_cache(builder, frame, path, identity, commit):
 
 
 def _assert_same_rows(rows, expected) -> None:
-    assert rows.names == expected.names
-    assert rows.household_ids.tobytes() == expected.household_ids.tobytes()
+    assert rows.row_names == expected.row_names
+    assert rows.record_ids.tobytes() == expected.record_ids.tobytes()
     for attribute in ("data", "indices", "indptr"):
         assert getattr(rows.matrix, attribute).tobytes() == (
             getattr(expected.matrix, attribute).tobytes()
@@ -751,7 +751,7 @@ def test_target_cache_hit_gives_calibration_the_rows_and_matrix_of_the_miss(
     }
     for target_frame, target_rows in ((miss_frame, miss_rows), (hit_frame, hit_rows)):
         from_rows = build_constraint_matrix_from_rows(
-            target_frame, targets, builder._stored_target_rows(target_rows)
+            target_frame, targets, target_rows
         )
         assert from_rows.names == from_columns.names
         assert [(skip.target.name, skip.reason) for skip in from_rows.skipped] == [
@@ -1170,9 +1170,9 @@ def test_target_rows_hold_every_materialized_column_without_its_zeros(
     names = _materialized_column_names(target_frame, frame)
     assert {"income_tax", "state_income_tax", "jct_mock_credit"} <= set(names)
     assert names[-1] == "jct_mock_credit"
-    assert target_rows.names == names
+    assert target_rows.row_names == names
     np.testing.assert_array_equal(
-        target_rows.household_ids, household["household_id"].to_numpy()
+        target_rows.record_ids, household["household_id"].to_numpy()
     )
     matrix = target_rows.matrix
     assert matrix.shape == (len(names), len(household))
@@ -1197,8 +1197,8 @@ def test_target_rows_give_the_kernels_constraint_matrix(
     calibration kernel compiles from today's columns: the same values, column
     indices and row offsets, bit for bit."""
 
-    from microcosm.build.us_runtime.target_rows import constraint_matrix_for_targets
     from microcosm.calibrate.matrix import build_constraint_matrix
+    from microcosm.calibrate.target_rows import constraint_matrix_for_targets
 
     builder = _load_builder_module()
     frame = _nested_frame()
@@ -1300,7 +1300,7 @@ def test_rows_from_a_target_frames_columns_equal_the_rows_built_while_materializ
     """A cached target frame's columns give the same rows as target
     compilation built batch by batch."""
 
-    from microcosm.build.us_runtime.target_rows import (
+    from microcosm.calibrate.target_rows import (
         target_rows_from_household_columns,
     )
 
@@ -1310,12 +1310,12 @@ def test_rows_from_a_target_frames_columns_equal_the_rows_built_while_materializ
     )
 
     from_columns = target_rows_from_household_columns(
-        target_frame.table("household"), target_rows.names
+        target_frame.table("household"), target_rows.row_names
     )
 
-    assert "jct_mock_credit" in target_rows.names
-    assert from_columns.names == target_rows.names
-    np.testing.assert_array_equal(from_columns.household_ids, target_rows.household_ids)
+    assert "jct_mock_credit" in target_rows.row_names
+    assert from_columns.row_names == target_rows.row_names
+    np.testing.assert_array_equal(from_columns.record_ids, target_rows.record_ids)
     assert from_columns.matrix.indptr.tobytes() == target_rows.matrix.indptr.tobytes()
     assert from_columns.matrix.indices.tobytes() == target_rows.matrix.indices.tobytes()
     assert from_columns.matrix.data.tobytes() == target_rows.matrix.data.tobytes()

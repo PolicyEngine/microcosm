@@ -254,9 +254,9 @@ def test_pooled_compilation_builds_the_serial_loop_s_sparse_rows(
     )
     assert compilation["target_compilation_workers"]["plan"]["mode"] == "pooled"
     assert serial_rows.matrix.nnz > 0
-    assert {reform.measure for reform in POOLED_REFORMS} <= set(serial_rows.names)
-    assert pooled_rows.names == serial_rows.names
-    np.testing.assert_array_equal(pooled_rows.household_ids, serial_rows.household_ids)
+    assert {reform.measure for reform in POOLED_REFORMS} <= set(serial_rows.row_names)
+    assert pooled_rows.row_names == serial_rows.row_names
+    np.testing.assert_array_equal(pooled_rows.record_ids, serial_rows.record_ids)
     for part in ("data", "indices", "indptr"):
         serial_part = getattr(serial_rows.matrix, part)
         pooled_part = getattr(pooled_rows.matrix, part)
