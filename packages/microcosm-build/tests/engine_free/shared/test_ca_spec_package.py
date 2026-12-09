@@ -11,12 +11,14 @@ fact in ``mass_references.json``. Invariants:
   ``record_set_id``, ``product_id``, ``table_id``, ``metadata_request`` and
   the landing-page pid) names that product. ``metadata_url`` is the one
   reviewed metadata endpoint, each series' landing URL is the reviewed page
-  for its own pid, and no other string in a row names a second product.
+  for its own pid, and no other string in a row, read raw or URL-decoded,
+  names a second product.
 - P1: every reference row in both documents is reference year 2022, as its
   period and as its metadata ``reference_year``.
 - P3: no row names a product id on the forbidden list below, in
   ``metadata_url`` or any of the fields that carry one, and every row records
-  ``p3_status`` "clear". The list lives here, not under ``build/ca/``,
+  ``p3_status`` "clear"; no string of a row, read raw or URL-decoded, names
+  one either. The list lives here, not under ``build/ca/``,
   because a transport run's ``build-status.json`` records the SHA-256 of each
   JSON resource the package declares, and a stub there would read as frozen.
   Subject code 110402 and the nine patterns have no machine rule or row
@@ -24,13 +26,17 @@ fact in ``mass_references.json``. Invariants:
   record that check. An exhaustive test plants every forbidden id, in each
   spelling, into each of those fields of each row (all but ``metadata_url``,
   which the product test pins exactly), the landing pid also percent-encoded,
-  and requires the scan to catch every one of the 1,512 plants.
+  and requires the scan to catch every one of the 2,016 plants in the field
+  it was planted in.
 - Value-free: no document in the package carries a ``value``, ``values``,
   ``observed`` or ``observed_value`` key at any depth, except the ``value``
   of a vintage authority in ``spec/sources.yaml``, which names a vintage.
   Each reference document (the target document's hierarchy and profile at
   every depth), each row, the mass row's hierarchy and each row's selector
-  and metadata hold only reviewed keys. Observed values live only in Ledger.
+  and metadata hold only reviewed keys. Each selector field is a scalar of
+  its reviewed type and ``dimensions`` a list of names, and every other row
+  field but the metadata and the mass row's hierarchy is a scalar, so a key
+  nested anywhere in a row fails. Observed values live only in Ledger.
 - Parked: every row carries an explicit activation status that is a
   ``requires_`` marker, and the Ledger compiler refuses each one as a
   placeholder. The compiler does not refuse a row with no status, so an
@@ -47,6 +53,11 @@ fact in ``mass_references.json``. Invariants:
 - Gates: no entry can stop a run. Every entry is diagnostic except
   ``reported_cell_support``, which is release_blocking only because the
   loader requires one such entry, and is not_applicable, so it never runs.
+
+These pins hold the package as PR 1 ships it, before activation: every
+reference parked, the donor unpinned, no preregistration resources. PR 2
+replaces them with the frozen-manifest, explicit-active and exact-donor-pin
+assertions; it does not loosen them.
 """
 
 from __future__ import annotations
@@ -58,7 +69,7 @@ import json
 import re
 from collections.abc import Iterator, Mapping
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import pytest
 
@@ -393,8 +404,9 @@ HOLDOUT_IDENTITY = "72M0003X2024001"
 #: table number with or without its two-digit view suffix, or a ten-digit pid.
 _PRODUCT_ID = re.compile(r"(?<!\d)(\d{2})-?(\d{2})-?(\d{4})(?:-?\d{2})?(?!\d)")
 _LANDING_PAGE = "https://www150.statcan.gc.ca/t1/tbl1/en/tv.action?pid="
-#: The spellings the P3 test writes a forbidden id in.
-_SPELLINGS = ("cube", "table", "pid")
+#: The spellings the P3 test writes a forbidden id in: the cube number, the
+#: table number with and without its view suffix, and the ten-digit pid.
+_SPELLINGS = ("cube", "table", "table_bare", "pid")
 #: The row fields the P3 test plants a forbidden id into: every field the scan
 #: reads but ``metadata_url``, which the product test pins exactly.
 #: ``landing_url_encoded`` writes the landing pid percent-encoded.
@@ -495,6 +507,12 @@ def _product_ids(text: str) -> set[str]:
     return {"".join(match.groups()) for match in _PRODUCT_ID.finditer(text)}
 
 
+def _product_ids_raw_or_decoded(text: str) -> set[str]:
+    """The product ids a string names, read raw or URL-decoded."""
+
+    return _product_ids(text) | _product_ids(unquote(text))
+
+
 def _p3_hits(rows: list[Mapping[str, Any]]) -> list[tuple[str, str, str]]:
     return sorted(
         (str(row.get("name", "")), field, product_id)
@@ -576,9 +594,9 @@ class TestCanadaTransportReferences:
                 if text and field != "metadata_url":
                     assert _product_ids(text) == {product}, (target, field)
             # No other string of the row (notes, series and source_concept
-            # among them) names a second product.
+            # among them), read raw or URL-decoded, names a second product.
             for text in _nested_strings(row):
-                assert _product_ids(text) <= {product}, (target, text)
+                assert _product_ids_raw_or_decoded(text) <= {product}, (target, text)
 
     @pytest.mark.parametrize("name", REFERENCE_FILES)
     def test_p1_every_row_is_reference_year_2022(self, name: str) -> None:
@@ -601,6 +619,10 @@ class TestCanadaTransportReferences:
         assert _p3_hits(rows) == []
         for row in rows:
             assert row["metadata"]["p3_status"] == "clear"
+            # No string of the row, read raw or URL-decoded, names one.
+            for text in _nested_strings(row):
+                forbidden = _product_ids_raw_or_decoded(text) & P3_FORBIDDEN_PRODUCT_IDS
+                assert not forbidden, (row["name"], text)
         text = " ".join(_nested_strings(_load(name)))
         assert HOLDOUT_IDENTITY not in text
 
@@ -617,8 +639,8 @@ class TestCanadaTransportReferences:
                 range(len(base)),
             )
         )
-        # 9 ids, 3 spellings, 8 planted fields and 7 rows.
-        assert len(cases) == 1512
+        # 9 ids, 4 spellings, 8 planted fields and 7 rows.
+        assert len(cases) == 2016
         for product, spelling, field, index in cases:
             case = f"{product} in {spelling} spelling in {field} of row {index}"
             rows = list(base)
@@ -626,6 +648,7 @@ class TestCanadaTransportReferences:
             pid = {
                 "cube": product,
                 "table": _table(product),
+                "table_bare": _table(product).removesuffix("-01"),
                 "pid": f"{product}01",
             }[spelling]
             written = f"pid={pid}" if spelling == "pid" else pid
@@ -644,8 +667,12 @@ class TestCanadaTransportReferences:
                 row["metadata"][field] = f"POST productId {written}"
             else:
                 row["metadata"][field] = written
-            hits = {(name, hit) for name, _, hit in _p3_hits(rows)}
-            assert (row["name"], product) in hits, f"the scan missed {case}"
+            # The hit must name the planted field: a raw landing URL is caught
+            # as landing_url (not only through its pid), an encoded one as
+            # landing_pid.
+            caught_as = "landing_pid" if field == "landing_url_encoded" else field
+            hit = (row["name"], caught_as, product)
+            assert hit in _p3_hits(rows), f"the scan missed {case}"
 
     def test_p3_lists_are_the_settlement_s(self) -> None:
         # The ids again, in table spelling, so replacing one entry of the
@@ -721,9 +748,20 @@ class TestCanadaTransportReferences:
             # A row-level se, expected_member_count or ledger_fact_key fails.
             assert set(row) == ROW_KEYS[target], target
             # No aggregate_fact_key, value or other unreviewed selector key.
-            assert set(row["ledger_selector"]) == SELECTOR_KEYS, target
+            selector = row["ledger_selector"]
+            assert set(selector) == SELECTOR_KEYS, target
+            # Nothing nests inside the selector: each field is a scalar of its
+            # reviewed type and dimensions a list of names.
+            for key in SELECTOR_KEYS - {"dimensions"}:
+                kind = int if key == "period_value" else str
+                assert type(selector[key]) is kind, (target, key)
+            assert type(selector["dimensions"]) is list, target
+            assert all(type(name) is str for name in selector["dimensions"]), target
             assert set(row["metadata"]) == REVIEWED_METADATA_KEYS[target], target
             assert all(isinstance(text, str) for text in row["metadata"].values())
+            # Nothing nests in any other row field either.
+            for key in set(row) - {"ledger_selector", "metadata", "hierarchy"}:
+                assert type(row[key]) in {str, int, bool}, (target, key)
             if target == MASS_ROW:
                 hierarchy = set(_key_paths(row["hierarchy"]))
                 assert hierarchy == MASS_HIERARCHY_KEY_PATHS, target
