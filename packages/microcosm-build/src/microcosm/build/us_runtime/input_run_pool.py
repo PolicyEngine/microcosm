@@ -225,6 +225,10 @@ class InputRunWorkerPlan:
             workers=self.workers,
             memory_cap_bytes=self.memory_cap_bytes,
             max_units_per_worker=None,
+            # New units and worker starts wait while free memory, less what
+            # busy workers may still grow by, is below one worker's planned
+            # peak (tracker task 2.6 · 3, Anthony's answer of 9 December).
+            planned_worker_peak_bytes=self.worker_peak_bytes,
         )
 
     def record(self) -> dict[str, object]:
@@ -281,7 +285,10 @@ class InputRunWorkerPlan:
             f"({self.chosen_by}; {machine}). "
             f"{room}; {_gib(self.worker_peak_bytes)} per worker for "
             f"{self._batch_size_text()}, each capped at "
-            f"{_gib(self.memory_cap_bytes)}."
+            f"{_gib(self.memory_cap_bytes)}. New units and worker starts wait "
+            "while this machine's free memory, less what busy workers may still "
+            f"grow by to reach {_gib(self.worker_peak_bytes)} each, is below "
+            f"{_gib(self.worker_peak_bytes)}."
         )
 
 
@@ -314,6 +321,9 @@ def plan_input_run_workers(
     - Each worker is capped at ``max(W, room / workers)`` of memory
       footprint and replaced only when over it; it inherits the build
       process's thread variables.
+    - New units and worker starts wait while this machine's free memory,
+      less what busy workers may still grow by to reach W each, is below W
+      (the pool's ``planned_worker_peak_bytes``, tracker task 2.6 · 3).
 
     ``environment`` supplies the three settings. ``total_memory_bytes`` and
     ``usable_cores`` replace the machine's readings, for tests.

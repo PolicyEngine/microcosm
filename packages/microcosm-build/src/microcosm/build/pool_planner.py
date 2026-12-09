@@ -517,6 +517,10 @@ class PooledStagePlan:
             workers=self.workers,
             memory_cap_bytes=self.memory_cap_bytes,
             max_units_per_worker=self.max_units_per_worker,
+            # New units and worker starts wait while free memory, less what
+            # busy workers may still grow by, is below one worker's planned
+            # peak (tracker task 2.6 · 3).
+            planned_worker_peak_bytes=self.worker_peak.bytes,
         )
 
     def record(self) -> dict[str, object]:
@@ -588,6 +592,10 @@ class PooledStagePlan:
                 if self.max_units_per_worker is not None
                 else "."
             )
+            + " New units and worker starts wait while this machine's free "
+            "memory, less what busy workers may still grow by to reach "
+            f"{_gib(self.worker_peak.bytes)} each, is below "
+            f"{_gib(self.worker_peak.bytes)}."
         )
 
 
