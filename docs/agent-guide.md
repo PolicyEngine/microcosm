@@ -458,7 +458,7 @@ overrides, and the build manifest records it); a build that declared
 (one made before builds recorded their checks, or a US certification whose
 final checks refused it after scoring, which keeps its manifests).
 `tools/run_uk_cut.py`
-([uk-cut-anyone.md](uk-cut-anyone.md)) runs a UK national cut's steps in
+([national-build-runbook.md](national-build-runbook.md)) runs a UK national cut's steps in
 order from one checkout, each skipped once its outputs exist and verify.
 After the comparison with the reference it scores HMRC's ready-reckoner
 changes on the candidate (`tools/validate_uk_reforms.py`, reforms in
