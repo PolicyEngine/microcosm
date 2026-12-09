@@ -878,26 +878,33 @@ def _verify_part(
 def _verify_blocked_part_records_a_failure(
     part_name: str, payload: Mapping[str, Any]
 ) -> None:
-    """Refuse a part that says it blocked while every check it records passed.
+    """Refuse a part that says it blocked but records no blocking check
+    that did not pass.
 
-    A runner blocks only on a blocking check that did not pass, so such a
-    part contradicts itself; read as it stands, it would give the build
-    group a pass (review round 1 of tracker task 7b · 10).
+    A runner blocks only on a release-blocking check that failed or whose
+    evidence was absent (``microcosm.build.gate_battery``), never on a
+    diagnostic one, so such a part contradicts itself; read as it stands,
+    it would give the build group a pass (reviews 1 and 2 of tracker task
+    7b · 10). The blocking setting is the committed check file's.
     """
 
     blocked_at = payload.get("blocked_at_phase")
     if blocked_at is None:
         return
     gates = payload.get("gates")
-    statuses = {
-        entry.get("status") if isinstance(entry, Mapping) else None
-        for entry in (gates.values() if isinstance(gates, Mapping) else ())
-    }
-    if statuses <= PASSING_STATUSES:
+    entries = {entry.id: entry for entry in _uk_gates_spec().gates}
+    blocking_not_passed = sorted(
+        check_id
+        for check_id, result in (gates.items() if isinstance(gates, Mapping) else ())
+        if check_id in entries
+        and entries[check_id].criticality == "release_blocking"
+        and (result.get("status") if isinstance(result, Mapping) else None)
+        not in PASSING_STATUSES
+    )
+    if not blocking_not_passed:
         raise UKReleaseCertificationError(
-            f"{part_name}: blocked at phase {blocked_at!r}, but every check it "
-            "records passed; a part blocks only on a blocking check that did "
-            "not pass."
+            f"{part_name}: blocked at phase {blocked_at!r}, but it records no "
+            "blocking check that did not pass; a part blocks only on one."
         )
 
 

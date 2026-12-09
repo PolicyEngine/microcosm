@@ -114,9 +114,11 @@ Three digests pin the declaration, all carried in every report:
   so adding `"group": "build"` to every entry moved none of them.
 - `gates_manifest_sha256` — over the full manifest including `notes` and
   the phase order, with `group` left out of an entry in `build` as above.
-- `spec_fingerprint` — the composition fingerprint of `gates.json` only.
-  Adding or editing a gate entry moves this value; unrelated country-package
-  resources do not. Anything pinning it must be regenerated in the same
+- `spec_fingerprint` — the composition fingerprint of
+  `gates_manifest_sha256` alone, so it moves exactly when that digest does:
+  adding or editing a gate entry moves it (except giving an entry the
+  default group, `build`, which that digest leaves out); unrelated
+  country-package resources do not. Anything pinning it must be regenerated in the same
   change.
 
 `population_fact_check` is in neither digest. It changes only the synthetic

@@ -104,7 +104,6 @@ CHECK_STATUSES = (
 #: The statuses of a blocking check that let its group pass: the check
 #: runner's shippable statuses (``_SHIPPABLE_STATUSES`` in
 #: ``microcosm.build.gate_battery``).
-#: The statuses that let a blocking check's group pass.
 PASSING_STATUSES = frozenset({"passed", "not_applicable"})
 _CRITICALITIES = ("release_blocking", "diagnostic")
 #: Every report's fields, in the order the report carries them, before its
