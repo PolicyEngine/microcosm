@@ -204,6 +204,9 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         "microcosm.data.loader",
         "microcosm.data.registry",
         "microcosm.data.release",
+        # Tracker task 7b · 6: the contract checks the shared certification
+        # record with the module that composes it.
+        "microcosm.data.release_certification",
         "microcosm.data.releases_record",
         "microcosm.data.source_enrichment",
         "microcosm.data.stored_inputs",

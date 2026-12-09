@@ -71,7 +71,7 @@ A US national build and its certification are two steps (microcosm#1585 item
   publishable: its own directory, `<out>/build/`, holds the calibration
   diagnostics and the gate evidence, but no manifest, and the H5 and the
   calibration weights are in `<out>/artifacts/`.
-- **Certification** (`tools/certify_us_national_build.py <out>`) runs from the
+- **Certification** (`tools/certify_build.py <out>`) runs from the
   record: the reform-coverage smoke, reform validation, demographics and the
   holdouts on the written H5, then source coverage and take-up participation,
   then a comparison with a build of the national release, then both
@@ -131,11 +131,15 @@ A US national build and its certification are two steps (microcosm#1585 item
     that must be the build's, checked before the post-export checks.
   - **The feed** is the path the build recorded, or `--ledger-facts <feed>`,
     refused unless its facts have the SHA-256 the build recorded.
-  - **What is recorded.** The comparison sets no threshold. Both manifests'
-    `certification` block records it (`comparison`: the build compared with,
-    how it was chosen, the scorecard's digest and the losses), and the
-    scorecard is `us_certification_comparison.json` in the release
-    directory, which the release manifest declares. The scorecard is kept in
+  - **What is recorded.** The comparison sets no threshold. The
+    certification record, `release_certification.json`, names it in its
+    `comparison`: the build compared with and how it was chosen
+    (`reference`), and the scorecard (`report`), which is
+    `us_certification_comparison.json` in the release directory, with its
+    SHA-256. Its US part's `comparison_summary` keeps each build's weighted
+    loss and how many targets each fits more closely. The release manifest
+    declares the scorecard, and the release contract then requires the
+    record to name it. The scorecard is kept in
     `<out>/certification_comparison/`, and a rerun reuses it when it scored
     the same two builds, feed, crosswalk and target options at the same
     commit.
@@ -184,11 +188,13 @@ A US national build and its certification are two steps (microcosm#1585 item
   and the standing evidence owners register, which is the US sign-off: a new
   owner there lets a failed build be certified as evidence without a rebuild.
   Any other change is refused, naming its paths. Both manifests keep the
-  build's commit in `code`, which the release contract reads, and gain an
-  additive `certification` block beside it: the tier, the certifying commit
-  (`certification.code.git_commit`), the paths changed since the build's,
-  the build record's ID and digest and, at the evidence tier, the digests of
-  the owner registers it read.
+  build's commit in `code`, which the release contract reads. The
+  certification record beside them, `release_certification.json` (kind
+  `microcosm_release_certification`, the record a certified UK build carries
+  too), names the tier, the certifying commit (`code.git_commit`), the
+  build's commit (`build_commit`), the paths changed since the build's
+  (`changed_since_build`), the build's ID and its record's digest and, at the
+  evidence tier, the digests of the owner registers it read.
 - **Why.** On the 30 September and 24 October Route A builds, the work after
   calibration took 28.3 h of 33.0 h and 52.8 h of 56.5 h
   (`timing.elapsed_through_calibration_seconds` against
@@ -232,9 +238,12 @@ A US national build and its certification are two steps (microcosm#1585 item
   again: `microcosm-publish-release-build` runs those checks again for it,
   after a fix to the file or the contract at fault, and takes
   `--allow-incomplete-reform-validation` and `--allow-missing-staging`.
-  Certification adds that attempt to `certification_failures.json`, so the
-  kept manifests certify nothing for a later build: its files are no
-  reference. If that file cannot be written, certification removes the
+  Once they pass, it writes their record into the build manifest before it
+  uploads the build, naming itself as the command and listing the overrides
+  it was given with the ones certification was given.
+  Certification adds that attempt to `certification_failures.json`, so until
+  then the kept manifests certify nothing for a later build: its files are
+  no reference. If that file cannot be written, certification removes the
   release manifest instead, so the certification is unfinished and may run
   again; if the removal fails too, its warning says to remove the release
   manifest by hand. An unfinished certification's build counts as one
@@ -244,10 +253,11 @@ A US national build and its certification are two steps (microcosm#1585 item
   finishes. Removing both manifests by hand is the only way to certify the
   build again, and that scores it again; it works only at the same tier,
   since an evidence certification needs a build whose release checks failed
-  and the certified tier refuses such a build. Upload writes nothing into
-  the build's directory, so the attempt stays after the build is published,
-  and the files in its `--out` stay no reference: a later build takes the
-  published copy of a file it needs as a reference.
+  and the certified tier refuses such a build. The attempt stays in
+  `certification_failures.json` after the build is published, but the
+  record of the checks that upload wrote makes the build count as certified,
+  so the files in its `--out` are a reference again, as the published copies
+  are.
   A build refuses an `--out` that holds a build awaiting
   certification or a certified build, and checks for a certified one again
   just before it writes the H5; a failed build's `--out` may be built into
@@ -1311,7 +1321,7 @@ recorded checks: each one's verdict, failure lines and reason, the ones that
 failed, and the ones the build did not reach. A build without the flag writes
 no `sample` key, and its outputs are unchanged.
 
-No tier certifies a sample build: `tools/certify_us_national_build.py`
+No tier certifies a sample build: `tools/certify_build.py`
 refuses it with or without `--evidence-release`. Its files start no later
 build and are no check's reference, since a later build would otherwise
 calibrate a sample under an ID that claims none. The release refuses any
