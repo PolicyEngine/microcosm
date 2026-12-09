@@ -63,6 +63,12 @@ from microcosm.data.us_critical_targets import (
 from microcosm.data.us_critical_targets import (
     is_congressional_district_target,
 )
+from microcosm.data.verification_report import (
+    VERIFICATION_REPORT_FILENAME,
+    VERIFICATION_REPORT_KIND,
+    verification_report_shape_failures,
+    verified_for_release,
+)
 from microcosm.diagnostics import (
     CALIBRATION_DIAGNOSTICS_SCHEMA_VERSION,
     HIERARCHY_CALIBRATION_DIAGNOSTICS_SCHEMA_VERSIONS,
@@ -1404,11 +1410,11 @@ def required_release_files(release_id: str) -> tuple[str, ...]:
     if _is_uk_exact_k_release_id(release_id):
         return (*REQUIRED_RELEASE_FILES, _UK_TERMINAL_GATE_REPORT_FILE)
     if release_id == _UK_NATIONAL_RELEASE_ID:
-        # The certified national line ships its composed verdict: the
-        # shippability claim lives only in the certification, so a national
-        # release without one is refused at the required-files layer, not
-        # just when part artifacts happen to be present.
-        return (*REQUIRED_RELEASE_FILES, _UK_RELEASE_CERTIFICATION_FILE)
+        # The national release ships its build's record as well, either
+        # verification_report.json or, for a build certified before the
+        # verification report existed, release_certification.json; the
+        # contract requires exactly one (_check_uk_national_record_present).
+        return REQUIRED_RELEASE_FILES
     if is_be_release(release_id):
         return BE_REQUIRED_RELEASE_FILES
     return REQUIRED_RELEASE_FILES
@@ -3851,14 +3857,24 @@ def _check_uk_certification_diagnostics(
 
 
 def _check_uk_certification_verdict(
-    claimed: bool, all_passed: bool, *, flag: str, file: str, failures: list[str]
+    claimed: bool,
+    all_passed: bool,
+    *,
+    flag: str,
+    file: str,
+    failures: list[str],
+    claim: str | None = None,
 ) -> None:
-    """Shippability is recomputed from the parts, never read off the flag."""
+    """Shippability is recomputed from the parts, never read off the flag.
+
+    ``claim`` says what the record must claim, ``{flag} must be true`` by
+    default.
+    """
 
     if not claimed or not all_passed:
         failures.append(
-            f"{file} does not certify a shippable candidate: {flag} must "
-            "be true and every part fully passed."
+            f"{file} does not certify a shippable candidate: "
+            f"{claim or f'{flag} must be true'} and every part fully passed."
         )
 
 
@@ -3983,19 +3999,25 @@ def _check_certification_file_bindings(
     bindings: list[tuple[str, str, object]],
     release_dir: Path,
     failures: list[str],
+    *,
+    file: str = _UK_RELEASE_CERTIFICATION_FILE,
 ) -> None:
-    """Hold each file a certification records to the digest it records.
+    """Hold each file a record (``file``) records to the digest it records.
 
     Each binding is the field that records the file, the file's name, and
     the recorded SHA-256. A file that is missing, or whose bytes differ, is
     refused here rather than validating on the digest fields alone.
     """
 
+    record_of = (
+        "the certification's" if file == _UK_RELEASE_CERTIFICATION_FILE else f"{file}"
+    )
+
     for owner, filename, recorded_sha in bindings:
         path = release_dir / filename
         if not path.is_file():
             failures.append(
-                f"{_UK_RELEASE_CERTIFICATION_FILE} records {owner} but the "
+                f"{file} records {owner} but the "
                 f"release directory is missing {filename!r}."
             )
             continue
@@ -4005,14 +4027,12 @@ def _check_certification_file_bindings(
             # not, and a malformed digest must not leave its evidence file
             # unbound.
             failures.append(
-                f"{_UK_RELEASE_CERTIFICATION_FILE} {owner}.sha256 is not a "
+                f"{file} {owner}.sha256 is not a "
                 f"sha256 digest; {filename!r} cannot be bound."
             )
             continue
         if _sha256(path) != recorded_sha:
-            failures.append(
-                f"{filename} does not match the certification's {owner}.sha256."
-            )
+            failures.append(f"{filename} does not match {record_of} {owner}.sha256.")
 
 
 def _check_uk_certification_evidence_binding(
@@ -4062,13 +4082,15 @@ def _check_certification_listing(
     release_manifest: Mapping,
     listed_files: list[tuple[str, str | None]],
     failures: list[str],
+    *,
+    file: str = _UK_RELEASE_CERTIFICATION_FILE,
 ) -> None:
     """The release manifest lists each file with its SHA-256.
 
-    Each entry is a file name and the digest the certification records for
-    it, or ``None`` for a file whose digest the certification does not
-    record (the certification itself). The local-artifact hash check then
-    holds every listed file to its listed digest.
+    Each entry is a file name and the digest the record ``file`` records
+    for it, or ``None`` for a file whose digest the record does not record
+    (the record itself). The local-artifact hash check then holds every
+    listed file to its listed digest.
     """
 
     for filename, recorded_sha in listed_files:
@@ -4085,7 +4107,7 @@ def _check_certification_listing(
         elif recorded_sha is not None and listed["sha256"] != recorded_sha:
             failures.append(
                 f"release_manifest.json lists {filename!r} with a sha256 digest "
-                f"other than the one {_UK_RELEASE_CERTIFICATION_FILE} records."
+                f"other than the one {file} records."
             )
 
 
@@ -4109,15 +4131,19 @@ def _check_certification_dataset(
     *,
     field: str,
     failures: list[str],
+    file: str = _UK_RELEASE_CERTIFICATION_FILE,
 ) -> None:
-    """The certified dataset is the release manifest's national dataset."""
+    """The certified dataset is the release manifest's national dataset.
+
+    ``file`` names the record that names the dataset.
+    """
 
     dataset_key, dataset = _national_dataset_artifact(release_manifest)
     if dataset is None or certified_sha != dataset.get("sha256"):
         failures.append(
-            f"{_UK_RELEASE_CERTIFICATION_FILE} {field} must equal the release "
+            f"{file} {field} must equal the release "
             f"manifest's national dataset ({dataset_key!r}) sha256: the "
-            "certification certifies the file the release ships."
+            "record names the file the release ships."
         )
 
 
@@ -4215,7 +4241,7 @@ def _check_old_format_us_certification(
         return
     failures.append(
         f"{RELEASE_CERTIFICATION_FILENAME} is missing: certification writes it "
-        f"for every build of {release_id} (tools/certify_build.py). A build "
+        f"for every build of {release_id} (tools/verify_build.py). A build "
         "certified before that record existed carries a 'certification' "
         "block in both manifests instead, and "
         + (
@@ -4317,19 +4343,23 @@ def _check_uk_part_of_release_certification(
     *,
     calibration_diagnostics_sha256: str | None,
     failures: list[str],
+    file: str = RELEASE_CERTIFICATION_FILENAME,
 ) -> None:
-    """The content checks a UK certification gets, on the shared record.
+    """The content checks a UK certification gets, on the shared record or
+    on the verification report (``file`` names which).
 
     The record's checks are the three parts' reports, each the file its
     part summary records, its comparison names the reference build and the
     score receipt, and its ``reform_validation`` names
     ``reform_validation.json``: a UK build scores HMRC's ready-reckoner
     changes before it is certified (tracker task 7b · 4). The shared check in
-    :func:`_check_release_certification` binds that file to its digest and
-    to the release manifest's listing.
+    :func:`_check_record_against_release` binds that file to its digest and
+    to the release manifest's listing. The shared record must claim
+    ``certified``; the verification report must show every check group run
+    in ``enforce`` mode with none failed
+    (:func:`microcosm.data.verification_report.verified_for_release`).
     """
 
-    file = RELEASE_CERTIFICATION_FILENAME
     uk_part = record["uk"]
     reform_validation = record["reform_validation"]
     named_reform_validation = (
@@ -4410,17 +4440,34 @@ def _check_uk_part_of_release_certification(
         file=file,
         failures=failures,
     )
-    _check_uk_certification_verdict(
-        record["certified"] is True,
-        all_passed,
-        flag="certified",
-        file=file,
-        failures=failures,
-    )
+    if record["kind"] == VERIFICATION_REPORT_KIND:
+        _check_uk_certification_verdict(
+            verified_for_release(record),
+            all_passed,
+            flag="groups",
+            claim=(
+                "groups must show every check group run in enforce mode with "
+                "none failed"
+            ),
+            file=file,
+            failures=failures,
+        )
+    else:
+        _check_uk_certification_verdict(
+            record["certified"] is True,
+            all_passed,
+            flag="certified",
+            file=file,
+            failures=failures,
+        )
 
 
 def _check_certified_dataset_filename(
-    certified_filename: str, release_manifest: Mapping, failures: list[str]
+    certified_filename: str,
+    release_manifest: Mapping,
+    failures: list[str],
+    *,
+    file: str = RELEASE_CERTIFICATION_FILENAME,
 ) -> None:
     """The record names the release manifest's national dataset by its file
     name. A manifest without a national dataset fails the SHA-256 check.
@@ -4435,14 +4482,18 @@ def _check_certified_dataset_filename(
     dataset_key, dataset = _national_dataset_artifact(release_manifest)
     if dataset is not None and certified_filename != dataset.get("path"):
         failures.append(
-            f"{RELEASE_CERTIFICATION_FILENAME} dataset.filename must name "
+            f"{file} dataset.filename must name "
             f"{dataset.get('path')!r}, the release manifest's national dataset "
             f"({dataset_key!r}); got {certified_filename!r}."
         )
 
 
 def _check_build_checks_list_the_record_s_overrides(
-    record: Mapping, build_manifest: Mapping | None, failures: list[str]
+    record: Mapping,
+    build_manifest: Mapping | None,
+    failures: list[str],
+    *,
+    file: str = RELEASE_CERTIFICATION_FILENAME,
 ) -> None:
     """The build checks' record lists every override the certification
     record lists.
@@ -4475,9 +4526,10 @@ def _check_build_checks_list_the_record_s_overrides(
     if missing:
         failures.append(
             "build_manifest.json build_checks.overrides lacks "
-            f"{', '.join(missing)}, which {RELEASE_CERTIFICATION_FILENAME} "
-            "lists: the build checks are given every override certification "
-            "was given, so their record lists all of the build's overrides."
+            f"{', '.join(missing)}, which {file} "
+            "lists: the build checks are given every override the record's "
+            "command was given, so their record lists all of the build's "
+            "overrides."
         )
 
 
@@ -4495,24 +4547,139 @@ def _check_release_certification(
     """Check the shared record against the release it ships in.
 
     The record must be well formed
-    (:func:`microcosm.data.release_certification.release_certification_shape_failures`),
-    name this release's country, the release and the build both manifests
-    name, and the tier of the release (``evidence`` exactly in the evidence
-    release). It must certify the release manifest's national dataset, and
-    the manifest must list the record and every file the record names, each
-    with the digest the record records; each such file must be in the
-    release directory with those bytes. The build manifest's record of the
-    build checks, once written, must list every override the record lists
-    (:func:`_check_build_checks_list_the_record_s_overrides`). Then the
-    country's part gets its own checks: a US record names every check report
-    of the US check set and the reform validation that the manifest lists.
+    (:func:`microcosm.data.release_certification.release_certification_shape_failures`)
+    and bound to the release (:func:`_check_record_against_release`). Then
+    the country's part gets its own checks: a US record names every check
+    report of the US check set and the reform validation that the manifest
+    lists.
     """
 
-    file = RELEASE_CERTIFICATION_FILENAME
     shape_failures = release_certification_shape_failures(record)
     if shape_failures:
         failures.extend(shape_failures)
         return
+    release_country = _check_record_against_release(
+        record,
+        file=RELEASE_CERTIFICATION_FILENAME,
+        release_id=release_id,
+        release_dir=release_dir,
+        build_manifest=build_manifest,
+        release_manifest=release_manifest,
+        evidence_release=evidence_release,
+        failures=failures,
+    )
+    if record["country"] != release_country:
+        return
+    if release_country == "us":
+        if release_manifest is not None:
+            _check_us_part_of_release_certification(record, release_manifest, failures)
+    else:
+        _check_uk_part_of_release_certification(
+            record,
+            calibration_diagnostics_sha256=calibration_diagnostics_sha256,
+            failures=failures,
+        )
+
+
+def _check_verification_report(
+    record: Mapping,
+    *,
+    release_id: str,
+    release_dir: Path,
+    build_manifest: Mapping | None,
+    release_manifest: Mapping | None,
+    calibration_diagnostics_sha256: str | None,
+    failures: list[str],
+) -> None:
+    """Check the verification report against the release it ships in.
+
+    The report must be well formed
+    (:func:`microcosm.data.verification_report.verification_report_shape_failures`)
+    and bound to the release as the shared record is
+    (:func:`_check_record_against_release`). It must name the committed UK
+    check file by the digests the release contract pins, give a result for
+    each of the file's checks verification runs, each at the phase the
+    contract mirrors, and show every check group run in ``enforce`` mode
+    with none failed. Its UK part gets the shared record's UK checks.
+    """
+
+    file = VERIFICATION_REPORT_FILENAME
+    shape_failures = verification_report_shape_failures(record)
+    if shape_failures:
+        failures.extend(shape_failures)
+        return
+    release_country = _check_record_against_release(
+        record,
+        file=file,
+        release_id=release_id,
+        release_dir=release_dir,
+        build_manifest=build_manifest,
+        release_manifest=release_manifest,
+        evidence_release=False,
+        failures=failures,
+    )
+    if record["country"] != release_country or release_country != "uk":
+        return
+    check_file = record["check_file"]
+    for digest, expected in (
+        ("gates_manifest_sha256", _UK_GATE_BATTERY_GATES_MANIFEST_SHA256),
+        ("policy_sha256", _UK_GATE_BATTERY_POLICY_SHA256),
+    ):
+        if check_file[digest] != expected:
+            failures.append(
+                f"{file} check_file.{digest} does not match the committed UK "
+                "check file's pin."
+            )
+    expected_ids = _UK_GATE_BATTERY_ENTRY_IDS - _UK_CERTIFICATION_EXCLUDED_GATE_IDS
+    results = record["results"]
+    if set(results) != expected_ids:
+        failures.append(
+            f"{file} results must give exactly the UK check file's checks "
+            "verification runs, the declared checks less the local-area "
+            f"ones; missing {sorted(expected_ids - set(results))}, unexpected "
+            f"{sorted(set(results) - expected_ids)}."
+        )
+    for check_id in sorted(expected_ids & set(results)):
+        _gate, phase = _UK_GATE_BATTERY_ENTRY_GATES[check_id]
+        if results[check_id]["phase"] != phase:
+            failures.append(
+                f"{file} results.{check_id}.phase must be {phase!r}, the phase "
+                f"the committed check file gives it; got "
+                f"{results[check_id]['phase']!r}."
+            )
+    _check_uk_part_of_release_certification(
+        record,
+        calibration_diagnostics_sha256=calibration_diagnostics_sha256,
+        failures=failures,
+        file=file,
+    )
+
+
+def _check_record_against_release(
+    record: Mapping,
+    *,
+    file: str,
+    release_id: str,
+    release_dir: Path,
+    build_manifest: Mapping | None,
+    release_manifest: Mapping | None,
+    evidence_release: bool,
+    failures: list[str],
+) -> str:
+    """Bind a well-formed record, either the shared record or the
+    verification report (``file`` names which), to the release it ships in,
+    and return the release's country.
+
+    The record must name this release's country, the release and the build
+    both manifests name, and the tier of the release (``evidence`` exactly
+    in the evidence release). It must name the release manifest's national
+    dataset, and the manifest must list the record and every file the record
+    names, each with the digest the record records; each such file must be
+    in the release directory with those bytes. The build manifest's record
+    of the build checks, once written, must list every override the record
+    lists (:func:`_check_build_checks_list_the_record_s_overrides`).
+    """
+
     release_country = "us" if is_us_release(release_id) else "uk"
     if record["country"] != release_country:
         failures.append(
@@ -4565,7 +4732,7 @@ def _check_release_certification(
     if record["comparison"] is not None:
         report = record["comparison"]["report"]
         named_files.append(("comparison.report", report["filename"], report["sha256"]))
-    _check_certification_file_bindings(named_files, release_dir, failures)
+    _check_certification_file_bindings(named_files, release_dir, failures, file=file)
     if release_manifest is None:
         failures.append(
             f"{file} cannot be bound to the release: release_manifest.json "
@@ -4579,28 +4746,22 @@ def _check_release_certification(
                 *((filename, sha) for _, filename, sha in named_files),
             ],
             failures,
+            file=file,
         )
         _check_certification_dataset(
             record["dataset"]["sha256"],
             release_manifest,
             field="dataset.sha256",
             failures=failures,
+            file=file,
         )
         _check_certified_dataset_filename(
-            record["dataset"]["filename"], release_manifest, failures
+            record["dataset"]["filename"], release_manifest, failures, file=file
         )
-    _check_build_checks_list_the_record_s_overrides(record, build_manifest, failures)
-    if record["country"] != release_country:
-        return
-    if release_country == "us":
-        if release_manifest is not None:
-            _check_us_part_of_release_certification(record, release_manifest, failures)
-    else:
-        _check_uk_part_of_release_certification(
-            record,
-            calibration_diagnostics_sha256=calibration_diagnostics_sha256,
-            failures=failures,
-        )
+    _check_build_checks_list_the_record_s_overrides(
+        record, build_manifest, failures, file=file
+    )
+    return release_country
 
 
 def _check_calibration_diagnostics(
@@ -8191,13 +8352,14 @@ def validate_release_dir(
                 )
 
     certification_path = release_dir / _UK_RELEASE_CERTIFICATION_FILE
+    verification_report_path = release_dir / VERIFICATION_REPORT_FILENAME
     # A release that ships any national-line part must ship the composed
-    # verdict: the shippability claim lives only in the certification, so a
+    # verdict: the shippability claim lives only in the build's record, so a
     # directory carrying a release-cut report, or a calibration-seam-scoped
-    # terminal report, without release_certification.json is refused rather
-    # than validating clean by omission. (The id-keyed required-files rule
-    # lands with the national publication integration, once the canonical
-    # national release-id form exists.)
+    # terminal report, without verification_report.json or, for a build
+    # certified before it existed, release_certification.json is refused
+    # rather than validating clean by omission. The national release
+    # requires one record whether or not its parts are present.
     national_line_parts = []
     if (release_dir / _UK_RELEASE_CUT_GATE_REPORT_FILE).is_file():
         national_line_parts.append(_UK_RELEASE_CUT_GATE_REPORT_FILE)
@@ -8211,13 +8373,40 @@ def validate_release_dir(
             national_line_parts.append(
                 f"{_UK_TERMINAL_GATE_REPORT_FILE} (posture calibration_seam)"
             )
-    if national_line_parts and not certification_path.is_file():
+    has_record = certification_path.is_file() or verification_report_path.is_file()
+    if national_line_parts and not has_record:
         failures.append(
-            f"{_UK_RELEASE_CERTIFICATION_FILE} is missing while national-line "
+            f"{VERIFICATION_REPORT_FILENAME} is missing while national-line "
             f"gate artifacts are present ({', '.join(national_line_parts)}); "
             "a candidate's shippability verdict comes only from the "
-            "certification, so its omission cannot validate clean."
+            "build's verification report, or the certification record of a "
+            "build certified before it, so its omission cannot validate clean."
         )
+    elif release_id == _UK_NATIONAL_RELEASE_ID and not has_record:
+        failures.append(
+            f"required file {VERIFICATION_REPORT_FILENAME!r} is missing: a "
+            "national release ships the verification report of its build, or "
+            f"the {_UK_RELEASE_CERTIFICATION_FILE} of a build certified before "
+            "the verification report existed."
+        )
+    if certification_path.is_file() and verification_report_path.is_file():
+        failures.append(
+            f"the release ships both {VERIFICATION_REPORT_FILENAME} and "
+            f"{_UK_RELEASE_CERTIFICATION_FILE}; a build has one record, the "
+            "verification report for a build verified since it existed."
+        )
+    if verification_report_path.is_file():
+        report = _load_json(verification_report_path, failures)
+        if report is not None:
+            _check_verification_report(
+                report,
+                release_id=release_id,
+                release_dir=release_dir,
+                build_manifest=build_manifest,
+                release_manifest=release_manifest,
+                calibration_diagnostics_sha256=calibration_diagnostics_sha256,
+                failures=failures,
+            )
     if certification_path.is_file():
         certification = _load_json(certification_path, failures)
         if certification is None:

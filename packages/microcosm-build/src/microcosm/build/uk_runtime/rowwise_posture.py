@@ -12,7 +12,7 @@ so a national cut can never be a dense run in disguise and vice versa.
 ``national`` is the certified national line: no cloning, national targets
 only, the calibration-seam doctrine (:mod:`national_doctrine`) and its six
 in-process gates; the seam-shaped build record it emits is what
-``tools/certify_build.py`` certifies. ``dense`` is the K-clone joint
+``tools/verify_build.py`` certifies. ``dense`` is the K-clone joint
 national + local surface under the local doctrine (:mod:`local_doctrine`)
 and the six local gates; its dense pool is the intermediate the exact-K
 local-area cuts are drawn from.

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Certify a finished US or UK national build so it can be published.
+"""Verify a finished US or UK national build so it can be published.
 
 A national build stops once it has written its dataset, its diagnostics and
 ``build_record.json``; nothing it writes is publishable until it is
-certified. This command certifies the build in the folder it is given, which
+verified. This command verifies the build in the folder it is given, which
 holds ``build_record.json`` at its top, and reads from that record which
 country built it:
 
@@ -17,41 +17,59 @@ country built it:
   scored on the targets compiled from the build's feed (``--ledger-facts``,
   else the path the build recorded), then the release folder of the tier it
   chooses, the certified tier by default or the evidence tier with
-  ``--evidence-release``.
+  ``--evidence-release``. It writes ``release_certification.json``, the
+  record of kind ``microcosm_release_certification`` (tracker task 7b · 6),
+  until US builds write the verification report too (tracker task 7b · 11);
+  ``--checks`` is refused for a US build until then.
 - A UK build is the folder ``tools/run_uk_cut.py`` builds a national build
   in, ``<work dir>/cuts/<label>-<commit>/``; its record has no ``kind`` and
   names the UK national pipeline, ``uk-frs-calibration``. The command takes
   every input from that folder and from ``<work dir>/inputs/``: the dataset,
-  the spine it was built from, the build's reports, the reference build it
-  was compared with and the pinned Chronicle facts. It runs the UK
-  release checks and writes the certification record into the folder's
-  ``build/``, then assembles the release folder,
+  the spine it was built from, the build's check reports, the reference
+  build it was compared with and the pinned Chronicle facts. It runs the
+  UK release-time checks and writes the verification report,
+  ``verification_report.json`` of kind ``microcosm_verification_report``,
+  into the folder's ``build/``. Once the report shows every check group run
+  in ``enforce`` mode with none failed, it assembles the release folder,
   ``releases/microcosm-uk-2024-25-national/``, and prints the assembly's JSON
   summary last. The US options are refused for a UK build.
 
-Two options let certification go on where the build's checks would refuse
-the build; the certification record lists each one it was given, in
-``overrides``, as the build manifest's ``build_checks`` record does:
+``--checks`` sets how each group of the check file's checks runs (``group``
+in ``gates.json``: ``build`` or ``promotion``):
+
+- ``enforce`` (the default) runs the checks, and a failed blocking check
+  stops the command after the verification report recording it is written.
+- ``report`` runs the checks and records every result without stopping;
+  the command exits 0 and assembles nothing.
+- ``skip`` runs none of the group's checks and records each ``skipped``;
+  the command exits 0 and assembles nothing.
+
+``--checks report`` sets both groups; ``--checks build=report`` sets one,
+and the option may be given once per group. A group set twice is refused.
+
+Two options let verification go on where the build's checks would refuse
+the build; the record lists each one it was given, in ``overrides``, as the
+build manifest's ``build_checks`` record does:
 
 - ``--allow-missing-staging``, for either country: a build whose progress
   uploads never reached the staging repository. A UK build's assembly is
-  given it too; without it, such a UK build is refused before certification
+  given it too; without it, such a UK build is refused before verification
   runs, since the assembly's checks would refuse it.
 - ``--allow-incomplete-reform-validation``, for a US build only: a reform
   validation that skipped its out-of-sample reforms, or none.
 
-Either way the release folder holds ``release_certification.json``, the
-record of kind ``microcosm_release_certification`` that names the release,
-the build, the dataset, the commit that certified it, the commit that built
-it, each check report by file name and SHA-256, and the build it was
-compared with and the comparison's report, and the release manifest lists
-it. ``microcosm-publish-release-build`` then publishes the
-release folder::
+The release folder holds the record, which names the release, the build,
+the dataset, the commit that verified it, the commit that built it, each
+check report by file name and SHA-256, and the build it was compared with
+and the comparison's report, and the release manifest lists it.
+``microcosm-publish-release-build`` then publishes the release folder::
 
-    uv run --no-sync python tools/certify_build.py <build folder>
-    uv run --no-sync python tools/certify_build.py <US build folder> \\
+    uv run --no-sync python tools/verify_build.py <build folder>
+    uv run --no-sync python tools/verify_build.py <UK build folder> \\
+        --checks build=report
+    uv run --no-sync python tools/verify_build.py <US build folder> \\
         --evidence-release --evidence-failure-owners owners.json
-    uv run --no-sync python tools/certify_build.py <US build folder> \\
+    uv run --no-sync python tools/verify_build.py <US build folder> \\
         --ledger-facts <feed> --reference-build <listed build>
 
 This file imports only the standard library before it knows the country: the
@@ -94,6 +112,9 @@ US_OPTIONS = {
 #: in ``microcosm.data.build_checks``).
 BOTH_COUNTRIES_OPTIONS = {"allow_missing_staging": "--allow-missing-staging"}
 ALLOW_MISSING_STAGING = BOTH_COUNTRIES_OPTIONS["allow_missing_staging"]
+#: The option that sets each check group's mode (``parse_checks_modes`` in
+#: ``microcosm.data.verification_report``).
+CHECKS_OPTION = "--checks"
 #: A UK build folder: ``<work dir>/cuts/<label>-<first 9 characters of the
 #: commit>``.
 _UK_BUILD_FOLDER = re.compile(r"(?P<label>.+)-(?P<commit>[0-9a-f]{9})")
@@ -101,14 +122,15 @@ _UK_BUILD_FOLDER = re.compile(r"(?P<label>.+)-(?P<commit>[0-9a-f]{9})")
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="certify_build.py",
+        prog="verify_build.py",
         description=__doc__.split("\n\n")[0],
         epilog=(
             "The build record says which country built the build. A US build "
-            "goes to the US certification with these options unchanged; a UK "
-            "build takes its inputs from its folder, refuses the US options, "
-            "and is assembled into releases/microcosm-uk-2024-25-national/ "
-            "once certified, with --allow-missing-staging if given."
+            "goes to the US certification with these options unchanged and "
+            "refuses --checks; a UK build takes its inputs from its folder, "
+            "refuses the US options, and is assembled into "
+            "releases/microcosm-uk-2024-25-national/ once every check group "
+            "passed in enforce mode, with --allow-missing-staging if given."
         ),
     )
     parser.add_argument(
@@ -120,9 +142,20 @@ def _parser() -> argparse.ArgumentParser:
         ALLOW_MISSING_STAGING,
         action="store_true",
         help=(
-            "Certify a build whose progress uploads never reached the staging "
-            "repository, which is otherwise refused; the certification record "
-            "and the build manifest list the override."
+            "Verify a build whose progress uploads never reached the staging "
+            "repository, which is otherwise refused; the record and the build "
+            "manifest list the override."
+        ),
+    )
+    parser.add_argument(
+        CHECKS_OPTION,
+        action="append",
+        metavar="MODE|GROUP=MODE",
+        help=(
+            "How the check file's checks run: enforce (the default), report "
+            "or skip, for both groups, or GROUP=MODE for the build or the "
+            "promotion group alone; once per group. UK builds only, until US "
+            "builds write the verification report."
         ),
     )
     us = parser.add_argument_group(
@@ -264,13 +297,19 @@ def uk_cut_paths(folder: Path):
     )
 
 
-def uk_certification_inputs(paths, *, overrides: Sequence[str] = ()):
-    """Everything the UK certification reads, from the build folder ``paths``
+def uk_verification_inputs(
+    paths,
+    *,
+    overrides: Sequence[str] = (),
+    modes: Mapping[str, str] | None = None,
+):
+    """Everything the UK verification reads, from the build folder ``paths``
     describes and the work dir's inputs, as ``tools/run_uk_cut.py`` lays them
-    out, and the overrides of the build checks it is given, ``overrides``.
+    out, the overrides of the build checks it is given, ``overrides``, and
+    each check group's mode, ``modes`` (``enforce`` for both by default).
 
     Raises:
-        SystemExit: The build folder lacks a file certification derives an
+        SystemExit: The build folder lacks a file verification derives an
             input from, or holds other than the build's one Logbook row.
     """
 
@@ -319,8 +358,8 @@ def uk_certification_inputs(paths, *, overrides: Sequence[str] = ()):
         reference_record=paths.reference_record,
         release_id=cut.RELEASE_ID,
         release_cut_gate_json=paths.release_cut_gates,
-        certification_json=paths.certification,
-        # The conditioned supports the spine read, from which certification
+        verification_report_json=paths.verification_report,
+        # The conditioned supports the spine read, from which verification
         # recomputes the spine's area definition (microcosm#931).
         spine_supports={
             system: paths.input_file(
@@ -329,14 +368,15 @@ def uk_certification_inputs(paths, *, overrides: Sequence[str] = ()):
             )
             for system in SPINE_SUPPORT_FLAGS
         },
-        # The certification's Logbook row follows the build's own.
+        # The verification's Logbook row follows the build's own.
         logbook_prev_row_digest=logbook_row,
         overrides=tuple(overrides),
+        **({} if modes is None else {"modes": dict(modes)}),
     )
 
 
 def uk_assembly_argv(paths, *, allow_missing_staging: bool = False) -> list[str]:
-    """``tools/assemble_uk_release_dir.py``'s arguments: the certified build,
+    """``tools/assemble_uk_release_dir.py``'s arguments: the verified build,
     assembled into ``<build folder>/releases/<release>/``, with
     ``--allow-missing-staging`` if ``allow_missing_staging``."""
 
@@ -345,7 +385,7 @@ def uk_assembly_argv(paths, *, allow_missing_staging: bool = False) -> list[str]
     return [
         "--candidate-h5", str(paths.candidate_h5),
         "--spine-h5", str(paths.spine_h5),
-        "--certification-json", str(paths.certification),
+        "--verification-report-json", str(paths.verification_report),
         "--build-record-json", str(paths.build_record),
         "--diagnostics-json", str(paths.build_files / "calibration_diagnostics.json"),
         "--seam-gate-report",
@@ -358,7 +398,7 @@ def uk_assembly_argv(paths, *, allow_missing_staging: bool = False) -> list[str]
     ]  # fmt: skip
 
 
-def _certify_uk_release_cut(inputs) -> dict[str, Any]:
+def _verify_uk_release_cut(inputs) -> dict[str, Any]:
     from microcosm.build.uk_runtime.release_cut_certifier import (
         certify_uk_release_cut,
     )
@@ -376,7 +416,7 @@ def _assemble_uk_release(argv: list[str]) -> int:
 def _refuse_undelivered_staging(paths) -> None:
     """Refuse a UK build whose record shows its progress uploads never
     reached the staging repository: the assembly's build checks refuse it
-    without ``--allow-missing-staging``, so certification would be wasted."""
+    without ``--allow-missing-staging``, so verification would be wasted."""
 
     from microcosm.data.build_checks import staging_block_undelivered
 
@@ -388,41 +428,48 @@ def _refuse_undelivered_staging(paths) -> None:
             "(staging_delivery): the build's progress uploads never reached the "
             "staging repository, so it was never on the staging dashboard and "
             "the assembly's build checks refuse it. Build it again with staging "
-            "reaching its repository, or certify it with "
-            f"{ALLOW_MISSING_STAGING}, which the certification record and the "
+            "reaching its repository, or verify it with "
+            f"{ALLOW_MISSING_STAGING}, which the verification report and the "
             "build manifest list."
         )
 
 
-def certify_uk_build(
+def verify_uk_build(
     folder: Path,
     *,
     allow_missing_staging: bool = False,
-    certify: Callable[[Any], Mapping[str, Any]] = _certify_uk_release_cut,
+    modes: Mapping[str, str] | None = None,
+    verify: Callable[[Any], Mapping[str, Any]] = _verify_uk_release_cut,
     assemble: Callable[[list[str]], int] = _assemble_uk_release,
 ) -> None:
-    """Certify the UK build in ``folder``, then assemble its release folder.
+    """Verify the UK build in ``folder``, then, if every check group ran in
+    ``enforce`` mode and none failed, assemble its release folder.
 
-    ``allow_missing_staging`` goes to both: the certification record lists
-    it and the assembly's build checks take it, so the build manifest's
-    ``build_checks`` record lists it too. The certification's summary is
-    printed first and the assembly's last; ``tools/run_uk_cut.py`` reads the
-    last.
+    ``modes`` gives each check group its ``--checks`` mode, ``enforce`` for
+    both by default. ``allow_missing_staging`` goes to both steps: the
+    verification report lists it and the assembly's build checks take it,
+    so the build manifest's ``build_checks`` record lists it too. The
+    verification's summary is printed first and the assembly's last;
+    ``tools/run_uk_cut.py`` reads the last.
 
     Raises:
         SystemExit: Naming what refused the build. An existing release
             folder, calibration weights left in ``artifacts/`` by an earlier
             assembly, and without ``allow_missing_staging`` a build whose
-            progress uploads never arrived, are refused before certification
-            runs, since assembly refuses them. A build certification refuses
-            is not assembled, and the command fails if the assembly refuses
-            the build.
+            progress uploads never arrived, are refused before verification
+            runs, since assembly refuses them. A build whose enforced checks
+            failed is not assembled, and the command fails; so it does if the
+            assembly refuses the build. A build verified in ``report`` or
+            ``skip`` mode is not assembled, and the command succeeds.
     """
 
+    from microcosm.data.verification_report import CHECK_GROUPS
+
+    modes = dict(modes or dict.fromkeys(CHECK_GROUPS, "enforce"))
     paths = uk_cut_paths(folder)
     if paths.release_dir.exists() or paths.release_dir.is_symlink():
         raise SystemExit(
-            f"error: {paths.release_dir} already exists; certification assembles "
+            f"error: {paths.release_dir} already exists; verification assembles "
             "the release folder and refuses to write over one."
         )
     # tools/assemble_uk_release_dir.py writes the weights beside the dataset
@@ -435,22 +482,34 @@ def certify_uk_build(
             f"error: {weights} already exists; the assembly writes the "
             "calibration weights there and refuses to write over one, so move "
             "it aside, with assemble_summary.json and any earlier release "
-            "folder, to certify the build again."
+            "folder, to verify the build again."
         )
     if not allow_missing_staging:
         _refuse_undelivered_staging(paths)
-    inputs = uk_certification_inputs(
-        paths, overrides=[ALLOW_MISSING_STAGING] if allow_missing_staging else []
+    inputs = uk_verification_inputs(
+        paths,
+        overrides=[ALLOW_MISSING_STAGING] if allow_missing_staging else [],
+        modes=modes,
     )
-    certified = certify(inputs)
-    print(json.dumps(certified, indent=2, sort_keys=True), flush=True)
-    # The UK certification refuses a build whose checks did not all pass, and
-    # writes no record for it; a summary that does not say certified stops
-    # the command all the same.
-    if certified.get("certified") is not True:
+    verified = verify(inputs)
+    print(json.dumps(verified, indent=2, sort_keys=True), flush=True)
+    # The UK verification fails on a failed enforced check after writing its
+    # report; a report run, a skipped group, or a summary that does not say
+    # the build is verified for release leaves the build unassembled.
+    if verified.get("verified_for_release") is not True:
+        unenforced = sorted(group for group, mode in modes.items() if mode != "enforce")
+        if unenforced:
+            print(
+                f"The {', '.join(unenforced)} checks ran in "
+                f"{', '.join(sorted({modes[group] for group in unenforced}))} "
+                f"mode; the verification report is {paths.verification_report}, "
+                "and no release folder is assembled.",
+                file=sys.stderr,
+            )
+            return
         raise SystemExit(
-            f"error: the build is not certified (each part's check results: "
-            f"{json.dumps(certified.get('parts'), sort_keys=True)}), so no "
+            f"error: the build is not verified for release (each check group: "
+            f"{json.dumps(verified.get('groups'), sort_keys=True)}), so no "
             "release folder is assembled."
         )
     paths.release_dir.parent.mkdir(parents=True, exist_ok=True)
@@ -466,6 +525,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     options = _parser().parse_args(arguments)
     folder = options.build_folder
     if build_country(_read_build_record(folder), folder=folder) == "us":
+        if options.checks:
+            raise SystemExit(
+                f"error: {CHECKS_OPTION} applies to a UK build only, until US "
+                "builds write the verification report; a US build's checks run "
+                "as its certification runs them."
+            )
         certify_us_build(arguments)
         return 0
     given = [
@@ -478,7 +543,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"error: {', '.join(given)} apply to a US build only; {folder} holds "
             "a UK build."
         )
-    certify_uk_build(folder, allow_missing_staging=options.allow_missing_staging)
+    from microcosm.data.verification_report import (
+        VerificationReportError,
+        parse_checks_modes,
+    )
+
+    try:
+        modes = parse_checks_modes(options.checks or [])
+    except VerificationReportError as refused:
+        raise SystemExit("error: " + " ".join(refused.failures)) from refused
+    verify_uk_build(
+        folder, allow_missing_staging=options.allow_missing_staging, modes=modes
+    )
     return 0
 
 

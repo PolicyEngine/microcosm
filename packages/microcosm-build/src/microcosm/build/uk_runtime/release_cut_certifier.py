@@ -1,15 +1,24 @@
-"""Certify a calibrated UK national candidate for release.
+"""Verify a calibrated UK national candidate for release.
 
-The release-cut certification producer (microcosm#757 item B5), moved here
-from ``tools/certify_uk_release_cut.py`` and run by ``tools/certify_build.py``
-on a UK build folder: runs the 18 declared national preflight/terminal gates
-over the calibrated candidate — the executable home the June driver's
-retirement left empty — then composes the multi-part certification over the
-spine build's battery report, the calibration seam's battery report, and the
-fresh release-cut report. The parts must union to the full declared
-gate-entry set with no gap and no overlap beyond the declared shared ids,
-each recorded by its SHA-256, over one closed identity join (spine report ->
-sidecar -> build record -> diagnostics -> candidate bytes). The spine's
+The release-cut verification (microcosm#757 item B5), run by
+``tools/verify_build.py`` on a UK build folder: runs the 18 declared national
+preflight/terminal gates over the calibrated candidate — the executable home
+the June driver's retirement left empty — then composes the verification
+report over the spine build's battery report, the calibration seam's battery
+report, and the fresh release-cut report. The parts must union to the full
+declared gate-entry set with no gap and no overlap beyond the declared
+shared ids, each recorded by its SHA-256, over one closed identity join
+(spine report -> sidecar -> build record -> diagnostics -> candidate bytes).
+
+Each check group runs under its ``--checks`` mode
+(``UKReleaseCutCertificationInputs.modes``). ``enforce`` runs the build
+group's release-time checks and stops at a phase whose blocking checks fail;
+the verification report is written all the same, records the ``failed``
+verdict, and the command then fails. ``report`` runs both phases whatever
+fails and records every result. ``skip`` runs none of the group's checks,
+reads none of its reports and records each check ``skipped``. A build may be
+published only after every group ran in ``enforce`` mode and none failed
+(``verified_for_release`` in :mod:`microcosm.data.verification_report`). The spine's
 build sidecar must be the one the build record's digest names, and its
 geography binding a release's: one geographic clone, the areas drawn on the
 conditioned supports sources.yaml registers, under the definition those
@@ -32,21 +41,24 @@ ready-reckoner changes scored on the candidate by
 ``tools/validate_uk_reforms.py``) is missing or incomplete, before any gate
 runs, and records the file's digest.
 
-The certification is the shared record ``release_certification.json``
-(:func:`microcosm.build.uk_runtime.release_certification.compose_uk_release_certification`).
-It names the commit that certified the build, which must be a clean
+The record is the verification report ``verification_report.json``
+(:func:`microcosm.build.uk_runtime.release_certification.compose_uk_verification_report`),
+which replaces the ``release_certification.json`` of tracker task 7b · 6.
+It names the commit that verified the build, which must be a clean
 checkout, the commit that built it and the paths changed between the two;
 both are read before any check runs.
 
-Every certification attempt records one Logbook row, under the pipeline
+Every verification attempt records one Logbook row, under the pipeline
 ``UK_RELEASE_CUT_CERTIFICATION_PIPELINE``, in a ``logbook-spool/`` folder
-beside the record: a successful attempt as ``certified``, a failed one as
-``failed`` (``discarded`` when interrupted) with an error report in
-``logbook-receipts/``.
+beside the report: an attempt that verified the build for release as
+``certified``, one in ``report`` or ``skip`` mode as ``iterating``, and a
+failed one as ``failed`` (``discarded`` when interrupted) with an error
+report in ``logbook-receipts/``.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import re
@@ -54,9 +66,10 @@ import subprocess
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
+from microcosm.build.gate_battery import GateBatteryBlockedError
 from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
 from microcosm.build.logbook_adoption import (
     AttemptState,
@@ -97,7 +110,7 @@ from microcosm.build.uk_runtime.reference_surface import load_uk_reference_surfa
 from microcosm.build.uk_runtime.release_certification import (
     UKReleaseCertificationError,
     _verify_spine_geography,
-    compose_uk_release_certification,
+    compose_uk_verification_report,
     rehydrate_uk_fit_weight_records,
     run_uk_release_cut_battery,
     uk_reform_validation_record,
@@ -116,6 +129,11 @@ from microcosm.build.uk_runtime.weight_year import uk_solve_year_frame
 from microcosm.build.uk_runtime.weighted_integrity import (
     exclusion_evaluation_date,
     load_uk_input_mass_reference,
+)
+from microcosm.data.verification_report import (
+    CHECK_GROUPS,
+    CHECKS_MODES,
+    verified_for_release,
 )
 
 __all__ = [
@@ -145,9 +163,9 @@ _LOCAL_COMPILE_PARITY_PERIOD = 2025
 
 @dataclass(frozen=True)
 class UKReleaseCutCertificationInputs:
-    """Everything one UK release-cut certification reads and writes.
+    """Everything one UK release-cut verification reads and writes.
 
-    ``tools/certify_build.py`` derives each from a UK build folder. The
+    ``tools/verify_build.py`` derives each from a UK build folder. The
     spine's three conditioned supports, ``spine_supports``, are keyed by
     their system (``spine_build.SPINE_SUPPORT_FLAGS``); the certifier
     recomputes the spine's area definition from them (microcosm#931).
@@ -156,7 +174,10 @@ class UKReleaseCutCertificationInputs:
     commit certifies the build. ``overrides`` are the overrides of the build
     checks the certification was given, which its record lists.
     ``reform_validation`` is the candidate's reform validation, which
-    ``tools/validate_uk_reforms.py`` writes.
+    ``tools/validate_uk_reforms.py`` writes. ``modes`` gives each check
+    group its ``--checks`` mode (``parse_checks_modes`` in
+    :mod:`microcosm.data.verification_report`), ``enforce`` for both by
+    default; the report is written to ``verification_report_json``.
     """
 
     candidate_h5: Path
@@ -177,11 +198,14 @@ class UKReleaseCutCertificationInputs:
     reference_record: Path
     release_id: str
     release_cut_gate_json: Path
-    certification_json: Path
+    verification_report_json: Path
     spine_supports: Mapping[str, Path]
     logbook_prev_row_digest: str | None = None
     repository: Path = REPOSITORY
     overrides: tuple[str, ...] = ()
+    modes: Mapping[str, str] = dataclasses.field(
+        default_factory=lambda: dict.fromkeys(CHECK_GROUPS, "enforce")
+    )
 
 
 def _ledger_facts_size(path: Path) -> int:
@@ -194,12 +218,14 @@ def _ledger_facts_size(path: Path) -> int:
 def certify_uk_release_cut(
     inputs: UKReleaseCutCertificationInputs,
 ) -> dict[str, object]:
-    """Certify the candidate ``inputs`` names, write its record and return a
-    summary of the certification.
+    """Verify the candidate ``inputs`` names, write its verification report
+    and return a summary of it.
 
     Raises:
-        SystemExit: Naming the check that refused the candidate. The
-            attempt's Logbook row and error report are written first.
+        SystemExit: Naming what refused the candidate, or, in ``enforce``
+            mode, the checks that failed, after the verification report
+            recording them is written. The attempt's Logbook row and error
+            report are written first.
     """
 
     _refuse_malformed_inputs(inputs)
@@ -241,13 +267,13 @@ def certify_uk_release_cut(
         phases_reached=["attempt_started"],
         gate_verdicts={},
     )
-    spool_dir = inputs.certification_json.parent / "logbook-spool"
+    spool_dir = inputs.verification_report_json.parent / "logbook-spool"
     try:
         summary = _run(inputs, state, certifying_commit=code_pin)
     except BaseException as error:
         error_path = write_error_receipt(
             error_receipt_path(
-                inputs.certification_json.parent / "logbook-receipts",
+                inputs.verification_report_json.parent / "logbook-receipts",
                 build_id=state.build_id,
             ),
             state=state,
@@ -275,7 +301,7 @@ def certify_uk_release_cut(
         )
         raise
     state.artifact_location = local_artifact_reference(
-        inputs.certification_json, repository_hint=inputs.repository
+        inputs.verification_report_json, repository_hint=inputs.repository
     )
     record_terminal_attempt(
         state=state,
@@ -285,7 +311,9 @@ def certify_uk_release_cut(
         rung="f100",
         seed=None,
         code_pin=code_pin,
-        disposition="certified",
+        # A report or skip run verifies nothing for release: a step on the
+        # way, as an unpublished build's attempts are.
+        disposition="certified" if summary["verified_for_release"] else "iterating",
         predecessor=predecessor,
         spool_dir=spool_dir,
     )
@@ -303,6 +331,13 @@ def _refuse_malformed_inputs(inputs: UKReleaseCutCertificationInputs) -> None:
     ):
         if not _SHA256.fullmatch(str(getattr(inputs, field))):
             raise SystemExit(f"error: {field} must be a 64-character lowercase sha256.")
+    if sorted(inputs.modes) != sorted(CHECK_GROUPS) or not all(
+        mode in CHECKS_MODES for mode in inputs.modes.values()
+    ):
+        raise SystemExit(
+            f"error: modes must give each of {list(CHECK_GROUPS)} one of "
+            f"{list(CHECKS_MODES)}; got {dict(inputs.modes)!r}."
+        )
     if inputs.logbook_prev_row_digest is not None and not _SHA256.fullmatch(
         inputs.logbook_prev_row_digest
     ):
@@ -318,7 +353,7 @@ def _refuse_malformed_inputs(inputs: UKReleaseCutCertificationInputs) -> None:
             "build_record_json",
             "seam_gate_report",
             "release_cut_gate_json",
-            "certification_json",
+            "verification_report_json",
             "score_receipt",
             "reform_validation",
             "reference_record",
@@ -634,6 +669,114 @@ def _run(
     )
     append_phase(state, "inputs_bound")
 
+    modes = dict(inputs.modes)
+    evaluated_on = exclusion_evaluation_date(None)
+    blocked: GateBatteryBlockedError | None = None
+    if modes["build"] != "skip":
+        try:
+            _run_release_cut_checks(
+                inputs,
+                state,
+                diagnostics=diagnostics,
+                diagnostics_sha=diagnostics_sha,
+                sidecar=sidecar,
+                evaluated_on=evaluated_on,
+                enforce=modes["build"] == "enforce",
+            )
+        except GateBatteryBlockedError as stopped:
+            # Enforce mode: the finished report of the blocked phase is on
+            # disk, and the verification report records its failed checks.
+            blocked = stopped
+        append_phase(state, "release_cut_gates_evaluated")
+        report = json.loads(inputs.release_cut_gate_json.read_text(encoding="utf-8"))
+        for gate_id, payload in report["gates"].items():
+            state.gate_verdicts[gate_id] = {
+                "verdict": payload["status"],
+                "receipt": (
+                    f"local://{inputs.release_cut_gate_json.name}#/gates/{gate_id}"
+                ),
+            }
+
+    verification = compose_uk_verification_report(
+        release_id=inputs.release_id,
+        candidate_name=inputs.candidate_name,
+        candidate_path=inputs.candidate_h5,
+        candidate_sha256=inputs.candidate_sha256,
+        spine_sha256=inputs.spine_sha256,
+        spine_report_path=spine_report_path,
+        seam_report_path=inputs.seam_gate_report,
+        release_cut_report_path=inputs.release_cut_gate_json,
+        spine_sidecar=sidecar,
+        build_record=build_record,
+        build_record_sha256=hashlib.sha256(build_record_bytes).hexdigest(),
+        code=code,
+        build_commit=str(build_commit),
+        changed_since_build=changed_since_build,
+        score_receipt_path=inputs.score_receipt,
+        reform_validation_path=inputs.reform_validation,
+        reference_record=json.loads(inputs.reference_record.read_text()),
+        exclusions_evaluated_on=evaluated_on,
+        report_path=inputs.verification_report_json,
+        modes=modes,
+        overrides=inputs.overrides,
+    )
+    append_phase(state, "verification_report_written")
+    failed = sorted(
+        group
+        for group, entry in verification["groups"].items()
+        if entry["mode"] == "enforce" and entry["verdict"] == "failed"
+    )
+    if failed:
+        failing = sorted(
+            check_id
+            for check_id, result in verification["results"].items()
+            if result["group"] in failed
+            and result["criticality"] == "release_blocking"
+            and result["status"] not in ("passed", "not_applicable")
+        )
+        stopped_at = f" at phase {blocked.phase!r}" if blocked is not None else ""
+        raise SystemExit(
+            f"error: the {', '.join(failed)} checks failed{stopped_at}: "
+            f"{failing}. The verification report "
+            f"{inputs.verification_report_json} records every result; no "
+            "release folder is assembled."
+        )
+    return {
+        "verification_report_json": str(inputs.verification_report_json),
+        "verification_report_sha256": hashlib.sha256(
+            inputs.verification_report_json.read_bytes()
+        ).hexdigest(),
+        "release_cut_gate_json": (
+            str(inputs.release_cut_gate_json) if modes["build"] != "skip" else None
+        ),
+        "release": verification["release"],
+        "build": verification["build"],
+        "groups": verification["groups"],
+        "verified_for_release": verified_for_release(verification),
+        "parts": {
+            name: part["statuses"] for name, part in verification["uk"]["parts"].items()
+        },
+    }
+
+
+def _run_release_cut_checks(
+    inputs: UKReleaseCutCertificationInputs,
+    state: AttemptState,
+    *,
+    diagnostics: Mapping[str, object],
+    diagnostics_sha: str,
+    sidecar: Mapping[str, object],
+    evaluated_on: date,
+    enforce: bool,
+) -> None:
+    """Compile the targets the release-time checks compare with, and run
+    them over the candidate, writing ``inputs.release_cut_gate_json``.
+
+    Raises:
+        GateBatteryBlockedError: With ``enforce``, a phase's blocking checks
+            failed; the report is written first.
+    """
+
     artifact = load_ledger_consumer_artifact(
         inputs.ledger_facts,
         expected_facts_sha256=inputs.ledger_facts_sha256,
@@ -682,7 +825,6 @@ def _run(
     reference_compiled, _line_receipt = uk_registry_on_calibration_line(
         reference_compiled, line="national"
     )
-    evaluated_on = exclusion_evaluation_date(None)
     exclusions = load_uk_calibration_measure_exclusions()
     reference_registry, _receipt = apply_uk_calibration_measure_exclusions(
         reference_compiled, exclusions, now=evaluated_on
@@ -716,7 +858,7 @@ def _run(
         diagnostics_targets=diagnostics["targets"],
         reference_registry=reference_registry,
     )
-    report = run_uk_release_cut_battery(
+    run_uk_release_cut_battery(
         frame,
         report_path=inputs.release_cut_gate_json,
         release_id=inputs.release_id,
@@ -733,53 +875,8 @@ def _run(
         reference_surface=reference_surface,
         exclusions_evaluated_on=evaluated_on,
         spine_frame=spine_frame,
+        enforce=enforce,
     )
-    append_phase(state, "release_cut_gates_evaluated")
-    for gate_id, payload in report["gates"].items():
-        state.gate_verdicts[gate_id] = {
-            "verdict": payload["status"],
-            "receipt": (
-                f"local://{inputs.release_cut_gate_json.name}#/gates/{gate_id}"
-            ),
-        }
-
-    certification = compose_uk_release_certification(
-        release_id=inputs.release_id,
-        candidate_name=inputs.candidate_name,
-        candidate_path=inputs.candidate_h5,
-        candidate_sha256=inputs.candidate_sha256,
-        spine_sha256=inputs.spine_sha256,
-        spine_report_path=spine_report_path,
-        seam_report_path=inputs.seam_gate_report,
-        release_cut_report_path=inputs.release_cut_gate_json,
-        spine_sidecar=sidecar,
-        build_record=build_record,
-        build_record_sha256=hashlib.sha256(build_record_bytes).hexdigest(),
-        code=code,
-        build_commit=str(build_commit),
-        changed_since_build=changed_since_build,
-        score_receipt_path=inputs.score_receipt,
-        reform_validation_path=inputs.reform_validation,
-        reference_record=json.loads(inputs.reference_record.read_text()),
-        exclusions_evaluated_on=evaluated_on,
-        certification_path=inputs.certification_json,
-        overrides=inputs.overrides,
-    )
-    append_phase(state, "certification_written")
-    return {
-        "certification_json": str(inputs.certification_json),
-        "certification_sha256": hashlib.sha256(
-            inputs.certification_json.read_bytes()
-        ).hexdigest(),
-        "release_cut_gate_json": str(inputs.release_cut_gate_json),
-        "release": certification["release"],
-        "build": certification["build"],
-        "certified": certification["certified"],
-        "parts": {
-            name: part["statuses"]
-            for name, part in certification["uk"]["parts"].items()
-        },
-    }
 
 
 def _national_reference_record(inputs: UKReleaseCutCertificationInputs) -> dict:

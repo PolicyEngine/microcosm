@@ -11,10 +11,13 @@ every later step reads that record and re-checks the file's SHA-256 against
 it; none re-resolves, so a promotion while a cut runs cannot split its
 reference. Each check that uses the reference names it in its own output.
 
-The fetch reads a build's certification by its fields: a national build's
-``release_certification.json`` must be shippable, certify this release and
-name this file's SHA-256, and a dense build's ``gate_summary.json`` must
-report every gate passed. Signature fields, which builds published before
+The fetch reads a build's record by its fields: a national build's
+``verification_report.json`` must show every check group verified in
+``enforce`` mode, for this release and this file's SHA-256 (a build
+certified before the report existed carries ``release_certification.json``,
+which must be shippable, certify this release and name this file's
+SHA-256), and a dense build's ``gate_summary.json`` must report every gate
+passed. Signature fields, which builds published before
 the certification dropped them still carry, are not read. The publication
 that made the build current ran the release contract over the whole
 directory. ``releases.json`` itself never names a withdrawn build as
@@ -37,6 +40,10 @@ from microcosm.build.uk_runtime.release_identity import (
     UK_NATIONAL_RELEASE_ID,
 )
 from microcosm.data.release_certification import RELEASE_CERTIFICATION_KIND
+from microcosm.data.verification_report import (
+    VERIFICATION_REPORT_KIND,
+    verified_for_release,
+)
 
 __all__ = [
     "UK_CUT_REFERENCE_KIND",
@@ -85,11 +92,19 @@ UK_NATIONAL_SINCE_BASELINE_ORIGIN = (
     f"{UK_NATIONAL_RELEASE_ID}@uk-frs-calibration-attempt-20261107T020434Z-eeb6093e"
 )
 
-#: Each line's registry variant and the build evidence its fetch reads.
+#: Each line's registry variant and the build evidence its fetch reads, by
+#: the key the build's release manifest lists it under.
 UK_CUT_REFERENCE_RELEASES: Mapping[str, tuple[str, str]] = {
-    UK_NATIONAL_RELEASE_ID: ("compact", "release_certification"),
+    UK_NATIONAL_RELEASE_ID: ("compact", "verification_report"),
     UK_DENSE_RELEASE_ID: ("dense", "gate_summary"),
 }
+#: The key a build published before its line's evidence key existed lists
+#: that evidence under instead: a national build certified before the
+#: verification report (tracker task 7b · 10).
+_OLDER_EVIDENCE_KEYS: Mapping[str, tuple[str, ...]] = {
+    "verification_report": ("release_certification",),
+}
+_NATIONAL_RECORD_KEYS = frozenset({"verification_report", "release_certification"})
 _REGISTRY_YEAR = 2025
 
 _HubDownload = Callable[..., str]
@@ -262,18 +277,45 @@ def _line(release: str) -> tuple[str, str]:
 
 
 def _check_national_certification(
-    payload: object, *, release: str, build: str, dataset_sha256: str
+    payload: object,
+    *,
+    release: str,
+    build: str,
+    dataset_sha256: str,
+    filename: str = "release_certification.json",
 ) -> None:
-    """A UK build is compared only with a national build certified for its
-    dataset.
+    """A UK build is compared only with a national build verified, or
+    certified, for its dataset.
 
-    The build carries the shared certification record (tracker task 7b · 6)
-    or, if it was certified before that record existed, a UK certification.
+    The build carries the verification report (tracker task 7b · 10) or, if
+    it was certified before that report existed, the shared certification
+    record (tracker task 7b · 6) or a UK certification. ``filename`` names
+    the file in messages.
     """
 
-    where = f"release_certification.json of {release}@{build}"
+    where = f"{filename} of {release}@{build}"
     if not isinstance(payload, Mapping):
         raise ValueError(f"The {where} is not a JSON object.")
+    if payload.get("kind") == VERIFICATION_REPORT_KIND:
+        if payload.get("country") != "uk":
+            raise ValueError(
+                f"The {where} verifies a build of another country "
+                f"({payload.get('country')!r})."
+            )
+        if payload.get("release") != release:
+            raise ValueError(f"The {where} verifies another release.")
+        if not verified_for_release(payload):
+            raise ValueError(
+                f"The current build {release}@{build} is not verified for "
+                "release; a UK build is compared only with a build whose every "
+                "check group passed in enforce mode."
+            )
+        dataset = payload.get("dataset")
+        if not isinstance(dataset, Mapping) or dataset.get("sha256") != dataset_sha256:
+            raise ValueError(
+                f"The {where} verifies another file than the build's dataset."
+            )
+        return
     if payload.get("kind") == RELEASE_CERTIFICATION_KIND:
         if payload.get("country") != "uk":
             raise ValueError(
@@ -355,21 +397,26 @@ def _checked_evidence(
     evidence_key: str,
     hub_download: _HubDownload | None,
 ) -> dict[str, str]:
-    from microcosm.data.loader import download_build_file
+    from microcosm.data.loader import download_first_build_file
 
-    path = download_build_file(certified, evidence_key, hub_download=hub_download)
+    evidence_key, path = download_first_build_file(
+        certified,
+        (evidence_key, *_OLDER_EVIDENCE_KEYS.get(evidence_key, ())),
+        hub_download=hub_download,
+    )
     try:
         payload = json.loads(path.read_text())
     except (OSError, ValueError) as exc:
         raise ValueError(
             f"Could not read {path.name} of {release}@{certified.build}: {exc}."
         ) from exc
-    if evidence_key == "release_certification":
+    if evidence_key in _NATIONAL_RECORD_KEYS:
         _check_national_certification(
             payload,
             release=release,
             build=certified.build,
             dataset_sha256=certified.artifact_sha256,
+            filename=path.name,
         )
     else:
         _check_dense_gate_summary(payload, release=release, build=certified.build)
@@ -782,13 +829,17 @@ def uk_cut_reference_chain(
 
 
 def _recorded_since_baseline(certification: object) -> object:
-    """The change since the baseline a reference's certification records:
-    in the shared record's UK part (``uk.since_baseline``, tracker task
-    7b · 6), or at the top of a certification made before that record."""
+    """The change since the baseline a reference's record records: in the
+    UK part (``uk.since_baseline``) of the verification report (tracker task
+    7b · 10) or of the shared record (tracker task 7b · 6), or at the top of
+    a certification made before that record."""
 
     if not isinstance(certification, Mapping):
         return None
-    if certification.get("kind") == RELEASE_CERTIFICATION_KIND:
+    if certification.get("kind") in (
+        VERIFICATION_REPORT_KIND,
+        RELEASE_CERTIFICATION_KIND,
+    ):
         uk_part = certification.get("uk")
         return uk_part.get("since_baseline") if isinstance(uk_part, Mapping) else None
     return certification.get("since_baseline")

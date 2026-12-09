@@ -71,7 +71,12 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Protocol
 
-from microcosm.build.country_spec import CountrySpec, GateSelectionSpec, GatesManifest
+from microcosm.build.country_spec import (
+    DEFAULT_GATE_GROUP,
+    CountrySpec,
+    GateSelectionSpec,
+    GatesManifest,
+)
 from microcosm.build.gates import (
     GateResult,
     column_implication_gate,
@@ -103,6 +108,8 @@ __all__ = [
     "evaluate_phase",
     "gate_phase_report_from_payload",
     "gate_phase_report_payload",
+    "gates_manifest_sha256",
+    "gates_policy_sha256",
     "scoped_gate_manifest",
 ]
 
@@ -168,6 +175,15 @@ def _json_safe(value: object) -> object:
     return repr(value)
 
 
+def _group_payload(entry: GateSelectionSpec) -> dict[str, str]:
+    """An entry's group as the manifest's digests carry it: nothing for the
+    default group (``DEFAULT_GATE_GROUP`` in :mod:`microcosm.build.country_spec`),
+    so a manifest whose checks are all build checks keeps the digests and the
+    graph-node parameters it had before groups existed."""
+
+    return {} if entry.group == DEFAULT_GATE_GROUP else {"group": entry.group}
+
+
 def _gates_manifest_payload(gates: GatesManifest) -> dict[str, object]:
     """Project the exact evaluated manifest into canonical JSON data."""
 
@@ -182,6 +198,10 @@ def _gates_manifest_payload(gates: GatesManifest) -> dict[str, object]:
                 "gate": entry.gate,
                 "phase": entry.phase,
                 "criticality": entry.criticality,
+                # Present only for a group other than the default, as
+                # evidence_absent_blocks below: a manifest of build checks
+                # keeps the digests it had before groups existed.
+                **_group_payload(entry),
                 "parameters": _json_safe(entry.parameters),
                 "not_applicable": entry.not_applicable,
                 # Present iff armed: a true flag must ride the policy hash,
@@ -197,6 +217,44 @@ def _gates_manifest_payload(gates: GatesManifest) -> dict[str, object]:
             for entry in gates.gates
         ],
     }
+
+
+def gates_manifest_sha256(gates: GatesManifest) -> str:
+    """The digest of the manifest a check report attests
+    (``gates_manifest_sha256``): :func:`_gates_manifest_payload`, notes
+    included."""
+
+    return _canonical_sha256(_gates_manifest_payload(gates))
+
+
+def gates_policy_sha256(gates: GatesManifest) -> str:
+    """The digest of the manifest's declared check policy a check report
+    attests (``policy_sha256``): each entry's id, check, phase, blocking
+    setting, group when not the default, parameters, exemption and
+    ``evidence_absent_blocks`` when set, without notes, in id order."""
+
+    return _canonical_sha256(
+        [
+            {
+                "id": entry.id,
+                "gate": entry.gate,
+                "phase": entry.phase,
+                "criticality": entry.criticality,
+                **_group_payload(entry),
+                "parameters": _json_safe(dict(entry.parameters)),
+                "not_applicable": entry.not_applicable,
+                # Enforcement policy rides the policy hash when armed;
+                # the false default stays out so unflagged entries keep
+                # their digest.
+                **(
+                    {"evidence_absent_blocks": True}
+                    if entry.evidence_absent_blocks
+                    else {}
+                ),
+            }
+            for entry in sorted(gates.gates, key=lambda e: e.id)
+        ]
+    )
 
 
 def _gates_binding_payload(gates: GatesManifest) -> dict[str, object]:
@@ -1693,27 +1751,7 @@ class GateBatteryRun:
                 yield GateOutcome(entry=entry, status=GateStatus.UNREACHED)
 
     def _policy_sha256(self) -> str:
-        return _canonical_sha256(
-            [
-                {
-                    "id": entry.id,
-                    "gate": entry.gate,
-                    "phase": entry.phase,
-                    "criticality": entry.criticality,
-                    "parameters": _json_safe(dict(entry.parameters)),
-                    "not_applicable": entry.not_applicable,
-                    # Enforcement policy rides the policy hash when armed;
-                    # the false default stays out so unflagged entries keep
-                    # their digest.
-                    **(
-                        {"evidence_absent_blocks": True}
-                        if entry.evidence_absent_blocks
-                        else {}
-                    ),
-                }
-                for entry in sorted(self._gates.gates, key=lambda e: e.id)
-            ]
-        )
+        return gates_policy_sha256(self._gates)
 
     def report_payload(self) -> dict[str, object]:
         """The full schema-4 report with its attestation (schema 7)."""

@@ -1,7 +1,7 @@
 """The checks a build runs on its finished release directory.
 
 A build's last step calls :func:`complete_build_checks` once both manifests
-are written: US certification (``tools/certify_build.py``), the UK
+are written: US certification (``tools/verify_build.py``), the UK
 national and dense assemblers, the US annual assembler, the US local-area
 builder's package stage and the spec-driven assembler (BE's). It refuses a
 reform validation that skipped its out-of-sample reforms and progress uploads

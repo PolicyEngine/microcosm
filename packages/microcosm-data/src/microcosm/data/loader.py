@@ -22,7 +22,7 @@ import importlib
 import json
 import re
 import warnings
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from importlib import metadata
 from pathlib import Path
@@ -54,6 +54,7 @@ __all__ = [
     "latest_year",
     "download",
     "download_build_file",
+    "download_first_build_file",
     "download_certified",
     "load",
     "resolve_certified",
@@ -656,6 +657,26 @@ def download_build_file(
         ValueError: If ``certified`` names no build, the manifest declares no
             such artifact, or its digest differs.
     """
+    return download_first_build_file(certified, (key,), hub_download=hub_download)[1]
+
+
+def download_first_build_file(
+    certified: CertifiedRelease,
+    keys: Sequence[str],
+    *,
+    hub_download: _HubDownload | None = None,
+) -> tuple[str, Path]:
+    """Download the first of ``keys`` a build's release manifest declares,
+    SHA-verified, and return that key with the file's path.
+
+    For a file a build lists under one key or, for builds published before
+    that key existed, under an older one: a UK national build's
+    ``verification_report`` or ``release_certification``.
+
+    Raises:
+        ValueError: If ``certified`` names no build, the manifest declares
+            none of ``keys``, or the file's digest differs.
+    """
     if certified.build is None:
         raise ValueError(
             f"The record of release {certified.release_id!r} names no build; "
@@ -678,12 +699,17 @@ def download_build_file(
     artifacts = _required_mapping(
         manifest, "artifacts", release_id=certified.release_id
     )
-    artifact = artifacts.get(key)
-    if not isinstance(artifact, Mapping):
+    key = next(
+        (listed for listed in keys if isinstance(artifacts.get(listed), Mapping)),
+        None,
+    )
+    if key is None:
+        named = repr(keys[0]) if len(keys) == 1 else f"of {list(keys)!r}"
         raise ValueError(
             f"Build {certified.build!r} of release {certified.release_id!r} "
-            f"declares no artifact {key!r}."
+            f"declares no artifact {named}."
         )
+    artifact = artifacts[key]
     name = artifact.get("path")
     expected = artifact.get("sha256")
     if not isinstance(name, str) or not name or "/" in name:
@@ -707,7 +733,7 @@ def download_build_file(
             f"sha256 verification failed for build {certified.build!r} artifact "
             f"{key!r}: expected {expected.lower()}; observed {observed}."
         )
-    return path
+    return key, path
 
 
 def _dataset_class(spec: DatasetSpec):

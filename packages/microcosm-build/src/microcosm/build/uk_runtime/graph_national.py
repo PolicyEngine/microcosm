@@ -1746,7 +1746,7 @@ def national_build_record(
 ) -> dict[str, object]:
     """The seam-shaped ``build_record.json`` the release-cut certifier reads.
 
-    ``certification_path`` is where certification writes its record: the
+    ``certification_path`` is where verification writes its report: the
     build folder's ``build/`` (``national_build_folder``).
     """
 
@@ -1770,7 +1770,7 @@ def national_build_record(
         # the release-cut certification's, produced over this record.
         "certification": {
             "expected_artifact": str(certification_path),
-            "producer": "tools/certify_build.py",
+            "producer": "tools/verify_build.py",
         },
         "artifacts": {k: dict(v) for k, v in artifacts.items()},
         "graph": dict(graph),

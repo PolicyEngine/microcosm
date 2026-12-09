@@ -3,7 +3,7 @@
 The release step for a country whose builds run through the spec-driven
 transport command (:mod:`microcosm.build.transport.cli`), as
 ``tools/assemble_uk_release_dir.py`` is for the UK national release and
-``tools/certify_build.py`` for the US national one (tracker
+``tools/verify_build.py`` for the US national one (tracker
 5b · 13). Like them it reads the build's own outputs, here what the transport
 command wrote under ``--out``:
 

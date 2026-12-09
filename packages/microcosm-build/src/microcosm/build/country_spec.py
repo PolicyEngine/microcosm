@@ -63,7 +63,9 @@ from microcosm.frame import Frame
 __all__ = [
     "ALLOWED_GATE_FUNCTIONS",
     "ALLOWED_GATE_CRITICALITIES",
+    "ALLOWED_GATE_GROUPS",
     "ALLOWED_GATE_PHASES",
+    "DEFAULT_GATE_GROUP",
     "ALLOWED_GEOGRAPHY_SPINE_METHODS",
     "ALLOWED_COUNTRY_RESOURCE_KINDS",
     "CountrySpec",
@@ -166,6 +168,19 @@ ALLOWED_GATE_FUNCTIONS = frozenset(
 
 ALLOWED_GATE_CRITICALITIES = frozenset({"release_blocking", "diagnostic"})
 
+#: The groups a check belongs to (``group`` in ``gates.json``): ``build``
+#: checks run before a build may be published, ``promotion`` checks before a
+#: published build becomes its release's current build. The verification
+#: command sets each group's mode (``--checks``; ``CHECK_GROUPS`` in
+#: :mod:`microcosm.data.verification_report`).
+ALLOWED_GATE_GROUPS = frozenset({"build", "promotion"})
+#: The group of an entry a manifest payload carries without one. A committed
+#: ``gates.json`` declares every entry's group; the payload the check runner
+#: writes into its digests and graph nodes leaves this default out, as it
+#: leaves out a false ``evidence_absent_blocks``, so a manifest whose checks
+#: are all ``build`` checks keeps the digests it had before groups existed.
+DEFAULT_GATE_GROUP = "build"
+
 #: The complete key vocabulary of one ``gates.json`` gate entry. Entries are
 #: validated closed-world: an unknown key is refused rather than ignored,
 #: because a silently dropped key (a typo'd ``parameters``, a speculative
@@ -177,6 +192,7 @@ _GATE_ENTRY_KEYS = frozenset(
         "gate",
         "phase",
         "criticality",
+        "group",
         "parameters",
         "not_applicable",
         "evidence_absent_blocks",
@@ -479,6 +495,10 @@ class GateSelectionSpec:
             published connection share); a synthetic smoke build records its
             failure but does not block on it, because a synthetic fixture is
             not the population the facts describe. Every other posture blocks.
+        group: The check's group, from :data:`ALLOWED_GATE_GROUPS`. A
+            committed ``gates.json`` declares it on every entry; it does not
+            change how the check runs, only which ``--checks`` mode of the
+            verification command applies to it.
     """
 
     id: str
@@ -490,8 +510,14 @@ class GateSelectionSpec:
     evidence_absent_blocks: bool = False
     population_fact_check: bool = False
     notes: str = ""
+    group: str = DEFAULT_GATE_GROUP
 
     def __post_init__(self) -> None:
+        if self.group not in ALLOWED_GATE_GROUPS:
+            raise ValueError(
+                f"GateSelectionSpec group must be one of "
+                f"{sorted(ALLOWED_GATE_GROUPS)}, got {self.group!r}."
+            )
         if not isinstance(self.parameters, Mapping):
             raise TypeError(
                 "GateSelectionSpec parameters must be a mapping, got "
@@ -516,7 +542,17 @@ class GateSelectionSpec:
         )
 
     @classmethod
-    def from_mapping(cls, raw: Mapping[str, Any]) -> GateSelectionSpec:
+    def from_mapping(
+        cls, raw: Mapping[str, Any], *, require_group: bool = False
+    ) -> GateSelectionSpec:
+        """One entry, from a committed ``gates.json`` or a manifest payload.
+
+        ``require_group`` refuses an entry that declares no ``group``, as a
+        committed ``gates.json`` must; without it an entry without one is in
+        :data:`DEFAULT_GATE_GROUP`, as the payloads the check runner writes
+        leave that group out.
+        """
+
         raw = _require_mapping(raw, context="gates.json gate entry")
         unknown = sorted(set(raw) - _GATE_ENTRY_KEYS)
         if unknown:
@@ -560,6 +596,21 @@ class GateSelectionSpec:
                 f"gate {gate_id!r}: criticality must be one of "
                 f"{sorted(ALLOWED_GATE_CRITICALITIES)}, got {criticality!r}."
             )
+        if "group" in raw:
+            group = raw["group"]
+            if group not in ALLOWED_GATE_GROUPS:
+                raise ValueError(
+                    f"gate {gate_id!r}: group must be one of "
+                    f"{sorted(ALLOWED_GATE_GROUPS)}, got {group!r}."
+                )
+        elif require_group:
+            raise ValueError(
+                f"gate {gate_id!r}: group must be declared, one of "
+                f"{sorted(ALLOWED_GATE_GROUPS)}; a committed gates.json names "
+                "each check's group."
+            )
+        else:
+            group = DEFAULT_GATE_GROUP
         parameters = raw.get("parameters", {})
         if not isinstance(parameters, Mapping):
             raise ValueError(f"gate {gate_id!r}: parameters must be a JSON object.")
@@ -604,6 +655,7 @@ class GateSelectionSpec:
             evidence_absent_blocks=evidence_absent_blocks,
             population_fact_check=population_fact_check,
             notes=str(raw.get("notes", "")),
+            group=group,
         )
 
 
@@ -633,8 +685,20 @@ class GatesManifest:
 
     @classmethod
     def from_mapping(
-        cls, raw: Mapping[str, Any], *, country: str | None = None
+        cls,
+        raw: Mapping[str, Any],
+        *,
+        country: str | None = None,
+        require_group: bool = False,
     ) -> GatesManifest:
+        """A manifest, from a committed ``gates.json`` or a manifest payload.
+
+        ``require_group`` refuses an entry without a ``group``
+        (:meth:`GateSelectionSpec.from_mapping`): the country package loaders
+        pass it for the committed file, and a graph node re-reading the
+        payload it carries does not.
+        """
+
         raw = _require_mapping(raw, context="gates.json")
         declared, version, policy = _require_header(
             raw, resource="gates.json", country=country
@@ -663,7 +727,10 @@ class GatesManifest:
         entries = raw.get("gates")
         if not isinstance(entries, list) or not entries:
             raise ValueError("gates.json: gates must be a non-empty list.")
-        gates = tuple(GateSelectionSpec.from_mapping(entry) for entry in entries)
+        gates = tuple(
+            GateSelectionSpec.from_mapping(entry, require_group=require_group)
+            for entry in entries
+        )
         ids = [gate.id for gate in gates]
         if len(set(ids)) != len(ids):
             duplicated = sorted({name for name in ids if ids.count(name) > 1})
@@ -2456,7 +2523,9 @@ def load_gates_manifest(country: str | Path) -> GatesManifest:
     payload = _require_mapping(
         json.loads(resource_path.read_text(encoding="utf-8")), context="gates.json"
     )
-    return GatesManifest.from_mapping(payload, country=declared_country)
+    return GatesManifest.from_mapping(
+        payload, country=declared_country, require_group=True
+    )
 
 
 def load_country_spec(country: str | Path) -> ResolvedCountrySpec:
@@ -2656,7 +2725,9 @@ def _load_country_spec(root: Path) -> ResolvedCountrySpec:
         else ()
     )
     gates = (
-        GatesManifest.from_mapping(payloads["gates.json"], country=declared_country)
+        GatesManifest.from_mapping(
+            payloads["gates.json"], country=declared_country, require_group=True
+        )
         if "gates.json" in payloads
         else None
     )

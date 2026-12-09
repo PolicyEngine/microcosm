@@ -1,35 +1,41 @@
-"""UK release-cut certification: the national battery's runner and composer.
+"""UK build verification: the national checks' runner and the composer of
+the UK verification report.
 
 The June national driver retired with microcosm#757 and took the only
-executor of the 16 declared national preflight/terminal gates with it.
+executor of the 16 declared national preflight/terminal checks with it.
 This module is their executable home (issue #757 item B5): a scoped
 ``GateBatteryRun`` over ``UK_NATIONAL_GATE_SCOPE`` evaluated against the
-calibrated candidate, plus the **multi-part release certification** the
-2026-08-25 audit (issue comment 5413502559) specified — the spine build's
-battery report, the calibration seam's battery report, and the release-cut
-battery report must union to the full declared gate-entry set with no gap
-and no overlap beyond ``UK_SHARED_GATE_IDS``, with the phase and digest
-checks moving from per-report to per-certification. The certification
-records each part's SHA-256 and the release manifest records the
-certification's, so a part cannot change after certifying without the
-release contract refusing it; nothing is signed. A candidate's
-shippability verdict comes only from the certification, never from a
-single scoped report.
+calibrated candidate, plus the reconciliation of the three check reports a
+UK build writes that the 2026-08-25 audit (issue comment 5413502559)
+specified: the spine build's report, the calibration step's report and the
+release-cut report must together cover every check the UK check file
+declares, with no gap and no overlap beyond ``UK_SHARED_GATE_IDS``, and
+the phase and digest checks apply to the three together rather than to
+each one.
 
-The certification is the record every certified US and UK build ships,
-``release_certification.json`` of kind ``microcosm_release_certification``
-(:mod:`microcosm.data.release_certification`, tracker task 7b · 6), with
-the UK's fields in its ``uk`` part. Builds certified before that record
-carry a record of kind ``uk_release_certification``; nothing writes that
-kind any more, and the release contract and the UK reference lookup
-(:mod:`microcosm.build.uk_runtime.cut_reference`) still read it.
+:func:`compose_uk_verification_report` writes the result as the build's
+verification report, ``verification_report.json`` of kind
+``microcosm_verification_report``
+(:mod:`microcosm.data.verification_report`, tracker task 7b · 10). The
+report records each check group's ``--checks`` mode and verdict, every
+check's result, and each part report's SHA-256; the release manifest
+records the report's, so a part cannot change after verification without
+the release contract refusing it. Nothing is signed. Whether a build may be
+published comes only from the report, never from a single part report.
 
-Evidence adaptation only, never verdict re-implementation: every gate in
-the release-cut battery runs the same ``UK_GATE_REGISTRY`` binding the June
+Builds verified before the verification report existed ship
+``release_certification.json`` instead: of kind
+``microcosm_release_certification`` (tracker task 7b · 6), or, before that,
+``uk_release_certification``. Nothing writes either kind any more; the
+release contract and the UK reference lookup
+(:mod:`microcosm.build.uk_runtime.cut_reference`) still read both.
+
+Evidence adaptation only, never verdict re-implementation: every check in
+the release-cut run uses the same ``UK_GATE_REGISTRY`` binding the June
 runner used; this module reconstructs the evidence the retired runner drew
 from live stage objects out of the artifacts the split pipeline persists
-(the spine build sidecar, the seam's diagnostics and build record, the
-per-run licensed input-mass reference).
+(the spine build sidecar, the calibration step's diagnostics and build
+record, the per-run licensed input-mass reference).
 """
 
 from __future__ import annotations
@@ -49,6 +55,7 @@ from microcosm.build.gate_battery import (
     GATE_BATTERY_ATTESTATION_SCHEMA_VERSION,
     BlockingMode,
     EvidenceContext,
+    GateBatteryBlockedError,
     GateBatteryRun,
 )
 from microcosm.build.gates import FitWeightRecord
@@ -69,9 +76,10 @@ from microcosm.build.uk_runtime.cgt_projection import (
     uk_cgt_projection_read_from_engine,
 )
 from microcosm.build.uk_runtime.terminal_gates import uk_export_candidate_columns
-from microcosm.data.release_certification import (
-    ReleaseCertificationError,
-    compose_release_certification,
+from microcosm.data.verification_report import (
+    CHECK_GROUPS,
+    VerificationReportError,
+    compose_verification_report,
 )
 
 __all__ = [
@@ -81,7 +89,7 @@ __all__ = [
     "UK_RELEASE_CERTIFICATION_SCHEMA_VERSION",
     "UK_RELEASE_CUT_POSTURE",
     "UKReleaseCertificationError",
-    "compose_uk_release_certification",
+    "compose_uk_verification_report",
     "rehydrate_uk_fit_weight_records",
     "run_uk_release_cut_battery",
     "uk_national_gate_manifest",
@@ -344,6 +352,7 @@ def run_uk_release_cut_battery(
     exclusions_evaluated_on: date,
     gate_registry: Mapping[str, Any] | None = None,
     spine_frame: Any | None = None,
+    enforce: bool = True,
 ) -> dict[str, Any]:
     """Run the 18 national gates over the calibrated candidate.
 
@@ -354,9 +363,14 @@ def run_uk_release_cut_battery(
     reference build's surface, whose carried inputs the coverage gate
     requires (microcosm#1095).
 
-    Always release-candidate strict: this battery exists to certify a cut,
-    so an ``evidence_absent`` gap blocks rather than being tolerated, and a
-    blocked phase persists its report and raises before any composition.
+    Always release-candidate strict: this battery exists to verify a cut,
+    so an ``evidence_absent`` gap blocks rather than being tolerated. With
+    ``enforce`` (the build group's ``enforce`` mode), a blocked phase writes
+    the finished report, posture and scope included, and raises
+    :class:`~microcosm.build.gate_battery.GateBatteryBlockedError`; the
+    later phase stays unreached. Without it (``report`` mode) both phases
+    run whatever fails, as an evidence build runs them, and the report
+    records every result.
     The local-surface compile gates run here too: the certification is the
     declared owner of the whole national scope, so the caller supplies both
     the national and the local compiled registries. Beside each it supplies
@@ -392,8 +406,26 @@ def run_uk_release_cut_battery(
             local_ledger_unsupported, local_ledger_registries, "local"
         ),
     }
+
+    def write_report(aggregate_admin_measurement: object) -> dict[str, Any]:
+        payload = battery.report_payload()
+        finalize_uk_scoped_gate_report(
+            payload,
+            posture=UK_RELEASE_CUT_POSTURE,
+            scope_exclusions=uk_release_cut_scope_exclusions(),
+            aggregate_admin_measurement=aggregate_admin_measurement,
+        )
+        _write_json(report_path, payload)
+        return payload
+
     battery.run_phase("preflight", EvidenceContext(artifacts=preflight_artifacts))
-    battery.enforce("preflight", mode=BlockingMode.BLOCKS_ARTIFACT)
+    if enforce:
+        try:
+            battery.enforce("preflight", mode=BlockingMode.BLOCKS_ARTIFACT)
+        except GateBatteryBlockedError:
+            # The terminal phase never ran, so there is no admin measurement.
+            write_report(None)
+            raise
 
     admin_totals, admin_receipt = uk_aggregate_admin_totals(
         frame, uk_national_gate_manifest()
@@ -416,21 +448,39 @@ def run_uk_release_cut_battery(
     battery.run_phase(
         "terminal", EvidenceContext(frame=frame, artifacts=terminal_artifacts)
     )
-    battery.enforce("terminal", mode=BlockingMode.BLOCKS_ARTIFACT)
-    payload = battery.report_payload()
-    finalize_uk_scoped_gate_report(
-        payload,
-        posture=UK_RELEASE_CUT_POSTURE,
-        scope_exclusions=uk_release_cut_scope_exclusions(),
-        aggregate_admin_measurement=admin_receipt,
-    )
-    _write_json(report_path, payload)
-    return payload
+    if enforce:
+        try:
+            battery.enforce("terminal", mode=BlockingMode.BLOCKS_ARTIFACT)
+        except GateBatteryBlockedError:
+            write_report(admin_receipt)
+            raise
+    return write_report(admin_receipt)
 
 
 # ---------------------------------------------------------------------------
 # The multi-part certification composer
 # ---------------------------------------------------------------------------
+
+
+def _since_baseline_if_recorded(
+    release_cut: Mapping[str, Any],
+) -> dict[str, Any] | None:
+    """:func:`_since_baseline`, or None when the release cut's input-mass or
+    coverage check did not pass and recorded no change since the baseline:
+    a build whose verification failed there. Two checks that passed without
+    recording it are refused, as :func:`_since_baseline` refuses them."""
+
+    gates = release_cut.get("gates") or {}
+    statuses = {
+        (gates.get(gate_id) or {}).get("status")
+        for gate_id in ("uk_input_mass_parity", "uk_release_input_coverage")
+    }
+    try:
+        return _since_baseline(release_cut)
+    except UKReleaseCertificationError:
+        if statuses <= {"passed"}:
+            raise
+        return None
 
 
 def _since_baseline(release_cut: Mapping[str, Any]) -> dict[str, Any]:
@@ -488,7 +538,7 @@ def _since_baseline(release_cut: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def compose_uk_release_certification(
+def compose_uk_verification_report(
     *,
     release_id: str,
     candidate_name: str,
@@ -508,50 +558,64 @@ def compose_uk_release_certification(
     reform_validation_path: Path,
     reference_record: Mapping[str, Any],
     exclusions_evaluated_on: date,
-    certification_path: Path,
+    report_path: Path,
+    modes: Mapping[str, str] | None = None,
     reviewed_unresolvable_measures: Mapping[str, Any] | None = None,
     overrides: Sequence[str] = (),
 ) -> dict[str, Any]:
-    """Verify the three scoped parts, then write and return the record.
+    """Verify the build from its three check reports, then write and return
+    its verification report (:mod:`microcosm.data.verification_report`).
 
-    Every check is a refusal: a certification only exists when the parts
-    union to the full declared entry set with no gap, no overlap beyond
-    ``UK_SHARED_GATE_IDS``, full phase coverage, the current attestation
-    schema, the committed spec's scoped digests, green release-blocking verdicts, a
-    closed identity join from the spine report through the sidecar, the
-    build record, the diagnostics digest, and the candidate bytes, a
-    head-to-head receipt that measured this candidate against the cut's own
-    reference (``reference_record``, the current national build the cut
-    recorded when it fetched it), a spine of one geographic clone whose
+    ``modes`` gives each check group its ``--checks`` mode, ``enforce`` for
+    both when omitted. Unless the build group is skipped, the three check
+    reports must each be the report of its part of the committed check file
+    (its scope, phases, posture, digests and attestation schema), and
+    together run every national check once, ``UK_SHARED_GATE_IDS`` twice;
+    each check's result is the status its reports recorded
+    (:func:`microcosm.build.verification.check_results`). A failed blocking
+    check is the build group's ``failed`` verdict, which the report records,
+    never a refusal here: the verification command refuses to assemble the
+    build. When the build group is skipped no check report is read, and
+    every check is ``skipped``.
+
+    Every mode refuses a report it cannot tie to this build: the spine
+    supplied must be the parent the calibration recorded, the build record
+    must have staged this candidate, whose bytes must measure
+    ``candidate_sha256``, and, when the check reports are read, the spine
+    report must be the one the spine's sidecar and the build record bind,
+    the calibration seam's report the one the build record binds, and both
+    later reports measured on the build record's diagnostics. The comparison
+    must have measured this candidate against the cut's own reference
+    (``reference_record``, the current national build the cut recorded when
+    it fetched it), the spine must be of one geographic clone whose
     geography binding is a release's (:func:`_verify_spine_geography`,
-    microcosm#931), and a complete reform validation of the candidate
+    microcosm#931), and the candidate's reform validation must be complete
     (:func:`uk_reform_validation_record`).
 
-    The record is the shared ``release_certification.json``
-    (:func:`microcosm.data.release_certification.compose_release_certification`):
-    the build is ``build_record["build_id"]``, the ID the release assembler
-    publishes the build under; ``build_record_sha256`` is the build record
-    file's digest; ``code`` is the commit that certified the build (its
-    ``repository``, ``git_commit`` and ``git_dirty``), ``build_commit`` the
-    commit that built it and ``changed_since_build`` the paths changed
-    between the two. The checks are the three parts' reports and the
-    comparison is the reference with the score receipt, each named as the
-    release folder holds it (:data:`UK_CERTIFICATION_CHECK_FILES`,
+    The report's build is ``build_record["build_id"]``, the ID the release
+    assembler publishes the build under; ``build_record_sha256`` is the
+    build record file's digest; ``code`` is the commit that verified the
+    build (its ``repository``, ``git_commit`` and ``git_dirty``),
+    ``build_commit`` the commit that built it and ``changed_since_build``
+    the paths changed between the two. Its checks are the three check
+    reports and its comparison is the reference with the score receipt, each
+    named as the release folder holds it (:data:`UK_CERTIFICATION_CHECK_FILES`,
     :data:`UK_CERTIFICATION_COMPARISON_REPORT_FILE`), and
     ``reform_validation`` names ``reform_validation.json`` with its SHA-256.
-    The part summaries name no file path: the record ships in the release,
-    and its checks name each report. ``overrides`` are the overrides of the build checks
-    certification was given: ``--allow-missing-staging`` at most, which
-    ``tools/certify_build.py`` gives the assembly too.
+    ``overrides`` are the overrides of the build checks verification was
+    given: ``--allow-missing-staging`` at most, which ``tools/verify_build.py``
+    gives the assembly too.
     """
 
     from microcosm.build.uk_runtime.cut_reference import UKCutReference
     from microcosm.build.uk_runtime.release_identity import UK_NATIONAL_RELEASE_ID
+    from microcosm.build.verification import check_file_reference, check_results
 
+    modes = dict(modes or {group: "enforce" for group in CHECK_GROUPS})
     reference = UKCutReference.from_record(reference_record)
     if reference.release != UK_NATIONAL_RELEASE_ID:
         raise UKReleaseCertificationError(
-            f"A national certification compares with the national line; the "
+            f"A national verification compares with the national release; the "
             f"reference record names {reference.label}."
         )
     # After a promotion, re-resolving would name the candidate itself, and a
@@ -561,56 +625,61 @@ def compose_uk_release_certification(
     ):
         raise UKReleaseCertificationError(
             f"The cut's reference {reference.label} is the candidate itself; a "
-            "cut cannot be certified against its own build."
+            "cut cannot be verified against its own build."
         )
-    parts_raw = {
-        "spine": _load_part(spine_report_path),
-        "calibration_seam": _load_part(seam_report_path),
-        "release_cut": _load_part(release_cut_report_path),
-    }
-    declared = _uk_gates_spec()
-    declared_ids = {entry.id for entry in declared.gates}
-    declared_phases = tuple(declared.phases)
-
-    part_summaries: dict[str, dict[str, Any]] = {}
-    for part_name, (payload, raw_bytes) in parts_raw.items():
-        spec = _PART_SCOPES[part_name]
-        _verify_part(
-            part_name,
-            payload,
-            scope=frozenset(spec["scope"]),
-            phases=tuple(spec["phases"]),
-            policy_suffix=str(spec["policy_suffix"]),
-            posture=spec["posture"],
-        )
-        part_summaries[part_name] = {
-            "sha256": hashlib.sha256(raw_bytes).hexdigest(),
-            "release_id": str(payload["release_id"]),
-            "phases": list(payload["phases"]),
-            "entry_ids": sorted(payload["gates"]),
-            "gates_manifest_sha256": str(payload["gates_manifest_sha256"]),
-            "policy_sha256": str(payload["policy_sha256"]),
-            "statuses": _status_census(payload),
-        }
-
-    _verify_union(
-        {name: (payload, raw) for name, (payload, raw) in parts_raw.items()},
-        declared_ids=declared_ids,
-        declared_phases=declared_phases,
-        certification_excluded_ids=UK_CERTIFICATION_EXCLUDED_GATE_IDS,
-    )
-    _verify_identity_join(
-        spine_report_bytes=parts_raw["spine"][1],
-        seam_report_bytes=parts_raw["calibration_seam"][1],
-        seam_payload=parts_raw["calibration_seam"][0],
-        release_cut_payload=parts_raw["release_cut"][0],
-        spine_sidecar=spine_sidecar,
+    _verify_candidate_identity(
         build_record=build_record,
         candidate_path=candidate_path,
         candidate_sha256=candidate_sha256,
         spine_sha256=spine_sha256,
-        release_id=release_id,
     )
+    declared = _uk_gates_spec()
+    declared_ids = {entry.id for entry in declared.gates}
+    declared_phases = tuple(declared.phases)
+    reads_reports = modes["build"] != "skip"
+
+    parts_raw: dict[str, tuple[dict[str, Any], bytes]] = {}
+    part_summaries: dict[str, dict[str, Any]] = {}
+    if reads_reports:
+        parts_raw = {
+            "spine": _load_part(spine_report_path),
+            "calibration_seam": _load_part(seam_report_path),
+            "release_cut": _load_part(release_cut_report_path),
+        }
+        for part_name, (payload, raw_bytes) in parts_raw.items():
+            spec = _PART_SCOPES[part_name]
+            _verify_part(
+                part_name,
+                payload,
+                scope=frozenset(spec["scope"]),
+                phases=tuple(spec["phases"]),
+                policy_suffix=str(spec["policy_suffix"]),
+                posture=spec["posture"],
+            )
+            part_summaries[part_name] = {
+                "sha256": hashlib.sha256(raw_bytes).hexdigest(),
+                "release_id": str(payload["release_id"]),
+                "phases": list(payload["phases"]),
+                "entry_ids": sorted(payload["gates"]),
+                "gates_manifest_sha256": str(payload["gates_manifest_sha256"]),
+                "policy_sha256": str(payload["policy_sha256"]),
+                "statuses": _status_census(payload),
+            }
+        _verify_union(
+            parts_raw,
+            declared_ids=declared_ids,
+            declared_phases=declared_phases,
+            certification_excluded_ids=UK_CERTIFICATION_EXCLUDED_GATE_IDS,
+        )
+        _verify_report_identity(
+            spine_report_bytes=parts_raw["spine"][1],
+            seam_report_bytes=parts_raw["calibration_seam"][1],
+            seam_payload=parts_raw["calibration_seam"][0],
+            release_cut_payload=parts_raw["release_cut"][0],
+            spine_sidecar=spine_sidecar,
+            build_record=build_record,
+            release_id=release_id,
+        )
     _verify_spine_geography(spine_sidecar)
     score_receipt_bytes = score_receipt_path.read_bytes()
     score_receipt = json.loads(score_receipt_bytes)
@@ -622,26 +691,38 @@ def compose_uk_release_certification(
         evaluated_on=exclusions_evaluated_on,
     )
     # After the parts' own checks, so a part for another release is refused
-    # for that; the certifier command checks the reform validation earlier.
+    # for that; the verification command checks the reform validation
+    # earlier.
     reform_validation = uk_reform_validation_record(
         reform_validation_path,
         candidate_sha256=candidate_sha256,
         release_id=release_id,
     )
+    try:
+        results = check_results(
+            declared,
+            modes=modes,
+            reports={name: payload for name, (payload, _raw) in parts_raw.items()},
+            excluded=UK_CERTIFICATION_EXCLUDED_GATE_IDS,
+        )
+    except ValueError as unreported:
+        raise UKReleaseCertificationError(str(unreported)) from unreported
 
     full_digests = _full_manifest_digests()
     run_config = build_record.get("run_config", {})
     try:
-        certification = compose_release_certification(
+        report = compose_verification_report(
             country="uk",
             release=release_id,
             build=build_record.get("build_id"),  # type: ignore[arg-type]
-            tier="certified",
+            modes=modes,
+            results=results,
             dataset={
                 "filename": candidate_path.name,
                 "sha256": candidate_sha256,
                 "size_bytes": candidate_path.stat().st_size,
             },
+            check_file=check_file_reference("uk", declared),
             code=code,
             build_commit=build_commit,
             changed_since_build=changed_since_build,
@@ -667,8 +748,8 @@ def compose_uk_release_certification(
                     "built_with_model_package": dict(
                         reference.built_with_model_package
                     ),
-                    # The line's current build, or a listed build the operator
-                    # pinned for a line with none (the review of
+                    # The release's current build, or a listed build the
+                    # operator pinned for a release with none (the review of
                     # microcosm#1574).
                     "selection": reference.selection,
                 },
@@ -685,8 +766,13 @@ def compose_uk_release_certification(
                 "parent_spine": {"sha256": spine_sha256},
                 # The change since a fixed baseline, chained across cuts so a
                 # slow drift shows: a record, with no verdict (the review of
-                # microcosm#1574).
-                "since_baseline": _since_baseline(parts_raw["release_cut"][0]),
+                # microcosm#1574). None when no release-cut report was read,
+                # or its checks failed before recording it.
+                "since_baseline": (
+                    _since_baseline_if_recorded(parts_raw["release_cut"][0])
+                    if reads_reports
+                    else None
+                ),
                 "parts": part_summaries,
                 "spec": {
                     "gates_manifest_sha256": full_digests["gates_manifest_sha256"],
@@ -703,20 +789,22 @@ def compose_uk_release_certification(
                     "payload": dict(run_config.get("doctrine", {})),
                     "overrides": dict(run_config.get("doctrine_overrides", {})),
                 },
+                # The diagnostics the build record binds, which the read
+                # check reports were measured on (_verify_report_identity).
                 "diagnostics_sha256": str(
-                    parts_raw["calibration_seam"][0]["release_evidence"][
-                        "calibration_diagnostics_sha256"
-                    ]
+                    (
+                        build_record.get("artifacts", {}).get("diagnostics_json") or {}
+                    ).get("sha256")
                 ),
                 "score_evaluation": _score_receipt_summary(score_receipt),
                 "exclusions_evaluated_on": exclusions_evaluated_on.isoformat(),
             },
         )
-    except ReleaseCertificationError as malformed:
+    except VerificationReportError as malformed:
         raise UKReleaseCertificationError(str(malformed)) from malformed
-    # In the record's own field order, as the US writes it.
-    _write_json(certification_path, certification, sort_keys=False)
-    return certification
+    # In the report's own field order.
+    _write_json(report_path, report, sort_keys=False)
+    return report
 
 
 # ---------------------------------------------------------------------------
@@ -752,11 +840,9 @@ def _verify_part(
         )
     if payload.get("country") != "uk":
         raise UKReleaseCertificationError(f"{part_name}: country must be 'uk'.")
-    if payload.get("blocked_at_phase") is not None:
-        raise UKReleaseCertificationError(
-            f"{part_name}: blocked at phase {payload['blocked_at_phase']!r}; "
-            "a blocked part cannot certify."
-        )
+    # A part that blocked, or whose blocking checks did not pass, is not
+    # refused here: its checks' statuses give the build group its verdict
+    # (microcosm.build.verification.check_results).
     if list(payload.get("phases", ())) != list(phases):
         raise UKReleaseCertificationError(
             f"{part_name}: phases must be {list(phases)}, got "
@@ -773,16 +859,6 @@ def _verify_part(
         raise UKReleaseCertificationError(
             f"{part_name}: entry ids must equal the declared scope; "
             f"missing {missing}, extra {extra}."
-        )
-    failing = sorted(
-        gate_id
-        for gate_id, entry in gates.items()
-        if entry.get("criticality") == "release_blocking"
-        and entry.get("status") != "passed"
-    )
-    if failing:
-        raise UKReleaseCertificationError(
-            f"{part_name}: release-blocking entries not passed: {failing}."
         )
     _verify_projection_source(part_name, gates)
     expected = _scoped_digests(scope, phases=phases, policy_suffix=policy_suffix)
@@ -899,19 +975,16 @@ def _verify_union(
         )
 
 
-def _verify_identity_join(
+def _verify_candidate_identity(
     *,
-    spine_report_bytes: bytes,
-    seam_report_bytes: bytes,
-    seam_payload: Mapping[str, Any],
-    release_cut_payload: Mapping[str, Any],
-    spine_sidecar: Mapping[str, Any],
     build_record: Mapping[str, Any],
     candidate_path: Path,
     candidate_sha256: str,
     spine_sha256: str,
-    release_id: str,
 ) -> None:
+    """Refuse a candidate the build record did not stage, or a spine the
+    calibration did not consume: checked in every mode."""
+
     # The spine supplied as stage evidence must be the parent the
     # calibration consumed: the build record carries that parent's digest
     # twice (input posture and source pins), and both must name it.
@@ -928,6 +1001,34 @@ def _verify_identity_join(
             f"{spine_sha256!r}; the family build-state gates were measured on "
             "another build's receipts."
         )
+    staged = (build_record.get("artifacts") or {}).get("staging_h5") or {}
+    if staged.get("sha256") != candidate_sha256:
+        raise UKReleaseCertificationError(
+            "the seam's build record staged a different candidate than the "
+            "one under verification."
+        )
+    measured_candidate = hashlib.sha256(candidate_path.read_bytes()).hexdigest()
+    if measured_candidate != candidate_sha256:
+        raise UKReleaseCertificationError(
+            f"candidate bytes measure {measured_candidate}, not the pinned "
+            f"{candidate_sha256}."
+        )
+
+
+def _verify_report_identity(
+    *,
+    spine_report_bytes: bytes,
+    seam_report_bytes: bytes,
+    seam_payload: Mapping[str, Any],
+    release_cut_payload: Mapping[str, Any],
+    spine_sidecar: Mapping[str, Any],
+    build_record: Mapping[str, Any],
+    release_id: str,
+) -> None:
+    """Refuse check reports this build did not write: checked whenever the
+    reports are read. Whether their checks passed is the verdict's, not a
+    refusal."""
+
     sidecar_binding = spine_sidecar.get("spine_gate_report")
     if not isinstance(sidecar_binding, Mapping):
         raise UKReleaseCertificationError(
@@ -948,18 +1049,6 @@ def _verify_identity_join(
             "spine build."
         )
     artifacts = build_record.get("artifacts", {})
-    staged = artifacts.get("staging_h5", {})
-    if staged.get("sha256") != candidate_sha256:
-        raise UKReleaseCertificationError(
-            "the seam's build record staged a different candidate than the "
-            "one under certification."
-        )
-    measured_candidate = hashlib.sha256(candidate_path.read_bytes()).hexdigest()
-    if measured_candidate != candidate_sha256:
-        raise UKReleaseCertificationError(
-            f"candidate bytes measure {measured_candidate}, not the pinned "
-            f"{candidate_sha256}."
-        )
     seam_report_sha = hashlib.sha256(seam_report_bytes).hexdigest()
     recorded_seam = artifacts.get("terminal_gate_json", {})
     if recorded_seam.get("sha256") != seam_report_sha:
@@ -982,15 +1071,11 @@ def _verify_identity_join(
         raise UKReleaseCertificationError(
             "the release-cut battery ran under release id "
             f"{release_cut_payload.get('release_id')!r}, not the "
-            f"certification's {release_id!r}."
+            f"verification's {release_id!r}."
         )
     if release_cut_payload.get("release_candidate") is not True:
         raise UKReleaseCertificationError(
             "the release-cut battery must run at release-candidate strictness."
-        )
-    if release_cut_payload.get("shippable") is not True:
-        raise UKReleaseCertificationError(
-            "the release-cut battery's own report is not shippable."
         )
 
 

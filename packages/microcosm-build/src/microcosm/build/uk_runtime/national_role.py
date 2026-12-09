@@ -368,7 +368,7 @@ def national_manifest(
         "releasable": False,
         "release_posture": {
             "release_candidate": False,
-            "shippable_by": "tools/certify_build.py",
+            "shippable_by": "tools/verify_build.py",
             "calibration_seam_gates_passed": bool(statuses)
             and all(status == "passed" for status in statuses.values()),
         },

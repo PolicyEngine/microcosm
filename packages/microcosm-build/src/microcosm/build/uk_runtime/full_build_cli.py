@@ -3288,7 +3288,7 @@ def execute_national_build(
         dataset = national_artifacts_directory(output) / record["dataset_name"]
         print(
             f"UK national build: {dataset}; the release verdict is "
-            "tools/certify_build.py's.",
+            "tools/verify_build.py's.",
             file=sys.stderr,
         )
     if attempt is not None:
@@ -3695,9 +3695,9 @@ def _execute_national_build(
         artifacts=artifacts,
         staging_delivery=staging_delivery(telemetry),
         graph={"artifacts": graph_keys, "readback": readback},
-        # Certification writes its record beside the build's other files.
+        # Verification writes its report beside the build's other files.
         certification_path=_build_files(args, published=True)
-        / f"{paths['dataset'].stem}.release_certification.json",
+        / f"{paths['dataset'].stem}.verification_report.json",
     )
     _write_json(paths["build_record"], build_record)
     if state is not None:

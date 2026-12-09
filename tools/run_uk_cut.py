@@ -36,9 +36,10 @@ its outputs for inspection; nothing here deletes a spine, a calibration run
 or a release directory. Re-run ``all`` after fixing the cause; a failed
 national run is moved aside only with ``--retry-national``.
 
-The ``certify`` step runs ``tools/certify_build.py`` on the build folder: it
-certifies the build, writing ``release_certification.json``, then assembles
-the release folder, ``<cut>/releases/<release>/``, in one step.
+The ``certify`` step runs ``tools/verify_build.py`` on the build folder: it
+verifies the build, writing ``verification_report.json``, then assembles
+the release folder, ``<cut>/releases/<release>/``, in one step, every check
+group run in ``enforce`` mode.
 
 The cut checks and certifies its candidate against the current build of the
 national line, as the Hub's ``releases.json`` names it (microcosm#1095). The
@@ -59,8 +60,8 @@ never runs it.
 The one credential comes from the environment: ``HF_TOKEN`` (write access
 to ``policyengine/populace-uk-private`` and ``policyengine/populace-uk-staging``,
 read access to the input repositories). Nothing is signed: the
-certification records each check report's SHA-256 and the release manifest
-records the certification's. The build's uploads go through the separately
+verification report records each check report's SHA-256 and the release
+manifest records the verification report's. The build's uploads go through the separately
 installed ``microcosm-emitter``, which preflight starts to check write
 access. See ``docs/uk-cut-anyone.md``.
 """
@@ -117,7 +118,10 @@ from microcosm.build.uk_runtime.spine_memory_floor import (
     UK_MULTI_CLONE_SPINE_MIN_MEMORY_GIB,
     uk_spine_memory_floor_check,
 )
-from microcosm.data.release_certification import RELEASE_CERTIFICATION_FILENAME
+from microcosm.data.verification_report import (
+    VERIFICATION_REPORT_FILENAME,
+    verified_for_release,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 UK_DIR = REPO_ROOT / "packages/microcosm-build/src/microcosm/build/uk"
@@ -807,10 +811,10 @@ class CutPaths:
         return self.build_files / f"{CANDIDATE_NAME}.release_cut_gates.json"
 
     @property
-    def certification(self) -> Path:
-        """Certification's record, in ``build/``, where the build record's
+    def verification_report(self) -> Path:
+        """Verification's report, in ``build/``, where the build record's
         ``certification.expected_artifact`` names it."""
-        return self.build_files / f"{CANDIDATE_NAME}.release_certification.json"
+        return self.build_files / f"{CANDIDATE_NAME}.verification_report.json"
 
     @property
     def release_dir(self) -> Path:
@@ -981,10 +985,10 @@ def reform_validation_argv(
 
 def certify_argv(paths: CutPaths, *, python: str) -> list[str]:
     """Certify the build and assemble its release folder, into
-    ``<cut>/releases/<release>/``: ``tools/certify_build.py`` takes every
+    ``<cut>/releases/<release>/``: ``tools/verify_build.py`` takes every
     input from the build folder and the work dir's inputs."""
 
-    return [python, str(REPO_ROOT / "tools/certify_build.py"), str(paths.cut)]
+    return [python, str(REPO_ROOT / "tools/verify_build.py"), str(paths.cut)]
 
 
 def publish_argv(paths: CutPaths, *, python: str, preflight_only: bool) -> list[str]:
@@ -1152,8 +1156,9 @@ def reform_validation_done(paths: CutPaths) -> tuple[bool, str]:
 
 
 def certify_done(paths: CutPaths) -> tuple[bool, str]:
-    """The assembled release folder, whose certification record certifies
-    this candidate against the reference the build folder records."""
+    """The assembled release folder, whose verification report verified
+    this candidate for release against the reference the build folder
+    records."""
 
     manifest = paths.release_dir / "release_manifest.json"
     summary = _read_json(paths.cut / "assemble_summary.json")
@@ -1161,22 +1166,22 @@ def certify_done(paths: CutPaths) -> tuple[bool, str]:
         return False, "no release directory"
     if summary is None or not summary.get("build"):
         return False, "release directory exists but its assembly summary is missing"
-    record = _read_json(paths.release_dir / RELEASE_CERTIFICATION_FILENAME)
-    if record is None or record.get("certified") is not True:
-        return False, "the release directory holds no certified record"
+    record = _read_json(paths.release_dir / VERIFICATION_REPORT_FILENAME)
+    if not verified_for_release(record):
+        return False, "the release directory holds no report verified for release"
     if (record.get("dataset") or {}).get("sha256") != candidate_sha256(paths):
-        return False, "certification names another candidate"
+        return False, "the verification report names another candidate"
     comparison = record.get("comparison") or {}
     if not _names_the_reference(comparison.get("reference"), cut_reference(paths)):
-        return False, "certification names another reference"
+        return False, "the verification report names another reference"
     # A reform validation redone since names other bytes than the ones the
-    # certification checked.
+    # verification checked.
     checked = (record.get("reform_validation") or {}).get("sha256")
     if not paths.reform_validation.is_file() or checked != _sha256_file(
         paths.reform_validation
     ):
-        return False, "certification names another reform validation"
-    return True, f"certified and assembled {summary['build']}"
+        return False, "the verification report names another reform validation"
+    return True, f"verified and assembled {summary['build']}"
 
 
 # --------------------------------------------------------------------------- #
@@ -2025,19 +2030,19 @@ def run_certify(runner: Runner) -> dict[str, Any]:
     # Certification chains its Logbook row on the build's own row; refused
     # here before the step starts.
     national_logbook_row(paths)
-    _set_aside(runner, "certify", paths.release_cut_gates, paths.certification)
+    _set_aside(runner, "certify", paths.release_cut_gates, paths.verification_report)
     runner.run("certify", certify_argv(paths, python=runner.python))
-    # tools/certify_build.py prints the assembly's summary last.
+    # tools/verify_build.py prints the assembly's summary last.
     summary = _last_json_object((paths.logs / "certify.log").read_text())
     build = summary.get("build")
     if not isinstance(build, str) or not build:
-        raise CutError("certification printed no assembled build; see logs/certify.log")
+        raise CutError("verification printed no assembled build; see logs/certify.log")
     (paths.cut / "assemble_summary.json").write_text(
         json.dumps(summary, indent=2, sort_keys=True)
     )
     done, detail = certify_done(paths)
     if not done:
-        raise CutError(f"the release cut is not certified: {detail}")
+        raise CutError(f"the release cut is not verified for release: {detail}")
     return summary
 
 
@@ -2573,7 +2578,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         build = summary["build"]
         run_publish(runner, build, publish=args.publish)
         write_receipt(runner, {"build": build, "published": args.publish})
-        print(f"\nbuild {build} certified and assembled; receipt {paths.receipt}")
+        print(f"\nbuild {build} verified and assembled; receipt {paths.receipt}")
         print(
             "Next, each a separate, deliberate call once it is published:\n"
             f"  promote: {promote_command(paths)}\n"

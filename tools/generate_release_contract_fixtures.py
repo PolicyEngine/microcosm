@@ -123,7 +123,7 @@ from microcosm_emitter_interface.releases import (
 from microcosm.build.staging_v2 import validate_staging_delivery
 from microcosm.build.uk_runtime.spi_dependency import uk_spi_public_use_tape_marker
 from microcosm.build.uk_runtime.spi_income import SPI_DONOR_UKDS_STUDY
-from microcosm.data import contract
+from microcosm.data import contract, verification_report
 from microcosm.data.registry import DEFAULT_VARIANT, REGISTRY
 from microcosm.data.releases_record import RELEASES_RECORD_PATH
 
@@ -348,6 +348,16 @@ def _c1_inventory(root: Path, assembler: ModuleType) -> None:
             "score_receipt_file": contract._UK_CERTIFICATION_SCORE_RECEIPT_FILE,
             "reform_validation_file": contract._UK_CERTIFICATION_REFORM_VALIDATION_FILE,
             "gate_battery_phases": list(contract._UK_GATE_BATTERY_PHASES),
+        },
+        # The record a build verified since tracker task 7b · 10 ships in
+        # place of the certification; the contract requires one of the two.
+        "verification_report": {
+            "file": verification_report.VERIFICATION_REPORT_FILENAME,
+            "schema_version": verification_report.VERIFICATION_REPORT_SCHEMA_VERSION,
+            "kind": verification_report.VERIFICATION_REPORT_KIND,
+            "fields": list(verification_report.VERIFICATION_REPORT_FIELDS),
+            "check_groups": list(verification_report.CHECK_GROUPS),
+            "checks_modes": list(verification_report.CHECKS_MODES),
         },
     }
     path = root / "c1" / "inventory.json"

@@ -11,6 +11,7 @@
       "gate": "per_family_fit",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "notes": "d1376, 2026-10-12; g8-method-addendum B7: every selected calibration target must be within 5%.",
       "parameters": {
         "within": 0.05,
@@ -34,6 +35,7 @@
       "gate": "per_family_fit",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "within": 0.02,
         "min_family_share": 1,
@@ -52,6 +54,7 @@
       "gate": "aggregate_admin",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "notes": "d1376, 2026-10-12; g8-method-addendum B7: national and regional administrative anchors within 5%; use declared leaves or totals.",
       "parameters": {
         "default_rtol": 0.05,
@@ -75,6 +78,7 @@
       "gate": "calibration_reference_coverage",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {},
       "evidence_absent_blocks": true,
       "notes": "The generated G8-r1 cell-pinned Chronicle inventory declares active demography and tenure references with prepared-column bindings. Every activated reference must enter the matrix; parked statistical definitions, income contracts and receipt producers remain explicit release blockers."
@@ -84,6 +88,7 @@
       "gate": "target_profile_coverage",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "required_families": [
           "demography",
@@ -102,6 +107,7 @@
       "gate": "measurement_prefit",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "notes": "R2C-3 (2026-11-02), frozen before any candidate run: the summed count and the summed amount over the coarse stand-in table's 12 bands each within 75-125% of the aged IRD comparator; refuse when 3 or more of the 12 bands have a count or an amount outside 50-200% (a band counts once); every band at least 30 distinct source households and source-household Kish ESS at least 30, for count and amount contributions separately; and the run's required evidence present by alias. R2C-18: only aliases a graph node really produces are wired into nz.gates.terminal. G8-x1 wires all six: nz.evidence.income_identity, nz.evidence.omission_register and nz.evidence.native_bands produce identity_receipts, omission_register and native_band_report, and entitlement_graph.json's gate_evidence rows carry the VSI, VEX and VPT gaps as scenario_vsi, scenario_vex and scenario_vpt. A change to any number needs a new hub ruling first.",
       "parameters": {
@@ -134,6 +140,7 @@
       "gate": "release_input_coverage",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "allow_engine_optional": false
       },
@@ -145,6 +152,7 @@
       "gate": "support",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "structural_columns": [
           {
@@ -237,6 +245,7 @@
       "gate": "weights_audit",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "maximum_relative_mass_change": 0.02
       },
@@ -248,6 +257,7 @@
       "gate": "exported_nonzero",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "exemptions": {
           "accommodation_supplement_additional_resident_in_social_housing": "Axiom input closure default (False; Social Security Act 2018 s 65AAA definition of accommodation costs (accommodation_supplement_weekly_accommodation_costs)): No family is read as an additional resident of a social-housing tenancy: the donor does not record who holds a tenancy. The Treasury IncomeExplorer reproduction harness defaults it the same way (TheAxiomFoundation ops nz-lane/emtr_reproduction/run.py, ModelEvaluator.accommodation_values).",
@@ -336,6 +346,7 @@
       "gate": "formula_owned_export",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "formula_owned_columns": [
           "accommodation_supplement_cash_assets_within_limit",
@@ -371,6 +382,7 @@
       "gate": "nonnegative_columns",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "columns": [
           "household_weight",
@@ -385,6 +397,7 @@
       "gate": "weight_ess",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "notes": "MC15 budget (b): Kish ESS on calibrated household weights summed by original source household, clones merged. The floor is an absolute count, independent of row count.",
       "parameters": {
         "aggregation_column": "source_household_id",
@@ -399,6 +412,7 @@
       "gate": "weight_ratio",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "notes": "MC15 budget (b): max over positive median of original-source-aggregated calibrated household weights is at most 5, inclusive.",
       "parameters": {
         "aggregation_column": "source_household_id",
@@ -413,6 +427,7 @@
       "gate": "cell_support",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "aggregation_column": "source_household_id",
         "required_weight_entity": "household",
@@ -491,6 +506,7 @@
       "gate": "weight_ess",
       "phase": "terminal",
       "criticality": "diagnostic",
+      "group": "build",
       "parameters": {
         "aggregation_column": "source_household_id",
         "required_weight_entity": "household",
@@ -504,6 +520,7 @@
       "gate": "cell_support_target",
       "phase": "terminal",
       "criticality": "diagnostic",
+      "group": "build",
       "parameters": {
         "aggregation_column": "source_household_id",
         "required_weight_entity": "household",
@@ -578,6 +595,7 @@
       "gate": "macro_realism",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "not_applicable": "The Stats NZ national-accounts quantities, destination-unit candidate metrics, reviewed concept bridges, and low/high NZ bands are not yet packaged.",
       "notes": "Activate broad income and expenditure backstops after evidence review. Treasury DistributionExplorer remains an external model comparator, not a macro target."
     }

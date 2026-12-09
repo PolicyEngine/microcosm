@@ -11,6 +11,7 @@
       "gate": "per_family_fit",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "not_applicable": "awaiting d1902: Belgium's per-family fit tolerances (method card BE-MC6) are proposed, not ruled. Shared runner defaults and other countries' numbers may not silently govern Belgium.",
       "notes": "Calibration fit per source family so no family hides in the average. Activate when d1902 rules BE-MC6's fit tolerances, before any calibrated Belgian candidate. BE-MC6 proposes every calibration target within 5% and demography within 2%. NZ's ruled d1376 wrote its two tolerances as two per_family_fit rows, each with evidence_absent_blocks true: one at 5% over its calibration families and demography_per_family_fit at 2%, each with within = hard_within, min_family_share = min_hard_family_share = 1 and min_family_size = 1, so a one-target family gates too. Belgium's 2% lives in demographics_vs_statbel (aggregate_admin), so on activation this row takes within = hard_within = 0.05, both family shares 1, min_family_size 1 and evidence_absent_blocks true as NZ's rows carry; a demography per_family_fit row at 0.02, as NZ has, is the other option. NZ's rows also list their families, so a missing calibration family fails the row; without families, target_profile_coverage is what catches a missing family. Only hard_within, min_hard_family_share and min_family_size decide pass or fail; within and min_family_share are reported."
     },
@@ -19,6 +20,7 @@
       "gate": "aggregate_admin",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "geography_levels": [
           "country",
@@ -33,6 +35,7 @@
       "gate": "aggregate_admin",
       "phase": "terminal",
       "criticality": "diagnostic",
+      "group": "build",
       "not_applicable": "Belgium has no commune-grain fiscal income calibration reference: commune fiscal income waits for a later commune spine gate, and no ruling sets a commune tolerance, so aggregate_admin has no anchor to select and no default_rtol to apply.",
       "notes": "Commune-grain diagnostics should render per-target fit with the 25 worst-fit communes named; promotion to release_blocking is a spine-quality decision (populace#263), not a default. Activate with commune fiscal-income calibration references, families [fiscal_income], geography_levels [commune] and a ruled default_rtol. aggregate_admin names every anchor that misses default_rtol, with its miss; a ranked worst-25 list that also shows passing communes needs a shared binding parameter first."
     },
@@ -41,6 +44,7 @@
       "gate": "target_profile_coverage",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "required_families": [
           "demography",
@@ -57,6 +61,7 @@
       "gate": "release_input_coverage",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "allow_engine_optional": false
       },
@@ -68,6 +73,7 @@
       "gate": "aggregate_admin",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "families": [
           "demography"
@@ -81,6 +87,7 @@
       "gate": "exported_nonzero",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {},
       "notes": "No all-zero stored layers: an all-zero column is a pipeline bug or dead scaffolding masking engine defaults."
     },
@@ -89,6 +96,7 @@
       "gate": "formula_owned_export",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "formula_owned_columns": [
           "belgium_family_benefits_eligibility_gated_monthly_amount",
@@ -116,6 +124,7 @@
       "gate": "nonnegative_columns",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "columns": [
           "household_weight",
@@ -129,6 +138,7 @@
       "gate": "macro_realism",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "bands": {
           "household_disposable_income_vs_nbb": [
@@ -144,6 +154,7 @@
       "gate": "calibration_reference_coverage",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {},
       "evidence_absent_blocks": true,
       "notes": "Every active calibration reference must enter the compiled problem. The skeleton reads the 18 proposed BE-MC6 Statbel demography cells."
@@ -153,6 +164,7 @@
       "gate": "weights_audit",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "maximum_relative_mass_change": 0.025
       },
@@ -164,6 +176,7 @@
       "gate": "support",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "structural_columns": [
           {
@@ -241,6 +254,7 @@
       "gate": "weight_ess",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "not_applicable": "awaiting d3517: The minimum source-household effective sample size proposed by METHOD-CARD-BE row BE-MC6 remains open."
     },
     {
@@ -248,6 +262,7 @@
       "gate": "weight_ratio",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "not_applicable": "awaiting d3517: The maximum source-household weight ratio proposed by METHOD-CARD-BE row BE-MC6 remains open."
     },
     {
@@ -255,6 +270,7 @@
       "gate": "cell_support",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "not_applicable": "awaiting d3517: The cell screens proposed by METHOD-CARD-BE row BE-MC6 remain open, and the graph lacks a producer of reported-cell diagnostics."
     }
   ]

@@ -14,6 +14,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "relationship_inputs_signal",
         "household_head_share_band": [
@@ -40,6 +41,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "spm_independence_role_signal",
         "role_share_band": [
@@ -58,6 +60,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "medicare_take_up_input_signal",
         "weighted_enrolled_share_band": [
@@ -76,6 +79,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "housing_inputs_signal",
         "rent_share_band": [
@@ -94,6 +98,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "eligibility_inputs_signal",
         "disabled_share_band": [
@@ -120,6 +125,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "pregnancy_signal",
         "pregnant_share_band": [
@@ -134,6 +140,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "wic_claim_input_signal",
         "weighted_claim_share_band": [
@@ -170,6 +177,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "esi_premiums_signal",
         "positive_share_band": [
@@ -188,6 +196,7 @@
       "gate": "weights_audit",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {},
       "notes": "Route A base (tools/build_us_puf_support_base.py): every fit the PUF-support QRF finalization ran resolved a weight. Raises at once today."
     },
@@ -196,6 +205,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "wic_claim_input_signal",
         "weighted_claim_share_band": [
@@ -232,6 +242,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "medicare_take_up_input_signal",
         "weighted_enrolled_share_band": [
@@ -250,6 +261,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "prior_year_income_signal",
         "previous_year_available_share_band": [
@@ -268,6 +280,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "prior_year_income_source_reconciliation"
       },
@@ -278,6 +291,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "housing_inputs_signal",
         "rent_share_band": [
@@ -296,6 +310,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "qbi_inputs_signal",
         "boolean_share_bands": {
@@ -371,6 +386,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "farm_business_income_signal",
         "nonzero_share_bands": {
@@ -391,6 +407,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "domestic_production_ald_signal",
         "domestic_production_ald_positive_share_band": [
@@ -405,6 +422,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "child_support_inputs_signal",
         "nonzero_share_bands": {
@@ -429,6 +447,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "disability_benefits_signal",
         "nonzero_share_band": [
@@ -453,6 +472,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "workers_compensation_signal",
         "nonzero_share_band": [
@@ -477,6 +497,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "weeks_unemployed_signal",
         "channel_positive_share_bands": {
@@ -507,6 +528,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "educator_expense_signal",
         "overall_positive_share_band": [
@@ -525,6 +547,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "form_4952_election_signal",
         "overall_positive_share_band": [
@@ -543,6 +566,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "salt_refund_income_signal",
         "overall_positive_share_band": [
@@ -561,6 +585,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "capital_gain_details_signal",
         "signal_bands": {
@@ -593,6 +618,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "childcare_inputs_signal",
         "nonzero_share_band": [
@@ -607,6 +633,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "adult_care_inputs_signal",
         "flag_share_band": [
@@ -622,6 +649,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "energy_subsidy_signal",
         "overall_positive_share_band": [
@@ -646,6 +674,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "alimony_inputs_signal",
         "nonzero_share_band": [
@@ -660,6 +689,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "casualty_loss_signal",
         "casualty_loss_nonzero_share_band": [
@@ -674,6 +704,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "misc_itemized_signal",
         "misc_itemized_nonzero_share_band": [
@@ -688,6 +719,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "retirement_contributions_signal",
         "nonzero_share_band": [
@@ -702,6 +734,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "retirement_distributions_signal",
         "nonzero_share_bands": {
@@ -738,6 +771,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "education_inputs_signal",
         "tuition_share_band": [
@@ -756,6 +790,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "esi_premiums_signal",
         "positive_share_band": [
@@ -774,6 +809,7 @@
       "gate": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "geography_ladder",
         "nyc_share_bounds": [
@@ -801,6 +837,7 @@
       "gate": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "block_location"
       },
@@ -811,6 +848,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "puma_ladder",
         "assign_tract": false,
@@ -830,6 +868,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "block_location"
       },
@@ -840,6 +879,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "hours_worked_signal",
         "worked_share_band": [
@@ -858,6 +898,7 @@
       "gate": "weights_audit",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {},
       "notes": "US multispine pool (tools/build_us_multispine_pool.py), stacked path: every gap-fill, primary-QRF and late-DAG fit resolved a weight, before the transferred checkpoint. Raises at once today; skipped as the hours gate is on a resume."
     },
@@ -866,6 +907,7 @@
       "gate": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "stacked_completeness"
       },
@@ -876,6 +918,7 @@
       "gate": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "by_origin_battery",
         "battery_incidence_ratio_bounds": [
@@ -900,6 +943,7 @@
       "gate": "stage_health",
       "phase": "preflight",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "validation_input_coverage"
       },
@@ -910,6 +954,7 @@
       "gate": "stage_health",
       "phase": "preflight",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "register_consistency"
       },
@@ -920,6 +965,7 @@
       "gate": "stage_health",
       "phase": "preflight",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "esi_anchor_feed"
       },
@@ -930,6 +976,7 @@
       "gate": "stage_health",
       "phase": "preflight",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "target_parity"
       },
@@ -940,6 +987,7 @@
       "gate": "stage_health",
       "phase": "preflight",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "target_profile_coverage"
       },
@@ -950,6 +998,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "capital_gains_tail_survives_selection"
       },
@@ -960,6 +1009,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "weeks_unemployed_signal",
         "channel_positive_share_bands": {
@@ -990,6 +1040,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "capital_gains_tail_survives_selection"
       },
@@ -1000,6 +1051,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "weeks_unemployed_signal",
         "channel_positive_share_bands": {
@@ -1030,6 +1082,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "base_population_scale",
         "us_base_person_population_max_abs_relative_error": 0.25
@@ -1041,6 +1094,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "qbi_inputs_signal",
         "boolean_share_bands": {
@@ -1116,6 +1170,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "farm_business_income_signal",
         "nonzero_share_bands": {
@@ -1136,6 +1191,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "domestic_production_ald_signal",
         "domestic_production_ald_positive_share_band": [
@@ -1150,6 +1206,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "child_support_inputs_signal",
         "nonzero_share_bands": {
@@ -1174,6 +1231,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "disability_benefits_signal",
         "nonzero_share_band": [
@@ -1198,6 +1256,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "workers_compensation_signal",
         "nonzero_share_band": [
@@ -1222,6 +1281,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "educator_expense_signal",
         "overall_positive_share_band": [
@@ -1240,6 +1300,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "form_4952_election_signal",
         "overall_positive_share_band": [
@@ -1258,6 +1319,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "salt_refund_income_signal",
         "overall_positive_share_band": [
@@ -1276,6 +1338,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "capital_gain_details_signal",
         "signal_bands": {
@@ -1308,6 +1371,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "childcare_inputs_signal",
         "nonzero_share_band": [
@@ -1322,6 +1386,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "energy_subsidy_signal",
         "overall_positive_share_band": [
@@ -1346,6 +1411,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "alimony_inputs_signal",
         "nonzero_share_band": [
@@ -1360,6 +1426,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "casualty_loss_signal",
         "casualty_loss_nonzero_share_band": [
@@ -1374,6 +1441,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "misc_itemized_signal",
         "misc_itemized_nonzero_share_band": [
@@ -1388,6 +1456,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "retirement_contributions_signal",
         "nonzero_share_band": [
@@ -1402,6 +1471,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "immigration_composition",
         "non_citizen_share_band": [
@@ -1420,6 +1490,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "take_up_signal",
         "us_take_up_share_band": {
@@ -1440,6 +1511,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "hours_worked_signal",
         "worked_share_band": [
@@ -1458,6 +1530,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "snap_take_up_signal",
         "take_up_share_band": [
@@ -1472,6 +1545,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "relationship_inputs_signal",
         "household_head_share_band": [
@@ -1498,6 +1572,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "spm_independence_role_signal",
         "role_share_band": [
@@ -1516,6 +1591,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "medicare_take_up_input_signal",
         "weighted_enrolled_share_band": [
@@ -1534,6 +1610,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "prior_year_income_signal",
         "previous_year_available_share_band": [
@@ -1552,6 +1629,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "housing_inputs_signal",
         "rent_share_band": [
@@ -1570,6 +1648,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "retirement_distributions_signal",
         "nonzero_share_bands": {
@@ -1606,6 +1685,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "eligibility_inputs_signal",
         "disabled_share_band": [
@@ -1632,6 +1712,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "education_inputs_signal",
         "tuition_share_band": [
@@ -1650,6 +1731,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "pregnancy_signal",
         "pregnant_share_band": [
@@ -1664,6 +1746,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "reported_coverage_vintage_signal",
         "us_reported_coverage_vintage_gate_min_rows": 5000
@@ -1675,6 +1758,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "wic_claim_input_signal",
         "weighted_claim_share_band": [
@@ -1711,6 +1795,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "snap_discretionary_exemption_signal",
         "exempt_share_band": [
@@ -1725,6 +1810,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "scf_wealth_signal",
         "bank_nonzero_share_band": [
@@ -1764,6 +1850,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "ssi_disability_criteria_signal",
         "true_share_band": [
@@ -1778,6 +1865,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "sipp_head_start_signal",
         "eligible_take_up_share_band": [
@@ -1792,6 +1880,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "ssi_take_up",
         "prior_epsilon": 1e-09
@@ -1803,6 +1892,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "scf_auto_loans_signal",
         "auto_loan_nonzero_share_band": [
@@ -1817,6 +1907,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "scf_education_debt_signal",
         "borrower_household_share_band": [
@@ -1831,6 +1922,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "sipp_vehicles_signal",
         "owned_nonzero_share_band": [
@@ -1849,6 +1941,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "voluntary_filing_signal",
         "true_share_band": [
@@ -1863,6 +1956,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "sipp_tips_signal",
         "tipped_occupation_share_band": [
@@ -1881,6 +1975,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "org_wages_signal",
         "share_bands": {
@@ -1953,6 +2048,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "health_input_signal"
       },
@@ -1963,6 +2059,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "medicaid_take_up",
         "tolerance": 0.02
@@ -1974,6 +2071,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "snap_state_take_up",
         "tolerance": 0.02
@@ -1985,6 +2083,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "other_health_insurance_premiums_signal",
         "positive_share_band": [
@@ -1999,6 +2098,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "esi_premiums_signal",
         "positive_share_band": [
@@ -2017,6 +2117,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "input_mass_parity",
         "relative_tolerance": 0.5,
@@ -2029,6 +2130,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "degenerate_input_signal"
       },
@@ -2039,6 +2141,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "ecps_parity"
       },
@@ -2049,6 +2152,7 @@
       "gate": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "exact_k_puf_capital_gains_tail"
       },
@@ -2059,6 +2163,7 @@
       "gate": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "ssi_take_up",
         "prior_epsilon": 1e-09
@@ -2070,6 +2175,7 @@
       "gate": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "ssi_take_up_delivery",
         "us_ssi_take_up_band_delivery_relative_tolerance": 0.05
@@ -2081,6 +2187,7 @@
       "gate": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "health_input_signal"
       },
@@ -2091,6 +2198,7 @@
       "gate": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "reported_coverage_vintage_signal",
         "us_reported_coverage_vintage_gate_min_rows": 5000
@@ -2102,6 +2210,7 @@
       "gate": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "other_health_insurance_premiums_signal",
         "positive_share_band": [
@@ -2116,6 +2225,7 @@
       "gate": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "esi_premiums_signal",
         "positive_share_band": [
@@ -2134,6 +2244,7 @@
       "gate": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "exact_k_frozen_register_fit",
         "us_fiscal_target_loss_cap": 1.0
@@ -2145,6 +2256,7 @@
       "gate": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "release_gate_failures",
         "us_critical_target_improvement_max_abs_relative_error": 0.25
@@ -2156,6 +2268,7 @@
       "gate": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "spm_composition"
       },
@@ -2166,6 +2279,7 @@
       "gate": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "stored_inputs"
       },
@@ -2176,6 +2290,7 @@
       "gate": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "release_input_coverage"
       },
@@ -2186,6 +2301,7 @@
       "gate": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "esi_premiums_anchor",
         "anchor_relative_tolerance": 0.05,
@@ -2205,6 +2321,7 @@
       "gate": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "export_input_mass_parity",
         "relative_tolerance": 0.5,
@@ -2217,6 +2334,7 @@
       "gate": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "qrf_tail_concentration",
         "us_qrf_tail_concentration_top_k": 100,
@@ -2231,6 +2349,7 @@
       "gate": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "stored_inputs_written"
       },
@@ -2241,6 +2360,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "local_hours_staging"
       },
@@ -2251,6 +2371,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "self_employment_identity",
         "acs_self_employment_identity_tolerance": 1.0
@@ -2262,6 +2383,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "ssi_medicaid_take_up_signal",
         "residual_relative_tolerance": 1e-09,
@@ -2276,6 +2398,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "diagnostic",
+      "group": "build",
       "parameters": {
         "check": "aca_take_up_signal",
         "residual_relative_tolerance": 1e-09,
@@ -2289,6 +2412,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "local_hours_staging"
       },
@@ -2299,6 +2423,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "self_employment_identity",
         "acs_self_employment_identity_tolerance": 1.0
@@ -2310,6 +2435,7 @@
       "gate": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "local_hours_signal"
       },
@@ -2320,6 +2446,7 @@
       "gate": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "puma_ladder",
         "assign_tract": false,
@@ -2339,6 +2466,7 @@
       "gate": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "block_location"
       },
@@ -2349,6 +2477,7 @@
       "gate": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "hours_worked_signal",
         "worked_share_band": [
@@ -2367,6 +2496,7 @@
       "gate": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "take_up_signal",
         "medicare_aged_share_floor": 0.8,
@@ -2400,6 +2530,7 @@
       "gate": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "immigration_signal",
         "non_citizen_share_band": [
@@ -2418,6 +2549,7 @@
       "gate": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "work_disability_signal"
       },
@@ -2428,6 +2560,7 @@
       "gate": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "income_transfer_signal",
         "acs_local_income_review_band": [
@@ -2442,6 +2575,7 @@
       "gate": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "ssi_disability_signal",
         "acs_local_ssi_disability_review_band": [
@@ -2456,6 +2590,7 @@
       "gate": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "ssi_medicaid_take_up_signal",
         "residual_relative_tolerance": 1e-09,
@@ -2470,6 +2605,7 @@
       "gate": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "receipt_anchor_signal",
         "acs_snap_household_share_band": [
@@ -2484,6 +2620,7 @@
       "gate": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "esi_premiums_signal",
         "positive_share_band": [
@@ -2506,6 +2643,7 @@
       "gate": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "esi_premiums_anchor",
         "anchor_relative_tolerance": 0.05,
@@ -2529,6 +2667,7 @@
       "gate": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "reviewed_fill_consumers"
       },
@@ -2539,6 +2678,7 @@
       "gate": "stage_health",
       "phase": "terminal",
       "criticality": "diagnostic",
+      "group": "build",
       "parameters": {
         "check": "district_ess_collapse",
         "relative_floor": 0.25,
@@ -2551,6 +2691,7 @@
       "gate": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "stored_inputs"
       },
@@ -2561,6 +2702,7 @@
       "gate": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "work_experience_inputs"
       },
@@ -2571,6 +2713,7 @@
       "gate": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "spm_measurement"
       },
@@ -2581,6 +2724,7 @@
       "gate": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "local_hours_signal"
       },
@@ -2591,6 +2735,7 @@
       "gate": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "self_employment_identity",
         "acs_self_employment_identity_tolerance": 1.0
@@ -2602,6 +2747,7 @@
       "gate": "stage_health",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "reviewed_fill_consumers"
       },

@@ -11,6 +11,7 @@
       "gate": "weight_ess",
       "phase": "terminal",
       "criticality": "diagnostic",
+      "group": "build",
       "parameters": {
         "aggregation_column": "source_household_id",
         "required_weight_entity": "household",
@@ -25,6 +26,7 @@
       "gate": "weight_ratio",
       "phase": "terminal",
       "criticality": "diagnostic",
+      "group": "build",
       "parameters": {
         "aggregation_column": "source_household_id",
         "required_weight_entity": "household",
@@ -39,6 +41,7 @@
       "gate": "per_family_fit",
       "phase": "terminal",
       "criticality": "diagnostic",
+      "group": "build",
       "parameters": {
         "within": 0.05,
         "min_family_share": 1,
@@ -60,6 +63,7 @@
       "gate": "per_family_fit",
       "phase": "terminal",
       "criticality": "diagnostic",
+      "group": "build",
       "parameters": {
         "within": 0.02,
         "min_family_share": 1,
@@ -78,6 +82,7 @@
       "gate": "cell_support",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "not_applicable": "Per-cell ESS (at least 100), contribution CV (at most 2) and single-donor share (at most 10%) for the 11 TRANSPORT cells are computed by the P5 scoring code in PR 2, on census-family and household cells the build does not construct; they are reported beside the verdict and never block (CA-MC15).",
       "notes": "Labelled release_blocking only because the loader requires one release_blocking entry, as in Armenia. An entry declared not_applicable never runs, so this label blocks nothing."
     }

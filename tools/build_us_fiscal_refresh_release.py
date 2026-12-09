@@ -15,7 +15,7 @@ The run builds and stops (microcosm#1585 item 11, PR 4a): once the H5, the
 calibration weights, the diagnostics and the build's gate evidence are
 written, it writes ``<out>/build_record.json`` and prints the commands that
 certify the build, so the build can be evaluated first. Nothing it writes
-is publishable. ``tools/certify_build.py`` certifies it and chooses its
+is publishable. ``tools/verify_build.py`` certifies it and chooses its
 tier: certified, into the national release ``microcosm-us-2024-national``,
 or, with ``--evidence-release``, evidence, into the evidence release
 ``microcosm-us-2024-evidence``. It runs the release's post-export checks on
@@ -1596,7 +1596,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "every release line an owner pattern matches as AT-RISK (OWNED). "
             "A build has no tier (microcosm#1585 item 11): it records every "
             "release-gate failure and writes its H5, and certification "
-            "chooses the tier after it (tools/certify_build.py "
+            "chooses the tier after it (tools/verify_build.py "
             "--evidence-release), so a build refuses this flag."
         ),
     )
@@ -2206,7 +2206,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "--evidence-release previews an evidence-tier certification in a "
             "dry run (--dry-run-gates-report). A build has no tier "
             "(microcosm#1585 item 11): build without it, then choose the tier "
-            "at certification: tools/certify_build.py <out> "
+            "at certification: tools/verify_build.py <out> "
             "--evidence-release [--evidence-failure-owners FILE]."
         )
     if args.allow_gate_failed_base_pool and args.base_h5 is None:
@@ -18873,7 +18873,7 @@ class _BuildFailedReleaseGatesError(RuntimeError):
 #: The build record a build leaves beside ``artifacts/`` and ``build/``
 #: (microcosm#1585 item 11, PR 4a). The build ends once its H5, calibration
 #: weights, diagnostics and gate evidence are written; certification is a
-#: separate step (``tools/certify_build.py``) that runs the release's
+#: separate step (``tools/verify_build.py``) that runs the release's
 #: post-export checks from this record, places the build in the release of
 #: the tier it chooses and writes its certification record and the manifests
 #: the publisher requires.
@@ -19484,7 +19484,7 @@ US_CERTIFICATION_CHECK_FILES: Mapping[str, str] = RELEASE_CERTIFICATION_US_CHECK
 
 def _certify_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="certify_build.py",
+        prog="verify_build.py",
         description=(
             "Certify a finished US national build: run the release's "
             "post-export checks (the reform-coverage smoke, reform validation, "
@@ -20274,7 +20274,7 @@ def _certify_main_with_close_out(argv: Sequence[str] | None) -> None:
 
 #: The certification command, as the build manifest's record of the build
 #: checks names it.
-US_CERTIFY_COMMAND = "tools/certify_build.py"
+US_CERTIFY_COMMAND = "tools/verify_build.py"
 
 
 def _certify_command(release_root: Path, *, evidence_release: bool = False) -> str:

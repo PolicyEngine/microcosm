@@ -14,6 +14,7 @@
       "gate": "release_input_coverage",
       "phase": "preflight",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "check": "manifest_current"
       },
@@ -24,6 +25,7 @@
       "gate": "source_coverage",
       "phase": "preflight",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {},
       "notes": "Frameless preflight over the materialized stage names: every family the coverage manifest marks required_at_build must have its build stage scheduled before any stage runs."
     },
@@ -32,6 +34,7 @@
       "gate": "ledger_compile_parity",
       "phase": "preflight",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "fixture_resource": "registry_parity_fixture_2025.json",
         "signed_differences_resource": "ledger_compile_parity_incumbent_2025_signed_differences.json",
@@ -44,6 +47,7 @@
       "gate": "ledger_compile_parity",
       "phase": "preflight",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "fixture_resource": "local_registry_parity_fixture_2025.json",
         "signed_differences_resource": "ledger_compile_parity_local_incumbent_2025_signed_differences.json",
@@ -57,6 +61,7 @@
       "gate": "target_surface",
       "phase": "preflight",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "expected": "local_default_surface",
         "registry_artifact": "uk_ledger_compiled_local_registries",
@@ -71,6 +76,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "was_wealth",
@@ -137,6 +143,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "was_wealth",
@@ -150,6 +157,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "was_lisa",
@@ -171,6 +179,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
@@ -185,6 +194,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "property_components",
@@ -200,6 +210,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "nts_bus_travel",
@@ -230,6 +241,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
@@ -246,6 +258,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "uc_deduction_attributes",
@@ -258,6 +271,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "lcfs_consumption",
@@ -330,6 +344,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
@@ -359,6 +374,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
@@ -373,6 +389,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
@@ -387,6 +404,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
@@ -402,6 +420,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
@@ -416,6 +435,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
@@ -432,6 +452,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
@@ -452,6 +473,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
@@ -467,6 +489,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "diagnostic",
+      "group": "build",
       "population_fact_check": true,
       "parameters": {
         "stage": "lcfs_consumption",
@@ -492,6 +515,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "etb_vat",
@@ -513,6 +537,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "etb_services",
@@ -541,6 +566,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
@@ -555,6 +581,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "frs_hmrc_spine_leaves",
@@ -571,6 +598,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
@@ -593,6 +621,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "spi_support_channel",
@@ -610,6 +639,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "hmrc_spi_income_spine",
@@ -626,6 +656,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
@@ -640,6 +671,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "spi_benefit_coherence",
@@ -672,6 +704,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
@@ -687,6 +720,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
@@ -702,6 +736,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
@@ -722,6 +757,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "cgt_incidence_clone",
@@ -735,6 +771,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "high_value_home_support",
@@ -750,6 +787,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "cgt_support_split",
@@ -766,6 +804,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "spi_income_band_donors",
@@ -789,6 +828,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "hmrc_cgt_gains_spine",
@@ -802,6 +842,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "cgt_residential_split",
@@ -818,6 +859,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "hmrc_cgt_asset_type_spine",
@@ -831,6 +873,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "cgt_incidence_anchor",
@@ -846,6 +889,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "salary_sacrifice",
@@ -861,6 +905,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "student_loans",
@@ -878,6 +923,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "age_tail",
@@ -891,6 +937,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "frs_relationships",
@@ -905,6 +952,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
@@ -934,6 +982,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "atomic_area_assign",
@@ -952,6 +1001,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "spi_copy_areas",
@@ -974,6 +1024,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "high_value_home_support",
@@ -997,6 +1048,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "cgt_residential_split",
@@ -1097,6 +1149,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "council_tax_localise",
@@ -1120,6 +1173,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
@@ -1139,6 +1193,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "uc_legacy_closure_take_up",
@@ -1156,6 +1211,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
@@ -1172,6 +1228,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
@@ -1195,6 +1252,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
@@ -1213,6 +1271,7 @@
       "gate": "stage_health",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
@@ -1233,6 +1292,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
@@ -1255,6 +1315,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "isa_subscriptions",
@@ -1268,6 +1329,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
@@ -1282,6 +1344,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "parameters": {
         "stage": "company_cars",
@@ -1295,6 +1358,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
@@ -1316,6 +1380,7 @@
       "gate": "stage_health",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "population_fact_check": true,
       "parameters": {
@@ -1338,6 +1403,7 @@
       "gate": "release_input_coverage",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {},
       "notes": "Every loader input the current build of the cut's line carries must be present on the release export and carry non-default signal on the reviewed share of effective population mass, less the manifest's reviewed exclusions; the reference carries an input by this gate's own rule, as the cut's reference step records in its reference surface (microcosm#1095). The stage families' build state is checked on the spine."
     },
@@ -1346,6 +1412,7 @@
       "gate": "degenerate_release_surface",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "reviewed_exclusions_resource": "degenerate_reviewed_exclusions.json"
       },
@@ -1356,6 +1423,7 @@
       "gate": "zero_weight_strata",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "declarations": [
           {
@@ -1385,6 +1453,7 @@
       "gate": "weight_ess",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "minimum_ess_fraction": 0.01
       },
@@ -1395,6 +1464,7 @@
       "gate": "weight_ratio",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "maximum_max_to_median_ratio": 1151.2542195939373
       },
@@ -1405,6 +1475,7 @@
       "gate": "weights_audit",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {},
       "evidence_absent_blocks": true,
       "notes": "Every fit-produced weight column carries a completed audit record. Armed by the SPI income stage; an absent audit is not a passing audit — and blocks every posture, not only release candidates: the legacy schema-3 path's strictness, ported during the #654 retirement (microcosm#691 review)."
@@ -1414,6 +1485,7 @@
       "gate": "nonnegative_columns",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {},
       "notes": "Every UK source-stage column declared in source_stages.json nonnegative_outputs must be finite and non-negative on the terminal frame; this makes the shared nonnegative column gate live for UK."
     },
@@ -1422,6 +1494,7 @@
       "gate": "column_implication",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "numeric_entity": "person",
         "numeric_column": "universal_credit_reported",
@@ -1470,6 +1543,7 @@
       "gate": "support",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "support_bounds_resources": [
           "was_wealth_support_bounds.json",
@@ -1489,6 +1563,7 @@
       "gate": "aggregate_admin",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "default_rtol": 0.15,
         "anchors": [
@@ -1511,6 +1586,7 @@
       "gate": "export_surface",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "allowed_extra_columns": [
           "household.atomic_area_basis",
@@ -1580,6 +1656,7 @@
       "gate": "take_up_signal",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "maximum_share_deviation": 0.05,
         "under_two_usage_maximum_share_deviation": 0.1
@@ -1591,6 +1668,7 @@
       "gate": "enum_domain",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "columns": [
           "brma"
@@ -1603,6 +1681,7 @@
       "gate": "enum_domain",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "columns": [
           "local_authority"
@@ -1615,6 +1694,7 @@
       "gate": "spine_agreement",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "population_fact_check": true,
       "parameters": {},
       "notes": "The UK geography-ladder evaluator (uk_geography_ladder_gate) on the spine's transferred frame (C-31, microcosm#931): every ladder column present and its codes well formed, the ITL layers nested, every local_authority the engine key its local_authority_code resolves to, London's share of England and Wales household weight within its bounds, and ward, ITL and constituency coverage. Evaluated after spi_copy_areas gives the SPI copies and income band donors ladders of their own, so their ladders are checked, and the national line's with them. The London share is a population fact, so a synthetic smoke build records a failure without blocking on it (population_fact_check). The local battery reruns the evaluator on the calibrated candidate (uk_local_geography_ladder_post_calibration)."
@@ -1624,6 +1704,7 @@
       "gate": "enum_domain",
       "phase": "assembled",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "columns": [
           "ons_household_type"
@@ -1636,6 +1717,7 @@
       "gate": "enum_domain",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "columns": [
           "capital_gains_asset_type"
@@ -1648,6 +1730,7 @@
       "gate": "enum_domain",
       "phase": "transferred",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "columns": [
           "council_tax_band"
@@ -1697,6 +1780,7 @@
       "gate": "enum_domain",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "columns": [
           "uc_deduction_combination"
@@ -1709,6 +1793,7 @@
       "gate": "enum_domain",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "columns": [
           "student_loan_plan"
@@ -1721,6 +1806,7 @@
       "gate": "enum_domain",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "columns": [
           "soc2020_major_group"
@@ -1733,6 +1819,7 @@
       "gate": "enum_domain",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "columns": [
           "soc2020_sub_major_group"
@@ -1745,6 +1832,7 @@
       "gate": "enum_domain",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "columns": [
           "council_tax_band"
@@ -1794,6 +1882,7 @@
       "gate": "calibration_reference_coverage",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {},
       "notes": "Every activated UK national target reference must resolve and enter the calibration matrix; count mismatch blocks release."
     },
@@ -1802,6 +1891,7 @@
       "gate": "target_surface",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {},
       "notes": "The solve's realized target surface must equal the declared register exactly, at name-and-period grain; the gate takes no tunable parameters. The reference side is the declared register, not an incumbent-derived surface — the frozen parity instrument carries input-column shares only — so this proves that every declared target was bound at its declared period, not agreement with the incumbent."
     },
@@ -1810,6 +1900,7 @@
       "gate": "target_fit",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "max_abs_relative_error": 0.25,
         "reviewed_exclusions_resource": "target_fit_reviewed_exclusions.json"
@@ -1821,6 +1912,7 @@
       "gate": "named_target_fit",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "targets": [
           "dwp.uc.households",
@@ -1835,6 +1927,7 @@
       "gate": "cgt_projection_entrants",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "evidence_absent_blocks": true,
       "parameters": {
         "horizon_year": 2030,
@@ -1871,6 +1964,7 @@
       "gate": "input_mass_parity",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "reference": "current_build",
         "reference_registry": {
@@ -1891,6 +1985,7 @@
       "gate": "spine_agreement",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {},
       "notes": "The existing UK geography-ladder evaluator is rerun on the locally calibrated candidate weights and adapted through UKGateBinding; no second ladder verdict implementation is introduced."
     },
@@ -1899,6 +1994,7 @@
       "gate": "area_support",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "crosswalk_resource": "local_area_crosswalk.json",
         "geography_levels": [
@@ -1917,6 +2013,7 @@
       "gate": "target_fit",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "surface": "local_candidate",
         "max_abs_relative_error": 0.25,
@@ -1929,6 +2026,7 @@
       "gate": "per_family_fit",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "within": 0.1,
         "min_family_share": 0.5,
@@ -1942,6 +2040,7 @@
       "gate": "weight_ratio",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "maximum_max_to_median_ratio": 100.0
       },
@@ -1952,6 +2051,7 @@
       "gate": "weight_ess",
       "phase": "terminal",
       "criticality": "release_blocking",
+      "group": "build",
       "parameters": {
         "minimum_ess_fraction": 0.01
       },
@@ -1962,6 +2062,7 @@
       "gate": "high_value_home_benchmarks",
       "phase": "terminal",
       "criticality": "diagnostic",
+      "group": "build",
       "parameters": {
         "minimum_rank_correlation": 0.6,
         "maximum_regional_share_gap": 0.1
@@ -1973,6 +2074,7 @@
       "gate": "high_value_home_support",
       "phase": "terminal",
       "criticality": "diagnostic",
+      "group": "build",
       "parameters": {
         "minimum_distinct_sources": 3,
         "minimum_target_homes": 100.0,
