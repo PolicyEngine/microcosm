@@ -783,8 +783,9 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
     assert "NEVER_DEFAULT_FILLED" in staged["treatment"]
     # microcosm#1720: the tip, overtime and car-loan inputs the donor's own
     # functions write on ACS rows; each is a never-default column on its
-    # own entity, and the Florida School Readiness double count and the
-    # car-loan share's basis on each kind of row are stated.
+    # own entity, and the Florida School Readiness double count, the
+    # car-loan share's basis on each kind of row, the race split on ACS rows
+    # and what cps_race's codes mean on each spine are stated.
     for entity, columns in (
         ("person", module.ACS_LOCAL_TIPS_COLUMNS),
         ("person", module.ACS_LOCAL_OVERTIME_COLUMNS),
@@ -800,6 +801,10 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
         "impute_us_scf_auto_loans",
         "qualified_auto_loan_interest_proxy",
         "PRDTRACE and PRDTHSP from RAC1P and HISP",
+        "White, Black, Hispanic and Other",
+        "no tax or benefit formula reads race",
+        "3 every other race",
+        "American Indian or Alaska Native alone",
         "Florida School Readiness",
         "counts tips twice",
         "known bias, understates",
