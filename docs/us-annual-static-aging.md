@@ -72,17 +72,20 @@ it maps CPS `A_MARITL` codes 1, 2, 3 and 6 (married, including separated) to
 married, 4 to widowed, 5 to divorced and 7 to never married, and refuses a base
 without `A_MARITL` or a person aged 15 or over whose code it does not map.
 That view, `A_MARITL_SS_AREA_STATUS`, is derived beside the CPS code table
-`A_MARITL_STATUS` in `microcosm.build.us_runtime.population_structure_holdout`.
+`A_MARITL_STATUS` in `microcosm.build.cps_constants`, which imports only the
+standard library, so importing the builder does not load
+`microcosm.build.us_runtime`.
 
 `--demographic-source` names the file behind the age and sex cells and the
 marital split: `ssa` (default, `--ssa-csv`) or `cbo`, CBO's Social Security
 area population projection (`--cbo-csv` with `--cbo-sha256`; its `single`
 status is never married). `--cbo-csv` is only the weights' file under the
 CBO source; with the SSA source it is refused. The build checks the CBO
-file's SHA-256 at the start and the end, like SSA's. At the start it reads
-each of the SSA and CBO files once, checks the digest of those bytes and
-parses the same bytes, never the path again, so a file swapped after the
-check (and restored before the end) cannot reach the weights.
+file's SHA-256 at the start and the end, like SSA's. For the weights it
+reads each of the SSA and CBO files once at the start, checks the digest of
+those bytes and parses the same bytes, never the path again, so a file
+swapped after the check (and restored before the end) cannot reach the
+weights.
 
 `--vintage-cbo-csv` names the file each receipt compares the weights' growth
 with: CBO's January 2026 Social Security area projection
@@ -95,8 +98,10 @@ pins), whatever `--cbo-sha256` says. The build reads the file once, checks
 those bytes before it parses them and parses the same bytes, and checks the
 path again at the end; any other file stops the build before it writes
 anything. Under the CBO source, `--cbo-csv` serves for the comparison
-when its `--cbo-sha256` is that digest. Without such a file, each receipt
-records the comparison as not made, with the reason.
+when its `--cbo-sha256` is that digest; the build then reads that file a
+second time, for the comparison, and checks those bytes in the same way.
+Without such a file, each receipt records the comparison as not made, with
+the reason.
 
 The build records all settings in the manifest. Every projected year starts
 from the original frame; years are calculated and serialized individually to

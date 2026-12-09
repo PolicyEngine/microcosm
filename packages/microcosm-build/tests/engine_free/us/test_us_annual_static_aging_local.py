@@ -14,6 +14,8 @@ import gc
 import json
 import re
 import shutil
+import subprocess
+import sys
 import tempfile
 import weakref
 from dataclasses import replace
@@ -1624,14 +1626,19 @@ def test_an_unknown_marital_code_makes_the_statistics_it_touches_unavailable():
 def test_the_ss_area_marital_view_derives_from_the_cps_code_mapping():
     """The builder reads A_MARITL through the one CPS code table, viewed in
     the Social Security area files' four statuses: separated counts as
-    married, every other code keeps its status."""
-    from microcosm.build.us_runtime.population_structure_holdout import (
+    married, every other code keeps its status. Both live in
+    ``microcosm.build.cps_constants``; the population-structure holdout
+    reads the same table object, still importable from it by name."""
+    from microcosm.build.cps_constants import (
         A_MARITL_SS_AREA_STATUS,
         A_MARITL_STATUS,
     )
+    from microcosm.build.us_runtime import population_structure_holdout
     from microcosm.calibrate import MARITAL_STATUSES
 
     assert annual.A_MARITL_SS_AREA_STATUS is A_MARITL_SS_AREA_STATUS
+    assert population_structure_holdout.A_MARITL_STATUS is A_MARITL_STATUS
+    assert not hasattr(population_structure_holdout, "A_MARITL_SS_AREA_STATUS")
     assert not hasattr(annual, "CPS_MARITAL_STATUS")
     assert list(A_MARITL_SS_AREA_STATUS) == list(A_MARITL_STATUS)
     for code, status in A_MARITL_STATUS.items():
@@ -1640,6 +1647,43 @@ def test_the_ss_area_marital_view_derives_from_the_cps_code_mapping():
     assert set(A_MARITL_SS_AREA_STATUS.values()) == set(MARITAL_STATUSES)
     with pytest.raises(TypeError):
         A_MARITL_SS_AREA_STATUS[8] = "married"
+    with pytest.raises(TypeError):
+        A_MARITL_STATUS[8] = "married"
+
+
+def test_importing_the_builder_does_not_load_the_us_runtime_package():
+    """The builder reads the CPS marital table from the light constants
+    module, so importing it runs no ``microcosm.build.us_runtime``
+    initializer, which imports dozens of runtime modules. The check runs in
+    a fresh interpreter: this process may have loaded the package already
+    (the engine stand-ins import its writer)."""
+    script = "\n".join(
+        [
+            "import json, sys",
+            "import microcosm.build.us_annual_static_aging",
+            "print(json.dumps(sorted(sys.modules)))",
+        ]
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=300,
+    )
+    assert result.returncode == 0, result.stderr[-4000:]
+    loaded = set(json.loads(result.stdout.strip().splitlines()[-1]))
+    assert {
+        "microcosm.build.us_annual_static_aging",
+        "microcosm.build.cps_constants",
+    } <= loaded
+    runtime = sorted(
+        name
+        for name in loaded
+        if name == "microcosm.build.us_runtime"
+        or name.startswith("microcosm.build.us_runtime.")
+    )
+    assert runtime == []
 
 
 def test_each_receipt_carries_base_and_projected_composition(tmp_path, monkeypatch):

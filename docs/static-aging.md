@@ -145,10 +145,10 @@ each year from the base-year weights.
 No solver can move a cell without support (see [Anchoring](#anchoring)).
 Raking leaves every such cell out, or refuses the year when
 `anchor="projection"` gives one a positive target. Adam leaves out a cell no
-record holds and targets a cell that only zero-weight records hold: at 0
-under `anchor="frame"`, and at its projected count under
-`anchor="projection"`, which it cannot meet, since those records keep their
-zero weights. Under either method every unsupported cell is listed in the
+record holds and targets a cell that only zero-weight records hold at 0,
+except a demographic cell under `anchor="projection"`, which it targets at
+its projected count and cannot meet, since those records keep their zero
+weights. Under either method every unsupported cell is listed in the
 year's `skipped_cells` (see [Receipts](#receipts)), and an unsupported
 demographic cell appears in `demographic_fit` with a zero base.
 

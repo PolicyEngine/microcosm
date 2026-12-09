@@ -38,6 +38,10 @@ from typing import Any
 
 import numpy as np
 
+# The CPS A_MARITL -> ACS B12002 status table lives in the shared constants
+# module; it stays importable from here under its name.
+from microcosm.build.cps_constants import A_MARITL_STATUS
+
 SOCIAL_SECURITY_COMPONENTS = (
     "social_security_retirement",
     "social_security_disability",
@@ -45,29 +49,6 @@ SOCIAL_SECURITY_COMPONENTS = (
     "social_security_dependents",
 )
 MARITAL_STATUSES = ("married", "widowed", "divorced", "separated", "never_married")
-#: CPS ASEC A_MARITL -> the ACS B12002 status rows. Code 3 (spouse absent,
-#: not separated) matches B12002's "married, spouse absent: other" row, so it
-#: counts as married in both sources.
-A_MARITL_STATUS = MappingProxyType(
-    {
-        1: "married",
-        2: "married",
-        3: "married",
-        4: "widowed",
-        5: "divorced",
-        6: "separated",
-        7: "never_married",
-    }
-)
-#: The same codes in the four statuses of the Social Security area population
-#: projections (SSA's Trustees Report table and CBO's): never married, married,
-#: widowed and divorced. Both count separated persons (code 6) as married.
-A_MARITL_SS_AREA_STATUS = MappingProxyType(
-    {
-        code: "married" if status == "separated" else status
-        for code, status in A_MARITL_STATUS.items()
-    }
-)
 OLDER_AGE = 65
 
 

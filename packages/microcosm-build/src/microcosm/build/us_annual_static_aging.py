@@ -99,9 +99,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from microcosm.build.us_runtime.population_structure_holdout import (
-    A_MARITL_SS_AREA_STATUS,
-)
+from microcosm.build import cps_constants
+from microcosm.build.cps_constants import A_MARITL_SS_AREA_STATUS
 from microcosm.calibrate import (
     ADAM,
     AGING_METHODS,
@@ -535,7 +534,6 @@ def _runtime_provenance() -> dict:
     # than inferring a source identity from an editable package version.
     import microcosm.calibrate
     import microcosm.frame
-    from microcosm.build.us_runtime import population_structure_holdout
 
     sources = {}
     for package in (microcosm.calibrate, microcosm.frame):
@@ -548,9 +546,7 @@ def _runtime_provenance() -> dict:
         )
     sources["annual_static_aging.py"] = _sha256(Path(__file__))
     # The A_MARITL mapping the marital margin and composition receipts read.
-    sources["us_runtime/population_structure_holdout.py"] = _sha256(
-        Path(population_structure_holdout.__file__)
-    )
+    sources["cps_constants.py"] = _sha256(Path(cps_constants.__file__))
     return {
         "source_sha256": sources,
         "versions": {

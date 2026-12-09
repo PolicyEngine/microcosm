@@ -2783,7 +2783,14 @@ def test_frame_anchor_refuses_a_nested_growth_that_overflows(method) -> None:
         r"age_group=65,is_female=True,marital_status=widowed \(1e-310 to",
     ):
         static_aging(frame, demographics=projection, nested=(source,), **common)
-    # A cell no record holds never takes the overflowed growth.
+    # A cell no record holds never takes the overflowed growth, and the raise
+    # above stays on supported cells. The nested path already gave such a
+    # cell a target of 0 before the fix (np.where on the supported cells), so
+    # the checks below alone passed on that code too. What the fix changed
+    # here is the arithmetic: the old code divided by 1e-310 and multiplied
+    # the infinite growth by the cell's zero base count unguarded, and numpy
+    # warned of the overflow and the NaN from static_aging itself. Those
+    # warnings are errors here, so this half fails on the old code.
     frame, projection = _married_old_women("no_record")
     margin = _split_margin(frame, projection, {"married": 0.6, "widowed": 0.4})
     unheld = NestedMargin(
@@ -2791,9 +2798,16 @@ def test_frame_anchor_refuses_a_nested_growth_that_overflows(method) -> None:
         within=margin.within,
     )
     options = {"epochs": 20} if method == ADAM else {"max_weight_ratio": None}
-    year = static_aging(
-        frame, demographics=projection, nested=(unheld,), **common, **options
-    ).year(2025)
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "error",
+            message="(overflow|invalid value) encountered",
+            category=RuntimeWarning,
+            module=r"microcosm\.calibrate\.static_aging",
+        )
+        year = static_aging(
+            frame, demographics=projection, nested=(unheld,), **common, **options
+        ).year(2025)
     (nested,) = year.nested_fit
     assert np.isfinite(nested["target"]).all()
     nested = nested.set_index(["age_group", "is_female", "marital_status"])

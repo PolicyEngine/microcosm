@@ -73,3 +73,23 @@ its declared aliases are code, in
 derive an engine key through `local_authority_engine_key` rather than
 re-implementing the rule, and resolve codes through
 `resolve_local_authority_engine_keys`, which fails closed (microcosm#953).
+
+## CPS code constants
+
+[`microcosm.build.cps_constants`](../packages/microcosm-build/src/microcosm/build/cps_constants.py)
+holds CPS ASEC code tables that more than one US build module reads. It
+imports only the standard library, so a module outside
+`microcosm.build.us_runtime` can read them without running that package's
+initializer. It currently defines:
+
+- `A_MARITL_STATUS` (CPS `A_MARITL` codes 1 to 7 to the ACS B12002 status
+  rows: married, widowed, divorced, separated, never married), which the
+  population-structure holdout reads; it stays importable from
+  `microcosm.build.us_runtime.population_structure_holdout`
+- `A_MARITL_SS_AREA_STATUS` (the same codes in the Social Security area
+  projections' four statuses, separated counted as married), derived from
+  `A_MARITL_STATUS` beside it, which the annual static-aging builder's
+  marital margin and composition receipts read
+
+Add another view of these codes there, derived from its canonical table,
+rather than in a consumer.
