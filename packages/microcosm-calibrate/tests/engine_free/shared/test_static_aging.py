@@ -14,6 +14,7 @@ import gc
 import importlib
 import json
 import math
+import re
 import types
 import weakref
 from fractions import Fraction
@@ -1329,6 +1330,104 @@ def test_ssa_readers_accept_sparse_balanced_ages(tmp_path) -> None:
         35,
         85,
     ]
+
+
+def _with_count(table: pd.DataFrame, cells: dict) -> pd.DataFrame:
+    """``table`` with each ``(year, age, column)`` in ``cells`` set to its value.
+
+    The columns become objects first, so a string or a blank can sit among
+    the numbers the CSV then writes.
+    """
+    table = table.copy()
+    for (year, age, column), value in cells.items():
+        table[column] = table[column].astype(object)
+        table.loc[(table["Year"] == year) & (table["Age"] == age), column] = value
+    return table
+
+
+def _bad_count_message(shown: str, year: int, age: int, column: str) -> str:
+    return re.escape(
+        f"SSA population file has {shown} for (Year, Age, column) "
+        f"({year}, {age}, '{column}'); every count a reader sums must be a "
+        "finite, non-negative number"
+    )
+
+
+@pytest.mark.parametrize(
+    "value, year, age, column, shown",
+    [
+        # Summing would skip the blank and shrink the 85+ cell.
+        (np.nan, 2025, 87, "M Tot", "a blank count"),
+        # Summing would take five persons off the 85+ cell.
+        (-5, 2025, 87, "F Tot", "count '-5'"),
+        ("12x", 2024, 40, "M Tot", "count '12x'"),
+        (np.inf, 2025, 60, "F Tot", "count 'inf'"),
+    ],
+)
+def test_ssa_population_reader_refuses_a_bad_count_before_summing(
+    tmp_path, value, year, age, column, shown
+) -> None:
+    path = tmp_path / "SSPopJul_TR2024.csv"
+    table = _ssa_marital_csv(path)
+    # The valid fixture loads.
+    assert ssa_population_projection(path).total(2025) == pytest.approx(
+        table.loc[table["Year"] == 2025, ["M Tot", "F Tot"]].to_numpy().sum()
+    )
+    _with_count(table, {(year, age, column): value}).to_csv(path, index=False)
+    with pytest.raises(ValueError, match=_bad_count_message(shown, year, age, column)):
+        ssa_population_projection(path)
+
+
+@pytest.mark.parametrize(
+    "value, year, age, column, shown",
+    [
+        # Summing would skip the blank and shrink the 35-44 band.
+        (np.nan, 2025, 40, "M Mar", "a blank count"),
+        # Summing would take five widowed women off the 35-44 band.
+        (-5, 2025, 41, "F Wid", "count '-5'"),
+        ("12x", 2024, 90, "F Div", "count '12x'"),
+        (np.inf, 2025, 60, "M Sin", "count 'inf'"),
+        # Ages below the first band edge fall in no band, but a bad count
+        # there still marks the file as malformed.
+        (np.nan, 2025, 3, "F Sin", "a blank count"),
+    ],
+)
+def test_ssa_marital_reader_refuses_a_bad_count_before_summing(
+    tmp_path, value, year, age, column, shown
+) -> None:
+    path = tmp_path / "SSPopJul_TR2024.csv"
+    table = _ssa_marital_csv(path)
+    # The valid fixture loads.
+    adults = table[(table["Year"] == 2025) & (table["Age"] >= 15)]
+    assert ssa_marital_projection(path).projection.total(2025) == pytest.approx(
+        adults[["M Tot", "F Tot"]].to_numpy().sum()
+    )
+    _with_count(table, {(year, age, column): value}).to_csv(path, index=False)
+    with pytest.raises(ValueError, match=_bad_count_message(shown, year, age, column)):
+        ssa_marital_projection(path)
+
+
+@pytest.mark.parametrize(
+    "reader, first",
+    [
+        # (2024, 30) comes first, but the population reader sums no M Div.
+        (ssa_population_projection, (2024, 50, "F Tot", "count '-1'")),
+        (ssa_marital_projection, (2024, 30, "M Div", "a blank count")),
+    ],
+)
+def test_ssa_readers_name_the_first_bad_count_they_sum(tmp_path, reader, first):
+    path = tmp_path / "SSPopJul_TR2024.csv"
+    table = _ssa_marital_csv(path)
+    bad = {
+        (2025, 20, "M Tot"): np.nan,
+        (2024, 50, "F Tot"): -1,
+        (2024, 50, "F Mar"): -1,
+        (2024, 30, "M Div"): np.nan,
+    }
+    _with_count(table, bad).to_csv(path, index=False)
+    year, age, column, shown = first
+    with pytest.raises(ValueError, match=_bad_count_message(shown, year, age, column)):
+        reader(path)
 
 
 # Distance form, bounds ladder and per-year receipts (microcosm#1950).

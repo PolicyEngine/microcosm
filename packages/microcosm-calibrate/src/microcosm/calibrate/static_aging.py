@@ -92,7 +92,11 @@ demographic cell and a nested cell, so the two sets never conflict.
 
 The SSA and CBO readers check every row's years and ages on the parsed
 values, before any integer cast or sum, and refuse repeated keys and
-missing rows, so a malformed file cannot change a cell's count unnoticed.
+missing rows. They also refuse, before any sum, a count that is blank,
+non-numeric, not finite or negative in any column they sum (SSA's ``M Tot``
+and ``F Tot`` or its eight marital columns, CBO's ``number_of_people``): a
+sum would skip a blank count and let a negative one cancel another row's.
+So a malformed file raises instead of changing a cell's count unnoticed.
 """
 
 from __future__ import annotations
@@ -2526,8 +2530,9 @@ def ssa_population_projection(
     inclusive upper age; pool each range into its lower age code. For CPS
     ASEC coding, pass ``age_bands={80: 84}`` alongside ``age_top=85``.
     Bands must not overlap each other or the open-ended top-coded cell.
-    Years and ages are checked before any cells are summed
-    (:func:`_checked_ssa_keys`).
+    Years and ages (:func:`_checked_ssa_keys`) and the ``M Tot`` and ``F Tot``
+    counts (:func:`_checked_ssa_counts`) are checked on every row before any
+    cells are summed.
     """
     bands = _checked_age_bands(age_bands, age_top)
     table = pd.read_csv(path)
@@ -2536,6 +2541,7 @@ def ssa_population_projection(
     if missing:
         raise ValueError(f"SSA population file is missing columns {missing}.")
     years, ages = _checked_ssa_keys(table)
+    totals = _checked_ssa_counts(table, ("M Tot", "F Tot"), years, ages)
     _check_within_file_ages(
         age_top, int(ages.max()), "age_top", "the SSA population file"
     )
@@ -2547,7 +2553,7 @@ def ssa_population_projection(
                     YEAR: years,
                     age_column: age,
                     sex_column: female,
-                    COUNT: table[column].astype(float),
+                    COUNT: totals[column],
                 }
             )
             for column, female in (("M Tot", False), ("F Tot", True))
@@ -2669,6 +2675,50 @@ def _checked_ssa_keys(table: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
             f"({total - len(keys)} of {total} rows missing)."
         )
     return years, ages
+
+
+def _checked_ssa_counts(
+    table: pd.DataFrame,
+    columns: Sequence[str],
+    years: pd.Series,
+    ages: pd.Series,
+) -> dict[str, pd.Series]:
+    """The SSA population file's count ``columns`` as float64, checked per row.
+
+    A reader sums these counts into cells, and the sum would hide a bad row:
+    ``groupby().sum()`` skips a blank (``NaN``) count, shrinking its cell, a
+    negative count can cancel another row's within a pooled cell, and
+    :class:`DemographicProjection` checks only the summed counts. So every row
+    of every column must hold a finite, non-negative number before any sum,
+    rows the reader then leaves out (ages below the first marital band)
+    included. A Boolean column is refused too, since it would read as 1 and
+    0. The first bad count, in row order and then ``columns`` order, is named
+    by its (Year, Age, column) and value. ``years`` and ``ages`` are the rows'
+    checked keys (:func:`_checked_ssa_keys`).
+    """
+    counts: dict[str, pd.Series] = {}
+    bad = np.zeros((len(table), len(columns)), dtype=bool)
+    for position, column in enumerate(columns):
+        raw = table[column]
+        numbers = pd.to_numeric(raw, errors="coerce").astype(np.float64)
+        if pd.api.types.is_bool_dtype(raw):
+            bad[:, position] = True
+        else:
+            values = numbers.to_numpy()
+            bad[:, position] = ~np.isfinite(values) | (values < 0)
+        counts[column] = numbers
+    if bad.any():
+        row, position = (int(index) for index in np.argwhere(bad)[0])
+        column = columns[position]
+        value = table[column].iloc[row]
+        shown = "a blank count" if pd.isna(value) else f"count {str(value)!r}"
+        raise ValueError(
+            f"SSA population file has {shown} for (Year, Age, column) "
+            f"({int(years.iloc[row])}, {int(ages.iloc[row])}, {column!r}); every "
+            "count a reader sums must be a finite, non-negative number on every "
+            "row, checked before any sum."
+        )
+    return counts
 
 
 #: CBO's SS-area marital codes, mapped to :data:`MARITAL_STATUSES`.
@@ -2934,7 +2984,9 @@ def ssa_marital_projection(
     whose ``M Sin``, ``M Mar``, ``M Wid``, ``M Div`` and ``F ...`` columns
     split each age and sex into never married, married, widowed and divorced
     (:data:`MARITAL_STATUSES`). Years and ages are checked as in
-    :func:`ssa_population_projection`. Ages are pooled into ``age_bands``
+    :func:`ssa_population_projection`, and these eight counts on every row,
+    ages below the first band included (:func:`_checked_ssa_counts`), before
+    any row is left out or summed. Ages are pooled into ``age_bands``
     (:func:`age_band`); ages below the first edge are left out. The result is
     a :class:`NestedMargin` within ``(band_column, sex_column)``: within each
     age band and sex, static aging moves only the split by marital status.
@@ -2954,6 +3006,9 @@ def ssa_marital_projection(
             f"SSA population file is missing marital-status columns {missing}."
         )
     years, ages = _checked_ssa_keys(table)
+    # Every row, those under the first band edge included, before any is left
+    # out or summed.
+    counts = _checked_ssa_counts(table, columns, years, ages)
     _check_within_file_ages(
         int(edges[-1]),
         int(ages.max()),
@@ -2962,7 +3017,6 @@ def ssa_marital_projection(
     )
     band = age_band(ages.to_numpy(), edges.tolist())
     keep = band >= 0
-    table = table.loc[keep]
     years = years.to_numpy()[keep]
     band = band[keep]
     long = pd.concat(
@@ -2973,7 +3027,7 @@ def ssa_marital_projection(
                     band_column: band,
                     sex_column: sex == "F",
                     marital_column: status,
-                    COUNT: table[f"{sex} {code}"].astype(float).to_numpy(),
+                    COUNT: counts[f"{sex} {code}"].to_numpy()[keep],
                 }
             )
             for sex in ("M", "F")

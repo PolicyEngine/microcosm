@@ -99,7 +99,13 @@ truncate `40.5` to 40 or wrap a huge value into a plausible one.
   whole numbers from 1900 to 2300 and ages whole numbers from 0 to 150; each
   (`Year`, `Age`) may appear once; and every year must hold the same ages
   (they need not be contiguous). A missing pair is refused, naming it and
-  the number of rows missing.
+  the number of rows missing. Every count the reader sums (`M Tot` and
+  `F Tot`; or the eight marital columns, `M Sin` to `F Div`) must be a
+  finite, non-negative number on every row, ages below the first marital
+  band included, checked before any sum: the sum would skip a blank count,
+  shrinking its cell, and a negative count could cancel another row's in a
+  pooled cell. The first blank, non-numeric, non-finite or negative count is
+  refused, naming its (`Year`, `Age`, column) and value.
 - CBO (`cbo_population_projection`, `cbo_marital_projection`): years must be
   whole numbers from 1900 to 2300; ages must be non-negative whole numbers,
   with exactly one open top label `N+` (`N` at most 150) and no numeric age
