@@ -967,11 +967,12 @@ from changes to `releases.json`.
 UK builds need no signing key: building, certifying, assembling and
 publishing read no key from the environment, and the check reports
 (`spine_gates.json`, `terminal_gates.json`, `release_cut_gates.json`, the
-dense release's `uk_local_gates.json`) and the national certification
-(`release_certification.json`) carry no signature. They are tied to the build
-by SHA-256 digests. The certification records the SHA-256 of each national
-check report and of the score receipt, and the release manifest lists
-`release_certification.json`, `spine_gates.json`, `terminal_gates.json`,
+dense release's `uk_local_gates.json`) and the national verification report
+(`verification_report.json`; `release_certification.json` for a build
+certified before that report existed) carry no signature. They are tied to
+the build by SHA-256 digests. The verification report records the SHA-256 of
+each national check report and of the score receipt, and the release manifest
+lists `verification_report.json`, `spine_gates.json`, `terminal_gates.json`,
 `release_cut_gates.json` and `score_vs_reference.json` with their SHA-256
 digests. The dense release's `uk_local_gates.json` is listed in its release
 manifest and its SHA-256 is recorded in the candidate manifest's

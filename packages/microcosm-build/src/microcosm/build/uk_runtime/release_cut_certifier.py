@@ -133,6 +133,7 @@ from microcosm.build.uk_runtime.weighted_integrity import (
 from microcosm.data.verification_report import (
     CHECK_GROUPS,
     CHECKS_MODES,
+    PASSING_STATUSES,
     verified_for_release,
 )
 
@@ -732,7 +733,7 @@ def _run(
             for check_id, result in verification["results"].items()
             if result["group"] in failed
             and result["criticality"] == "release_blocking"
-            and result["status"] not in ("passed", "not_applicable")
+            and result["status"] not in PASSING_STATUSES
         )
         stopped_at = f" at phase {blocked.phase!r}" if blocked is not None else ""
         raise SystemExit(

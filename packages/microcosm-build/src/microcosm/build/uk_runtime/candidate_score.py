@@ -49,7 +49,7 @@ from microcosm.build.uk_runtime.weight_year import (
 from microcosm.build.uk_runtime.weighted_integrity import (
     UKReviewedExclusion,
     exclusion_evaluation_date,
-    load_uk_reference_scoped_exclusion_register,
+    load_uk_reference_keyed_register,
 )
 from microcosm.calibrate import TargetRegistry, score_targets
 
@@ -347,7 +347,7 @@ def load_uk_reference_unresolvable_register(
 ) -> dict[str, Mapping[str, UKReviewedExclusion]]:
     """Every reference's reviewed unresolvable measures (packaged by default)."""
 
-    return load_uk_reference_scoped_exclusion_register(
+    return load_uk_reference_keyed_register(
         source, resource=UK_REFERENCE_UNRESOLVABLE_REGISTER
     )
 

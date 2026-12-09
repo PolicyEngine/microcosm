@@ -78,6 +78,7 @@ from microcosm.build.uk_runtime.cgt_projection import (
 from microcosm.build.uk_runtime.terminal_gates import uk_export_candidate_columns
 from microcosm.data.verification_report import (
     CHECK_GROUPS,
+    PASSING_STATUSES,
     VerificationReportError,
     compose_verification_report,
 )
@@ -843,6 +844,7 @@ def _verify_part(
     # A part that blocked, or whose blocking checks did not pass, is not
     # refused here: its checks' statuses give the build group its verdict
     # (microcosm.build.verification.check_results).
+    _verify_blocked_part_records_a_failure(part_name, payload)
     if list(payload.get("phases", ())) != list(phases):
         raise UKReleaseCertificationError(
             f"{part_name}: phases must be {list(phases)}, got "
@@ -873,18 +875,47 @@ def _verify_part(
     _verify_part_attestation(part_name, payload)
 
 
+def _verify_blocked_part_records_a_failure(
+    part_name: str, payload: Mapping[str, Any]
+) -> None:
+    """Refuse a part that says it blocked while every check it records passed.
+
+    A runner blocks only on a blocking check that did not pass, so such a
+    part contradicts itself; read as it stands, it would give the build
+    group a pass (review round 1 of tracker task 7b · 10).
+    """
+
+    blocked_at = payload.get("blocked_at_phase")
+    if blocked_at is None:
+        return
+    gates = payload.get("gates")
+    statuses = {
+        entry.get("status") if isinstance(entry, Mapping) else None
+        for entry in (gates.values() if isinstance(gates, Mapping) else ())
+    }
+    if statuses <= PASSING_STATUSES:
+        raise UKReleaseCertificationError(
+            f"{part_name}: blocked at phase {blocked_at!r}, but every check it "
+            "records passed; a part blocks only on a blocking check that did "
+            "not pass."
+        )
+
+
 def _verify_projection_source(part_name: str, gates: Mapping[str, Any]) -> None:
-    """Refuse a part whose projection fence did not read an installed engine.
+    """Refuse a part whose projection fence passed without reading an
+    installed engine.
 
     Only the calibration seam carries the fence. Its ``details`` record the
     projection's source: ``policyengine-uk==<version>`` when the seam read
     the installed engine, the pins label when it had none. A pinned
     projection passes the gate (the binding drift-checks it against itself),
-    which is why the refusal lives here, on the only path to a certified cut.
+    which is why the refusal lives here, on the only path to a verified
+    build. A fence that did not pass fails the build group through its
+    status, and may record no source, so only a passed one is checked.
     """
 
     entry = gates.get(_PROJECTION_GATE_ID)
-    if entry is None:
+    if not isinstance(entry, Mapping) or entry.get("status") != "passed":
         return
     details = entry.get("details")
     engine = details.get("projection_engine") if isinstance(details, Mapping) else None

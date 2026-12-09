@@ -174,6 +174,7 @@ __all__ = [
     "exclusion_evaluation_date",
     "load_uk_input_mass_reference",
     "load_uk_local_area_support_exclusion_register",
+    "load_uk_reference_keyed_register",
     "load_uk_reference_scoped_exclusion_register",
     "load_uk_reviewed_exclusion_register",
     "UK_LOCAL_AREA_SUPPORT_EXCLUSION_REGISTER_RESOURCE",
@@ -592,6 +593,67 @@ def load_uk_reference_scoped_exclusion_register(
         reference: MappingProxyType(dict(sorted(columns.items())))
         for reference, columns in sorted(grouped.items())
     }
+
+
+def load_uk_reference_keyed_register(
+    source: str | Path | None,
+    *,
+    resource: str,
+) -> dict[str, Mapping[str, UKReviewedExclusion]]:
+    """Load a schema-3 register keyed by reference build, then entry.
+
+    The layout of ``reference_unresolvable_measures.json``, the scorer's
+    register of the measures it may prune for one reference build
+    (``candidate_score``): ``{"schema_version": 3, "description": ...,
+    "references": {"<release>@<build>": {"<entry>": <receipt>}}}``. It is a
+    scoring register, not a check's exception list, so it keeps this layout
+    when the check exception lists move to the shared one (tracker task
+    7b · 10): score receipts record the SHA-256 of its bytes.
+    """
+
+    payload, label = _read_register_payload(source, resource=resource)
+    expected_fields = {"schema_version", "description", "references"}
+    if set(payload) != expected_fields:
+        raise ValueError(
+            f"{label}: exclusion register fields must be exactly "
+            f"{sorted(expected_fields)}, got {sorted(payload)}."
+        )
+    if (
+        type(payload.get("schema_version")) is not int
+        or payload.get("schema_version") != 3
+    ):
+        raise ValueError(
+            f"{label}: exclusion register schema_version must be 3 "
+            "(the per-reference approval-receipt schema), got "
+            f"{payload.get('schema_version')!r}."
+        )
+    description = payload.get("description")
+    if not isinstance(description, str) or not description.strip():
+        raise ValueError(
+            f"{label}: exclusion register description must be a non-empty string."
+        )
+    references = payload.get("references")
+    if not isinstance(references, Mapping):
+        raise ValueError(
+            f"{label}: exclusion register must carry a 'references' object."
+        )
+    result: dict[str, Mapping[str, UKReviewedExclusion]] = {}
+    for reference, exclusions in references.items():
+        if (
+            not isinstance(reference, str)
+            or not reference.strip()
+            or reference != reference.strip()
+        ):
+            raise ValueError(
+                f"{label}: reference names must be non-empty trimmed strings; "
+                f"got {reference!r}."
+            )
+        result[reference] = MappingProxyType(
+            coerce_reviewed_exclusions(
+                exclusions, label=f"{label} reference {reference!r}"
+            )
+        )
+    return dict(sorted(result.items()))
 
 
 #: The local-area support check's register of areas whose support floor it

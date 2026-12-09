@@ -388,18 +388,19 @@ none of these gates, so its chain restarts at each reference.
 
 No step signs anything or needs a key. The check reports
 (`spine_gates.json`, `terminal_gates.json`, `release_cut_gates.json`) and
-`release_certification.json` are tied to the build by SHA-256 digests:
+the verification report, `verification_report.json`, are tied to the build by
+SHA-256 digests:
 
-- the certification records each part report's SHA-256
+- the verification report records each part report's SHA-256
   (`checks.<name>.sha256`), the score receipt's
   (`comparison.report.sha256`) and the reform validation's
   (`reform_validation.sha256`), by file name, with no path;
-- the release manifest lists `release_certification.json`, the three part
+- the release manifest lists `verification_report.json`, the three part
   reports, `score_vs_reference.json` and `reform_validation.json` with their
   SHA-256 digests, and the
   release contract refuses a national release whose manifest omits one;
 - at upload the release contract compares each listed local file's bytes
-  with its digest, and the certification's `dataset.sha256` with the
+  with its digest, and the verification report's `dataset.sha256` with the
   SHA-256 the release manifest records for its national dataset
   (`default_datasets.national`).
 
@@ -407,15 +408,17 @@ So anyone can resume a build that someone else started.
 
 Builds published while reports and certifications still carried an
 HMAC-SHA256 signature keep it, and stay usable as references. A build
-finished then but not yet uploaded must be built again. The certifier writes
-the record every certified national build carries, of kind
-`microcosm_release_certification`, only from check reports of attestation
-schema 7; upload still accepts a national certification of the earlier kind,
+finished then but not yet uploaded must be built again. The verification
+command writes the verification report, of kind
+`microcosm_verification_report`, only from check reports of attestation
+schema 7. Upload still accepts a national build's earlier records: the
+certification of kind `microcosm_release_certification` that builds certified
+before the verification report carry, and the older
 `uk_release_certification`, at schema 4 only. A dense release's check report must
 itself be of attestation schema 7. Neither schema carries a signature.
 
 The digests show that the files are the ones the build wrote and the
-certification recorded, not who wrote them. policyengine.py and anyone
+verification report recorded, not who wrote them. policyengine.py and anyone
 downstream rely on Hugging Face write access to the private repositories.
 
 ## Certifying into policyengine.py

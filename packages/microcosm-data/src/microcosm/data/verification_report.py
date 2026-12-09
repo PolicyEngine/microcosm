@@ -53,6 +53,7 @@ __all__ = [
     "CHECK_GROUPS",
     "CHECK_STATUSES",
     "GROUP_VERDICTS",
+    "PASSING_STATUSES",
     "VERIFICATION_REPORT_ARTIFACT_KEY",
     "VERIFICATION_REPORT_ARTIFACT_KIND",
     "VERIFICATION_REPORT_COUNTRY_PART_FIELDS",
@@ -103,7 +104,8 @@ CHECK_STATUSES = (
 #: The statuses of a blocking check that let its group pass: the check
 #: runner's shippable statuses (``_SHIPPABLE_STATUSES`` in
 #: ``microcosm.build.gate_battery``).
-_PASSING_STATUSES = frozenset({"passed", "not_applicable"})
+#: The statuses that let a blocking check's group pass.
+PASSING_STATUSES = frozenset({"passed", "not_applicable"})
 _CRITICALITIES = ("release_blocking", "diagnostic")
 #: Every report's fields, in the order the report carries them, before its
 #: country part.
@@ -252,7 +254,7 @@ def group_verdict(mode: str, results: Iterable[Mapping[str, Any]]) -> str:
     for result in results:
         if (
             result.get("criticality") == "release_blocking"
-            and result.get("status") not in _PASSING_STATUSES
+            and result.get("status") not in PASSING_STATUSES
         ):
             return "failed"
     return "passed"

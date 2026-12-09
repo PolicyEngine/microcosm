@@ -1555,12 +1555,14 @@ Each golden build folder holds only its two manifests, and its test pins
 exactly the refusals that its omissions draw:
 
 - The UK golden leaves out the dataset, the calibration weights and the seven
-  evidence files (`calibration_diagnostics.json`, `release_certification.json`,
+  evidence files (`calibration_diagnostics.json`, `verification_report.json`,
   `terminal_gates.json`, `release_cut_gates.json`, `spine_gates.json`,
   `score_vs_reference.json` and `reform_validation.json`).
-  `validate_release_dir` refuses it for the two
-  required files among them, `calibration_diagnostics.json` and
-  `release_certification.json`, and for nothing else
+  `validate_release_dir` refuses it for two of them,
+  `calibration_diagnostics.json`, which every release requires, and
+  `verification_report.json`, which a UK national release requires unless it
+  carries the certification of a build certified before that report existed,
+  and for nothing else
   (`test_uk_national_golden_is_refused_only_for_the_files_it_omits`).
 - The US golden leaves out the dataset, the calibration weights,
   `calibration_diagnostics.json`, `us_source_coverage.json`,

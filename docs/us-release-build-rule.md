@@ -190,8 +190,9 @@ A US national build and its certification are two steps (microcosm#1585 item
   Any other change is refused, naming its paths. Both manifests keep the
   build's commit in `code`, which the release contract reads. The
   certification record beside them, `release_certification.json` (kind
-  `microcosm_release_certification`, the record a certified UK build carries
-  too), names the tier, the certifying commit (`code.git_commit`), the
+  `microcosm_release_certification`, which UK builds certified before the
+  verification report existed carry too; a UK build verified since carries
+  `verification_report.json`, tracker task 7b · 10), names the tier, the certifying commit (`code.git_commit`), the
   build's commit (`build_commit`), the paths changed since the build's
   (`changed_since_build`), the build's ID and its record's digest and, at the
   evidence tier, the digests of the owner registers it read.
