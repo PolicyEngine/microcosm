@@ -61,10 +61,11 @@ _PLENTY_OF_FREE_MEMORY = 1024 * _GIB
 
 @pytest.fixture(autouse=True)
 def _plenty_of_free_memory(monkeypatch):
-    """A pooled run reads this machine's free memory before each chunk and
-    worker start, since its settings carry a planned worker peak (tracker task
-    2.6 · 3); psutil, which reads it, is not installed where the engine-free
-    tests run. A reading far above any worker's peak holds nothing back."""
+    """A pooled run reads this machine's free memory when its pool is made
+    and before each chunk and worker start, since its settings carry a planned
+    worker peak (tracker task 2.6 · 3); psutil, which reads it, is not
+    installed where the engine-free tests run. A reading far above any
+    worker's peak holds nothing back."""
 
     from microcosm.build import worker_pool as worker_pool_module
 
@@ -229,7 +230,7 @@ def test_new_chunks_and_worker_starts_wait_for_a_worker_s_peak_of_free_memory(
     of up to 2,000 households and 8 GiB above, so new chunks and worker starts
     wait while free memory, less what busy workers may still grow by, is below
     it, as in the build's other pools (tracker task 2.6 · 3, Anthony's answer
-    of 9 December). The printed plan says so; a serial plan starts no pool."""
+    of 10 December). The printed plan says so; a serial plan starts no pool."""
 
     from microcosm.build.us_runtime import take_up_contract
 

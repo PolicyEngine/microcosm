@@ -605,7 +605,9 @@ is `serial` (tracker task 2.5 · 1):
   free memory, less what busy workers may still grow by to reach W each, is
   below W, as in the build's other pools (tracker task 2.6 · 3); when no
   worker is starting or running a chunk, the next one goes out anyway, so at
-  worst the chunks run one at a time. The 6 GiB for the materialize process
+  worst the chunks run one at a time. A worker replaced after its second
+  chunk may then still be exiting, and holding its memory, when its
+  replacement starts. The 6 GiB for the materialize process
   while the workers run and the per-worker W are plan figures from
   post-export scoring, not measurements of this stage.
 - **Records.** The stage prints the plan when it starts, and one line when
