@@ -988,6 +988,39 @@ rows took a control; the rest are tied by a declared relation.
   cells (fix 3), until their US totals are ruled. Its review date, 31
   January 2027, is a placeholder for that ruling.
 
+## Generated feeds
+
+One property (`test_generated_district_feeds_hold_the_invariants_or_refuse_by_name`
+in `test_us_fiscal_targets.py`, review of microcosm#1791, step 6) compiles
+small generated feeds: one or two district files, at one or two tax years,
+with the capital gains returns or amount; Hawaii's two seats with none, one
+or two rows; the D.C. seat as a district row, a state total, both or
+nothing; a US row or none; `income_range=all` stated or left out; Historic
+Table 2's Hawaii rows and a D.C. state total or not; and no crosswalk or one
+of two, read from a list or a one-shot iterator. The compile gives a
+registry that holds the invariants, read from outside the compile (one
+target per column; each district row under a state row of its column, at
+its period and aging factor; the blocks add up; one factor per block; each
+value is its value before the pass times that factor; the loss of the local
+release takes each block), or it refuses with one of a list of named
+reasons. The cases of the six review rounds of microcosm#1791 are its fixed
+examples, with the one-to-one crosswalk where a case names none.
+
+It found two feeds that the compile took and the loss of the local release
+refused after the engine pass: the districts of one state row from two
+files (round 1, C1, under a crosswalk), and the two seats of one file with
+`income_range` written two ways. The loss keeps the file and the spelling of
+each ledger filter in its concept (`district_concept_identity`), so it put
+each block in two concept groups. The compile now refuses such a block
+(`_require_one_loss_concept` in `us_runtime/target_nesting.py`). The pinned
+feed has one district file, written one way, so no target moves.
+
+No narrow test goes: each one checks what the property does not (the
+values after the rebase and aging, the period refusal with the restamp
+register, the rows dropped without a control, and the share values that
+`test_congressional_district_capital_gains_shares_conserve_the_control`
+checks).
+
 ## Not a gap: partnership and S corporation income
 
 The re-pin of 30 November 2026 also brought the 8 Table 1.4 rows of partnership and S corporation net income and
@@ -1427,7 +1460,10 @@ three modules too, and the same test lists them. Since the typed
 adjustments (step 3 of the review of microcosm#1791) and the invariant check
 (step 5), the US compile imports the shared `target_adjustments` and
 `target_invariants`, so the closure holds those two modules too, and the same
-test lists them. No UK value moves.
+test lists them. Since the generated feeds (step 6), the district tier reads
+the concept identity of the local loss (`us_runtime.target_loss_weights`,
+which imports the shared `calibrate.target_loss_rules`), so the closure holds
+those two modules too, and the same test lists them. No UK value moves.
 
 ## Not done yet
 
@@ -1442,4 +1478,9 @@ test lists them. No UK value moves.
   choices: a Chronicle read of the US spreadsheet's
   cells, the sum of the states, or the rows as they are with a known gap.
   Until the choice, a known gap with a review date holds them
-  (`state_eitc_rows_by_qualifying_children`).
+  (`state_eitc_rows_by_qualifying_children`);
+- the loss of the local release reads `income_range=all` and an absent
+  `income_range` as two concepts, where the compile reads them as one. The
+  compile refuses a district block written both ways (see "Generated
+  feeds"); a loss that read a filter that restricts nothing as no filter
+  would take it.

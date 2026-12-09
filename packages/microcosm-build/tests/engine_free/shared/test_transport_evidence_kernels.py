@@ -247,6 +247,13 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # Review of microcosm#1791, step 5: us_runtime.fiscal_targets ends its
         # compile with the shared invariant check.
         "microcosm.build.target_invariants",
+        # Review of microcosm#1791, step 6: us_runtime.target_nesting refuses
+        # the district rows of one state row that are two concepts of the
+        # local loss, read with the loss's own concept identity
+        # (us_runtime.target_loss_weights, which imports the shared
+        # calibrate.target_loss_rules).
+        "microcosm.build.us_runtime.target_loss_weights",
+        "microcosm.calibrate.target_loss_rules",
     ]
 )
 BATTERY = "toy.gates.terminal"

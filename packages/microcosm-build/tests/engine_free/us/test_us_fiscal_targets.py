@@ -4,12 +4,24 @@
 import collections
 import dataclasses
 
-from microcosm.build.cross_grain import CONTROL_KEY, PARENT_KEY
+from microcosm.build.cross_grain import (
+    CONTROL_KEY,
+    FACTOR_KEY,
+    PARENT_KEY,
+    VALUE_BEFORE_KEY,
+)
+from microcosm.build.ledger_cells import (
+    LedgerCellConflictError,
+    LedgerRowConflictError,
+)
+from microcosm.build.target_invariants import TargetInvariantError
 from microcosm.build.us_runtime import (
     SOI_CONGRESSIONAL_DISTRICT_RECORD_SET_ID,
     congressional_district_vintage,
     source_vintage,
+    target_loss_weights,
 )
+from microcosm.build.us_runtime.ledger_filter_rules import us_target_quantity
 from test_support.microcosm_build.us_fiscal_targets import *
 from test_support.microcosm_build.us_restamp_register_c5e5bf8 import (
     REVIEWED_AT_C5E5BF8,
@@ -6833,6 +6845,489 @@ def test_congressional_district_capital_gains_shares_conserve_the_control() -> N
                 math.fsum(block), state_rows[postal].value, rel_tol=1e-12
             )
 
+    check()
+
+
+# Generated feeds (review of microcosm#1791, step 6). A toy district feed:
+# two district files, Hawaii's two seats and the one seat of the District of
+# Columbia, which the IRS numbers 98 and the crosswalk 00.
+_CG_MEASURES = ("net_capital_gains_returns", "net_capital_gains_amount")
+_TOY_FILES = ("congressional_district_2022", "congressional_district_2024")
+_TOY_SEATS = ("01", "02")
+_TOY_DC_SOURCE = "5001700US1100"
+_TOY_CROSSWALKS = {
+    "one_to_one": [
+        *(
+            {
+                "source_geography_id": f"5001700US15{seat}",
+                "target_geography_id": f"5001900US15{seat}",
+                "weight": 1.0,
+            }
+            for seat in _TOY_SEATS
+        ),
+        {
+            "source_geography_id": _TOY_DC_SOURCE,
+            "target_geography_id": "5001900US1100",
+            "weight": 1.0,
+        },
+    ],
+    # Each Hawaii seat of the old plan splits evenly across both new ones.
+    "even_split": [
+        *(
+            {
+                "source_geography_id": f"5001700US15{source}",
+                "target_geography_id": f"5001900US15{target}",
+                "weight": 1.0,
+            }
+            for source in _TOY_SEATS
+            for target in _TOY_SEATS
+        ),
+        {
+            "source_geography_id": _TOY_DC_SOURCE,
+            "target_geography_id": "5001900US1100",
+            "weight": 1.0,
+        },
+    ],
+}
+
+
+@dataclasses.dataclass(frozen=True)
+class _ToyRows:
+    """One district file's rows of one measure at one tax year.
+
+    ``hi[i]`` holds the values of the rows of Hawaii seat ``_TOY_SEATS[i]``:
+    none, one, or two (one source row twice, under two fact ids). ``dc`` is
+    how the file gives the D.C. seat: ``"district"`` (a row at seat 98),
+    ``"state"`` (the state total), ``"both"`` or ``"none"``. ``us`` is the
+    file's own US row, or ``None``. ``bare`` says which rows leave
+    ``income_range`` out of their dimensions, which the compile reads as
+    ``all``: every row (``True``), none, or the rows that it names
+    (``_TOY_ROWS``).
+    """
+
+    hi: tuple[tuple[int, ...], tuple[int, ...]] = ((), ())
+    dc: str = "none"
+    dc_value: int = 1
+    us: int | None = None
+    bare: bool | frozenset[str] = False
+
+    def leaves_out(self, row: str) -> bool:
+        """Whether a row leaves ``income_range`` out."""
+
+        return self.bare is True or (self.bare is not False and row in self.bare)
+
+
+#: The rows that a toy file can hold, as ``_ToyRows.bare`` names them.
+_TOY_ROWS = (
+    *(f"hi_{seat}{twin}" for seat in _TOY_SEATS for twin in ("", ".twin")),
+    "dc_98",
+    "dc_total",
+    "us",
+)
+
+
+def _toy_fact(entry, row, value, level, geography_id, *, copy=0, bare=False):
+    """One row of a toy file: ``entry`` is ``(file, year, measure)``.
+
+    ``copy`` 1 gives the same row under a second fact id. ``bare`` leaves
+    ``income_range`` out of the dimensions.
+    """
+
+    file, year, measure = entry
+    record_set = f"irs_soi.ty{year}.{file}.all_returns"
+    dimensions = (
+        {"filing_status": "all"}
+        if bare
+        else {"income_range": "all", "filing_status": "all"}
+    )
+    return _dynamic_ledger_fact(
+        source_record_id=f"{record_set}.{row}.{measure}" + ".twin" * copy,
+        source_name="irs_soi",
+        measure_id=measure,
+        value=float(value),
+        period_value=year,
+        geography_level=level,
+        geography_id=geography_id,
+        dimensions=dimensions,
+        layout_record_set_id=record_set,
+        groupby_dimension="irs_soi.congressional_district",
+        groupby_value_id=row,
+    )
+
+
+def _toy_district_feed(entries, *, ht2_dc: bool, ht2_hi: bool) -> list[dict]:
+    """The feed of ``entries`` (``{(file, year, measure): _ToyRows}``).
+
+    Historic Table 2 gives its US and California rows of tax year 2022, and
+    with ``ht2_hi`` Hawaii's rows (8 and 80), the parents of the district
+    rows; with ``ht2_dc`` it gives a D.C. state total of 5 for each measure.
+    Table 1.4 gives the control of tax year 2023. A count of returns has the
+    unit ``count``, as in the feed; the shared builders give ``usd``.
+    """
+
+    facts = [
+        *packaged_reference_facts(),
+        *_capital_gains_ht2_facts(),
+        *(_capital_gains_ht2_hawaii_facts() if ht2_hi else ()),
+        *_capital_gains_t14_facts(),
+    ]
+    for entry, rows in entries.items():
+        for seat, values in zip(_TOY_SEATS, rows.hi, strict=True):
+            facts += [
+                _toy_fact(
+                    entry,
+                    f"hi_{seat}",
+                    value,
+                    "congressional_district",
+                    f"5001700US15{seat}",
+                    copy=copy,
+                    bare=rows.leaves_out(f"hi_{seat}" + ".twin" * copy),
+                )
+                for copy, value in enumerate(values)
+            ]
+        if rows.dc in ("district", "both"):
+            facts.append(
+                _toy_fact(
+                    entry,
+                    "dc_98",
+                    rows.dc_value,
+                    "congressional_district",
+                    "5001700US1198",
+                    bare=rows.leaves_out("dc_98"),
+                )
+            )
+        if rows.dc in ("state", "both"):
+            facts.append(
+                _toy_fact(
+                    entry,
+                    "dc_total",
+                    rows.dc_value,
+                    "state",
+                    "0400000US11",
+                    bare=rows.leaves_out("dc_total"),
+                )
+            )
+        if rows.us is not None:
+            facts.append(
+                _toy_fact(
+                    entry,
+                    "us",
+                    rows.us,
+                    "country",
+                    "0100000US",
+                    bare=rows.leaves_out("us"),
+                )
+            )
+    if ht2_dc:
+        facts += [
+            _soi_capital_gains_fact(
+                2022,
+                source_record_id=f"irs_soi.ty2022.historic_table_2.dc.all.{measure}",
+                measure_id=measure,
+                geography_level="state",
+                geography_id="0400000US11",
+                value=5.0,
+            )
+            for measure in _CG_MEASURES
+        ]
+    for fact in facts:
+        if fact["observed_measure"]["source_measure_id"] == _CG_MEASURES[0]:
+            fact["observed_measure"]["unit"] = "count"
+    return facts
+
+
+#: The reasons for which the compile refuses a generated feed, each by its
+#: class and its words: a feed that the compile cannot read as one surface
+#: is refused at compile, with its reason (review of microcosm#1791, step 6).
+_TOY_REFUSALS = (
+    # Two values of one row, one quantity of the latest vintage, or one column.
+    (LedgerRowConflictError, "with different values"),
+    (LedgerCellConflictError, "with different values"),
+    (ValueError, "and no congressional-district crosswalk"),
+    (ValueError, "has no state parent in either vintage"),
+    (ValueError, "a child holds a share of its parent's period"),
+    (ValueError, "does not hold the declared members"),
+    (ValueError, "binds only as shares of a control"),
+    (ValueError, "Two district-file state specs measure"),
+    # The districts of one state row from two files (round 1, C1), or with a
+    # ledger filter written two ways: two concepts of the local loss.
+    (ValueError, "the districts of one state row are one concept of the local loss"),
+    (TargetInvariantError, "The compiled registry breaks"),
+)
+
+_PLACE_KEYS = frozenset({"state_fips", "congressional_district_geoid", "county_fips"})
+
+
+def _place_free(column: tuple) -> tuple:
+    """A column without its place: the column of a block."""
+
+    return tuple(field for field in column if field[0] not in _PLACE_KEYS)
+
+
+def _assert_the_registry_holds_its_invariants(registry) -> None:
+    """The invariants of microcosm#1760, read from a saved registry: each
+    column has one target (I3); each district row nests in a state row of its
+    column that is a target, at its period and aging factor, and the district
+    rows of a state row add up to it (I2); one factor scales each block, and
+    each district row is its value before the pass times that factor (I1).
+    The loss of the local release takes each block."""
+
+    specs = registry.specs
+    by_name = {spec.name: spec for spec in specs}
+    columns = [us_target_quantity(spec) for spec in specs]
+    named = [column for column in columns if column is not None]
+    assert len(named) == len(set(named)), "one column has two targets"
+    blocks: dict[str, list] = collections.defaultdict(list)
+    for spec in specs:
+        if spec.metadata.get("ledger_geography_level") != "congressional_district":
+            continue
+        parent = by_name[spec.metadata[PARENT_KEY]]
+        assert parent.metadata["ledger_geography_level"] == "state"
+        # A district row holds a share of its state row's value at its period.
+        assert spec.period == parent.period, spec.name
+        assert spec.metadata.get("aging_factor") == parent.metadata.get(
+            "aging_factor"
+        ), spec.name
+        assert _place_free(us_target_quantity(parent)) == _place_free(
+            us_target_quantity(spec)
+        )
+        blocks[parent.name].append(spec)
+    for parent_name, children in blocks.items():
+        assert math.isclose(
+            math.fsum(child.value for child in children),
+            by_name[parent_name].value,
+            rel_tol=1e-9,
+        ), parent_name
+        assert len({child.metadata[FACTOR_KEY] for child in children}) == 1
+        for child in children:
+            assert math.isclose(
+                child.value,
+                float(child.metadata[VALUE_BEFORE_KEY])
+                * float(child.metadata[FACTOR_KEY]),
+                rel_tol=1e-9,
+            ), child.name
+        target_loss_weights.us_acs_local_target_loss_weights(children)
+
+
+_R, _A = _CG_MEASURES
+_F22, _F24 = _TOY_FILES
+#: The cases of the reviews of microcosm#1791 (rounds 1 to 6), and one that
+#: this property found, as feeds.
+_TOY_REVIEW_CASES = {
+    "each file divides by its own total (round 1, C1)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(hi=((2,), ()), us=10),
+            (_F24, 2022, _R): _ToyRows(hi=((), (3,))),
+        },
+    },
+    "a source seat twice (round 1, C2)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(hi=((2, 2), (3,)), dc="district", dc_value=5)
+        },
+        "crosswalk": "one_to_one",
+    },
+    "a missing source seat that an even split hides (round 1, C2)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(hi=((2,), ()), dc="district", dc_value=5)
+        },
+        "crosswalk": "even_split",
+    },
+    "a one-shot crosswalk (round 1, A1)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(hi=((2,), (3,)), dc="district", dc_value=5)
+        },
+        "crosswalk": "one_to_one",
+        "one_shot": True,
+    },
+    "two files of one quantity (round 2, C3)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(hi=((2,), (3,)), us=10),
+            (_F24, 2022, _R): _ToyRows(hi=((2,), (3,)), us=20),
+        },
+    },
+    "one file at two tax years is one source (round 2)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(hi=((2,), (3,))),
+            (_F22, 2023, _R): _ToyRows(hi=((1,), (3,))),
+        },
+    },
+    "the D.C. seat from the file's state total (round 2, A2)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(hi=((1,), (3,)), dc="state", dc_value=4)
+        },
+        "crosswalk": "one_to_one",
+    },
+    "a second file's D.C. row beside that fill (round 2, A2)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(hi=((1,), (3,)), dc="state", dc_value=4),
+            (_F24, 2022, _R): _ToyRows(dc="district", dc_value=4, us=10),
+        },
+        "crosswalk": "one_to_one",
+    },
+    "a file with only a D.C. state total and a US row (round 3, C3)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(hi=((1,), (3,)), dc="state", dc_value=4),
+            (_F24, 2022, _R): _ToyRows(dc="state", dc_value=6, us=10),
+        },
+        "crosswalk": "one_to_one",
+    },
+    "a Historic Table 2 state total that fills the D.C. seat (round 3, C3)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(hi=((1,), (3,)), dc="state", dc_value=4)
+        },
+        "crosswalk": "one_to_one",
+        "ht2_dc": True,
+    },
+    "one file leaves income_range=all out (round 4, C3)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(hi=((2,), (3,)), us=10),
+            (_F24, 2022, _R): _ToyRows(hi=((2,), (3,)), us=20, bare=True),
+        },
+    },
+    "a gap of one file never copies another file's own seat (round 4, C4)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(dc="both", dc_value=5, us=10),
+            (_F24, 2022, _R): _ToyRows(hi=((1,), (3,)), us=4),
+        },
+        "crosswalk": "one_to_one",
+    },
+    "two files of one value are one target (round 4, A3)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(hi=((2,), (3,)), us=10),
+            (_F24, 2022, _R): _ToyRows(hi=((2,), (3,)), us=10),
+        },
+    },
+    "the copy that national_state keeps stays (round 5, C5)": {
+        "entries": {(_F22, 2022, _R): _ToyRows(dc="state", dc_value=1, us=20)},
+        "ht2_dc": True,
+    },
+    "a newer year that leaves income_range out wins (round 5, C6)": {
+        "entries": {
+            (_F22, 2022, _A): _ToyRows(dc="district", dc_value=1),
+            (_F22, 2023, _A): _ToyRows(dc="district", dc_value=1, us=2, bare=True),
+        },
+    },
+    "the newer year wins with one value too (round 5, C6)": {
+        "entries": {
+            (_F22, 2022, _A): _ToyRows(dc="district", dc_value=1),
+            (_F22, 2023, _A): _ToyRows(dc="district", dc_value=1, us=1, bare=True),
+        },
+    },
+    "the rows of one file write all income two ways (round 6, C7)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(
+                hi=((2,), (3,)), us=10, bare=frozenset({"hi_02"})
+            )
+        },
+        "crosswalk": "even_split",
+    },
+    "one seat twice, written two ways, with two values (round 6)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(
+                hi=((2, 5), ()), us=10, bare=frozenset({"hi_01.twin"})
+            )
+        },
+    },
+    "one seat twice, written two ways, with one value (round 6)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(
+                hi=((2, 2), ()), us=10, bare=frozenset({"hi_01.twin"})
+            )
+        },
+    },
+    # Found by this property (microcosm#1760): the two seats of one file, each
+    # written its own way, are two concepts of the local loss, which refused
+    # the block after the engine pass; the compile refuses it now.
+    "two seats of one file, written two ways (microcosm#1760)": {
+        "entries": {
+            (_F22, 2022, _R): _ToyRows(hi=((1,), (1,)), bare=frozenset({"hi_01"}))
+        },
+    },
+}
+
+
+def test_generated_district_feeds_hold_the_invariants_or_refuse_by_name() -> None:
+    """Property over generated feeds (review of microcosm#1791, step 6): one
+    or two district files, at one or two tax years, with either measure; each
+    gives Hawaii's two seats none, one or two rows, the D.C. seat as a
+    district row, a state total, both or nothing, and a US row or none; each
+    row states ``income_range=all`` or leaves it out; Historic Table 2 may
+    give Hawaii's state rows and a D.C. state total. The compile runs with no
+    crosswalk or with one of two, read from a list or a one-shot iterator.
+
+    The compile gives a registry that holds the invariants
+    (``_assert_the_registry_holds_its_invariants``, read from outside the
+    compile), or it refuses with one of the reasons of ``_TOY_REFUSALS``. A
+    seat is drawn twice only for a file with no US row. The draw favours one
+    file, tax year 2022, a crosswalk and Historic Table 2's Hawaii rows (of
+    tax year 2022), without which every district row refuses. The examples are the cases of the reviews of
+    microcosm#1791, with the one-to-one crosswalk where a case names none and
+    Historic Table 2's Hawaii rows as the parents of their district rows."""
+
+    pytest.importorskip("hypothesis")
+    from hypothesis import example, given, settings
+    from hypothesis import strategies as st
+
+    values = st.integers(min_value=1, max_value=1_000)
+    rows = st.builds(
+        _ToyRows,
+        hi=st.tuples(*(st.lists(values, max_size=2).map(tuple) for _ in _TOY_SEATS)),
+        dc=st.sampled_from(("none", "district", "state", "both")),
+        dc_value=values,
+        us=st.none() | values,
+        bare=st.booleans() | st.frozensets(st.sampled_from(_TOY_ROWS)),
+    ).map(
+        lambda drawn: (
+            drawn
+            if drawn.us is None
+            else dataclasses.replace(drawn, hi=tuple(seat[:1] for seat in drawn.hi))
+        )
+    )
+    keys = st.tuples(
+        st.sampled_from(_TOY_FILES),
+        st.sampled_from((2022, 2022, 2023)),
+        st.sampled_from(_CG_MEASURES),
+    )
+
+    @settings(max_examples=60, deadline=None)
+    @given(
+        entries=st.one_of(
+            st.dictionaries(keys, rows, min_size=1, max_size=1),
+            st.dictionaries(keys, rows, min_size=2, max_size=3),
+        ),
+        crosswalk=st.sampled_from(("one_to_one", "even_split", "one_to_one", None)),
+        one_shot=st.booleans(),
+        ht2_dc=st.booleans(),
+        ht2_hi=st.sampled_from((True, True, False)),
+    )
+    def check(entries, crosswalk, one_shot, ht2_dc, ht2_hi):
+        rows = None if crosswalk is None else _TOY_CROSSWALKS[crosswalk]
+        try:
+            registry = compile_us_fiscal_target_registry(
+                _toy_district_feed(entries, ht2_dc=ht2_dc, ht2_hi=ht2_hi),
+                congressional_district_vintage_crosswalk=(
+                    iter(rows) if rows is not None and one_shot else rows
+                ),
+                allow_unaged_dollar_targets=True,
+            )
+        except ValueError as error:
+            assert any(
+                isinstance(error, kind) and words in str(error)
+                for kind, words in _TOY_REFUSALS
+            ), f"{type(error).__name__}: {error}"
+            return
+        _assert_the_registry_holds_its_invariants(registry)
+
+    for case in _TOY_REVIEW_CASES.values():
+        check = example(
+            **{
+                "crosswalk": "one_to_one",
+                "one_shot": False,
+                "ht2_dc": False,
+                "ht2_hi": True,
+                **case,
+            }
+        )(check)
     check()
 
 

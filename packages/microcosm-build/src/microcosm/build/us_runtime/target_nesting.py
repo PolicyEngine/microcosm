@@ -421,6 +421,50 @@ def _identity_attributes(identity: tuple[str, ...]) -> dict[str, str]:
     return dict(zip(IDENTITY_FIELDS, identity, strict=True))
 
 
+def _require_one_loss_concept(
+    specs: Sequence[Any], children: Sequence[int], *, identity, state: str
+) -> None:
+    """Refuse district rows of one state row that are two concepts of the loss.
+
+    The loss of the local release keeps the districts of one state row in one
+    concept group, and its concept holds the row's file and the spelling of
+    each ledger filter (``district_concept_identity`` of
+    :mod:`~microcosm.build.us_runtime.target_loss_weights`). Two files (two
+    plans, or two publications) divide two totals (review of microcosm#1791,
+    round 1, C1), and one filter written two ways is two concepts to that loss.
+    It would refuse the block after the engine pass, so the compile refuses
+    it here.
+    """
+
+    from microcosm.build.us_runtime.target_loss_weights import (
+        DISTRICT_CONCEPT_IDENTITY_KEYS,
+        district_concept_identity,
+    )
+
+    if len({district_concept_identity(specs[index]) for index in children}) == 1:
+        return
+    keys = {
+        *DISTRICT_CONCEPT_IDENTITY_KEYS,
+        *(
+            key
+            for index in children
+            for key in specs[index].metadata
+            if key.startswith("ledger_filter_")
+        ),
+    }
+    differ = sorted(
+        key
+        for key in keys
+        if len({specs[index].metadata.get(key) for index in children}) > 1
+    )
+    raise ValueError(
+        f"District rows of {identity} in state {state} differ in "
+        f"{', '.join(differ) or 'their family, entity, period or filter'}; the "
+        "districts of one state row are one concept of the local loss (one "
+        "file, and one spelling of each ledger filter)."
+    )
+
+
 def is_cd_file_spec(spec) -> bool:
     """Whether a spec comes from the IRS SOI congressional-district file."""
 
@@ -983,6 +1027,7 @@ def nest_soi_levels(
                 f"differently: {sorted(map(repr, semantics))}."
             )
         (child_semantics,) = semantics
+        _require_one_loss_concept(specs, children, identity=identity, state=state)
         lower_id = f"{LOWER_FILE}|{'|'.join(identity)}"
         state_area = geography_id(state_level, state)
         members = frozenset(
