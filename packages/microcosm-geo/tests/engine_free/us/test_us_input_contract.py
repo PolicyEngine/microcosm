@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -126,8 +127,15 @@ OVERLONG_DIGITS = "9" * 4301
     ],
 )
 def test_digits_past_the_int_conversion_limit_name_their_input(given, key, message):
-    with pytest.raises(GeographyConflictError) as caught:
-        resolve("us", given)
+    # Hold the limit at Python's default, so a PYTHONINTMAXSTRDIGITS or
+    # -X int_max_str_digits setting in the caller cannot let the digits through.
+    saved = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(4300)
+    try:
+        with pytest.raises(GeographyConflictError) as caught:
+            resolve("us", given)
+    finally:
+        sys.set_int_max_str_digits(saved)
     assert caught.value.fields == (key,)
     assert str(caught.value) == f"{message}={OVERLONG_DIGITS!r}."
     assert type(caught.value.__cause__) is ValueError
