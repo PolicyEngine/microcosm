@@ -382,7 +382,11 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # microcosm#1728's three declared US resources (target sets, local
             # target construction and compile registers) move it again.
             # microcosm#1883's two exact-k target-set inputs move it again.
-            "spec_sha256": '5e5c47086472d500fb814d524bd4d6decd26f938b0c34b31754b9e5f231070ea',
+            # microcosm#1943's per-batch premium function in
+            # other_health_insurance moves it again through the seed protocol.
+            # Calibration from stored target rows (target_rows on the
+            # calibrate kernel's entries) moves it again.
+            "spec_sha256": 'd57deb110a0625f5c6c591fadd370e4fde2211edd354c0a3ce6ad78f40480d46',
         },
     }
 

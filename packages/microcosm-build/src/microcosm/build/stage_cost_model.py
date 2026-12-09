@@ -89,10 +89,10 @@ MODEL_FILENAME: Final = "stage_cost_model.json"
 #: the three newest runs that measured the stage (Anthony, 5 December 2026).
 RUNS_KEPT: Final = 3
 
-#: The largest batch, in households, of the small batch band. Post-export
-#: scoring's planned worker peak reads it too
-#: (:mod:`microcosm.build.us_runtime.post_export_pool`): Route A's builds pass
-#: ``--maximum-microsim-batch-size 2000``.
+#: The largest batch, in households, of the small batch band. The
+#: pooled-stage planner (:mod:`microcosm.build.pool_planner`) finds each
+#: stage's figures by it, through :meth:`StageCostModel.find`: Route A's
+#: builds pass ``--maximum-microsim-batch-size 2000``.
 SMALL_BATCH_HOUSEHOLDS: Final = 2_000
 #: Batches of 1 to :data:`SMALL_BATCH_HOUSEHOLDS` households.
 SMALL_BATCHES: Final = f"up_to_{SMALL_BATCH_HOUSEHOLDS}"

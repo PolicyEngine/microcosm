@@ -165,6 +165,10 @@ from microcosm.calibrate.static_aging import (  # noqa: E402 - after the compat 
     ssa_population_projection,
     static_aging,
 )
+from microcosm.calibrate.stored_rows import (  # noqa: E402 - after the compat gate
+    StoredTargetRows,
+    build_constraint_matrix_from_rows,
+)
 from microcosm.calibrate.target import (  # noqa: E402 - after the compat gate
     Target,
     TargetSet,
@@ -223,6 +227,7 @@ __all__ = [
     "HierarchyGeography",
     "HierarchyNode",
     "SkippedTarget",
+    "StoredTargetRows",
     "Target",
     "TargetDiagnostic",
     "TargetRegistry",
@@ -231,6 +236,7 @@ __all__ = [
     "US_CALIBRATION_PROVIDER_LABELS",
     "US_CALIBRATION_VARIABLE_LABELS",
     "build_constraint_matrix",
+    "build_constraint_matrix_from_rows",
     "calibrate",
     "calibrate_l0_refit",
     "calibration_provider_label",
