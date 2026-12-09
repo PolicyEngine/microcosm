@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from microcosm.build.us_runtime import static_aging_backcast as us
 from microcosm.build.us_runtime import survey_backcast as sb
 from microcosm.build.us_runtime.static_aging_backcast import (
     AGE_CELL_COLUMN,
@@ -30,6 +31,7 @@ from microcosm.calibrate.backcast import (
     TARGETED,
     BackcastInputError,
     Source,
+    _selected_cells,
     backcast,
 )
 
@@ -219,3 +221,23 @@ def test_registered_pairs_and_quantities_are_named():
         sb.KNOWN_WRONG_METHOD
     ]
     assert np.isfinite(len(sb.SURVEY_BACKCAST_QUANTITIES))
+
+
+def test_every_registered_count_of_cells_sums_several_cells():
+    """The survey's cells are the SSA age cells by sex, the grid the Census
+    estimates use. Every registered quantity with a count margin selects
+    several of them in every year, so none is a one-cell count."""
+    demographics = us.census_demographics(
+        us.census_population(us.read_capture(us.CENSUS_CAPTURE))
+    )
+    counted = [
+        us_quantity(name)
+        for name in sb.SURVEY_BACKCAST_QUANTITIES
+        if us_quantity(name).count_margin
+    ]
+    assert len(counted) == 7
+    for quantity in counted:
+        assert set(quantity.count_margin) == {AGE_CELL_COLUMN, "is_female"}
+        for year in us.CENSUS_YEARS:
+            cells = _selected_cells(demographics, quantity, year)
+            assert len(cells) > 1, (quantity.name, year, cells)

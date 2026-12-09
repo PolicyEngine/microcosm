@@ -53,10 +53,10 @@ growth: the amounts by type are the same under the two, and only the counts
 and averages by type tell them apart. A type whose actual amount grows as
 the total too, within a relative 1e-9, scores an error of about zero under
 both and is flagged `same_growth_part_of_total` (#1949) for the total's
-statistic to be checked; here the total is the sum of the four types, so the row stays
-held out and in the score. No registered quantity is a single age cell, so
-no row is targeted through the cells; a quantity that is one cell would need
-a tolerance on targeted rows before it is registered.
+statistic to be checked; here the total is the sum of the four types, so the
+row stays held out and in the score. No count is targeted through the cells
+a method fits (#1949): every registered age-by-sex group sums several SSA age
+cells, held out with `constituents_fitted` set, and a test enumerates them.
 
 Counts are persons with receipt in the income year, amounts are annual
 dollars, and averages are amount per recipient. The harness tags each row
