@@ -42,7 +42,7 @@ toward the pass rule. `survey_backcast.REGISTERED_PAIRS` holds these pairs.
 
 | Quantity | Metrics | Role |
 | --- | --- | --- |
-| Population total and six age-by-sex groups | count | the total is fitted under uniform growth. Under static aging each sums several fitted cells, so it is held out with `constituents_fitted` set. Here each cell's input is measured on the same two survey frames as the actuals, so static aging's target for each cell is the later survey's own count: the group's error is the calibration's residual (static aging fits weights by gradient descent), not evidence of composition. In the synthetic test it is 7.1e-5 in log growth. Whether these rows enter the score is for the registration review |
+| Population total and six age-by-sex groups | count | the total is fitted under uniform growth. Under static aging each sums several fitted cells, so it is held out with `constituents_fitted` set. Here each cell's input is measured on the same two survey frames as the actuals, so static aging's target for each cell is the later survey's own count: the group's error is the calibration's residual (static aging fits weights by gradient descent), not evidence of composition. In the synthetic test the absolute log growth errors are 1.28e-4 for the under-18 groups and men 18 to 64, 9.6e-5 for the total and women 18 to 64, and 7.1e-5 for the groups 65 and over. Whether these rows enter the score is for the registration review |
 | Social Security payments, all types | amount | fitted by any method that factors Social Security to the later total; not evidence |
 | Retirement, disability, survivors and dependents | count, amount, average | **held out under every method: the test** |
 | Beneficiaries, all types | count | held out |
@@ -51,7 +51,7 @@ Every type column follows the one Social Security total, so uniform growth
 per capita and static aging both predict each type's amount at the total's
 growth: the amounts by type are the same under the two, and only the counts
 and averages by type tell them apart. A type whose actual amount grows as
-the total too, within a relative 1e-9, scores an error of about zero under
+the total too (log growths within 1e-9) scores an error of about zero under
 both and is flagged `same_growth_part_of_total` (#1949) for the total's
 statistic to be checked; here the total is the sum of the four types, so the
 row stays held out and in the score. No count is targeted through the cells

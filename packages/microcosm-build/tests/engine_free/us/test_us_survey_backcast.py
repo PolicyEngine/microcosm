@@ -106,6 +106,15 @@ def _write_asec(path: Path, *, old_weight: float, growth: float) -> None:
     pd.DataFrame(household_rows).to_hdf(path, key="household", mode="a")
 
 
+#: The Census counts a static-aging method fits through its cells: the
+#: population total and the six age-by-sex groups.
+CENSUS_COUNTS = tuple(
+    name
+    for name in sb.SURVEY_BACKCAST_QUANTITIES
+    if name.startswith("census_population")
+)
+
+
 @pytest.fixture(scope="module")
 def frames(tmp_path_factory):
     root = tmp_path_factory.mktemp("asec")
@@ -185,20 +194,22 @@ def test_the_known_wrong_method_fails_where_static_aging_does_not(frames):
             assert row(method, "ssa_retirement", metric)["role"] == HELD_OUT
         # Both fit the later year's Social Security total by construction.
         assert row(method, "ssa_oasdi_benefit_payments", AMOUNT)["role"] == TARGETED
-    # Static aging fits the later year's cells. Women 65 and over span
-    # several cells, so the group is held out with its constituents fitted.
-    # The cells' inputs are measured on the same two frames as the actuals,
-    # so each cell's target is the later frame's own count: the error is the
-    # calibration's residual (7.1e-5 here), far under the known-wrong
-    # method's miss, and not evidence. Uniform growth fits only the total.
-    old_women = row("static_aging", "census_population_65_plus_female", COUNT)
-    assert old_women["role"] == HELD_OUT
-    assert old_women["constituents_fitted"]
-    assert abs(old_women["log_growth_error"]) < 1e-3
-    assert (
-        row(sb.KNOWN_WRONG_METHOD, "census_population_65_plus_female", COUNT)["role"]
-        == HELD_OUT
-    )
+    # Static aging fits the later year's cells. The population total and
+    # each age-by-sex group span several cells, so each is held out with its
+    # constituents fitted. The cells' inputs are measured on the same two
+    # frames as the actuals, so each cell's target is the later frame's own
+    # count: each error is the calibration's residual (up to 1.28e-4 here),
+    # not evidence. Uniform growth fits only the total; here it misses five
+    # of the six groups by more than 0.12.
+    for name in CENSUS_COUNTS:
+        fitted = row("static_aging", name, COUNT)
+        assert fitted["role"] == HELD_OUT, name
+        assert fitted["constituents_fitted"], name
+        assert abs(fitted["log_growth_error"]) < 1e-3, name
+    for name in CENSUS_COUNTS:
+        wrong_role = row(sb.KNOWN_WRONG_METHOD, name, COUNT)["role"]
+        total = name == "census_population_total"
+        assert wrong_role == (TARGETED if total else HELD_OUT), name
     wrong = row(sb.KNOWN_WRONG_METHOD, "ssa_retirement", COUNT)
     aging = row("static_aging", "ssa_retirement", COUNT)
     population_growth = inputs.population[TARGET] / inputs.population[BASE]

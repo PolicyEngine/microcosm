@@ -19,9 +19,9 @@ module supplies the pieces the run needs:
 * :func:`survey_backcast_actuals` measures the registered quantities on both
   frames, as the base-year and target-year actuals of the same series.
 
-A method that reweights to the later year's cells fits each cell, but every
-registered age-by-sex group spans several cells, so its row is held out with
-``constituents_fitted`` set. The cells' inputs are measured on the same two
+A method that reweights to the later year's cells fits each cell, but the
+population total and every registered age-by-sex group span several cells,
+so each row is held out with ``constituents_fitted`` set. The cells' inputs are measured on the same two
 frames as the actuals, so static aging's target for each cell is the later
 frame's own count: the group's error is the calibration's residual, not
 evidence of composition. The population total is targeted under uniform
