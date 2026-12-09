@@ -509,7 +509,7 @@ def test_a_compilation_held_for_free_memory_gives_the_serial_loop_s_bytes(
     printed = capsys.readouterr().out
 
     assert canonical_result_bytes(_outputs(compiled)) == canonical_result_bytes(serial)
-    record = compiled[2]["target_compilation_workers"]
+    record = compiled[3]["target_compilation_workers"]
     assert record["plan"]["worker_peak_bytes"] == 6 * GIB
     pool = record["pool"]
     assert pool["units_completed"] == 11
