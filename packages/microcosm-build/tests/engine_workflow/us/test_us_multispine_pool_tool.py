@@ -393,8 +393,11 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # every district row in one call (microcosm#1760). The move of the
             # SOI rows to tax year 2023 moves it again: the feed and county
             # pins with their scopes, the registers, the declarations, and the
-            # district record set and source plan (microcosm#1760).
-            "spec_sha256": "7e3f4e79d5e2a9af09fc61a1d5b0daeb5ffb9fb2c0fca27fdd0d3bfb38d8b34a",
+            # district record set and source plan (microcosm#1760). The county
+            # rows' move into the compile moves it again: in the target sets,
+            # two compiled clauses of the county mode replace its two built
+            # county entries (microcosm#1760).
+            "spec_sha256": "efce4b493b19272285e16299393c1b2d771ebd584f0855149b720c94850f87e8",
         },
     }
 

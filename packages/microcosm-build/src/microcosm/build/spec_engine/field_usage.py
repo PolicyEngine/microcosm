@@ -530,7 +530,7 @@ _PINS: dict[str, tuple[int, str]] = {
     ),
     "target_sets": (
         163,
-        "96e480e7c7cc1a59a5fed605b766152ed9f24c34a65f4611ba5804c8589abfc7",
+        "d3c57454b390067ed4b5c9cd52efbd339c9e8d50cdad9870889b0817615ef31c",
     ),
     "vintage_records": (
         120,

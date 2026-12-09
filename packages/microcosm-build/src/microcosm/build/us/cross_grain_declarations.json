@@ -72,6 +72,7 @@
       "min_factor_shift": -0.2,
       "shift_around": "median",
       "out_of_bound": "unbind",
+      "closure_rtol": 1e-09,
       "required_measures": [
         "return_count",
         "adjusted_gross_income"
@@ -423,8 +424,8 @@
       "description": "The congressional-district crosswalk the compiler used (the 118th->119th one, the plan of the pinned feed's tax year 2023 district file) names each state's source-plan and current-plan districts. A district block must cover exactly the current plan's districts of its state. A state with one source-plan district is at-large there: the district file has no sub-state rows for it, so its district rows are dropped (at_large_on_source_plan). reviewed_crosswalk_sha256 is the packaged crosswalk the registers below were reviewed against; a test pins it, so regenerating the crosswalk, or moving the default to another plan, forces a second look at them."
     },
     "county": {
-      "source": "us_puma_ladder_county_populations",
-      "description": "Every county of the state in the ladder's county populations. A county absent from a block is refused unless combined_cells declares it with its host present: then one child row covers both counties.",
+      "source": "county_facts_acs_households",
+      "description": "Every county of the state in the ACS households table (B11001_001E) of the county facts that a county run passes to the compile: each of its county-equivalents once (the loader drops Puerto Rico). A county absent from a block is refused unless combined_cells declares it with its host present: then one child row covers both counties. The local tool refuses a run whose ladder counties are not these counties, before the engine pass (microcosm#1760).",
       "combined": [
         {
           "bridge_id": "state_soi_vs_county_file",

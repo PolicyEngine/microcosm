@@ -12,10 +12,17 @@ into any county the staging frame leaves empty.
 Since microcosm#1760 the three share mechanisms of the rung (county
 population, county SOI shares, county households) run on the shared
 cross-grain operator, through `us_runtime.target_nesting`, with their choices
-declared in `us/cross_grain_declarations.json`. The tool functions keep their
-names, and every row has the value it had. The metadata keys and the receipts
-changed with microcosm#1760: the rows carry the operator's `cross_grain_*`
-keys. See [US target nesting](us-target-nesting.md).
+declared in `us/cross_grain_declarations.json`. The metadata keys and the
+receipts changed with microcosm#1760: the rows carry the operator's
+`cross_grain_*` keys. Since the follow-up PR to microcosm#1791, the county
+SOI shares and the county households are compiled targets. A `state_county`
+run passes the county facts to the target compile, which makes those rows
+in its one call over the SOI levels, before the mode selects its targets.
+The compile divides a state row before aging, so the county values moved in
+the last bits. The tool gives the county rows their matrix rows after the
+engine pass, and the county population pass still runs in the tool. See
+[US target nesting](us-target-nesting.md), "The county tier in the one
+call".
 
 ## Plan and invariants
 
@@ -54,7 +61,8 @@ projection and acceptance path.
 
 `--geographies state,cd,county` adds county population constraints; `cd` is
 optional. `--soi-mode state_county` keeps the existing `state` administrative
-surface and adds county SOI children. It requires both `state` and `county`
+surface and adds the county SOI children and the ACS households rows that the
+compile makes from the county facts. It requires both `state` and `county`
 geographies and `soi` in `--families`. It does not add district SOI constraints.
 The county column is configurable with `--county-column`; its default is
 `county_fips`. Household codes must be integer five-digit county FIPS and must
@@ -101,6 +109,10 @@ the district bridge's (see [US target nesting](us-target-nesting.md)). On the
 pinned county facts no state is outside it.
 Full runs also require the ladder to declare all 3,144 county-equivalents;
 matching omissions from both ladder and SOI cannot pass as a complete release.
+The counties of each block are those of the ACS households table
+(B11001_001E) of the county facts. The compile does not read the ladder, so
+the tool refuses, before the engine pass, a run whose ladder counties are not
+these counties.
 An ACS county family can later provide child targets with the same state-parent
 metadata and reuse the row splitting, roles, and diagnostics interfaces. That
 extension must declare its own measure semantics and complete county inventory.
@@ -326,8 +338,8 @@ file: materialize refuses a `--feed` file that does not match it, but nothing
 binds it to the main pin, because local runs also use other feeds. The parser refuses a county facts digest
 other than the pin's, county facts without county geography or
 `--soi-mode state_county`, and a county facts path that is the `--feed` file.
-`prepare_run` loads the file with
-`microcosm.build.us_runtime.county_facts.load_us_county_facts`. The loader
+The tool loads the file before the target compile (`load_run_county_facts`),
+with `microcosm.build.us_runtime.county_facts.load_us_county_facts`. The loader
 first hashes the file and refuses it unless its digest and row count are the
 pin's. A second pass hashes it again and parses it. That pass refuses a row
 that is not a JSON object, is on another row contract, is not a county row or
@@ -335,16 +347,16 @@ is outside the scope, and refuses a file whose bytes changed between the
 passes; it reads to the end before refusing, so a file swapped between the
 passes is named as changed whatever its rows hold. It drops the 78 Puerto Rico municipios (4,136 ACS rows) with a count
 and keeps only the fields county targets read. A refusal, or a file that
-cannot be read, is recorded in `county_surface.json` before the staging frame
-is loaded or any target row is materialized (the state administrative targets
-are compiled from `--feed` earlier). On the build machine the loader reads the pinned file in about 5 s and
+cannot be read, is recorded in `county_surface.json` before the target
+compile, the load of the staging frame and the materialization of any target
+row. On the build machine the loader reads the pinned file in about 5 s and
 holds about 0.9 GB of rows, measured apart from importing the US runtime. The
-rows stay on the surface for the rest of the materialize stage; today only the
-SOI county split, the ACS households family and the validation design read
-them, all in `prepare_run`. No county step reads `--feed`, and nothing reopens
-the county facts file after `prepare_run`. If the prepared facts are missing,
-`attach_surface` records a refusal in `county_surface.json` and stops, even
-when derived surfaces are cached. The
+rows stay on the surface for the rest of the materialize stage. The target
+compile reads them for the county SOI rows and the ACS households rows, and
+`prepare_run` for the validation design. No county step reads `--feed`, and
+nothing reopens the county facts file after the load. If the compile read no
+county facts, `attach_surface` records a refusal in `county_surface.json` and
+stops, even when derived parts are cached. The
 run identity and `materialize_rss.json` record the county facts receipt under
 `county_facts`. The refresh recipe carries both flags. It names placeholder files
 (`<county-facts.jsonl>`, like `--feed`'s) and never the build machine's path;

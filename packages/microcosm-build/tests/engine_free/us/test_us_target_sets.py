@@ -102,12 +102,16 @@ PINNED_NATIONAL = {
 #: district rows, and the values move, ``totals``' too. Measured again when
 #: rows 1 to 3 joined the one call (4,737 ``bb83bc2d3fb4`` and 25,724
 #: ``97a516117559`` before): no count moves, and ``totals`` keeps its version.
+#: ``state_county`` was the ``state`` surface, as the tool built its county
+#: rows after the selection. The compile makes them now, from the county
+#: facts that a county run passes (microcosm#1760): the mode binds the
+#: ``state`` rows, then 6,286 SOI county rows and 3,195 ACS households rows.
 PINNED_LOCAL = {
     "state": (4_737, "c8306bbabe8d"),
     "totals": (255, "f22a85a75c13"),
     "full": (25_724, "0812d5616e6b"),
     "state_cd": (25_724, "0812d5616e6b"),
-    "state_county": (4_737, "c8306bbabe8d"),
+    "state_county": (14_218, "2bae0c9f6c4b"),
 }
 #: The compiled targets of the local families that each local mode leaves out
 #: because of their level, on the pinned feed: (family, level) -> targets.
@@ -244,10 +248,15 @@ def test_every_local_mode_declares_the_families_option_clauses(
         ]
     )
     assert args.families == "snap,medicaid,soi"
+    assert tuple(args.families.split(",")) == local_tool.FAMILY_CLAUSES
     assert args.geographies == "state,cd"
     for mode in local_tool.SOI_MODES:
         declaration = us_target_set_declaration(LOCAL_PRODUCT, mode)
-        assert declaration.clause_ids == tuple(args.families.split(",")), mode
+        assert declaration.clause_ids[:3] == local_tool.FAMILY_CLAUSES, mode
+        # The county mode's county clauses are always on (microcosm#1760).
+        assert declaration.clause_ids[3:] == (
+            ("county_soi", "acs_households") if mode == "state_county" else ()
+        ), mode
         population = declaration.built_rows("population")
         assert population.option == "--geographies"
         assert set(args.geographies.split(",")) <= set(population.levels), mode
@@ -273,10 +282,13 @@ def test_the_declared_names_are_the_ones_the_code_uses(local_tool) -> None:
             == local_tool.CONGRESSIONAL_DISTRICT_RECORD_SET_SPEC_PREFIX
         )
         assert prefix_test.value == local_tool.cd_surface.CD_FILE_RECORD_SET_SPEC_PREFIX
+    # The compile makes the county rows that the county mode selects.
     county = us_target_set_declaration(LOCAL_PRODUCT, "state_county")
-    assert county.built_rows("acs_households").family == (
+    assert county.clause("acs_households").families == {
         local_tool.county_surface.ACS_HOUSEHOLDS_FAMILY
-    )
+    }
+    assert county.clause("county_soi").levels == {"county"}
+    assert [built.built_id for built in county.built] == ["population"]
     for product in declarations.products.values():
         for declaration in product.modes.values():
             for clause in declaration.compiled:
@@ -591,6 +603,9 @@ def test_pinned_feed_local_surfaces_are_unchanged(pinned_compile, local_tool) ->
     families = ["snap", "medicaid", "soi"]
 
     for mode, (count, version) in PINNED_LOCAL.items():
+        if mode == local_tool.SOI_MODE_STATE_COUNTY:
+            # The county mode reads the county facts: its own test below.
+            continue
         surface = local_tool.state_admin_surface(feed, families, soi_mode=mode)
         specs = surface.registry.specs
         assert (len(specs), surface.registry.version) == (count, version), mode
@@ -618,6 +633,68 @@ def test_pinned_feed_local_surfaces_are_unchanged(pinned_compile, local_tool) ->
     assert (
         TargetRegistry(list(direct), country="us").version == PINNED_LOCAL["state"][1]
     )
+
+
+def test_pinned_feed_county_mode_is_the_state_mode_and_the_county_rows(
+    pinned_compile, local_tool
+) -> None:
+    """The county mode binds the state mode's rows, then the county rows.
+
+    The compile makes the county rows when the run passes the county facts
+    (microcosm#1760), and a county row never moves another row. So the
+    county mode's selection starts with the state mode's rows, with the same
+    values, and its county rows follow: the SOI shares, then the ACS
+    households rows. Runs when ``MICROCOSM_US_CHRONICLE_COUNTY_FACTS`` names
+    the pinned county facts file.
+    """
+
+    path = os.environ.get("MICROCOSM_US_CHRONICLE_COUNTY_FACTS", "")
+    if not path or not Path(path).exists():
+        pytest.skip("set MICROCOSM_US_CHRONICLE_COUNTY_FACTS to the county facts")
+    from microcosm.build.us_runtime.county_facts import load_us_county_facts
+
+    feed, _registry = pinned_compile
+    families = ["snap", "medicaid", "soi"]
+    mode = local_tool.SOI_MODE_STATE_COUNTY
+    # Without the county facts the mode refuses before the compile.
+    with pytest.raises(ValueError, match="county facts"):
+        local_tool.state_admin_surface(feed, families, soi_mode=mode)
+    surface = local_tool.state_admin_surface(
+        feed, families, soi_mode=mode, county_facts=load_us_county_facts(path)
+    )
+    specs = surface.registry.specs
+    count, version = PINNED_LOCAL[mode]
+    assert (len(specs), surface.registry.version) == (count, version)
+    state = PINNED_LOCAL[local_tool.SOI_MODE_STATE]
+    assert TargetRegistry(list(specs[: state[0]]), country="us").version == state[1]
+    county_rows = specs[state[0] :]
+    assert [(spec.family, _level(spec)) for spec in county_rows] == sorted(
+        ((spec.family, _level(spec)) for spec in county_rows),
+        key=lambda cell: cell != ("irs_soi", "county"),
+    )
+    assert {(spec.family, _level(spec)) for spec in county_rows} == {
+        ("irs_soi", "county"),
+        ("acs_households", "state"),
+        ("acs_households", "county"),
+    }
+    left_out = {
+        (record["family"], record["geography_level"]): record["targets"]
+        for record in surface.levels_left_out
+    }
+    assert left_out == PINNED_LOCAL_LEVELS_LEFT_OUT[mode]
+    assert surface.soi_receipt == {
+        "soi_mode": mode,
+        "counts": {
+            "total": sum(
+                spec.family == "irs_soi" and _level(spec) == "state" for spec in specs
+            )
+        },
+    }
+    assert set(surface.county_receipts) == {"soi", "households"}
+
+
+def _level(spec) -> str:
+    return us_target_set_declarations().level_rule.level_of(spec)
 
 
 def test_pinned_feed_local_default_with_ladder_population_is_pinned(

@@ -500,7 +500,9 @@ class SoiLevels:
     national part, in the order given. ``partitions`` has one receipt block
     for each declared partition of the state partitions. ``district`` is the
     receipt of the district surface, and ``operator`` the operator's receipt
-    of the one call.
+    of the one call. With county facts, ``added`` has the rows that the
+    county tier made, the SOI county rows and then the households rows, and
+    ``county`` and ``households`` are their receipts.
     """
 
     specs: tuple
@@ -509,6 +511,9 @@ class SoiLevels:
     operator: dict[str, Any]
     parts: tuple[dict[str, Any], ...] = ()
     partitions: tuple[dict[str, Any], ...] = ()
+    added: tuple = ()
+    county: dict[str, Any] | None = None
+    households: dict[str, Any] | None = None
 
     @property
     def kept(self) -> list:
@@ -528,6 +533,10 @@ def nest_soi_levels(
     factor_band: float | None = None,
     state_surface_predicate: Callable[[object], bool] = is_state_surface_spec,
     closure_report: Callable[[Sequence], list[dict]] | None = None,
+    county_facts: Iterable[Mapping[str, Any]] | None = None,
+    target_period: int | str | None = None,
+    county_factor_band: float | None = None,
+    combined_cells: Mapping[int, int] | None = None,
 ) -> SoiLevels:
     """Reconcile the IRS SOI rows of every level in one call of the operator.
 
@@ -567,6 +576,18 @@ def nest_soi_levels(
       some district rows off: the district rows of a state that is at-large
       on the source plan, of an excluded state, and of a measure with no
       state parent.
+    - **State to county** (``COUNTY_SOI`` and ``COUNTY_ACS_HOUSEHOLDS``),
+      only with ``county_facts``, the pinned county facts that a county run
+      passes (microcosm#922). The counties are those of the facts' ACS
+      households table. The county file's rows of a measure and tax year are
+      shares of the broad state row of that measure, whose tax year pairs it
+      (the declared bridge ``state_soi_vs_county_file``, with its bound
+      around the median across states). A state whose factor is outside the
+      bound keeps its state row, and its county rows of that measure leave.
+      Each state's households row is new: the sum of its counties'
+      estimates, which its county rows then divide. These rows are new
+      specs (``added``). A county row is a child: it never moves a row that
+      the call makes without the county facts.
 
     A row that is not an IRS SOI row at state or district level passes as it
     is. A district row that is not of the district file is refused, outside
@@ -595,6 +616,15 @@ def nest_soi_levels(
             result and whether it adds up; a block that does not is refused.
             The default is :func:`district_block_closure` at the declared
             tolerance.
+        county_facts: The rows of the pinned county facts, or ``None`` for
+            no county tier.
+        target_period: The build period, the period of the households rows
+            (counts that no aging moves). Needed with ``county_facts``.
+        county_factor_band: The bound of the county bridge, as
+            ``factor_band`` is that of the district bridge. The default is
+            the declared band.
+        combined_cells: Absent county -> host county; the default is the
+            declared cells.
 
     Raises:
         ValueError: If a district row of a state with districts is not of
@@ -609,8 +639,10 @@ def nest_soi_levels(
             level or two rows of one concept, if two legs or parts have one
             concept, if a state partition's parent or members are not state
             rows of one state, if its members repeat a concept or are rows of
-            another tier, or if the operator refuses a block (rows that sum
-            to zero under a control that is not zero, or a sign conflict).
+            another tier, if the county facts lack a table of the county
+            tier, a state row that every state must carry or a county of a
+            block, or if the operator refuses a block (rows that sum to zero
+            under a control that is not zero, or a sign conflict).
     """
 
     rules = _ledger_filter_rules()
@@ -1001,6 +1033,30 @@ def nest_soi_levels(
     )
     bridges.extend(district_bridges)
 
+    # State to county, with the county facts. It comes before the partitions,
+    # so a partition member that a county block divides is refused.
+    county_tier = None
+    if county_facts is not None:
+        if target_period is None:
+            raise ValueError(
+                "The county tier needs the build period: its households rows "
+                "are counts at that period."
+            )
+        county_tier = _plan_county_tier(
+            specs,
+            ht2_state,
+            county_facts,
+            add_row=add_row,
+            legs=legs,
+            expected=expected,
+            bound=bound,
+            bridges=bridges,
+            concept_identity=concept_identity,
+            target_period=target_period,
+            factor_band=county_factor_band,
+            combined_cells=combined_cells,
+        )
+
     # Rows of one state that divide a state row. The states whose members are
     # the same concepts share one partition of the operator.
     district_parents = {parent for _key, parent, _children, _positions in blocks}
@@ -1293,6 +1349,15 @@ def nest_soi_levels(
                 },
             )
 
+    added: list = []
+    county_receipt = households_receipt = None
+    if county_tier is not None:
+        county_specs, county_receipt = _county_soi_specs(specs, county_tier, outcomes)
+        household_specs, households_receipt = _county_household_specs(
+            county_tier, outcomes
+        )
+        added = [*county_specs, *household_specs]
+
     kept_cd_file_state = []
     for index in cd_file_state:
         key = (specs[index].metadata["state_fips"], concept_identity(specs[index]))
@@ -1356,6 +1421,9 @@ def nest_soi_levels(
         operator=operator_receipt,
         parts=tuple(part_blocks),
         partitions=partition_blocks,
+        added=tuple(added),
+        county=county_receipt,
+        households=households_receipt,
     )
 
 
@@ -1648,14 +1716,27 @@ def district_block_closure(specs: Sequence, *, rtol: float) -> list[dict]:
     """
 
     _state_level, district_level = us_pass_grains(DISTRICT_SOI)
+    return _block_closure(specs, level=district_level, rtol=rtol, child="district")
+
+
+#: The report keys of a block's lower rows: their sum and their number.
+_CLOSURE_KEYS = {
+    "district": ("district_sum", "n_districts"),
+    "county": ("county_sum", "n_counties"),
+}
+
+
+def _block_closure(
+    specs: Sequence, *, level: str, rtol: float, child: str
+) -> list[dict]:
+    """Every block of the rows at ``level`` that name a parent, and whether it adds up."""
+
+    sum_key, count_key = _CLOSURE_KEYS[child]
     by_name = {spec.name: spec for spec in specs}
     blocks: dict[str, list] = defaultdict(list)
     for spec in specs:
         parent = spec.metadata.get(PARENT_KEY)
-        if (
-            parent is not None
-            and spec.metadata.get("ledger_geography_level") == district_level
-        ):
+        if parent is not None and spec.metadata.get("ledger_geography_level") == level:
             blocks[parent].append(spec)
     report = []
     for parent_name, children in sorted(blocks.items()):
@@ -1668,8 +1749,8 @@ def district_block_closure(specs: Sequence, *, rtol: float) -> list[dict]:
                 "parent": parent_name,
                 "parent_bound": parent is not None,
                 "parent_value": parent_value,
-                "district_sum": child_sum,
-                "n_districts": len(children),
+                sum_key: child_sum,
+                count_key: len(children),
                 "ok": parent is not None
                 and abs(child_sum - parent_value) <= rtol * scale,
             }
@@ -1906,42 +1987,148 @@ def county_population_rows(
 
 
 # ---------------------------------------------------------------------------
-# State to county: IRS SOI (issue row 6)
+# State to county: IRS SOI (issue row 6) and ACS households (issue row 7)
 # ---------------------------------------------------------------------------
 
+#: The county file's rows, as the declared selector names their source.
 COUNTY_FILE = "county_file"
+#: The ACS households rows of the county tier (microcosm#922): the source and
+#: the tables of the county facts that give them, and their family and
+#: measure.
+ACS_SOURCE_NAME = "census_acs"
+ACS_TABLES = "ACS 2020-2024 5-year"
+ACS_HOUSEHOLDS_FAMILY = "acs_households"
+ACS_HOUSEHOLDS_MEASURE = "B11001_001E"
+#: Who is a household in the ACS households measure.
+ACS_HOUSEHOLD_UNIVERSE = "excludes ACS group quarters (TYPEHUGQ 2, 3)"
 
 
-def county_soi_surface(
-    state_specs: Sequence,
-    facts: Iterable[Mapping[str, Any]],
-    county_populations: Mapping[int, float],
-    *,
-    combined_cells: Mapping[int, int],
-    factor_band: float,
-    soi_mode: str,
-) -> NestedSurface:
-    """Divide the broad state SOI rows among the counties of the county facts.
+def _moe_id(measure_id: str) -> str:
+    return measure_id[:-1] + "M"
 
-    Every state must carry county return count and AGI with broad state
-    parents. Other measures need both county facts and a state parent. The
-    declared bridge ``state_soi_vs_county_file`` ties each state row to the
-    county facts of its measure and period, and the operator divides it. A
-    county absent from a block is refused unless ``combined_cells`` declares
-    it with its host present: then the host's row stands for both counties,
-    and ``cross_grain_members`` lists them.
 
-    ``factor_band`` is the bound of the bridge, as a ratio to the median
-    factor of a measure across states. A state whose factor is outside it is
-    one where the state row and the county file disagree: the operator
-    unbinds that leg, its county rows leave the surface, the receipt names
-    it, and its state row stays.
+def acs_county_values(facts, measure_ids, *, required=None):
+    """``{measure: {county: (estimate, moe or None, name)}}`` from ACS rows.
+
+    Reads every record set (B01003 splits its counties across two). Trains
+    and scores on estimates only: a row is an estimate exactly when its
+    ``statistic`` is ``estimate`` and its id ends in ``E``; its margin of
+    error (id ending ``M``) is carried when present and never required.
+    Duplicate, negative or nonfinite estimates are refused. With
+    ``required`` (county codes), every measure must cover exactly those
+    counties.
+    """
+    wanted = set(measure_ids)
+    moe_ids = {_moe_id(measure): measure for measure in wanted}
+    estimates = {measure: {} for measure in wanted}
+    margins = {measure: {} for measure in wanted}
+    for fact in facts:
+        observed = fact.get("observed_measure", {})
+        if observed.get("source_name") != ACS_SOURCE_NAME:
+            continue
+        measure = observed.get("source_measure_id")
+        if measure not in wanted and measure not in moe_ids:
+            continue
+        statistic = (fact.get("dimensions") or {}).get("statistic")
+        is_estimate = measure in wanted
+        if statistic != ("estimate" if is_estimate else "margin_of_error"):
+            raise ValueError(
+                f"ACS county fact {measure} carries statistic {statistic!r}; "
+                "an id ending E is an estimate and one ending M its margin of error."
+            )
+        code = county_code_of(fact, source="ACS")
+        value = float(fact["value"])
+        target = estimates[measure] if is_estimate else margins[moe_ids[measure]]
+        if code in target:
+            raise ValueError(f"Duplicate ACS county fact {measure} for {code:05d}.")
+        if not math.isfinite(value) or value < 0:
+            raise ValueError(
+                f"ACS county fact {measure} for {code:05d} must be finite and "
+                f"nonnegative, got {value!r}."
+            )
+        target[code] = (value, str((fact.get("geography") or {}).get("name", "")))
+    result = {}
+    for measure in sorted(wanted):
+        values = estimates[measure]
+        if required is not None:
+            expected = {int(code) for code in required}
+            missing = sorted(expected - values.keys())
+            extra = sorted(values.keys() - expected)
+            if missing or extra:
+                raise ValueError(
+                    f"Incomplete ACS county inventory for {measure}: "
+                    f"missing={[f'{code:05d}' for code in missing][:20]} "
+                    f"({len(missing)}), unexpected="
+                    f"{[f'{code:05d}' for code in extra][:20]} ({len(extra)}). "
+                    "County facts, ladder and county column must use matching "
+                    "boundaries."
+                )
+        result[measure] = {
+            code: (
+                value,
+                margins[measure][code][0] if code in margins[measure] else None,
+                name,
+            )
+            for code, (value, name) in sorted(values.items())
+        }
+    return result
+
+
+@dataclass(frozen=True)
+class _CountySoiBlock:
+    """The county file's rows of one measure in one state, under its state row.
+
+    ``parent`` is the position of the state row in the specs of the call,
+    ``counties`` the counties of the state in the county facts, ``values``
+    the county file's value and fact for each county it gives, ``merged``
+    each declared absent county with the host that stands for it, and
+    ``positions`` the rows of the county file's counties in the call, in
+    county order.
     """
 
-    nesting = us_county_soi_nesting()
-    state_level, county_level = us_pass_grains(COUNTY_SOI)
-    combined = validated_combined_cells(combined_cells)
-    blocks = defaultdict(dict)
+    state: int
+    measure: str
+    period: str
+    parent: int
+    counties: frozenset[int]
+    values: Mapping[int, tuple[float, Mapping[str, Any]]]
+    merged: Mapping[int, int]
+    positions: tuple[int, ...]
+
+    @property
+    def codes(self) -> list[int]:
+        return sorted(self.values)
+
+
+@dataclass(frozen=True)
+class _HouseholdBlock:
+    """The ACS households rows of one state: its derived row and its counties."""
+
+    state: int
+    codes: tuple[int, ...]
+    total: float
+    parent_name: str
+    parent_hierarchy: Any
+    positions: tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class _CountyTier:
+    """The county rows of the one call, before the operator runs."""
+
+    soi: tuple[_CountySoiBlock, ...]
+    households: tuple[_HouseholdBlock, ...]
+    household_values: Mapping[int, tuple[float, float | None, str]]
+    selector: CrossGrainBridgeSelector
+    household_bridge: CrossGrainBridge
+    combined_cell_basis: str
+    period: int | str
+
+
+def _county_soi_facts(facts) -> dict[tuple, dict[int, tuple[float, Mapping]]]:
+    """The county file's values by (state, measure, tax year), refusing bad rows."""
+
+    blocks: dict[tuple, dict[int, tuple[float, Mapping]]] = defaultdict(dict)
     for fact in facts:
         observed = fact.get("observed_measure", {})
         if observed.get("source_name") != "irs_soi":
@@ -1973,62 +2160,127 @@ def county_soi_surface(
             "County facts carry no IRS SOI county rows; pass the pinned "
             "--county-facts file (us/chronicle_county_facts.json, microcosm#922)."
         )
-    parents = {}
-    for spec in state_specs:
+    return blocks
+
+
+def _county_soi_parents(
+    specs: Sequence,
+    candidates: Iterable[int],
+    blocks: Mapping[tuple, Mapping],
+    required_measures: Sequence[str],
+    states: Iterable[int],
+) -> dict[tuple, int]:
+    """The state row of each (state, measure, tax year) that county rows divide.
+
+    A candidate is a parent when it is a broad state row (all returns, no
+    class) of a measure that every state must carry or that the county file
+    gives. The tax year of the row's own data pairs it with the county file:
+    a state row that took the level of a newer national control sits at that
+    control's period, and its shares are still of its own year.
+    """
+
+    measures = {key[1] for key in blocks}
+    parents: dict[tuple, int] = {}
+    for index in candidates:
+        spec = specs[index]
         if not is_broad_state_parent(spec):
             continue
         metadata = spec.metadata
-        state = int(metadata["state_fips"])
-        # The tax year of the row's own data pairs it with the county file. A
-        # state row that took the level of a newer national control sits at
-        # that control's period, and its shares are still of its own year.
         key = (
-            state,
+            int(metadata["state_fips"]),
             metadata.get("source_measure_id"),
             str(
                 metadata.get("uprating_from_period")
                 or metadata.get("source_period", "")
             ),
         )
-        if key[1] not in nesting.required_measures and key[1] not in {
-            block[1] for block in blocks
-        }:
+        if key[1] not in required_measures and key[1] not in measures:
             continue
         if key in parents:
             raise ValueError(f"Two state SOI parents for county concept {key}.")
-        parents[key] = spec
+        parents[key] = index
     if not parents:
         raise ValueError(
             "No county SOI concept has an already materialized broad state parent."
         )
-    for state in sorted({int(code) // 1000 for code in county_populations}):
-        for measure in nesting.required_measures:
+    for state in sorted(states):
+        for measure in required_measures:
             if not any(key[:2] == (state, measure) for key in parents):
                 raise ValueError(
                     f"Missing broad state SOI parent state={state:02d}, concept={measure}; "
                     "state_county requires return count and AGI in every state."
                 )
+    return parents
 
-    # The surface: for each state row, the county facts of its measure.
-    rows: list[SurfaceRow] = []
-    legs: dict[str, str] = {}
-    expected: dict[str, dict[str, frozenset[str]]] = {}
-    bound: list[str] = []
+
+def _plan_county_tier(
+    specs: Sequence,
+    candidates: Sequence[int],
+    county_facts: Iterable[Mapping[str, Any]],
+    *,
+    add_row: Callable[[int | None, SurfaceRow], int],
+    legs: dict[str, str],
+    expected: dict[str, dict[str, frozenset[str]]],
+    bound: list[str],
+    bridges: list[CrossGrainBridge],
+    concept_identity: Callable[[object], tuple[str, ...]],
+    target_period: int | str,
+    factor_band: float | None,
+    combined_cells: Mapping[int, int] | None,
+) -> _CountyTier:
+    """Add the county rows to the rows of the one call.
+
+    The county facts name the counties: those of their ACS households table
+    (B11001_001E), which covers each county-equivalent once. For each broad
+    state row of a measure that the county file gives, the county file's
+    rows of that measure and tax year are its lower rows, through the
+    declared bridge ``state_soi_vs_county_file``. A county absent from a
+    block is refused unless ``combined_cells`` declares it with its host
+    present: then the host's row stands for both counties. Each state's
+    households row is derived, the sum of its counties' estimates, and its
+    counties are its lower rows.
+    """
+
+    facts = tuple(county_facts)
+    nesting = us_county_soi_nesting()
+    state_level, county_level = us_pass_grains(COUNTY_SOI)
+    if factor_band is None:
+        factor_band = nesting.factor_band
+    combined = validated_combined_cells(
+        nesting.combined_cells if combined_cells is None else combined_cells
+    )
+    household_values = acs_county_values(facts, [ACS_HOUSEHOLDS_MEASURE])[
+        ACS_HOUSEHOLDS_MEASURE
+    ]
+    if not household_values:
+        raise ValueError(
+            f"The county facts carry no ACS households rows ({ACS_HOUSEHOLDS_MEASURE}); "
+            "they name the counties of the county tier (microcosm#922)."
+        )
+    counties_of_state: dict[int, set[int]] = defaultdict(set)
+    for code in household_values:
+        counties_of_state[code // 1000].add(code)
+    soi_facts = _county_soi_facts(facts)
+    parents = _county_soi_parents(
+        specs,
+        candidates,
+        soi_facts,
+        nesting.required_measures,
+        counties_of_state,
+    )
+
+    soi_blocks: list[_CountySoiBlock] = []
     targets: dict[str, dict[str, str]] = {}
-    merges = defaultdict(list)
-    checked = []
     for key, parent in sorted(parents.items()):
         state, measure, period = key
-        counties = {
-            int(code) for code in county_populations if int(code) // 1000 == state
-        }
+        counties = frozenset(counties_of_state.get(state, ()))
         if not counties:
             raise ValueError(
                 f"State {state:02d} has a broad SOI parent for {measure} and no "
-                "county in the ladder. County facts, ladder and county column "
-                "must use matching boundaries."
+                "county in the county facts. County facts, ladder and county "
+                "column must use matching boundaries."
             )
-        block = blocks.get(key, {})
+        block = soi_facts.get(key, {})
         absent = counties - block.keys()
         merged = {
             code: combined[code]
@@ -2037,100 +2289,184 @@ def county_soi_surface(
             and combined[code] in block
             and combined[code] in counties
         }
-        members = {code: [code] for code in sorted(block)}
-        for code, host in sorted(merged.items()):
-            members[host].append(code)
         codes = sorted(block)
         if codes and controls.sum_of_lower_rows(block[code][0] for code in codes) <= 0:
             raise ValueError(
                 f"County SOI block {key} has no positive share denominator."
             )
+        parent_spec = specs[parent]
         for code in codes:
             unit = block[code][1].get("observed_measure", {}).get("unit")
             if (
-                parent.metadata.get("ledger_measure_unit") is not None
-                and unit != parent.metadata["ledger_measure_unit"]
+                parent_spec.metadata.get("ledger_measure_unit") is not None
+                and unit != parent_spec.metadata["ledger_measure_unit"]
             ):
                 raise ValueError(
-                    f"County SOI units differ from state parent {parent.name}: {unit!r}."
+                    f"County SOI units differ from state parent {parent_spec.name}: "
+                    f"{unit!r}."
                 )
         attributes = {"source_measure_id": str(measure), "source_period": period}
-        higher_id = f"{STATE_SURFACE}|{measure}|{period}"
+        higher_id = f"{STATE_SURFACE}|{'|'.join(concept_identity(parent_spec))}"
         lower_id = f"{COUNTY_FILE}|{measure}|{period}"
-        targets[higher_id] = {
-            "source": STATE_SURFACE,
-            "grain": state_level,
-            **attributes,
-        }
+        held = targets.setdefault(
+            higher_id, {"source": STATE_SURFACE, "grain": state_level, **attributes}
+        )
+        if held["source_period"] != period:
+            raise ValueError(
+                f"The state rows of {higher_id!r} are of tax years "
+                f"{held['source_period']} and {period}; the county file pairs "
+                "one tax year with one state target."
+            )
         targets[lower_id] = {"source": COUNTY_FILE, "grain": county_level, **attributes}
         state_area = geography_id(state_level, f"{state:02d}")
         bound.append(higher_id)
-        checked.append(
-            (key, parent, counties, block, members, merged, codes, len(rows))
+        add_row(
+            parent,
+            SurfaceRow(state_level, state_area, higher_id, float(parent_spec.value)),
         )
-        rows.append(SurfaceRow(state_level, state_area, higher_id, float(parent.value)))
+        positions = []
         for code in codes:
             area = geography_id(county_level, f"{code:05d}")
             legs[area] = state_area
-            rows.append(SurfaceRow(county_level, area, lower_id, block[code][0]))
+            positions.append(
+                add_row(None, SurfaceRow(county_level, area, lower_id, block[code][0]))
+            )
         expected.setdefault(lower_id, {})[state_area] = frozenset(
             geography_id(county_level, f"{code:05d}")
             for code in counties - merged.keys()
         )
-
+        soi_blocks.append(
+            _CountySoiBlock(
+                state=state,
+                measure=str(measure),
+                period=period,
+                parent=parent,
+                counties=counties,
+                values=block,
+                merged=merged,
+                positions=tuple(positions),
+            )
+        )
     selector = bounded_selector(COUNTY_SOI, factor_band)
-    bridges, unpaired = expand_bridge_selectors([selector], targets)
+    soi_bridges, unpaired = expand_bridge_selectors([selector], targets)
     refuse_unpaired(COUNTY_SOI, unpaired)
-    outcomes, operator_receipt = run_pass(
-        COUNTY_SOI,
-        rows,
-        bound_higher_targets=bound,
-        legs=legs,
-        bridges=bridges,
-        expected_members=expected,
+    bridges.extend(soi_bridges)
+
+    # The households: no source in the feed publishes the state level, so
+    # the control of each state is derived, the sum of its counties.
+    household_state_level, household_county_level = us_pass_grains(
+        COUNTY_ACS_HOUSEHOLDS
     )
-    specs, receipts = [], []
+    lower_id = f"{ACS_SOURCE_NAME}|{ACS_HOUSEHOLDS_MEASURE}"
+    higher_id = f"{lower_id}#sum"
+    derive = DERIVATIONS[us_derivation(COUNTY_ACS_HOUSEHOLDS)]
+    households: list[_HouseholdBlock] = []
+    for state in sorted(counties_of_state):
+        codes = sorted(counties_of_state[state])
+        public = [household_values[code][0] for code in codes]
+        total = derive(public)
+        if total <= 0:
+            raise ValueError(
+                f"ACS county households for state {state:02d} have no positive "
+                "share denominator."
+            )
+        parent_name = acs_households_parent_name(state)
+        parent_hierarchy = _acs_hierarchy(parent_name, ACS_SOURCE_NAME, state=state)
+        state_area = geography_id(household_state_level, f"{state:02d}")
+        add_row(None, SurfaceRow(household_state_level, state_area, higher_id, total))
+        positions = []
+        for code, estimate in zip(codes, public, strict=True):
+            area = geography_id(household_county_level, f"{code:05d}")
+            legs[area] = state_area
+            positions.append(
+                add_row(
+                    None,
+                    SurfaceRow(household_county_level, area, lower_id, estimate),
+                )
+            )
+        households.append(
+            _HouseholdBlock(
+                state=state,
+                codes=tuple(codes),
+                total=total,
+                parent_name=parent_name,
+                parent_hierarchy=parent_hierarchy,
+                positions=tuple(positions),
+            )
+        )
+    household_bridge = CrossGrainBridge(
+        bridge_id=COUNTY_ACS_HOUSEHOLDS,
+        concept=f"{ACS_SOURCE_NAME}.{ACS_HOUSEHOLDS_MEASURE}",
+        higher_target_ids=(higher_id,),
+        lower_side=lower_id,
+    )
+    bridges.append(household_bridge)
+    bound.append(higher_id)
+    return _CountyTier(
+        soi=tuple(soi_blocks),
+        households=tuple(households),
+        household_values=household_values,
+        selector=selector,
+        household_bridge=household_bridge,
+        combined_cell_basis=nesting.combined_cell_basis,
+        period=target_period,
+    )
+
+
+def _county_soi_specs(
+    specs: Sequence,
+    tier: _CountyTier,
+    outcomes: Sequence[controls.RowOutcome],
+) -> tuple[list, dict[str, Any]]:
+    """The county SOI rows that the operator made, and their receipt.
+
+    A state whose factor is outside the bound is one where the state row and
+    the county file disagree: the operator unbinds that leg, its county rows
+    leave, the receipt names it, and its state row stays.
+    """
+
+    _state_level, county_level = us_pass_grains(COUNTY_SOI)
+    out, receipts = [], []
     unbound: list[dict] = []
     unbound_counties: set[int] = set()
-    for key, parent, counties, block, members, merged, codes, start in checked:
-        state, measure, period = key
-        block_outcomes = outcomes[start + 1 : start + 1 + len(codes)]
+    merges: dict[tuple[int, int], list[str]] = defaultdict(list)
+    for block in tier.soi:
+        parent = specs[block.parent]
+        codes = block.codes
+        block_outcomes = [outcomes[position] for position in block.positions]
         statuses = {outcome.status for outcome in block_outcomes}
         if statuses == {controls.UNBOUND}:
-            # The state row and the county file disagree about this state:
-            # its county rows of this measure leave the surface.
             unbound.append(
                 {
-                    "state_fips": f"{state:02d}",
-                    "concept": measure,
+                    "state_fips": f"{block.state:02d}",
+                    "concept": block.measure,
                     "parent": parent.name,
                     "factor": block_outcomes[0].factor,
-                    "counties": len(counties),
+                    "counties": len(block.counties),
                 }
             )
-            unbound_counties |= counties
+            unbound_counties |= block.counties
             continue
         if statuses != {controls.RECONCILED}:
             raise ValueError(
-                f"The operator did not reconcile the county rows of {measure} "
+                f"The operator did not reconcile the county rows of {block.measure} "
                 f"under {parent.name}."
             )
-        for code, host in sorted(merged.items()):
-            merges[(host, code)].append(f"{measure}|{period}")
-        state_population = controls.sum_of_lower_rows(
-            county_populations[code] for code in counties
-        )
+        members = {code: [code] for code in codes}
+        for code, host in sorted(block.merged.items()):
+            members[host].append(code)
+            merges[(host, code)].append(f"{block.measure}|{block.period}")
         for code, outcome in zip(codes, block_outcomes, strict=True):
-            raw, fact = block[code]
+            raw, fact = block.values[code]
             county = f"{code:05d}"
             cell = sorted(members[code])
             name = f"county_{county}__{parent.name}"
             metadata = {
                 **parent.metadata,
-                "ledger_geography_level": "county",
+                "ledger_geography_level": county_level,
                 "ledger_geography_id": f"{COUNTY_PREFIX}{county}",
                 "ledger_geography_vintage": str(
-                    fact["geography"].get("vintage", period)
+                    fact["geography"].get("vintage", block.period)
                 ),
                 "ledger_layout_record_set_spec_id": str(
                     fact.get("layout", {}).get("record_set_spec_id", "county_soi")
@@ -2146,14 +2482,8 @@ def county_soi_surface(
                         [f"{member:05d}" for member in cell] if len(cell) > 1 else ()
                     ),
                 ),
-                "county_population": str(
-                    controls.sum_of_lower_rows(
-                        county_populations[member] for member in cell
-                    )
-                ),
-                "state_population": str(state_population),
             }
-            specs.append(
+            out.append(
                 replace(
                     parent,
                     name=name,
@@ -2162,15 +2492,18 @@ def county_soi_surface(
                     se=None,
                     metadata=metadata,
                     hierarchy=county_hierarchy(name, county, parent=parent),
-                    source=f"{parent.source}; IRS SOI county {period} within-state shares",
+                    source=(
+                        f"{parent.source}; IRS SOI county {block.period} "
+                        "within-state shares"
+                    ),
                 )
             )
         receipts.append(
             {
-                "state_fips": f"{state:02d}",
-                "concept": measure,
+                "state_fips": f"{block.state:02d}",
+                "concept": block.measure,
                 "parent": parent.name,
-                "counties": len(counties),
+                "counties": len(block.counties),
                 "cells": len(codes),
                 "target_sum": controls.sum_of_lower_rows(
                     outcome.value for outcome in block_outcomes
@@ -2179,15 +2512,14 @@ def county_soi_surface(
         )
     # Counties without a state parent cannot silently disappear. The counties
     # of an unbound leg are named in the receipt.
-    covered = {int(member) for spec in specs for member in cell_members(spec.metadata)}
-    missing = sorted(set(county_populations) - covered - unbound_counties)
+    covered = {int(member) for spec in out for member in cell_members(spec.metadata)}
+    missing = sorted(set(tier.household_values) - covered - unbound_counties)
     if missing:
         raise ValueError(f"Counties have no materialized SOI state parent: {missing}.")
     receipt = {
-        "soi_mode": soi_mode,
-        "county_targets": len(specs),
-        "concepts": sorted({key[1] for key in parents}),
-        "bridge": bridge_receipt(COUNTY_SOI, selector, unbound),
+        "county_targets": len(out),
+        "concepts": sorted({block.measure for block in tier.soi}),
+        "bridge": bridge_receipt(COUNTY_SOI, tier.selector, unbound),
         "blocks": receipts,
         "combined_cells": [
             {
@@ -2195,7 +2527,7 @@ def county_soi_surface(
                 "host": f"{host:05d}",
                 "absent_from_soi": f"{absent:05d}",
                 "concepts": sorted(concepts),
-                "basis": nesting.combined_cell_basis,
+                "basis": tier.combined_cell_basis,
                 "source": "https://www.irs.gov/pub/irs-soi/22incydocguide.docx",
                 "own_rows_kept": "ladder population, ACS households and "
                 "ACS validation rows stay per county",
@@ -2205,127 +2537,68 @@ def county_soi_surface(
         "new_engine_columns": 0,
         "basis": "state target x county fact / state sum of county facts",
     }
-    return NestedSurface(
-        specs=tuple(specs), receipt=receipt, operator_receipt=operator_receipt
-    )
+    return out, receipt
 
 
-# ---------------------------------------------------------------------------
-# County to state: ACS households (issue row 7)
-# ---------------------------------------------------------------------------
+def _county_household_specs(
+    tier: _CountyTier, outcomes: Sequence[controls.RowOutcome]
+) -> tuple[list, dict[str, Any]]:
+    """The ACS households rows: each state's new target and its county rows.
 
-
-def county_acs_household_surface(
-    values: Mapping[int, tuple[float, float | None, str]],
-    county_populations: Mapping[int, float],
-    *,
-    period: int,
-    source_name: str,
-    tables: str,
-    family: str,
-    measure: str,
-) -> NestedSurface:
-    """State households parents and their county children (trained, levels).
-
-    ``values`` is ``{county: (estimate, margin of error or None, name)}`` for
-    the households measure. No source in the feed publishes the state level,
-    so the control of each state is derived: the sum of its counties'
-    estimates. It is a new state target. The operator then divides it among
-    the counties, so they sum to it. ACS margins of error ride in metadata.
+    ACS margins of error ride in metadata.
     """
+
     from microcosm.calibrate import TargetSpec
 
-    state_level, county_level = us_pass_grains(COUNTY_ACS_HOUSEHOLDS)
-    lower_id = f"{source_name}|{measure}"
-    higher_id = f"{lower_id}#sum"
+    measure = ACS_HOUSEHOLDS_MEASURE
     source = (
-        f"US Census Bureau {tables} B11001_001E (households), county; "
+        f"US Census Bureau {ACS_TABLES} {measure} (households), county; "
         "state = sum of its counties"
     )
-    rows: list[SurfaceRow] = []
-    legs: dict[str, str] = {}
-    checked = []
-    derive = DERIVATIONS[us_derivation(COUNTY_ACS_HOUSEHOLDS)]
-    for state in sorted({int(code) // 1000 for code in county_populations}):
-        codes = sorted(code for code in values if code // 1000 == state)
-        public = [values[code][0] for code in codes]
-        total = derive(public)
-        if not codes or total <= 0:
-            raise ValueError(
-                f"ACS county households for state {state:02d} have no positive "
-                "share denominator."
-            )
-        parent_name = acs_households_parent_name(state)
-        parent_hierarchy = _acs_hierarchy(parent_name, source_name, state=state)
-        state_area = geography_id(state_level, f"{state:02d}")
-        checked.append((state, codes, total, parent_name, parent_hierarchy, len(rows)))
-        rows.append(SurfaceRow(state_level, state_area, higher_id, total))
-        for code, estimate in zip(codes, public, strict=True):
-            area = geography_id(county_level, f"{code:05d}")
-            legs[area] = state_area
-            rows.append(SurfaceRow(county_level, area, lower_id, estimate))
-    bridge = CrossGrainBridge(
-        bridge_id=COUNTY_ACS_HOUSEHOLDS,
-        concept=f"{source_name}.{measure}",
-        higher_target_ids=(higher_id,),
-        lower_side=lower_id,
-    )
-    outcomes, operator_receipt = run_pass(
-        COUNTY_ACS_HOUSEHOLDS,
-        rows,
-        bound_higher_targets=[higher_id],
-        legs=legs,
-        bridges=[bridge],
-    )
     specs, receipts = [], []
-    for state, codes, total, parent_name, parent_hierarchy, start in checked:
-        block_outcomes = outcomes[start + 1 : start + 1 + len(codes)]
-        state_population = controls.sum_of_lower_rows(
-            county_populations[code] for code in codes
-        )
+    for block in tier.households:
+        block_outcomes = [outcomes[position] for position in block.positions]
         specs.append(
             TargetSpec(
-                name=parent_name,
+                name=block.parent_name,
                 entity="household",
-                measure=parent_name,
-                value=total,
-                period=period,
+                measure=block.parent_name,
+                value=block.total,
+                period=tier.period,
                 source=source,
-                family=family,
+                family=ACS_HOUSEHOLDS_FAMILY,
                 metadata={
                     "geography_level": "state",
-                    "state_fips": f"{state:02d}",
+                    "state_fips": f"{block.state:02d}",
                     "source_measure_id": measure,
                     "acs_state_parent_basis": "sum of county estimates",
-                    "household_universe": "excludes ACS group quarters (TYPEHUGQ 2, 3)",
+                    "household_universe": ACS_HOUSEHOLD_UNIVERSE,
                     "new_state_target": "true",
                 },
-                hierarchy=parent_hierarchy,
+                hierarchy=block.parent_hierarchy,
             )
         )
-        for code, outcome in zip(codes, block_outcomes, strict=True):
+        for code, outcome in zip(block.codes, block_outcomes, strict=True):
             if outcome.status != controls.RECONCILED:
                 raise ValueError(
                     f"The operator did not reconcile county {code:05d} under "
-                    f"{parent_name}."
+                    f"{block.parent_name}."
                 )
             county = f"{code:05d}"
-            name = f"county_{county}__{parent_name}"
-            estimate, moe, label = values[code]
+            name = f"county_{county}__{block.parent_name}"
+            estimate, moe, label = tier.household_values[code]
             metadata = {
                 "geography_level": "county",
                 "county_fips": county,
-                "state_fips": f"{state:02d}",
+                "state_fips": f"{block.state:02d}",
                 "source_measure_id": measure,
                 **cross_grain_metadata(
                     value_before=estimate,
                     factor=outcome.factor,
                     control=outcome.control,
-                    parent=parent_name,
+                    parent=block.parent_name,
                 ),
-                "county_population": str(county_populations[code]),
-                "state_population": str(state_population),
-                "household_universe": "excludes ACS group quarters (TYPEHUGQ 2, 3)",
+                "household_universe": ACS_HOUSEHOLD_UNIVERSE,
             }
             if label:
                 metadata["county_label"] = label
@@ -2337,31 +2610,33 @@ def county_acs_household_surface(
                     entity="household",
                     measure=name,
                     value=outcome.value,
-                    period=period,
-                    source=f"US Census Bureau {tables} B11001_001E "
+                    period=tier.period,
+                    source=f"US Census Bureau {ACS_TABLES} {measure} "
                     "(households), county share of the state sum",
-                    family=family,
+                    family=ACS_HOUSEHOLDS_FAMILY,
                     metadata=metadata,
-                    hierarchy=_acs_hierarchy(name, source_name, county=county),
+                    hierarchy=_acs_hierarchy(name, ACS_SOURCE_NAME, county=county),
                 )
             )
         receipts.append(
             {
-                "state_fips": f"{state:02d}",
-                "state_target": parent_name,
-                "state_households": total,
-                "counties": len(codes),
+                "state_fips": f"{block.state:02d}",
+                "state_target": block.parent_name,
+                "state_households": block.total,
+                "counties": len(block.codes),
                 "target_sum": controls.sum_of_lower_rows(
                     outcome.value for outcome in block_outcomes
                 ),
-                "counties_with_moe": sum(values[code][1] is not None for code in codes),
+                "counties_with_moe": sum(
+                    tier.household_values[code][1] is not None for code in block.codes
+                ),
             }
         )
     receipt = {
-        "family": family,
+        "family": ACS_HOUSEHOLDS_FAMILY,
         "source_measure_id": measure,
-        "source": f"{tables} county B11001",
-        "bridge": bridge_receipt(COUNTY_ACS_HOUSEHOLDS, bridge),
+        "source": f"{ACS_TABLES} county B11001",
+        "bridge": bridge_receipt(COUNTY_ACS_HOUSEHOLDS, tier.household_bridge),
         "new_state_targets": len(receipts),
         "county_targets": len(specs) - len(receipts),
         "note": (
@@ -2375,6 +2650,16 @@ def county_acs_household_surface(
         "blocks": receipts,
         "new_engine_columns": 0,
     }
-    return NestedSurface(
-        specs=tuple(specs), receipt=receipt, operator_receipt=operator_receipt
-    )
+    return specs, receipt
+
+
+def county_block_closure(specs: Sequence, *, rtol: float) -> list[dict]:
+    """Every (state parent, county rows) block of the SOI county rows.
+
+    A block is the county specs that name one parent (``cross_grain_parent``).
+    Returns one entry per block with the parent value, the county sum and
+    ``ok`` (relative difference within ``rtol``).
+    """
+
+    _state_level, county_level = us_pass_grains(COUNTY_SOI)
+    return _block_closure(specs, level=county_level, rtol=rtol, child="county")

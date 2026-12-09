@@ -208,7 +208,7 @@ def test_materialize_refuses_a_geography_label_conflict_before_the_engine_pass(
     monkeypatch.setattr(
         module,
         "state_admin_surface",
-        lambda feed, families, soi_mode: module.AdminSurface(
+        lambda feed, families, soi_mode, county_facts=None: module.AdminSurface(
             admin_registry, (), {"soi_mode": soi_mode}
         ),
     )

@@ -744,7 +744,7 @@ def soi_surface_predicate(soi_mode: str):
     )
 
 
-def _compiled_fiscal_registry(feed: str | Path, *, crosswalk=None):
+def _compiled_fiscal_registry(feed: str | Path, *, crosswalk=None, county_facts=None):
     """The production compile path and its reviewed substitution records.
 
     feed -> ``compile_us_fiscal_target_registry(age_targets=True)`` ->
@@ -752,7 +752,8 @@ def _compiled_fiscal_registry(feed: str | Path, *, crosswalk=None):
     ``crosswalk`` is the congressional-district vintage crosswalk the compile
     reads to nest the district rows; by default the reviewed one.
     :func:`state_admin_surface` passes the one whose sha256 its receipt
-    records.
+    records. ``county_facts`` are the rows of the pinned county facts, which
+    a county run passes: the compile then makes the county rows too.
     """
 
     from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
@@ -777,6 +778,7 @@ def _compiled_fiscal_registry(feed: str | Path, *, crosswalk=None):
         target_period=PERIOD,
         congressional_district_vintage_crosswalk=crosswalk,
         age_targets=True,
+        county_facts=county_facts,
     )
     return apply_us_medicaid_enrollment_substitutions(registry)
 
@@ -802,6 +804,9 @@ class AdminSurface:
     family and level, with the number of targets. ``compiled_registry`` is the
     whole compiled registry the surface was selected from, so that a later
     step reads it rather than compiling the feed again (microcosm#1760).
+    ``county_facts`` are the county facts that the compile read, and
+    ``county_receipts`` the compile's receipts of its county rows (``soi``
+    and ``households``), for a mode that selects county rows.
     """
 
     def __init__(
@@ -811,16 +816,29 @@ class AdminSurface:
         soi_receipt: dict,
         levels_left_out: list[dict] | None = None,
         compiled_registry=None,
+        county_facts=None,
+        county_receipts: dict | None = None,
     ) -> None:
         self.registry = registry
         self.ri_substitutions = ri_substitutions
         self.soi_receipt = soi_receipt
         self.levels_left_out = list(levels_left_out or [])
         self.compiled_registry = compiled_registry
+        self.county_facts = county_facts
+        self.county_receipts = dict(county_receipts or {})
+
+
+#: The compiled clauses of a local mode that ``--families`` turns on by id.
+#: A mode's other compiled clauses are always on: the county rows of
+#: ``state_county`` (microcosm#1760).
+FAMILY_CLAUSES = ("snap", "medicaid", "soi")
 
 
 def state_admin_surface(
-    feed: str | Path, families: list[str], soi_mode: str = DEFAULT_SOI_MODE
+    feed: str | Path,
+    families: list[str],
+    soi_mode: str = DEFAULT_SOI_MODE,
+    county_facts=None,
 ) -> AdminSurface:
     """Select the admin surface from the production compile path.
 
@@ -838,9 +856,16 @@ def state_admin_surface(
     the compiled targets of those families that the mode leaves out because
     of their level (``levels_left_out``); the materialize stage writes the
     list in ``materialize_rss.json``.
+
+    ``county_facts`` are the pinned county facts (``load_us_county_facts``),
+    which a mode that selects county rows needs and no other mode takes: the
+    compile then makes the county rows in its one call, and the mode selects
+    them (microcosm#1760). ``families`` turns on the clauses of
+    :data:`FAMILY_CLAUSES`; a mode's other clauses are always on.
     """
 
-    # Refuse an unknown mode before loading the feed and compiling the registry.
+    # Refuse an unknown mode, and a mode without the inputs that it needs,
+    # before loading the feed and compiling the registry.
     _require_soi_mode(soi_mode)
 
     from microcosm.build.us_runtime import (
@@ -855,24 +880,58 @@ def state_admin_surface(
     from microcosm.calibrate.registry import TargetRegistry
     from microcosm.calibrate.target_sets import select_target_set
 
+    declaration = us_target_set_declaration(LOCAL_PRODUCT, soi_mode)
+    clause_ids = [
+        clause_id
+        for clause_id in declaration.clause_ids
+        if clause_id in families or clause_id not in FAMILY_CLAUSES
+    ]
+    _state_level, county_level = target_nesting.us_pass_grains(
+        target_nesting.COUNTY_SOI
+    )
+    selects_county = any(
+        declaration.clause(clause_id).levels is not None
+        and county_level in declaration.clause(clause_id).levels
+        for clause_id in clause_ids
+    )
+    if selects_county and county_facts is None:
+        raise ValueError(
+            f"--soi-mode {soi_mode} selects county rows, which the compile makes "
+            "from the pinned county facts (--county-facts, microcosm#922); the "
+            "run passed none."
+        )
+    if county_facts is not None and not selects_county:
+        raise ValueError(
+            f"--soi-mode {soi_mode} selects no county row; only a mode that "
+            "selects county rows takes the county facts."
+        )
+    if selects_county and "soi" not in clause_ids:
+        raise ValueError(
+            f"--soi-mode {soi_mode} requires soi in --families: its county SOI "
+            "rows divide the state rows of the soi clause."
+        )
+
     crosswalk_path = default_congressional_district_vintage_crosswalk_path()
     crosswalk = load_congressional_district_vintage_crosswalk(crosswalk_path)
     with target_nesting.nesting_record() as receipts:
         registry, ri_substitutions = _compiled_fiscal_registry(
-            feed, crosswalk=crosswalk
+            feed,
+            crosswalk=crosswalk,
+            county_facts=None if county_facts is None else county_facts.rows,
         )
         district_surface = target_nesting.last_pass_receipt(
             receipts, target_nesting.DISTRICT_SOI
         )
+        county_receipts = {
+            "soi": target_nesting.last_pass_receipt(
+                receipts, target_nesting.COUNTY_SOI
+            ),
+            "households": target_nesting.last_pass_receipt(
+                receipts, target_nesting.COUNTY_ACS_HOUSEHOLDS
+            ),
+        }
 
-    declaration = us_target_set_declaration(LOCAL_PRODUCT, soi_mode)
-    selection = select_target_set(
-        declaration,
-        registry.specs,
-        clause_ids=[
-            clause_id for clause_id in declaration.clause_ids if clause_id in families
-        ],
-    )
+    selection = select_target_set(declaration, registry.specs, clause_ids=clause_ids)
     soi_receipt: dict = {"soi_mode": soi_mode}
     soi_specs = [spec for spec in selection.specs if spec.family == "irs_soi"]
     _state_level, district_level = target_nesting.us_pass_grains(
@@ -902,6 +961,8 @@ def state_admin_surface(
             for (family, level), count in selection.left_out_by_level.items()
         ],
         compiled_registry=registry,
+        county_facts=county_facts,
+        county_receipts=county_receipts if county_facts is not None else None,
     )
 
 
@@ -3007,7 +3068,21 @@ def do_materialize(args) -> None:
                 f"Ledger feed sha256 mismatch: {args.feed} is {actual}, "
                 f"expected {args.feed_sha256}."
             )
-    surface = state_admin_surface(args.feed, families, soi_mode=args.soi_mode)
+    # microcosm#922, #1760: a county run reads the pinned county facts once,
+    # before the compile, which makes the county rows from them.
+    county_facts = (
+        county_surface.load_run_county_facts(args)
+        if args.soi_mode == SOI_MODE_STATE_COUNTY
+        else None
+    )
+    try:
+        surface = state_admin_surface(
+            args.feed, families, soi_mode=args.soi_mode, county_facts=county_facts
+        )
+    except ValueError as error:
+        if county_facts is None:
+            raise
+        county_surface.refuse_run(args, str(error), error)
     registry = surface.registry
     log(
         f"admin specs: {len(registry)} ({families}, soi_mode={args.soi_mode}); "
@@ -3084,9 +3159,13 @@ def do_materialize(args) -> None:
     # fixed number of same-PUMA households before any measure is built; the
     # frame returned carries their rewritten county columns.
     frame = county_surface.check_support(frame, populations, args)
+    # The engine materializes the admin rows. The county rows' matrix rows are
+    # their parents' rows split by county, or the households' own rows
+    # (county_surface.attach_surface).
+    engine_specs, _county_specs = county_surface.engine_and_county_specs(registry.specs)
     materialized = materialize_chunked(
         frame,
-        registry.specs,
+        engine_specs,
         hh_chunk=args.hh_chunk,
         batch=args.batch,
         period=PERIOD,
@@ -3102,16 +3181,17 @@ def do_materialize(args) -> None:
         f"{len(chunk_stats)} chunks, nnz {admin_matrix.nnz:,} "
         f"({time.time() - started:.1f}s)"
     )
-    if len(compiled_specs) != len(registry):
+    if len(compiled_specs) != len(engine_specs):
         raise SystemExit(
             f"Compiled admin surface has {len(compiled_specs)} measures but "
-            f"{len(registry)} specs were declared; admin targets must never "
+            f"{len(engine_specs)} specs were declared; admin targets must never "
             "disappear silently between compile and materialization."
         )
     compiled_specs, admin_matrix = county_surface.attach_surface(
         surface, materialized, frame, populations, args
     )
     admin_roles = [county_surface.target_record(spec) for spec in compiled_specs]
+    county_surface.attach_county_populations(admin_roles, populations, args)
 
     if args.soi_mode == SOI_MODE_STATE_CD:
         _attach_pro_rata_populations(admin_roles, populations["cd"])

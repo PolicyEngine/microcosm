@@ -23,6 +23,7 @@ import pytest
 from scipy import sparse
 
 from microcosm.calibrate import TargetRegistry, TargetSpec
+from test_support.microcosm_build import us_county_tier as tier
 from test_support.paths import paths_for
 
 hypothesis = pytest.importorskip("hypothesis")
@@ -307,14 +308,21 @@ def test_acs_county_inventory_refusals(case) -> None:
 
 
 def test_a_puerto_rico_soi_row_reaching_the_rung_is_refused() -> None:
-    county = _county()
     rows = _soi_rows({"01001": (10, 100), "72001": (5, 50)})
     with pytest.raises(ValueError, match="Puerto Rico"):
-        county.state_county_soi_surface(
+        tier.soi_surface(
             [_state_spec(), _state_spec("adjusted_gross_income")],
             rows,
             {1001: 10.0},
         )
+
+
+def _acs_surface(county, facts, populations):
+    """The compile's households rows, after the tool's check of the ladder."""
+
+    return tier.households_surface(
+        facts, populations, require_boundaries=county.require_county_boundaries
+    )
 
 
 def test_median_income_is_a_diagnostic_and_a_missing_county_is_listed() -> None:
@@ -353,19 +361,21 @@ def test_validation_design_refuses_a_zero_state_denominator_and_bad_brackets() -
         county.county_validation_design(rows, {1001: 1.0})
 
 
-@pytest.mark.parametrize("cached_parts", range(8))
+@pytest.mark.parametrize("cached_parts", range(4))
 @pytest.mark.parametrize("facts_attribute", ["absent", "none"])
 def test_attach_surface_refuses_unprepared_facts_without_reopening(
     monkeypatch, tmp_path, cached_parts, facts_attribute
 ) -> None:
-    """P3-4: no combination of cached derived surfaces may reopen the file."""
+    """P3-4: no combination of cached derived parts may reopen the file.
+
+    The compile reads the county facts (microcosm#1760), so a surface that
+    carries none is refused, whatever else it holds.
+    """
     county = _county()
     surface = SimpleNamespace()
     if facts_attribute == "none":
         surface.county_facts = None
-    for bit, name in enumerate(
-        ("county_surface", "acs_households", "county_validation_design")
-    ):
+    for bit, name in enumerate(("county_receipts", "county_validation_design")):
         if cached_parts & (1 << bit):
             setattr(surface, name, SimpleNamespace())
 
@@ -374,11 +384,11 @@ def test_attach_surface_refuses_unprepared_facts_without_reopening(
 
     monkeypatch.setattr(county, "_load_county_facts", unexpected_load)
     args = SimpleNamespace(soi_mode="state_county", checkpoint_dir=tmp_path / "run")
-    with pytest.raises(SystemExit, match="prepare_run did not load the county facts"):
+    with pytest.raises(SystemExit, match="The compile read no county facts"):
         county.attach_surface(surface, None, None, None, args)
     report = json.loads((args.checkpoint_dir / county.SURFACE_FILENAME).read_text())
     assert report["status"] == "refused"
-    assert "prepare_run did not load the county facts" in report["error"]
+    assert "The compile read no county facts" in report["error"]
 
 
 @pytest.mark.parametrize("bracket_index", range(16))
@@ -433,9 +443,7 @@ def _acs_layouts(draw):
 def test_acs_household_children_sum_to_their_new_state_parent(layout) -> None:
     county = _county()
     populations, values = layout
-    surface = county.acs_household_surface(
-        _acs_rows(list(values), values=values), populations
-    )
+    surface = _acs_surface(county, _acs_rows(list(values), values=values), populations)
     parents = {
         spec.metadata["state_fips"]: spec
         for spec in surface.specs
@@ -466,7 +474,7 @@ def test_acs_household_specs_share_one_label_per_geography_with_other_targets() 
 
     county = _county()
     populations = {1001: 80.0, 1003: 120.0}
-    acs = county.acs_household_surface(_acs_rows(["01001", "01003"]), populations)
+    acs = _acs_surface(county, _acs_rows(["01001", "01003"]), populations)
     for spec in acs.specs:
         geography = spec.hierarchy.geography
         if spec.metadata["geography_level"] == "state":
@@ -484,7 +492,7 @@ def test_connecticut_planning_regions_are_county_equivalents() -> None:
     county = _county()
     regions = [f"091{index}0" for index in range(1, 10)]
     populations = {int(code): 100.0 + index for index, code in enumerate(regions)}
-    surface = county.acs_household_surface(_acs_rows(regions), populations)
+    surface = _acs_surface(county, _acs_rows(regions), populations)
     (parent,) = [
         spec for spec in surface.specs if spec.metadata["geography_level"] == "state"
     ]
@@ -558,9 +566,7 @@ def test_acs_household_rows_partition_each_state_row(draws) -> None:
         for code, spine, kind in draws
     )
     populations = {code: 10.0 for code in (1001, 1003, 6001, 6003, 6005)}
-    specs = county.acs_household_surface(
-        _acs_rows(_codes(populations)), populations
-    ).specs
+    specs = _acs_surface(county, _acs_rows(_codes(populations)), populations).specs
     rows = county.acs_household_rows(households, specs)
     universe = county.household_universe(households)
     for index, spec in enumerate(specs):
@@ -606,7 +612,7 @@ def _hawaii_soi(without=(15005,)):
 
 def test_kalawao_shares_a_declared_soi_cell_with_maui() -> None:
     county = _county()
-    surface = county.state_county_soi_surface(_hawaii_parents(), _hawaii_soi(), _HAWAII)
+    surface = tier.soi_surface(_hawaii_parents(), _hawaii_soi(), _HAWAII)
     maui = [spec for spec in surface.specs if spec.metadata["county_fips"] == "15009"]
     assert len(maui) == 2
     parents = {parent.name: parent.value for parent in _hawaii_parents()}
@@ -617,7 +623,12 @@ def test_kalawao_shares_a_declared_soi_cell_with_maui() -> None:
         )
         parent_value = parents[spec.metadata["cross_grain_parent"]]
         assert spec.value / parent_value == pytest.approx(160.0 / published)
-        assert float(spec.metadata["county_population"]) == 80.0 + 160.0
+    # The tool gives the hold-out record of the cell both counties' people.
+    records = [county.target_record(spec) for spec in maui]
+    county.attach_county_populations(
+        records, {"county": _HAWAII}, SimpleNamespace(soi_mode=county.SOI_MODE)
+    )
+    assert [record["county_population"] for record in records] == [80.0 + 160.0] * 2
     assert not [
         spec for spec in surface.specs if spec.metadata["county_fips"] == "15005"
     ]
@@ -633,18 +644,15 @@ def test_kalawao_shares_a_declared_soi_cell_with_maui() -> None:
 
 
 def test_an_undeclared_absent_county_is_still_refused() -> None:
-    county = _county()
     with pytest.raises(ValueError, match="missing \\['county:15007'\\]"):
-        county.state_county_soi_surface(
+        tier.soi_surface(
             _hawaii_parents(), _hawaii_soi(without=(15005, 15007)), _HAWAII
         )
     with pytest.raises(ValueError, match="missing \\['county:15005'\\]"):
-        county.state_county_soi_surface(
-            _hawaii_parents(), _hawaii_soi(), _HAWAII, combined_cells={}
-        )
+        tier.soi_surface(_hawaii_parents(), _hawaii_soi(), _HAWAII, combined_cells={})
     # A host that is itself absent cannot carry the absent county.
     with pytest.raises(ValueError, match="missing"):
-        county.state_county_soi_surface(
+        tier.soi_surface(
             _hawaii_parents(), _hawaii_soi(without=(15005, 15009)), _HAWAII
         )
 
@@ -659,15 +667,13 @@ def test_an_undeclared_absent_county_is_still_refused() -> None:
 )
 def test_declared_combined_cells_must_be_well_formed(cells, match) -> None:
     with pytest.raises(ValueError, match=match):
-        _county().state_county_soi_surface(
+        tier.soi_surface(
             _hawaii_parents(), _hawaii_soi(), _HAWAII, combined_cells=cells
         )
 
 
 def test_a_present_declared_county_keeps_its_own_soi_row() -> None:
-    surface = _county().state_county_soi_surface(
-        _hawaii_parents(), _hawaii_soi(without=()), _HAWAII
-    )
+    surface = tier.soi_surface(_hawaii_parents(), _hawaii_soi(without=()), _HAWAII)
     assert surface.receipt["combined_cells"] == []
     assert {spec.metadata["county_fips"] for spec in surface.specs} == set(
         _codes(_HAWAII)
@@ -682,7 +688,7 @@ def test_a_present_declared_county_keeps_its_own_soi_row() -> None:
 )
 def test_combined_cells_partition_the_parent_row_exactly(codes, values) -> None:
     county = _county()
-    surface = county.state_county_soi_surface(_hawaii_parents(), _hawaii_soi(), _HAWAII)
+    surface = tier.soi_surface(_hawaii_parents(), _hawaii_soi(), _HAWAII)
     households = _households({"county_fips": code, "state_fips": 15} for code in codes)
     parents = _hawaii_parents()
     data = np.asarray(values[: len(codes)], dtype=np.float32)
@@ -722,7 +728,7 @@ def test_combined_cells_partition_the_parent_row_exactly(codes, values) -> None:
 
 def test_split_rows_refuse_overlapping_member_sets() -> None:
     county = _county()
-    surface = county.state_county_soi_surface(_hawaii_parents(), _hawaii_soi(), _HAWAII)
+    surface = tier.soi_surface(_hawaii_parents(), _hawaii_soi(), _HAWAII)
     specs = list(surface.specs)
     tampered = [
         spec
@@ -749,7 +755,6 @@ def test_split_rows_refuse_overlapping_member_sets() -> None:
 
 
 def test_any_all_return_soi_concept_with_a_broad_parent_gets_county_rows() -> None:
-    county = _county()
     parents = [
         _state_spec(),
         _state_spec("adjusted_gross_income", 1000.0),
@@ -764,7 +769,7 @@ def test_any_all_return_soi_concept_with_a_broad_parent_gets_county_rows() -> No
         row = _fact(code, "wages_and_salaries_amount", value)
         row["observed_measure"]["unit"] = "usd"
         facts.append(row)
-    surface = county.state_county_soi_surface(parents, facts, {1001: 1.0, 1003: 1.0})
+    surface = tier.soi_surface(parents, facts, {1001: 1.0, 1003: 1.0})
     wages = {
         spec.metadata["county_fips"]: spec.value
         for spec in surface.specs
@@ -1499,9 +1504,7 @@ def test_packaged_csv_must_be_the_flattening_of_the_bound_report(tmp_path) -> No
 def test_acs_household_rows_have_their_own_state_budgets_in_the_loss() -> None:
     county = _county()
     populations = {1001: 80.0, 1003: 120.0, 6001: 50.0}
-    specs = county.acs_household_surface(
-        _acs_rows(_codes(populations)), populations
-    ).specs
+    specs = _acs_surface(county, _acs_rows(_codes(populations)), populations).specs
     mapping = county.loss_row_mapping(specs)
     assert mapping.mapping_id == "us_acs_local_county.v2"
     keys = [mapping.concept_budget_key(spec) for spec in specs]

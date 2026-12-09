@@ -51,12 +51,14 @@ Each mode states three things:
 
    The selection is each clause's targets in declaration order, and the
    compile order inside a clause. The local `--families` option turns
-   clauses on by id (`snap`, `medicaid`, `soi`).
+   clauses on by id (`snap`, `medicaid`, `soi`). The two county clauses of
+   `state_county` (`county_soi` and `acs_households`) are always on. They
+   select the county rows that the compile makes from the county facts,
+   which only this mode passes (microcosm#1760).
 2. **Built rows.** The rows a tool makes outside the compile: the population
-   totals from the PUMA ladder (`--geographies`), and in `state_county` the
-   county SOI shares and the ACS household rows from the county facts. The
-   selector does not make them. The declaration names their family and
-   levels, so that it states the whole target set.
+   totals from the PUMA ladder (`--geographies`). The selector does not make
+   them. The declaration names their family and levels, so that it states
+   the whole target set.
 3. **Rationale.** Each clause and built entry says why the product keeps
    those rows, as the UK membership files
    (`uk/target_reference_membership.json`,
@@ -130,7 +132,7 @@ same feed with the SOI rows of tax year 2022 (the re-pin of 7 December
 | `local` | `totals` | 255 compiled | `f22a85a75c13` | 255 | 255 | 255 |
 | `local` | `full` | 25,724 compiled | `0812d5616e6b` | 25,941 | 25,463 | 29,977 |
 | `local` | `state_cd` | 25,724 compiled | `0812d5616e6b` | 25,941 | 25,463 | 26,425 |
-| `local` | `state_county` | 4,737 compiled, then the county rows | `c8306bbabe8d` (compiled) | 4,635 | 4,584 | 4,380 |
+| `local` | `state_county` | 4,737 + 9,481 county rows = 14,218 compiled | `2bae0c9f6c4b` | 4,635 | 4,584 | 4,380 |
 
 At the re-pin `full` began to nest its district rows in the Historic Table 2
 state row, as `state_cd` does, and the district file lost its own state rows,
@@ -205,12 +207,23 @@ local `state` from `bb83bc2d3fb4`, local `full` and `state_cd` from
 and the metadata of the capital-gains, taxable-interest and band rows moves.
 `totals` keeps its version.
 
+Then the county SOI rows and the ACS households rows joined the one call
+([US target nesting](us-target-nesting.md), "The county tier in the one
+call"). A `state_county` run passes the county facts to the compile, and
+the mode selects the compile's county rows. Before, the tool made them after
+the selection. So the mode's selection goes from the 4,737 rows of `state`
+to 14,218: the 4,737 rows of `state`, with their values and their order,
+then 6,286 county SOI rows and 3,195 ACS households rows (51 state rows and
+3,144 county rows). The county values move in the last bits. The other
+modes read no county facts, and no count or version of theirs moves.
+
 The 487 population rows are 51 state and 436 district totals from the
 ladder with SHA256 `39a2ab2a…` (`--geographies state,cd`).
 `packages/microcosm-build/tests/engine_free/us/test_us_target_sets.py` pins
 all of these. The pinned-feed tests run when `MICROCOSM_US_CHRONICLE_FACTS`
-names the feed, and the population test also needs
-`MICROCOSM_US_PUMA_LADDER_ARTIFACT`.
+names the feed. The population test also needs
+`MICROCOSM_US_PUMA_LADDER_ARTIFACT`, and the `state_county` test
+`MICROCOSM_US_CHRONICLE_COUNTY_FACTS` (the pinned county facts, 922 MB).
 
 ### The state rows of the two production surfaces
 
@@ -445,11 +458,13 @@ argument draws with the declared value. `test_us_target_holdouts.py` and
 code and pin the three differences.
 
 One part of the local surface is still tool code: the county rung
-(`tools/us_acs_local_county_surface.py`) makes county rows as shares of state
-rows. The district SOI shares of `state_cd` moved into the compile, which
-nests every district row in one call before any mode selects
-(`target_nesting.nest_soi_levels`, microcosm#1760). The county tier is to
-join the same call, together with the district rows of microcosm#1731.
+(`tools/us_acs_local_county_surface.py`) makes the county population totals
+from the ladder. The district SOI shares of `state_cd`, and the county SOI
+shares and ACS households rows of `state_county`, moved into the compile,
+which nests them in one call before any mode selects
+(`target_nesting.nest_soi_levels`, microcosm#1760). The population totals
+are to join the same call (decision 4 of microcosm#1760), and the district
+rows of microcosm#1731 after them.
 
 ## The compile registers
 

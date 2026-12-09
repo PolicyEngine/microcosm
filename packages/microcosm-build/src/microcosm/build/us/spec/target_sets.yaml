@@ -303,8 +303,9 @@ products:
       rationale: One population total for each state, 119th-Congress district and county that --geographies
         names (default state,cd).
   - id: state_county
-    description: 'As state, plus county rows from the pinned county facts: SOI shares of each state row,
-      ACS households, and county population.'
+    description: 'As state, plus the county rows that the compile makes from the pinned county facts (--county-facts),
+      which only this mode passes: SOI shares of each state row and ACS households. The tool builds the
+      county population rows.'
     compiled:
     - id: snap
       families:
@@ -353,6 +354,31 @@ products:
           not_prefix: irs_soi.congressional_district_
       rationale: 'The state mode''s SOI rows: the county rows split them, so they stay the state level
         (docs/us-acs-local-county-rung.md).'
+    - id: county_soi
+      families:
+      - irs_soi
+      levels:
+      - county
+      metadata:
+        state_fips:
+          present: true
+      rationale: The IRS SOI county rows that the compile makes from the pinned county facts (--county-facts,
+        us/chronicle_county_facts.json), which only this mode passes. Each is a share of a state row that
+        the soi clause keeps, never a second state level, and a state whose county factor is outside the
+        declared bound keeps its state row and has no county row of that measure (target_nesting.nest_soi_levels,
+        microcosm#1760). Always on with the soi clause; --families does not name it.
+    - id: acs_households
+      families:
+      - acs_households
+      levels:
+      - state
+      - county
+      metadata:
+        state_fips:
+          present: true
+      rationale: Each state's ACS households row (the sum of its counties' ACS 5-year estimates) and its
+        county rows, which the compile makes from the pinned county facts (target_nesting.nest_soi_levels,
+        microcosm#1760). Always on; --families does not name it.
     built:
     - id: population
       family: census_population
@@ -364,17 +390,3 @@ products:
       source: US Census Bureau 2020 PUMA population ladder (--ladder)
       rationale: One population total for each state, 119th-Congress district and county that --geographies
         names (the County Files runbook uses state,cd,county).
-    - id: county_soi
-      family: irs_soi
-      levels:
-        county: county
-      source: IRS SOI county file in the pinned county facts (--county-facts, us/chronicle_county_facts.json)
-      rationale: County SOI facts give shares of their state row, never a second state level (tools/us_acs_local_county_surface.py).
-    - id: acs_households
-      family: acs_households
-      levels:
-        state: state
-        county: county
-      source: ACS household counts in the pinned county facts (--county-facts)
-      rationale: Each state's ACS household total and its county rows (tools/us_acs_local_county_surface.py
-        acs_household_surface).

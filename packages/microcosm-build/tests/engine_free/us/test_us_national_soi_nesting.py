@@ -12,6 +12,10 @@ tiers in one call of the shared cross-grain operator
 (``fiscal_targets._nest_soi_levels``, ``target_nesting.nest_soi_levels``),
 with a derived control of the kind ``scaled`` for the national tier.
 
+A run that selects county rows passes the county facts too, and the call
+adds the county tier: a child tier, which moves no row that the call makes
+without it (ruling 5 of microcosm#1760).
+
 The first tests run the call on small registries. The last one runs the
 compile on the pinned feed, when ``MICROCOSM_US_CHRONICLE_FACTS`` names it.
 """
@@ -40,6 +44,7 @@ from microcosm.build.us_runtime.cross_grain_declarations import (
     us_national_soi_nesting,
 )
 from microcosm.calibrate import TargetRegistry, TargetSpec
+from test_support.microcosm_build import us_county_tier
 from test_support.microcosm_build.us_fiscal_targets import soi_record_set_spec_id
 
 MEASURE = "taxable_pension_income_amount"
@@ -817,6 +822,139 @@ def test_one_call_gives_what_the_tiers_give_top_down() -> None:
                 assert row.metadata[PARENT_KEY] == parent.name
                 for key in ("uprating_index", "uprating_to_period"):
                     assert row.metadata[key] == parent.metadata[key]
+
+    check()
+
+
+def test_the_county_facts_move_no_row_that_the_call_makes_without_them() -> None:
+    """Property of the one call (microcosm#1760, ruling 5): the county facts
+    add a child tier. So every row that the call makes without them is the
+    same row, byte for byte and in the same place, with them, whatever the
+    national control, the district rows and the county facts, and the county
+    rows come after it. Each county SOI row is its state row after the call
+    times the row's share of its state's county facts, and it carries its
+    state row's period keys. Each state's households row is the sum of its
+    counties' estimates, and each county's row is its estimate. The expected
+    values follow this rule, not the code's branches."""
+
+    pytest.importorskip("hypothesis")
+    from hypothesis import given, settings
+    from hypothesis import strategies as st
+
+    codes = tuple(STATE_VALUES)
+    values = st.floats(min_value=1.0, max_value=1e9)
+    three = {"min_size": 3, "max_size": 3}
+    # Every state must carry the county return count and AGI.
+    measures = (MEASURE, "return_count", "adjusted_gross_income")
+
+    @settings(max_examples=100, deadline=None)
+    @given(
+        control=values,
+        own=values,
+        state_values=st.lists(st.lists(values, **three), **three),
+        with_districts=st.lists(st.booleans(), **three),
+        counties=st.lists(
+            st.lists(st.floats(min_value=0.05, max_value=1.0), min_size=1, max_size=4),
+            **three,
+        ),
+        # A state's county facts sum to its state row within 5%, so no
+        # state's factor is outside the band around the median.
+        gaps=st.lists(st.floats(min_value=0.95, max_value=1.05), **three),
+        households=st.lists(st.floats(min_value=1.0, max_value=1e6), min_size=12),
+    )
+    def check(control, own, state_values, with_districts, counties, gaps, households):
+        specs = [
+            _spec("control", control, record_set=CONTROL, level="country", period=2023),
+            _spec("own", own, record_set=OWN_US, level="country"),
+        ]
+        facts, estimates = [], iter(households)
+        for code, by_measure, on, weights, gap in zip(
+            codes, state_values, with_districts, counties, gaps, strict=True
+        ):
+            for measure, value in zip(measures, by_measure, strict=True):
+                name = "state_" + code if measure == MEASURE else f"{measure}_{code}"
+                specs.append(
+                    _spec(
+                        name,
+                        value,
+                        record_set=STATES,
+                        level="state",
+                        measure=measure,
+                        state_fips=code,
+                    )
+                )
+                total = math.fsum(weights)
+                facts += [
+                    us_county_tier.soi_county_fact(
+                        int(code) * 1000 + 2 * index + 1,
+                        measure,
+                        value * gap * weight / total,
+                    )
+                    for index, weight in enumerate(weights)
+                ]
+            facts += [
+                us_county_tier.households_fact(
+                    int(code) * 1000 + 2 * index + 1, next(estimates)
+                )
+                for index in range(len(weights))
+            ]
+            if on:
+                value = by_measure[0]
+                specs += _block(code, value * gap * 0.4, value * gap * 0.6)
+
+        def nest(**county):
+            return fiscal_targets._nest_soi_levels(
+                TargetRegistry(specs, country="us"), (), crosswalk=CROSSWALK, **county
+            ).specs
+
+        alone = nest()
+        together = nest(county_facts=facts, target_period=2024)
+        assert [spec.to_dict() for spec in together[: len(alone)]] == [
+            spec.to_dict() for spec in alone
+        ]
+        by_name = {spec.name: spec for spec in alone}
+        added = together[len(alone) :]
+        soi = [spec for spec in added if spec.family == "irs_soi"]
+        acs = [spec for spec in added if spec.family != "irs_soi"]
+        assert [spec.family for spec in added] == ["irs_soi"] * len(soi) + [
+            "acs_households"
+        ] * len(acs)
+        values_of = {
+            (
+                fact["geography"]["id"][-5:],
+                fact["observed_measure"]["source_measure_id"],
+            ): fact["value"]
+            for fact in facts
+        }
+        n_counties = sum(map(len, counties))
+        assert len(soi) == len(measures) * n_counties
+        for spec in soi:
+            parent = by_name[spec.metadata[PARENT_KEY]]
+            measure = parent.metadata["source_measure_id"]
+            state = parent.metadata["state_fips"]
+            block = [
+                value
+                for (county, of), value in values_of.items()
+                if of == measure and county[:2] == state
+            ]
+            own_value = values_of[(spec.metadata["county_fips"], measure)]
+            assert spec.value == pytest.approx(
+                parent.value * own_value / math.fsum(block), rel=1e-12
+            )
+            for key in ("uprating_index", "uprating_to_period", "source_period"):
+                assert spec.metadata.get(key) == parent.metadata.get(key), key
+        assert len(acs) == len(codes) + n_counties
+        for spec in acs:
+            if spec.metadata["geography_level"] == "county":
+                estimate = values_of[(spec.metadata["county_fips"], "B11001_001E")]
+                assert spec.value == pytest.approx(estimate, rel=1e-12)
+            else:
+                state = spec.metadata["state_fips"]
+                assert spec.value == math.fsum(
+                    value
+                    for (county, of), value in values_of.items()
+                    if of == "B11001_001E" and county[:2] == state
+                )
 
     check()
 

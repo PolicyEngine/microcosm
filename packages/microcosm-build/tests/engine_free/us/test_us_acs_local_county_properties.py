@@ -13,6 +13,7 @@ import pandas as pd
 import pytest
 from scipy import sparse
 
+from test_support.microcosm_build import us_county_tier as tier
 from test_support.paths import paths_for
 
 hypothesis = pytest.importorskip("hypothesis")
@@ -144,10 +145,9 @@ def test_county_soi_shares_sum_to_one_and_preserve_parent_household_measures(
                 dtype=np.float32,
             )
             rows.append(np.where(codes // 1000 == state, values, 0.0))
-    # Random parents make random factors. The bound has its own test.
-    surface = county.state_county_soi_surface(
-        parents, facts, populations, factor_band=math.inf
-    )
+    # Random parents make random factors. The bound has its own test. The
+    # compile's county tier makes the county rows (microcosm#1760).
+    surface = tier.soi_surface(parents, facts, populations, factor_band=math.inf)
     state_matrix = sparse.csr_array(np.stack(rows))
     matrix = county.split_state_rows(
         parents,

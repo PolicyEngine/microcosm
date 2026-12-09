@@ -491,6 +491,9 @@ class CountySoiNesting:
     #: Absent county -> host county, as five-digit integer codes.
     combined_cells: Mapping[int, int]
     combined_cell_basis: str
+    #: How far a county block's sum may sit from its state row at the end of
+    #: the compile, relative to the state row.
+    closure_rtol: float
 
     @property
     def factor_band(self) -> float:
@@ -519,6 +522,7 @@ def us_county_soi_nesting() -> CountySoiNesting:
         min_factor_shift=selector["min_factor_shift"],
         combined_cells={int(cell["absent"]): int(cell["host"]) for cell in combined},
         combined_cell_basis=next(iter(bases), ""),
+        closure_rtol=selector["closure_rtol"],
     )
 
 

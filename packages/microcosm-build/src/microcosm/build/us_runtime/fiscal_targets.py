@@ -40,6 +40,8 @@ from microcosm.build.us_runtime.congressional_district_vintage import (
     translate_congressional_district_facts_to_current_vintage,
 )
 from microcosm.build.us_runtime.cross_grain_declarations import (
+    COUNTY_ACS_HOUSEHOLDS,
+    COUNTY_SOI,
     DISTRICT_SOI,
     STATE_AGI_BANDS,
     NationalSoiNesting,
@@ -409,6 +411,7 @@ def compile_us_fiscal_target_registry(
     age_targets: bool = False,
     allow_unaged_dollar_targets: bool = False,
     student_loan_targets: bool = False,
+    county_facts: Iterable[Mapping[str, Any]] | None = None,
 ) -> TargetRegistry:
     """Resolve US fiscal targets from an external Ledger fact feed.
 
@@ -437,6 +440,14 @@ def compile_us_fiscal_target_registry(
             a build that carries those columns can materialize the targets,
             so the release tool sets this with ``--scf-education-debt``;
             otherwise the facts are inert.
+        county_facts: The rows of the pinned county facts
+            (``us/chronicle_county_facts.json``), which a run passes only
+            when a mode selects county rows (microcosm#922). The one call
+            then adds the county tier: the county SOI rows as shares of
+            their state rows, and the ACS households rows
+            (:func:`target_nesting.nest_soi_levels`). A county row is a
+            child, so every target that the compile makes without them has
+            the same value with them (microcosm#1760, ruling 5).
     """
     materialized_facts = _without_source_column_concept_exclusions(tuple(facts))
     # The crosswalk puts the district facts on the current plan, and names the
@@ -492,7 +503,13 @@ def compile_us_fiscal_target_registry(
     # One call reconciles the SOI country, state and district rows, and the
     # state AGI bands, which are shares of the state total as it binds: a band
     # follows its state total onto the newer national level.
-    registry = _nest_soi_levels(registry, materialized_facts, crosswalk=crosswalk)
+    registry = _nest_soi_levels(
+        registry,
+        materialized_facts,
+        crosswalk=crosswalk,
+        county_facts=county_facts,
+        target_period=target_period,
+    )
     registry = apply_ledger_target_profile(
         registry,
         _load_us_fiscal_target_profile(),
@@ -531,30 +548,43 @@ def compile_us_fiscal_target_registry(
     # targets of one cell with one value are one target (reviews of
     # microcosm#1791).
     specs = one_target_per_ledger_cell(registry.specs, prefer=_dropped_by_solve_filters)
-    # A nested district block still adds up to its state row after every pass
-    # that ran after the nesting (the AGI bands, the restamps and aging).
-    _require_soi_district_blocks_close(specs)
+    # A nested district or county block still adds up to its state row after
+    # every pass that ran after the nesting (the AGI bands, the restamps and
+    # aging).
+    _require_soi_blocks_close(specs)
     return TargetRegistry(specs, country=registry.country)
 
 
-def _require_soi_district_blocks_close(specs: Sequence[TargetSpec]) -> None:
-    """Refuse a district block that does not add up to its state row."""
+def _require_soi_blocks_close(specs: Sequence[TargetSpec]) -> None:
+    """Refuse a district or county block that does not add up to its state row."""
 
     from microcosm.build.us_runtime import target_nesting
     from microcosm.build.us_runtime.cross_grain_declarations import (
+        us_county_soi_nesting,
         us_district_soi_nesting,
     )
 
-    report = target_nesting.district_block_closure(
-        specs, rtol=us_district_soi_nesting().closure_rtol
-    )
-    unreconciled = [block for block in report if not block["ok"]]
-    if unreconciled:
-        raise ValueError(
-            f"{len(unreconciled)} SOI district block(s) do not add up to their "
-            f"state row at the end of the compile, e.g. {unreconciled[:2]}. A "
-            "pass after the nesting moved a state row and not its districts."
-        )
+    for what, report in (
+        (
+            "district",
+            target_nesting.district_block_closure(
+                specs, rtol=us_district_soi_nesting().closure_rtol
+            ),
+        ),
+        (
+            "county",
+            target_nesting.county_block_closure(
+                specs, rtol=us_county_soi_nesting().closure_rtol
+            ),
+        ),
+    ):
+        unreconciled = [block for block in report if not block["ok"]]
+        if unreconciled:
+            raise ValueError(
+                f"{len(unreconciled)} SOI {what} block(s) do not add up to their "
+                f"state row at the end of the compile, e.g. {unreconciled[:2]}. A "
+                f"pass after the nesting moved a state row and not its {what} rows."
+            )
 
 
 def _dropped_by_solve_filters(spec: TargetSpec) -> tuple[bool]:
@@ -1184,6 +1214,8 @@ def _nest_soi_levels(
     facts: tuple[object, ...],
     *,
     crosswalk: object | None,
+    county_facts: Iterable[Mapping[str, Any]] | None = None,
+    target_period: int | str | None = None,
 ) -> TargetRegistry:
     """Reconcile the IRS SOI country, state and district rows in one call.
 
@@ -1226,6 +1258,13 @@ def _nest_soi_levels(
     (:func:`target_nesting.children_take_parent_periods`). The rules of the
     district surface are those of :func:`target_nesting.nest_soi_levels`. A
     compile with district rows and no crosswalk refuses.
+
+    **State to county** (microcosm#922, #1760), only with ``county_facts``.
+    The county file's rows are shares of the broad Historic Table 2 state
+    rows, after those took their national control, and each state's ACS
+    households row is the sum of its counties. The county rows are new
+    targets at the end of the registry, the SOI rows and then the households
+    rows. A county SOI row takes its parent's period, as a district row does.
 
     One call of the shared operator does every tier, top down
     (:func:`target_nesting.nest_soi_levels`). First the pass plans each pair
@@ -1344,6 +1383,8 @@ def _nest_soi_levels(
         crosswalk=crosswalk,
         national_parts=parts,
         state_partitions=partitions,
+        county_facts=county_facts,
+        target_period=target_period,
     )
     nested = list(levels.specs)
     for index in band_gone:
@@ -1404,16 +1445,24 @@ def _nest_soi_levels(
     target_nesting.record_pass_receipt(
         STATE_AGI_BANDS, {**band_receipt, "partitions": list(levels.partitions)}
     )
+    if levels.county is not None:
+        target_nesting.record_pass_receipt(COUNTY_SOI, levels.county)
+        target_nesting.record_pass_receipt(COUNTY_ACS_HOUSEHOLDS, levels.households)
     _state_level, district_level = us_pass_grains(DISTRICT_SOI)
+    _state_level, county_level = us_pass_grains(COUNTY_SOI)
     kept = target_nesting.members_take_parent_periods(
         [
-            spec
-            for index, spec in enumerate(nested)
-            if spec is not None and index not in retired
+            *(
+                spec
+                for index, spec in enumerate(nested)
+                if spec is not None and index not in retired
+            ),
+            *levels.added,
         ],
         partition_ids=(STATE_AGI_BANDS,),
     )
     kept = target_nesting.children_take_parent_periods(kept, level=district_level)
+    kept = target_nesting.children_take_parent_periods(kept, level=county_level)
     _require_bridged_concepts_bound(kept, scaled)
     return TargetRegistry(kept, country=registry.country)
 
