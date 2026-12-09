@@ -1,7 +1,7 @@
 {
   "version": 2,
   "country": "be",
-  "policy": "Declaration-only intended Belgian gate posture while transport is inactive. Belgium has no incumbent dataset, so incumbent-comparison gates (parity, export_surface, target_surface) are not selected. National and NUTS1 references are declared release-blocking and commune-grain references diagnostic. The target-profile tiers remain unwired. BE-MC6 fit tolerances remain proposals where already declared. External-oracle implementation (EUROMOD-BE baselines and Federal Planning Bureau reform scores) remains separate work in #264 and is not implemented here.",
+  "policy": "Belgian terminal gate posture. Belgium has no incumbent dataset, so incumbent-comparison gates (parity, export_surface, target_surface) are not selected. National and NUTS1 references are declared release-blocking and commune-grain references diagnostic. The target-profile tiers remain unwired. BE-MC6 weight quality, cell support and fit tolerances were adopted (Max, 2026-12-07, d3517). External-oracle implementation (EUROMOD-BE baselines and Federal Planning Bureau reform scores) remains separate work in #264 and is not implemented here.",
   "phases": [
     "terminal"
   ],
@@ -12,8 +12,15 @@
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
-      "not_applicable": "awaiting d1902: Belgium's per-family fit tolerances (method card BE-MC6) are proposed, not ruled. Shared runner defaults and other countries' numbers may not silently govern Belgium.",
-      "notes": "Calibration fit per source family so no family hides in the average. Activate when d1902 rules BE-MC6's fit tolerances, before any calibrated Belgian candidate. BE-MC6 proposes every calibration target within 5% and demography within 2%. NZ's ruled d1376 wrote its two tolerances as two per_family_fit rows, each with evidence_absent_blocks true: one at 5% over its calibration families and demography_per_family_fit at 2%, each with within = hard_within, min_family_share = min_hard_family_share = 1 and min_family_size = 1, so a one-target family gates too. Belgium's 2% lives in demographics_vs_statbel (aggregate_admin), so on activation this row takes within = hard_within = 0.05, both family shares 1, min_family_size 1 and evidence_absent_blocks true as NZ's rows carry; a demography per_family_fit row at 0.02, as NZ has, is the other option. NZ's rows also list their families, so a missing calibration family fails the row; without families, target_profile_coverage is what catches a missing family. Only hard_within, min_hard_family_share and min_family_size decide pass or fail; within and min_family_share are reported."
+      "parameters": {
+        "within": 0.05,
+        "min_family_share": 1,
+        "hard_within": 0.05,
+        "min_hard_family_share": 1,
+        "min_family_size": 1
+      },
+      "evidence_absent_blocks": true,
+      "notes": "BE-MC6, adopted (Max, 2026-12-07, d3517), requires every selected calibration target within 5%, including targets in a one-target family. demographics_vs_statbel enforces the tighter 2% demography tolerance. target_profile_coverage checks for missing families."
     },
     {
       "id": "national_and_nuts1_admin_aggregates",
@@ -28,7 +35,7 @@
         ],
         "default_rtol": 0.05
       },
-      "notes": "Intended weighted aggregates against admin anchors on the future hard surface. The tier metadata in target_references.json is declaration-only in this change; a later runner integration must explicitly bridge it into gate tolerances. default_rtol 0.05 is BE-MC6's administrative-aggregate tolerance, proposed and pending d1902; it equals the 5% each non-demography reference's fit_tolerance carries today. The row stays applicable on purpose, so it binds as soon as a country-level reference activates. Until then it fails on a calibrated surface, because its country level selects no active reference. demographics_vs_statbel is Belgium's live fit grading while calibration_per_family_fit waits on d1902, and a d1902 ruling moves all three rows. Every anchor the row selects, the NUTS1 demography anchors included, is graded at default_rtol; demographics_vs_statbel holds the demography anchors to 2%."
+      "notes": "BE-MC6, adopted (Max, 2026-12-07, d3517), requires weighted administrative aggregates within 5% of national and NUTS1 anchors. The gate fails until a country-level reference activates. demographics_vs_statbel additionally holds the demography anchors to 2%."
     },
     {
       "id": "commune_fiscal_income_fit",
@@ -66,7 +73,7 @@
         "allow_engine_optional": false
       },
       "evidence_absent_blocks": true,
-      "notes": "Authenticate the exact Build P donor artifact and close every declared Frame/Axiom input. With allow_engine_optional false, an engine default cannot close an input. This gate reads the donor receipt and the closure artifact. The skeleton has donor receipt evidence. Closure evidence arrives with PR 4b. Until then test_be_axiom_input_closure.py checks the closure declarations."
+      "notes": "Authenticate the exact Build P donor artifact and close every declared Frame/Axiom input. be.evidence.input_closure feeds closure evidence to be.gates.terminal alongside the donor receipt. A gap or a frame_missing root fails the gate. With allow_engine_optional false, the gate names and fails on every engine-optional input it finds."
     },
     {
       "id": "demographics_vs_statbel",
@@ -80,7 +87,7 @@
         ],
         "default_rtol": 0.02
       },
-      "notes": "The US demographics.json / base_population_scale posture against Statbel population structure: age-band x sex x region totals within tight tolerance. families [demography] selects the compiled demography anchors (all NUTS1 today). default_rtol 0.02 is BE-MC6's demography tolerance, proposed and pending d1902, as each demography reference's fit_tolerance also is. The row stays applicable on purpose: it is Belgium's live fit grading while calibration_per_family_fit waits on d1902, and a d1902 ruling moves it, national_and_nuts1_admin_aggregates and calibration_per_family_fit together."
+      "notes": "BE-MC6, adopted (Max, 2026-12-07, d3517), requires each demography target within 2% of Statbel. The demography family selects the compiled age-band by sex by region totals (all NUTS1 today)."
     },
     {
       "id": "exported_nonzero",
@@ -157,7 +164,7 @@
       "group": "build",
       "parameters": {},
       "evidence_absent_blocks": true,
-      "notes": "Every active calibration reference must enter the compiled problem. The skeleton reads the 18 proposed BE-MC6 Statbel demography cells."
+      "notes": "Every active calibration reference must enter the compiled problem. The graph reads the 18 BE-MC6 Statbel demography cells adopted (Max, 2026-12-07, d3517)."
     },
     {
       "id": "calibration_weights_audit",
@@ -169,7 +176,7 @@
         "maximum_relative_mass_change": 0.025
       },
       "evidence_absent_blocks": true,
-      "notes": "METHOD-CARD-BE row BE-MC11, adopted under d1902, limits design-to-calibrated person mass change to 0.025. The limit was sized against BE-MC6's proposed 2% demography tolerance. The assigned household weight remains the common weight vector."
+      "notes": "METHOD-CARD-BE row BE-MC11, adopted under d1902, limits design-to-calibrated person mass change to 0.025. The limit was sized against BE-MC6's 2% demography tolerance, adopted (Max, 2026-12-07, d3517). The assigned household weight remains the common weight vector."
     },
     {
       "id": "donor_support_bounds",
@@ -196,22 +203,22 @@
           },
           {
             "entity": "household",
-            "column": "commune_nis",
+            "column": "household_commune_nis",
             "reason": "BE-MC12 assigns geography to households and projects it to persons."
           },
           {
             "entity": "household",
-            "column": "province_nis",
+            "column": "household_province_nis",
             "reason": "BE-MC12 assigns geography to households and projects it to persons."
           },
           {
             "entity": "household",
-            "column": "region_nuts1",
+            "column": "household_region_nuts1",
             "reason": "BE-MC12 assigns geography to households and projects it to persons."
           },
           {
             "entity": "household",
-            "column": "community_code",
+            "column": "household_community_code",
             "reason": "BE-MC12 assigns geography to households and projects it to persons."
           },
           {
@@ -255,7 +262,14 @@
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
-      "not_applicable": "awaiting d3517: The minimum source-household effective sample size proposed by METHOD-CARD-BE row BE-MC6 remains open."
+      "parameters": {
+        "aggregation_column": "source_household_id",
+        "required_weight_entity": "household",
+        "required_weight_kind": "calibrated",
+        "minimum_effective_sample_size": 3000
+      },
+      "evidence_absent_blocks": true,
+      "notes": "BE-MC6, adopted (Max, 2026-12-07, d3517), requires Kish ESS of at least 3,000 over calibrated weights summed by original source household."
     },
     {
       "id": "weight_max_to_median_ratio",
@@ -263,7 +277,14 @@
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
-      "not_applicable": "awaiting d3517: The maximum source-household weight ratio proposed by METHOD-CARD-BE row BE-MC6 remains open."
+      "parameters": {
+        "aggregation_column": "source_household_id",
+        "required_weight_entity": "household",
+        "required_weight_kind": "calibrated",
+        "maximum_max_to_median_ratio": 5
+      },
+      "evidence_absent_blocks": true,
+      "notes": "BE-MC6, adopted (Max, 2026-12-07, d3517), caps the ratio of maximum to positive-median calibrated weight at 5 after summing by original source household."
     },
     {
       "id": "reported_cell_support",
@@ -271,7 +292,53 @@
       "phase": "terminal",
       "criticality": "release_blocking",
       "group": "build",
-      "not_applicable": "awaiting d3517: The cell screens proposed by METHOD-CARD-BE row BE-MC6 remain open, and the graph lacks a producer of reported-cell diagnostics."
+      "parameters": {
+        "aggregation_column": "source_household_id",
+        "required_weight_entity": "household",
+        "required_weight_kind": "calibrated",
+        "required_scenarios": [
+          "S0"
+        ],
+        "required_cells": [
+          "region_by_income_decile/BE1/1",
+          "region_by_income_decile/BE1/2",
+          "region_by_income_decile/BE1/3",
+          "region_by_income_decile/BE1/4",
+          "region_by_income_decile/BE1/5",
+          "region_by_income_decile/BE1/6",
+          "region_by_income_decile/BE1/7",
+          "region_by_income_decile/BE1/8",
+          "region_by_income_decile/BE1/9",
+          "region_by_income_decile/BE1/10",
+          "region_by_income_decile/BE2/1",
+          "region_by_income_decile/BE2/2",
+          "region_by_income_decile/BE2/3",
+          "region_by_income_decile/BE2/4",
+          "region_by_income_decile/BE2/5",
+          "region_by_income_decile/BE2/6",
+          "region_by_income_decile/BE2/7",
+          "region_by_income_decile/BE2/8",
+          "region_by_income_decile/BE2/9",
+          "region_by_income_decile/BE2/10",
+          "region_by_income_decile/BE3/1",
+          "region_by_income_decile/BE3/2",
+          "region_by_income_decile/BE3/3",
+          "region_by_income_decile/BE3/4",
+          "region_by_income_decile/BE3/5",
+          "region_by_income_decile/BE3/6",
+          "region_by_income_decile/BE3/7",
+          "region_by_income_decile/BE3/8",
+          "region_by_income_decile/BE3/9",
+          "region_by_income_decile/BE3/10"
+        ],
+        "minimum_cell_ess": 100,
+        "maximum_contribution_cv": 2,
+        "maximum_single_donor_dollar_share": 0.1,
+        "target_minimum_cell_ess": 100,
+        "target_maximum_single_donor_dollar_share": 0.1
+      },
+      "evidence_absent_blocks": true,
+      "notes": "BE-MC6, adopted (Max, 2026-12-07, d3517), requires source-household ESS of at least 100, contribution CV of at most 2 and largest single-donor share of at most 10% per cell. Suppress or merge failing cells before reporting. The binding's tracked ESS and donor-share parameters repeat the ruled limits. The graph has no cell-diagnostics producer yet, so this gate blocks the build with evidence_absent."
     }
   ]
 }

@@ -555,6 +555,7 @@ class TestBelgianPackage:
             "holdout_references.json",
             "money_normalization.json",
             "quantile_surfaces.json",
+            "receipt_contract.json",
             "reference_aging.json",
             "reference_intervals.json",
             "reference_inventory.json",
@@ -607,7 +608,7 @@ class TestBelgianPackage:
                 "public_aggregate_reference",
                 "destination_chronicle_consumer_artifact",
             ),
-            ("public_parameter_reference", "rulespec_be_tree_unpinned"),
+            ("public_parameter_reference", "rulespec_be_tree_pinned"),
         ]
         assert {"donor_country_code", "support_stratum"} <= set(stage.outputs)
         assert {"household_weight", "age"} <= set(stage.nonnegative_outputs)
@@ -833,7 +834,7 @@ class TestBelgianPackage:
         assert {
             reference.metadata["method_card_status"]
             for reference in spec.target_references
-        } == {"proposed_pending_d1902"}
+        } == {"adopted_d3517", "proposed_pending_d1902"}
 
     def test_target_tolerances_and_roles_are_declaration_only(self, spec) -> None:
         assert all(reference.tolerance is None for reference in spec.target_references)
@@ -844,8 +845,8 @@ class TestBelgianPackage:
         )["description"]
         assert "Selectors only" in description
         assert "proposed pending d1902" in description
-        assert "Belgium stays inactive" in description
-        assert "Declaration-only intended Belgian gate posture" in spec.gates.policy
+        assert "BE-MC6 was adopted (Max, 2026-12-07, d3517)" in description
+        assert "Belgian terminal gate posture" in spec.gates.policy
         assert "not implemented here" in spec.gates.policy
 
     def test_parked_references_refuse_direct_compilation(self, spec) -> None:
