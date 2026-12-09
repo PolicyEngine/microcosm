@@ -751,8 +751,10 @@ def test_sampled_materialize_peak_memory_falls_with_the_fraction(
     rows, so its peak grows with the fraction. Its smallest peak is set by
     the reader's row ranges (up to 64 MiB of one stored array at a time),
     which in this fixture cover the whole person table; in a real staging
-    file they are a small part of it. ``tracemalloc`` counts what Python and
-    NumPy allocate, not pyarrow's or the HDF5 library's own buffers.
+    file they are a small part of it, so the test compares each run's growth
+    above the 1% run's peak rather than the peaks themselves. ``tracemalloc``
+    counts what Python and NumPy allocate, not pyarrow's or the HDF5 library's
+    own buffers.
     """
 
     peaks: dict[float, int] = {}
@@ -774,7 +776,9 @@ def test_sampled_materialize_peak_memory_falls_with_the_fraction(
         finally:
             tracemalloc.stop()
     assert peaks[0.01] < peaks[0.10] < peaks[0.25] < peaks[1.0], peaks
-    assert peaks[0.25] < 0.5 * peaks[1.0], peaks
+    growth_at_a_quarter = peaks[0.25] - peaks[0.01]
+    growth_at_full_size = peaks[1.0] - peaks[0.01]
+    assert growth_at_a_quarter < 0.5 * growth_at_full_size, peaks
 
 
 def _write_variant(
