@@ -153,7 +153,14 @@ def test_resolve_mask_names_the_fields_applied_until_the_mask_empties(tmp_path: 
         spine.resolve_mask([region, la_code])
     assert caught.value.fields == ()
 
-    # Repeated names collapse; the first predicate alone can empty the mask.
+    # A name repeated before the mask empties is named once.
+    with pytest.raises(GeographyConflictError) as caught:
+        spine.resolve_mask(
+            [region, region, la_code], fields=["region", "region", "la_code"]
+        )
+    assert caught.value.fields == ("region", "la_code")
+
+    # The first predicate alone can empty the mask.
     with pytest.raises(GeographyConflictError) as caught:
         spine.resolve_mask(
             [_equals("la_code", "W06000015"), region],

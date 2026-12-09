@@ -528,9 +528,13 @@ class UKGeographyResolver:
             )
         )
         if not canonical:
-            idx, oa_str = _resolve_uk_canonical_cached(
-                (("region", "LONDON"),), self._spine_path
-            )
+            try:
+                idx, oa_str = _resolve_uk_canonical_cached(
+                    (("region", "LONDON"),), self._spine_path
+                )
+            except GeographyConflictError as exc:
+                # The caller gave no input, so the default's own key is not theirs.
+                raise GeographyConflictError(*exc.args) from exc
             attrs = _materialize_uk_row(spine, idx, oa_str)
             return ResolvedGeography(
                 country="uk",

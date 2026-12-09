@@ -1622,9 +1622,13 @@ class USGeographyResolver:
         )
         supplied_keys = self._clean_supplied_fields(canonical)
         if not canonical:
-            idx, block_str = _resolve_us_canonical_cached(
-                (("state_fips", 6),), self._spine_path
-            )
+            try:
+                idx, block_str = _resolve_us_canonical_cached(
+                    (("state_fips", 6),), self._spine_path
+                )
+            except GeographyConflictError as exc:
+                # The caller gave no input, so the default's own key is not theirs.
+                raise GeographyConflictError(*exc.args) from exc
             spine = self.load_spine()
             attrs = _materialize_us_row(spine, idx, block_str)
             return ResolvedGeography(
