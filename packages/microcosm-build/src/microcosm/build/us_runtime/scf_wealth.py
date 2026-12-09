@@ -289,18 +289,15 @@ SCF_WEALTH_PREDICTORS: tuple[str, ...] = (
     "social_security_pension_income",
 )
 
-#: The income predictors the financial-asset QRF adds to the shared eight
+#: The income predictor the financial-asset QRF adds to the shared eight
 #: (microcosm#1712). ``business_farm_rental_income`` is SCF ``bussefarminc``
 #: (X5704 + X5714: Schedule C and F income plus Schedule E rent, royalty,
-#: partnership, S-corp and trust income), signed. ``market_income`` sums it with the three
-#: shared income predictors, so it includes Social Security and pensions. It
-#: leaves out capital gains and the SCF's ``transfothinc`` items (X5716
-#: unemployment and workers' compensation, X5718 child support and alimony,
-#: X5720 TANF, SNAP and SSI, and X5724 other sources), so no means-tested
-#: benefit amount enters the draw.
+#: partnership, S-corp and trust income), signed. Capital gains and the SCF's
+#: ``transfothinc`` items (X5716 unemployment and workers' compensation, X5718
+#: child support and alimony, X5720 TANF, SNAP and SSI, and X5724 other
+#: sources) stay out, so no means-tested benefit amount enters the draw.
 SCF_FINANCIAL_ASSET_INCOME_PREDICTORS: tuple[str, ...] = (
     "business_farm_rental_income",
-    "market_income",
 )
 #: The financial-asset QRF's predictors, in the manifest's declared order.
 SCF_FINANCIAL_ASSET_PREDICTORS: tuple[str, ...] = (
@@ -1222,19 +1219,7 @@ def load_scf_2022_financial_asset_donor(
     donor["business_farm_rental_income"] = _decode_scf_business_farm_rental_income(
         raw["bussefarminc"]
     )
-    donor["market_income"] = _market_income(donor)
     return donor.loc[donor[_DONOR_WEIGHT_COLUMN] > 0].reset_index(drop=True)
-
-
-def _market_income(features: pd.DataFrame) -> np.ndarray:
-    """Sum the four income predictors into ``market_income``."""
-
-    return (
-        features["employment_income"].to_numpy(dtype=np.float64)
-        + features["business_farm_rental_income"].to_numpy(dtype=np.float64)
-        + features["interest_dividend_income"].to_numpy(dtype=np.float64)
-        + features["social_security_pension_income"].to_numpy(dtype=np.float64)
-    )
 
 
 def _recipient_cps_race(person: pd.DataFrame) -> np.ndarray:
@@ -1396,7 +1381,6 @@ def _household_head_predictor_table(person: pd.DataFrame) -> pd.DataFrame:
     features["business_farm_rental_income"] = _sum_present(
         person, _RECIPIENT_BUSINESS_FARM_RENTAL_COLUMNS
     )
-    features["market_income"] = _market_income(features)
     return features.loc[:, list(SCF_FINANCIAL_ASSET_PREDICTORS)]
 
 

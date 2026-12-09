@@ -53,13 +53,8 @@ def test_net_worth_target_is_the_direct_signed_scf_anchor() -> None:
     assert "calibration/source_impute.py lines 1324-1338" in spec.notes
 
 
-def test_financial_asset_predictors_add_two_income_measures_to_the_shared_eight() -> (
-    None
-):
-    assert SCF_FINANCIAL_ASSET_INCOME_PREDICTORS == (
-        "business_farm_rental_income",
-        "market_income",
-    )
+def test_financial_asset_predictors_add_business_income_to_the_shared_eight() -> None:
+    assert SCF_FINANCIAL_ASSET_INCOME_PREDICTORS == ("business_farm_rental_income",)
     assert SCF_FINANCIAL_ASSET_PREDICTORS == (
         *SCF_WEALTH_PREDICTORS,
         *SCF_FINANCIAL_ASSET_INCOME_PREDICTORS,
@@ -124,7 +119,7 @@ def test_stage_spec_refuses_scf_fit_drift(tmp_path, monkeypatch, drift: str) -> 
         us_scf_wealth_stage_spec()
 
 
-def test_load_donor_carries_business_and_market_income(tmp_path) -> None:
+def test_load_donor_carries_business_income(tmp_path) -> None:
     raw = _raw_scf_summary()
     path = tmp_path / "rscfp2022.dta"
     raw.to_stata(path, write_index=False)
@@ -136,11 +131,7 @@ def test_load_donor_carries_business_and_market_income(tmp_path) -> None:
         donor["business_farm_rental_income"], raw["bussefarminc"], rtol=1e-6
     )
     assert (donor["business_farm_rental_income"] < 0).any()
-    np.testing.assert_allclose(
-        donor["market_income"],
-        raw["wageinc"] + raw["bussefarminc"] + raw["intdivinc"] + raw["ssretinc"],
-        rtol=1e-6,
-    )
+    assert "market_income" not in donor.columns
 
 
 def test_business_income_decode_constants_match_their_sources() -> None:
@@ -186,13 +177,6 @@ def test_load_donor_decodes_business_income_codes(tmp_path) -> None:
         [0.0, -1.0, -40_000.0],
         rtol=1e-6,
     )
-    np.testing.assert_allclose(
-        donor["market_income"],
-        donor["employment_income"]
-        + donor["business_farm_rental_income"]
-        + donor["interest_dividend_income"]
-        + donor["social_security_pension_income"],
-    )
 
 
 def test_asset_draw_sees_a_head_whose_self_employment_is_all_sstb(
@@ -228,8 +212,6 @@ def test_asset_draw_sees_a_head_whose_self_employment_is_all_sstb(
     business = drawn[0]["business_farm_rental_income"].to_numpy()
     assert np.count_nonzero(business) == 1
     assert business.max() == 60_000.0
-    row = int(np.argmax(business))
-    assert drawn[0]["market_income"].iloc[row] >= 60_000.0
 
 
 def test_recipient_business_income_sums_schedule_c_e_and_f_leaves() -> None:
@@ -257,13 +239,6 @@ def test_recipient_business_income_sums_schedule_c_e_and_f_leaves() -> None:
     features = _household_head_predictor_table(person)
     assert tuple(features.columns) == SCF_FINANCIAL_ASSET_PREDICTORS
     assert features.loc[0, "business_farm_rental_income"] == sum(leaves.values())
-    np.testing.assert_allclose(
-        features["market_income"],
-        features["employment_income"]
-        + features["business_farm_rental_income"]
-        + features["interest_dividend_income"]
-        + features["social_security_pension_income"],
-    )
     # A table without the leaves reads them as zero.
     bare = _household_head_predictor_table(_person_rows(3))
     assert (bare["business_farm_rental_income"] == 0.0).all()
