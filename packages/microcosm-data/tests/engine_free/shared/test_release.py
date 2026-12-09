@@ -446,7 +446,7 @@ def _record_the_build_checks(release_dir: Path, *, record: object = None) -> Non
         else {
             "schema_version": 1,
             "build": manifest["build"],
-            "command": "tools/certify_build.py",
+            "command": "tools/verify_build.py",
             "overrides": [],
         }
     )

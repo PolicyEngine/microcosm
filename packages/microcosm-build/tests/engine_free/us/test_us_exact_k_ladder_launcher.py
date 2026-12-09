@@ -407,7 +407,7 @@ def test_launcher_delegates_to_house_builder_and_never_publishes(
     # certifies it (microcosm#1585 item 11, PR 4a).
     assert result["certified"] is False
     assert result["certify_command"].endswith(
-        f"tools/certify_build.py {tmp_path / 'out'}"
+        f"tools/verify_build.py {tmp_path / 'out'}"
     )
     # The launcher neither publishes the build nor makes it current: it prints
     # the commands that do, and says what promoting does.

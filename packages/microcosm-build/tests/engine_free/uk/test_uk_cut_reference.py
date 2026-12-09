@@ -23,6 +23,7 @@ from test_support.microcosm_build.uk_cut_reference import (
     UKReferenceHub,
     dense_gate_summary,
     national_certification,
+    national_verification_report,
     sha256_of,
     shared_national_certification,
 )
@@ -171,6 +172,77 @@ def test_a_national_build_certified_with_the_shared_record_is_compared_with(
     ids=["not_certified", "other_dataset", "other_release", "other_country"],
 )
 def test_a_shared_record_that_does_not_certify_the_build_is_refused(
+    tmp_path: Path, evidence, message
+) -> None:
+    hub = UKReferenceHub(tmp_path)
+    hub.publish(
+        UK_NATIONAL_RELEASE, NATIONAL_BUILD, dataset=NATIONAL_BYTES, evidence=evidence
+    )
+
+    with pytest.raises(ValueError, match=message):
+        resolve_uk_cut_reference(UK_NATIONAL_RELEASE, hub_download=hub)
+
+
+def test_a_national_build_verified_with_the_report_is_compared_with(
+    tmp_path: Path,
+) -> None:
+    """A national build verified since tracker task 7b · 10 lists its
+    verification report, which the fetch reads in place of a certification."""
+    hub = UKReferenceHub(tmp_path)
+    hub.publish(
+        UK_NATIONAL_RELEASE,
+        NATIONAL_BUILD,
+        dataset=NATIONAL_BYTES,
+        evidence=national_verification_report(NATIONAL_BYTES),
+    )
+
+    _, reference = resolve_uk_cut_reference(UK_NATIONAL_RELEASE, hub_download=hub)
+
+    assert reference.build == NATIONAL_BUILD
+    assert reference.sha256 == sha256_of(NATIONAL_BYTES)
+    assert reference.evidence["key"] == "verification_report"
+    assert reference.evidence["filename"] == "verification_report.json"
+
+
+@pytest.mark.parametrize(
+    ("evidence", "message"),
+    [
+        (
+            national_verification_report(
+                NATIONAL_BYTES,
+                groups={
+                    "build": {"mode": "report", "verdict": "passed"},
+                    "promotion": {"mode": "report", "verdict": "no_checks"},
+                },
+            ),
+            "not verified for release",
+        ),
+        (
+            national_verification_report(
+                NATIONAL_BYTES,
+                groups={
+                    "build": {"mode": "enforce", "verdict": "failed"},
+                    "promotion": {"mode": "enforce", "verdict": "no_checks"},
+                },
+            ),
+            "not verified for release",
+        ),
+        (
+            national_verification_report(NATIONAL_BYTES, dataset={"sha256": "0" * 64}),
+            "verifies another file",
+        ),
+        (
+            national_verification_report(NATIONAL_BYTES, release=UK_DENSE_RELEASE),
+            "verifies another release",
+        ),
+        (
+            national_verification_report(NATIONAL_BYTES, country="us"),
+            "verifies a build of another country",
+        ),
+    ],
+    ids=["report_mode", "failed", "other_dataset", "other_release", "other_country"],
+)
+def test_a_report_that_does_not_verify_the_build_for_release_is_refused(
     tmp_path: Path, evidence, message
 ) -> None:
     hub = UKReferenceHub(tmp_path)
@@ -417,6 +489,54 @@ def test_the_chain_continues_from_a_reference_certified_with_the_shared_record(
         "input_mass_ratios": {"employment_income": 0.8},
         "input_mass_left": {"gift_aid_amount": left_column},
         "baseline_inputs": ["employment_income", "gift_aid"],
+    }
+
+
+def test_the_chain_continues_from_a_reference_verified_with_the_report(
+    tmp_path: Path,
+) -> None:
+    """A build verified with the verification report keeps its change since
+    the baseline in the report's UK part, as the shared record did."""
+
+    from microcosm.build.uk_runtime.cut_reference import (
+        fetch_uk_cut_reference,
+        uk_cut_reference_chain,
+    )
+
+    recorded_chain = {
+        "baseline": f"{UK_NATIONAL_RELEASE}@baseline",
+        "restarted_from": None,
+        "input_mass_ratios": {"employment_income": 0.8},
+        "input_mass_left": {},
+        "baseline_inputs": ["employment_income"],
+        "inputs_dropped": [],
+    }
+    hub = UKReferenceHub(tmp_path)
+    hub.publish(
+        UK_NATIONAL_RELEASE,
+        NATIONAL_BUILD,
+        dataset=NATIONAL_BYTES,
+        evidence=national_verification_report(
+            NATIONAL_BYTES, uk={"since_baseline": recorded_chain}
+        ),
+    )
+    reference = fetch_uk_cut_reference(
+        UK_NATIONAL_RELEASE, tmp_path / "ref", hub_download=hub
+    )
+
+    continued = uk_cut_reference_chain(
+        reference,
+        tmp_path / "ref",
+        totals={"employment_income": 10.0},
+        carriers={"employment_income": 900},
+        carried_inputs={"employment_income"},
+    )
+
+    assert continued == {
+        "baseline": f"{UK_NATIONAL_RELEASE}@baseline",
+        "input_mass_ratios": {"employment_income": 0.8},
+        "input_mass_left": {},
+        "baseline_inputs": ["employment_income"],
     }
 
 

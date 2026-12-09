@@ -359,5 +359,5 @@ def green_certification_inputs(tmp_path: Path, monkeypatch):
         "reform_validation_path": reform_validation,
         "reference_record": dict(GREEN_REFERENCE_RECORD),
         "exclusions_evaluated_on": date(2026, 8, 27),
-        "certification_path": tmp_path / "release_certification.json",
+        "report_path": tmp_path / "verification_report.json",
     }

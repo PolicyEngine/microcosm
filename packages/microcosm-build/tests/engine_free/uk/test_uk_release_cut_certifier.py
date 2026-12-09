@@ -1,7 +1,7 @@
 """The UK release-cut certifier (microcosm#823 E1, tracker task 7b · 6).
 
 ``microcosm.build.uk_runtime.release_cut_certifier`` certifies a calibrated
-UK national candidate from the inputs ``tools/certify_build.py`` derives from
+UK national candidate from the inputs ``tools/verify_build.py`` derives from
 a UK build folder. The certifier had never run end to end on a real
 candidate: its Logbook pin roles carried a digest without the byte size the
 pin digest requires, so every certification refused up front. It is
@@ -146,7 +146,7 @@ def _stand_in_inputs(
         ledger_manifest_sha256="2" * 64,
         release_id="microcosm-uk-2024-25-national",
         release_cut_gate_json=build_files / "release_cut_gates.json",
-        certification_json=build_files / "release_certification.json",
+        verification_report_json=build_files / "verification_report.json",
         spine_supports={},
         repository=checkout.path,
         **files,
@@ -175,12 +175,12 @@ def test_certifier_pins_carry_the_byte_sizes_the_logbook_digest_requires(
     def fake_run(inputs, state, *, certifying_commit):
         captured["state"] = state
         captured["certifying_commit"] = certifying_commit
-        return {"certified": True}
+        return {"verified_for_release": True}
 
     monkeypatch.setattr(certifier, "_run", fake_run)
     _record_rows(monkeypatch)
 
-    assert certify_uk_release_cut(inputs) == {"certified": True}
+    assert certify_uk_release_cut(inputs) == {"verified_for_release": True}
 
     state = captured["state"]
     assert state.input_pins_digest == role_pins_digest(
@@ -209,12 +209,14 @@ def test_certifier_pins_carry_the_byte_sizes_the_logbook_digest_requires(
 def test_a_certified_attempt_records_its_logbook_row_beside_the_record(
     monkeypatch, tmp_path: Path
 ) -> None:
-    """A certified attempt's row follows the build's own row, in the
-    ``logbook-spool/`` folder beside the record, as ``certified``."""
+    """A verified attempt's row follows the build's own row, in the
+    ``logbook-spool/`` folder beside the report, as ``certified``."""
     checkout = _checkout(tmp_path / "checkout")
     inputs = _stand_in_inputs(tmp_path, checkout, logbook_prev_row_digest="3" * 64)
     monkeypatch.setattr(
-        certifier, "_run", lambda inputs, state, *, certifying_commit: {}
+        certifier,
+        "_run",
+        lambda inputs, state, *, certifying_commit: {"verified_for_release": True},
     )
     rows = _record_rows(monkeypatch)
 
@@ -226,7 +228,27 @@ def test_a_certified_attempt_records_its_logbook_row_beside_the_record(
     assert row["spool_dir"] == tmp_path / "build" / "logbook-spool"
     assert row["predecessor"] == "3" * 64
     assert row["code_pin"] == checkout.certifying_commit
-    assert row["state"].artifact_location.endswith("release_certification.json")
+    assert row["state"].artifact_location.endswith("verification_report.json")
+
+
+def test_an_attempt_not_verified_for_release_records_an_iterating_row(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """A report or skip run writes the report but verifies nothing for
+    release, so its row is ``iterating``, a step on the way."""
+    checkout = _checkout(tmp_path / "checkout")
+    inputs = _stand_in_inputs(tmp_path, checkout)
+    monkeypatch.setattr(
+        certifier,
+        "_run",
+        lambda inputs, state, *, certifying_commit: {"verified_for_release": False},
+    )
+    rows = _record_rows(monkeypatch)
+
+    assert certify_uk_release_cut(inputs) == {"verified_for_release": False}
+
+    (row,) = rows
+    assert row["disposition"] == "iterating"
 
 
 def test_a_refused_attempt_records_a_failed_row_and_an_error_report(
@@ -253,7 +275,7 @@ def test_a_refused_attempt_records_a_failed_row_and_an_error_report(
     assert row["spool_dir"] == tmp_path / "build" / "logbook-spool"
     (report,) = (tmp_path / "build" / "logbook-receipts").rglob("error.json")
     assert json.loads(report.read_text())["message"] == "error: refused for the test"
-    assert not inputs.certification_json.exists()
+    assert not inputs.verification_report_json.exists()
 
 
 def test_certifier_refuses_two_inputs_that_are_one_file(tmp_path: Path) -> None:
@@ -384,6 +406,7 @@ def _certify_bound_inputs(
     dirty=False,
     overrides=None,
     reform_validation=None,
+    modes=None,
 ) -> dict[str, object]:
     """Run the certifier on stand-in inputs whose spine is the candidate's
     recorded parent, its build record recording ``recorded_sidecar`` as the
@@ -405,7 +428,8 @@ def _certify_bound_inputs(
     (``dirty`` changes a tracked file); the diagnostics name its first as
     the commit that built the build, or ``build_commit`` when it is not
     ``"checkout"`` (``None`` names none). ``overrides``, when given, are the
-    overrides of the build checks the certification was given.
+    overrides of the build checks the certification was given, and
+    ``modes`` each check group's mode.
     """
     checkout = _checkout(tmp_path / "checkout")
     inputs = _stand_in_inputs(tmp_path, checkout)
@@ -465,6 +489,7 @@ def _certify_bound_inputs(
             spine_sha256=parent,
             spine_supports=registered if supports is None else supports,
             **({} if overrides is None else {"overrides": overrides}),
+            **({} if modes is None else {"modes": modes}),
         )
     )
 
@@ -910,18 +935,20 @@ def test_certifier_refuses_a_clone_indexed_candidate_where_it_loads_it(
         )
 
 
-def test_certifier_hands_the_composer_the_commits_and_the_build_record_digest(
-    monkeypatch, tmp_path: Path
-) -> None:
-    """Past the battery, the certifier hands the record's composer the
-    certifying commit from a clean checkout, the commit the diagnostics say
-    built the build, the paths changed between the two, the build record
-    file's digest and the overrides of the build checks it was given, then
-    returns a summary of the record it wrote."""
-    assert "overrides" in {
-        field.name for field in dataclass_fields(UKReleaseCutCertificationInputs)
-    }
-    ledger_read = _past_the_ledger(monkeypatch, _candidate_with())
+def _past_the_checks(monkeypatch, *, run_checks=None) -> dict[str, object]:
+    """Stand in for everything between the bound inputs and the report's
+    composer: the release-time checks write a report whose one check passed,
+    or run ``run_checks`` with the call's arguments. The composer writes
+    ``{"composed": true}`` and returns a report whose build group passed,
+    unless the test replaces ``composed["report"]``; the returned mapping
+    holds the composer's arguments once it ran."""
+
+    def passing_checks(*args, report_path, **kwargs):
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.write_text(
+            json.dumps({"gates": {"uk_target_fit": {"status": "passed"}}})
+        )
+
     for name, stand_in in (
         ("uk_solve_year_frame", lambda frame, **k: frame),
         ("PolicyEngineUKCoverageEngine", lambda: object()),
@@ -929,26 +956,60 @@ def test_certifier_hands_the_composer_the_commits_and_the_build_record_digest(
         ("_input_mass_reference", lambda inputs: {}),
         ("uk_release_parity_evidence", lambda *a, **k: object()),
         ("rehydrate_uk_fit_weight_records", lambda sidecar: None),
-        (
-            "run_uk_release_cut_battery",
-            lambda *a, **k: {"gates": {"uk_target_fit": {"status": "passed"}}},
-        ),
+        ("run_uk_release_cut_battery", run_checks or passing_checks),
     ):
         monkeypatch.setattr(certifier, name, stand_in)
-    composed: dict[str, object] = {}
-
-    def compose(**arguments):
-        composed.update(arguments)
-        arguments["certification_path"].parent.mkdir(parents=True, exist_ok=True)
-        arguments["certification_path"].write_text('{"composed": true}\n')
-        return {
-            "release": arguments["release_id"],
+    composed: dict[str, object] = {
+        "report": {
+            "release": "microcosm-uk-2024-25-national",
             "build": "uk-frs-calibration-attempt-20261201T090000Z-0a1b2c3d",
-            "certified": True,
+            "groups": {
+                "build": {"mode": "enforce", "verdict": "passed"},
+                "promotion": {"mode": "enforce", "verdict": "no_checks"},
+            },
+            "results": {
+                "uk_target_fit": {
+                    "group": "build",
+                    "phase": "terminal",
+                    "criticality": "release_blocking",
+                    "status": "passed",
+                    "statuses": {"release_cut": "passed"},
+                }
+            },
             "uk": {"parts": {"spine": {"statuses": {"passed": 3}}}},
         }
+    }
 
-    monkeypatch.setattr(certifier, "compose_uk_release_certification", compose)
+    def compose(**arguments):
+        composed["arguments"] = arguments
+        arguments["report_path"].parent.mkdir(parents=True, exist_ok=True)
+        arguments["report_path"].write_text('{"composed": true}\n')
+        return composed["report"]
+
+    monkeypatch.setattr(certifier, "compose_uk_verification_report", compose)
+    return composed
+
+
+def _failed_build_group(composed: dict[str, object]) -> None:
+    report = composed["report"]
+    report["groups"]["build"]["verdict"] = "failed"
+    report["results"]["uk_target_fit"]["status"] = "failed"
+    report["results"]["uk_target_fit"]["statuses"] = {"release_cut": "failed"}
+
+
+def test_certifier_hands_the_composer_the_commits_and_the_build_record_digest(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """Past the checks, the certifier hands the report's composer the
+    verifying commit from a clean checkout, the commit the diagnostics say
+    built the build, the paths changed between the two, the build record
+    file's digest, the overrides of the build checks it was given and each
+    check group's mode, then returns a summary of the report it wrote."""
+    assert {"overrides", "modes"} <= {
+        field.name for field in dataclass_fields(UKReleaseCutCertificationInputs)
+    }
+    ledger_read = _past_the_ledger(monkeypatch, _candidate_with())
+    composed = _past_the_checks(monkeypatch)
 
     summary = _certify_bound_inputs(
         tmp_path,
@@ -958,24 +1019,132 @@ def test_certifier_hands_the_composer_the_commits_and_the_build_record_digest(
         overrides=("--allow-missing-staging",),
     )
 
+    arguments = composed["arguments"]
     checkout = tmp_path / "checkout"
     build_commit = _git(checkout, "rev-parse", "HEAD~1")
-    assert composed["code"] == {
+    assert arguments["code"] == {
         "repository": "PolicyEngine/microcosm",
         "git_commit": _git(checkout, "rev-parse", "HEAD"),
         "git_dirty": False,
     }
-    assert composed["build_commit"] == build_commit
-    assert composed["changed_since_build"] == _CHANGED_SINCE_BUILD
-    assert composed["build_record_sha256"] == _sha(tmp_path / "build_record.json")
-    assert composed["overrides"] == ("--allow-missing-staging",)
-    certification = tmp_path / "build" / "release_certification.json"
+    assert arguments["build_commit"] == build_commit
+    assert arguments["changed_since_build"] == _CHANGED_SINCE_BUILD
+    assert arguments["build_record_sha256"] == _sha(tmp_path / "build_record.json")
+    assert arguments["overrides"] == ("--allow-missing-staging",)
+    assert arguments["modes"] == {"build": "enforce", "promotion": "enforce"}
+    report = tmp_path / "build" / "verification_report.json"
     assert summary == {
-        "certification_json": str(certification),
-        "certification_sha256": _sha(certification),
+        "verification_report_json": str(report),
+        "verification_report_sha256": _sha(report),
         "release_cut_gate_json": str(tmp_path / "build" / "release_cut_gates.json"),
         "release": "microcosm-uk-2024-25-national",
         "build": "uk-frs-calibration-attempt-20261201T090000Z-0a1b2c3d",
-        "certified": True,
+        "groups": {
+            "build": {"mode": "enforce", "verdict": "passed"},
+            "promotion": {"mode": "enforce", "verdict": "no_checks"},
+        },
+        "verified_for_release": True,
         "parts": {"spine": {"passed": 3}},
     }
+
+
+def test_an_enforced_failure_writes_the_report_then_stops_the_attempt(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """In enforce mode the checks stop at the phase whose blocking checks
+    failed; the certifier still writes the verification report recording
+    every result, then fails, naming the checks, and the attempt's row is
+    ``failed``."""
+    ledger_read = _past_the_ledger(monkeypatch, _candidate_with())
+
+    def blocked_checks(*args, report_path, enforce, **kwargs):
+        assert enforce is True
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.write_text(
+            json.dumps({"gates": {"uk_target_fit": {"status": "failed"}}})
+        )
+        raise certifier.GateBatteryBlockedError(
+            "terminal", ["uk_target_fit failed"], report_path
+        )
+
+    composed = _past_the_checks(monkeypatch, run_checks=blocked_checks)
+    _failed_build_group(composed)
+
+    with pytest.raises(
+        SystemExit,
+        match=r"the build checks failed at phase 'terminal': \['uk_target_fit'\]",
+    ):
+        _certify_bound_inputs(
+            tmp_path,
+            monkeypatch,
+            recorded_sidecar=lambda written: hashlib.sha256(written).hexdigest(),
+            ledger_read=ledger_read,
+        )
+
+    assert json.loads(
+        (tmp_path / "build" / "verification_report.json").read_text()
+    ) == {"composed": True}
+
+
+@pytest.mark.parametrize("verdict", ["failed", "passed"])
+def test_a_report_run_records_every_result_and_does_not_stop(
+    monkeypatch, tmp_path: Path, verdict: str
+) -> None:
+    """In report mode the checks run without stopping, and the certifier
+    returns the report's summary, failed or not, never verified for
+    release."""
+    ledger_read = _past_the_ledger(monkeypatch, _candidate_with())
+    enforced: list[bool] = []
+
+    def unenforced_checks(*args, report_path, enforce, **kwargs):
+        enforced.append(enforce)
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.write_text(json.dumps({"gates": {}}))
+
+    composed = _past_the_checks(monkeypatch, run_checks=unenforced_checks)
+    report = composed["report"]
+    report["groups"] = {
+        "build": {"mode": "report", "verdict": verdict},
+        "promotion": {"mode": "report", "verdict": "no_checks"},
+    }
+
+    summary = _certify_bound_inputs(
+        tmp_path,
+        monkeypatch,
+        recorded_sidecar=lambda written: hashlib.sha256(written).hexdigest(),
+        ledger_read=ledger_read,
+        modes={"build": "report", "promotion": "report"},
+    )
+
+    assert enforced == [False]
+    assert composed["arguments"]["modes"] == {"build": "report", "promotion": "report"}
+    assert summary["groups"]["build"] == {"mode": "report", "verdict": verdict}
+    assert summary["verified_for_release"] is False
+
+
+def test_a_skipped_build_group_runs_no_check(monkeypatch, tmp_path: Path) -> None:
+    """With the build group skipped, the release-time checks never run and
+    the summary names no check report; the composer records every check
+    ``skipped``."""
+    ledger_read = _past_the_ledger(monkeypatch, _candidate_with())
+
+    def no_checks(*args, **kwargs):
+        raise AssertionError("a skipped build group ran its checks")
+
+    composed = _past_the_checks(monkeypatch, run_checks=no_checks)
+    report = composed["report"]
+    report["groups"]["build"] = {"mode": "skip", "verdict": "skipped"}
+    report["uk"]["parts"] = {}
+
+    summary = _certify_bound_inputs(
+        tmp_path,
+        monkeypatch,
+        recorded_sidecar=lambda written: hashlib.sha256(written).hexdigest(),
+        ledger_read=ledger_read,
+        modes={"build": "skip", "promotion": "enforce"},
+    )
+
+    assert composed["arguments"]["modes"] == {"build": "skip", "promotion": "enforce"}
+    assert summary["release_cut_gate_json"] is None
+    assert summary["parts"] == {}
+    assert summary["verified_for_release"] is False

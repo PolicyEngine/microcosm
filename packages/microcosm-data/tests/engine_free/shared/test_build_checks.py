@@ -28,7 +28,7 @@ from microcosm.data.build_checks import (
 from microcosm.data.contract import CHECKSUMS_FILE, ReleaseContractError
 
 BUILD = "populace-us-2024-test-build"
-COMMAND = "tools/certify_build.py"
+COMMAND = "tools/verify_build.py"
 _NO_STAGING_BLOCK = object()
 _UNDELIVERED = {"enabled": True, "run_id": "r", "uploads_succeeded": 0}
 _DELIVERED = {"enabled": True, "run_id": "r", "uploads_succeeded": 3}

@@ -1,6 +1,6 @@
 {
   "country": "ca",
-  "fingerprint": "25c57e6b333b9ca5c9840cc0700c91ec747bcfa78114ded45f422ee41b24a6b1",
+  "fingerprint": "b377bae668b2b62ad011ea9b82976a67b9acc632ce401e752c63c2d186cee2e6",
   "gate_ids": [
     "weight_effective_sample_size",
     "weight_max_to_median_ratio",
@@ -12,7 +12,7 @@
   "release": null,
   "resource_hashes": {
     "country_package.json": "3854ccd1d3d0112bc745055aa126c1acd6fa0df17be055d8f972d78d2542493f",
-    "gates.json": "54deab75e54d1a8f1a1e07abcf1e010b2f45bd15e1a220d90b4c2a3aaeafa471",
+    "gates.json": "4dd72e1956a489ac46d4afe87033943b86f01fb74c3bc66099a7a911d06bc1cd",
     "geography_spine.json": "d1b891f4d86c285722bb5d4ae4ab4f290c260043cf1e587548fba8f966747140",
     "mass_references.json": "73297274d2a6bc58c57b7f1826c9a24a2872f92db51e735fbbda8f1e937e6331",
     "source_stages.json": "999ca63258acd73ab90c9e516f93984dd0caa33f71c7b5c074e58ba6d85aa485",

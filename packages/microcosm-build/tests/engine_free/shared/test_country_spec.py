@@ -202,6 +202,7 @@ def _minimal_package(**overrides) -> dict[str, dict]:
                     "gate": "per_family_fit",
                     "phase": "terminal",
                     "criticality": "release_blocking",
+                    "group": "build",
                 }
             ],
         },

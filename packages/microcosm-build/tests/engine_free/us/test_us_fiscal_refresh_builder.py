@@ -658,7 +658,7 @@ def test_the_standing_evidence_owners_are_a_packaged_register() -> None:
             True,
         ),
         ("tools/build_us_fiscal_refresh_release.py", False),
-        ("tools/certify_build.py", False),
+        ("tools/verify_build.py", False),
         ("tools/ci_test_plan.py", False),
         ("packages/microcosm-build/src/microcosm/build/us/gates.json", False),
         ("packages/microcosm-build/src/microcosm/build/us/country_package.json", False),
@@ -787,7 +787,7 @@ def test_a_build_prints_the_commands_that_certify_it_at_either_tier(
         "run",
         "--no-sync",
         "python",
-        "tools/certify_build.py",
+        "tools/verify_build.py",
         str(tmp_path),
     ]
     assert printed["certify_command"] == shlex.join(certify)
@@ -801,12 +801,12 @@ def test_a_build_prints_the_commands_that_certify_it_at_either_tier(
 
 
 def test_certification_is_the_shared_certification_command() -> None:
-    """One command certifies a US or a UK build, tools/certify_build.py
+    """One command certifies a US or a UK build, tools/verify_build.py
     (tracker task 7b · 6): US certification runs under its name, and nothing
     in the builder names the command it replaces."""
     builder = _load_builder_module()
 
-    assert builder._certify_parser().prog == "certify_build.py"
+    assert builder._certify_parser().prog == "verify_build.py"
     assert "certify_us_national_build" not in Path(builder.__file__).read_text()
 
 
@@ -7701,7 +7701,7 @@ def _run_green_register_release(
         ] == {
             "schema_version": 1,
             "build": builder._evidence_build_id(release_id),
-            "command": "tools/certify_build.py",
+            "command": "tools/verify_build.py",
             "overrides": ["--allow-incomplete-reform-validation"],
         }
         return
@@ -7738,7 +7738,7 @@ def _run_green_register_release(
     ] == {
         "schema_version": 1,
         "build": release_id,
-        "command": "tools/certify_build.py",
+        "command": "tools/verify_build.py",
         "overrides": ["--allow-incomplete-reform-validation"],
     }
     assert compared == ["prepared", "scored"]
@@ -20814,7 +20814,7 @@ def test_evidence_release_flags_parse_only_for_a_dry_run(
         builder._parse_args()
     error = capsys.readouterr().err
     assert "previews an evidence-tier certification in a dry run" in error
-    assert "tools/certify_build.py <out> --evidence-release" in error
+    assert "tools/verify_build.py <out> --evidence-release" in error
 
 
 def test_evidence_owner_file_without_evidence_release_is_refused(
@@ -23607,7 +23607,7 @@ def test_a_build_its_certification_checks_refused_is_no_reference(
     manifest["build_checks"] = {
         "schema_version": 1,
         "build": manifest["build"],
-        "command": "tools/certify_build.py",
+        "command": "tools/verify_build.py",
         "overrides": [],
     }
     manifest_path.write_text(json.dumps(manifest))

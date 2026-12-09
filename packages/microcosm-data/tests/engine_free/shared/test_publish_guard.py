@@ -89,7 +89,7 @@ def _checked(manifest: dict) -> dict:
         "build_checks": {
             "schema_version": 1,
             "build": "x",
-            "command": "tools/certify_build.py",
+            "command": "tools/verify_build.py",
             "overrides": [],
         },
     }

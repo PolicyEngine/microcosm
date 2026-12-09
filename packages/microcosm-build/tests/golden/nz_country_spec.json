@@ -1,6 +1,6 @@
 {
   "country": "nz",
-  "fingerprint": "e9bad112ee0d75bfa450cb851d2df9d817d1c7a1aec488c5b20b15044564e394",
+  "fingerprint": "f0b61318b63d89a4243e3f678c2995ca89b76de7be1aefe3c34b4df9c9744936",
   "gate_ids": [
     "calibration_per_family_fit",
     "demography_per_family_fit",
@@ -60,7 +60,7 @@
     "export_replay_bindings.json": "bc2e8b8a838e02b76955cf22b735bfc172495b6918d3b7f6594da67d0a02a136",
     "family_reconciliation.json": "8e8f4b4268b0a5adbc7b06e456c46beeb50eae5f1deb2e53d62f25b4fa2f8f8b",
     "gap_annualisation.json": "54762c18c549d2f1f35a630358080e3d581abab901b52a62b4f279830f3f8536",
-    "gates.json": "ce8d3d51452376e5519d93daee1f64cdd86ca2e1e6b8c6bda66c86dcd179bc70",
+    "gates.json": "e66d7e0b3bbcc1046109d7e3cfe191ba2af76d511e80114fe6771d46db6f33b2",
     "geography_assignment.json": "18a4a330f7c3fb00ce62d5fdac73d6c3998689e7d8ffad8ac0a4199b60ba4b20",
     "geography_spine.json": "5f2b1bdd9f8768249912ffd0fbcb2f7d4ed493b51c74306f793ec12441fd383f",
     "holdout_comparator_bindings.json": "bee86794af30953c4f7f922edd07900dbcad38f17ecb398be10bdd8b2d43297c",

@@ -3,8 +3,8 @@
 ``UKReferenceHub`` answers ``hf_hub_download`` calls from memory for
 ``policyengine/populace-uk-private``: its ``releases.json`` and the build
 folders of the national and dense lines, each with a release manifest, a
-dataset and the evidence a cut's fetch reads (the national certification or
-the dense gate summary). A missing file raises the Hub's not-found error.
+dataset and the evidence a cut's fetch reads (the national verification
+report or certification, or the dense gate summary). A missing file raises the Hub's not-found error.
 """
 
 from __future__ import annotations
@@ -59,6 +59,26 @@ def shared_national_certification(
     }
     certification.update(overrides)
     return certification
+
+
+def national_verification_report(
+    dataset_bytes: bytes, **overrides: Any
+) -> dict[str, Any]:
+    """A verification report (tracker task 7b · 10) with the fields read when
+    a UK build's comparison build is chosen, verified for release."""
+
+    report: dict[str, Any] = {
+        "kind": "microcosm_verification_report",
+        "country": "uk",
+        "release": UK_NATIONAL_RELEASE,
+        "groups": {
+            "build": {"mode": "enforce", "verdict": "passed"},
+            "promotion": {"mode": "enforce", "verdict": "no_checks"},
+        },
+        "dataset": {"sha256": sha256_of(dataset_bytes)},
+    }
+    report.update(overrides)
+    return report
 
 
 def dense_gate_summary(**gate_overrides: dict[str, Any]) -> dict[str, Any]:
@@ -119,11 +139,14 @@ class UKReferenceHub:
 
         _, dataset_key = _LINES[release]
         folder = f"releases/{release}/{build}"
-        evidence_key = (
-            "release_certification"
-            if release == UK_NATIONAL_RELEASE
-            else "gate_summary"
-        )
+        # A national build verified since tracker task 7b · 10 lists its
+        # verification report; one certified before, its certification.
+        if release != UK_NATIONAL_RELEASE:
+            evidence_key = "gate_summary"
+        elif (evidence or {}).get("kind") == "microcosm_verification_report":
+            evidence_key = "verification_report"
+        else:
+            evidence_key = "release_certification"
         if evidence is None:
             evidence = (
                 national_certification(dataset)

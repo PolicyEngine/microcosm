@@ -604,6 +604,55 @@ def test_download_build_file_reads_a_declared_file_from_the_build_folder(
         loader.download_build_file(certified, "gate_summary", hub_download=hub)
 
 
+@pytest.mark.parametrize(
+    ("listed", "read"),
+    [
+        pytest.param(
+            ("verification_report", "release_certification"),
+            "verification_report",
+            id="both-listed",
+        ),
+        pytest.param(
+            ("release_certification",), "release_certification", id="older-only"
+        ),
+    ],
+)
+def test_download_first_build_file_reads_the_first_key_the_build_lists(
+    tmp_path: Path, listed, read
+) -> None:
+    """A build lists a file under one key or, published before that key
+    existed, under an older one; the first of the keys given that the build
+    lists is read, and the key returned with the file."""
+    manifest = _uk_build_folder_manifest()
+    hub = _build_folder_hub(tmp_path, manifest=manifest)
+    for key in listed:
+        _declare_build_file(
+            hub,
+            tmp_path,
+            manifest,
+            key=key,
+            name=f"{key}.json",
+            content=json.dumps({"key": key}).encode(),
+        )
+    _, certified = loader.download_certified("uk", 2025, hub_download=hub)
+
+    key, path = loader.download_first_build_file(
+        certified,
+        ("verification_report", "release_certification"),
+        hub_download=hub,
+    )
+
+    assert key == read
+    assert json.loads(path.read_bytes()) == {"key": read}
+    with pytest.raises(
+        ValueError,
+        match=r"declares no artifact of \['gate_summary', 'spine_gates'\]",
+    ):
+        loader.download_first_build_file(
+            certified, ("gate_summary", "spine_gates"), hub_download=hub
+        )
+
+
 def test_download_build_file_refuses_a_file_whose_digest_differs(
     tmp_path: Path,
 ) -> None:

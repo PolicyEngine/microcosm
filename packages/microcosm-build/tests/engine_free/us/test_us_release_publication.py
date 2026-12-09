@@ -718,7 +718,7 @@ def test_the_command_takes_each_override_only_for_a_build_without_its_own_checks
         manifest["build_checks"] = {
             "schema_version": 1,
             "build": "populace-us-2024-x",
-            "command": "tools/certify_build.py",
+            "command": "tools/verify_build.py",
             "overrides": [override],
         }
         manifest_path.write_text(json.dumps(manifest))
@@ -763,7 +763,7 @@ def test_the_command_repeats_the_reform_validation_check_only_for_an_older_build
                     "build_checks": {
                         "schema_version": 1,
                         "build": "populace-us-2024-x",
-                        "command": "tools/certify_build.py",
+                        "command": "tools/verify_build.py",
                         "overrides": ["--allow-incomplete-reform-validation"],
                     },
                 }

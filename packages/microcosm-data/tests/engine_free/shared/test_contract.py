@@ -6805,7 +6805,7 @@ def test_national_line_artifacts_require_the_certification(tmp_path) -> None:
     with pytest.raises(ReleaseContractError) as caught:
         validate_release_dir(release_dir)
     assert any(
-        "release_certification.json is missing while national-line" in line
+        "verification_report.json is missing while national-line" in line
         for line in caught.value.failures
     )
 
@@ -6818,7 +6818,7 @@ def test_national_line_artifacts_require_the_certification(tmp_path) -> None:
     with pytest.raises(ReleaseContractError) as caught:
         validate_release_dir(seam_dir)
     assert any(
-        "release_certification.json is missing while national-line" in line
+        "verification_report.json is missing while national-line" in line
         for line in caught.value.failures
     )
 
@@ -6836,14 +6836,15 @@ def test_national_line_artifacts_require_the_certification(tmp_path) -> None:
     )
 
 
-def test_national_release_id_requires_the_certification() -> None:
+def test_the_national_release_requires_one_record_not_a_named_file() -> None:
+    """The national release requires its build's record, the verification
+    report or an older build's certification; neither is a required file of
+    its own (tracker task 7b · 10)."""
     from microcosm.data.contract import required_release_files
 
     required = required_release_files("microcosm-uk-2024-25-national")
-    assert "release_certification.json" in required
-    assert "release_certification.json" not in required_release_files(
-        "dev-757-rebind-proof"
-    )
+    assert "release_certification.json" not in required
+    assert "verification_report.json" not in required
 
 
 # --- The shared certification record of a UK build (tracker task 7b · 6) ---
@@ -7034,6 +7035,216 @@ def test_a_uk_shared_record_gets_the_uk_content_checks(
 ) -> None:
     national = _write_uk_national_release_dir(tmp_path)
     _write_uk_shared_record(national, mutate)
+
+    failures = _contract_failures(national)
+
+    assert any(expected in failure for failure in failures), failures
+
+
+# --- The verification report of a UK build (tracker task 7b · 10) ---
+
+UK_VERIFICATION_REPORT_FILE = "verification_report.json"
+
+
+def _uk_verification_report(directory: Path) -> dict:
+    """The verification report of the UK national fixture's build, verified
+    for release: the content of the shared record, every national check
+    passed, and the committed UK check file's pinned digests."""
+
+    record = _uk_shared_record(directory)
+    del record["certified"]
+    checks = sorted(
+        contract._UK_GATE_BATTERY_ENTRY_IDS
+        - contract._UK_CERTIFICATION_EXCLUDED_GATE_IDS
+    )
+    return {
+        **record,
+        "kind": "microcosm_verification_report",
+        "groups": {
+            "build": {"mode": "enforce", "verdict": "passed"},
+            "promotion": {"mode": "enforce", "verdict": "no_checks"},
+        },
+        "results": {
+            check_id: {
+                "group": "build",
+                "phase": contract._UK_GATE_BATTERY_ENTRY_GATES[check_id][1],
+                "criticality": "release_blocking",
+                "status": "passed",
+                "statuses": {"release_cut": "passed"},
+            }
+            for check_id in checks
+        },
+        "check_file": {
+            "filename": "gates.json",
+            "sha256": "c" * 64,
+            "gates_manifest_sha256": (contract._UK_GATE_BATTERY_GATES_MANIFEST_SHA256),
+            "policy_sha256": contract._UK_GATE_BATTERY_POLICY_SHA256,
+        },
+    }
+
+
+def _write_uk_verification_report(
+    directory: Path, mutate=None, *, keep_certification: bool = False
+) -> None:
+    """Ship the verification report in place of the fixture's certification,
+    listed in the release manifest under ``verification_report``."""
+
+    report = _uk_verification_report(directory)
+    if mutate is not None:
+        mutate(report)
+    path = directory / UK_VERIFICATION_REPORT_FILE
+    path.write_text(json.dumps(report))
+    manifest_path = directory / "release_manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    if not keep_certification:
+        (directory / UK_RELEASE_CERTIFICATION_FILE).unlink()
+        manifest["artifacts"].pop("release_certification")
+    dataset = manifest["artifacts"][manifest["default_datasets"]["national"]]
+    manifest["artifacts"]["verification_report"] = {
+        "kind": "diagnostics",
+        "path": UK_VERIFICATION_REPORT_FILE,
+        "repo_id": dataset["repo_id"],
+        "sha256": _sha256(path),
+        "role": "verification_report",
+    }
+    manifest_path.write_text(json.dumps(manifest))
+
+
+def test_a_uk_national_release_with_a_verification_report_validates(
+    tmp_path: Path,
+) -> None:
+    national = _write_uk_national_release_dir(tmp_path)
+    _write_uk_verification_report(national)
+
+    assert _contract_failures(national) == []
+
+
+def test_a_release_with_both_records_is_refused(tmp_path: Path) -> None:
+    national = _write_uk_national_release_dir(tmp_path)
+    _write_uk_verification_report(national, keep_certification=True)
+
+    failures = _contract_failures(national)
+
+    assert any(
+        "ships both verification_report.json and release_certification.json" in failure
+        for failure in failures
+    ), failures
+
+
+def test_a_national_release_with_neither_record_is_refused(tmp_path: Path) -> None:
+    national = _write_uk_national_release_dir(tmp_path)
+    (national / UK_RELEASE_CERTIFICATION_FILE).unlink()
+
+    failures = _contract_failures(national)
+
+    assert any(
+        "verification_report.json is missing" in failure for failure in failures
+    ), failures
+
+
+def _run_in_report_mode(report: dict) -> None:
+    report["groups"] = {
+        "build": {"mode": "report", "verdict": "passed"},
+        "promotion": {"mode": "report", "verdict": "no_checks"},
+    }
+
+
+def _fail_one_check(report: dict) -> None:
+    check_id = sorted(report["results"])[0]
+    report["results"][check_id].update(
+        status="failed", statuses={"release_cut": "failed"}
+    )
+    report["groups"]["build"]["verdict"] = "failed"
+
+
+def _drop_one_result(report: dict) -> None:
+    report["results"].pop(sorted(report["results"])[0])
+
+
+def _move_one_check_s_phase(report: dict) -> None:
+    check_id = sorted(report["results"])[0]
+    report["results"][check_id]["phase"] = "not_a_phase"
+
+
+def _report_a_local_check(report: dict) -> None:
+    local = sorted(contract._UK_CERTIFICATION_EXCLUDED_GATE_IDS)[0]
+    report["results"][local] = {
+        "group": "build",
+        "phase": contract._UK_GATE_BATTERY_ENTRY_GATES[local][1],
+        "criticality": "release_blocking",
+        "status": "passed",
+        "statuses": {"release_cut": "passed"},
+    }
+
+
+@pytest.mark.parametrize(
+    ("mutate", "expected"),
+    [
+        (
+            _run_in_report_mode,
+            "groups must show every check group run in enforce mode with none "
+            "failed and every part fully passed",
+        ),
+        (
+            _fail_one_check,
+            "groups must show every check group run in enforce mode with none "
+            "failed and every part fully passed",
+        ),
+        (_drop_one_result, "results must give exactly the UK check file's checks"),
+        (_report_a_local_check, "results must give exactly the UK check file's"),
+        (_move_one_check_s_phase, "the phase the committed check file gives it"),
+        (
+            lambda report: report["check_file"].update(gates_manifest_sha256="0" * 64),
+            "check_file.gates_manifest_sha256 does not match the committed UK "
+            "check file's pin",
+        ),
+        (
+            lambda report: report["check_file"].update(policy_sha256="0" * 64),
+            "check_file.policy_sha256 does not match",
+        ),
+        (
+            lambda report: report["uk"].update(diagnostics_sha256="f" * 64),
+            "verification_report.json uk.diagnostics_sha256 does not match the "
+            "release's calibration_diagnostics.json bytes",
+        ),
+        (
+            lambda report: report["reform_validation"].update(sha256="0" * 64),
+            "does not match verification_report.json reform_validation.sha256",
+        ),
+        (
+            lambda report: report["dataset"].update(sha256="0" * 64),
+            "verification_report.json dataset.sha256 must equal the release "
+            "manifest's national dataset",
+        ),
+        (
+            lambda report: report.update(build="another-build"),
+            "verification_report.json build 'another-build' is not the build",
+        ),
+        (
+            lambda report: report["groups"]["build"].update(verdict="failed"),
+            "groups.build.verdict must be 'passed'",
+        ),
+    ],
+    ids=[
+        "report_mode",
+        "failed_check",
+        "missing_result",
+        "local_check",
+        "phase",
+        "check_file_entries",
+        "check_file_policy",
+        "uk_content",
+        "file_binding",
+        "dataset",
+        "build",
+        "verdict_not_from_results",
+    ],
+)
+def test_a_verification_report_gets_the_check_and_uk_content_checks(
+    tmp_path: Path, mutate, expected: str
+) -> None:
+    national = _write_uk_national_release_dir(tmp_path)
+    _write_uk_verification_report(national, mutate)
 
     failures = _contract_failures(national)
 

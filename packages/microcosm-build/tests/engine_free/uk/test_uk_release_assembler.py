@@ -19,7 +19,7 @@ from microcosm.build.uk_runtime.national_frame import (
     write_uk_national_frame,
 )
 from microcosm.build.uk_runtime.release_certification import (
-    compose_uk_release_certification,
+    compose_uk_verification_report,
 )
 from microcosm.build.uk_runtime.release_identity import UK_NATIONAL_RELEASE_ID
 from microcosm.build.uk_runtime.weight_year import (
@@ -316,11 +316,11 @@ def _build_assembler_inputs(
         "opt_out_reason": "test fixture deliberately disables staging",
     }
 
-    # Certification records the build record's digest, so the record is
+    # Verification records the build record's digest, so the record is
     # written first; the build's commit is the one the diagnostics name.
     build_record_path = tmp_path / "build_record.json"
     build_record_path.write_text(json.dumps(build_record), encoding="utf-8")
-    certification_path = tmp_path / "release_certification.json"
+    report_path = tmp_path / "verification_report.json"
     compose_inputs = {
         **green_certification_inputs,
         "release_id": UK_NATIONAL_RELEASE_ID,
@@ -329,17 +329,17 @@ def _build_assembler_inputs(
         "spine_sha256": sha256(spine),
         "build_record_sha256": sha256(build_record_path),
         "build_commit": _CODE_PIN,
-        "certification_path": certification_path,
+        "report_path": report_path,
     }
-    compose_uk_release_certification(**compose_inputs)
+    compose_uk_verification_report(**compose_inputs)
     out_dir = tmp_path / "releases"
     argv = [
         "--candidate-h5",
         str(candidate),
         "--spine-h5",
         str(spine),
-        "--certification-json",
-        str(certification_path),
+        "--verification-report-json",
+        str(report_path),
         "--build-record-json",
         str(build_record_path),
         "--diagnostics-json",
@@ -362,7 +362,7 @@ def _build_assembler_inputs(
         "candidate": candidate,
         "spine": spine,
         "diagnostics": diagnostics_path,
-        "certification": certification_path,
+        "report": report_path,
         "score": score_path,
         "reform_validation": reform_validation_path,
         "out_dir": out_dir,
@@ -449,7 +449,7 @@ def test_assemble_green_release_dir(assembler_inputs, capsys) -> None:
         driver._DATASET_KEY: "dataset",
         f"{driver._DATASET_KEY}_calibration": "calibration_weights",
         "calibration_diagnostics": "calibration_diagnostics",
-        "release_certification": "release_certification",
+        "verification_report": "verification_report",
         "terminal_gates": "terminal_gates",
         "release_cut_gates": "release_cut_gates",
         "spine_gates": "spine_gates",
@@ -471,14 +471,14 @@ def test_assemble_green_release_dir(assembler_inputs, capsys) -> None:
     assert (
         release_dir / "calibration_diagnostics.json"
     ).read_bytes() == assembler_inputs["diagnostics"].read_bytes()
-    assert (
-        release_dir / "release_certification.json"
-    ).read_bytes() == assembler_inputs["certification"].read_bytes()
-    # The release ships the shared record of this build, listed in the
+    assert (release_dir / "verification_report.json").read_bytes() == assembler_inputs[
+        "report"
+    ].read_bytes()
+    # The release ships the verification report of this build, listed in the
     # release manifest with every other evidence file's kind.
-    record = json.loads((release_dir / "release_certification.json").read_text())
+    record = json.loads((release_dir / "verification_report.json").read_text())
     assert (record["kind"], record["country"], record["release"]) == (
-        "microcosm_release_certification",
+        "microcosm_verification_report",
         "uk",
         UK_NATIONAL_RELEASE_ID,
     )
@@ -486,11 +486,11 @@ def test_assemble_green_release_dir(assembler_inputs, capsys) -> None:
     assert record["build_record"] == {
         "sha256": sha256(assembler_inputs["diagnostics"].parent / "build_record.json")
     }
-    listed = release_manifest["artifacts"]["release_certification"]
+    listed = release_manifest["artifacts"]["verification_report"]
     assert (listed["path"], listed["kind"], listed["sha256"]) == (
-        "release_certification.json",
+        "verification_report.json",
         "diagnostics",
-        sha256(assembler_inputs["certification"]),
+        sha256(assembler_inputs["report"]),
     )
     assert (release_dir / "reform_validation.json").read_bytes() == assembler_inputs[
         "reform_validation"
@@ -647,8 +647,8 @@ def test_assemble_refuses_a_build_whose_progress_uploads_never_arrived(
     assert not release_dir.exists()
     assert not list(assembler_inputs["candidate"].parent.glob("*_calibration.npz"))
 
-    # Certification was given the override too, and its record lists it.
-    _rewrite_certification(assembler_inputs, overrides=["--allow-missing-staging"])
+    # Verification was given the override too, and its report lists it.
+    _rewrite_report(assembler_inputs, overrides=["--allow-missing-staging"])
     assert driver.main([*assembler_inputs["argv"], "--allow-missing-staging"]) == 0
     capsys.readouterr()
     manifest = json.loads((release_dir / "build_manifest.json").read_text())
@@ -662,16 +662,16 @@ def test_assemble_refuses_a_build_whose_progress_uploads_never_arrived(
         pytest.param(["--allow-missing-staging"], [], id="recorded-not-given"),
     ],
 )
-def test_assemble_refuses_a_staging_override_the_certification_did_not_take(
+def test_assemble_refuses_a_staging_override_the_verification_did_not_take(
     assembler_inputs, recorded, given
 ) -> None:
-    """tools/certify_build.py gives certification and assembly the same
-    --allow-missing-staging, so the certification record and the build
+    """tools/verify_build.py gives verification and assembly the same
+    --allow-missing-staging, so the verification report and the build
     manifest's build_checks record list the same overrides; an assembly given
-    other overrides than the record lists is refused, leaving no release."""
-    _rewrite_certification(assembler_inputs, overrides=recorded)
+    other overrides than the report lists is refused, leaving no release."""
+    _rewrite_report(assembler_inputs, overrides=recorded)
 
-    with pytest.raises(SystemExit, match=r"release_certification\.overrides"):
+    with pytest.raises(SystemExit, match=r"verification_report\.overrides"):
         _load_driver_module().main([*assembler_inputs["argv"], *given])
     assert not (assembler_inputs["out_dir"] / UK_NATIONAL_RELEASE_ID).exists()
 
@@ -770,44 +770,69 @@ def test_assemble_refuses_candidate_with_wrong_filename(assembler_inputs) -> Non
         _load_driver_module().main(argv)
 
 
-def _rewrite_certification(assembler_inputs, **fields) -> None:
-    certification = json.loads(assembler_inputs["certification"].read_text())
-    certification.update(fields)
-    assembler_inputs["certification"].write_text(json.dumps(certification))
+def _rewrite_report(assembler_inputs, **fields) -> None:
+    report = json.loads(assembler_inputs["report"].read_text())
+    report.update(fields)
+    assembler_inputs["report"].write_text(json.dumps(report))
 
 
-def test_assemble_refuses_an_uncertified_record(assembler_inputs) -> None:
-    _rewrite_certification(assembler_inputs, certified=False)
-    with pytest.raises(SystemExit, match="certified must be true"):
+@pytest.mark.parametrize(
+    "build_group",
+    [
+        pytest.param({"mode": "enforce", "verdict": "failed"}, id="failed"),
+        pytest.param({"mode": "report", "verdict": "passed"}, id="report-mode"),
+        pytest.param({"mode": "skip", "verdict": "skipped"}, id="skipped"),
+    ],
+)
+def test_assemble_refuses_a_build_not_verified_for_release(
+    assembler_inputs, build_group
+) -> None:
+    """Only a build whose every check group ran in enforce mode with none
+    failed is assembled; a failed, report-mode or skipped build group is
+    refused, leaving no release."""
+    _rewrite_report(
+        assembler_inputs,
+        groups={
+            "build": build_group,
+            "promotion": {"mode": "enforce", "verdict": "no_checks"},
+        },
+    )
+    with pytest.raises(
+        SystemExit, match="every check group run in enforce mode with none failed"
+    ):
         _load_driver_module().main(assembler_inputs["argv"])
+    assert not (assembler_inputs["out_dir"] / UK_NATIONAL_RELEASE_ID).exists()
 
 
-def test_assemble_refuses_a_record_of_the_old_kind(assembler_inputs) -> None:
-    """Certification writes only the shared record now; the assembler takes
-    no other kind."""
-    _rewrite_certification(assembler_inputs, kind="uk_release_certification")
-    with pytest.raises(SystemExit, match=r"release_certification\.kind mismatch"):
+@pytest.mark.parametrize(
+    "kind", ["microcosm_release_certification", "uk_release_certification"]
+)
+def test_assemble_refuses_a_record_of_an_older_kind(assembler_inputs, kind) -> None:
+    """Verification writes only the verification report now; the assembler
+    takes no other kind."""
+    _rewrite_report(assembler_inputs, kind=kind)
+    with pytest.raises(SystemExit, match=r"verification_report\.kind mismatch"):
         _load_driver_module().main(assembler_inputs["argv"])
 
 
 def test_assemble_refuses_a_record_of_another_build(assembler_inputs) -> None:
-    _rewrite_certification(
+    _rewrite_report(
         assembler_inputs,
         build="uk-frs-calibration-attempt-20260901T000000Z-deadbeef",
     )
     with pytest.raises(
         SystemExit,
-        match=r"release_certification\.build vs certified diagnostics\.build\.build_id",
+        match=r"verification_report\.build vs certified diagnostics\.build\.build_id",
     ):
         _load_driver_module().main(assembler_inputs["argv"])
 
 
 def test_assemble_refuses_a_record_built_at_another_commit(assembler_inputs) -> None:
-    _rewrite_certification(assembler_inputs, build_commit="f" * 40)
+    _rewrite_report(assembler_inputs, build_commit="f" * 40)
     with pytest.raises(
         SystemExit,
         match=(
-            r"release_certification\.build_commit vs certified "
+            r"verification_report\.build_commit vs certified "
             r"diagnostics\.build\.code_pin"
         ),
     ):

@@ -26,7 +26,7 @@ from pathlib import Path
 
 import pytest
 
-from microcosm.data import contract, loader
+from microcosm.data import contract, loader, verification_report
 from microcosm.data.contract import ReleaseContractError, validate_release_dir
 from microcosm.data.registry import DEFAULT_VARIANT, REGISTRY
 from microcosm.data.releases_record import (
@@ -206,14 +206,17 @@ def test_golden_manifests_have_the_build_folder_layout(country):
 
 def test_uk_national_golden_is_refused_only_for_the_files_it_omits(tmp_path):
     """``validate_release_dir`` refuses the UK golden for exactly the two
-    required files it omits on purpose: both bind live gate digests
+    files it omits on purpose, the calibration diagnostics and the build's
+    verification report: both bind live check digests
     (docs/release-contract.md, Golden fixtures). The assembler's own tests
     validate a full directory."""
 
-    assert _refusals("uk", tmp_path) == [
-        "required file 'calibration_diagnostics.json' is missing.",
-        "required file 'release_certification.json' is missing.",
-    ]
+    failures = _refusals("uk", tmp_path)
+    assert len(failures) == 2, failures
+    assert failures[0] == "required file 'calibration_diagnostics.json' is missing."
+    assert failures[1].startswith(
+        "required file 'verification_report.json' is missing"
+    ), failures
 
 
 def test_us_national_golden_is_refused_only_for_the_files_it_omits(tmp_path):
@@ -299,6 +302,14 @@ def test_inventory_matches_the_live_contract():
         "reform_validation_file": contract._UK_CERTIFICATION_REFORM_VALIDATION_FILE,
         "gate_battery_phases": list(contract._UK_GATE_BATTERY_PHASES),
     }, REGENERATE
+    assert inventory["verification_report"] == {
+        "file": verification_report.VERIFICATION_REPORT_FILENAME,
+        "schema_version": verification_report.VERIFICATION_REPORT_SCHEMA_VERSION,
+        "kind": verification_report.VERIFICATION_REPORT_KIND,
+        "fields": list(verification_report.VERIFICATION_REPORT_FIELDS),
+        "check_groups": list(verification_report.CHECK_GROUPS),
+        "checks_modes": list(verification_report.CHECKS_MODES),
+    }, REGENERATE
 
 
 def test_inventory_files_are_the_files_the_manifests_ship():
@@ -313,8 +324,11 @@ def test_inventory_files_are_the_files_the_manifests_ship():
     assert directory_files == shipped | {"build_manifest.json", "release_manifest.json"}
     assert set(inventory["required_release_files"]) <= directory_files
     certification = inventory["certification"]
+    # A build verified since tracker task 7b · 10 ships its verification
+    # report in place of the certification, with the same evidence files.
+    assert certification["file"] not in directory_files
     assert {
-        certification["file"],
+        inventory["verification_report"]["file"],
         certification["score_receipt_file"],
         certification["reform_validation_file"],
         *certification["part_evidence_files"].values(),

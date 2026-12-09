@@ -53,12 +53,12 @@
    "sha256": "835fb1bf9e7ae31b5446813f76a8bc2c1fbb5e73d3dad2aae71558102c6988b5",
    "role": "calibration_diagnostics"
   },
-  "release_certification": {
+  "verification_report": {
    "kind": "diagnostics",
-   "path": "release_certification.json",
+   "path": "verification_report.json",
    "repo_id": "policyengine/populace-uk-private",
-   "sha256": "a587dbc0e451e476bc45d2e49898935bcd2f58b52d8805b4710c79ad25615dd9",
-   "role": "release_certification"
+   "sha256": "7a4703d28d9ae215dd45ad99a782229a9ff93cb994de7f4b4644442f02161622",
+   "role": "verification_report"
   },
   "terminal_gates": {
    "kind": "diagnostics",

@@ -41,12 +41,12 @@
     "build_manifest.json",
     "calibration_diagnostics.json",
     "reform_validation.json",
-    "release_certification.json",
     "release_cut_gates.json",
     "release_manifest.json",
     "score_vs_reference.json",
     "spine_gates.json",
-    "terminal_gates.json"
+    "terminal_gates.json",
+    "verification_report.json"
   ],
   "release_id": "microcosm-uk-2024-25-national",
   "release_manifest_schema_version": 1,
@@ -54,8 +54,7 @@
   "required_release_files": [
     "build_manifest.json",
     "release_manifest.json",
-    "calibration_diagnostics.json",
-    "release_certification.json"
+    "calibration_diagnostics.json"
   ],
   "retired_build_fields": [
     "build_id",
@@ -63,5 +62,39 @@
     "cut_tag"
   ],
   "schema_name": "microcosm.release-contract.c1-inventory",
-  "schema_version": 1
+  "schema_version": 1,
+  "verification_report": {
+    "check_groups": [
+      "build",
+      "promotion"
+    ],
+    "checks_modes": [
+      "enforce",
+      "report",
+      "skip"
+    ],
+    "fields": [
+      "schema_version",
+      "kind",
+      "country",
+      "release",
+      "build",
+      "tier",
+      "groups",
+      "dataset",
+      "check_file",
+      "code",
+      "build_commit",
+      "changed_since_build",
+      "build_record",
+      "checks",
+      "results",
+      "reform_validation",
+      "comparison",
+      "overrides"
+    ],
+    "file": "verification_report.json",
+    "kind": "microcosm_verification_report",
+    "schema_version": 1
+  }
 }
