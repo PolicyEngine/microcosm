@@ -111,7 +111,7 @@ Static aging changes two things, as on the national line
     columns by default. `--social-security-factor pooled` instead gives them
     one shared factor over their sum
     ([column groups](static-aging.md#column-groups)): their summed national
-    total grows by the series' growth, and each type's own total does not.
+    total grows by the series' growth, and each type's own total need not.
     The manifest's `settings.social_security_factor` records the choice.
   - **A per-person rate or a price index.** The factor is the index's ratio,
     projected year over 2024.

@@ -25,8 +25,9 @@ projected growth, so the factor absorbs only what demographics did not
 explain. The series' level is never imposed: a column may follow a series
 for a broader concept than its own, as every dollar input on the default AGI
 series does. A column that follows a per-person rate or a price index (CMS
-per-capita spending, CPI-U) gets the index ratio. Unmapped columns carry
-over unchanged.
+per-capita spending, CPI-U) gets the index ratio. Columns in a column group
+share one factor over their sum instead ([column groups](#column-groups)).
+Unmapped columns carry over unchanged.
 
 **Program counts are predictions.** `score_predictions` compares the
 projected frame's counts and totals with an external projection and reports
@@ -493,6 +494,9 @@ Under either method, each year reports:
   and share `None`, with the reason. A projection that names every
   cell the frame's persons hold leaves no one out, and every value is 0.
 - Under the ladder, `bounds`.
+- With column groups, `column_groups` (`ColumnGroupFactor`, one per group):
+  each group's growth, factor, borrowers and pooled totals (see
+  [Column groups](#column-groups)).
 
 No target reaches a person in no demographic cell, so a partial
 projection's fit covers only the persons in its cells: `demographic_fit`,

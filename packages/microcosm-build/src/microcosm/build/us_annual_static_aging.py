@@ -41,7 +41,7 @@ imposed, so a cell's realized count can miss it, within the calibration's fit
 and the ``max_weight_ratio`` cap; under ``aging_method="raking"`` each target
 the year keeps is met to ``margin_tolerance`` or the year fails. It
 then scales each monetary column that follows an engine uprating series by
-one national factor per column:
+one national factor per column, or per column group:
 
 * A column whose series is a national total gets ``growth * base weighted
   total / reweighted total``, where both totals are the column's base-year
@@ -51,6 +51,12 @@ one national factor per column:
   whose weight moves from 1 to 1.1, under growth of 1.2, becomes $109.09, not
   $120. A column with both positive amounts and losses gets two such factors,
   one solved over each sign.
+* On the national line by default (``social_security_factor="pooled"``,
+  :data:`DEFAULT_SOCIAL_SECURITY_FACTORS`), the Social Security columns
+  (:data:`SOCIAL_SECURITY_COLUMNS`) share one such factor, solved over their
+  sum: their summed national total grows by exactly the series' growth, and
+  each type's own total need not. A stored ``social_security`` sum borrows
+  that factor. The local-area line keeps per-column factors unless asked.
 * A column whose series is a per-person rate or a price index gets the
   index's ratio directly.
 
@@ -2017,7 +2023,10 @@ def build_annual_static_aging(
     distance over persons beside its lower bound, the skipped cells, the
     cells whose source counts zero in both years (each keeps the base count),
     the bounds rung under the ladder, household composition
-    (:func:`composition_diagnostics`) and state and county share drift. A
+    (:func:`composition_diagnostics`), state and county share drift, each
+    column group's pooled factor (``column_groups``) and the national totals
+    several columns still follow outside any group
+    (``ungrouped_shared_series``). A
     complete candidate is not a certified release. Existing output
     directories are never reused, including failed attempts. A failure
     preserves its partial artifacts and status receipt.

@@ -95,7 +95,8 @@ cells to within a tolerance (a raking year's own weights among them; an
 Adam year's can miss the cells by more and sit below them); every
 unsupported cell (:attr:`YearProjection.skipped_cells`); its
 zero-source cells; and the persons in no demographic cell
-(:class:`UncoveredPersons`), whom no target reaches. A projection that
+(:class:`UncoveredPersons`), whom no target reaches. Each column group's
+pooled factor is in :attr:`YearProjection.column_groups`. A projection that
 names only some of the frame's cells can fit them (raking, to its
 tolerance) while those persons move freely: the fit covers only the persons in its cells. The KL
 bound comes from unbounded person-level raking
@@ -249,6 +250,8 @@ __all__ = [
     "RATIO_BOUNDS",
     "BoundsRung",
     "CellPooling",
+    "ColumnGroup",
+    "ColumnGroupFactor",
     "DemographicProjection",
     "NestedMargin",
     "PersonDistance",
@@ -1776,7 +1779,14 @@ def static_aging(
             around it, is past float64's largest value or below its
             smallest normal value, and when a pooled cell's targets sum past
             float64's largest value. Each names the cells and the year, and
-            all but the pooled sum are raised before any pooling.
+            all but the pooled sum are raised before any pooling. Also when
+            a column group fails its checks, before any calibration (for
+            example no members, a repeated or unmapped column, a column in
+            two groups, members on different series or on an index, a
+            borrower off the group's series, two groups on one series, or
+            another mapped column on a grouped series), or in a year whose
+            members have both signs while the group has borrowers, are all
+            zero while a borrower holds values, or hold non-finite values.
     """
     if anchor not in ("frame", "projection"):
         raise ValueError(f"anchor must be 'frame' or 'projection', got {anchor!r}.")
