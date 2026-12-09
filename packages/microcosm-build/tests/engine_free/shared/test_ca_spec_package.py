@@ -11,14 +11,14 @@ fact in ``mass_references.json``. Invariants:
   ``record_set_id``, ``product_id``, ``table_id``, ``metadata_request`` and
   the landing-page pid) names that product. ``metadata_url`` is the one
   reviewed metadata endpoint, each series' landing URL is the reviewed page
-  for its own pid, and no other string in a row, read raw or URL-decoded,
-  names a second product.
+  for its own pid, and no other string in a row, read raw or URL-decoded
+  once, names a second product in the cube, table or pid spelling.
 - P1: every reference row in both documents is reference year 2022, as its
   period and as its metadata ``reference_year``.
 - P3: no row names a product id on the forbidden list below, in
   ``metadata_url`` or any of the fields that carry one, and every row records
-  ``p3_status`` "clear"; no string of a row, read raw or URL-decoded, names
-  one either. The list lives here, not under ``build/ca/``,
+  ``p3_status`` "clear"; no string of a row, read the same way, names one
+  either. The list lives here, not under ``build/ca/``,
   because a transport run's ``build-status.json`` records the SHA-256 of each
   JSON resource the package declares, and a stub there would read as frozen.
   Subject code 110402 and the nine patterns have no machine rule or row
@@ -33,10 +33,11 @@ fact in ``mass_references.json``. Invariants:
   of a vintage authority in ``spec/sources.yaml``, which names a vintage.
   Each reference document (the target document's hierarchy and profile at
   every depth), each row, the mass row's hierarchy and each row's selector
-  and metadata hold only reviewed keys. Each selector field is a scalar of
-  its reviewed type and ``dimensions`` a list of names, and every other row
-  field but the metadata and the mass row's hierarchy is a scalar, so a key
-  nested anywhere in a row fails. Observed values live only in Ledger.
+  and metadata hold only reviewed keys. Each selector and row field has its
+  reviewed type (``dimensions`` a list of names, every other field a
+  scalar), and the metadata values and the mass hierarchy's leaves are
+  strings, so a key nested anywhere in a row fails. Observed values live only
+  in Ledger.
 - Parked: every row carries an explicit activation status that is a
   ``requires_`` marker, and the Ledger compiler refuses each one as a
   placeholder. The compiler does not refuse a row with no status, so an
@@ -54,10 +55,17 @@ fact in ``mass_references.json``. Invariants:
   ``reported_cell_support``, which is release_blocking only because the
   loader requires one such entry, and is not_applicable, so it never runs.
 
-These pins hold the package as PR 1 ships it, before activation: every
-reference parked, the donor unpinned, no preregistration resources. PR 2
-replaces them with the frozen-manifest, explicit-active and exact-donor-pin
-assertions; it does not loosen them.
+The snapshot pins among these hold the package as PR 1 ships it, before
+activation:
+- the document and series inventory and the per-series cell counts;
+- the row, selector and metadata key sets, and each field's type;
+- the parked statuses;
+- the donor artifact, stage and vintage-authority values.
+
+PR 2 must replace them with frozen-manifest, explicit-active and
+exact-donor-pin assertions, and must not loosen them. Fanning out references
+means adding a typed entry for each new selector field. P1, P3 and
+value-free stay as they are.
 """
 
 from __future__ import annotations
@@ -210,21 +218,36 @@ MASS_HIERARCHY_KEY_PATHS = frozenset(
         ("target_label",),
     }
 )
-#: The reviewed ``ledger_selector`` keys, the same on every row.
-SELECTOR_KEYS = frozenset(
-    {
-        "source_name",
-        "source_measure_id",
-        "source_concept",
-        "entity_name",
-        "record_set_id",
-        "period_type",
-        "period_value",
-        "geography_level",
-        "geography_vintage",
-        "dimensions",
-    }
-)
+#: The reviewed ``ledger_selector`` keys, the same on every row, and each
+#: one's type. ``dimensions`` is a list of names; nothing else nests.
+SELECTOR_TYPES = {
+    "source_name": str,
+    "source_measure_id": str,
+    "source_concept": str,
+    "entity_name": str,
+    "record_set_id": str,
+    "period_type": str,
+    "period_value": int,
+    "geography_level": str,
+    "geography_vintage": str,
+    "dimensions": list,
+}
+SELECTOR_KEYS = frozenset(SELECTOR_TYPES)
+#: The type of each row field other than the selector, the metadata (whose
+#: values are all strings) and the mass row's hierarchy (whose leaves are).
+ROW_SCALAR_TYPES = {
+    "name": str,
+    "entity": str,
+    "measure": str,
+    "period": int,
+    "period_match_policy": str,
+    "assertion_policy": str,
+    "family": str,
+    "notes": str,
+    "category_id": str,
+    "filter": str,
+    "signed": bool,
+}
 _SERIES_METADATA_KEYS = frozenset(
     {
         "contract_target_id",
@@ -513,6 +536,49 @@ def _product_ids_raw_or_decoded(text: str) -> set[str]:
     return _product_ids(text) | _product_ids(unquote(text))
 
 
+def _row_products(row: Mapping[str, Any]) -> set[str]:
+    """Every product id any string of a row names, read raw or URL-decoded."""
+
+    return {
+        product
+        for text in _nested_strings(row)
+        for product in _product_ids_raw_or_decoded(text)
+    }
+
+
+def _row_shape_problems(row: Mapping[str, Any]) -> list[str]:
+    """How a reference row departs from its reviewed keys and field types."""
+
+    target = row["metadata"]["contract_target_id"]
+    problems = []
+    if set(row) != ROW_KEYS[target]:
+        problems.append("row keys")
+    selector = row["ledger_selector"]
+    if set(selector) != SELECTOR_KEYS:
+        problems.append("selector keys")
+    for key, kind in SELECTOR_TYPES.items():
+        if type(selector.get(key)) is not kind:
+            problems.append(f"selector {key} type")
+    if not all(type(name) is str for name in selector.get("dimensions") or ()):
+        problems.append("selector dimensions members")
+    if set(row["metadata"]) != REVIEWED_METADATA_KEYS[target]:
+        problems.append("metadata keys")
+    if not all(type(text) is str for text in row["metadata"].values()):
+        problems.append("metadata value type")
+    for key in set(row) - {"ledger_selector", "metadata", "hierarchy"}:
+        if type(row[key]) is not ROW_SCALAR_TYPES.get(key):
+            problems.append(f"{key} type")
+    if target == MASS_ROW:
+        hierarchy = row["hierarchy"]
+        if set(_key_paths(hierarchy)) != MASS_HIERARCHY_KEY_PATHS:
+            problems.append("hierarchy keys")
+        for path in MASS_HIERARCHY_KEY_PATHS & set(_key_paths(hierarchy)):
+            leaf = _at(hierarchy, path)
+            if not isinstance(leaf, Mapping) and type(leaf) is not str:
+                problems.append(f"hierarchy {'.'.join(path)} type")
+    return problems
+
+
 def _p3_hits(rows: list[Mapping[str, Any]]) -> list[tuple[str, str, str]]:
     return sorted(
         (str(row.get("name", "")), field, product_id)
@@ -595,8 +661,7 @@ class TestCanadaTransportReferences:
                     assert _product_ids(text) == {product}, (target, field)
             # No other string of the row (notes, series and source_concept
             # among them), read raw or URL-decoded, names a second product.
-            for text in _nested_strings(row):
-                assert _product_ids_raw_or_decoded(text) <= {product}, (target, text)
+            assert _row_products(row) == {product}, target
 
     @pytest.mark.parametrize("name", REFERENCE_FILES)
     def test_p1_every_row_is_reference_year_2022(self, name: str) -> None:
@@ -620,9 +685,7 @@ class TestCanadaTransportReferences:
         for row in rows:
             assert row["metadata"]["p3_status"] == "clear"
             # No string of the row, read raw or URL-decoded, names one.
-            for text in _nested_strings(row):
-                forbidden = _product_ids_raw_or_decoded(text) & P3_FORBIDDEN_PRODUCT_IDS
-                assert not forbidden, (row["name"], text)
+            assert not _row_products(row) & P3_FORBIDDEN_PRODUCT_IDS, row["name"]
         text = " ".join(_nested_strings(_load(name)))
         assert HOLDOUT_IDENTITY not in text
 
@@ -744,27 +807,59 @@ class TestCanadaTransportReferences:
             for part, paths in TARGET_DOCUMENT_KEY_PATHS.items():
                 assert set(_key_paths(document[part])) == paths, part
         for row in _rows(name):
+            # A row-level se or ledger_fact_key, an aggregate_fact_key or
+            # other unreviewed selector key, a key nested in any selector or
+            # row field, or a field of another type fails.
             target = row["metadata"]["contract_target_id"]
-            # A row-level se, expected_member_count or ledger_fact_key fails.
-            assert set(row) == ROW_KEYS[target], target
-            # No aggregate_fact_key, value or other unreviewed selector key.
-            selector = row["ledger_selector"]
-            assert set(selector) == SELECTOR_KEYS, target
-            # Nothing nests inside the selector: each field is a scalar of its
-            # reviewed type and dimensions a list of names.
-            for key in SELECTOR_KEYS - {"dimensions"}:
-                kind = int if key == "period_value" else str
-                assert type(selector[key]) is kind, (target, key)
-            assert type(selector["dimensions"]) is list, target
-            assert all(type(name) is str for name in selector["dimensions"]), target
-            assert set(row["metadata"]) == REVIEWED_METADATA_KEYS[target], target
-            assert all(isinstance(text, str) for text in row["metadata"].values())
-            # Nothing nests in any other row field either.
-            for key in set(row) - {"ledger_selector", "metadata", "hierarchy"}:
-                assert type(row[key]) in {str, int, bool}, (target, key)
-            if target == MASS_ROW:
-                hierarchy = set(_key_paths(row["hierarchy"]))
-                assert hierarchy == MASS_HIERARCHY_KEY_PATHS, target
+            assert _row_shape_problems(row) == [], target
+
+    @pytest.mark.parametrize(
+        ("index", "mutate", "problem"),
+        [
+            (
+                0,
+                lambda row: row["ledger_selector"]["dimensions"].append(
+                    {"harvested_count": 123}
+                ),
+                "selector dimensions members",
+            ),
+            (
+                0,
+                lambda row: row["ledger_selector"].update(period_value="2022"),
+                "selector period_value type",
+            ),
+            (2, lambda row: row.update(filter={"harvested_count": 1}), "filter type"),
+            (0, lambda row: row.update(measure=38929902), "measure type"),
+            (
+                6,
+                lambda row: row["hierarchy"].update(target_label=[38929902]),
+                "hierarchy target_label type",
+            ),
+        ],
+    )
+    def test_row_shape_check_catches_a_nested_or_retyped_field(
+        self, index: int, mutate: Any, problem: str
+    ) -> None:
+        """Round 2's nested selector key, and its kin, fail the shape check."""
+
+        row = copy.deepcopy(_all_rows()[index])
+        assert _row_shape_problems(row) == []
+        mutate(row)
+        assert problem in _row_shape_problems(row)
+
+    @pytest.mark.parametrize("product", ["11100135", "98100001"])
+    def test_row_scan_reads_a_percent_encoded_product_in_notes(
+        self, product: str
+    ) -> None:
+        """Round 2's encoded citation in notes, of a forbidden or any second product."""
+
+        row = copy.deepcopy(_all_rows()[0])
+        own = REVIEWED_PRODUCT_IDS[row["metadata"]["contract_target_id"]]
+        assert _row_products(row) == {own}
+        encoded = "".join(f"%{byte:02X}" for byte in f"{product}01".encode("ascii"))
+        row["notes"] += f" {_LANDING_PAGE}{encoded}"
+        assert not _product_ids(row["notes"]) - {own}
+        assert _row_products(row) == {own, product}
 
     @pytest.mark.parametrize("name", REFERENCE_FILES)
     def test_every_row_is_parked_and_the_compiler_refuses_it(self, name: str) -> None:
