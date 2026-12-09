@@ -280,6 +280,15 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--pay-by-size-post-hoc",
+        action="store_true",
+        help=(
+            "read the pay-by-size fixture with its window stability check (E4) "
+            "as a report, not a stop (T5-ph, post hoc, after the pre-registered "
+            "T5's stop S3; needs --pay-by-size-dir)"
+        ),
+    )
+    parser.add_argument(
         "--abs-check-dir",
         type=Path,
         help=(
@@ -423,6 +432,7 @@ def main(argv: list[str] | None = None) -> int:
         tax_totals_dir=args.tax_totals_dir,
         public_headcount_by_industry_dir=args.public_headcount_by_industry_dir,
         pay_by_size_dir=args.pay_by_size_dir,
+        pay_by_size_post_hoc=args.pay_by_size_post_hoc,
     )
     receipt = built["receipt"]
     print(

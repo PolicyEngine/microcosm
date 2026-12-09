@@ -1087,12 +1087,14 @@ def _table_b(
     window_text=None,
     path_text=None,
     repeat_header=None,
+    repeat_label_at=0,
     title="Alla employees' pay by employer size bandb, United Kingdom, April 2003 - 2015",
 ) -> dict[tuple[int, int], str | float]:
     cells: dict[tuple[int, int], str | float] = {(0, 0): "Table B", (0, 1): title}
 
-    def header(r: int, columns=PERIOD_COLUMNS) -> None:
-        cells[(r, 0)] = "Employer size band"
+    def header(r: int, columns=PERIOD_COLUMNS, label_at=0) -> None:
+        if label_at is not None:
+            cells[(r, label_at)] = "Employer size band"
         for y, c in columns.items():
             if y == drop_period:
                 continue
@@ -1126,7 +1128,7 @@ def _table_b(
         key, y, text = path_text
         cells[(25 + 2 * keys.index(key), PERIOD_COLUMNS[y])] = text
     if repeat_header is not None:
-        header(22, repeat_header)
+        header(22, repeat_header, repeat_label_at)
     cells[(42, 19)] = "Source: Annual Survey of Hours and Earnings, ONS"
     cells[(43, 0)] = "a All employees on adult rates."
     return cells
@@ -1694,3 +1696,263 @@ def test_b8_a_non_member_section_is_refused_like_firm_paybill() -> None:
         uk_firm_paybill_mean_pay(frame, PAYBILL)
     with pytest.raises(ValueError, match="SICSection member names"):
         _groups(frame)
+
+
+# --- T5-ph (post hoc, after S3): E4 a report, condition V, N6, N12 ---
+
+UNSTABLE = {"wiggle": lambda b, y: 0.05 * (y == "2014" and b == "20_49")}
+
+
+def test_t5ph_module_e4_stops_by_default_and_reports_with_the_keyword(tmp_path):
+    folder = _write_fixture(tmp_path / "f", rows=_fixture_rows(**UNSTABLE))
+    with pytest.raises(ValueError, match=r"S3.*E4.*\['20_49'\]"):
+        read_uk_firm_pay_by_size_source(folder)
+    source = read_uk_firm_pay_by_size_source(folder, post_hoc_t5ph=True)
+    assert source.post_hoc == "T5-ph (post hoc, after S3)"
+    assert source.window_unstable == ("20_49",)
+    assert not source.checks["E4"]["holds"]
+    frame = _frame()
+    _, record = uk_firm_pay_by_size_factors(frame, frame, PAYBILL, source)
+    assert record["post_hoc"] == source.post_hoc
+    assert record["window_unstable"] == ["20_49"]
+    assert record["phi_snap"] == 1e-12
+    stable = read_uk_firm_pay_by_size_source(
+        _write_fixture(tmp_path / "s"), post_hoc_t5ph=True
+    )
+    assert stable.window_unstable == ()
+
+
+def test_t5ph_default_record_has_no_post_hoc_keys() -> None:
+    _, _, record = _hand()
+    assert "post_hoc" not in record and "window_unstable" not in record
+    assert record["phi_snap"] == 1e-12
+
+
+def test_t5ph_module_e_check_messages_print_no_value(tmp_path) -> None:
+    rows = _fixture_rows(share={b: 0.8 * v for b, v in SHARE.items()})
+    with pytest.raises(ValueError) as info:
+        read_uk_firm_pay_by_size_source(_write_fixture(tmp_path / "f", rows=rows))
+    assert str(info.value) == "S2: UK firm pay by size check E2 fails."
+
+
+def test_t5ph_tool_e4_is_a_report_on_the_post_hoc_path(tmp_path) -> None:
+    tool = _tool()
+    sheets = _sheets(_table_b(**UNSTABLE))
+    with pytest.raises(tool.StopError, match=r"E4 fails for bands \['20_49'\]") as info:
+        tool.extract(sheets)
+    assert info.value.code == "S3"
+    result = tool.extract(sheets, post_hoc=True)
+    assert result["variant"] == "T5-ph (post hoc, after S3)"
+    assert result["window_unstable"] == ["20_49"]
+    record = tool.write_fixture(tmp_path / "fx", result, "2026-12-09", "cmd")
+    assert record["variant"] == result["variant"]
+    assert record["window_unstable"] == ["20_49"]
+    assert record["checks"]["E4"]["holds"] is False
+    assert "WINDOW-UNSTABLE" in tool.summary(result)
+    source = read_uk_firm_pay_by_size_source(tmp_path / "fx", post_hoc_t5ph=True)
+    assert source.window_unstable == ("20_49",)
+
+
+def test_t5ph_tool_cli(tmp_path, monkeypatch, capsys) -> None:
+    tool = _tool()
+    book = _workbook(tmp_path, _table_b(**UNSTABLE), monkeypatch)
+    base = ["--extract", "--xls", str(book), "--access-date", "2026-12-09"]
+    capsys.readouterr()
+    assert tool.main([*base, "--out", str(tmp_path / "a")]) == 2
+    assert capsys.readouterr().err.startswith("STOP S3 E4")
+    assert not (tmp_path / "a").exists()
+    assert tool.main([*base, "--out", str(tmp_path / "b"), "--post-hoc-t5ph"]) == 0
+    prov = json.loads(
+        (tmp_path / "b" / f"{UK_FIRM_PAY_BY_SIZE_FILE}.provenance.json").read_text()
+    )
+    assert prov["variant"] == "T5-ph (post hoc, after S3)"
+    assert "--post-hoc-t5ph" in prov["command"]
+
+
+def test_n6_a_repeated_header_need_not_carry_the_label() -> None:
+    tool = _tool()
+    result = tool.extract(
+        _sheets(_table_b(repeat_header=PERIOD_COLUMNS, repeat_label_at=None))
+    )
+    assert result["layout"].label_column == 0
+
+
+def test_n6_a_repeated_header_may_not_move_the_label() -> None:
+    tool = _tool()
+    with pytest.raises(tool.StopError, match="X5.*moves"):
+        tool.extract(
+            _sheets(_table_b(repeat_header=PERIOD_COLUMNS, repeat_label_at=18))
+        )
+
+
+def test_n12_a_failed_json_write_leaves_no_file(tmp_path, monkeypatch) -> None:
+    import types
+
+    tool = _tool()
+    book = _workbook(tmp_path, monkeypatch=monkeypatch)
+
+    def refuse(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(tool, "json", types.SimpleNamespace(dumps=refuse))
+    out = tmp_path / "fixture"
+    args = ["--extract", "--xls", str(book), "--access-date", "d", "--out", str(out)]
+    assert tool.main(args) == 2
+    assert list(out.iterdir()) == []
+
+
+def test_t5ph_the_build_argument_needs_the_dir(tmp_path) -> None:
+    with pytest.raises(ValueError, match="pay_by_size_post_hoc needs pay_by_size_dir"):
+        _build(tmp_path, "x", pay_by_size_post_hoc=True)
+    parameter = inspect.signature(build_uk_firm_dataset).parameters[
+        "pay_by_size_post_hoc"
+    ]
+    assert parameter.default is False
+
+
+def test_t5ph_an_unstable_fixture_stops_the_build_without_the_argument(
+    tmp_path, monkeypatch
+) -> None:
+    def refuse(*args, **kwargs):
+        raise AssertionError("the generator ran")
+
+    monkeypatch.setattr(firm_build, "generate_uk_firm_population", refuse)
+    bad = _write_fixture(tmp_path / "u", rows=_fixture_rows(**UNSTABLE))
+    with pytest.raises(ValueError, match="S3"):
+        _build(tmp_path, "b", pay_by_size_dir=bad)
+
+
+@pytest.fixture(scope="module")
+def post_hoc_build(tmp_path_factory):
+    root = tmp_path_factory.mktemp("t5ph")
+    source = _write_fixture(root / "unstable", rows=_fixture_rows(**UNSTABLE))
+    return _build(root, "ph", pay_by_size_dir=source, pay_by_size_post_hoc=True)
+
+
+def test_t5ph_the_build_records_the_variant(post_hoc_build, flag_builds) -> None:
+    receipt = post_hoc_build["receipt"]
+    assert receipt["config"]["pay_by_size_post_hoc"] is True
+    assert receipt[KEY]["post_hoc"] == "T5-ph (post hoc, after S3)"
+    assert receipt[KEY]["window_unstable"] == ["20_49"]
+    _, on, _ = flag_builds
+    assert "pay_by_size_post_hoc" not in on["receipt"]["config"]
+    assert "post_hoc" not in on["receipt"][KEY]
+
+
+def test_t5ph_p7_accepts_the_post_hoc_key_only_on_the_post_hoc_path(
+    post_hoc_build, flag_builds
+) -> None:
+    report = _report_tool()
+    off, on, _ = flag_builds
+    ph = post_hoc_build
+    assert (
+        "config" not in report.p7(off["receipt"], on["receipt"], on["table"])["detail"]
+    )
+    assert "config" in report.p7(off["receipt"], ph["receipt"], ph["table"])["detail"]
+    detail = report.p7(off["receipt"], ph["receipt"], ph["table"], True)["detail"]
+    assert "config" not in detail
+    assert (
+        "config"
+        in report.p7(off["receipt"], on["receipt"], on["table"], True)["detail"]
+    )
+
+
+def _v_inputs(flag_builds, unstable_dir):
+    report = _report_tool()
+    off, _, _ = flag_builds
+    sources = {
+        "pay_by_size": read_uk_firm_pay_by_size_source(
+            unstable_dir, post_hoc_t5ph=True
+        ),
+        "paybill": firm_build.read_uk_firm_paybill_source(RECIPE["paybill_dir"]),
+        "pay_distribution": firm_build.read_uk_firm_pay_distribution_source(
+            RECIPE["pay_distribution_dir"]
+        ),
+        "takeup": firm_build.read_uk_firm_employment_allowance_takeup(
+            RECIPE["employment_allowance_takeup_dir"]
+        ),
+    }
+    table = off["table"]
+    return (
+        report,
+        table,
+        sources,
+        int(off["receipt"]["seed"]),
+        off["receipt"]["uk_firm_employment_allowance_takeup"],
+        report._taxes(table),
+    )
+
+
+def test_t5ph_condition_v_runs_each_single_year_vector(flag_builds, tmp_path) -> None:
+    unstable = _write_fixture(tmp_path / "u", rows=_fixture_rows(**UNSTABLE))
+    report, table, sources, seed, take_ref, tax_ref = _v_inputs(flag_builds, unstable)
+    v = report.condition_v(table, sources, seed, take_ref, tax_ref)
+    assert v["label"] == "T5-ph (post hoc, after S3)"
+    assert list(v["vectors"]) == list(UK_FIRM_PAY_BY_SIZE_WINDOW)
+    source = sources["pay_by_size"]
+    for y, run in v["vectors"].items():
+        assert run["rho"] == {b: source.ratios[b][y] for b in BANDS}
+        assert set(run["T"]) >= {"T1 D on cut A", "T2 ea.mean_per_claimant", "passes"}
+    assert v["holds"] == all(r["T"]["passes"] for r in v["vectors"].values())
+
+
+def test_t5ph_condition_v_fails_if_any_vector_fails(
+    flag_builds, tmp_path, monkeypatch
+) -> None:
+    unstable = _write_fixture(tmp_path / "u", rows=_fixture_rows(**UNSTABLE))
+    report, table, sources, seed, take_ref, tax_ref = _v_inputs(flag_builds, unstable)
+    calls = {"n": 0}
+
+    def lines(*args, **kwargs):
+        calls["n"] += 1
+        ok = calls["n"] != 3
+        return {"T1 D on cut A": {"passes": ok}, "passes": ok}
+
+    monkeypatch.setattr(report, "t_lines", lines)
+    v = report.condition_v(table, sources, seed, take_ref, tax_ref)
+    assert calls["n"] == 5
+    assert v["holds"] is False
+    monkeypatch.setattr(
+        report,
+        "t_lines",
+        lambda *a, **k: {"T1 D on cut A": {"passes": True}, "passes": True},
+    )
+    assert report.condition_v(table, sources, seed, take_ref, tax_ref)["holds"] is True
+
+
+def test_n1_construction_checks_hold_on_the_rule(flag_builds) -> None:
+    report = _report_tool()
+    off, on, _ = flag_builds
+    out = report.construction_checks(
+        off["table"],
+        on["table"],
+        on["receipt"][KEY],
+        float(
+            on["receipt"]["uk_firm_headcount"]["paybill_vs_bpe_employees_x_ashe_mean"]
+        ),
+        float(
+            off["receipt"]["uk_firm_headcount"]["paybill_vs_bpe_employees_x_ashe_mean"]
+        ),
+    )
+    assert out["holds"], out
+
+
+def test_n2_n7_p6_has_the_guard_and_p9_ties_by_key(flag_builds) -> None:
+    report = _report_tool()
+    off, on, source = flag_builds
+    paybill = firm_build.read_uk_firm_paybill_source(RECIPE["paybill_dir"])
+    p6 = report.p6(
+        off["table"],
+        on["table"],
+        on["receipt"][KEY],
+        paybill,
+        off["receipt"],
+        on["receipt"],
+    )
+    assert p6["holds"] and p6["detail"]["guard"]["holds"]
+    taxes = report._taxes(off["table"])
+    assert report.p9(taxes, json.loads(json.dumps(taxes, default=float)))["holds"]
+    moved = json.loads(json.dumps(taxes, default=float))
+    key = next(iter(moved["components"]["levy"]))
+    moved["components"]["levy"][key] = moved["components"]["levy"][key] * (1 + 1e-6)
+    assert report.p9(taxes, moved)["detail"] == [f"components.levy.{key}"]

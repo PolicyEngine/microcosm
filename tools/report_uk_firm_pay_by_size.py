@@ -82,6 +82,7 @@ from microcosm.build.uk_runtime.firm_pay_by_size import (
     UK_FIRM_PAY_BY_SIZE_ASHE_BANDS,
     UK_FIRM_PAY_BY_SIZE_BAND_MAP,
     UK_FIRM_PAY_BY_SIZE_FILE,
+    UK_FIRM_PAY_BY_SIZE_POST_HOC,
     UK_FIRM_PAY_BY_SIZE_PUBLIC_STATUSES,
     UK_FIRM_PAY_BY_SIZE_WINDOW,
     UKFirmPayBySizeSource,
@@ -97,6 +98,9 @@ from microcosm.build.uk_runtime.firm_pay_distribution import (
 from microcosm.build.uk_runtime.firm_paybill import (
     assign_uk_firm_paybill,
     read_uk_firm_paybill_source,
+)
+from microcosm.build.uk_runtime.firm_public_sector import (
+    read_uk_firm_public_sector_source,
 )
 from microcosm.build.uk_runtime.firm_tax_doubles import uk_firm_tax_doubles
 from microcosm.build.uk_runtime.firm_tax_totals import (
@@ -138,6 +142,9 @@ INDUSTRY_DIR = FIXTURES / "firm_public_sector_industry_2025"
 PAYBILL_DIR = REFERENCE_DIRS["paybill_dir"]
 PAY_DISTRIBUTION_DIR = REFERENCE_DIRS["pay_distribution_dir"]
 TAKEUP_DIR = REFERENCE_DIRS["employment_allowance_takeup_dir"]
+PUBLIC_DIR = REFERENCE_DIRS["public_sector_dir"]
+#: N8: ``top_band_table``'s inputs, as T4a's tool reads them.
+TABLE12 = FIXTURES / "firm_attributes_2025" / "ons_legal_status_employment.csv"
 NOTES = Path(
     "/Users/vahid/Library/Application Support/Claude/side-session-notes/"
     "local_4e538c0e-d69f-46ad-b7ff-c0da069d1f20"
@@ -458,7 +465,7 @@ def _dir_sha(folder: Path) -> dict[str, str]:
     return {p.name: sha256_file(p) for p in sorted(folder.iterdir()) if p.is_file()}
 
 
-def read_sources(pay_by_size_dir: Path) -> dict[str, Any]:
+def read_sources(pay_by_size_dir: Path, post_hoc: bool = False) -> dict[str, Any]:
     """The T5 fixture (stop S2/S3 from the reader), paybill, pay distribution
     and take-up sources, each pinned at run time."""
 
@@ -469,7 +476,9 @@ def read_sources(pay_by_size_dir: Path) -> dict[str, Any]:
             "review, section 13)"
         )
     return {
-        "pay_by_size": read_uk_firm_pay_by_size_source(pay_by_size_dir),
+        "pay_by_size": read_uk_firm_pay_by_size_source(
+            pay_by_size_dir, post_hoc_t5ph=post_hoc
+        ),
         "paybill": read_uk_firm_paybill_source(PAYBILL_DIR),
         "pay_distribution": read_uk_firm_pay_distribution_source(PAY_DISTRIBUTION_DIR),
         "takeup": read_uk_firm_employment_allowance_takeup(TAKEUP_DIR),
@@ -888,6 +897,86 @@ def memos(
     return out
 
 
+POST_HOC = UK_FIRM_PAY_BY_SIZE_POST_HOC
+
+
+def condition_v(
+    table: pd.DataFrame,
+    sources: dict[str, Any],
+    seed: int,
+    take_ref: dict,
+    tax_ref: dict,
+) -> dict[str, Any]:
+    """Condition V (T5-ph, post hoc, after S3): T1-T3 under each single-year
+    vector rho^(y)_b = r_b,y, y in W.
+
+    Each run is stage 0's own: k_g recomputed for that vector, the re-capped
+    below-threshold paybill and the re-drawn take-up. T1's D is measured
+    against the vector applied in that run, with the same 2015 jobs shares.
+    These runs gate the outcome only; no build uses them. A vector the
+    module refuses raises S4 (V not evaluable), never a fallback.
+    """
+
+    source = sources["pay_by_size"]
+    runs: dict[str, Any] = {}
+    for y in UK_FIRM_PAY_BY_SIZE_WINDOW:
+        vector = {b: source.ratios[b][y] for b in UK_FIRM_PAY_BY_SIZE_ASHE_BANDS}
+        alt = dataclasses.replace(source, rho=vector)
+        try:
+            phi, _ = uk_firm_pay_by_size_factors(table, table, sources["paybill"], alt)
+        except ValueError as error:
+            raise ValueError(f"S4: condition V not evaluable at {y}: {error}") from None
+        new, take = apply_rule(table, phi, sources, seed)
+        runs[y] = {
+            "rho": vector,
+            "T": t_lines(
+                cut_ratios(table, alt, "A"),
+                cut_ratios(new, alt, "A"),
+                tax_ref,
+                _taxes(new),
+                take_ref,
+                take,
+            ),
+        }
+    return {
+        "label": POST_HOC,
+        "vectors": runs,
+        "holds": all(r["T"]["passes"] for r in runs.values()),
+    }
+
+
+def construction_checks(
+    table: pd.DataFrame,
+    expected: pd.DataFrame,
+    record: dict,
+    guard: float,
+    guard_ref: float,
+) -> dict[str, Any]:
+    """Stage 0's own identities (N1): sealed, and a miss is listed as
+    unexpected, never a stop (P6 and P7 stop at build time)."""
+
+    w = _w(table)
+    pay_ref = table[PAYBILL].to_numpy(np.float64)
+    pay_exp = expected[PAYBILL].to_numpy(np.float64)
+    u = u_mask(table)
+    residual = max((abs(e["residual"]) for e in record["groups"].values()), default=0.0)
+    total = math.fsum(w * pay_exp) / math.fsum(w * pay_ref) - 1.0
+    guard_gap = guard / guard_ref - 1.0
+    out = {
+        "max |group residual|": residual,
+        "total paybill (expected / T4a step) - 1": total,
+        "guard / T4a step guard - 1": guard_gap,
+        "U paybill bit-identical": bool(np.array_equal(pay_ref[u], pay_exp[u])),
+    }
+    out["holds"] = (
+        residual <= TIGHT
+        and abs(total) <= TIGHT
+        and abs(guard_gap) <= TIGHT
+        and out["U paybill bit-identical"]
+    )
+    return out
+
+
 def stage0_seed(seed: int, t4a_builds: Path, sources: dict[str, Any]) -> dict[str, Any]:
     folder = t4a_builds / f"seed{seed}" / "step"
     parquet = folder / "uk_firms.parquet"
@@ -1018,9 +1107,12 @@ def stage0_seed(seed: int, t4a_builds: Path, sources: dict[str, Any]) -> dict[st
         "guard, T4a step": guard_ref,
         "public Q artefacts": public_q_artefacts(expected, d_exp),
         "memos": memos(table, sources, rseed, denominator),
+        "construction": construction_checks(table, expected, record, guard, guard_ref),
         "_expected": expected,
         "_phi": phi,
     }
+    if source.post_hoc is not None:
+        out["V"] = condition_v(table, sources, rseed, take_ref, tax_ref)
     return out
 
 
@@ -1065,10 +1157,28 @@ def stage0_unexpected(
             )
         if abs(s["floor-binding rows"]["delta NIC before EA"]) > FLOOR_NIC_UNEXPECTED:
             items.append(f"seed {seed}: floor-binding rows' |delta NIC| above £0.01bn")
+        c = s["construction"]
+        if not c["holds"]:
+            items.append(f"seed {seed}: a stage 0 construction identity misses: {c}")
+        if "V" in s:
+            for y, run in s["V"]["vectors"].items():
+                failed = [
+                    n
+                    for n, line in run["T"].items()
+                    if n != "passes" and not line["passes"]
+                ]
+                if failed:
+                    items.append(f"seed {seed}: V fails under rho^({y}): {failed}")
+    for b in source.window_unstable:
+        items.append(f"band {b} is window-unstable (E4 above 0.04; {POST_HOC})")
     t = {seed: s["T"]["passes"] for seed, s in seeds.items()}
     if len(set(t.values())) > 1:
         items.append(f"seeds disagree on the T lines: {t}")
     return items
+
+
+def notes_stem(source: UKFirmPayBySizeSource) -> str:
+    return "tier2-T5ph" if source.post_hoc is not None else "tier2-T5"
 
 
 def run_expect(args: argparse.Namespace) -> int:
@@ -1081,7 +1191,7 @@ def run_expect(args: argparse.Namespace) -> int:
         print(f"refused: R7 fails: {json.dumps(rule7)}", file=sys.stderr)
         return 2
     try:
-        sources = read_sources(args.pay_by_size_dir)
+        sources = read_sources(args.pay_by_size_dir, args.post_hoc_t5ph)
     except (FileNotFoundError, ValueError) as error:
         message = str(error)
         code = "S3" if message.startswith("S3") else "S2"
@@ -1103,8 +1213,15 @@ def run_expect(args: argparse.Namespace) -> int:
         per_row[seed] = {"file": path.name, "sha256": sha256_file(path)}
     source = sources["pay_by_size"]
     passes = all(s["T"]["passes"] for s in seeds.values())
+    v_holds = None
+    if source.post_hoc is not None:
+        v_holds = all(s["V"]["holds"] for s in seeds.values())
+        passes = passes and v_holds
     out = {
         "kind": "t5_stage0_expected",
+        "variant": source.post_hoc,
+        "window_unstable": list(source.window_unstable),
+        "V holds on every seed": v_holds,
         "commit": commit,
         "started": started,
         "written": utc_now(),
@@ -1122,15 +1239,27 @@ def run_expect(args: argparse.Namespace) -> int:
     path.write_text(json.dumps(_jsonable(out), indent=1, default=str) + "\n")
     sha = sha256_file(path)
     if args.notes is not None and args.notes.is_dir():
-        shutil.copyfile(path, args.notes / "tier2-T5-expected.json")
+        # N3, N5: the notes copies P5 ties to (``--expected <notes copy>`` works).
+        stem = notes_stem(source)
+        shutil.copyfile(path, args.notes / f"{stem}-expected.json")
+        for entry in per_row.values():
+            shutil.copyfile(
+                args.out / entry["file"], args.notes / f"{stem}-{entry['file']}"
+            )
     print(render_expect(out))
     print(f"expected.json sha256 {sha}, written {out['written']}")
     return 0 if passes else 3
 
 
 def render_expect(out: dict) -> str:
-    lines = ["# T5 stage 0 (sealed expectations)", ""]
+    title = "T5 stage 0 (sealed expectations)"
+    if out.get("variant"):
+        title = f"{out['variant']}: stage 0 (sealed expectations)"
+    lines = [f"# {title}", ""]
     lines.append(f"- commit {out['commit']}; written {out['written']}")
+    if out.get("variant"):
+        lines.append(f"- window-unstable bands: {out['window_unstable']}")
+        lines.append(f"- V holds on every seed: {out['V holds on every seed']}")
     lines.append(f"- rho: {json.dumps(_jsonable(out['rho']))}")
     lines.append(f"- E1-E4: {json.dumps(_jsonable(out['E1-E4']))}")
     lines.append(f"- E5-E7: {json.dumps(_jsonable(out['E5-E7']))}")
@@ -1165,6 +1294,13 @@ def render_expect(out: dict) -> str:
         )
         lines.append(f"- guard {s['guard']:.9f} (T4a step {s['guard, T4a step']:.9f})")
         lines.append(f"- memos: {json.dumps(_jsonable(s['memos']))}")
+        lines.append(f"- construction (N1): {json.dumps(_jsonable(s['construction']))}")
+        if "V" in s:
+            lines.append(f"- V holds: {s['V']['holds']}")
+            for y, run in s["V"]["vectors"].items():
+                for name, line in run["T"].items():
+                    if name != "passes":
+                        lines.append(f"  - V {y} {name}: {json.dumps(_jsonable(line))}")
         lines.append(
             f"- public Q artefacts (OS77): {json.dumps(_jsonable(s['public Q artefacts']))}"
         )
@@ -1176,9 +1312,15 @@ def render_expect(out: dict) -> str:
 # --- builds (section 8) --------------------------------------------------------------
 
 
-def _build(seed: int, out: Path, pay_by_size_dir: Path | None) -> dict[str, Any]:
+def _build(
+    seed: int, out: Path, pay_by_size_dir: Path | None, post_hoc: bool = False
+) -> dict[str, Any]:
     rules = MixDoubleRules()
-    extra = {} if pay_by_size_dir is None else {"pay_by_size_dir": pay_by_size_dir}
+    extra: dict[str, Any] = {}
+    if pay_by_size_dir is not None:
+        extra["pay_by_size_dir"] = pay_by_size_dir
+        if post_hoc:
+            extra["pay_by_size_post_hoc"] = True
     return build_uk_firm_dataset(
         processed_dir=PROCESSED,
         attributes_dir=ATTRIBUTES,
@@ -1202,6 +1344,7 @@ def make_builds(
     commit: str,
     pay_by_size_dir: Path,
     expected: dict[str, Any],
+    post_hoc: bool = False,
 ) -> dict[str, Any]:
     provenance: dict[str, Any] = {
         "commit": commit,
@@ -1218,7 +1361,7 @@ def make_builds(
                 stops.append("expected.json is not older than the build")
                 break
             try:
-                _build(seed, folder, flag)
+                _build(seed, folder, flag, post_hoc)
             except ValueError as error:  # S4: the rule raised
                 stops.append(f"S4: seed {seed} {name}: {error}")
                 print(f"seed {seed} {name}: refused: {error}", file=sys.stderr)
@@ -1394,20 +1537,27 @@ def locus_violations(
 
 
 def _compare_records(
-    mine: Any, theirs: Any, path: str, bad: list[str], exact_ints: bool = True
+    mine: Any,
+    theirs: Any,
+    path: str,
+    bad: list[str],
+    exact_ints: bool = True,
+    tol: float = TIGHT,
 ) -> None:
     if isinstance(mine, dict) and isinstance(theirs, dict):
         if set(mine) != set(theirs):
             bad.append(f"{path}: keys differ")
             return
         for key in mine:
-            _compare_records(mine[key], theirs[key], f"{path}/{key}", bad, exact_ints)
+            _compare_records(
+                mine[key], theirs[key], f"{path}/{key}", bad, exact_ints, tol
+            )
     elif isinstance(mine, list) and isinstance(theirs, list):
         if len(mine) != len(theirs):
             bad.append(f"{path}: lengths differ")
             return
         for i, (a, b) in enumerate(zip(mine, theirs, strict=True)):
-            _compare_records(a, b, f"{path}/{i}", bad, exact_ints)
+            _compare_records(a, b, f"{path}/{i}", bad, exact_ints, tol)
     elif isinstance(mine, bool) or isinstance(theirs, bool):
         if mine != theirs:
             bad.append(path)
@@ -1415,7 +1565,7 @@ def _compare_records(
         if mine != theirs:
             bad.append(path)
     elif isinstance(mine, int | float) and isinstance(theirs, int | float):
-        if not _close(float(mine), float(theirs), TIGHT):
+        if not _close(float(mine), float(theirs), tol):
             bad.append(f"{path}: differs")
     elif mine != theirs:
         bad.append(path)
@@ -1446,14 +1596,17 @@ def p5(
     step: pd.DataFrame,
     s_receipt: dict,
     expected: dict[str, Any],
-    expected_sha: tuple[str, str],
+    expected_sha: tuple[str, str | None, str | None],
     rows: pd.DataFrame,
     tax_step: dict,
     t: dict,
 ) -> dict[str, Any]:
     exp = expected["seeds"][str(seed)]
     detail: dict[str, Any] = {
-        "expected.json sha256 equals the recorded": expected_sha[0] == expected_sha[1]
+        "expected.json sha256 equals the recorded": expected_sha[0] == expected_sha[1],
+        # N3: tied to the notes copy stage 0 wrote and printed.
+        "expected.json sha256 equals the notes copy": expected_sha[0]
+        == expected_sha[2],
     }
     if not rows["firm_id"].equals(step["firm_id"]):
         return {"holds": False, "detail": "per-row file ids differ from step"}
@@ -1475,7 +1628,7 @@ def p5(
     detail["record equals stage 0's"] = bad[:20] or True
     bad = []
     _compare_records(
-        _jsonable(s_receipt.get(TAKEUP)), exp["take-up record"], TAKEUP, bad
+        _jsonable(s_receipt.get(TAKEUP)), exp["take-up record"], TAKEUP, bad, tol=TOL
     )
     detail["take-up record equals stage 0's"] = bad[:20] or True
     bad = _tax_tie(tax_step, exp["tax totals"], TOL)
@@ -1487,7 +1640,14 @@ def p5(
     return {"holds": holds, "detail": detail}
 
 
-def p6(ref: pd.DataFrame, step: pd.DataFrame, record: dict, paybill_source) -> dict:
+def p6(
+    ref: pd.DataFrame,
+    step: pd.DataFrame,
+    record: dict,
+    paybill_source,
+    r_receipt: dict,
+    s_receipt: dict,
+) -> dict:
     w = _w(ref)
     k = k_mask(ref)
     groups = uk_firm_pay_by_size_groups(ref, paybill_source)
@@ -1507,6 +1667,12 @@ def p6(ref: pd.DataFrame, step: pd.DataFrame, record: dict, paybill_source) -> d
     total_r, total_s = math.fsum(w * pr), math.fsum(w * ps)
     ok = _close(total_r, total_s, TIGHT)
     detail["total paybill"] = {"ref": total_r, "step": total_s, "holds": ok}
+    holds &= ok
+    guard = "paybill_vs_bpe_employees_x_ashe_mean"
+    g_r = float(r_receipt["uk_firm_headcount"][guard])
+    g_s = float(s_receipt["uk_firm_headcount"][guard])
+    ok = _close(g_r, g_s, TIGHT)  # N2
+    detail["guard"] = {"ref": g_r, "step": g_s, "holds": ok}
     holds &= ok
     return {"holds": bool(holds), "detail": detail}
 
@@ -1550,7 +1716,9 @@ def _numeric_rel(a: Any, b: Any) -> float | None:
     return 0.0 if a == b else None
 
 
-def p7(r_receipt: dict, s_receipt: dict, step: pd.DataFrame) -> dict[str, Any]:
+def p7(
+    r_receipt: dict, s_receipt: dict, step: pd.DataFrame, post_hoc: bool = False
+) -> dict[str, Any]:
     bad: list[str] = []
     er, es = r_receipt[EA_RECEIPT], s_receipt[EA_RECEIPT]
     for path in _leaf_diffs(er, es):
@@ -1567,7 +1735,14 @@ def p7(r_receipt: dict, s_receipt: dict, step: pd.DataFrame) -> dict[str, Any]:
             bad.append(key)
     cr, cs = dict(r_receipt["config"]), dict(s_receipt["config"])
     flag = cs.pop("pay_by_size", None)
-    if cr != cs or flag is not True or "pay_by_size" in cr:
+    late = cs.pop("pay_by_size_post_hoc", None)
+    if (
+        cr != cs
+        or flag is not True
+        or "pay_by_size" in cr
+        or "pay_by_size_post_hoc" in cr
+        or late is not (True if post_hoc else None)
+    ):
         bad.append("config")
     ir, is_ = dict(r_receipt["inputs"]), dict(s_receipt["inputs"])
     new = is_.pop("pay_by_size", None)
@@ -1684,15 +1859,29 @@ def p8(
 
 
 def p9(tax_ref: dict, t4a_record: dict) -> dict[str, Any]:
+    """``ref``'s tax totals equal T4a ``step``'s, by key, at 1e-9 (N7).
+
+    No absolute escape: a zero total must be zero. ``totals`` and every
+    ``components`` section are tied key by key.
+    """
+
     bad = []
     for key, entry in t4a_record["totals"].items():
-        mine = tax_ref["totals"][key]["value"]
+        mine = tax_ref["totals"].get(key, {}).get("value")
         theirs = entry["value"]
-        if theirs is None:
-            if mine is not None:
-                bad.append(key)
-        elif _rel(mine, theirs) > TOL and abs(mine - theirs) > 1e-6:
-            bad.append(key)
+        if (mine is None) != (theirs is None) or (
+            theirs is not None and _rel(float(mine), float(theirs)) > TOL
+        ):
+            bad.append(f"totals.{key}")
+    for section, values in t4a_record["components"].items():
+        mine_section = tax_ref["components"].get(section)
+        if mine_section is None or set(mine_section) != set(values):
+            bad.append(f"components.{section} (keys)")
+            continue
+        for key, value in values.items():
+            rel = _numeric_rel(mine_section[key], value)
+            if rel is None or rel > TOL:
+                bad.append(f"components.{section}.{key}")
     return {"holds": not bad, "detail": bad}
 
 
@@ -1943,12 +2132,21 @@ def strip_figures(out: dict) -> None:
 
 
 def render(out: dict) -> str:
-    lines = ["# UK firm tier 2 step T5: pay level by employer size", ""]
+    title = "# UK firm tier 2 step T5: pay level by employer size"
+    if out.get("variant"):
+        title += f" ({out['variant']})"
+    lines = [title, ""]
     lines += [
         f"- commit: {out.get('commit')}",
         f"- status: **{out.get('status')}**",
-        "",
     ]
+    if out.get("variant"):
+        lines += [
+            "- the pre-registered T5: not run (S3, E4 at 50_99), final (OS112)",
+            f"- window-unstable bands: {out.get('window_unstable')}",
+            f"- condition V (sealed at stage 0): {out.get('V (sealed at stage 0)')}",
+        ]
+    lines.append("")
     lines += ["## Conditions", "", f"- R7: {out['R7']['holds']}"]
     if not out["R7"]["holds"]:
         lines.append(f"  - {json.dumps(_jsonable(out['R7']))}")
@@ -2101,6 +2299,8 @@ def run_builds(args: argparse.Namespace) -> int:
         )
         return 2
     out: dict[str, Any] = {"commit": commit, "R7": r7(), "P": {}, "stops": []}
+    if args.post_hoc_t5ph:
+        out["variant"] = POST_HOC
     print(f"commit {commit}", file=sys.stderr)
     if not out["R7"]["holds"]:
         out["status"] = "R7 fails"
@@ -2113,6 +2313,13 @@ def run_builds(args: argparse.Namespace) -> int:
         return 2
     expected_sha = sha256_file(expected_path)
     expected = json.loads(expected_path.read_text())
+    stem = "tier2-T5ph" if args.post_hoc_t5ph else "tier2-T5"
+    notes_copy = args.notes / f"{stem}-expected.json" if args.notes else None
+    notes_sha = (
+        sha256_file(notes_copy)
+        if notes_copy is not None and notes_copy.is_file()
+        else None
+    )
     out["stage 0 unexpected"] = list(expected.get("unexpected", []))
     expected_meta = {"sha256": expected_sha, "time": expected["written"]}
     provenance_path = args.builds / "report" / "provenance.json"
@@ -2123,7 +2330,12 @@ def run_builds(args: argparse.Namespace) -> int:
         provenance = json.loads(provenance_path.read_text())
     else:
         made = make_builds(
-            args.builds, args.seeds, commit, args.pay_by_size_dir, expected_meta
+            args.builds,
+            args.seeds,
+            commit,
+            args.pay_by_size_dir,
+            expected_meta,
+            args.post_hoc_t5ph,
         )
         provenance = made["provenance"]
         out["stops"] += made["stops"]
@@ -2141,7 +2353,7 @@ def run_builds(args: argparse.Namespace) -> int:
     if out["stops"]:
         return stop("build stops")
     try:
-        sources = read_sources(args.pay_by_size_dir)
+        sources = read_sources(args.pay_by_size_dir, args.post_hoc_t5ph)
     except (FileNotFoundError, ValueError) as error:
         return stop(f"S2: {error}")
     if sha256_file(args.t4a_results) != T4A_RESULTS_SHA256:
@@ -2229,13 +2441,15 @@ def run_builds(args: argparse.Namespace) -> int:
             step,
             s_receipt,
             expected,
-            (expected_sha, recorded_sha),
+            (expected_sha, recorded_sha, notes_sha),
             run["rows"],
             tax_step,
             t,
         )
-        p["P6"] = p6(ref, step, s_receipt[KEY], sources["paybill"])
-        p["P7"] = p7(r_receipt, s_receipt, step)
+        p["P6"] = p6(
+            ref, step, s_receipt[KEY], sources["paybill"], r_receipt, s_receipt
+        )
+        p["P7"] = p7(r_receipt, s_receipt, step, args.post_hoc_t5ph)
         p8_out = p8(ref, step, d_ref, d_step, s_ref, s_step, exp)
         p["P8"] = p8_out
         if not p8_out["u_holds"]:
@@ -2254,6 +2468,14 @@ def run_builds(args: argparse.Namespace) -> int:
 
     all_hold = all(v["holds"] for p in out["P"].values() for v in p.values())
     if not all_hold:
+        # N11: section 14's stop labels.
+        labels = {"P5": "S8", "P6": "S9", "P7": "S9", "P8": "S9"}
+        for seed, p in out["P"].items():
+            for name, v in p.items():
+                if not v["holds"]:
+                    out["stops"].append(
+                        f"seed {seed}: {labels.get(name, 'not run')} ({name})"
+                    )
         out["status"] = "not run: an R or P condition fails or a stop fired"
         out["exit"] = 2
         strip_figures(out)
@@ -2261,6 +2483,12 @@ def run_builds(args: argparse.Namespace) -> int:
         return 2
 
     # Phase 2: every P holds on every seed; now the figures.
+    top_band_inputs = {
+        "table12": pd.read_csv(
+            TABLE12, dtype={"industry_group": str, "employment_band": str}
+        ),
+        "pins": dict(read_uk_firm_public_sector_source(PUBLIC_DIR).headcount),
+    }
     out["unexpected"] = list(out["stage 0 unexpected"])
     out["taxes"], out["records"], out["figures"], out["T"], out["ranges"] = (
         {},
@@ -2305,6 +2533,12 @@ def run_builds(args: argparse.Namespace) -> int:
         out["coverage"][seed] = {
             "four_way_split": coverage.four_way_split(v),
             "public_split": coverage.public_split(v),
+            "top_band": coverage.top_band_table(
+                v,
+                top_band_inputs["table12"],
+                top_band_inputs["pins"],
+                s_receipt.get("uk_firm_legal_status_counts"),
+            ),
         }
         out["unexpected"] += unexpected_items(seed, f, run["loci"], exp)
         out["unexpected"] += [
@@ -2320,7 +2554,22 @@ def run_builds(args: argparse.Namespace) -> int:
         if len(set(values.values())) > 1:
             out["unexpected"].append(f"seeds disagree on {line}: {values}")
     passed = all(passes.values())
-    out["status"] = "T5 passes, P11 pending" if passed else "T5 fails a class T line"
+    v_holds = expected.get("V holds on every seed")
+    if args.post_hoc_t5ph:
+        out["variant"] = POST_HOC
+        out["V (sealed at stage 0)"] = v_holds
+        out["window_unstable"] = list(source.window_unstable)
+        if v_holds is not True:
+            passed = False
+        out["status"] = (
+            "T5-ph passes (post hoc), P11 pending"
+            if passed
+            else "T5-ph fails (post hoc): a class T line or condition V"
+        )
+    else:
+        out["status"] = (
+            "T5 passes, P11 pending" if passed else "T5 fails a class T line"
+        )
     if set(args.seeds) != set(SEEDS):
         out["status"] += f" (seeds {sorted(args.seeds)}, not the pre-registered 42-44)"
     out["exit"] = 0 if passed else 3
@@ -2334,21 +2583,25 @@ def run_builds(args: argparse.Namespace) -> int:
                     f"seed {seed}: policyengine-uk residual above 1e-6: "
                     f"{e['above 1e-6 (unexpected)']}"
                 )
+        name = "T5-ph" if args.post_hoc_t5ph else "T5"
+        tag = " (post hoc)" if args.post_hoc_t5ph else ""
         if any(e.get("missing") for e in entries):
             out["status"] = (
-                "T5 judged on the doubles; not verified by policyengine-uk on step "
-                f"(F2); class T: {'passes' if passed else 'fails'}"
+                f"{name} judged on the doubles{tag}; not verified by policyengine-uk "
+                f"on step (F2); class T: {'passes' if passed else 'fails'}"
             )
         elif not all(e["holds"] for e in entries):
-            out["status"] = "P11 fails"
+            out["status"] = f"P11 fails ({name})"
             out["exit"] = 2
         elif passed:
             by_hand = any(e["column diff by hand"] for e in entries)
-            out["status"] = "T5 passes" + (
+            out["status"] = f"{name} passes{tag}" + (
                 " (P11 column diff by hand, parent)" if by_hand else ""
             )
         else:
-            out["status"] = "T5 fails a class T line (P11 holds)"
+            out["status"] = (
+                f"{name} fails{tag}: a class T line or condition V (P11 holds)"
+            )
 
     print(_write(out_dir, out))
     return out["exit"]
@@ -2367,6 +2620,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path)
     parser.add_argument("--report-only", action="store_true")
     parser.add_argument("--peuk-check", action="store_true")
+    parser.add_argument(
+        "--post-hoc-t5ph",
+        action="store_true",
+        help="T5-ph (post hoc, after S3): E4 a report; condition V at stage 0",
+    )
     try:
         args = parser.parse_args(argv)
     except SystemExit:

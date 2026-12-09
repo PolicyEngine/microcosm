@@ -359,6 +359,7 @@ def build_uk_firm_dataset(
     tax_totals_dir: str | Path | None = None,
     public_headcount_by_industry_dir: str | Path | None = None,
     pay_by_size_dir: str | Path | None = None,
+    pay_by_size_post_hoc: bool = False,
 ) -> dict[str, Any]:
     """Build the UK firm table and its receipt into ``output_dir``.
 
@@ -509,6 +510,9 @@ def build_uk_firm_dataset(
     are untouched; no row, weight, status or headcount changes. The
     receipt's ``uk_firm_pay_by_size`` records the factors; ``uk_firm_paybill``
     still describes the section-mean paybill before them.
+    ``pay_by_size_post_hoc`` (needs ``pay_by_size_dir``; T5-ph, post hoc,
+    after the pre-registered T5's stop S3) reads the fixture with E4 as a
+    report rather than a stop; the receipt and the record say so.
     Returns ``table`` (the
     validated policyengine-uk firm table), ``receipt`` (the dict written as
     JSON), ``result`` (the ``UKFirmGenerationResult``), ``table_path`` and
@@ -552,6 +556,8 @@ def build_uk_firm_dataset(
         raise ValueError("public_headcount_by_industry_dir needs public_sector_dir.")
     if pay_by_size_dir is not None and paybill_dir is None:
         raise ValueError("pay_by_size_dir needs paybill_dir.")
+    if pay_by_size_post_hoc and pay_by_size_dir is None:
+        raise ValueError("pay_by_size_post_hoc needs pay_by_size_dir.")
     if bpe_section_tail != (bpe_coverage_dir is not None):
         raise ValueError("bpe_section_tail and bpe_coverage_dir go together.")
     if bpe_section_tail and bpe_turnover:
@@ -669,7 +675,9 @@ def build_uk_firm_dataset(
         )
     pay_by_size_source = None
     if pay_by_size_dir is not None:
-        pay_by_size_source = read_uk_firm_pay_by_size_source(pay_by_size_dir)
+        pay_by_size_source = read_uk_firm_pay_by_size_source(
+            pay_by_size_dir, post_hoc_t5ph=pay_by_size_post_hoc
+        )
     sut_source = None
     if sut_input_ratio:
         sut_source = read_uk_firm_sut_source(sut_industry_dir)
@@ -1213,6 +1221,8 @@ def build_uk_firm_dataset(
         receipt["uk_firm_public_headcount_by_industry"] = public_industry_record
     if pay_by_size_record is not None:
         receipt["config"]["pay_by_size"] = True
+        if pay_by_size_post_hoc:
+            receipt["config"]["pay_by_size_post_hoc"] = True
         receipt["inputs"]["pay_by_size"] = {
             pay_by_size_source.file: pay_by_size_source.sha256
         }

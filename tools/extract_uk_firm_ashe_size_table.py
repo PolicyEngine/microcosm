@@ -23,7 +23,10 @@ olefile). It is meant to be run under ``-I``. The reader:
 year header row and its mean and median blocks by label, never by position;
 checks X2-X6 and E1-E3 (stop S2) and the window stability check E4 (stop
 S3); and writes ``ashe_weekly_pay_by_employer_size.csv`` (144 rows) and its
-provenance JSON into ``--out``. A stop prints the rule and any offending
+provenance JSON into ``--out``. With ``--post-hoc-t5ph`` (T5-ph, post hoc,
+after the pre-registered T5's stop S3) E4 is a report, not a stop: bands
+whose window range exceeds 0.04 are labelled "window-unstable" in the
+provenance and the summary. A stop prints the rule and any offending
 cell's text, never a numeric value, and writes nothing. Exit codes are 0
 (written) and 2 (any stop or exception); never 1. It imports only the
 standard library.
@@ -540,7 +543,16 @@ def _row(sheet: Sheet, r: int) -> dict[int, str | float]:
     return {c: v for (rr, c), v in sheet.cells.items() if rr == r}
 
 
-def _header_columns(sheet: Sheet, r: int) -> tuple[dict[str, int], int, int]:
+def _header_columns(
+    sheet: Sheet, r: int, label_column: int | None = None
+) -> tuple[dict[str, int], int, int | None]:
+    """The year columns, the share column and the label column of row ``r``.
+
+    The first header row must carry exactly one "Employer size band" cell. A
+    repeated header (``label_column`` given) need not; if it has one, it must
+    be in ``label_column`` (PA3, N6).
+    """
+
     cells = _row(sheet, r)
     columns: dict[str, int] = {}
     for label in PERIODS:
@@ -566,6 +578,10 @@ def _header_columns(sheet: Sheet, r: int) -> tuple[dict[str, int], int, int]:
     labels = [
         c for c, v in cells.items() if isinstance(v, str) and norm(v) == LABEL_HEADER
     ]
+    if label_column is not None:
+        if labels and labels != [label_column]:
+            raise StopError("S2", f"X5: repeated header row {r} moves {LABEL_HEADER!r}")
+        return columns, shares[0], label_column
     if len(labels) != 1:
         raise StopError(
             "S2", f"X5: {LABEL_HEADER!r} appears {len(labels)} times in row {r}"
@@ -642,7 +658,7 @@ def locate(sheets: list[Sheet]) -> Layout:
             if rr > header_row and _matches(v, LAST)
         }
     ):
-        again, again_share, _ = _header_columns(table_b, r)
+        again, again_share, _ = _header_columns(table_b, r, label_column)
         if again != columns or again_share != share_column:
             raise StopError("S2", f"X4: repeated header row {r} moves a column")
     found = {}
@@ -827,8 +843,15 @@ def memos(values: dict[str, Any], rho: dict[str, float]) -> dict[str, Any]:
     return {"E5": e5, "E6": e6, "E7": e7}
 
 
-def extract(sheets: list[Sheet]) -> dict[str, Any]:
-    """Layout, values, E1-E4 (stops) and E5-E7 (memos); raises ``StopError``."""
+POST_HOC = "T5-ph (post hoc, after S3)"
+
+
+def extract(sheets: list[Sheet], post_hoc: bool = False) -> dict[str, Any]:
+    """Layout, values, E1-E4 (stops) and E5-E7 (memos); raises ``StopError``.
+
+    With ``post_hoc`` (T5-ph) E4 is a report: its failing bands are returned
+    as ``window_unstable`` instead of stopping S3.
+    """
 
     layout = locate(sheets)
     values = extract_values(sheets, layout)
@@ -836,10 +859,12 @@ def extract(sheets: list[Sheet]) -> dict[str, Any]:
     for name in ("E1", "E2", "E3"):
         if not checks[name]["holds"]:
             raise StopError("S2", f"{name} fails")
-    if not checks["E4"]["holds"]:
-        failing = [b for b, v in checks["E4"]["window_range"].items() if v > E4_LIMIT]
+    failing = [b for b, v in checks["E4"]["window_range"].items() if v > E4_LIMIT]
+    if failing and not post_hoc:
         raise StopError("S3", f"E4 fails for bands {failing}")
     return {
+        "variant": POST_HOC if post_hoc else None,
+        "window_unstable": failing if post_hoc else [],
         "layout": layout,
         "values": values,
         "checks": checks,
@@ -912,9 +937,17 @@ def provenance(
     command: str,
 ) -> dict[str, Any]:
     layout = result["layout"]
+    variant = {}
+    if result.get("variant"):
+        variant = {
+            "variant": result["variant"],
+            "window_unstable": result["window_unstable"],
+            "E4": "a report, not a stop (T5-ph, post hoc, after S3)",
+        }
     return {
         "kind": "uk_firm_pay_by_size_fixture",
         "schema_version": 1,
+        **variant,
         "accessed": access_date,
         "extraction_date": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "method": (
@@ -991,14 +1024,29 @@ def write_fixture(
     payload = fixture_csv(rows)
     record = provenance(result, payload, len(rows), access_date, command)
     out.mkdir(parents=True, exist_ok=True)
-    csv_path.write_bytes(payload)
-    json_path.write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n")
+    # Both files go to temporary names first and are renamed only after both
+    # writes succeed; on any failure the temporaries are removed (N12).
+    temps = [out / f".{csv_path.name}.tmp", out / f".{json_path.name}.tmp"]
+    try:
+        temps[0].write_bytes(payload)
+        temps[1].write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n")
+        temps[0].replace(csv_path)
+        temps[1].replace(json_path)
+    except BaseException:
+        for path in temps:
+            path.unlink(missing_ok=True)
+        # Neither file existed before (checked above), so a lone CSV is ours.
+        if csv_path.exists() and not json_path.exists():
+            csv_path.unlink()
+        raise
     return record
 
 
 def summary(result: dict[str, Any]) -> str:
     checks, memo = result["checks"], result["memos"]
-    lines = [
+    unstable = set(result.get("window_unstable", []))
+    lines = [f"{result['variant']}: E4 is a report"] if result.get("variant") else []
+    lines += [
         f"E1 gap/all {checks['E1']['gap_over_all']:.4f} (limit {E1_LIMIT})",
         f"E2 band shares {checks['E2']['band_share_total']:.2f}; all {checks['E2']['all_share']}",
         f"E4 worst window range {checks['E4']['worst']:.4f} (limit {E4_LIMIT})",
@@ -1010,6 +1058,7 @@ def summary(result: dict[str, Any]) -> str:
             f"{memo['E5'][b]['range']:.4f}"
             f"{' VINTAGE-SENSITIVE' if memo['E5'][b]['vintage_sensitive'] else ''}"
             f"  2015p {memo['E7'][b]['rho_2015p']:.4f}  median {memo['E6'][b]}"
+            f"{'  WINDOW-UNSTABLE' if b in unstable else ''}"
         )
     return "\n".join(lines)
 
@@ -1022,6 +1071,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     mode.add_argument("--extract", action="store_true")
     parser.add_argument("--access-date", default=None)
     parser.add_argument("--out", type=Path, default=None)
+    parser.add_argument("--post-hoc-t5ph", action="store_true")
     try:
         args = parser.parse_args(argv)
     except SystemExit:
@@ -1034,7 +1084,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.headers:
             print(headers(sheets))
             return 0
-        result = extract(sheets)
+        result = extract(sheets, post_hoc=args.post_hoc_t5ph)
         given = list(sys.argv[1:] if argv is None else argv)
         command = ".venv/bin/python -I tools/extract_uk_firm_ashe_size_table.py " + (
             shlex.join(

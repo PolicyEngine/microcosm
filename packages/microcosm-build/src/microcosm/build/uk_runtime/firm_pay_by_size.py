@@ -160,6 +160,11 @@ class UKFirmPayBySizeSource:
     checks: Mapping[str, Any]
     file: str
     sha256: str
+    #: T5-ph only (post hoc, after S3): the label, and the bands whose window
+    #: range exceeds E4's limit ("window-unstable"); ``None`` and ``()`` on the
+    #: pre-registered path, where E4 stops.
+    post_hoc: str | None = None
+    window_unstable: tuple[str, ...] = ()
 
 
 def _number(text: str, where: str) -> float:
@@ -268,8 +273,16 @@ def uk_firm_pay_by_size_reports(source: UKFirmPayBySizeSource) -> dict[str, Any]
     return {"E5": e5, "E6": e6, "E7": e7}
 
 
-def read_uk_firm_pay_by_size_source(path: str | Path) -> UKFirmPayBySizeSource:
+UK_FIRM_PAY_BY_SIZE_POST_HOC = "T5-ph (post hoc, after S3)"
+
+
+def read_uk_firm_pay_by_size_source(
+    path: str | Path, *, post_hoc_t5ph: bool = False
+) -> UKFirmPayBySizeSource:
     """Read the fixture from a directory or the CSV itself; E1-E4 recomputed.
+
+    With ``post_hoc_t5ph`` (T5-ph, post hoc, after S3) E4 is a report, not a
+    stop: the source carries the label and the window-unstable bands.
 
     Raises ``ValueError`` (the message names S2 or, for E4, S3) unless the
     file has exactly the 144 rows (mean x 8 rows x 16 periods, median x 8 x
@@ -354,11 +367,17 @@ def read_uk_firm_pay_by_size_source(path: str | Path) -> UKFirmPayBySizeSource:
     checks = uk_firm_pay_by_size_checks(means, shares, all_share)
     for name in ("E1", "E2", "E3"):
         if not checks[name]["holds"]:
-            raise ValueError(
-                f"S2: UK firm pay by size check {name} fails: {checks[name]}"
-            )
-    if not checks["E4"]["holds"]:
-        raise ValueError(f"S3: UK firm pay by size check E4 fails: {checks['E4']}")
+            # Names only, never values (N10).
+            raise ValueError(f"S2: UK firm pay by size check {name} fails.")
+    unstable = tuple(
+        b
+        for b in UK_FIRM_PAY_BY_SIZE_ASHE_BANDS
+        if checks["E4"]["window_range"][b] > UK_FIRM_PAY_BY_SIZE_E4_LIMIT
+    )
+    if not checks["E4"]["holds"] and not post_hoc_t5ph:
+        raise ValueError(
+            f"S3: UK firm pay by size check E4 fails for bands {list(unstable)}."
+        )
     ratios = {
         b: MappingProxyType(
             {
@@ -379,6 +398,8 @@ def read_uk_firm_pay_by_size_source(path: str | Path) -> UKFirmPayBySizeSource:
         checks=MappingProxyType(checks),
         file=path.name,
         sha256=hashlib.sha256(payload).hexdigest(),
+        post_hoc=UK_FIRM_PAY_BY_SIZE_POST_HOC if post_hoc_t5ph else None,
+        window_unstable=unstable if post_hoc_t5ph else (),
     )
 
 
@@ -553,11 +574,15 @@ def uk_firm_pay_by_size_factors(
         "u_rows": int(np.count_nonzero(public)),
         "u": "untouched",
         **extremes,
+        "phi_snap": _PHI_SNAP,
         "draws": "none",
         "weights": "unchanged",
         "headcounts": "unchanged",
         "targets": "none added",
     }
+    if source.post_hoc is not None:
+        record["post_hoc"] = source.post_hoc
+        record["window_unstable"] = list(source.window_unstable)
     return phi, record
 
 
