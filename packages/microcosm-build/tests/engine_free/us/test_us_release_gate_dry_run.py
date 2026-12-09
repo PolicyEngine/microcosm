@@ -1845,8 +1845,8 @@ def test_dry_run_fails_on_a_qrf_tail_receipt_out_of_force(
                         "reason": "lapsed decision",
                         "approved_by": "reviewer-handle",
                         "adjudication": "PolicyEngine/microcosm#481",
-                        "approved_on": "2026-06-01",
-                        "expires_on": "2026-12-09",
+                        "approved_on": "2025-01-01",
+                        "expires_on": "2025-06-30",
                     }
                 },
             }
@@ -1888,7 +1888,9 @@ def test_dry_run_fails_on_a_qrf_tail_receipt_out_of_force(
             early_terminal_gate_failures=[],
             pre_solve_gates={},
             input_mass_reference_gate=None,
-            degenerate_input_gate=GateResult(name="degenerate_input_signal", passed=True),
+            degenerate_input_gate=GateResult(
+                name="degenerate_input_signal", passed=True
+            ),
             ecps_parity_gate=GateResult(name="parity", passed=True),
             support_fixed=True,
         )
@@ -1901,7 +1903,7 @@ def test_dry_run_fails_on_a_qrf_tail_receipt_out_of_force(
         for line in tail.failures
         if line.startswith(builder.US_QRF_TAIL_RECEIPT_PREFIX)
     ]
-    assert "estate_income (expires_on 2026-12-09" in receipt_line
+    assert "estate_income (expires_on 2025-06-30" in receipt_line
     assert receipt_line in tail.details["release_lines_at_base_weights"]
 
 
@@ -2017,9 +2019,7 @@ def test_wrapper_reads_a_supervisor_config(wrapper) -> None:
     ]
     # The release reads the committed QRF tail exception list, so the
     # wrapper no longer offers a per-run file to replace.
-    assert "--qrf-tail-concentration-exclusions" not in dict(
-        wrapper._OVERRIDABLE_FLAGS
-    )
+    assert "--qrf-tail-concentration-exclusions" not in dict(wrapper._OVERRIDABLE_FLAGS)
     argv = wrapper.build_release_argv(
         release_argv,
         json_out=Path("gates.json"),

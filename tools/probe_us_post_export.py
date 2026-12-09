@@ -3541,8 +3541,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--qrf-tail-register",
         type=Path,
         default=None,
-        help="the build's --qrf-tail-concentration-exclusions JSON (default: "
-        "the reference qrf_tail_concentration.json's reviewed exclusions)",
+        help="a QRF tail-concentration exception list in the committed layout "
+        "(us/qrf_tail_concentration_reviewed_exclusions.json); its entries in "
+        "force today are graded (default: the reference "
+        "qrf_tail_concentration.json's reviewed exclusions)",
     )
     parser.add_argument("--release-id", default=None)
     parser.add_argument(
@@ -3612,8 +3614,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     register = None
     if args.qrf_tail_register is not None:
-        register = load_builder()._load_qrf_tail_concentration_exclusions(
-            args.qrf_tail_register
+        builder = load_builder()
+        register = dict(
+            builder.qrf_tail_exceptions_in_force(
+                builder.load_qrf_tail_exception_list(args.qrf_tail_register)
+            ).reasons
         )
     # As certification: pooled scoring unless MICROCOSM_POST_EXPORT_WORKERS
     # says serial; a bad setting, or a machine too small for one worker,

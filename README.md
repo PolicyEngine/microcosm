@@ -338,11 +338,10 @@ uv run python tools/dry_run_us_release_gates.py \
   --release-config run/release-config.json \
   --json-out run/dry-run-gates.json
 
-# A new base, or a candidate register, against that same config:
+# A new base against that same config:
 uv run python tools/dry_run_us_release_gates.py \
   --release-config run/release-config.json \
   --base-h5 base-out/base_populace_us_2024_puf_support.h5 \
-  --qrf-tail-concentration-exclusions candidate_register.json \
   --json-out dry-run-gates.json
 
 # Or the release command itself, with one flag added:
@@ -364,13 +363,14 @@ caches the release uses. A refusal before the stop point becomes the report's
 certain failure. A crash while grading is reported as the dry run's own error,
 never as a release refusal. The checks:
 
-- **`qrf_tail_register`** covers every QRF output and every register entry. It
+- **`qrf_tail_register`** covers every QRF output and every entry in force
+  in the committed QRF tail exception list. It
   reports each one's release class at base weights (`over`, `at_or_under`,
   `thin`, `dense`, `absent`, `non_numeric` or `not_qrf_output`), the verdict
   that class gives (`used`, `stale`, `unused`, `unwaived`, `waived` or, under
   `--evidence-release`, `owned`), and every verdict the solve could still
-  reach. A register file that does not load is a certain failure here: the
-  release reads it only at its terminal gates. Under `--evidence-release` it
+  reach. An entry out of force, and a list that does not load, are certain
+  failures here: the release reads the list only at its terminal gates. Under `--evidence-release` it
   is AT-RISK when an owner matches the build's degraded-mode line, because
   with other terminal failures on record an evidence certification ships it.
 - **`export_input_mass`** runs the export input-mass gate with the staged
@@ -824,7 +824,7 @@ fiscal-refresh tool therefore binds the verdicts of the checks it runs after
 writing the H5 as manifest artifacts: `input_coverage.json`,
 `input_mass_parity.json`, `qrf_tail_concentration.json`,
 `reform_coverage_smoke.json` and `stored_inputs.json`. Both manifests also
-record the per-run QRF tail register (`qrf_tail_register`), the export-mass
+record the QRF tail exception list the check read (`qrf_tail_register`), the export-mass
 reference and the stored-input verdict (`stored_inputs`), so a waiver ships
 with the release it waives, and a `gate_evidence` block that says of each
 verdict whether it is bound, skipped by flag or never evaluated. A
@@ -835,8 +835,12 @@ as manifest artifacts (microcosm#1074).
 The QRF tail gate checks a sparse QRF output only when it has 500 or more
 carriers, the records with positive weighted absolute mass, and reports one
 with fewer as thin. It fails a checked column whose top 100 records carry
-more than 75% of its weighted absolute mass, unless the run's register
-(`--qrf-tail-concentration-exclusions`) lists the column with a reason. That
+more than 75% of its weighted absolute mass, unless the committed exception
+list `us/qrf_tail_concentration_reviewed_exclusions.json` holds an approval
+receipt for the column that is in force: a reason, who approved it, the
+decision it rests on, the approval date and the expiry date, in the layout of
+the UK exception lists. An entry the check no longer needs, and an entry
+expired or not yet in force, fails the check (microcosm#1585 item 11). That
 test cannot see one record carrying a fifth of a column: in #1259's seed-0
 rerun of the #1251 chain, one tax unit of weight 644.7 carried 21.7% of line
 32's weighted absolute mass at initial weights, while the top 100 of its

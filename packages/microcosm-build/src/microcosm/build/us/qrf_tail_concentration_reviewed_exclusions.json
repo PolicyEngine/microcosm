@@ -1,0 +1,5 @@
+{
+  "schema_version": 2,
+  "description": "Reviewed exceptions for the US national release's QRF tail-concentration check (us_national_qrf_tail_concentration; microcosm#462, microcosm#1585 item 11). The check fails a sparse QRF-imputed column whose top 100 records carry more than 75% of its weighted mass at base (pre-calibration) weights. A concentrated column passes only while an entry here is in force: each entry is a complete approval receipt (reason, approved_by, adjudication, approved_on, expires_on). The entries must match the concentrated columns exactly: an entry for a column that is no longer concentrated, or that the check did not measure, fails the check. An expired entry, or one whose approved_on is still ahead, fails the check until the decision is renewed or the entry removed. Replaces the per-run --qrf-tail-concentration-exclusions file; starts empty, because the 2026-11-27 national build passed the check with none.",
+  "exclusions": {}
+}

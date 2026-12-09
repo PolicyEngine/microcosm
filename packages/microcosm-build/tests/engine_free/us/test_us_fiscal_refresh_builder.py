@@ -19889,7 +19889,7 @@ def test_qrf_tail_gate_decides_at_base_weights_and_reports_final_weights(
     assert register_failures == []
     assert failures == []
     payload = json.loads((tmp_path / "qrf_tail_concentration.json").read_text())
-    assert payload["schema_version"] == 2
+    assert payload["schema_version"] == 3
     assert payload["weight_basis"] == "base"
     assert payload["tail_concentration"]["passed"] is True
     assert payload["tail_concentration"]["details"]["top_share"][

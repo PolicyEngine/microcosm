@@ -98,7 +98,7 @@ All machine locations come from the settings file:
 | `STORAGE`, `EDU` | Processed ASEC/PUF/ACS inputs and the pooled years' three ASEC Census person archives (see "ASEC pool") |
 | `FEED`, `LADDER`, `SSI`, `SCF` | Pinned Ledger feed, block ladder, SSI prior basis and SCF summary extract |
 | `AGENT_SECRET` | Credential helper executable used by the release wrapper |
-| `EXPORT_MASS_REF_H5`, `QRF_TAIL_EXCLUSIONS` | Export-mass reference and optional tail exclusion register |
+| `EXPORT_MASS_REF_H5` | Export-mass reference |
 
 Choose a pushed `COMMIT`; the example deliberately leaves it empty, and run
 the driver from a checkout of it: the driver loads itself and its helpers
@@ -131,8 +131,8 @@ Its settings:
 The run:
 
 - hashes only the base H5 it samples and the release's own inputs (the
-  Ledger feed, the SSI prior basis, the SCF extract, and the QRF tail register
-  and export-mass reference when set), not the base stage's raw inputs;
+  Ledger feed, the SSI prior basis, the SCF extract, and the export-mass
+  reference when set), not the base stage's raw inputs;
 - needs, at the build commit, `tools/sample_us_base_households.py` declaring
   `--base`, `--fraction`, `--seed` and `--out`, and a release parser that
   declares `--sample-receipt`;
@@ -482,8 +482,9 @@ settings, batch size 2000 and export-mass reference from the published run.
 Those are operator settings, not a new waiver. It no longer sets the d490 tail
 register: since 17 November 2026 the release decides the QRF tail gate at base
 (pre-calibration) weights, so a register measured at final weights would read
-as stale. Pass `QRF_TAIL_EXCLUSIONS` only for a register measured at base
-weights on the base that ships. The driver permits
+as stale. The release now reads its QRF tail exceptions from the committed
+`us/qrf_tail_concentration_reviewed_exclusions.json`, and the driver passes no
+per-run file (microcosm#1585 item 11). The driver permits
 `--dense-default-dataset` only with `DENSE_RELEASE_D122=1`, and refuses the
 release-defeating, selection, evidence, exact-k, staging and driver-owned
 overrides listed in `refuse_bad_release_args`, including `--flag=value` forms.
@@ -694,7 +695,9 @@ The following preserves the argv order and values in the historical
 variables. `W` is that run's build worktree, `RUN` its run directory,
 `QRF_TAIL_EXCLUSIONS` its `qrf_tail_exclusions_routea_d490_20260930.json`, and
 `EXPORT_MASS_REF_H5` its `populace_us_2024.h5` reference. Its config environment
-was `PYTHONUNBUFFERED=1`.
+was `PYTHONUNBUFFERED=1`. Today's release tool no longer takes
+`--qrf-tail-concentration-exclusions` (it reads the committed exception list,
+microcosm#1585 item 11), so a rerun of this argv drops that option.
 
 ```bash
 RID=populace-us-2024-0fb05b6-4b57d15a287c-20260930T150401Z

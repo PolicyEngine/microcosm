@@ -622,7 +622,7 @@ def _stage_attributable_concentration_failures(
     stage-caused pathology (a broadcast or a bad transfer concentrating
     mass). Concentration the frame already carried BEFORE the stage is
     owned by the release-side gate, which measures the calibrated artifact
-    and has its own reviewed per-run register. Over-threshold membership
+    and has its own committed exception list. Over-threshold membership
     comes from the production gate on the post frame; the pre/post shares
     come from the raw measurement so thin pre-stage columns compare
     truthfully. Per-column receipts (shares, carriers, distinct values —

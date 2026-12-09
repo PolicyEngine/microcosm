@@ -24,17 +24,16 @@ Examples::
         --release-config run/release-config.json \\
         --json-out run/dry-run-gates.json
 
-    # A new base or a candidate register against the same config:
+    # A new base against the same config:
     uv run python tools/dry_run_us_release_gates.py \\
         --release-config run/release-config.json \\
         --base-h5 base-out/base_populace_us_2024_puf_support.h5 \\
-        --qrf-tail-concentration-exclusions candidate_register.json \\
         --json-out dry-run-gates.json
 
     # Or the release arguments themselves, after "--":
     uv run python tools/dry_run_us_release_gates.py --json-out gates.json -- \\
         --base-h5 base.h5 --ledger-facts facts.jsonl --out release \\
-        --dense-default-dataset --qrf-tail-concentration-exclusions register.json
+        --dense-default-dataset
 
 Exit code: 1 on any certain failure, 2 on AT-RISK only, 0 clean, and 64 when
 the release tool wrote no report because its arguments did not parse or its
@@ -73,10 +72,6 @@ _EXIT_NO_REPORT = 64
 #: Release flags this wrapper can replace in a saved config, and why.
 _OVERRIDABLE_FLAGS: tuple[tuple[str, str], ...] = (
     ("--base-h5", "Grade this base H5 instead of the config's."),
-    (
-        "--qrf-tail-concentration-exclusions",
-        "Grade this QRF tail register instead of the config's.",
-    ),
     (
         "--release-id",
         "Use this release id (the dry run refuses a certified one, as the "

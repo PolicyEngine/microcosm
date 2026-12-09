@@ -333,7 +333,8 @@ def tail_register_verdict(
 
     Args:
         tail_class: The column's class under the release's tail gate.
-        in_register: Whether the per-run register names the column.
+        in_register: Whether an entry in force in the exception list names
+            the column.
         allow_concentration: ``--allow-qrf-tail-concentration``.
         evidence_owned: ``--evidence-release`` with an owner pattern matching
             this column's ``QRF tail concentration failed:`` line.
@@ -740,9 +741,10 @@ def qrf_tail_register_check(
     margins: DryRunMargins,
     allow_concentration: bool,
     register_source: Mapping[str, Any],
+    receipt_failures: Sequence[str] = (),
     evidence_owner: Callable[[str], str | None] | None = None,
 ) -> CheckResult:
-    """The per-run QRF tail register against the staged frame at base weights.
+    """The QRF tail exception list against the staged frame at base weights.
 
     Every QRF output and every register entry is graded. Rows carry the base
     class, the classes and verdicts the margins allow, and the measured
@@ -752,7 +754,8 @@ def qrf_tail_register_check(
 
     Args:
         qrf_outputs: ``_qrf_imputed_source_outputs()``.
-        register: The loaded per-run register (column -> reason).
+        register: The committed exception list's entries in force
+            (column -> reason).
         surface: The surface dict from ``_qrf_tail_concentration_gate``, which
             must carry ``nonzero_shares`` and ``nonzero_records``. Its
             ``single_record_concentration`` block, when present, gives each
@@ -764,7 +767,10 @@ def qrf_tail_register_check(
         support_fixed: True on the full-pool path.
         margins: The stated bounds.
         allow_concentration: ``--allow-qrf-tail-concentration``.
-        register_source: The register's path, sha256 and entry count.
+        register_source: The list's name, sha256 and entry count.
+        receipt_failures: The release's lines for entries out of force
+            (expired or not yet approved); each is a certain refusal, whatever
+            the solve does.
         evidence_owner: Under ``--evidence-release``, the owner (or ``None``) of
             a column's ``QRF tail concentration failed:`` line; ``None`` outside
             the evidence tier. The register-mismatch line is never ownable.
@@ -831,10 +837,13 @@ def qrf_tail_register_check(
             )
         )
 
-    failures = tuple(
-        _tail_line(row, gate, margins, support_fixed=support_fixed)
-        for row in rows
-        if row.status == "FAIL"
+    failures = (
+        *(
+            _tail_line(row, gate, margins, support_fixed=support_fixed)
+            for row in rows
+            if row.status == "FAIL"
+        ),
+        *receipt_failures,
     )
     at_risks = tuple(
         _tail_line(row, gate, margins, support_fixed=support_fixed)
@@ -889,9 +898,10 @@ def qrf_tail_register_unloadable_check(
     *,
     evidence_owner: str | None = None,
 ) -> CheckResult:
-    """The QRF tail register does not load.
+    """The QRF tail exception list does not load.
 
-    The release reads ``--qrf-tail-concentration-exclusions`` only at its
+    The release reads the committed list
+    (``us/qrf_tail_concentration_reviewed_exclusions.json``) only at its
     terminal gates, after target materialization and the solve
     (``_record_qrf_tail_concentration_gate``). On a certified build it fails
     there: a certain refusal. Under ``--evidence-release`` it refuses only when
@@ -906,7 +916,8 @@ def qrf_tail_register_unloadable_check(
             name="qrf_tail_register",
             status="AT_RISK",
             summary=(
-                "the per-run register does not load; under --evidence-release "
+                "the QRF tail exception list does not load; under "
+                "--evidence-release "
                 "the release refuses it or ships it as an owned failure, "
                 "depending on the other terminal failures"
             ),
@@ -916,8 +927,8 @@ def qrf_tail_register_unloadable_check(
                 "solve. With no other terminal failure on record it refuses the "
                 "run there; otherwise it records a 'QRF tail concentration "
                 f"failed: evaluation error' line, which {evidence_owner} owns, "
-                "and the evidence tier ships it. Fix the file (a JSON object of "
-                "column -> non-empty reason).",
+                "and the evidence tier ships it. Fix the list (schema 2: one "
+                "complete approval receipt per column).",
             ),
             details={
                 "register": dict(register_source),
@@ -928,7 +939,8 @@ def qrf_tail_register_unloadable_check(
         name="qrf_tail_register",
         status="FAIL",
         summary=(
-            "the per-run register does not load; the release reads it only "
+            "the QRF tail exception list does not load; the release reads "
+            "it only "
             "after the solve and fails there"
         ),
         failures=(

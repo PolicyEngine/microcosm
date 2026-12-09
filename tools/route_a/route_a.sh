@@ -206,11 +206,9 @@ BASE_LEDGER_FACTS=${BASE_LEDGER_FACTS:-$FEED}
 BASE_LEDGER_FACTS_SHA=${BASE_LEDGER_FACTS_SHA:-$FEED_SHA}
 # d713 (Max 2026-10-03): the next certified build uses the Connecticut-fixed ladder from microcosm#1072
 # (CT blocks get planning-region CBSAs; only cbsa_code differs from 7ba39b95). The published 4b57d15a2 release used 7ba39b95.
-# QRF tail-concentration exclusion register. Empty by default since 2026-09-23:
-# the Build P register was measured on another lineage and cannot match a
-# whole-base export (route A pre-mortem); a route-A register must be measured
-# on the export that ships. Set QRF_TAIL_EXCLUSIONS to pass one.
-TAIL=${QRF_TAIL_EXCLUSIONS-}
+# The release reads its QRF tail-concentration exceptions from the committed
+# us/qrf_tail_concentration_reviewed_exclusions.json (microcosm#1585 item 11);
+# the driver passes no per-run file.
 SSI_SHA=25fe8af50a99d717f3408b2de7f0849d2307d4f05b1a7d55d2703999002fff0a
 # The pooled ASEC years are main's default pool, income years 2023-2025 (ASEC
 # 2024-2026; asec_sources.ASEC_DEFAULT_POOL_INCOME_YEARS), from d2603 (Max,
@@ -236,7 +234,7 @@ BASE_FLAGS="--stage --checkpoint-dir --asec-h5 --asec-h5-sha256 --puf-h5 --puf-s
 # block_v1 passes two more flags. Checking them only then keeps a legacy build
 # of a commit from before #1047 free of a blocker.
 [ "$LOCATION_RULE" = block_v1 ] && BASE_FLAGS="$BASE_FLAGS --location-rule --location-seed"
-RELEASE_FLAGS="--base-h5 --ledger-facts --ledger-facts-sha256 --qrf-tail-concentration-exclusions --ssi-take-up-prior-weight-basis --ssi-take-up-prior-weight-basis-sha256 --scf-summary-extract --out --release-id --checkpoint-root --seed"
+RELEASE_FLAGS="--base-h5 --ledger-facts --ledger-facts-sha256 --ssi-take-up-prior-weight-basis --ssi-take-up-prior-weight-basis-sha256 --scf-summary-extract --out --release-id --checkpoint-root --seed"
 [ "$ROUTE_A_STAGING" = 0 ] && RELEASE_FLAGS="$RELEASE_FLAGS --no-staging"
 [ "$MODE" = sample ] && RELEASE_FLAGS="$RELEASE_FLAGS --sample-receipt"
 # --sample's household sampler, and the flags the driver passes it, which its
@@ -275,7 +273,6 @@ asec_education_2025_zip|$EDU/asecpub26csv.zip|$ASEC_EDU_2025_SHA|139103894|us_ru
 base_ledger_facts|$BASE_LEDGER_FACTS|$BASE_LEDGER_FACTS_SHA|-|us/chronicle_feed.json when it is the pinned feed
 block_ladder_npz|$LADDER|$LADDER_SHA|$LADDER_BYTES|LADDER_SHA; default d713: Connecticut-fixed ladder rebuilt at microcosm#1072 (af98853e); _build_artifacts/us-ct-cbsa/verify_vs_route_a.json
 release_ledger_facts|$FEED|$FEED_SHA|$FEED_BYTES|us/chronicle_feed.json facts_sha256
-${TAIL:+qrf_tail_exclusions|$TAIL|${QRF_TAIL_EXCLUSIONS_SHA:-9bd497dc0d03dd793b53a228979e99408e62fdd2430bdd0d04df5fc7576e6229}|-|operator-supplied register; the release records its sha in diagnostics}
 ssi_take_up_prior_basis|$SSI|$SSI_SHA|4782|--ssi-take-up-prior-weight-basis-sha256
 scf_summary_extract|$SCF|ab53e33ede4fed467016812f2c6dcd767c5b3838d757eca5c2818797590b174a|34487960|us/source_stages.json, us_runtime/scf_wealth.py (the Fed's 2026-11-18 reissue of its 2026-10-09 republication, microcosm#1368)
 ${EXPORT_MASS_REF_H5:+export_input_mass_reference|$EXPORT_MASS_REF_H5|-|-|no pin: read here so the rerun key can hash it (release_inputs_key)}
@@ -286,7 +283,7 @@ EOF
 # It builds no base, so the base stage's raw inputs are not hashed.
 sample_input_rows() {
   printf 'sample_base_h5|%s|%s|-|SAMPLE_BASE_SHA\n' "$SAMPLE_BASE_H5" "$SAMPLE_BASE_SHA"
-  input_rows | awk -F'|' '$1 == "release_ledger_facts" || $1 == "qrf_tail_exclusions" || $1 == "ssi_take_up_prior_basis" || $1 == "scf_summary_extract" || $1 == "export_input_mass_reference"'
+  input_rows | awk -F'|' '$1 == "release_ledger_facts" || $1 == "ssi_take_up_prior_basis" || $1 == "scf_summary_extract" || $1 == "export_input_mass_reference"'
 }
 
 log() { echo "$(date '+%F %T') $*" | tee -a "$LOG"; }
@@ -697,7 +694,6 @@ release_command() {
   RELEASE_ARGV=("${launcher[@]}" "$PY" -B tools/build_us_fiscal_refresh_release.py
     --base-h5 "$BASE_H5"
     --ledger-facts "$FEED" --ledger-facts-sha256 "$FEED_SHA"
-    ${TAIL:+--qrf-tail-concentration-exclusions "$TAIL"}
     --ssi-take-up-prior-weight-basis "$SSI" --ssi-take-up-prior-weight-basis-sha256 "$SSI_SHA"
     --scf-summary-extract "$SCF"
     --out "$REL_OUT" --release-id "$RID" --checkpoint-root "$REL_CKPT" --seed 0
@@ -795,8 +791,8 @@ release_ran() {  # the release argv
 # base H5, the release's pinned inputs (verified against their files before
 # the release starts) and the export input-mass reference, which no setting
 # pins. The command alone cannot tell a file replaced in place under the
-# same path, such as a QRF tail register edited with a new
-# QRF_TAIL_EXCLUSIONS_SHA (review of #1681).
+# same path, such as an export reference rebuilt at the same path (review of
+# #1681).
 release_inputs_key() {
   local reference=none
   if [ -n "$EXPORT_MASS_REF_H5" ] && [ -f "$EXPORT_MASS_REF_H5" ]; then
@@ -804,7 +800,7 @@ release_inputs_key() {
   fi
   {
     printf 'base_h5|%s\n' "$BASE_SHA"
-    input_rows | awk -F'|' '$1 == "release_ledger_facts" || $1 == "qrf_tail_exclusions" || $1 == "ssi_take_up_prior_basis" || $1 == "scf_summary_extract" { print $1 "|" $3 }'
+    input_rows | awk -F'|' '$1 == "release_ledger_facts" || $1 == "ssi_take_up_prior_basis" || $1 == "scf_summary_extract" { print $1 "|" $3 }'
     printf 'export_input_mass_reference|%s\n' "$reference"
   } | openssl dgst -sha256 -r | cut -c1-64
 }

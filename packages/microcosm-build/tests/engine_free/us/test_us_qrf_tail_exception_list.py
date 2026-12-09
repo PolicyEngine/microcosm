@@ -75,7 +75,9 @@ def test_entries_are_read_only_while_in_force(tmp_path) -> None:
                 "lapsed decision", approved_on="2026-06-01", expires_on="2026-12-09"
             ),
             "farm_income": _receipt(
-                "decision dated ahead", approved_on="2026-12-11", expires_on="2027-06-01"
+                "decision dated ahead",
+                approved_on="2026-12-11",
+                expires_on="2027-06-01",
             ),
             "rental_income": _receipt(
                 "last day in force", approved_on="2026-12-01", expires_on="2026-12-10"
@@ -121,7 +123,9 @@ def test_entries_out_of_force_are_failure_lines_naming_the_decision(tmp_path) ->
     )
     in_force = module.qrf_tail_exceptions_in_force(exception_list, now=_EVALUATED_ON)
 
-    expired_line, ahead_line = module.qrf_tail_receipt_failures(exception_list, in_force)
+    expired_line, ahead_line = module.qrf_tail_receipt_failures(
+        exception_list, in_force
+    )
 
     assert expired_line.startswith(module.US_QRF_TAIL_RECEIPT_PREFIX)
     assert "bond_assets (expires_on 2026-12-09" in expired_line

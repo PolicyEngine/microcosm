@@ -78,7 +78,7 @@ import weakref
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import nullcontext
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from functools import partial
 from importlib.resources import files as package_files
 from pathlib import PurePosixPath
@@ -517,6 +517,14 @@ from microcosm.build.us_runtime.post_export_requests import (
 )
 from microcosm.build.us_runtime.puf_capital_gains_tail import (
     assert_puf_capital_gains_tail_survives_selection,
+)
+from microcosm.build.us_runtime.qrf_tail_exception_list import (
+    US_QRF_TAIL_EXCEPTION_LIST_LABEL,
+    US_QRF_TAIL_RECEIPT_PREFIX,
+    QRFTailExceptionList,
+    load_qrf_tail_exception_list,
+    qrf_tail_exceptions_in_force,
+    qrf_tail_receipt_failures,
 )
 from microcosm.build.us_runtime.reform_validation import (
     US_RELEASE_SPM_SELECTION,
@@ -1378,20 +1386,6 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "carries period_contract_waiver metadata in diagnostics. Without "
             "this flag such targets fail the build unless --age-targets "
             "transforms them."
-        ),
-    )
-    parser.add_argument(
-        "--qrf-tail-concentration-exclusions",
-        type=Path,
-        help=(
-            "Optional JSON object of export column -> reason for sparse "
-            "QRF-imputed columns allowed past the tail-concentration "
-            "top-share threshold (microcosm#464 gate), measured at base "
-            "(pre-calibration) weights. Stale entries fail the "
-            "gate; the file path, sha256, entries and any mismatch are "
-            "recorded in qrf_tail_concentration.json and bound into both "
-            "manifests as qrf_tail_register, with that file a release "
-            "artifact."
         ),
     )
     parser.add_argument(
@@ -13345,8 +13339,8 @@ def _unmeasured_reason(error: Exception) -> str:
             return "unprintable error"
 
 
-#: Failure-line prefix for a per-run QRF tail-concentration register that does
-#: not match the checked surface. Deliberately distinct from the standing
+#: Failure-line prefix for a QRF tail-concentration exception list whose
+#: entries in force do not match the checked surface. Deliberately distinct from the standing
 #: evidence owner "QRF tail concentration failed:" (US_EVIDENCE_FAILURE_OWNERS):
 #: a register mismatch is an operator input error, not the #481/#487 tail
 #: defect, and an evidence-tier certification refuses it outright.
@@ -13359,7 +13353,8 @@ def _qrf_tail_register_mismatch(
 ) -> dict[str, list[str]]:
     """Register entries the checked tail surface did not use.
 
-    The per-run register must exactly match the concentrated columns.
+    The exception list's entries in force must exactly match the
+    concentrated columns.
     ``stale`` entries were checked and sit at or below the threshold (the
     gate itself also fails them); ``unused`` entries were never checked —
     the column is dense, thin, absent, non-numeric, or not a QRF output.
@@ -13378,11 +13373,12 @@ def _qrf_tail_register_failures(mismatch: Mapping[str, Sequence[str]]) -> list[s
     if not stale and not unused:
         return []
     return [
-        f"{US_QRF_TAIL_REGISTER_MISMATCH_PREFIX} the per-run exclusion "
-        "register must exactly match the concentrated columns; stale "
+        f"{US_QRF_TAIL_REGISTER_MISMATCH_PREFIX} the exception list's "
+        "entries in force must exactly match the concentrated columns; stale "
         f"(checked, at or below the threshold) = {stale}; unused (dense, "
         f"thin, absent, or not a checked QRF output) = {unused}. Remove these "
-        "entries; qrf_tail_concentration.json records the measured surface."
+        "entries from us/qrf_tail_concentration_reviewed_exclusions.json; "
+        "qrf_tail_concentration.json records the measured surface."
     ]
 
 
@@ -13401,13 +13397,16 @@ def _qrf_tail_register_evidence_refusal(
     mismatches = [
         line
         for line in failures
-        if line.startswith(US_QRF_TAIL_REGISTER_MISMATCH_PREFIX)
+        if line.startswith(
+            (US_QRF_TAIL_REGISTER_MISMATCH_PREFIX, US_QRF_TAIL_RECEIPT_PREFIX)
+        )
     ]
     if not mismatches:
         return None
     return RuntimeError(
         "Evidence release refused: a QRF tail-concentration register "
-        "mismatch cannot be owned; correct the register from "
+        "mismatch or an exception receipt out of force cannot be owned; "
+        "correct us/qrf_tail_concentration_reviewed_exclusions.json from "
         "qrf_tail_concentration.json and rebuild. " + "; ".join(mismatches)
     )
 
@@ -13436,7 +13435,20 @@ def _qrf_tail_gate_lines(
 
 #: Schema of ``qrf_tail_concentration.json``. Version 2 (17 Nov 2026) decides
 #: at base weights and adds ``weight_basis`` and ``final_weight_report``.
-US_QRF_TAIL_CONCENTRATION_SCHEMA_VERSION = 2
+#: Version 3 (microcosm#1585 item 11) reads the committed exception list: the
+#: surface names it (``reviewed_exclusions_list``) in place of the per-run
+#: ``reviewed_exclusions_file`` and adds ``reviewed_exclusion_receipts``,
+#: ``exclusions_evaluated_on`` and ``exclusions_out_of_force``.
+US_QRF_TAIL_CONCENTRATION_SCHEMA_VERSION = 3
+
+
+def _qrf_tail_exception_list() -> QRFTailExceptionList:
+    """The committed QRF tail-concentration exception list.
+
+    Every reader in this tool goes through here, so a test can stand in
+    another list.
+    """
+    return load_qrf_tail_exception_list()
 
 
 def _qrf_tail_final_weight_report(
@@ -13495,39 +13507,54 @@ def _record_qrf_tail_concentration_gate(
     export_frame: Frame,
     *,
     base_frame: Frame,
-    exclusions_path: Path | None,
     allow_concentration: bool,
     terminal_gate_failures: list[str],
     release_dir: Path,
     telemetry: _TerminalBatchProgress,
     sample_checks: _SampleInformationalChecks | None = None,
+    exception_list: QRFTailExceptionList | None = None,
+    exceptions_evaluated_on: date | None = None,
 ) -> list[str]:
     """Evaluate the terminal QRF tail gate and record everything it measured.
 
-    The verdict and the per-run register are measured on ``base_frame``, the
+    ``exception_list`` defaults to the committed list
+    (:func:`_qrf_tail_exception_list`), read inside the degraded-mode guard,
+    and ``exceptions_evaluated_on`` to today's date in UTC. Only entries in
+    force on that date reach the gate; an entry out of force is a failure line
+    of its own (:data:`US_QRF_TAIL_RECEIPT_PREFIX`), recorded like a register
+    mismatch.
+
+    The verdict and the list's entries are measured on ``base_frame``, the
     released columns at their pre-calibration weights: the QRF draw artifact
     the gate exists for (microcosm#462) lives there, while calibration's own
     weight concentration is reported at final weights in
     ``final_weight_report`` and decides nothing (ruled 17 Nov 2026).
 
     Appends the gate's failures (unless ``allow_concentration``) and any
-    register-mismatch line (always — the register must match whatever the
-    flag says) to ``terminal_gate_failures``, so the batched pre-export raise
+    register-mismatch or receipt line (always — the list must match whatever
+    the flag says) to ``terminal_gate_failures``, so the batched pre-export raise
     refuses the run with the #568 weight sidecar on disk. Whenever the gate
     evaluated, ``qrf_tail_concentration.json`` is written with the per-column
     shares, carrier counts, single-record shares, and the mismatch. Only a
     genuine evaluation crash escapes: it propagates on an otherwise-clean run
     and becomes one unowned failure line under earlier failures.
 
-    Returns the register-mismatch failure lines (empty when the register
-    matches); an evidence-tier certification refuses them by their prefix.
+    Returns the register-mismatch and receipt failure lines (empty when the
+    list matches); an evidence-tier certification refuses them by their
+    prefixes.
     A sample build (``sample_checks``) records both kinds of line as
     information instead: on a sample, columns drop below the check's minimum
     record count and the register written for full builds names them.
     """
     register_loaded = False
     try:
-        register = _load_qrf_tail_concentration_exclusions(exclusions_path)
+        if exception_list is None:
+            exception_list = _qrf_tail_exception_list()
+        in_force = qrf_tail_exceptions_in_force(
+            exception_list, now=exceptions_evaluated_on
+        )
+        register = dict(in_force.reasons)
+        receipt_failures = qrf_tail_receipt_failures(exception_list, in_force)
         register_loaded = True
         gate, surface = shadow_value(
             "us_national_qrf_tail_concentration",
@@ -13544,13 +13571,12 @@ def _record_qrf_tail_concentration_gate(
         mismatch = _qrf_tail_register_mismatch(register, gate)
         surface = {
             **surface,
-            "reviewed_exclusions_file": (
-                str(exclusions_path) if exclusions_path is not None else None
-            ),
-            "reviewed_exclusions_sha256": (
-                _sha256(exclusions_path) if exclusions_path is not None else None
-            ),
+            "reviewed_exclusions_list": exception_list.label,
+            "reviewed_exclusions_sha256": exception_list.sha256,
             "reviewed_exclusions": dict(register),
+            "reviewed_exclusion_receipts": exception_list.receipt_records(),
+            "exclusions_evaluated_on": in_force.evaluated_on.isoformat(),
+            "exclusions_out_of_force": in_force.out_of_force(),
             "register_mismatch": mismatch,
         }
     except Exception as exc:
@@ -13568,7 +13594,7 @@ def _record_qrf_tail_concentration_gate(
             # entry unwired.
             shadow_not_run(
                 "us_national_qrf_tail_concentration",
-                "its reviewed-exclusions register did not load: "
+                "its QRF tail-concentration exception list did not load: "
                 f"{type(exc).__name__}: {exc}",
             )
         terminal_gate_failures.append(
@@ -13579,6 +13605,7 @@ def _record_qrf_tail_concentration_gate(
     gate_failures, register_failures = _qrf_tail_gate_lines(
         gate, mismatch, allow_concentration=allow_concentration
     )
+    register_failures = [*register_failures, *receipt_failures]
     informational = sample_checks is not None and sample_checks.is_informational(
         "us_national_qrf_tail_concentration"
     )
@@ -15692,15 +15719,14 @@ def _gate_evidence_status(
 
 
 def _qrf_tail_register_manifest_block(release_dir: Path) -> dict[str, object] | None:
-    """The per-run QRF tail register, as the gate recorded it.
+    """The QRF tail exception list, as the gate recorded it.
 
     Read back from ``qrf_tail_concentration.json`` rather than re-hashed, so
-    the manifest binds the register the gate actually evaluated (its path,
-    sha256 and entries at evaluation time) and the mismatch it measured. A
-    null path/sha256 with no entries means no per-column register was passed;
-    ``enforced`` says whether the gate held, since ``enforced: false`` means
-    --allow-qrf-tail-concentration waived the whole gate. ``None`` when the
-    gate never wrote its evidence.
+    the manifest binds the list the gate actually evaluated (its name,
+    sha256, entries in force, evaluation date and entries out of force) and
+    the mismatch it measured. ``enforced`` says whether the gate held, since
+    ``enforced: false`` means --allow-qrf-tail-concentration waived the whole
+    gate. ``None`` when the gate never wrote its evidence.
     """
     path = release_dir / US_RELEASE_GATE_EVIDENCE_FILES["qrf_tail_concentration"]
     if not path.is_file():
@@ -15708,10 +15734,16 @@ def _qrf_tail_register_manifest_block(release_dir: Path) -> dict[str, object] | 
     payload = json.loads(path.read_text())
     surface = payload["surface"]
     mismatch = surface["register_mismatch"]
+    out_of_force = surface["exclusions_out_of_force"]
     return {
-        "path": surface["reviewed_exclusions_file"],
+        "path": surface["reviewed_exclusions_list"],
         "sha256": surface["reviewed_exclusions_sha256"],
         "entries": dict(surface["reviewed_exclusions"]),
+        "evaluated_on": surface["exclusions_evaluated_on"],
+        "out_of_force": {
+            "expired": list(out_of_force["expired"]),
+            "not_yet_in_force": list(out_of_force["not_yet_in_force"]),
+        },
         "mismatch": {
             "stale": list(mismatch["stale"]),
             "unused": list(mismatch["unused"]),
@@ -16809,36 +16841,6 @@ def _build_manifests(
     (release_dir / "release_manifest.json").write_text(
         json.dumps(release_manifest, indent=1, allow_nan=False)
     )
-
-
-def _load_qrf_tail_concentration_exclusions(path: Path | None) -> dict[str, str]:
-    """Load a per-run QRF tail-concentration exclusion mapping.
-
-    JSON object of ``column -> reason``: sparse QRF-imputed export columns
-    allowed to stay concentrated past the #464 top-share threshold, each with
-    a non-empty reason naming the tracked defect (the #481 weighted-leaf-draw
-    root fix) or the genuinely concentrated instrument. The gate itself
-    reports dormant entries and FAILS stale ones (a column now under the
-    threshold), so the register cannot rot. Returns an empty mapping when no
-    path is given.
-    """
-    if path is None:
-        return {}
-    payload = json.loads(path.read_text())
-    if not isinstance(payload, dict):
-        raise ValueError(
-            f"QRF tail-concentration exclusions file {path} must be a JSON "
-            "object of column -> reason."
-        )
-    exclusions: dict[str, str] = {}
-    for column, reason in payload.items():
-        if not isinstance(reason, str) or not reason.strip():
-            raise ValueError(
-                "Every QRF tail-concentration exclusion needs a non-empty "
-                f"reason; {column!r} in {path} has {reason!r}."
-            )
-        exclusions[str(column)] = reason
-    return exclusions
 
 
 def _reviewed_exclusions(active_aliases: Iterable[str]) -> dict[str, str]:
@@ -18043,9 +18045,7 @@ class _ReleaseDryRun:
             evidence_owner_patterns=evidence_owner_patterns,
         )
         registers = {
-            "qrf_tail_concentration": _dry_run_register_source(
-                self.args.qrf_tail_concentration_exclusions, guarded=True
-            ),
+            "qrf_tail_concentration": _dry_run_qrf_tail_list_source(guarded=True),
             "export_input_mass": _dry_run_constant_register(
                 "US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS",
                 US_EXPORT_INPUT_MASS_REVIEWED_EXCLUSIONS,
@@ -18093,22 +18093,23 @@ class _ReleaseDryRun:
 _ACTIVE_DRY_RUN: _ReleaseDryRun | None = None
 
 
-def _dry_run_register_source(
-    path: Path | None, *, guarded: bool = False
-) -> dict[str, object]:
-    """The register's path, sha256 and entry count for the report.
+def _dry_run_qrf_tail_list_source(*, guarded: bool = False) -> dict[str, object]:
+    """The QRF tail exception list's name, sha256 and entry count for the report.
 
-    ``guarded`` records a file that does not read or load instead of raising:
+    ``guarded`` records a list that does not read or load instead of raising:
     the ``qrf_tail_register`` check reports that failure, and the rest of the
     report must survive it.
     """
 
-    if path is None:
-        return {"path": None, "sha256": None, "entries": 0}
-    source: dict[str, object] = {"path": str(path), "sha256": None, "entries": None}
+    source: dict[str, object] = {
+        "path": US_QRF_TAIL_EXCEPTION_LIST_LABEL,
+        "sha256": None,
+        "entries": None,
+    }
     try:
-        source["sha256"] = _sha256(path)
-        source["entries"] = len(_load_qrf_tail_concentration_exclusions(path))
+        exception_list = _qrf_tail_exception_list()
+        source["sha256"] = exception_list.sha256
+        source["entries"] = len(exception_list.receipts)
     except Exception as error:
         if not guarded:
             raise
@@ -18343,15 +18344,15 @@ def _release_dry_run_checks(
         )
 
     def qrf_tail() -> CheckResult:
-        path = args.qrf_tail_concentration_exclusions
         try:
-            register = _load_qrf_tail_concentration_exclusions(path)
+            exception_list = _qrf_tail_exception_list()
+            in_force = qrf_tail_exceptions_in_force(exception_list)
         except Exception as error:
             # The release reads this file only at its terminal gates; under
             # earlier failures it records this owned-prefix line instead.
             not_set_aside.add("qrf_tail_register")
             return qrf_tail_register_unloadable_check(
-                _dry_run_register_source(path, guarded=True),
+                _dry_run_qrf_tail_list_source(guarded=True),
                 error,
                 evidence_owner=(
                     owner_of(
@@ -18362,6 +18363,8 @@ def _release_dry_run_checks(
                     else None
                 ),
             )
+        register = dict(in_force.reasons)
+        receipt_lines = qrf_tail_receipt_failures(exception_list, in_force)
         gate, surface = _qrf_tail_concentration_gate(
             base_frame, reviewed_exclusions=register
         )
@@ -18389,13 +18392,18 @@ def _release_dry_run_checks(
             register=register,
             surface=surface,
             gate_details=gate.details,
-            release_lines_at_base_weights=[*gate_lines, *register_lines],
+            release_lines_at_base_weights=[
+                *gate_lines,
+                *register_lines,
+                *receipt_lines,
+            ],
             support_fixed=True,
             margins=dataclasses.replace(
                 margins, tail_share_rise=0.0, tail_share_fall=0.0
             ),
             allow_concentration=args.allow_qrf_tail_concentration,
-            register_source=_dry_run_register_source(path),
+            register_source=_dry_run_qrf_tail_list_source(),
+            receipt_failures=receipt_lines,
             evidence_owner=tail_owner if args.evidence_release else None,
         )
 
@@ -24772,15 +24780,15 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # $594,484 donor-ceiling value — is invisible to support clipping (every
     # draw inside donor range), count targets (carrier count exact), and mass
     # parity (column excluded from the reference band), but is unmistakable as
-    # top-k weighted-mass share. A per-run register that does not match the
-    # checked surface is a batched failure (never an early raise), so the
-    # measured tail evidence and the #568 weight sidecar survive it.
+    # top-k weighted-mass share. An exception list (committed, read here) that
+    # does not match the checked surface, or that holds an entry out of
+    # force, is a batched failure (never an early raise), so the measured tail
+    # evidence and the #568 weight sidecar survive it.
     # A register mismatch is recorded like any other terminal failure; an
     # evidence-tier certification refuses to own it (microcosm#1585 item 11).
     _record_qrf_tail_concentration_gate(
         export_frame,
         base_frame=base_frame,
-        exclusions_path=args.qrf_tail_concentration_exclusions,
         allow_concentration=args.allow_qrf_tail_concentration,
         terminal_gate_failures=terminal_gate_failures,
         release_dir=release_dir,
