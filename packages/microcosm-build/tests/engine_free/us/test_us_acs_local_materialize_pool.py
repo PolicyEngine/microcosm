@@ -56,6 +56,21 @@ from test_support.microcosm_build.worker_pool_identity import (
 )
 
 _GIB = 2**30
+_PLENTY_OF_FREE_MEMORY = 1024 * _GIB
+
+
+@pytest.fixture(autouse=True)
+def _plenty_of_free_memory(monkeypatch):
+    """A pooled run reads this machine's free memory before each chunk and
+    worker start, since its settings carry a planned worker peak (tracker task
+    2.6 · 3); psutil, which reads it, is not installed where the engine-free
+    tests run. A reading far above any worker's peak holds nothing back."""
+
+    from microcosm.build import worker_pool as worker_pool_module
+
+    monkeypatch.setattr(
+        worker_pool_module, "_free_memory_bytes", lambda: _PLENTY_OF_FREE_MEMORY
+    )
 
 
 def _load_sparse_cd_tests():
@@ -205,6 +220,34 @@ def test_the_pool_starts_no_more_workers_than_chunks_and_hands_on_the_lock_check
     assert plan.pool_settings(chunks=1).worker_environment is None
     with pytest.raises(ValueError, match="at least one chunk"):
         plan.pool_settings(chunks=0)
+
+
+def test_new_chunks_and_worker_starts_wait_for_a_worker_s_peak_of_free_memory(
+    monkeypatch,
+) -> None:
+    """The pool's settings carry one worker's planned peak, 6 GiB for batches
+    of up to 2,000 households and 8 GiB above, so new chunks and worker starts
+    wait while free memory, less what busy workers may still grow by, is below
+    it, as in the build's other pools (tracker task 2.6 · 3, Anthony's answer
+    of 9 December). The printed plan says so; a serial plan starts no pool."""
+
+    from microcosm.build.us_runtime import take_up_contract
+
+    monkeypatch.setattr(
+        take_up_contract, "us_engine_abi_lock_check_environment", lambda: {}
+    )
+    smaller_batches = _plan(batch=2_000)
+    assert smaller_batches.pool_settings(chunks=7).planned_worker_peak_bytes == (
+        6 * _GIB
+    )
+    default = _plan()
+    assert default.pool_settings(chunks=7).planned_worker_peak_bytes == 8 * _GIB
+    assert default.describe().endswith(
+        " New chunks and worker starts wait while this machine's free memory, "
+        "less what busy workers may still grow by to reach 8.00 GiB each, is "
+        "below 8.00 GiB."
+    )
+    assert "free memory" not in _plan("serial").describe()
 
 
 # ---------------------------------------------------------------------------
@@ -455,6 +498,58 @@ def test_pooled_chunks_give_the_serial_target_matrix_at_any_worker_count(
         assert max(Counter(stat["worker_pid"] for stat in stats).values()) <= 2
         if workers == 1:
             assert record["pool"]["worker_starts"] == 2
+
+
+def test_a_run_held_for_free_memory_gives_the_serial_target_matrix(
+    monkeypatch, tmp_path, capsys
+) -> None:
+    """With less free memory than one worker's planned peak (6 GiB for these
+    three-household batches), the pool holds new chunks and worker starts
+    while a chunk runs, so the four chunks run one at a time. The target
+    matrix is still the serial run's, the pool's record holds the hold's
+    figures, and a line naming the engine pass is printed when the hold starts
+    and one when it ends."""
+
+    from microcosm.build import worker_pool as worker_pool_module
+
+    runs = _PooledRuns(monkeypatch, tmp_path)
+    serial = runs.serial()
+    monkeypatch.setattr(worker_pool_module, "_free_memory_bytes", lambda: 1 * _GIB)
+    capsys.readouterr()
+    held, _log = runs.pooled(3, label="held")
+    printed = capsys.readouterr().out
+
+    assert_same_surface(serial, held, label="held for free memory")
+    assert canonical_result_bytes(_surface_result(held)) == canonical_result_bytes(
+        _surface_result(serial)
+    )
+    pool = held.workers["pool"]
+    assert pool["units_completed"] == len(_CHUNK_SIZES)
+    assert pool["max_live_workers"] == 1
+    assert {
+        name: pool[name]
+        for name in ("holds", "units_sent_while_held", "lowest_free_memory_bytes")
+    } == {
+        "holds": 1,
+        "units_sent_while_held": len(_CHUNK_SIZES),
+        "lowest_free_memory_bytes": _GIB,
+    }
+    assert pool["held_seconds"] > 0
+    held_lines = [
+        line
+        for line in printed.splitlines()
+        if line.startswith("The materialize stage's engine pass ")
+    ]
+    assert len(held_lines) == 2, printed
+    assert held_lines[0] == (
+        "The materialize stage's engine pass holds new units and worker starts: "
+        "1.00 GiB free memory, less 0.00 GiB that busy workers may still grow "
+        "by, is below one worker's planned peak of 6.00 GiB."
+    )
+    assert held_lines[1].startswith(
+        "The materialize stage's engine pass stopped holding for free memory after "
+    )
+    assert held_lines[1].endswith(" s: the run ended.")
 
 
 def test_each_worker_runs_the_engine_on_its_own_chunks_households_only(
