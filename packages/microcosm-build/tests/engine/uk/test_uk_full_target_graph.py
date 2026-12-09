@@ -206,6 +206,7 @@ def test_source_census_validation_precedes_any_geography_filter(
         ("calibration_measure_exclusions.json", True),
         ("target_fit_reviewed_exclusions.json", False),
         ("local_area_support_exclusions.json", False),
+        ("local_area_support_bound_families.json", False),
     ],
 )
 def test_target_kernel_identity_binds_the_solve_scoped_resources(

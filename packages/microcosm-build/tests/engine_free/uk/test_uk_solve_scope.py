@@ -365,8 +365,8 @@ def test_the_solve_reuse_refusal_reads_every_gate_only_register():
         for key, record in records.items():
             # The area-support gate window-checks its bound families on
             # every line; every other entry stands on the local line.
-            assert record.applies_on("local") or key.startswith(
-                "bound_despite_support_floor/"
+            assert record.applies_on("local") or resource == (
+                "local_area_support_bound_families.json"
             ), (resource, key)
 
 

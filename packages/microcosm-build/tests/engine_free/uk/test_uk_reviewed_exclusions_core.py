@@ -27,6 +27,7 @@ RESOURCES = (
     "target_fit_reviewed_exclusions.json",
     "local_target_fit_reviewed_exclusions.json",
     "local_area_support_exclusions.json",
+    "local_area_support_bound_families.json",
 )
 
 

@@ -4576,7 +4576,7 @@ def _stand_in_registers(
     monkeypatch.setattr(
         weighted_integrity,
         "load_uk_local_area_support_exclusion_register",
-        lambda source, *, resource="local_area_support_exclusions.json": {
+        lambda source=None, **_resources: {
             "exclusions": dict(areas or {}),
             "bound_despite_support_floor": dict(bound or {}),
         },
@@ -4671,9 +4671,11 @@ def test_solve_reuse_refuses_a_gate_clock_before_an_in_line_sign_off(
             "input_mass_reviewed_exclusions.json": {
                 "efrs-post-calibration/column": day(1).isoformat()
             },
+            "local_area_support_bound_families.json": {
+                "census_households": day(5).isoformat(),
+            },
             "local_area_support_exclusions.json": {
-                "bound_despite_support_floor/census_households": day(5).isoformat(),
-                "exclusions/local_authority/E06999999": day(2).isoformat(),
+                "local_authority/E06999999": day(2).isoformat(),
             },
             "local_target_fit_reviewed_exclusions.json": {
                 "family/E06999999/metric": day(3).isoformat()
@@ -4746,14 +4748,13 @@ _GUARDED_ENTRIES = (
         "areas",
         "local_authority/E06999999",
         ("local",),
-        "local_area_support_exclusions.json:exclusions/local_authority/E06999999",
+        "local_area_support_exclusions.json:local_authority/E06999999",
     ),
     (
         "bound",
         "census_households",
         ("national",),
-        "local_area_support_exclusions.json:"
-        "bound_despite_support_floor/census_households",
+        "local_area_support_bound_families.json:census_households",
     ),
     (
         "degenerate",

@@ -521,7 +521,10 @@ def test_committed_exclusion_registers_load() -> None:
     )
 
 
-def test_local_area_support_register_loads_both_schema3_blocks() -> None:
+def test_local_area_support_registers_load_both_lists() -> None:
+    """The areas whose floor the check passes over, and the families bound
+    despite it, each in its own list of the shared layout (tracker task
+    7b · 10)."""
     loaded = load_uk_local_area_support_exclusion_register(None)
     assert set(loaded["exclusions"]) == {
         "constituency/S14000027",
@@ -571,19 +574,21 @@ def test_the_islands_are_pre_signed_gate_only_on_the_local_line(
     assert not any(character.isdigit() for character in residue), residue
 
 
-def test_local_area_support_register_refuses_schema2(tmp_path) -> None:
+def test_local_area_support_register_refuses_the_two_list_layout(tmp_path) -> None:
+    """The bound families moved to their own list (tracker task 7b · 10), so
+    the area register refuses the layout that held both."""
     path = tmp_path / "local-area.json"
     path.write_text(
         json.dumps(
             {
-                "schema_version": 2,
-                "description": "stale shape",
+                "schema_version": 3,
+                "description": "older layout",
                 "exclusions": {},
                 "bound_despite_support_floor": {},
             }
         )
     )
-    with pytest.raises(ValueError, match="schema_version must be 3"):
+    with pytest.raises(ValueError, match="exclusion register fields must be exactly"):
         load_uk_local_area_support_exclusion_register(path)
 
 
@@ -657,18 +662,21 @@ def test_register_loader_rejects_missing_reasons_and_bad_schema(tmp_path) -> Non
         )
 
 
-def test_reference_scoped_register_loader_validates_schema3(tmp_path) -> None:
-    good = tmp_path / "schema3.json"
+def test_reference_scoped_register_loader_reads_reference_and_column_keys(
+    tmp_path,
+) -> None:
+    """The input-mass register has the shared layout, each key the reference
+    build and the column (tracker task 7b · 10); the loader groups them."""
+    good = tmp_path / "scoped.json"
     good.write_text(
         json.dumps(
             {
-                "schema_version": 3,
+                "schema_version": 2,
                 "description": "Seeded scoped register.",
-                "references": {
-                    "efrs-post-calibration": {
-                        "person.x": _entry("Seeded scoped reason.")
-                    },
-                    "future-reference": {},
+                "exclusions": {
+                    "efrs-post-calibration/person.x": _entry("Seeded scoped reason."),
+                    "uk-national@build-1/person.x": _entry("Another reference."),
+                    "uk-national@build-1/household.y": _entry("Another column."),
                 },
             }
         )
@@ -678,36 +686,66 @@ def test_reference_scoped_register_loader_validates_schema3(tmp_path) -> None:
         good, resource=UK_INPUT_MASS_EXCLUSION_REGISTER_RESOURCE
     )
 
-    assert set(loaded) == {"efrs-post-calibration", "future-reference"}
+    assert list(loaded) == ["efrs-post-calibration", "uk-national@build-1"]
+    assert list(loaded["uk-national@build-1"]) == ["household.y", "person.x"]
     assert loaded["efrs-post-calibration"]["person.x"].reason == (
         "Seeded scoped reason."
     )
 
     duplicate = tmp_path / "duplicate.json"
     duplicate.write_text(
-        '{"schema_version":3,"description":"x","references":'
-        '{"efrs-post-calibration":{},"efrs-post-calibration":{}}}'
+        '{"schema_version":2,"description":"x","exclusions":'
+        '{"efrs-post-calibration/person.x":{},"efrs-post-calibration/person.x":{}}}'
     )
     with pytest.raises(ValueError, match="duplicate JSON key"):
         load_uk_reference_scoped_exclusion_register(
             duplicate, resource=UK_INPUT_MASS_EXCLUSION_REGISTER_RESOURCE
         )
 
+    for key in ("person.x", "efrs-post-calibration/", "/person.x"):
+        unscoped = tmp_path / "unscoped.json"
+        unscoped.write_text(
+            json.dumps(
+                {
+                    "schema_version": 2,
+                    "description": "Seeded scoped register.",
+                    "exclusions": {key: _entry("A reason.")},
+                }
+            )
+        )
+        with pytest.raises(ValueError, match="must be keyed '<release>@<build>/"):
+            load_uk_reference_scoped_exclusion_register(
+                unscoped, resource=UK_INPUT_MASS_EXCLUSION_REGISTER_RESOURCE
+            )
+
     bad_receipt = tmp_path / "bad-receipt.json"
     bad_receipt.write_text(
         json.dumps(
             {
-                "schema_version": 3,
+                "schema_version": 2,
                 "description": "Seeded scoped register.",
-                "references": {
-                    "efrs-post-calibration": {"person.x": _entry("")},
-                },
+                "exclusions": {"efrs-post-calibration/person.x": _entry("")},
             }
         )
     )
     with pytest.raises(ValueError, match="reason must be a non-empty string"):
         load_uk_reference_scoped_exclusion_register(
             bad_receipt, resource=UK_INPUT_MASS_EXCLUSION_REGISTER_RESOURCE
+        )
+
+    older = tmp_path / "older.json"
+    older.write_text(
+        json.dumps(
+            {
+                "schema_version": 3,
+                "description": "The layout keyed by reference, then column.",
+                "references": {"efrs-post-calibration": {"person.x": _entry("r")}},
+            }
+        )
+    )
+    with pytest.raises(ValueError, match="exclusion register fields must be exactly"):
+        load_uk_reference_scoped_exclusion_register(
+            older, resource=UK_INPUT_MASS_EXCLUSION_REGISTER_RESOURCE
         )
 
 

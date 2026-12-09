@@ -163,20 +163,46 @@ def degenerate_register(entries: dict | None = None) -> dict:
 
 
 def input_mass_register(references: dict | None = None) -> dict:
-    """An input-mass register; by default one entry on every line, expiring
-    after every drafted entry. The tool reads it and never drafts into it."""
+    """An input-mass register, from entries by reference build, then column;
+    by default one entry on every line, expiring after every drafted entry.
+    The register keys each entry ``<reference>/<column>``. The tool reads it
+    and never drafts into it."""
 
-    return {
-        "schema_version": 3,
-        "description": "Synthetic input-mass register.",
-        "references": {
+    if references is None:
+        references = {
             "synthetic-reference": {
                 "synthetic_column": _entry("2026-10-02", "2027-04-02", lines=None)
             }
         }
-        if references is None
-        else references,
+    return {
+        "schema_version": 2,
+        "description": "Synthetic input-mass register.",
+        "exclusions": {
+            f"{reference}/{column}": entry
+            for reference, columns in references.items()
+            for column, entry in columns.items()
+        },
     }
+
+
+#: The fixture keeps build 1's bound families beside the area register's
+#: entries, under this key; :func:`make_repo` writes them to their own
+#: register (``TOOL.BOUND_FAMILIES_REGISTER``) and :func:`read_registers`
+#: reads them back.
+BOUND = TOOL.BOUND_DESPITE_BLOCK
+
+
+def _area_files(payload: dict) -> tuple[dict, dict]:
+    """The area register and the bound families' register a fixture's area
+    payload is written as."""
+
+    area = {key: value for key, value in payload.items() if key != BOUND}
+    bound = {
+        "schema_version": 2,
+        "description": "Synthetic bound families' register.",
+        "exclusions": payload.get(BOUND, {}),
+    }
+    return area, bound
 
 
 def build_1_registers() -> dict:
@@ -197,7 +223,7 @@ def build_1_registers() -> dict:
             "exclusions": {},
         },
         "uk_local_area_support": {
-            "schema_version": 3,
+            "schema_version": 2,
             "description": "Synthetic local-area support register.",
             "exclusions": {
                 # Every floor met on build 1: stale.
@@ -205,7 +231,7 @@ def build_1_registers() -> dict:
                     "2026-09-02", "2026-12-02", lines=None
                 ),
             },
-            "bound_despite_support_floor": {
+            BOUND: {
                 "census_households": _entry("2026-09-10", "2026-12-10", lines=None),
             },
         },
@@ -243,7 +269,7 @@ from microcosm.build.uk_runtime.weighted_integrity import (
 )
 
 
-def test_local_area_support_register_loads_both_schema3_blocks() -> None:
+def test_local_area_support_registers_load_both_lists() -> None:
     loaded = load_uk_local_area_support_exclusion_register(None)
     assert set(loaded["exclusions"]) == {
         "local_authority/E06999999",
@@ -276,6 +302,11 @@ def make_repo(
     for gate_id, payload in registers.items():
         path = root / SPECS[gate_id].path
         path.parent.mkdir(parents=True, exist_ok=True)
+        if gate_id == "uk_local_area_support":
+            payload, bound = _area_files(payload)
+            (root / TOOL.BOUND_FAMILIES_REGISTER).write_text(
+                _dump(bound, 2), encoding="utf-8"
+            )
         path.write_text(_dump(payload, INDENTS[gate_id]), encoding="utf-8")
     for relative, text in (
         (TOOL.TERMINAL_GATES_TEST, PIN_SOURCE),
@@ -291,10 +322,15 @@ def make_repo(
 
 
 def read_registers(root: Path) -> dict:
-    return {
+    registers = {
         gate_id: json.loads((root / spec.path).read_text(encoding="utf-8"))
         for gate_id, spec in SPECS.items()
     }
+    bound = json.loads(
+        (root / TOOL.BOUND_FAMILIES_REGISTER).read_text(encoding="utf-8")
+    )
+    registers["uk_local_area_support"][BOUND] = bound["exclusions"]
+    return registers
 
 
 def _floors() -> dict:
@@ -422,9 +458,7 @@ def _area(frame: pd.DataFrame, register: dict, clock: date) -> GateResult:
         ).items()
         if record.applies_on("local")
     }
-    bound = coerce_reviewed_exclusions(
-        register["bound_despite_support_floor"], label="fixture"
-    )
+    bound = coerce_reviewed_exclusions(register[BOUND], label="fixture")
     invalid = sorted(
         f"{block}/{key}"
         for block, entries in (
@@ -702,10 +736,11 @@ def test_draft_signs_every_signable_failure_and_retires_stale_entries(
         ]
         == "2027-01-22"
     )
-    # The block the generator's bound families track is never touched.
+    # The bound families' register, which the generator's constants track,
+    # is never touched.
     assert (
-        after["uk_local_area_support"]["bound_despite_support_floor"]
-        == build_1_registers()["uk_local_area_support"]["bound_despite_support_floor"]
+        after["uk_local_area_support"][BOUND]
+        == build_1_registers()["uk_local_area_support"][BOUND]
     )
     pins = (repo / TOOL.TERMINAL_GATES_TEST).read_text()
     ast.parse(pins)
@@ -1688,9 +1723,9 @@ def _national_bound_family(approved_on: str, expires_on: str) -> dict:
     """Build 1's registers with a bound family scoped to the national line."""
 
     registers = build_1_registers()
-    registers["uk_local_area_support"]["bound_despite_support_floor"][
-        "synthetic_national_family"
-    ] = _entry(approved_on, expires_on, lines=("national",))
+    registers["uk_local_area_support"][BOUND]["synthetic_national_family"] = _entry(
+        approved_on, expires_on, lines=("national",)
+    )
     return registers
 
 
@@ -1890,14 +1925,11 @@ def test_a_run_without_receipted_measure_exclusions_is_refused(
 
 @pytest.mark.parametrize("indent", [1, 2])
 def test_register_rendering_is_byte_stable(indent):
-    payload = build_1_registers()["uk_local_area_support"]
+    payload, _bound = _area_files(build_1_registers()["uk_local_area_support"])
     text = _dump(payload, indent)
     assert TOOL.render_register(text, "exclusions", payload["exclusions"]) == text
     edited = TOOL.render_register(text, "exclusions", {})
-    assert (
-        json.loads(edited)["bound_despite_support_floor"]
-        == (payload["bound_despite_support_floor"])
-    )
+    assert {**json.loads(edited), "exclusions": payload["exclusions"]} == payload
     assert edited.splitlines()[1].startswith(" " * indent + '"')
 
 
@@ -2410,9 +2442,9 @@ def test_the_gate_clock_entries_mirror_the_solve_reuse_guard(tmp_path, monkeypat
     registers["uk_local_area_support"]["exclusions"]["local_authority/E06999998"] = (
         _entry("2026-10-01", "2026-12-01", lines=national)
     )
-    registers["uk_local_area_support"]["bound_despite_support_floor"][
-        "synthetic_national_family"
-    ] = _entry("2026-09-10", "2026-11-05", lines=national)
+    registers["uk_local_area_support"][BOUND]["synthetic_national_family"] = _entry(
+        "2026-09-10", "2026-11-05", lines=national
+    )
     synthetic = {
         "synthetic_column": _entry("2026-10-02", "2027-04-02", lines=None),
         "synthetic_national": _entry("2026-10-02", "2027-04-03", lines=national),
@@ -2463,8 +2495,9 @@ def test_the_gate_clock_entries_mirror_the_solve_reuse_guard(tmp_path, monkeypat
         (
             integrity,
             "load_uk_local_area_support_exclusion_register",
-            lambda source, *, resource=None: load_area(
-                repo / SPECS["uk_local_area_support"].path
+            lambda source=None, **_resources: load_area(
+                repo / SPECS["uk_local_area_support"].path,
+                bound_families_source=repo / TOOL.BOUND_FAMILIES_REGISTER,
             ),
         ),
     ):
@@ -2474,7 +2507,7 @@ def test_the_gate_clock_entries_mirror_the_solve_reuse_guard(tmp_path, monkeypat
     del guard["calibration_measure_exclusions.json"]
     drafter = TOOL.gate_clock_entries(
         {gate_id: registers[gate_id][spec.block] for gate_id, spec in SPECS.items()},
-        bound_despite=registers["uk_local_area_support"]["bound_despite_support_floor"],
+        bound_despite=registers["uk_local_area_support"][BOUND],
         input_mass=TOOL.input_mass_in_line(repo),
     )
     drafter["degenerate"] = TOOL.degenerate_in_line(repo)
@@ -2482,8 +2515,8 @@ def test_the_gate_clock_entries_mirror_the_solve_reuse_guard(tmp_path, monkeypat
     labels = {
         "uk_target_fit": (SPECS["uk_target_fit"].resource, ""),
         "uk_local_target_fit": (SPECS["uk_local_target_fit"].resource, ""),
-        "uk_local_area_support": (area, "exclusions/"),
-        "bound_despite_support_floor": (area, "bound_despite_support_floor/"),
+        "uk_local_area_support": (area, ""),
+        BOUND: (TOOL.BOUND_FAMILIES_REGISTER.name, ""),
         "uk_input_mass_parity": (TOOL.INPUT_MASS_REGISTER.name, ""),
         "degenerate": (TOOL.DEGENERATE_REGISTER.name, ""),
     }
@@ -2502,7 +2535,7 @@ def test_the_gate_clock_entries_mirror_the_solve_reuse_guard(tmp_path, monkeypat
     }
     assert drafted == guarded
     # Both set the national line's entries aside but its bound family.
-    assert (area, "bound_despite_support_floor/synthetic_national_family") in guarded
+    assert (TOOL.BOUND_FAMILIES_REGISTER.name, "synthetic_national_family") in guarded
     assert not any("national_only" in key for _, key in guarded)
     assert not any(key.endswith("synthetic_national") for _, key in guarded)
 

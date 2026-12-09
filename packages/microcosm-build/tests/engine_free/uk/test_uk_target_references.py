@@ -190,8 +190,8 @@ def test_local_generator_support_floor_deferrals_are_solve_scoped(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # The area-support register is gate-only (microcosm#1301): signing an area
-    # there, at either grain, or editing its other block must leave the
-    # generator's signed deferrals, and so the local references, unchanged.
+    # there, at either grain, must leave the generator's signed deferrals, and
+    # so the local references, unchanged.
     import microcosm.build.uk_runtime.weighted_integrity as weighted_integrity
     import tools.generate_uk_local_target_references as generator
 
@@ -213,14 +213,13 @@ def test_local_generator_support_floor_deferrals_are_solve_scoped(
         "release_lines": ["local"],
     }
     perturbed = {
-        "schema_version": 3,
+        "schema_version": 2,
         "description": "synthetic perturbation",
         "exclusions": {
             "local_authority/S12000023": receipt,
             "local_authority/S12000027": receipt,
             "constituency/S14000051": receipt,
         },
-        "bound_despite_support_floor": {},
     }
     real_reader = weighted_integrity._read_register_payload
 
