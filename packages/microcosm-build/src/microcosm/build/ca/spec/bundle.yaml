@@ -1,0 +1,12 @@
+country: ca
+identity_generation: 1
+seed_protocol: legacy-v1
+dataset_run:
+  target_period: 2022
+status: >-
+  Canada TRANSPORT-only package (ruling d3930) for reference year 2022: a
+  data-only spec with a value-free 2022 target manifest. Every target and
+  mass row is parked until a Chronicle CA feed is pinned. No run may start
+  until a donor release carrying microcosm#1910 and microcosm#1952 is pinned and the TRANSPORT
+  text is frozen. No rules engine and no 2022 Canadian law enter this
+  package.

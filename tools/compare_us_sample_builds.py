@@ -236,7 +236,7 @@ IGNORED_FIELDS: tuple[IgnoredField, ...] = (
     IgnoredField(
         "calibration_diagnostics.json",
         "build.target_compilation.target_frame_checkpoint",
-        "the saved target frame's file and digest, which depend on the code's digest",
+        "the target cache file's path and digest, which depend on the code's digest",
     ),
     IgnoredField(
         "calibration_diagnostics.json",
@@ -265,7 +265,7 @@ IGNORED_FIELDS: tuple[IgnoredField, ...] = (
     IgnoredField(
         "final_household_weights.json",
         "identity.schema_version",
-        "the version of the saved target frame's format; the inputs the "
+        "the version of the target cache file's layout; the inputs the "
         "identity names are compared",
     ),
     IgnoredField(

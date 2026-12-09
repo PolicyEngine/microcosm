@@ -1,0 +1,79 @@
+sources:
+- id: ca_populace_us_support_contract
+  role: ca_populace_us_support_pool
+  sha256: 999ca63258acd73ab90c9e516f93984dd0caa33f71c7b5c074e58ba6d85aa485
+  byte_size: 2481
+  loader: kernel:load_populace_us_support_pool
+  vintages:
+  - vintage:ca_support_pool_unpinned
+  vintage_authorities:
+  - id: ca_support_pool_unpinned
+    kind: survey_period
+    value: HARVEST_REQUIRED
+- id: ca_province_assignment_contract
+  role: ca_province_assignment_contract
+  sha256: d1b891f4d86c285722bb5d4ae4ab4f290c260043cf1e587548fba8f966747140
+  byte_size: 1556
+  loader: kernel:assign_ca_provinces
+  vintages:
+  - vintage:ca_province_sgc_2021
+  - vintage:ca_province_roster_2021
+  vintage_authorities:
+  - id: ca_province_sgc_2021
+    kind: geography_vintage
+    value: 2021_province
+  - id: ca_province_roster_2021
+    kind: geography_vintage
+    value: 2021_province_roster
+stage_manifest:
+  country: ca
+  policy: 'Canada''s TRANSPORT test (ruling d3930) transports the immutable public Microcosm
+    US support artifact into a destination Frame for reference year 2022. Donor records remain
+    US support records, preserve their support-stratum provenance, and are never represented
+    as observed Canadian microdata. The package is data only: no rules engine, no 2022 Canadian
+    law and no country-specific Python runtime enter it. No run may start until a donor release
+    carrying microcosm#1910 and microcosm#1952 is pinned here.'
+  version: 1
+stages:
+- artifacts:
+  - format: hdf5
+    integrity_note: Execution must receive an exact certified revision, filename, SHA-256
+      and byte size from a release that carries microcosm#1910 and microcosm#1952. Those artifact
+      coordinates are a harvest item, and no fallback to a moving revision is allowed.
+    kind: public_microdata
+    locator: policyengine/populace-us
+    repository:
+      name_parts:
+      - populace-us
+      owner: policyengine
+      provider: huggingface
+      repo_type: dataset
+    source: https://huggingface.co/datasets/policyengine/populace-us
+    vintage: HARVEST_REQUIRED
+  grain: person
+  nonnegative_outputs:
+  - household_weight
+  - age
+  notes: HARVEST_REQUIRED is an explicit refusal marker, not a claimed donor vintage. The
+    weight gates aggregate on source_household_id. This stage declares only the donor columns
+    the Frame carries; the census-family builder and the money and tenure transport steps
+    arrive with the TRANSPORT text, before it is frozen.
+  operations:
+  - kind: read_tables
+    tables:
+    - person
+    - household
+    weight: household_weight
+  outputs:
+  - person_id
+  - household_id
+  - person_household_id
+  - source_household_id
+  - household_weight
+  - support_stratum
+  - donor_country_code
+  - age
+  - sex
+  source: https://huggingface.co/datasets/policyengine/populace-us
+  stage: load_populace_us_support_pool
+  survey: Microcosm US support population (US donor support records), release not yet pinned
