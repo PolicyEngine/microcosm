@@ -182,6 +182,10 @@ sha256.
 - **Parity resources.** Regenerated on the new feed: 32 compiled families
   and 64 reviewed exclusions, as before. `irs_soi.historic_table_2` holds
   6,288 facts (8,124 before), and the district family holds 46,216 (46,652).
+  Since one national row holds each column (fixes 1 and 3, ruled 4 December
+  2026), `irs_soi.filing_season_week47` and `irs_soi.state_2023` compile no
+  target, and the manifest lists them as reviewed exclusions: 30 compiled
+  families and 66 reviewed exclusions.
 - **ESI anchor.** The three BEA B4923C rows are the same in both feeds
   (`experiments/us-feed-e24e290e-ty2023/anchor_rows.json`, the third
   row-changing report that `test_us_esi_premiums.py` follows).

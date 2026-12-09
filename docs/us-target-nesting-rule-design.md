@@ -1,15 +1,16 @@
 # US target nesting rule: design and rulings
 
-**Status, 30 Nov 2026: steps 1 to 3 of section 5.5 are on the branch.** The
-nine decisions of section 4 were accepted on 27 Nov 2026. Section 5 says how
-the rulings are declared: its principle is ruled, and its model is the design
-that follows from it. This page is the design step of Stage B of
-microcosm#1760. Stage A changed no target
+**Status, 9 Dec 2026: steps 1 to 3 of section 5.5 are on main
+(microcosm#1791), and the follow-up PR builds one pass on one joint
+surface.** The nine decisions of section 4 were accepted on 27 Nov 2026.
+Section 5 says how the rulings are declared: its principle is ruled, and its
+model is the design that follows from it. This page is the design step of
+Stage B of microcosm#1760. Stage A changed no target
 ([US target nesting](us-target-nesting.md)). Step 3, the feed re-pin to
 Chronicle `13294b93` (PolicyEngine/chronicle#451) and the target changes
-ruled for it, is on the branch too, and so is the `scaled` control of
-decision 2 (1 Dec 2026). One pass on one joint surface is not built: it goes
-in a follow-up PR (see the status under 5.5).
+ruled for it, is on main too, and so is the `scaled` control of decision 2
+(1 Dec 2026). The follow-up PR reconciles every level once, in the compile,
+and a mode only selects (see the status of 9 Dec 2026 under 5.5).
 
 Each number is one of two kinds:
 
@@ -440,6 +441,21 @@ the state total. The three functions of the compile are gone. The same
 targets bind, and 476 values move in the last bits.
 [US target nesting](us-target-nesting.md) ("Rows 1 to 3 in the one call")
 has the numbers.
+
+**Status, 9 Dec 2026, in the follow-up PR.** One pass on one joint surface is
+built. The target compile reconciles every level once, before a mode is
+selected: country, state, the state AGI bands and the districts always; the
+county SOI rows and the ACS households when a run passes the county facts;
+and the district and county population when a run passes the 2020 ladder
+(decision 4: the Census state total holds the level, and the ladder gives
+the shares). An optional input only adds a tier below the state level, so no
+row that exists without it moves. A mode only selects, and the matrix row of
+a selected district row is its state parent's row, restricted to its
+households. Each quantity at one geography has one target (fixes 1, 3 and 4,
+ruled 4 Dec 2026). One shared check ends the compile (I1 to I3), each target
+holds its source value and its rescales as typed data, and a property
+compiles generated feeds. [US target nesting](us-target-nesting.md) has the
+numbers.
 
 Two points to settle when the code is written:
 
