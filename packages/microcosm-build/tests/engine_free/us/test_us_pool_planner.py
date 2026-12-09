@@ -275,6 +275,10 @@ def test_figures_no_run_measured_are_the_stage_s_interim_figures(
         assert (settings.workers, settings.memory_cap_bytes) == (workers, cap)
         assert settings.max_units_per_worker == 2
         assert (settings.max_attempts, settings.max_units_ahead) == (2, None)
+        # Tracker task 2.6 · 3 (Anthony, 7 December): the pool holds new
+        # units and worker starts while free memory, less what running
+        # workers may still grow by, is below one worker's planned peak.
+        assert settings.planned_worker_peak_bytes == per_worker * GIB
     assert plan.worker_peak.reason == plan.parent_peak.reason == UNMEASURED
     assert plan.worker_peak.measured_bytes is None
 
@@ -530,6 +534,8 @@ def test_the_plan_records_its_figures_and_where_they_came_from() -> None:
         "capped at 6.00 GiB",
         "runs with this process's thread settings",
         "replaced after 2 units",
+        "New units and worker starts wait while this machine's free memory",
+        "is below 6.00 GiB",
     ):
         assert text in line, text
     measured = _plan(128 * GIB, 18, model=_measured(4 * GIB, 4 * GIB))
