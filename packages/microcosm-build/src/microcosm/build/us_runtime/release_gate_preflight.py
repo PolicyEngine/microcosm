@@ -106,10 +106,12 @@ from microcosm.build.us_runtime.h5_io import (
 )
 from microcosm.build.us_runtime.input_mass import (
     US_LINE_32_COLUMNS,
+    US_PENSION_SPLIT_PAIRS,
     us_input_mass_totals,
     us_line_32_carriers,
     us_line_32_counts_both,
     us_line_32_on_reference_terms,
+    us_pension_counts_both,
 )
 from microcosm.build.us_runtime.puf_capital_gains_tail import (
     assert_puf_capital_gains_tail_survives_selection,
@@ -962,7 +964,7 @@ def _load_ledger_target_specs(
     # (--age-targets on; the packaged crosswalk unless replaced): the feed's
     # cross-period dollar facts fail the period contract un-aged, its
     # congressional-district facts can arrive in an earlier district vintage
-    # (TY2023 SOI still lists West Virginia's three pre-2022 districts), and
+    # (the SOI district file lists West Virginia's three pre-2022 districts), and
     # the preview must compile the registry the release run will calibrate.
     registry = compile_us_fiscal_target_registry(
         artifact.facts,
@@ -1108,12 +1110,21 @@ def run_preflight(
             minimum_reference_total=minimum_reference_total,
             reviewed_exclusions=export_mass_reviewed_exclusions,
         )
+        extra_details: dict[str, Any] = {}
         if us_line_32_counts_both(base_totals, reference_totals, carriers):
+            extra_details["partnership_income_counts"] = list(US_LINE_32_COLUMNS)
+        for pair in US_PENSION_SPLIT_PAIRS:
+            private_col, _ = pair
+            if us_pension_counts_both(
+                base_totals, reference_totals, carriers, pair=pair
+            ):
+                extra_details[f"{private_col}_counts"] = list(pair)
+        if extra_details:
             mass_check = replace(
                 mass_check,
                 details={
                     **mass_check.details,
-                    "partnership_income_counts": list(US_LINE_32_COLUMNS),
+                    **extra_details,
                 },
             )
         checks.append(mass_check)

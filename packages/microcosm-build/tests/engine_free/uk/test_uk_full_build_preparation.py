@@ -21,6 +21,8 @@ from microcosm.build.uk_runtime.national_frame import (
 from microcosm.graph import ContentStore, compile_graph, run_graph
 from test_support.microcosm_build.uk_calibration_run import _bound_checkpoint
 from test_support.microcosm_build.uk_full_build_cli import (
+    EARLY_SUPPORT_CHECK,
+    early_support_check_calls,  # noqa: F401 - an autouse fixture
     geography_first_sidecar_fields,
     patch_support_register,
     release_spine_supports,
@@ -498,12 +500,8 @@ def test_a_release_candidate_on_a_sampled_spine_is_refused(
     refused at preparation, where the spine's sampling is read (its sidecar's,
     or the request's own --sample-fraction), and a candidate build on it
     records the spine's rung and seed, its identity digest among them."""
-    from microcosm.build.gate_battery import gate_signing_key_env
     from microcosm.build.uk_runtime.rowwise_cli import rowwise_parameters
 
-    monkeypatch.setenv(
-        gate_signing_key_env("uk"), "BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU="
-    )
     # A seed other than the role's default (578), so a seed the run did not
     # take from its spine shows.
     sampling = {"fraction": 0.1, "seed": 7, "rung_token": "f010"}
@@ -556,15 +554,6 @@ _BINDING_FAILURES = [
 ]
 
 
-@pytest.fixture
-def signing_key(monkeypatch):
-    from microcosm.build.gate_battery import gate_signing_key_env
-
-    monkeypatch.setenv(
-        gate_signing_key_env("uk"), "BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU="
-    )
-
-
 def _as_release_spine(sidecar_path, block) -> None:
     """Make a stand-in checkpoint's sidecar a release spine of this package:
     its geography block the one the release supports compose, and its
@@ -577,7 +566,7 @@ def _as_release_spine(sidecar_path, block) -> None:
 
 
 def test_a_release_candidate_prepares_on_a_release_spine_at_the_doctrines_k(
-    tmp_path, toy_ladder, stand_in_engine, signing_key, monkeypatch
+    tmp_path, toy_ladder, stand_in_engine, monkeypatch
 ):
     """A release candidate builds on a bound spine of the doctrine's 15
     geographic clones that the spine build made as a release candidate, whose
@@ -698,7 +687,6 @@ def test_a_release_candidate_on_a_spine_a_release_cannot_build_on_is_refused(
     tmp_path,
     toy_ladder,
     stand_in_engine,
-    signing_key,
     monkeypatch,
     clones,
     posture,
@@ -739,7 +727,7 @@ def test_a_release_candidate_on_a_spine_a_release_cannot_build_on_is_refused(
 
 
 def test_a_release_candidates_supports_are_held_before_any_input_is_read(
-    tmp_path, toy_ladder, stand_in_engine, signing_key, monkeypatch
+    tmp_path, toy_ladder, stand_in_engine, monkeypatch
 ):
     """A release candidate on a bound spine recomputes its area definition
     from the three conditioned supports (microcosm#931), so it is refused
@@ -804,7 +792,7 @@ def test_a_release_candidates_supports_are_held_before_any_input_is_read(
 
 @pytest.mark.parametrize("clones", [15, 7])
 def test_a_release_candidate_on_a_spine_request_is_refused(
-    spine_request, signing_key, monkeypatch, clones
+    spine_request, monkeypatch, clones
 ):
     """A spine request's binding carries the geography block its preparation
     composes, through the sidecar writer's helper, and a synthetic request is
@@ -1072,3 +1060,60 @@ def test_a_spine_requests_binding_carries_the_block_its_preparation_composes(
     assert bare["geography"] == {"geographic_clone_count": 15}
     with pytest.raises(ValueError, match="it records no geography binding"):
         cli._require_release_candidate_spine(bare, clone_count=15)
+
+
+# --- the early support check (microcosm#1815) ------------------------------------------
+
+
+def test_a_dense_build_on_a_bound_spine_runs_the_early_support_check(
+    request,
+    tmp_path,
+    monkeypatch,
+    early_support_check_calls,  # noqa: F811
+) -> None:
+    """A dense build that binds a spine hands the early support check the
+    posture's local rows, the spine's sample and the build's levels, once,
+    before it returns; a build that requests its spine has no frame to
+    check."""
+
+    args = _dense_args("input_h5", request, tmp_path, clones=7)
+    cli.prepare_full_build(args, attempt=_attempt(monkeypatch))
+    assert early_support_check_calls == [
+        {
+            "local_rows": True,
+            "sample_fraction": 1.0,
+            "geography_levels": None,
+            "households_only": False,
+        }
+    ]
+    early_support_check_calls.clear()
+    requested = _dense_args("spine_request", request, tmp_path / "request", clones=7)
+    cli.prepare_full_build(requested, attempt=_attempt(monkeypatch))
+    assert early_support_check_calls == []
+
+
+def test_the_early_support_check_refuses_a_spine_that_supports_no_active_cell() -> None:
+    """The check itself on the toy spine, which holds four households and so
+    supports none of the real local authorities: at the full sample with
+    local rows it refuses with the dense problem's own text; a role without
+    local rows, a sampled spine and a build without a local level check
+    nothing."""
+
+    frame = spine_frame()
+    full = dict(
+        local_rows=True,
+        sample_fraction=1.0,
+        geography_levels=None,
+        households_only=False,
+    )
+    with pytest.raises(
+        ValueError, match="nonzero target but zero household support"
+    ) as refused:
+        EARLY_SUPPORT_CHECK(frame, **full)
+    assert "before any engine work" in str(refused.value)
+    for changed in (
+        {"local_rows": False},
+        {"sample_fraction": 0.1},
+        {"geography_levels": ("country", "region")},
+    ):
+        assert EARLY_SUPPORT_CHECK(frame, **{**full, **changed}) is None

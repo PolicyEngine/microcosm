@@ -8,9 +8,17 @@ measured on the literals at ``904a46d86``, before the move. A digest covers
 the keys, the values, their Python types (a tuple is not a list) and the entry
 order, so an equal digest is the same register.
 
-The pinned-feed tests compile the pinned ``41b2fb2`` feed under four flag sets
-and pin the full registry JSON, and pin the exclusion receipt. They run only
-when ``MICROCOSM_US_CHRONICLE_FACTS`` names the pinned feed.
+Four registers moved with the feed re-pin to Chronicle 13294b93
+(microcosm#1760), and their digests with them: the two SOI measure maps take
+Historic Table 2's QBI ids, the restamp register is empty (no fact of that
+feed is restamped), and ``deferred_district_measures`` is new.
+
+The pinned-feed tests compile the pinned feed under four flag sets and pin
+the full registry JSON, and pin the exclusion receipt; they were measured
+again on the feed at 13294b93. They run only when
+``MICROCOSM_US_CHRONICLE_FACTS`` names the pinned feed.
+The feed's scope has since taken the Census Vintage 2025 state age rows
+(microcosm#1528); none of the four compiles reads them, and the pins hold.
 """
 
 from __future__ import annotations
@@ -33,10 +41,10 @@ from microcosm.build.us_runtime.fiscal_target_registers import (
 #: (module, name) -> digest of the literal it replaced.
 PINNED_REGISTERS = {
     ("fiscal_targets", "SOI_AMOUNT_MEASURE_VARIABLES"): (
-        "e9de59d33a9f522ae88ebf34e76365cc010dfc7ee04d12a42a632460dffb7330"
+        "df27609fc66510eb3f6bee034d83d8e6d2412c789c5e20ac5a8f02dd0048e192"
     ),
     ("fiscal_targets", "SOI_RETURN_MEASURE_VARIABLES"): (
-        "62b1cd21abd3dbbc469e68722e8fd6e60e8d0775f12cf4cf1008aac30f9d248d"
+        "7f1b84c262b57c8b652b613884f5c89657b43309216702161877040d85834134"
     ),
     ("fiscal_targets", "SOI_VARIABLE_MAP"): (
         "fdadeab36c1c42177bc57d8987395e6628944c182c8cb30a63cf92e564ac121e"
@@ -62,39 +70,51 @@ PINNED_REGISTERS = {
     ("fiscal_targets", "US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS"): (
         "0209724942fcbafcd460630749e066fe46d0efdf2d44f61b18a8ce6279e63ed4"
     ),
+    ("fiscal_targets", "US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES"): (
+        "f2e1133cbe06fc576fb22068403331d6be310732c7a3f5cbd545f06831cbe9be"
+    ),
     ("fiscal_targets", "_M_CHIP_STATE_FIPS"): (
         "c952168ebc0e0c1d346306e248ff51a570e163a8bc5b26cdbecdaf8ec99346e8"
     ),
     ("source_vintage", "US_RESTAMPED_SOURCE_PACKAGES"): (
-        "2c259b40a92efbe2a582a5f7f2c336f3a30f2ffcf2873bc306c5b8a3ddf26ab1"
+        "42adf0d3280d340b19fe97e4e275dfe458029cfa2c8f287e44f0099b444fed47"
     ),
     ("source_vintage", "US_LATER_PERIOD_OBSERVATION_EXEMPTIONS"): (
         "42adf0d3280d340b19fe97e4e275dfe458029cfa2c8f287e44f0099b444fed47"
     ),
 }
 
-#: The compile of the pinned feed under four flag sets, before the move:
-#: (targets, TargetRegistry.version, sha256 of the registry JSON).
+#: The compile of the pinned feed under four flag sets: (targets,
+#: TargetRegistry.version, sha256 of the registry JSON). Measured on the feed
+#: at Chronicle 13294b93 (microcosm#1760), and again for decision 2 of that
+#: issue: fifteen national rows stop binding, and the state rows of fourteen
+#: quantities take the level of the newer national control (microcosm#1243).
+#: Measured again for the shared rule of one target for each calibration cell
+#: (review of microcosm#1791): Table 1.2's TY2023 national return count and
+#: adjusted gross income equal Table 1.1's, so each cell keeps one target.
+#: Measured again after the merge of microcosm#1905: 53 CMS ACA rows come in,
+#: and the 104 stale SOI premium tax credit rows that the newer CMS ACA rows
+#: replace go out (51 targets fewer under each flag set).
 PINNED_COMPILES = {
     "unaged": (
-        31_747,
-        "8cb6469905f8",
-        "efded864baf7c0b18d4326c7dd9515556f03c495df6c92963972b9fbab5a61fc",
+        28_047,
+        "9530b7af1eb5",
+        "12fcfc1e0a5fe78873284e89f62537faeea3c3415706ff9f4ca2a9dacb7330ef",
     ),
     "aged": (
-        31_747,
-        "6fe934db05ea",
-        "c756b266e2e7f074c906817248f9cb99c0c5c930be80bde3639abe195a0b8fa9",
+        28_047,
+        "46bf65804c67",
+        "f721a7326196b41c2894d5b262792c01130d1e70e395ff7471ed625ab606da9b",
     ),
     "unaged_student_loans": (
-        31_877,
-        "d8c4e2f13bee",
-        "0e733bfd69d4e6c67b2e5a8b0372a2d2aa9f7f7fd4efff31b261914bf8c310ea",
+        28_177,
+        "7c0a25c93b7d",
+        "b35a83f39f69ae038913c2b868814a84766457f4a45000a36fde9372f09b40d1",
     ),
     "aged_student_loans": (
-        31_877,
-        "fe558dd37fb4",
-        "6767f33ac5fad73ffc56333ca0634b77b041e21a3106d424a3751ae56b98b756",
+        28_177,
+        "04b8ed07a011",
+        "93ed8a4a19091f5396f9fdab0c0981973eb348db93804057a0f9456f7e383a69",
     ),
 }
 COMPILE_FLAGS = {
@@ -107,7 +127,7 @@ COMPILE_FLAGS = {
     "aged_student_loans": {"age_targets": True, "student_loan_targets": True},
 }
 PINNED_EXCLUSION_RECEIPT_SHA256 = (
-    "04a74b9cdcc674465497c1bff28ed953173690e36d2bda5c1480a92c1bffe22f"
+    "b5db31d9a2c2c71788d2d17dc9b957ec577c52609f463b25cd1911a67af9d442"
 )
 
 #: The register sections of the file, and the names the code gives them.
@@ -116,6 +136,7 @@ SECTIONS = {
     "all_vintage_support_exclusions": "US_FISCAL_TARGET_ALL_VINTAGE_SUPPORT_EXCLUSIONS",
     "exclusion_vintage_bypasses": "US_FISCAL_TARGET_EXCLUSION_VINTAGE_BYPASSES",
     "source_column_exclusions": "US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS",
+    "deferred_district_measures": "US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES",
     "soi_amount_measure_variables": "SOI_AMOUNT_MEASURE_VARIABLES",
     "soi_return_measure_variables": "SOI_RETURN_MEASURE_VARIABLES",
     "soi_variables": "SOI_VARIABLE_MAP",
@@ -192,7 +213,7 @@ def test_the_file_declares_exactly_the_registers_the_code_reads() -> None:
 def _pinned_feed() -> str:
     feed = os.environ.get("MICROCOSM_US_CHRONICLE_FACTS", "")
     if not feed or not Path(feed).exists():
-        pytest.skip("set MICROCOSM_US_CHRONICLE_FACTS to the pinned 41b2fb2 feed")
+        pytest.skip("set MICROCOSM_US_CHRONICLE_FACTS to the pinned 13294b9 feed")
     return feed
 
 

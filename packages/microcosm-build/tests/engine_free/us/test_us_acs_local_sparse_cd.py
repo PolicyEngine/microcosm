@@ -21,7 +21,7 @@ import pandas as pd
 import pytest
 from scipy import sparse
 
-from microcosm.calibrate import TargetSpec
+from microcosm.calibrate import TargetRegistry, TargetSpec
 from microcosm.calibrate.matrix import build_constraint_matrix
 from microcosm.calibrate.target import TargetSet
 from microcosm.frame import (
@@ -444,7 +444,7 @@ def _parented_surface_specs(fixtures) -> tuple:
                 spec,
                 metadata={
                     **spec.metadata,
-                    "state_cd_parent_target_name": parents[state].name,
+                    "cross_grain_parent": parents[state].name,
                 },
             )
         specs.append(spec)
@@ -892,14 +892,8 @@ def test_a_state_cd_row_without_a_compiled_parent_is_refused() -> None:
 
     module = _load_tool_module()
     fixtures = _load_fixtures()
-    specs = []
-    for spec in _parented_surface_specs(fixtures):
-        if spec.name == "cd_0601_agi":
-            spec = dataclasses.replace(
-                spec,
-                metadata={**spec.metadata, "state_cd_vintage_rule": "fixture"},
-            )
-        specs.append(spec)
+    # Each district row of the fixture names its parent (``cross_grain_parent``).
+    specs = list(_parented_surface_specs(fixtures))
     plan = module.cd_surface.plan_carriers(specs)
     compiled = {spec.name for spec in plan.engine_specs}
     parents, _unchecked = module.cd_surface.district_row_parents(plan, compiled)
@@ -952,7 +946,7 @@ def test_calibration_never_sees_a_held_out_target(monkeypatch, tmp_path) -> None
         if record.get("geography_level") is None and record["family"] == "irs_soi":
             if record.get("congressional_district_geoid"):
                 record["geography_level"] = "congressional_district"
-                record["state_cd_parent_target_name"] = "agi_amount"
+                record["cross_grain_parent"] = "agi_amount"
     module.cd_surface.assign_target_roles(records, fraction=0.5)
     held = {record["name"] for record in records if record["role"] == "holdout"}
     assert held, "the fixture must hold something out at 0.5"
@@ -1064,9 +1058,68 @@ def test_checkpoint_refuses_changed_bytes_and_dense_predecessors(tmp_path) -> No
         )
     with pytest.raises(ValueError, match="row-aligned"):
         module.write_lean_checkpoint(struct, matrix, specs, records[::-1], checkpoint)
+    # Targets that older code saved (before microcosm#1760) carry the retired
+    # nesting keys. This code would read no parent from them: refuse them.
+    roles_path = checkpoint / module.TARGET_ROLES_FILENAME
+    registry_path = checkpoint / "target_registry.json"
+    saved_roles, saved_registry = roles_path.read_text(), registry_path.read_text()
+    old_roles = json.loads(saved_roles)
+    old_roles[1]["state_cd_parent_target_name"] = "t0"
+    roles_path.write_text(json.dumps(old_roles))
+    with pytest.raises(SystemExit, match="target_roles.json holds the metadata key"):
+        module.load_checkpoint_surface(checkpoint)
+    roles_path.write_text(saved_roles)
+    TargetRegistry(
+        [
+            specs[0],
+            dataclasses.replace(specs[1], metadata={"state_county_share": "0.5"}),
+        ],
+        country="us",
+    ).to_json(registry_path)
+    with pytest.raises(SystemExit, match="target_registry.json holds the metadata key"):
+        module.load_checkpoint_surface(checkpoint)
+    registry_path.write_text(saved_registry)
+    module.load_checkpoint_surface(checkpoint, identity)
     (checkpoint / module.TARGET_MATRIX_FILENAME).unlink()
     with pytest.raises(SystemExit, match="predates the sparse target matrix"):
         module.load_checkpoint_surface(checkpoint, identity)
+
+
+def test_targets_and_receipts_of_older_code_are_refused() -> None:
+    """A stage that resumes on files of older code must not read them in silence."""
+
+    module = _load_tool_module()
+    cd_surface = module.cd_surface
+    record = {"name": "cd_0601_agi", "family": "irs_soi", "role": "train"}
+    spec = TargetSpec(
+        name="county_15009__agi",
+        entity="household",
+        measure="county_15009__agi",
+        value=1.0,
+        source="x",
+        metadata={"county_fips": "15009", "cross_grain_parent": "agi"},
+    )
+    # Records and specs of this code pass.
+    cd_surface.refuse_targets_of_older_code([record, spec], where="targets")
+    for key in (
+        "state_cd_parent_target_name",
+        "state_cd_cd_file_value",
+        "state_county_parent_target_name",
+        "state_county_cell_members",
+    ):
+        old_spec = dataclasses.replace(spec, metadata={**spec.metadata, key: "x"})
+        for target in ({**record, key: "x"}, old_spec):
+            with pytest.raises(SystemExit, match=f"holds the metadata key '{key}'"):
+                cd_surface.refuse_targets_of_older_code([record, target], where="t")
+    # The district receipt of older code names its factors under other fields.
+    new_receipt = {"soi_mode": "state_cd", "soi_surface": {"factor_by_measure": {}}}
+    assert module.state_cd_reviewed_limitations(new_receipt)
+    for field in cd_surface.RETIRED_SURFACE_RECEIPT_FIELDS:
+        old_receipt = {"soi_mode": "state_cd", "soi_surface": {field: {}}}
+        with pytest.raises(SystemExit, match="materialized by older code"):
+            module.state_cd_reviewed_limitations(old_receipt)
+    # Another mode has no district receipt to read.
+    assert module.state_cd_reviewed_limitations({"soi_mode": "state"}) == []
 
 
 def test_holdout_scoring_against_the_pro_rata_baseline() -> None:
@@ -1083,7 +1136,7 @@ def test_holdout_scoring_against_the_pro_rata_baseline() -> None:
                 "state_fips": "06",
                 "congressional_district_geoid": d,
                 "source_measure_id": "adjusted_gross_income",
-                "state_cd_parent_target_name": "state_agi",
+                "cross_grain_parent": "state_agi",
                 "cd_population": population,
                 "state_population": 100.0,
             }
@@ -1243,10 +1296,14 @@ def test_pinned_feed_state_cd_surface_matches_its_contract() -> None:
     """On the pinned feed the ``state_cd`` surface has the documented shape.
 
     Counts are docs/us-acs-local-soi-target-surface.md's; every district
-    block adds up to its state parent; each state concept has one vintage;
-    every district of North Carolina is bound and no defective district-file
-    column is.
+    block adds up to its Historic Table 2 state parent; each state concept has
+    one vintage; every district of North Carolina is bound, and no district
+    measure that the compile defers is (microcosm#1760, feed at 13294b93).
     """
+
+    from microcosm.build.us_runtime.fiscal_targets import (
+        US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES,
+    )
 
     feed = _pinned_feed()
     module = _load_tool_module()
@@ -1256,20 +1313,19 @@ def test_pinned_feed_state_cd_surface_matches_its_contract() -> None:
     specs = list(surface.registry.specs)
     receipt = surface.soi_receipt
     soi = [spec for spec in specs if spec.family == "irs_soi"]
+    # Since microcosm#1720 the CMS 2024 ACA rows supersede the 102 state SOI
+    # premium tax credit rows here too (4,431 and 25,310 before).
     assert receipt["counts"] == {
-        "historic_table_2_state": 4227,
-        "cd_file_state": 302,
-        "congressional_district": 21743,
-        "congressional_district_by_parent_basis": {
-            "historic_table_2": 19181,
-            "cd_file_state_total_bridged": 2562,
-        },
-        "total": 26272,
+        "historic_table_2_state": 4329,
+        "cd_file_state": 0,
+        "congressional_district": 20879,
+        "congressional_district_by_parent_basis": {"historic_table_2": 20879},
+        "total": 25208,
     }
-    assert len(soi) == 26272
-    assert len(specs) == 26272 + 102 + 51
+    assert len(soi) == 25208
+    assert len(specs) == 25208 + 102 + 51
     reconciliation = module.cd_surface.state_parent_reconciliation(soi)
-    assert len(reconciliation) == 2189
+    assert len(reconciliation) == 2102
     assert all(block["ok"] for block in reconciliation)
     state_rows = [
         spec for spec in soi if spec.metadata.get("ledger_geography_level") == "state"
@@ -1287,65 +1343,53 @@ def test_pinned_feed_state_cd_surface_matches_its_contract() -> None:
     # North Carolina's 14 districts are bound since #1043's crosswalk.
     assert (
         len([spec for spec in districts if spec.metadata["state_fips"] == "37"])
-        == 14 * 51
+        == 14 * 49
     )
-    defective = set(module.cd_surface.STATE_CD_DEFECTIVE_CD_FILE_MEASURES)
     assert not [
         spec.name
-        for spec in soi
-        if module.cd_surface.is_cd_file_spec(spec)
-        and spec.metadata["source_measure_id"] in defective
+        for spec in districts
+        if spec.metadata["source_measure_id"]
+        in US_FISCAL_TARGET_DEFERRED_DISTRICT_MEASURES
     ]
-    assert all(spec.metadata.get("state_cd_parent_target_name") for spec in districts)
+    by_name = {spec.name: spec for spec in soi}
+    parents = {spec.metadata["cross_grain_parent"] for spec in districts}
+    assert all(
+        "historic_table_2" in by_name[parent].metadata["ledger_layout_record_set_id"]
+        for parent in parents
+    )
     assert receipt["sigma"]["targets_with_sigma"] == 0
-    # The factor band drops these (state, measure) pairs, and only these:
-    # four district blocks whose two publications disagree about the state,
-    # and the itemized bridge of two at-large states (no district rows).
-    # The district file agrees with itself in every block, to float precision.
-    internal = receipt["internal_consistency"]
-    assert internal["blocks_checked"] == 2193
-    assert internal["max_relative_gap"] < 1e-12
-    band = receipt["factor_band"]
-    assert band["tolerance"] == module.cd_surface.STATE_CD_FACTOR_BAND == 1.25
-    assert {
-        (row["state_fips"], row["measure"], row["basis"].split(":")[0])
-        for row in band["out_of_band"]
-    } == {
-        ("15", "ordinary_dividends_amount", "rebase"),
-        ("15", "qualified_dividends_amount", "rebase"),
-        ("36", "rental_royalty_income_amount", "rebase"),
-        ("49", "tax_exempt_interest_amount", "rebase"),
-        ("46", "charitable_amount", "level_bridge"),
-        ("46", "interest_paid_deduction_amount", "level_bridge"),
-        ("56", "charitable_amount", "level_bridge"),
-        ("56", "interest_paid_deduction_amount", "level_bridge"),
+    # The bridge's bound is measured from each concept's median factor. It
+    # unbinds these five district blocks, and only these: the two publications
+    # disagree about the state.
+    bridge = receipt["bridge"]
+    assert bridge["bridge_id"] == "historic_table_2_state_vs_district_file"
+    assert bridge["max_factor_shift"] == 0.25
+    assert bridge["min_factor_shift"] == -0.2
+    assert (bridge["shift_around"], bridge["out_of_bound"]) == ("median", "unbind")
+    assert module.cd_surface.STATE_CD_FACTOR_BAND == 1.25
+    banded = {
+        ("15", "ordinary_dividends_amount"),
+        ("15", "qualified_dividends_amount"),
+        ("36", "rental_royalty_income_amount"),
+        ("49", "tax_exempt_interest_amount"),
+        ("53", "charitable_amount"),
+    }
+    assert {(row["state_fips"], row["concept"]) for row in bridge["unbound"]} == banded
+    # The QBI deduction pairs across the two files' ids.
+    assert receipt["paired_measure_ids"] == {
+        "qbi_amount": "qualified_business_income_deduction_amount",
+        "qbi_claims": "qualified_business_income_deduction_returns",
     }
     # 43 states carry district rows (51 minus the 8 at-large on the 117th
-    # plan), less the band's four blocks.
+    # plan), less the bridge's five unbound blocks.
     rebase_n = {
-        measure: entry["n"]
-        for measure, entry in receipt["rebase_factor_by_measure"].items()
+        measure: entry["n"] for measure, entry in receipt["factor_by_measure"].items()
     }
-    banded = {
-        "ordinary_dividends_amount",
-        "qualified_dividends_amount",
-        "rental_royalty_income_amount",
-        "tax_exempt_interest_amount",
+    assert len(rebase_n) == 49
+    assert {measure for measure, n in rebase_n.items() if n == 42} == {
+        concept for _state, concept in banded
     }
-    assert {measure for measure, n in rebase_n.items() if n == 42} == banded
     assert set(rebase_n.values()) == {42, 43}
-    # Every district-file-only state level is bridged, in all 51 states but
-    # the band's two itemized outliers.
-    bridges = receipt["level_bridge_factor_by_measure"]
-    assert set(bridges) == set(module.cd_surface.STATE_CD_LEVEL_BRIDGES)
-    assert {measure: entry["n"] for measure, entry in bridges.items()} == {
-        "charitable_amount": 49,
-        "charitable_returns": 51,
-        "interest_paid_deduction_amount": 49,
-        "interest_paid_deduction_returns": 51,
-        "qualified_business_income_deduction_amount": 51,
-        "qualified_business_income_deduction_returns": 51,
-    }
     assert json.dumps(receipt)  # the receipt is manifest-serializable
 
 
@@ -1642,9 +1686,14 @@ def test_resume_refuses_weights_without_the_run_identity_stamp(
     monkeypatch.setattr(module, "calibrate_surface", interrupted)
     with pytest.raises(RuntimeError, match="interrupted"):
         module.do_calibrate(SimpleNamespace(**{**vars(args), "resume": False}))
-    # The recorded SSI/Medicaid assignment is a materialize output, so it stays.
+    # The recorded SSI/Medicaid and ACA assignments (microcosm#1720) are
+    # materialize outputs, so they stay.
     assert sorted(path.name for path in checkpoint.iterdir()) == sorted(
-        ["weights_latest.npz", module.ACS_SSI_MEDICAID_TAKE_UP_FILENAME]
+        [
+            "weights_latest.npz",
+            module.ACS_SSI_MEDICAID_TAKE_UP_FILENAME,
+            module.ACS_ACA_TAKE_UP_FILENAME,
+        ]
     )
 
 

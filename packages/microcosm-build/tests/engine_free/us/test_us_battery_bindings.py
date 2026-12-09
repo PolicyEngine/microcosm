@@ -59,15 +59,16 @@ WIRED_SCOPES = ("us_base", "us_pool", "us_national", "us_local")
 #: (review of #1635, round 3).
 SCOPE_PINS: dict[str, dict[str, str]] = {
     "us_base": {
-        # Moved by the child-support channel floor (0.002 to 0.001, #1676).
+        # Moved by the child-support channel floor (0.002 to 0.001, #1676),
+        # and by the relationship gate's unmarried-partner share band (#38).
         "gates_manifest_sha256": (
-            "778bd71d98c1161bcfcccb42f256652c9817e7a5518942edd00e6189352c6722"
+            "a5f0c51d6401bc4ddf1810c26237bb86873e8e82ae80cb374846a09cf8b6ced8"
         ),
         "policy_sha256": (
-            "a88df010ae2f7a88e47717e468e6002c095ee3ffc13b003c5df90f4ee9ff1eee"
+            "5c6d03d8a13bce8a64a8b2bfe5ddb54a94805fd7f7b1af472068910e47a14fe0"
         ),
         "spec_fingerprint": (
-            "9522d6e80e372d467e1f7ff23a010f2f30f17ad9d8222a1767ed5e9b51c0b57f"
+            "09eb8a475b1c796bd25fd0f94a33d27110a5a7d9ceab7ac6dd4acef06bd8f19f"
         ),
     },
     "us_pool": {
@@ -85,29 +86,32 @@ SCOPE_PINS: dict[str, dict[str, str]] = {
         # Moved by the SSI take-up and release-gate entries that pin the
         # thresholds they compare against (review of #1635, round 2), and by
         # the QRF tail gate's notes, which now say it grades base weights, by
-        # the child-support channel floor (0.002 to 0.001, #1676), and by the
+        # the child-support channel floor (0.002 to 0.001, #1676), by the
+        # relationship gate's unmarried-partner share band (#38), and by the
         # infant-support entry (#1888).
         "gates_manifest_sha256": (
-            "7f9dacaf0762d5782f6a55cbdbb018e2a9ec91f2fae32246ab5848fa63900553"
+            "1ffc303b38cf4be59a8a6f93cbf2688169c4a6bef4ad6ac33035ff2820b7126c"
         ),
         "policy_sha256": (
-            "3ed4fdf1f793911a2e3ad6d4ff90061b5d4f1bff0b15a10b0da1dec25aab38c9"
+            "2fe2ef8972f6a9423a813b563f0b9a32131749180500db8772c9db94f27a778f"
         ),
         "spec_fingerprint": (
-            "ce6f3f7fa958e6f81a75ce243d8fe1790ab6068cb35b64d784694ea1e3889e44"
+            "2ccb681c62647f1de4ee9836a196db5c5b10f43cb2f8cc5e3f4ab1d02e951a56"
         ),
     },
     "us_local": {
         # Moved by the entries that pin the thresholds they compare against
-        # (review of #1635, rounds 1 and 2).
+        # (review of #1635, rounds 1 and 2), then by the lane's two ESI
+        # premium entries (microcosm#454, d2283 PR 0), then by the ACA
+        # take-up stage's diagnostic entry (microcosm#1720).
         "gates_manifest_sha256": (
-            "e436bc1fc2ce141270e49684e43e2546881ba93969f42e0ae7092857d509ed0f"
+            "910d0c0d7c3ac2ba03fbb1e6fedd2a1b40e0bea7f06f8738b0a37fad33c0c126"
         ),
         "policy_sha256": (
-            "8c0a58ddee2fd707ba2e45d285c197b689c11723281e7f925965ff33d65ace21"
+            "cb21d4dfa9a779fd680a7dabe97210886fd3b0fe9feb706f8f95f1329b2b8759"
         ),
         "spec_fingerprint": (
-            "6b329c7dd72713c127dcd917e62aaa875e6b87f2b072c76db3724e8dace0bc08"
+            "5fe6a6082d8c58456d8964438593a60cde2a912636a0b7d49851ef317be63bc3"
         ),
     },
 }

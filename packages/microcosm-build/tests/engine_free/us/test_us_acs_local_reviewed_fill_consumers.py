@@ -619,12 +619,15 @@ def test_the_committed_register_is_sound() -> None:
     # The release tool's test pins the columns against release 767312d60 and
     # NEVER_DEFAULT_FILLED (test_the_register_covers_every_remaining_reviewed_fill).
     assert len(columns) == len(set(columns))
-    assert document["reviewed_against"] == {"policyengine_us": "2.2.1"}
+    assert document["reviewed_against"] == {"policyengine_us": "2.145.3"}
 
 
 def test_the_committed_register_carries_the_triage_verdicts_for_snap() -> None:
     """microcosm#1022's triage: these defaults are harmless for SNAP (SNAP is
-    no consumer, or its note says harmless), and the vehicle value is not."""
+    no consumer, or its note says harmless), and the vehicle value is not.
+    Weeks unemployed, not harmless on policyengine-us 2.145.3 (microcosm#1675),
+    and the self-employed premium left the register when staging began to
+    write them on ACS rows (microcosm#1720)."""
 
     document = load_reviewed_fill_consumer_register()
     entries = {entry["column"]: entry for entry in document["entries"]}
@@ -637,16 +640,16 @@ def test_the_committed_register_carries_the_triage_verdicts_for_snap() -> None:
         return "not a consumer"
 
     for column in (
-        "weeks_unemployed",
         "spm_unit_energy_subsidy",
         "net_worth",
-        "health_insurance_premiums",
         "real_estate_taxes",
         "tenure_type",
         "spm_unit_tenure_type",
     ):
         assert snap_verdict(column) in {"harmless", "not a consumer"}, column
     assert snap_verdict("household_vehicles_value") == "known_bias"
+    for column in ("weeks_unemployed", "health_insurance_premiums"):
+        assert column not in entries, column
     # microcosm#1071 review: residents of noninstitutional group quarters who
     # pay for shelter lose the shelter deduction at 0 rent.
     assert snap_verdict("pre_subsidy_rent") == "known_bias"
@@ -692,7 +695,7 @@ def test_the_committed_register_carries_the_ptc_through_illinois_hbwd() -> None:
             ("medicaid", "snap", "tanf"),
         )
     text = " ".join(note["note"] for note in entry["notes"])
-    for fragment in ("HBWD", "pays_aca_premium", "is_aca_ptc_eligible"):
+    for fragment in ("HBWD", "is_aca_marketplace_enrollee", "is_aca_ptc_eligible"):
         assert fragment in text, fragment
 
 

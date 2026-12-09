@@ -1268,7 +1268,14 @@ def replay_parent_contract(
     with tempfile.TemporaryDirectory(prefix=".recertification-parent-") as staging:
         parent_dir = _reconstructed_parent(release_dir, parent, Path(staging))
         try:
-            contract.validate_release_dir(parent_dir, artifact_root=artifact_root)
+            # A parent published before either format of certification
+            # (tracker task 7b · 6) carries neither, and was accepted when it
+            # was uploaded; a record the parent carries is still checked.
+            contract.validate_release_dir(
+                parent_dir,
+                artifact_root=artifact_root,
+                require_certification_record=False,
+            )
             failures: list[str] = []
         except ReleaseContractError as exc:
             failures = list(exc.failures)
@@ -1609,12 +1616,16 @@ class DriftMetric:
     ``variables`` are summed per unit of ``entity`` (a person variable over a
     tax-unit metric is first summed to the tax unit), except ``combine =
     "nonrefundable_ctc"``, which is ``max(min(ctc, ctc_limiting_tax_liability),
-    0)`` as the release tool scores the SOI CTC rows, and ``combine =
+    0)`` as the release tool scores the SOI CTC rows, ``combine =
     "part_b_irmaa"``, which is ``(gross_medicare_part_b_premium_if_enrolled -
-    base_part_b_premium) * medicare_enrolled``. ``entity =
-    "household_members"`` sums a person variable over each household, as the
-    release tool's ``policyengine_variable`` rows do. ``itemizers_only`` masks
-    by ``tax_unit_itemizes``. The weight is the H5's household weight of the
+    base_part_b_premium) * medicare_enrolled``, and ``combine =
+    "filtered_positive"``, which masks the summed base variables to ``0``
+    wherever the trailing filter variable is not positive (used for
+    person-mapped filtered ``indicator_sum`` rows such as CMS 2024 OEP national
+    APTC recipients). ``entity = "household_members"`` sums a person or group
+    variable over each household, as the release tool's
+    ``policyengine_variable`` rows do. ``itemizers_only`` masks by
+    ``tax_unit_itemizes``. The weight is the H5's household weight of the
     unit's household, so both engines weigh the same rows identically.
     """
 
@@ -1811,12 +1822,11 @@ def _soi_row_metric(target: Mapping, requirement_id: str | None) -> DriftMetric 
     variables = tuple(part for part in base.split(",") if part)
     mode = metadata.get("measure_mode", "sum")
     if materializer == "policyengine_variable":
-        if mode != "sum" or any(
+        if any(
             metadata.get(key)
             for key in (
-                "indicator_map_to",
-                "indicator_filter_variable",
                 "less_than",
+                "indicator_less_than",
                 "age_lower_bound",
                 "age_upper_bound",
                 "state_fips",
@@ -1824,16 +1834,43 @@ def _soi_row_metric(target: Mapping, requirement_id: str | None) -> DriftMetric 
             )
         ):
             return None
-        return DriftMetric(
-            f"target:{name}",
-            str(metadata.get("diagnostic_target_label") or name),
-            "household_members",
-            variables,
-            STATISTIC_SUM,
-            str(metadata.get("ledger_measure_unit") or "usd"),
-            requirement_id=requirement_id,
-            target_name=name,
-        )
+        if mode == "sum":
+            if any(
+                metadata.get(key)
+                for key in ("indicator_map_to", "indicator_filter_variable")
+            ):
+                return None
+            return DriftMetric(
+                f"target:{name}",
+                str(metadata.get("diagnostic_target_label") or name),
+                "household_members",
+                variables,
+                STATISTIC_SUM,
+                str(metadata.get("ledger_measure_unit") or "usd"),
+                requirement_id=requirement_id,
+                target_name=name,
+            )
+        if mode == "indicator_sum" and metadata.get("indicator_map_to") == "person":
+            filter_variable = metadata.get("indicator_filter_variable")
+            if filter_variable is not None and not isinstance(filter_variable, str):
+                return None
+            if filter_variable is None and len(variables) != 1:
+                return None
+            metric_variables = (
+                (*variables, filter_variable) if filter_variable else variables
+            )
+            return DriftMetric(
+                f"target:{name}",
+                str(metadata.get("diagnostic_target_label") or name),
+                "person",
+                metric_variables,
+                STATISTIC_POSITIVE_COUNT,
+                str(metadata.get("ledger_measure_unit") or "count"),
+                combine="filtered_positive" if filter_variable else "add",
+                requirement_id=requirement_id,
+                target_name=name,
+            )
+        return None
     if materializer != "irs_soi_slice":
         return None
     if (

@@ -2,8 +2,11 @@
 
 ``tests/fixtures/us_soi_eitc_table_2_5_feed_rows.jsonl`` holds, verbatim and in
 source-record-id order, the 274 rows of the pinned Chronicle feed
-(``consumer_facts_us_41b2fb2.jsonl``, sha256 1d45a89c...) that the EITC
-decomposition uprating reads:
+(``consumer_facts_us_13294b9.jsonl``, sha256 9a5b1f96...) that the EITC
+decomposition uprating reads. They were refreshed at the re-pin from
+``41b2fb2`` (microcosm#1760): no value changed; the rows are on the v5 row
+contract, 32 carry a new Chronicle record-set spec hash and two a package
+label:
 
 * IRS SOI Publication 1304 Table 2.5, tax year 2023 (``23in25ic.xls``, sha256
   c6a58f63...): the all-returns total row, and for each of the four

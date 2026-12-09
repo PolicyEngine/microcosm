@@ -73,6 +73,7 @@ solver:
           - hierarchy_reconciliation_method
           - hierarchy_reconciliation_rule
           - ledger_aggregate_fact_key
+          - ledger_cell_also_given_by
           - ledger_dimension_set_key
           - ledger_fact_key
           - ledger_geography_id
@@ -361,6 +362,7 @@ tail_contracts:
     - taxable_interest_income
     - taxable_ira_distributions
     - taxable_private_pension_income
+    - taxable_public_pension_income
     - traditional_ira_contributions_desired
     - unadjusted_basis_qualified_property
     - unrecaptured_section_1250_gain

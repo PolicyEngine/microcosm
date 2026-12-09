@@ -28,7 +28,6 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from microcosm.build.gate_battery import _signing_key
 from microcosm.build.logbook import canonical_json_bytes
 from microcosm.build.logbook_adoption import (
     AttemptState,
@@ -51,6 +50,12 @@ from microcosm.build.uk_runtime.local_doctrine import (
     UK_LOCAL_SIZE_REFIT_L2_LAMBDA,
     UK_LOCAL_SIZE_SELECTION_PI_HI,
     uk_local_size_doctrine,
+)
+from microcosm.build.uk_runtime.national_build_folder import (
+    BUILD_RECORD_FILENAME,
+    national_artifacts_directory,
+    national_build_files_directory,
+    national_build_record_path,
 )
 from microcosm.build.uk_runtime.national_sampling import (
     UK_SAMPLE_RUNG_TOKENS,
@@ -87,6 +92,7 @@ __all__ = [
     "SOLVE_DIAGNOSTICS_FILENAME",
     "TARGET_RECORDS",
     "UK_CANDIDATE_PIPELINE",
+    "build_files_directory",
     "candidate_clone_counts_argument",
     "candidate_identity_digest",
     "check_solve_reuse_arguments",
@@ -122,8 +128,8 @@ CALIBRATION_DIAGNOSTICS_FILENAME = "calibration_diagnostics.json"
 AREA_SUPPORT_FILENAME = "area_support_summary.csv"
 PAST_CAP_FILENAME = "past_cap_census.json"
 LOCAL_REGISTRY_FILENAME = "local_target_registry.json"
-#: National-role outputs (the calibration seam's evidence shape).
-BUILD_RECORD_FILENAME = "build_record.json"
+#: National-role outputs (the calibration seam's evidence shape); the build
+#: record's name is the national build folder's (``national_build_folder``).
 NATIONAL_REGISTRY_FILENAME = "national_target_registry.json"
 NATIONAL_CONTRACT_REGISTRY_FILENAME = "national_contract_registry.json"
 SCORE_RECEIPT_FILENAME = "score_vs_reference.json"
@@ -1023,21 +1029,14 @@ def validate_cli_args(args: argparse.Namespace) -> None:
             "constituency",
             "la",
         }:
-            # No local targets, no local fit claim: the signed local gate
-            # report a release candidate ships would have nothing to attest.
+            # No local targets, no local fit claim: the local gate report a
+            # release candidate ships would have nothing to attest.
             refused.append("--target-geographies without constituency or la")
         if refused:
             raise ValueError(
                 "--release-candidate refuses non-release settings: "
                 + ", ".join(refused)
             )
-        try:
-            _signing_key("uk")
-        except RuntimeError as error:
-            raise ValueError(
-                "--release-candidate signs its local gate report and needs the "
-                f"UK gate signing key: {error}"
-            ) from error
     if args.n_clones is not None and args.n_clones <= 0:
         raise ValueError("--n-clones must be positive.")
     if args.seed < 0:
@@ -1082,16 +1081,16 @@ def refuse_dense_role_arguments(
 
     ``--release-candidate`` is refused outright with the seam's own reason: the
     calibration-seam battery covers eight of the declared entries and must never
-    sign a shippability claim; a national cut's verdict comes only from the
-    release-cut certification producer (``tools/certify_uk_release_cut.py``).
+    make a shippability claim; a national cut's verdict comes only from the
+    release-cut certification producer (``tools/certify_build.py``).
     """
 
     if args.release_candidate:
         raise ValueError(
             "--release-candidate is refused on the national role: the "
-            "calibration seam's scoped battery cannot sign shippability; run "
+            "calibration seam's scoped battery cannot claim shippability; run "
             "the release-cut certification producer "
-            "(tools/certify_uk_release_cut.py) on the finished build instead."
+            "(tools/certify_build.py) on the finished build instead."
         )
     explicit = args._explicit_arguments
     refused: list[str] = []
@@ -1237,20 +1236,28 @@ def output_paths(
     posture: UKRowwisePosture,
     vintage: str,
 ) -> dict[str, Path]:
-    """The role's output paths for one FRS release vintage (``2024_25``)."""
+    """The role's output paths for one FRS release vintage (``2024_25``).
 
-    dataset = out_dir / posture.dataset_filename(vintage)
+    The national role writes the build folder's layout
+    (:mod:`national_build_folder`): the dataset in ``artifacts/``, the build
+    record at the top and every other file in ``build/``. The dense role
+    writes every file into ``out_dir``.
+    """
+
     if posture.role == "national":
+        files = national_build_files_directory(out_dir)
         return {
-            "dataset": dataset,
-            "manifest": out_dir / MANIFEST_FILENAME,
-            "calibration_diagnostics": out_dir / CALIBRATION_DIAGNOSTICS_FILENAME,
-            "build_record": out_dir / BUILD_RECORD_FILENAME,
-            "terminal_gates": out_dir / posture.gate_report_filename(vintage),
-            "national_registry": out_dir / NATIONAL_REGISTRY_FILENAME,
-            "contract_registry": out_dir / NATIONAL_CONTRACT_REGISTRY_FILENAME,
-            "score_receipt": out_dir / SCORE_RECEIPT_FILENAME,
+            "dataset": national_artifacts_directory(out_dir)
+            / posture.dataset_filename(vintage),
+            "manifest": files / MANIFEST_FILENAME,
+            "calibration_diagnostics": files / CALIBRATION_DIAGNOSTICS_FILENAME,
+            "build_record": national_build_record_path(out_dir),
+            "terminal_gates": files / posture.gate_report_filename(vintage),
+            "national_registry": files / NATIONAL_REGISTRY_FILENAME,
+            "contract_registry": files / NATIONAL_CONTRACT_REGISTRY_FILENAME,
+            "score_receipt": files / SCORE_RECEIPT_FILENAME,
         }
+    dataset = out_dir / posture.dataset_filename(vintage)
     return {
         "dataset": dataset,
         "manifest": out_dir / MANIFEST_FILENAME,
@@ -1266,6 +1273,20 @@ def output_paths(
 
 
 _output_paths = output_paths
+
+
+def build_files_directory(out_dir: Path, *, posture: UKRowwisePosture) -> Path:
+    """Where a role's build writes every file but its dataset and build record.
+
+    The national role writes them into the build folder's ``build/``
+    (:func:`national_build_files_directory`), the dense role into ``out_dir``
+    itself: its graph files, evidence, sidecars, completion marker, failure
+    marker, Logbook spool, telemetry bundle and graph store.
+    """
+
+    if posture.role == "national":
+        return national_build_files_directory(out_dir)
+    return Path(out_dir)
 
 
 def gate_failures_by_criticality(

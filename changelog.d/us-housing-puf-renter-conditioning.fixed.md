@@ -1,0 +1,1 @@
+Condition US PUF-support housing-assistance QRF imputation strictly on renter SPM units (`spm_unit_tenure_type == "RENTER"`), set non-renter PUF SPM units to `False` without entering the model, and fail `us_housing_inputs_signal_gate` on any housing assistance assigned outside renter SPM units.
