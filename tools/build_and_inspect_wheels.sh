@@ -49,7 +49,9 @@ with open(os.path.join(shard, "pyproject.toml"), "rb") as f:
     patterns = tomllib.load(f)["project"].get("license-files", [])
 expected = {}
 for pattern in patterns:
-    paths = [p for p in glob.glob(os.path.join(shard, pattern)) if os.path.isfile(p)]
+    # A PEP 639 pattern's ** spans any number of directories.
+    matches = glob.glob(os.path.join(shard, pattern), recursive=True)
+    paths = [p for p in matches if os.path.isfile(p)]
     if not paths:
         print(f"::error::{shard}: license-files pattern {pattern!r} matches no file")
         sys.exit(1)
