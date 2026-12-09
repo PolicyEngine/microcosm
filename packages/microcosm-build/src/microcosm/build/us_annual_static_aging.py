@@ -36,8 +36,10 @@ the demographic source (SSA's Trustees Report table by default, or CBO's
 Social Security area population): the cell's base-year weighted count times
 the source's national projected growth
 (``anchor="frame"``: the base-year calibration is kept and only growth is
-applied). The target is fitted, not imposed, so a cell's realized count can
-miss it, within the calibration's fit and the ``max_weight_ratio`` cap. It
+applied). Under the default Adam calibration the target is fitted, not
+imposed, so a cell's realized count can miss it, within the calibration's fit
+and the ``max_weight_ratio`` cap; under ``aging_method="raking"`` each target
+the year keeps is met to ``margin_tolerance`` or the year fails. It
 then scales each monetary column that follows an engine uprating series by
 one national factor per column:
 
@@ -935,11 +937,12 @@ def composition_diagnostics(
 ) -> dict[str, Any]:
     """Household composition, for each year's receipt.
 
-    The weights target none of it unless the build adds the marital margin.
-    Its cells' targets then imply the marital statistics at 65 and over (the
-    married shares and the widowed and never-married counts) and, at 60 and
-    over, all but ages 60-64, which share the 55-64 band, as closely as the
-    year's fit meets those cells.
+    The age-sex cells target each group's weighted count (``persons``) in
+    every build. The weights target none of the rest unless the build adds
+    the marital margin. Its cells' targets then imply the marital statistics
+    at 65 and over (the married shares and the widowed and never-married
+    counts) and, at 60 and over, all but ages 60-64, which share the 55-64
+    band, as closely as the year's fit meets those cells.
 
     Every share is over persons, each carrying their household's weight in
     ``household_weights``:
@@ -1308,9 +1311,10 @@ def _vintage_record(
       it was not, ``reason`` says why.
     * ``aggregate``: PolicyEngine-US's population series, which grows its own
       weights and divides totals for per-capita uprating, with the uprating
-      chain and cited sources of each total. Its metadata cites an earlier
-      CBO demographic projection than the totals' baseline, and nothing
-      states that it is the population behind those totals.
+      chain and cited sources of each total. ``references`` lists what each
+      chain parameter's metadata cites; the receipt does not say which
+      vintage the series or the totals follow, and nothing states that the
+      series is the population behind those totals.
 
     ``growth_ratio`` is the weights' targeted growth over the factor
     demographics' growth (``None`` when the comparison is not made, with
@@ -1403,9 +1407,9 @@ def build_annual_static_aging(
     ``aging_method`` picks static aging's weight step. ``"adam"`` (default)
     runs ``calibrate`` with ``epochs``, ``seed`` and ``max_weight_ratio``
     (default 5) exactly as before. ``"raking"`` finds the weights nearest the
-    base weights in KL distance that meet every target the year keeps (on
-    the ladder's pooling rung, the pooled cells' targets) to
-    ``margin_tolerance``,
+    base weights in KL distance that meet every target the year keeps (at
+    the ladder's pooling rung, a pooled cell's target stands in for the
+    single cells inside it) to ``margin_tolerance``,
     and fails the build when no such weights exist; ``epochs`` and ``seed``
     must stay at their defaults. ``distance_form`` (``"count"`` by default,
     or ``"mean"``) is the distance's unit. ``raking_bounds="ladder"`` (the
@@ -1420,9 +1424,9 @@ def build_annual_static_aging(
     ``demographic_source`` picks the file behind the weights' cells: SSA's
     Trustees Report table (``ssa_csv``, the default) or CBO's Social Security
     area population (``cbo_csv``, with its ``cbo_sha256``, which only the CBO
-    source takes). Each receipt compares the weights' growth since the base
-    year with CBO's January 2026 Social Security area projection, the pinned
-    comparison baseline (:func:`_vintage_record`).
+    source takes). Each receipt can compare the weights' growth since the
+    base year with CBO's January 2026 Social Security area projection, the
+    pinned comparison baseline (:func:`_vintage_record`).
     That file is ``vintage_cbo_csv``, or, under the CBO source, ``cbo_csv``
     when ``cbo_sha256`` is the January 2026 digest. Its bytes must hash to
     :data:`CBO_JANUARY_2026_SHA256`, whatever ``cbo_sha256`` says: any other

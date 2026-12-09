@@ -1052,11 +1052,13 @@ class UncoveredPersons:
         base_count, count: The weighted count, at the base-year and at the
             year's person weights, of every person in no demographic cell
             (a person with a zero weight adds nothing), or ``None`` when
-            the sum is past float64's largest value.
+            the sum is past float64's largest value or the weights are not
+            all finite and non-negative.
         base_share, share: Those counts as a share of the weighted person
             total at the same weights, taken with the weights scaled by a
             power of two so the total cannot overflow; 0 when no person has
-            a positive weight.
+            a positive weight, and ``None`` when the weights are not all
+            finite and non-negative.
         unavailable: Why each ``None`` value is withheld, keyed by its
             attribute name; held and written as in :class:`PersonDistance`.
     """
@@ -2510,7 +2512,8 @@ def _dual_bound(
     Both distances are ``D(w) = sum_i d_i G(w_i / d_i) / sum(d)`` over
     persons: KL with ``G(r) = r log r - r + 1``
     (:func:`~microcosm.calibrate.raking.kl_distance`) and
-    chi-square with ``G(r) = (r - 1) ** 2`` (:func:`chi_square_distance`).
+    chi-square with ``G(r) = (r - 1) ** 2``
+    (:func:`~microcosm.calibrate.chi_square_distance`).
     Their convex conjugates ``G*(s) = sup_r (s r - G(r))`` are
     ``exp(s) - 1`` (over ``r >= 0``) and ``s + s ** 2 / 4`` (over every real
     ``r``, a relaxation that admits negative weights and can only lower the
@@ -2945,7 +2948,7 @@ class _NestedPart:
                 f"{year}: {self.name}'s parent groups {named} take their targets "
                 "from their demographic cells' targets, which sum past float64's "
                 "largest value, so no group target can be taken. Check the "
-                "demographic targets, or pool the cells."
+                "demographic targets."
             )
         # Each supported cell's raw target is finite (see _anchored_counts),
         # but a parent group's sum of them can still overflow: every share

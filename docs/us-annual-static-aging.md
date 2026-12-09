@@ -52,8 +52,9 @@ The builder uses the frame-anchored demographic targets, SSA ages 80–84 pooled
 80 and 85+ pooled at 85, 300 calibration epochs, seed 0, and a maximum weight ratio
 of 5. `--aging-method raking` replaces the Adam calibration with bounded raking
 ([static aging](static-aging.md#weight-method)): the weights nearest the base
-weights that meet every target the year keeps to `--margin-tolerance` (on
-the ladder's pooling rung, the pooled cells' targets).
+weights that meet every target the year keeps to `--margin-tolerance` (at
+the ladder's pooling rung, a pooled cell's target stands in for the single
+cells inside it).
 
 - `--distance-form` picks what that distance sums over: `count` (default)
   sums it over households; `mean` sums it over persons, so each household
@@ -233,8 +234,9 @@ It contains:
     and the references in each chain parameter's metadata block (not those
     attached to single values);
     `policyengine_us_growth_ratio` and `population_ratio` compare the
-    weights with that series. The series cites an earlier CBO projection
-    than the totals' baseline. The record shows each gap; it does not
+    weights with that series. `references` lists what each chain
+    parameter's metadata cites; the receipt does not say which vintage the
+    series or the totals follow. The record shows each gap; it does not
     remove one.
 
 A complete candidate is not a certified release. It is published only as a

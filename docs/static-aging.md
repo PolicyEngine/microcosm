@@ -369,7 +369,9 @@ Under either method, each year reports:
   weighted person total at the same weights (0 when no person has a
   positive weight). A count past float64's largest value is `None`, with
   its reason in `unavailable`; the shares are taken on the weights scaled
-  by a power of two, so they stay available. A projection that names every
+  by a power of two, so they stay available. Weights that are not all
+  finite and non-negative, which neither method returns, make every count
+  and share `None`, with the reason. A projection that names every
   cell the frame's persons hold leaves no one out, and every value is 0.
 - Under the ladder, `bounds`.
 

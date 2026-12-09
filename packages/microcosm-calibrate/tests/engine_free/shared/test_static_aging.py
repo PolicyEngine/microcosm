@@ -2795,11 +2795,11 @@ def test_a_gram_matrix_that_overflows_unscaled_keeps_its_chi_square_bound(
     assert distance.chi_square_lower_bound == pytest.approx(0.25, rel=1e-6)
     assert distance.kl_lower_bound <= kl_minimum
     assert distance.kl_lower_bound == pytest.approx(kl_minimum, rel=1e-6)
-    assert distance.chi_square_distance == pytest.approx(0.25, rel=1e-15)
-    assert distance.kl_distance == pytest.approx(kl_minimum, rel=1e-14)
+    assert distance.chi_square_distance == pytest.approx(0.25, rel=1e-15, abs=0)
+    assert distance.kl_distance == pytest.approx(kl_minimum, rel=1e-14, abs=0)
     assert shift.chi_square_distance == distance.chi_square_distance
-    assert shift.effective_sample_size == pytest.approx(2.0, rel=1e-15)
-    assert shift.base_effective_sample_size == pytest.approx(2.0, rel=1e-15)
+    assert shift.effective_sample_size == pytest.approx(2.0, rel=1e-15, abs=0)
+    assert shift.base_effective_sample_size == pytest.approx(2.0, rel=1e-15, abs=0)
     assert shift.unavailable == {}
 
 
