@@ -126,26 +126,30 @@ PINNED_REGISTERS = {
 #: rows and the 2 Historic Table 2 US rows of the credit leave, the 102 state
 #: rows and 429 district counts of the credit take its Table 2.5 pairs'
 #: factors, and the Table 2.5 cells take the Table 2.5 total.
+#: Measured again when one national row holds each column (fixes 1, 3 and 4
+#: of microcosm#1760; 27,348 and 27,478 before): the 7 Table 4.3 rows of the
+#: returns excluding dependents, the US row of the credit for three or more
+#: children and the Table 2.1 itemized total leave, and no value moves.
 PINNED_COMPILES = {
     "unaged": (
-        27_348,
-        "498f3eaafa0a",
-        "e93a11ccfcd45b11f2a667487a898c753be8017141874a66255e23614f2f429b",
+        27_339,
+        "faba11bb65f7",
+        "75151240b8f3b052524950176253746419b29f2bba4af9fd4af9128cfbe180aa",
     ),
     "aged": (
-        27_348,
-        "c1f297297d0e",
-        "f31f38d7c2b94444b572c5660f709b091859735e5dfed2e36c2dce2eb072ca2b",
+        27_339,
+        "d50a8af9477c",
+        "7739a2d5bc453250c026f6f672a1308652887f617c59fd7d6b9aa26bf59bc0ca",
     ),
     "unaged_student_loans": (
-        27_478,
-        "68057aeabad7",
-        "73398b4c4a4a4cf8a1de320ddee2bd727097481e7daa7e0adcf28780b9906232",
+        27_469,
+        "146ae9b8b1f4",
+        "ae64b072713fd86099ab98d2ae2b227edfc9008128f84578623dfdbd7a77a5b9",
     ),
     "aged_student_loans": (
-        27_478,
-        "0e7ff538f140",
-        "7bff749615c66c320e9f039320013a0b16964decb613caf68cf37ec5c49e9290",
+        27_469,
+        "cfd82b5345f3",
+        "4b439cb32c74305648aa910fcc1593fea8bdddf1917c6c10edc2abaf1a6bf7cd",
     ),
 }
 COMPILE_FLAGS = {

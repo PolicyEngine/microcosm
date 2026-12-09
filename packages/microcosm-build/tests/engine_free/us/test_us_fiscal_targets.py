@@ -1303,16 +1303,22 @@ def test_pinned_feed_national_state_surface_restores_the_fences(
     Fix 3 of microcosm#1760 took it to 27,349 (full b6966485f127) and 6,362
     (a8805987b7ec): the 34 filing-season rows count a part of a year and
     bind no target, and the 2 Historic Table 2 US rows of the earned income
-    credit stop binding beside their Table 2.5 control."""
+    credit stop binding beside their Table 2.5 control.
+
+    One national row for each column (fixes 1, 3 and 4 of microcosm#1760)
+    took it to 27,340 (full 0556df040b7f) and 6,353 (13c14c2ccffd): the 7
+    Table 4.3 rows of the returns excluding dependents, the US row of the
+    credit for three or more children and the Table 2.1 itemized total stop
+    binding, and no value moves."""
     from microcosm.calibrate import TargetRegistry
 
     registry, surface, _ = pinned_feed_national_state_surface
-    assert len(registry.specs) == 27_349
+    assert len(registry.specs) == 27_340
     builder = _load_repo_tool("build_us_fiscal_refresh_release")
     full, _ = builder._select_target_surface(registry.specs, "full")
-    assert TargetRegistry(full, country="us").version == "b6966485f127"
-    assert len(surface.specs) == 6_362
-    assert surface.version == "a8805987b7ec"
+    assert TargetRegistry(full, country="us").version == "0556df040b7f"
+    assert len(surface.specs) == 6_353
+    assert surface.version == "13c14c2ccffd"
     chip = [
         spec
         for spec in surface.specs
@@ -6867,11 +6873,6 @@ def test_cross_period_soi_eitc_decomposition_uses_latest_source_backed_total() -
                 measure_id="total_earned_income_credit_amount",
                 value=66_270_000_000,
             ),
-            *_soi_eitc_child_total_facts(
-                2023,
-                measure_id="eitc_total",
-                values={"all_qualifying_children": 66_270_000_000},
-            ),
             _soi_eitc_filing_season_total_fact(
                 measure_id="total_earned_income_credit_amount",
                 value=69_041_649_000,
@@ -6914,11 +6915,6 @@ def test_a_partial_year_total_is_no_newer_eitc_total() -> None:
                 2023,
                 measure_id="total_earned_income_credit_amount",
                 value=66_270_000_000,
-            ),
-            *_soi_eitc_child_total_facts(
-                2023,
-                measure_id="eitc_total",
-                values={"all_qualifying_children": 66_270_000_000},
             ),
             _soi_eitc_filing_season_total_fact(
                 measure_id="total_earned_income_credit_amount",
@@ -7225,11 +7221,6 @@ def test_cross_period_soi_eitc_returns_uprate_to_filing_season_total() -> None:
                 2023,
                 measure_id="total_earned_income_credit_returns",
                 value=24_439_936,
-            ),
-            *_soi_eitc_child_total_facts(
-                2023,
-                measure_id="eitc_returns",
-                values={"all_qualifying_children": 24_439_936},
             ),
             _soi_eitc_filing_season_total_fact(
                 measure_id="total_earned_income_credit_returns",
@@ -7899,8 +7890,13 @@ def test_soi_table_2_1_mortgage_targets_bind_capped_deductible_concept() -> None
 
 
 def test_soi_direct_deduction_amount_targets_expose_model_variables() -> None:
+    """Each SOI deduction row binds its model variable. The Historic Table 2
+    US row of itemized deductions and the Table 2.1 total bind one column
+    (itemized deductions over the returns that itemize): at one period with
+    two values the compile refuses them (microcosm#1760), so each file
+    compiles on its own here."""
+
     facts = [
-        *packaged_reference_facts(),
         _dynamic_ledger_fact(
             source_record_id=(
                 "irs_soi.ty2022.historic_table_2.us.all.itemized_deductions_amount"
@@ -7972,11 +7968,20 @@ def test_soi_direct_deduction_amount_targets_expose_model_variables() -> None:
         ),
     ]
 
-    registry = compile_us_fiscal_target_registry(
-        facts, allow_unaged_dollar_targets=True
-    )
-
-    specs = {spec.name: spec for spec in registry.specs}
+    specs = {}
+    for record_set in (".historic_table_2.", ".table_2_1."):
+        registry = compile_us_fiscal_target_registry(
+            [
+                *packaged_reference_facts(),
+                *(
+                    fact
+                    for fact in facts
+                    if record_set in fact["lineage"]["source_record_id"]
+                ),
+            ],
+            allow_unaged_dollar_targets=True,
+        )
+        specs.update({spec.name: spec for spec in registry.specs})
     expected = {
         "irs_soi.ty2022.historic_table_2.us.all.itemized_deductions_amount": (
             "itemized_taxable_income_deductions",

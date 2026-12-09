@@ -93,9 +93,14 @@ US_LEVELS = {"country", "state", "congressional_district", "county"}
 #: the 34 filing-season rows and the 2 Historic Table 2 US rows of the credit
 #: leave both surfaces, and the credit's state rows and district counts take
 #: the factors of their Table 2.5 pairs.
+#: Measured again when one national row holds each column (fixes 1, 3 and 4
+#: of microcosm#1760; ``b6966485f127`` and ``a8805987b7ec`` before): 9 US
+#: rows leave both surfaces (the 7 Table 4.3 rows of the returns excluding
+#: dependents, the US row of the credit for three or more children and the
+#: Table 2.1 itemized total), and the rows that hold their columns name them.
 PINNED_NATIONAL = {
-    "full": (27_349, "b6966485f127"),
-    "national_state": (6_362, "a8805987b7ec"),
+    "full": (27_340, "0556df040b7f"),
+    "national_state": (6_353, "13c14c2ccffd"),
 }
 #: The versions of ``full`` and ``state_cd`` were measured again for the one
 #: call (``4b25bbad85bf`` before): the counts and the values hold (8,444
@@ -120,7 +125,9 @@ PINNED_NATIONAL = {
 #: Measured again for fix 3 of microcosm#1760 (``c8306bbabe8d``,
 #: ``0812d5616e6b`` and ``2bae0c9f6c4b`` before): the state rows of the earned
 #: income credit and the district counts take the factors of their Table 2.5
-#: pairs. No count moves, and ``totals`` keeps its version.
+#: pairs. No count moves, and ``totals`` keeps its version. One national row
+#: for each column (fixes 1, 3 and 4) moves no local version: no local mode
+#: binds a country row.
 PINNED_LOCAL = {
     "state": (4_737, "80e1c035bea8"),
     "totals": (255, "f22a85a75c13"),
@@ -142,8 +149,9 @@ _COUNTRY_ROWS_LEFT_OUT = {
     # e24e290e (four Historic Table 2 US rows stop binding beside Table 2.1),
     # 381 before the filer count's US row (7 December 2026), and 382 before
     # fix 3 of microcosm#1760 (the 34 filing-season rows and the 2 Historic
-    # Table 2 US rows of the earned income credit leave).
-    ("irs_soi", "country"): 346,
+    # Table 2 US rows of the earned income credit leave), and 346 before one
+    # national row held each column (9 US rows leave).
+    ("irs_soi", "country"): 337,
     ("usda_snap", "country"): 2,
 }
 _STATE_ROWS_LEFT_OUT = {
@@ -173,7 +181,7 @@ PINNED_NATIONAL_STATE_CENSUS = {
     ("hhs_acf_liheap", "country"): 1,
     ("hhs_acf_tanf", "country"): 1,
     ("hhs_acf_tanf", "state"): 29,
-    ("irs_soi", "country"): 344,
+    ("irs_soi", "country"): 335,
     ("irs_soi", "state"): 4_482,
     ("jct", "country"): 11,
     ("ssa", "country"): 9,

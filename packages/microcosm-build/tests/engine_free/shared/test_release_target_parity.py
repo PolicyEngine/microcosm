@@ -322,9 +322,12 @@ class TestShippedManifest:
         assert int(manifest.reference["reviewed_exclusions"]) == len(
             manifest.reviewed_exclusions
         )
-        assert len(manifest.compiled_families) == 32
-        # 53, plus the 11 ed_fsa families of the 41b2fb2b feed (microcosm#1074).
-        assert len(manifest.reviewed_exclusions) == 64
+        # 32 until one national row held each column (microcosm#1760): the
+        # filing-season and state_2023 IRS SOI families bind no target since.
+        assert len(manifest.compiled_families) == 30
+        # 53, plus the 11 ed_fsa families of the 41b2fb2b feed (microcosm#1074),
+        # plus those two IRS SOI families.
+        assert len(manifest.reviewed_exclusions) == 66
 
     def test_wired_nipa_and_liheap_families_are_compiled(self) -> None:
         manifest = load_target_parity_manifest()

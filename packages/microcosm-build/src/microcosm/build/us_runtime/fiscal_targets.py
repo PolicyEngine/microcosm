@@ -555,6 +555,11 @@ def compile_us_fiscal_target_registry(
         target_period=target_period,
         population_ladder=population_ladder,
     )
+    # Fixes 1 and 3 of the quantities bound twice (ruled 4 December 2026): of
+    # the national SOI rows that bind one column, a row over a universe that
+    # the slice cannot apply leaves beside a row over one that it applies, and
+    # a row of the earned income credit leaves beside the Table 2.5 row.
+    registry = _one_national_soi_row_per_quantity(registry)
     registry = apply_ledger_target_profile(
         registry,
         _load_us_fiscal_target_profile(),
@@ -593,6 +598,26 @@ def compile_us_fiscal_target_registry(
     # targets of one cell with one value are one target (reviews of
     # microcosm#1791).
     specs = one_target_per_ledger_cell(registry.specs, prefer=_dropped_by_solve_filters)
+    # The same rule over the column that each target binds (fix 4 of the
+    # quantities bound twice): two cells of one quantity, such as the
+    # itemized deductions of Tables 1.2 and 2.1, are one target where they
+    # give one value, and refuse where they give two. A row that another row
+    # names as its parent stays.
+    from microcosm.build.us_runtime.ledger_filter_rules import us_target_quantity
+
+    parents = {
+        spec.metadata["cross_grain_parent"]
+        for spec in specs
+        if spec.metadata.get("cross_grain_parent")
+    }
+    specs = one_target_per_ledger_cell(
+        specs,
+        prefer=lambda spec: (
+            spec.name not in parents,
+            *_dropped_by_solve_filters(spec),
+        ),
+        cell=us_target_quantity,
+    )
     # A nested district or county block still adds up to its state row after
     # every pass that ran after the nesting (the AGI bands, the restamps and
     # aging), and so does a block of the population tier.
@@ -601,6 +626,109 @@ def compile_us_fiscal_target_registry(
     # The saved targets: the metadata that records each rescale is already in
     # place, so the saved registry has the bytes it had before the types.
     return TargetRegistry([saved(spec) for spec in specs], country=registry.country)
+
+
+#: The metadata key of a national SOI row that names the rows of its
+#: quantity that left beside it, each with its fix (fixes 1 and 3).
+SUPERSEDED_NATIONAL_ROWS_KEY = "superseded_national_soi_rows"
+
+
+def _one_national_soi_row_per_quantity(registry: TargetRegistry) -> TargetRegistry:
+    """Fixes 1 and 3 of the quantities bound twice (ruled by María on 4
+    December 2026, microcosm#1760).
+
+    Of the national SOI rows that bind one column
+    (:func:`~microcosm.build.us_runtime.ledger_filter_rules.us_target_quantity`)
+    and give different values:
+
+    - **fix 1:** a row over a universe that the slice cannot apply (Table 4.3,
+      the returns excluding dependents) leaves beside a row over a universe
+      that it applies (:data:`_SOI_UNIVERSE_MASKS`);
+    - **fix 3:** a row of the earned income credit leaves beside the row of
+      the table of the credit's decomposition (Table 2.5), which holds the
+      national level of the credit.
+
+    A row that a declared pair names as its control never leaves (the
+    taxable interest rows of Table 4.3).
+
+    Each row that stays names the rows that left
+    (:data:`SUPERSEDED_NATIONAL_ROWS_KEY`). Rows of one value are left to
+    the rule of one target for each cell (fix 4), and rows that still give
+    two values refuse there.
+    """
+
+    from microcosm.build.us_runtime.ledger_filter_rules import us_target_quantity
+
+    specs = registry.specs
+    pass_id = us_national_soi_nesting().pass_id
+    controls = {
+        spec.metadata.get("cross_grain_parent")
+        for spec in specs
+        if spec.metadata.get("cross_grain_control", "").startswith(f"{pass_id}:")
+    }
+    groups: dict[tuple, list[int]] = {}
+    for index, spec in enumerate(specs):
+        if (
+            spec.family == "irs_soi"
+            and spec.metadata.get("ledger_geography_level") == "country"
+        ):
+            quantity = us_target_quantity(spec)
+            if quantity is not None:
+                groups.setdefault(quantity, []).append(index)
+    leaving: dict[int, str] = {}
+    staying: dict[int, list[str]] = {}
+    for positions in groups.values():
+        if len(positions) < 2 or values_agree(specs[i].value for i in positions):
+            continue
+        # A row that a declared pair names as its control never leaves.
+        free = [i for i in positions if specs[i].name not in controls]
+        rules: dict[int, str] = {}
+        if any(_soi_universe_applied(specs[i]) for i in positions):
+            for i in free:
+                if not _soi_universe_applied(specs[i]):
+                    rules[i] = "fix_1_universe"
+        if any(_is_of_eitc_decomposition_table(specs[i]) for i in positions):
+            for i in free:
+                if specs[i].metadata.get(
+                    "variable"
+                ) == "eitc" and not _is_of_eitc_decomposition_table(specs[i]):
+                    rules[i] = "fix_3_eitc_level"
+        kept = [i for i in positions if i not in rules]
+        if not rules or not kept:
+            continue
+        leaving.update(rules)
+        for i in kept:
+            staying.setdefault(i, []).extend(
+                f"{rule}:{_fact_id(specs[j])}" for j, rule in sorted(rules.items())
+            )
+    if not leaving:
+        return registry
+    return TargetRegistry(
+        [
+            replace(
+                spec,
+                metadata={
+                    **spec.metadata,
+                    SUPERSEDED_NATIONAL_ROWS_KEY: ",".join(sorted(staying[index])),
+                },
+            )
+            if index in staying
+            else spec
+            for index, spec in enumerate(specs)
+            if index not in leaving
+        ],
+        country=registry.country,
+    )
+
+
+def _soi_universe_applied(spec: TargetSpec) -> bool:
+    """Whether the slice applies the universe of an SOI row."""
+
+    return spec.metadata.get("soi_return_universe") in _SOI_UNIVERSE_MASKS
+
+
+def _fact_id(spec: TargetSpec) -> str:
+    return spec.metadata.get("ledger_source_record_id") or spec.name
 
 
 def _with_typed_adjustments(registry: TargetRegistry) -> TargetRegistry:
@@ -3275,7 +3403,7 @@ class _EitcActiveTotal:
     source_record_id: str
     period_key: tuple[int, int, str]
     #: The total of the table whose cells the decomposition is
-    #: (:func:`_is_eitc_decomposition_table_total`).
+    #: (:func:`_is_of_eitc_decomposition_table`).
     own_table: bool = False
 
 
@@ -3303,7 +3431,7 @@ def _eitc_active_totals(registry: TargetRegistry) -> dict[str, _EitcActiveTotal]
             source_period=source_period,
             source_record_id=spec.metadata.get("ledger_source_record_id", spec.name),
             period_key=_period_key_from_value(source_period),
-            own_table=_is_eitc_decomposition_table_total(spec),
+            own_table=_is_of_eitc_decomposition_table(spec),
         )
         current = totals.get(kind)
         if (
@@ -3322,8 +3450,8 @@ def _eitc_active_totals(registry: TargetRegistry) -> dict[str, _EitcActiveTotal]
     return totals
 
 
-def _is_eitc_decomposition_table_total(spec: TargetSpec) -> bool:
-    """Whether an EITC total is of the table whose cells are the decomposition.
+def _is_of_eitc_decomposition_table(spec: TargetSpec) -> bool:
+    """Whether an EITC row is of the table whose cells are the decomposition.
 
     Between EITC totals of one period, this one is the active total: the
     cells by AGI and qualifying children add up to it, and it holds the
@@ -3401,7 +3529,7 @@ def _eitc_source_total_fallbacks(
     """The published all-return EITC total of each kind and source period.
 
     Between two totals of one kind and period, the decomposition's own
-    table's (:func:`_is_eitc_decomposition_table_total`), then the last.
+    table's (:func:`_is_of_eitc_decomposition_table`), then the last.
     """
 
     totals: dict[tuple[str, str], TargetSpec] = {}
@@ -3414,8 +3542,8 @@ def _eitc_source_total_fallbacks(
         key = (kind, spec.metadata.get("source_period", ""))
         current = totals.get(key)
         if current is None or (
-            _is_eitc_decomposition_table_total(spec)
-            >= _is_eitc_decomposition_table_total(current)
+            _is_of_eitc_decomposition_table(spec)
+            >= _is_of_eitc_decomposition_table(current)
         ):
             totals[key] = spec
     return totals

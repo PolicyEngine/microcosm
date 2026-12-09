@@ -121,7 +121,7 @@ _NAMESPACE_EXCLUSIONS: dict[str, tuple[str, str, str, dict[str, str]]] = {
         "BEA regional (state) account aggregate us-data did not calibrate to "
         "(only state wages were a regional target, and it is deferred). State "
         "income is fit from IRS SOI state tables and Census STC, compiled.",
-        "compiled siblings irs_soi.state_2023 and "
+        "compiled siblings irs_soi.historic_table_2 (the state rows) and "
         "census_stc.individual_income_tax_collections; sample fact "
         "bea_regional.cy2023.state_personal_income.us.amount",
         _fence(
@@ -626,6 +626,62 @@ _FAMILY_EXCLUSIONS: dict[str, tuple[str, str, str, dict[str, str]]] = {
     # 6.04M-return Box 7 class; the count target waits for support widening,
     # microcosm#451 item 3), at every vintage since decision d179
     # (US_FISCAL_TARGET_ALL_VINTAGE_SUPPORT_EXCLUSIONS, microcosm#956).
+    # Fix 3 of microcosm#1760: the packaged register partial_year_record_sets
+    # (us/fiscal_target_registers.json) names the filing-season record sets,
+    # so their facts compile to no target at any level.
+    "irs_soi.filing_season_week47": (
+        "superseded",
+        "IRS SOI filing-season statistics through week 47: running counts of "
+        "the returns processed so far in one filing season, a part of a year. "
+        "The full-year Table 2.5 total of tax year 2023 holds the national level "
+        "of the earned income credit.",
+        "compiled sibling irs_soi.table_2_5; sample fact "
+        "irs_soi.ty2024.filing_season_week47.eitc_all_returns.earned_income_credit."
+        "total_earned_income_credit_amount",
+        _fence(
+            origin=(
+                "microcosm#1760, fix 3 of the quantities bound twice (ruled 4 "
+                "December 2026): a filing-season count is no newer total."
+            ),
+            purpose=(
+                "n/a: a running count through one week of a filing season, not "
+                "the returns of a full tax year."
+            ),
+            verdict_basis=(
+                "superseded by compiled irs_soi.table_2_5 (the full-year EITC "
+                "amount and claims of tax year 2023, the decision-2 control of "
+                "the state EITC rows); the register partial_year_record_sets "
+                "drops the record sets at every week and vintage."
+            ),
+        ),
+    ),
+    # The four US rows of the tax-year 2023 state file (23in54us.xlsx). None
+    # binds since one national row holds each column (microcosm#1760).
+    "irs_soi.state_2023": (
+        "superseded",
+        "IRS SOI's tax-year 2023 state file gives four US rows. Each measures a "
+        "national quantity that a full-year national table holds: the return "
+        "count and adjusted gross income (Table 1.1), and the earned income "
+        "credit of returns with three or more qualifying children (Table 2.5).",
+        "compiled siblings irs_soi.table_1_1 and irs_soi.table_2_5; sample fact "
+        "irs_soi.ty2023.state_2023.us.return_count.all_returns.return_count",
+        _fence(
+            origin=(
+                "microcosm#1760: one national row for each column (fixes 1, 3 "
+                "and 4, ruled 4 December 2026)."
+            ),
+            purpose="n/a: a second file's copy of national totals.",
+            verdict_basis=(
+                "superseded: the return count retires beside its Table 1.1 "
+                "control (retire_also of its pair in "
+                "us/cross_grain_declarations.json); the returns with three or "
+                "more children leave beside the Table 2.5 row of the same "
+                "column (fix 3); the adjusted gross income and the credit "
+                "amount carry the generic measure id amount, which no SOI "
+                "measure map routes."
+            ),
+        ),
+    ),
     "kff.marketplace_effectuated_enrollment": (
         "superseded",
         "Kaiser Family Foundation state marketplace enrollment — a secondary "

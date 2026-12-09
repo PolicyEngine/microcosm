@@ -130,8 +130,8 @@ same feed with the SOI rows of tax year 2022 (the re-pin of 7 December
 
 | Product | Mode | Targets | Registry version | With the SOI rows of tax year 2022 | On `13294b93` | On `41b2fb2` |
 |---|---|---:|---|---:|---:|---:|
-| `national` | `full` | 27,349 | `b6966485f127` | 27,653 | 28,099 | 31,748 |
-| `national` | `national_state` | 6,362 | `a8805987b7ec` | 6,347 | 6,197 | 6,102 |
+| `national` | `full` | 27,340 | `0556df040b7f` | 27,653 | 28,099 | 31,748 |
+| `national` | `national_state` | 6,353 | `13c14c2ccffd` | 6,347 | 6,197 | 6,102 |
 | `local` | `state` | 4,737 compiled + 487 population = **5,224** | `80e1c035bea8` (without population), `83b363058bcf` (with population) | 5,122 | 5,071 | 4,380 + 487 = 4,867 |
 | `local` | `totals` | 255 compiled | `f22a85a75c13` | 255 | 255 | 255 |
 | `local` | `full` | 25,724 compiled | `fcb7c83626a1` | 25,941 | 25,463 | 29,977 |
@@ -257,6 +257,17 @@ its population rows `476d012a5fef` to `83b363058bcf`), `full` and
 (`2bae0c9f6c4b` to `ada448ae1163`) move. No local count moves, and `totals`
 keeps its version.
 
+Then one national row came to hold each column (fixes 1, 3 and 4 of
+microcosm#1760; [US target nesting](us-target-nesting.md), "One national row
+for each column (fixes 1, 3 and 4)"). Nine US rows stop binding: the 7
+Table 4.3 rows of the returns excluding dependents, the US count of returns
+with the credit and three or more children beside its Table 2.5 cell, and
+the Table 2.1 itemized total, which has the value of the Table 1.2 row.
+National `full` goes from 27,349 (`b6966485f127`) to 27,340
+(`0556df040b7f`) and `national_state` from 6,362 (`a8805987b7ec`) to 6,353
+(`13c14c2ccffd`). No value moves. No local mode binds a country row, so no
+local count or version moves.
+
 The 487 population rows are the compile's: 51 state totals, each the sum of
 the state's Census PEP age rows, and 436 district rows, the shares of those
 totals of the ladder with SHA256 `39a2ab2a…` (`--geographies state,cd`).
@@ -286,7 +297,7 @@ builds use `state`. Their state rows, by family:
 The two modes have the same IRS SOI state rows, with the same values, but
 for the 102 state rows of the premium tax credit, which the national compile
 drops for the newer CMS Marketplace rows (microcosm#1905). `national_state`
-also has 400 country rows (344 of them IRS SOI). `local` `state` has none,
+also has 391 country rows (335 of them IRS SOI). `local` `state` has none,
 and it has 436 district population rows. Whether the local build fits the national
 rows and the full state set is decision 1 of microcosm#1728.
 

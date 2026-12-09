@@ -69,7 +69,7 @@ receipt); no build acts on it.
 |---|---|---|
 | Measurement | Two targets with the same measurement at two levels are one quantity. Nothing else is declared | `same_measurement`: none. Its one entry, the ladder population of a state and of its counties, became the county population bridge (decision 4) |
 | Bridge | Two targets with different measurements that measure one quantity. A bridge names its sides by id, or by a selector that makes one bridge for each pair of targets | `bridge_selectors`: Historic Table 2 state rows over district-file rows; state SOI rows over county-file rows; the Census PEP state totals over the ladder's district populations, and over its county populations |
-| Derived control | A control that no source publishes as one row. Two kinds: the `sum` of the lower rows, and `scaled`, a value times the lower rows' share of their own source's total | `derived_controls`: a state's households are the sum of its county estimates (`sum_of_lower_rows`); the national level of the state rows of twenty-four SOI quantities (`scaled`), two of them through a concept bridge and two through a universe bridge |
+| Derived control | A control that no source publishes as one row. Two kinds: the `sum` of the lower rows, and `scaled`, a value times the lower rows' share of their own source's total | `derived_controls`: a state's households are the sum of its county estimates (`sum_of_lower_rows`); the national level of the state rows of twenty-six SOI quantities (`scaled`): two of them through a concept bridge, two through a universe bridge, and two of one concept that Chronicle names with two ids (`concept_bridge: false`, fix 3) |
 | Bound | The limits on the factor of a bridge, around one or around the median factor across the legs, and the action out of bound: `refuse` the pass or `unbind` the leg | The two SOI selectors: +0.25 and -0.20 around the median, `unbind`. The two population selectors: the same shift around one, `refuse` |
 | Members | The members that each leg must hold. A member can stand for two geographies | `members`: the districts of the current plan; the counties of the ACS households table of the county facts, with one combined cell |
 | Not reconciled | A pair of levels that is not scaled, with a reason | `relations` (ten `subset` pairs) and `local_routes` (three families with rows that have no higher control) |
@@ -406,7 +406,8 @@ Since the move of the SOI rows to tax year 2023 (8 December 2026,
 [the re-pin page](us-chronicle-feed-repin.md)) the compile held 27,436
 targets and `national_state` 6,449; since the merge of microcosm#1905, which
 replaces the 104 SOI premium tax credit rows with 53 CMS Marketplace rows,
-27,385 and 6,398; and since fix 3 (below), 27,349 and 6,362. The district
+27,385 and 6,398; since fix 3 (below), 27,349 and 6,362; and since one
+national row holds each column (below), 27,340 and 6,353. The district
 file of tax year 2023 is
 on the 118th Congress's plan and has 49 measures (no EITC amount). National
 `full` binds 20,987 district rows, so 377 of the file's 21,364 rows leave
@@ -621,8 +622,9 @@ rows take a factor (20 quantities, 51 states); the 20 Historic Table 2 US
 rows of the pairs and the second copy of the US return count stop binding;
 408 state AGI band rows follow; and 5,577 district-file rows of 13 measures
 nest in the state rows after them (429 of each measure). The compile holds
-27,349 targets and `national_state` 6,362 (27,436 and 6,449 before the merge
-of microcosm#1905, and 27,385 and 6,398 before fix 3). On the feed of tax year 2022,
+27,340 targets and `national_state` 6,353 (27,436 and 6,449 before the merge
+of microcosm#1905, 27,385 and 6,398 before fix 3, and 27,349 and 6,362
+before one national row held each column). On the feed of tax year 2022,
 5,541 district-file rows nested (427 of each measure, and 417 of the
 charitable amount, whose Washington districts were out of the band), and the
 compile held 27,653 targets and `national_state` 6,347. Before the one call,
@@ -732,7 +734,8 @@ the facts.
 
 **On the pinned feed** (Chronicle `e24e290e`, tax year 2023) the same
 27,436 targets bound, and `national_state` held the same 6,449 (27,385 and
-6,398 since the merge of microcosm#1905, and 27,349 and 6,362 since fix 3).
+6,398 since the merge of microcosm#1905, 27,349 and 6,362 since fix 3, and
+27,340 and 6,353 since one national row holds each column).
 
 | Pair | Control | Factor | States over the control, after |
 |---|---|---:|---:|
@@ -849,6 +852,87 @@ in no state (other areas).
     of tax year 2024. Now the cells keep the shape of Table 2.5 and age with
     their total (1.0872 for an amount; a count does not age). The other 14
     cells are zero.
+
+## One national row for each column (fixes 1, 3 and 4)
+
+A target binds the column that its materializer builds on the household
+table. `us_target_quantity` (`us_runtime/ledger_filter_rules.py`) gives that
+column: what the materializer reads, where and when (review of
+microcosm#1791, step 5).
+
+- **What it reads.** For the SOI slice: the variable, the mode, the AGI
+  band, the filing status, the masks (taxable only, child count, positive
+  credit, itemized only) and any filter that it does not act on. For the
+  variable materializer: the variables, the mode, the indicator settings and
+  the age band. For the population rows: the age band. For the ACS
+  households: the measure.
+- **Where and when.** The state, district and county that the materializer
+  masks, and the period.
+- **What it does not read.** The source, the table, the tax year, the
+  concept id and the role. Two targets of one column bind one column,
+  whatever each one names.
+
+Three rules make two spellings of one column one column:
+
+- **A universe counts only through its mask.** The slice reads
+  `itemized_only` and no universe name. A Table 4.3 row over the returns
+  excluding dependents, a universe that the slice cannot apply, binds the
+  column of all returns.
+- **A mask that the measure implies is dropped.** A row of the returns with
+  the earned income credit that measures the credit restricts nothing more.
+- **A child count is the id of the mask it selects**
+  (`eitc_child_count_mask_id`, the table that the slice reads): `3plus` and
+  `three_or_more_qualifying_children` are one count. A filter that names
+  every group (`all`, `all_qualifying_children`) restricts nothing, for the
+  slice and for the column alike.
+
+The rulings of 4 December 2026 decide which national SOI row of one column
+holds its level (`_one_national_soi_row_per_quantity`, after the one call):
+
+- **Fix 1.** A row over a universe that the slice cannot apply leaves
+  beside a row over one that it applies. The 7 Table 4.3 rows of adjusted
+  gross income, the return count, taxable income and the returns with it,
+  itemized deductions, and ordinary dividends and the returns with them
+  leave.
+- **Fix 3.** A row of the earned income credit leaves beside the Table 2.5
+  row: the Historic Table 2 US count of returns with the credit and three or
+  more qualifying children leaves.
+- **A control stays.** A row that a declared pair names as its control
+  never leaves: the 2 Table 4.3 rows of taxable interest.
+- **A record.** Each row that stays names the rows that left, with the fix
+  (`superseded_national_soi_rows`).
+
+**Fix 4.** The rule of one target for each calibration cell runs a second
+time, over the column (`one_target_per_ledger_cell(cell=us_target_quantity)`).
+Rows of one column with one value are one target: the itemized deductions
+of Table 2.1 fold into the Table 1.2 row (`ledger_cell_also_given_by`).
+Rows of one column with two values refuse the compile. Of rows with one
+value, a row that another row names as its parent is the one that stays.
+
+**Fix 2 needs no rule of its own now.** The ordinary dividends and the
+returns with them, and the returns with taxable income, were bound by Table
+4.3 and by the Historic Table 2 US row of an older tax year (fix 2, which
+María deferred). Since the re-pin to Chronicle `e24e290e` both are of tax
+year 2023, so fix 1 decides them: the Historic Table 2 US rows bind. A
+re-pin to chronicle#463 (Table 1.4 over all returns) would give these
+quantities a newer control, by a declaration of each pair.
+
+**Targets.** National `full` goes from 27,349 to 27,340 and
+`national_state` from 6,362 to 6,353: the 9 US rows leave both. No value
+moves. No local mode binds a country row, so no local count or version
+moves.
+
+**The release target parity.** Two IRS SOI families of the feed now compile
+no target, so the parity manifest
+(`us/target_parity_manifest.json`, written by
+`tools/build_us_target_parity_manifest.py`) lists them as reviewed
+exclusions (`superseded`), each with its fence:
+`irs_soi.filing_season_week47` (fix 3: a part of a year) and
+`irs_soi.state_2023` (the four US rows of the tax-year 2023 state file:
+the return count retires beside its Table 1.1 control, the count of
+returns with three or more children leaves beside its Table 2.5 cell, and
+the two rows of the generic measure id `amount` route to no variable). The
+manifest has 30 compiled families and 66 reviewed exclusions.
 
 ## Not a gap: partnership and S corporation income
 
@@ -1294,7 +1378,8 @@ three modules too, and the same test lists them. No UK value moves.
 - the district mortgage interest rows: which variable column A19300 binds;
 - the ACS district rows (decision 7), in their own PR (microcosm#1731);
 - the US totals of the Historic Table 2 state rows of the earned income
-  credit by number of qualifying children (fix 3). The feed has the one for
-  three or more children (the Historic Table 2 US spreadsheet) and none for
-  zero, one or two. The choices: a Chronicle read of the US spreadsheet's
+  credit by number of qualifying children (fix 3). The feed has the US count
+  for three or more children (the Historic Table 2 US spreadsheet), which
+  leaves beside its Table 2.5 cell, and none for zero, one or two. The
+  choices: a Chronicle read of the US spreadsheet's
   cells, the sum of the states, or the rows as they are with a known gap.

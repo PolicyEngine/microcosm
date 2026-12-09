@@ -8,8 +8,8 @@
   "us_data_source": "retired us-data pipeline (archived): utils/loss.py (eCPS loss matrix), db/etl_national_targets.py, db/etl_*.py, utils/national_target_parity.py",
   "family_granularity": "namespace.concept of the ledger source_record_id (us_target_family_id)",
   "governing_rule": "us-data-targeted => compiled unless source-absent; every reviewed exclusion carries a Chesterton's-fence {origin, purpose, verdict_basis}",
-  "compiled_families": "32",
-  "reviewed_exclusions": "64"
+  "compiled_families": "30",
+  "reviewed_exclusions": "66"
  },
  "families": {
   "bea_nipa.business_current_transfer_receipts": {
@@ -308,7 +308,7 @@
    "status": "reviewed_exclusion",
    "classification": "macro_control_total",
    "reason": "BEA regional (state) account aggregate us-data did not calibrate to (only state wages were a regional target, and it is deferred). State income is fit from IRS SOI state tables and Census STC, compiled.",
-   "evidence": "compiled siblings irs_soi.state_2023 and census_stc.individual_income_tax_collections; sample fact bea_regional.cy2023.state_personal_income.us.amount",
+   "evidence": "compiled siblings irs_soi.historic_table_2 (the state rows) and census_stc.individual_income_tax_collections; sample fact bea_regional.cy2023.state_personal_income.us.amount",
    "fence": {
     "origin": "not a us-data calibration target: absent from loss.py and etl_national_targets.py (archaeology). The only targeted bea_regional series is state_wages_salaries (PR #1034), a separate deferred exclusion.",
     "purpose": "n/a \u2014 a ledger reference fact, never a target.",
@@ -319,7 +319,7 @@
    "status": "reviewed_exclusion",
    "classification": "macro_control_total",
    "reason": "BEA regional (state) account aggregate us-data did not calibrate to (only state wages were a regional target, and it is deferred). State income is fit from IRS SOI state tables and Census STC, compiled.",
-   "evidence": "compiled siblings irs_soi.state_2023 and census_stc.individual_income_tax_collections; sample fact bea_regional.cy2023.state_personal_income.us.amount",
+   "evidence": "compiled siblings irs_soi.historic_table_2 (the state rows) and census_stc.individual_income_tax_collections; sample fact bea_regional.cy2023.state_personal_income.us.amount",
    "fence": {
     "origin": "not a us-data calibration target: absent from loss.py and etl_national_targets.py (archaeology). The only targeted bea_regional series is state_wages_salaries (PR #1034), a separate deferred exclusion.",
     "purpose": "n/a \u2014 a ledger reference fact, never a target.",
@@ -330,7 +330,7 @@
    "status": "reviewed_exclusion",
    "classification": "macro_control_total",
    "reason": "BEA regional (state) account aggregate us-data did not calibrate to (only state wages were a regional target, and it is deferred). State income is fit from IRS SOI state tables and Census STC, compiled.",
-   "evidence": "compiled siblings irs_soi.state_2023 and census_stc.individual_income_tax_collections; sample fact bea_regional.cy2023.state_personal_income.us.amount",
+   "evidence": "compiled siblings irs_soi.historic_table_2 (the state rows) and census_stc.individual_income_tax_collections; sample fact bea_regional.cy2023.state_personal_income.us.amount",
    "fence": {
     "origin": "not a us-data calibration target: absent from loss.py and etl_national_targets.py (archaeology). The only targeted bea_regional series is state_wages_salaries (PR #1034), a separate deferred exclusion.",
     "purpose": "n/a \u2014 a ledger reference fact, never a target.",
@@ -341,7 +341,7 @@
    "status": "reviewed_exclusion",
    "classification": "macro_control_total",
    "reason": "BEA regional (state) account aggregate us-data did not calibrate to (only state wages were a regional target, and it is deferred). State income is fit from IRS SOI state tables and Census STC, compiled.",
-   "evidence": "compiled siblings irs_soi.state_2023 and census_stc.individual_income_tax_collections; sample fact bea_regional.cy2023.state_personal_income.us.amount",
+   "evidence": "compiled siblings irs_soi.historic_table_2 (the state rows) and census_stc.individual_income_tax_collections; sample fact bea_regional.cy2023.state_personal_income.us.amount",
    "fence": {
     "origin": "not a us-data calibration target: absent from loss.py and etl_national_targets.py (archaeology). The only targeted bea_regional series is state_wages_salaries (PR #1034), a separate deferred exclusion.",
     "purpose": "n/a \u2014 a ledger reference fact, never a target.",
@@ -352,7 +352,7 @@
    "status": "reviewed_exclusion",
    "classification": "macro_control_total",
    "reason": "BEA regional (state) account aggregate us-data did not calibrate to (only state wages were a regional target, and it is deferred). State income is fit from IRS SOI state tables and Census STC, compiled.",
-   "evidence": "compiled siblings irs_soi.state_2023 and census_stc.individual_income_tax_collections; sample fact bea_regional.cy2023.state_personal_income.us.amount",
+   "evidence": "compiled siblings irs_soi.historic_table_2 (the state rows) and census_stc.individual_income_tax_collections; sample fact bea_regional.cy2023.state_personal_income.us.amount",
    "fence": {
     "origin": "not a us-data calibration target: absent from loss.py and etl_national_targets.py (archaeology). The only targeted bea_regional series is state_wages_salaries (PR #1034), a separate deferred exclusion.",
     "purpose": "n/a \u2014 a ledger reference fact, never a target.",
@@ -363,7 +363,7 @@
    "status": "reviewed_exclusion",
    "classification": "macro_control_total",
    "reason": "BEA regional (state) account aggregate us-data did not calibrate to (only state wages were a regional target, and it is deferred). State income is fit from IRS SOI state tables and Census STC, compiled.",
-   "evidence": "compiled siblings irs_soi.state_2023 and census_stc.individual_income_tax_collections; sample fact bea_regional.cy2023.state_personal_income.us.amount",
+   "evidence": "compiled siblings irs_soi.historic_table_2 (the state rows) and census_stc.individual_income_tax_collections; sample fact bea_regional.cy2023.state_personal_income.us.amount",
    "fence": {
     "origin": "not a us-data calibration target: absent from loss.py and etl_national_targets.py (archaeology). The only targeted bea_regional series is state_wages_salaries (PR #1034), a separate deferred exclusion.",
     "purpose": "n/a \u2014 a ledger reference fact, never a target.",
@@ -374,7 +374,7 @@
    "status": "reviewed_exclusion",
    "classification": "macro_control_total",
    "reason": "BEA regional (state) account aggregate us-data did not calibrate to (only state wages were a regional target, and it is deferred). State income is fit from IRS SOI state tables and Census STC, compiled.",
-   "evidence": "compiled siblings irs_soi.state_2023 and census_stc.individual_income_tax_collections; sample fact bea_regional.cy2023.state_personal_income.us.amount",
+   "evidence": "compiled siblings irs_soi.historic_table_2 (the state rows) and census_stc.individual_income_tax_collections; sample fact bea_regional.cy2023.state_personal_income.us.amount",
    "fence": {
     "origin": "not a us-data calibration target: absent from loss.py and etl_national_targets.py (archaeology). The only targeted bea_regional series is state_wages_salaries (PR #1034), a separate deferred exclusion.",
     "purpose": "n/a \u2014 a ledger reference fact, never a target.",
@@ -658,7 +658,15 @@
    "note": "One US target surface: national, state, and congressional-district facts compile for every calibrated artifact. Geography is a constraint; artifact record count changes only L0, never target membership. There is no local-versus-national surface. Congressional-district rows inform shape while national and state actuals retain control ownership. Its capital-gains rows ship as shares of its own US row scaled to the national Table 1.4 control, and that US row retires (microcosm#1038); facts it reads from the wrong IRS column are excluded (US_FISCAL_TARGET_SOURCE_COLUMN_EXCLUSIONS)."
   },
   "irs_soi.filing_season_week47": {
-   "status": "compiled"
+   "status": "reviewed_exclusion",
+   "classification": "superseded",
+   "reason": "IRS SOI filing-season statistics through week 47: running counts of the returns processed so far in one filing season, a part of a year. The full-year Table 2.5 total of tax year 2023 holds the national level of the earned income credit.",
+   "evidence": "compiled sibling irs_soi.table_2_5; sample fact irs_soi.ty2024.filing_season_week47.eitc_all_returns.earned_income_credit.total_earned_income_credit_amount",
+   "fence": {
+    "origin": "microcosm#1760, fix 3 of the quantities bound twice (ruled 4 December 2026): a filing-season count is no newer total.",
+    "purpose": "n/a: a running count through one week of a filing season, not the returns of a full tax year.",
+    "verdict_basis": "superseded by compiled irs_soi.table_2_5 (the full-year EITC amount and claims of tax year 2023, the decision-2 control of the state EITC rows); the register partial_year_record_sets drops the record sets at every week and vintage."
+   }
   },
   "irs_soi.form_w2_401k_elective_deferrals": {
    "status": "reviewed_exclusion",
@@ -700,7 +708,15 @@
    }
   },
   "irs_soi.state_2023": {
-   "status": "compiled"
+   "status": "reviewed_exclusion",
+   "classification": "superseded",
+   "reason": "IRS SOI's tax-year 2023 state file gives four US rows. Each measures a national quantity that a full-year national table holds: the return count and adjusted gross income (Table 1.1), and the earned income credit of returns with three or more qualifying children (Table 2.5).",
+   "evidence": "compiled siblings irs_soi.table_1_1 and irs_soi.table_2_5; sample fact irs_soi.ty2023.state_2023.us.return_count.all_returns.return_count",
+   "fence": {
+    "origin": "microcosm#1760: one national row for each column (fixes 1, 3 and 4, ruled 4 December 2026).",
+    "purpose": "n/a: a second file's copy of national totals.",
+    "verdict_basis": "superseded: the return count retires beside its Table 1.1 control (retire_also of its pair in us/cross_grain_declarations.json); the returns with three or more children leave beside the Table 2.5 row of the same column (fix 3); the adjusted gross income and the credit amount carry the generic measure id amount, which no SOI measure map routes."
+   }
   },
   "irs_soi.table_1_1": {
    "status": "compiled"

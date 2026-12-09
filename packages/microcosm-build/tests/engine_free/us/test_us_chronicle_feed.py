@@ -212,8 +212,10 @@ def test_parity_resources_and_generator_restate_the_pin() -> None:
     assert feed_families["feed"] == generator.DEFAULT_FEED_NAME
     assert manifest["reference"]["feed"] == generator.DEFAULT_FEED_NAME
     assert generator.DEFAULT_FEED_PATH.name == generator.DEFAULT_FEED_NAME
-    assert manifest["reference"]["compiled_families"] == "32"
-    assert manifest["reference"]["reviewed_exclusions"] == "64"
+    # 32 and 64 until one national row held each column (microcosm#1760): the
+    # filing-season and state_2023 IRS SOI families bind no target since.
+    assert manifest["reference"]["compiled_families"] == "30"
+    assert manifest["reference"]["reviewed_exclusions"] == "66"
 
 
 #: The dimension values the pinned feed labels more than one way, as the
