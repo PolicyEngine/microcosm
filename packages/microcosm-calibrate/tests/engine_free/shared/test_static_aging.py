@@ -1253,6 +1253,7 @@ def test_weight_shift_record_is_read_only_and_never_divides_by_zero() -> None:
         shift.unavailable["kl_distance"] = "changed"
     for copied in (pickle.loads(pickle.dumps(shift)), copy.deepcopy(shift)):
         assert copied == shift
+        assert hash(copied) == hash(shift)
         assert dict(copied.unavailable) == {"kl_distance": "a reason"}
         with pytest.raises(TypeError):
             copied.unavailable["kl_distance"] = "changed"
@@ -1282,7 +1283,7 @@ def test_the_kl_distance_holds_near_ratio_one(delta) -> None:
     ) / Fraction(float(base.sum()))
     shift = weight_shift(base, year)
     assert shift.kl_distance > 0.0
-    assert shift.kl_distance == pytest.approx(float(exact), rel=1e-13)
+    assert shift.kl_distance == pytest.approx(float(exact), rel=1e-13, abs=0)
     if abs(delta) <= 1e-9:
         # The direct form, raking.kl_distance's, keeps an error near eps per
         # unit of weight against a true value near delta ** 2 / 2: it misses
@@ -1290,16 +1291,18 @@ def test_the_kl_distance_holds_near_ratio_one(delta) -> None:
         assert abs(kl_distance(year, base) - float(exact)) > 0.5 * float(exact)
 
 
+@pytest.mark.parametrize("sign", [1.0, -1.0])
 @pytest.mark.parametrize("power", [10, 15, 20, 25])
 def test_a_one_person_distance_near_ratio_one_sits_on_or_above_its_bounds(
-    power,
+    power, sign
 ) -> None:
-    """One person, base 1, targeted at ``1 + 2 ** -power`` and weighted to
-    it: the distances are the exact minima, and the bounds sit at or below
-    them, at ``tau = 0`` too. With the direct KL form's error near
-    ``2 eps / u ** 2``, the distance could fall below its bound."""
+    """One person, base 1, targeted at ``1 + 2 ** -power`` or
+    ``1 - 2 ** -power`` and weighted to it: the distances are the exact
+    minima, and the bounds sit at or below them, at ``tau = 0`` too. With the
+    direct KL form's error near ``2 eps / u ** 2``, the distance could fall
+    below its bound."""
     module = _static_aging_module()
-    target = 1.0 + 2.0**-power
+    target = 1.0 + sign * 2.0**-power
     problem = _year_problem(
         [np.ones(1, dtype=bool)], np.array([target]), np.zeros(1, int)
     )
@@ -1310,7 +1313,7 @@ def test_a_one_person_distance_near_ratio_one_sits_on_or_above_its_bounds(
         assert distance.unavailable_bounds == {}
         assert distance.unavailable_distances == {}
         assert distance.kl_distance == pytest.approx(
-            float(_exact_kl_near_one(1.0, target)), rel=1e-13
+            float(_exact_kl_near_one(1.0, target)), rel=1e-13, abs=0
         )
         assert distance.chi_square_distance == (target - 1.0) ** 2
         assert distance.kl_distance >= distance.kl_lower_bound
@@ -2954,6 +2957,7 @@ def test_person_distance_holds_its_unavailable_bounds_read_only() -> None:
     assert record["unavailable_bounds"] == {"kl_lower_bound": "a cell's target is zero"}
     for copied in (pickle.loads(pickle.dumps(distance)), copy.deepcopy(distance)):
         assert copied == distance
+        assert hash(copied) == hash(distance)
         assert dict(copied.unavailable_bounds) == dict(distance.unavailable_bounds)
         with pytest.raises(TypeError):
             copied.unavailable_bounds["kl_lower_bound"] = "changed"
@@ -2969,6 +2973,7 @@ def test_person_distance_holds_its_unavailable_bounds_read_only() -> None:
     assert type(unmoved.to_dict()["unavailable_distances"]) is dict
     for copied in (pickle.loads(pickle.dumps(unmoved)), copy.deepcopy(unmoved)):
         assert copied == unmoved
+        assert hash(copied) == hash(unmoved)
         with pytest.raises(TypeError):
             copied.unavailable_distances["kl_distance"] = "changed"
     assert json.loads(json.dumps(unmoved.to_dict()))["kl_distance"] is None
@@ -3072,6 +3077,7 @@ def test_a_partial_projection_reports_the_persons_it_leaves_out(method) -> None:
     assert json.loads(json.dumps(record, allow_nan=False)) == record
     for copied in (pickle.loads(pickle.dumps(uncovered)), copy.deepcopy(uncovered)):
         assert copied == uncovered
+        assert hash(copied) == hash(uncovered)
         with pytest.raises(TypeError):
             copied.unavailable["count"] = "changed"
 

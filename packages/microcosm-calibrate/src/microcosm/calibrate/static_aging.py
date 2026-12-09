@@ -579,7 +579,10 @@ class WeightShift:
     p1_ratio: float
     median_ratio: float
     p99_ratio: float
-    unavailable: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+    # Left out of the hash (a mappingproxy has none); equality still reads it.
+    unavailable: Mapping[str, str] = field(
+        default_factory=lambda: MappingProxyType({}), hash=False
+    )
 
     def __post_init__(self) -> None:
         # A copy, so a caller's later change to its own dict cannot reach in.
@@ -990,11 +993,12 @@ class PersonDistance:
     kl_lower_bound: float | None
     chi_square_lower_bound: float | None
     bound_tolerance: float
+    # Left out of the hash (a mappingproxy has none); equality still reads them.
     unavailable_bounds: Mapping[str, str] = field(
-        default_factory=lambda: MappingProxyType({})
+        default_factory=lambda: MappingProxyType({}), hash=False
     )
     unavailable_distances: Mapping[str, str] = field(
-        default_factory=lambda: MappingProxyType({})
+        default_factory=lambda: MappingProxyType({}), hash=False
     )
 
     def __post_init__(self) -> None:
@@ -1062,7 +1066,10 @@ class UncoveredPersons:
     base_share: float | None
     count: float | None
     share: float | None
-    unavailable: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+    # Left out of the hash (a mappingproxy has none); equality still reads it.
+    unavailable: Mapping[str, str] = field(
+        default_factory=lambda: MappingProxyType({}), hash=False
+    )
 
     def __post_init__(self) -> None:
         # A copy, so a caller's later change to its own dict cannot reach in.
@@ -2501,7 +2508,8 @@ def _dual_bound(
     """A lower bound on a person-level distance, from its Lagrange dual.
 
     Both distances are ``D(w) = sum_i d_i G(w_i / d_i) / sum(d)`` over
-    persons: KL with ``G(r) = r log r - r + 1`` (:func:`kl_distance`) and
+    persons: KL with ``G(r) = r log r - r + 1``
+    (:func:`~microcosm.calibrate.raking.kl_distance`) and
     chi-square with ``G(r) = (r - 1) ** 2`` (:func:`chi_square_distance`).
     Their convex conjugates ``G*(s) = sup_r (s r - G(r))`` are
     ``exp(s) - 1`` (over ``r >= 0``) and ``s + s ** 2 / 4`` (over every real
