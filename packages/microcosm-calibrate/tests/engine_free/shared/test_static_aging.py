@@ -5498,12 +5498,179 @@ def test_a_group_refuses_borrowers_it_cannot_lend_one_factor_to() -> None:
         )
 
     # All-zero members have no factor to lend to a borrower that holds values.
-    with pytest.raises(ValueError, match="members are all zero"):
+    with pytest.raises(ValueError, match="'g' has no weighted support in 2025"):
         factor(a=0.0, b=0.0, lagged=100.0)
     assert factor(a=0.0, b=0.0, lagged=0.0).factor == 1.0
     # A mixed-sign group's factor has two scales; a borrower takes one.
-    with pytest.raises(ValueError, match="both signs"):
+    with pytest.raises(ValueError, match="both signs in 2025"):
         factor(a=100.0, b=-50.0, lagged=50.0)
+
+
+def _single_person_frames(
+    base: list[float], year: list[float], **person_columns: list[float]
+) -> tuple[Frame, Frame]:
+    """A frame of one-person households with the base household weights
+    ``base``, and the same frame under the year's weights ``year``."""
+    from microcosm.frame import MassChange
+
+    ids = list(range(1, len(base) + 1))
+    frame = Frame(
+        {
+            "person": pd.DataFrame(
+                {"person_id": ids, "person_household_id": ids, **person_columns}
+            ),
+            "household": pd.DataFrame({"household_id": ids}),
+        },
+        SCHEMA,
+        {"household": Weights(np.array(base), WeightKind.CALIBRATED)},
+    )
+    aged = frame.with_weights(
+        "household",
+        Weights(np.array(year), WeightKind.CALIBRATED),
+        mass=MassChange(factor=None, reason="test demographic change"),
+    )
+    return frame, aged
+
+
+#: The series every support and range test follows: growth 1.1 to 2025.
+_GROWING = SeriesProjection(totals={"ss": {2024: 1.0, 2025: 1.1}})
+
+
+def test_member_values_on_zero_weights_give_no_factor_to_lend() -> None:
+    """Sol review r1 of #1965: members [100, 0], a borrower [0, 100], weights
+    [0, 1] then [0, 2]. The member value sits on a zero weight in both years,
+    so both pooled totals are 0 and the members have no factor to lend,
+    although their raw values are not all zero."""
+    from microcosm.calibrate.static_aging import _group_factor
+
+    frame, aged = _single_person_frames(
+        [0.0, 1.0], [0.0, 2.0], a=[100.0, 0.0], lagged=[0.0, 100.0]
+    )
+    with pytest.raises(
+        ValueError,
+        match=r"Column group 'g' has no weighted support in 2025: .* its "
+        r"borrowers \['lagged'\] hold values",
+    ):
+        _group_factor(
+            "g", ("a",), aged, frame, 2024, 2025, _GROWING, "ss", borrowers=("lagged",)
+        )
+    # With nothing to lend, the members keep factor 1, as one column with no
+    # weighted support does: their weighted total is 0 in both years.
+    alone = _group_factor("g", ("a",), aged, frame, 2024, 2025, _GROWING, "ss")
+    assert alone.factor == 1.0
+    assert (alone.base_positive, alone.aged_positive) == (0.0, 0.0)
+
+
+@pytest.mark.parametrize("sign", [1.0, -1.0])
+def test_a_supported_total_that_underflows_keeps_its_factor(sign) -> None:
+    """Sol review r1 of #1965: an amount of 1e-300 on weights 1e-100, then
+    2e-100, under growth 1.1. Each weighted amount (1e-400) underflows to 0,
+    yet the record has support in both years: the factor is
+    1.1 * 1e-400 / 2e-400 = 0.55, not 1."""
+    from microcosm.calibrate.static_aging import (
+        _component_factor,
+        _factors,
+        _group_factor,
+    )
+
+    amount = sign * 1e-300
+    assert _component_factor(
+        np.array([amount]), np.array([1e-100]), np.array([2e-100]), 1.1, "a"
+    ) == pytest.approx(0.55, rel=1e-15)
+    frame, aged = _single_person_frames([1e-100], [2e-100], a=[amount])
+    assert _factors(aged, frame, 2024, 2025, _GROWING, {"a": "ss"})[
+        "a"
+    ] == pytest.approx(0.55, rel=1e-15)
+    group = _group_factor("g", ("a",), aged, frame, 2024, 2025, _GROWING, "ss")
+    assert group.factor == pytest.approx(0.55, rel=1e-15)
+    # The receipt keeps float64's totals, which round 1e-400 to 0.
+    assert (group.base_positive, group.base_negative) == (0.0, 0.0)
+    # Support in the base year alone has no positive factor, underflow or not.
+    with pytest.raises(ValueError, match=r"Column 'a' .*zero weighted support in 2025"):
+        _component_factor(
+            np.array([amount]), np.array([1e-100]), np.array([0.0]), 1.1, "a", year=2025
+        )
+
+
+def test_totals_that_overflow_give_a_column_its_factor_and_refuse_a_receipt() -> None:
+    """1e200 on weights 1e200, then 2e200: each weighted amount overflows to
+    infinity. The shifted totals still give the factor, 1.1 / 2; a group's
+    receipt cannot record an infinite total, so the group raises."""
+    from microcosm.calibrate.static_aging import _component_factor, _group_factor
+
+    # The plain products overflow by design; numpy's warning says nothing new.
+    with np.errstate(over="ignore"):
+        assert _component_factor(
+            np.array([1e200]), np.array([1e200]), np.array([2e200]), 1.1, "a"
+        ) == pytest.approx(0.55, rel=1e-15)
+        frame, aged = _single_person_frames([1e200], [2e200], a=[1e200])
+        with pytest.raises(
+            ValueError,
+            match=r"Column group 'g''s weighted totals \['aged_positive', "
+            r"'base_positive'\] overflow float64 in 2025",
+        ):
+            _group_factor("g", ("a",), aged, frame, 2024, 2025, _GROWING, "ss")
+
+
+def test_totals_no_shift_brings_into_range_raise_naming_the_column_and_year() -> None:
+    """The weight peak sits on one record and the value peak on the other, so
+    every weighted amount is subnormal both before the shift (1e-310) and
+    after it (about 1.25e-311): no factor can be read, and none is lent."""
+    from microcosm.calibrate.static_aging import _component_factor
+
+    with pytest.raises(
+        ValueError,
+        match=r"Column 'a''s weighted totals in 2025 are not normal float64",
+    ):
+        _component_factor(
+            np.array([1e-310, 1.0]),
+            np.array([1.0, 1e-310]),
+            np.array([2.0, 2e-310]),
+            1.1,
+            "a",
+            year=2025,
+        )
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_ordinary_factors_stay_the_plain_quotient_to_the_bit(seed) -> None:
+    """With normal weighted totals the factor is ``growth * base / aged`` on
+    the plain float64 sums, bit for bit, one sign at a time and per column:
+    the support reading and the rescaling run only when a total is zero,
+    subnormal or infinite."""
+    from microcosm.calibrate.static_aging import _component_factor, _factors
+    from microcosm.frame import SignedScale
+
+    rng = np.random.default_rng(seed)
+    size = 200
+    held = rng.choice([0.0, 1.0], size, p=[0.3, 0.7])
+    amounts = rng.lognormal(9.0, 1.5, size) * held
+    base_w = rng.uniform(0.5, 500.0, size)
+    year_w = base_w * rng.uniform(0.5, 1.5, size)
+    growth = 1.0 + float(rng.uniform(0.0, 0.3))
+
+    def plain(values: np.ndarray, base: np.ndarray, year: np.ndarray) -> float:
+        # The expression the factor was always computed by.
+        return growth * float((base * values).sum()) / float((year * values).sum())
+
+    for sign in (1.0, -1.0):
+        values = sign * amounts
+        factor = _component_factor(values, base_w, year_w, growth, "a", year=2025)
+        assert factor == plain(values, base_w, year_w)
+    signed = amounts * rng.choice([-1.0, 1.0], size)
+    frame, aged = _single_person_frames(
+        list(base_w), list(year_w), one_sign=list(amounts), mixed=list(signed)
+    )
+    series = SeriesProjection(totals={"ss": {2024: 1.0, 2025: growth}})
+    factors = _factors(
+        aged, frame, 2024, 2025, series, {"one_sign": "ss", "mixed": "ss"}
+    )
+    assert factors["one_sign"] == plain(amounts, base_w, year_w)
+    positive, negative = signed > 0, signed < 0
+    assert factors["mixed"] == SignedScale(
+        positive=plain(signed[positive], base_w[positive], year_w[positive]),
+        negative=plain(signed[negative], base_w[negative], year_w[negative]),
+    )
 
 
 @pytest.mark.parametrize(

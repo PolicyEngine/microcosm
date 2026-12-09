@@ -20,7 +20,8 @@ keeps them apart:
   index gets the index ratio. Applying the factors to the base-year values
   gives the year's values. Columns named in a column group share one pooled
   factor instead: the one that makes their summed weighted total grow by the
-  series' growth (:class:`ColumnGroupFactor`). A group suits components of
+  series' growth, solved separately for positive amounts and losses when the
+  members hold both (:class:`ColumnGroupFactor`). A group suits components of
   one total, such as the types of Social Security benefit, whose split the
   reweighting may move in ways the total's growth says nothing about.
 
@@ -1369,13 +1370,21 @@ class ColumnGroup:
     Attributes:
         columns: The columns that make up the total's concept, such as the
             types of Social Security benefit. Their summed weighted total
-            grows by the series' growth.
+            grows by the series' growth (each sign's total, when they hold
+            both positive amounts and losses).
         borrowers: Columns that follow the same series without being one of
             its parts: an index borrowed from it, a lagged value or a stored
             sum of the members. Each takes the members' factor and adds
-            nothing to the pooled totals. A group with borrowers must have
-            members of one sign, so that its factor is one scale, and a
-            nonzero member value if a borrower holds any.
+            nothing to the pooled totals. Static aging checks only that a
+            borrower's values are finite; that the members' factor suits it
+            is the caller's claim. A stored sum must hold exactly the
+            members' sum, record by record: one that also holds parts no
+            member stores grows by less than the series (the US annual
+            builder checks its ``social_security`` sum before calibration).
+            A group with borrowers must have members of one sign, so that
+            its factor is one scale, and, if a borrower holds any nonzero
+            value, members with weighted support: a nonzero member value on
+            a record whose base-year or year weight is positive.
     """
 
     columns: tuple[str, ...]
@@ -1386,14 +1395,28 @@ class ColumnGroup:
 class ColumnGroupFactor:
     """The one factor a column group's members share in one year.
 
-    The factor makes the members' summed weighted total under the year's
-    weights grow from the base year by the series' growth. A member's own
-    total grows by the growth times its own weighted-total ratio over the
-    group's (``A_m / B_m`` over ``A / B``): a member whose weighted total the
-    reweighting raised by more than the group's grows more than the series,
-    and one it raised by less grows less. When the
-    members' values have both signs, positive amounts and losses are pooled
-    and scaled separately, as a single mixed-sign column is.
+    The factor is ``growth * B / A``, where ``B`` and ``A`` are the members'
+    summed weighted totals under the base-year and the year's weights, so
+    their summed weighted total grows from the base year by the series'
+    growth. When the members' values have both signs, positive amounts and
+    losses are pooled and scaled separately, as a single mixed-sign column
+    is: each sign has its own ``B`` and ``A``, and each sign's total grows by
+    the growth.
+
+    A member's own total grows by the growth times its own weighted-total
+    ratio over the group's (``A_m / B_m`` over ``A / B``): a member whose
+    weighted total the reweighting raised by more than the group's grows more
+    than the series, and one it raised by less grows less. In a mixed-sign
+    group this holds separately for each sign in which the member has
+    base-year weighted support, with that sign's totals. A member's net
+    total then has no single growth ratio of this form, and none is defined
+    when its base-year net total is zero.
+
+    A sign whose values all sit on records weighted zero in both years has no
+    weighted support and keeps factor 1; support in one year only raises.
+    Support is read from the values and the weights, never from their
+    products, so totals that underflow to zero still give the factor, from
+    sums rescaled by powers of two.
 
     Attributes:
         name: The group's name.
@@ -1404,7 +1427,10 @@ class ColumnGroupFactor:
             :class:`~microcosm.frame.SignedScale` when the members' values
             have both signs.
         base_positive, base_negative: The members' summed weighted positive
-            amounts and losses under the base-year weights.
+            amounts and losses under the base-year weights, as float64 sums:
+            a total too small for float64 records as its rounded value
+            (possibly 0.0) while the factor still comes from the rescaled
+            sums, and a total too large for float64 raises.
         aged_positive, aged_negative: The same under the year's weights,
             before the factor.
         borrowers: The columns that take the factor without counting toward
@@ -1785,8 +1811,12 @@ def static_aging(
             two groups, members on different series or on an index, a
             borrower off the group's series, two groups on one series, or
             another mapped column on a grouped series), or in a year whose
-            members have both signs while the group has borrowers, are all
-            zero while a borrower holds values, or hold non-finite values.
+            members have both signs while the group has borrowers, have no
+            weighted support (no nonzero value on a record with a positive
+            base-year or year weight) while a borrower holds values, hold
+            non-finite values, or have weighted totals that float64 cannot
+            hold even after rescaling. Each support and range error, for a
+            group or a single column, names it and the year.
     """
     if anchor not in ("frame", "projection"):
         raise ValueError(f"anchor must be 'frame' or 'projection', got {anchor!r}.")
@@ -3856,6 +3886,7 @@ def _factors(
                         aged_weights[positive],
                         growth,
                         column,
+                        year=year,
                     ),
                     negative=_component_factor(
                         values[negative],
@@ -3863,11 +3894,12 @@ def _factors(
                         aged_weights[negative],
                         growth,
                         column,
+                        year=year,
                     ),
                 )
             else:
                 factors[column] = _component_factor(
-                    values, base_weights, aged_weights, growth, column
+                    values, base_weights, aged_weights, growth, column, year=year
                 )
         else:
             factors[column] = growth
@@ -3901,7 +3933,12 @@ def _group_factor(
 ) -> ColumnGroupFactor:
     """The pooled factor of one column group: every member's values and
     weights are concatenated, so each sign's totals are the members' sums.
-    Borrowers take the factor and add nothing to the totals."""
+    Borrowers take the factor and add nothing to the totals.
+
+    Whether the members can lend a factor is read from their values and
+    weights, never from the weighted totals, which can be zero although a
+    record holds a value (it sits on a zero weight) or underflow to zero
+    although the members have support."""
     for column in borrowers:
         borrowed = base.table(base.column_entity(column))[column].to_numpy(dtype=float)
         if not np.isfinite(borrowed).all():
@@ -3927,7 +3964,18 @@ def _group_factor(
         "aged_positive": float((aged_w[positive] * pooled[positive]).sum()),
         "aged_negative": float((aged_w[negative] * pooled[negative]).sum()),
     }
-    if borrowers and not positive.any() and not negative.any():
+    overflowed = sorted(key for key, total in totals.items() if not np.isfinite(total))
+    if overflowed:
+        raise ValueError(
+            f"{label}'s weighted totals {overflowed} overflow float64 in {year}, "
+            "so its receipt cannot record them."
+        )
+    # A member value supports the group when its record has a positive weight
+    # in the base year or the year. Read from the values and weights, not from
+    # the totals: a value on a zero weight adds 0 to them, and a supported
+    # product can underflow to 0.
+    supported = (pooled != 0) & ((base_w > 0) | (aged_w > 0))
+    if borrowers and not supported.any():
         held = [
             column
             for column in borrowers
@@ -3937,14 +3985,19 @@ def _group_factor(
         ]
         if held:
             raise ValueError(
-                f"{label}'s members are all zero, so it has no factor to lend, "
-                f"but its borrowers {held} hold values."
+                f"{label} has no weighted support in {year}: no member holds a "
+                "nonzero value on a record with a positive base-year or year "
+                f"weight, so it has no factor to lend, but its borrowers {held} "
+                "hold values."
             )
+    # Raw amounts suffice here: any member value of each sign refuses
+    # borrowers, so this check can refuse a group a weighted check would pass,
+    # never lend a factor one would refuse.
     if borrowers and positive.any() and negative.any():
         raise ValueError(
-            f"{label}'s members have both signs, so its factor has two scales; a "
-            f"borrower takes one factor, so borrowers {list(borrowers)} need "
-            "members of one sign."
+            f"{label}'s members have both signs in {year}, so its factor has two "
+            f"scales; a borrower takes one factor, so borrowers {list(borrowers)} "
+            "need members of one sign."
         )
     factor: ScaleFactor
     if not positive.any() and not negative.any():
@@ -3958,6 +4011,7 @@ def _group_factor(
                 growth,
                 group,
                 label=label,
+                year=year,
             ),
             negative=_component_factor(
                 pooled[negative],
@@ -3966,10 +4020,13 @@ def _group_factor(
                 growth,
                 group,
                 label=label,
+                year=year,
             ),
         )
     else:
-        factor = _component_factor(pooled, base_w, aged_w, growth, group, label=label)
+        factor = _component_factor(
+            pooled, base_w, aged_w, growth, group, label=label, year=year
+        )
     return ColumnGroupFactor(
         name=group,
         columns=members,
@@ -3981,6 +4038,16 @@ def _group_factor(
     )
 
 
+#: The smallest positive normal float64, 2**-1022. A weighted total below it
+#: has lost digits to underflow, or is zero, so no factor is read from it.
+_SMALLEST_NORMAL = float(np.finfo(np.float64).tiny)
+
+
+def _is_normal(total: float) -> bool:
+    """Whether ``total`` is a finite float64 of normal magnitude."""
+    return bool(np.isfinite(total)) and abs(total) >= _SMALLEST_NORMAL
+
+
 def _component_factor(
     values: np.ndarray,
     base_weights: np.ndarray,
@@ -3989,22 +4056,97 @@ def _component_factor(
     column: str,
     *,
     label: str | None = None,
+    year: int | None = None,
 ) -> float:
-    """Scale one sign's gross total without creating or removing support."""
+    """Scale one sign's gross total without creating or removing support.
+
+    ``values`` hold one sign, and possibly zeros. The factor is
+    ``growth * base_total / aged_total``, the two weighted totals under the
+    base-year and the year's weights.
+
+    When both totals are finite normal floats (magnitude at least
+    ``2**-1022``), the factor is that expression on those totals and nothing
+    below runs, so these inputs, every ordinary one among them, get the plain
+    quotient to the bit. Otherwise a total is zero, subnormal or
+    infinite, and the totals no longer say whether the values have weighted
+    support. A year has weighted support when a record holds a nonzero value
+    and a positive weight in that year, read from the values and the weights
+    themselves. Without support in either year the factor is 1; with support
+    in one year only no positive factor exists, and it raises. With support
+    in both, the supported records' weights and values are each shifted by
+    one power of two (:func:`_shifted_totals`), which changes no ratio, and
+    the factor is ``growth`` times the shifted totals' ratio; if a shifted
+    total is still not a normal float, it raises. Every error names
+    ``label`` (or ``column``) and ``year``.
+    """
     what = label if label is not None else f"Column {column!r}"
+    when = "" if year is None else f" in {year}"
     base_total = float((base_weights * values).sum())
     aged_total = float((aged_weights * values).sum())
-    if base_total == 0.0 and aged_total == 0.0:
-        return 1.0
-    if base_total == 0.0 or aged_total == 0.0:
-        raise ValueError(
-            f"{what} cannot preserve gross growth with a positive "
-            "factor because a component has zero weighted support."
+    if _is_normal(base_total) and _is_normal(aged_total):
+        factor = growth * base_total / aged_total
+    else:
+        if (
+            not np.isfinite(values).all()
+            or not np.isfinite(base_weights).all()
+            or not np.isfinite(aged_weights).all()
+            or (base_weights < 0).any()
+            or (aged_weights < 0).any()
+        ):
+            raise ValueError(
+                f"{what} needs finite values and finite non-negative weights{when}."
+            )
+        held = values != 0
+        base_support = held & (base_weights > 0)
+        aged_support = held & (aged_weights > 0)
+        if not base_support.any() and not aged_support.any():
+            return 1.0
+        if not base_support.any() or not aged_support.any():
+            raise ValueError(
+                f"{what} cannot preserve gross growth with a positive "
+                f"factor because a component has zero weighted support{when}."
+            )
+        supported = base_support | aged_support
+        base_shifted, aged_shifted = _shifted_totals(
+            values[supported], base_weights[supported], aged_weights[supported]
         )
-    factor = growth * base_total / aged_total
+        if not (_is_normal(base_shifted) and _is_normal(aged_shifted)):
+            raise ValueError(
+                f"{what}'s weighted totals{when} are not normal float64 values, "
+                "even with its weights and values rescaled by powers of two."
+            )
+        factor = growth * (base_shifted / aged_shifted)
     if not np.isfinite(factor) or factor <= 0.0:
-        raise ValueError(f"{what} has no finite positive aging factor.")
+        raise ValueError(f"{what} has no finite positive aging factor{when}.")
     return factor
+
+
+def _shifted_totals(
+    values: np.ndarray, base_weights: np.ndarray, aged_weights: np.ndarray
+) -> tuple[float, float]:
+    """The base-year and year weighted totals of ``values``, both times one
+    power of two.
+
+    The weights of both years are shifted together so the largest lies in
+    ``[0.5, 1)``, and the values so the largest magnitude does. Multiplying
+    by a power of two is exact while the result stays a normal float64, so
+    each shifted product is the true product times one power of two shared
+    by every record and both years, rounded once, and the two totals' ratio
+    is the true weighted totals' ratio up to the sums' rounding. Every
+    shifted product is below 1 in magnitude, so neither sum overflows; a
+    shifted product leaves the normal range only when it is smaller than
+    the largest weight times the largest value by a factor of about
+    ``2**1022``. Callers pass records with a nonzero value and a positive
+    weight in one of the years, so both peaks are positive.
+    """
+    weight_peak = max(float(base_weights.max()), float(aged_weights.max()))
+    value_peak = float(np.abs(values).max())
+    weight_shift = -int(np.frexp(weight_peak)[1])
+    value_shift = -int(np.frexp(value_peak)[1])
+    shifted = np.ldexp(values, value_shift)
+    base = float((np.ldexp(base_weights, weight_shift) * shifted).sum())
+    aged = float((np.ldexp(aged_weights, weight_shift) * shifted).sum())
+    return base, aged
 
 
 def score_predictions(

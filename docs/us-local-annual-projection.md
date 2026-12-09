@@ -112,7 +112,12 @@ Static aging changes two things, as on the national line
     one shared factor over their sum
     ([column groups](static-aging.md#column-groups)): their summed national
     total grows by the series' growth, and each type's own total need not.
-    The manifest's `settings.social_security_factor` records the choice.
+    It makes the national line's checks before any calibration
+    ([annual candidates](us-annual-static-aging.md)): the engine must grow
+    all four types and the `social_security` sum by one national total,
+    and a stored `social_security` must equal the types the base stores on
+    every person. The manifest's `settings.social_security_factor` records
+    the choice.
   - **A per-person rate or a price index.** The factor is the index's ratio,
     projected year over 2024.
 

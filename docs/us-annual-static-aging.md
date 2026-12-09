@@ -139,6 +139,30 @@ column's own factor, as earlier builds did. A stored `social_security` sum
 borrows the pooled factor; any other column the engine maps to the Social
 Security total fails the build until it is declared a member or a borrower.
 
+Before any calibration, a pooled build makes two more checks, each of which
+fails the build:
+
+- The installed engine must grow all four types and the `social_security`
+  sum by one national total, whichever of them the base stores. A
+  declaration split across totals, or a column with no series or an index,
+  fails, and the error names each column's series. Without this check, an
+  engine that moved one type to another total would let a base storing that
+  type pool it alone, while another type's reported twin kept a factor of
+  its own.
+- A stored `social_security` must equal the sum of the types the base
+  stores on every person, to a relative 1e-12 of the larger of the stored
+  sum's magnitude and the types' magnitudes summed (four float32 machine
+  epsilons, about 4.8e-7, when a column is float32). A float64 sum of four
+  values rounds by at most about 3.3e-16 of that scale on each side, so the
+  tolerance admits rounding and a few further float64 steps, and a person
+  whose types are all zero needs a sum of exactly zero. The error names the
+  column, the number of persons that differ and the first of them. A sum
+  that also holds a type the base does not store would take a factor solved
+  without that type and grow by less than the series: with retirement
+  `[100, 0]` alone beside a sum `[100, 100]`, weights moving from `[1, 1]`
+  to `[2, 1]` and growth 1.2, the factor is 0.6 and the sum's weighted
+  total falls from 200 to 180 instead of growing to 240.
+
 `--demographic-source` names the file behind the age and sex cells and the
 marital split: `ssa` (default, `--ssa-csv`) or `cbo`, CBO's Social Security
 area population projection (`--cbo-csv` with `--cbo-sha256`; its `single`

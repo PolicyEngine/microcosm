@@ -56,7 +56,11 @@ one national factor per column, or per column group:
   (:data:`SOCIAL_SECURITY_COLUMNS`) share one such factor, solved over their
   sum: their summed national total grows by exactly the series' growth, and
   each type's own total need not. A stored ``social_security`` sum borrows
-  that factor. The local-area line keeps per-column factors unless asked.
+  that factor. Before any calibration the build checks that the installed
+  engine grows all four types and the sum by one national total, whichever
+  of them the base stores, and that a stored sum equals the types the base
+  stores, record by record; either failure refuses the build. The
+  local-area line keeps per-column factors unless asked.
 * A column whose series is a per-person rate or a price index gets the
   index's ratio directly.
 
@@ -367,8 +371,20 @@ SOCIAL_SECURITY_COLUMNS = (
 )
 #: Columns that follow the Social Security total without being one of its
 #: types: PolicyEngine-US's stored sum of the four, where a base keeps it.
-#: Each takes the pooled factor and adds nothing to the pooled totals.
+#: Each takes the pooled factor and adds nothing to the pooled totals, so
+#: before calibration the build checks that it equals, record by record, the
+#: sum of the types the base stores (:func:`check_social_security_sums`).
 SOCIAL_SECURITY_BORROWERS = ("social_security",)
+#: The relative gap a stored Social Security sum may show, per record, from
+#: the sum of the types the base stores, when every column is float64. A
+#: float64 sum of four values rounds by at most about 3 * 2**-53 (3.3e-16) of
+#: their magnitudes' sum, on each side of the comparison; 1e-12 leaves room
+#: for a few more float64 steps on the stored values (an uprating, another
+#: order of addition) and still refuses any gap above a millionth of a cent
+#: on a $10,000 sum (1e-12 * $10,000 = $1e-8). A float32 column widens it to
+#: four float32 machine epsilons (4 * 2**-23, about 4.8e-7), above the
+#: 3 * 2**-24 (about 1.8e-7) a float32 sum of four values can round by.
+SOCIAL_SECURITY_SUM_RELATIVE_TOLERANCE = 1e-12
 #: How the Social Security columns are factored: ``"pooled"`` gives every
 #: mapped column one factor, solved over their sum; ``"per_column"`` (legacy)
 #: solves each column's own factor, as the builder did before.
@@ -419,6 +435,129 @@ def ungrouped_shared_series(
         for series, columns in sorted(shared.items())
         if len(columns) > 1
     }
+
+
+def social_security_series(base_year: int, *, system: Any) -> str:
+    """The one national total the engine grows every declared Social
+    Security column by.
+
+    The whole declaration (:data:`SOCIAL_SECURITY_COLUMNS` and
+    :data:`SOCIAL_SECURITY_BORROWERS`) is looked up under ``system``, not
+    only the columns a base stores. Otherwise an engine that moved one type
+    to another total would let a base storing that type and another type's
+    twin pool the one type alone, while the twin kept a factor of its own.
+
+    Raises:
+        ValueError: If a declared column has no uprating series, follows an
+            index, or follows a total the others do not, naming each
+            column's series.
+    """
+    declared = (*SOCIAL_SECURITY_COLUMNS, *SOCIAL_SECURITY_BORROWERS)
+    totals, _, followed = uprating_series(declared, (base_year,), system=system)
+    names = {followed.get(column) for column in declared}
+    if len(names) != 1 or None in names or not names <= set(totals):
+        described = {
+            column: (
+                "no uprating series"
+                if column not in followed
+                else f"{followed[column]} (national total)"
+                if followed[column] in totals
+                else f"{followed[column]} (index)"
+            )
+            for column in declared
+        }
+        raise ValueError(
+            "The pooled Social Security factor needs every declared Social "
+            "Security column, stored in the base or not, to follow one "
+            f"national total under the installed engine, which maps {described}. "
+            "Pass social_security_factor='per_column', or revise "
+            "SOCIAL_SECURITY_COLUMNS and SOCIAL_SECURITY_BORROWERS for this "
+            "engine."
+        )
+    (series,) = names
+    return series
+
+
+def check_social_security_sums(
+    frame: Frame, members: tuple[str, ...], sums: tuple[str, ...]
+) -> None:
+    """Refuse a stored Social Security sum that is not its members' sum.
+
+    A sum borrows the members' pooled factor, which grows it by the series
+    only when it holds exactly what they hold. A sum that also holds a type
+    the base does not store scales that type by the members' factor, so its
+    weighted total falls short of the series' growth: with retirement
+    ``[100, 0]`` alone beside a sum ``[100, 100]``, weights moving from
+    ``[1, 1]`` to ``[2, 1]`` and growth 1.2, the factor is
+    ``1.2 * 100 / 200 = 0.6`` and the sum's total falls from 200 to 180
+    instead of growing to 240.
+
+    Each record's stored sum must equal the sum of ``members`` on that record
+    to within a relative tolerance of the larger of the stored sum's
+    magnitude and the members' magnitudes summed: the wider of
+    :data:`SOCIAL_SECURITY_SUM_RELATIVE_TOLERANCE` and four machine epsilons
+    of the coarsest floating column among them. A record whose members are
+    all zero therefore needs a stored sum of exactly zero, and a non-finite
+    sum never matches. The sum and its members must sit on one entity, so
+    records pair one to one.
+
+    Raises:
+        ValueError: If a sum sits on another entity than a member, or any
+            record differs, naming the sum, the number of records that
+            differ and the first of them.
+    """
+    for column in sums:
+        entity = frame.column_entity(column)
+        astray = {
+            member: frame.column_entity(member)
+            for member in members
+            if frame.column_entity(member) != entity
+        }
+        if astray:
+            raise ValueError(
+                f"The stored {column!r} sits on {entity!r} but members {astray} "
+                "do not, so its records cannot be checked against their sum."
+            )
+        table = frame.table(entity)
+        epsilon = max(
+            _machine_epsilon(table[name].dtype) for name in (column, *members)
+        )
+        tolerance = max(SOCIAL_SECURITY_SUM_RELATIVE_TOLERANCE, 4 * epsilon)
+        stored = table[column].to_numpy(dtype=float)
+        parts = [table[member].to_numpy(dtype=float) for member in members]
+        summed = np.sum(parts, axis=0)
+        scale = np.maximum(np.abs(stored), np.sum(np.abs(parts), axis=0))
+        differs = (
+            ~np.isfinite(stored)
+            | ~np.isfinite(summed)
+            | ~(np.abs(stored - summed) <= tolerance * scale)
+        )
+        if differs.any():
+            first = int(np.flatnonzero(differs)[0])
+            raise ValueError(
+                f"The stored {column!r} borrows the pooled Social Security "
+                "factor, so it must hold exactly the sum of the types the base "
+                f"stores, {list(members)}, record by record; "
+                f"{int(differs.sum())} of {differs.size} {entity} records differ "
+                f"by more than a relative {tolerance:.3g}, the first at row "
+                f"{first} ({column} {float(stored[first])!r}, the types' sum "
+                f"{float(summed[first])!r}). A sum holding a type the base does "
+                "not store would grow by less than the series: store every type "
+                "it sums, drop it, or pass social_security_factor='per_column'."
+            )
+
+
+def _machine_epsilon(dtype: Any) -> float:
+    """A floating column's machine epsilon; 0 for a column of exact numbers.
+
+    A pandas masked dtype is read through its NumPy dtype.
+    """
+    dtype = getattr(dtype, "numpy_dtype", dtype)
+    try:
+        floating = np.issubdtype(dtype, np.floating)
+    except TypeError:
+        return 0.0
+    return float(np.finfo(dtype).eps) if floating else 0.0
 
 
 def _sha256(path: Path) -> str:
@@ -1981,7 +2120,12 @@ def build_annual_static_aging(
     their summed weighted total grow by the national total's growth;
     ``"per_column"`` (legacy) solves each column's own factor. Unset, the
     national line pools and the local-area line keeps per-column factors
-    (:data:`DEFAULT_SOCIAL_SECURITY_FACTORS`).
+    (:data:`DEFAULT_SOCIAL_SECURITY_FACTORS`). Pooling refuses the build,
+    before any calibration or output, unless the installed engine grows all
+    four types and the ``social_security`` sum by one national total
+    (:func:`social_security_series`), and unless a stored sum equals the
+    types the base stores, record by record
+    (:func:`check_social_security_sums`).
 
     ``demographic_source`` picks the file behind the weights' cells: SSA's
     Trustees Report table (``ssa_csv``, the default) or CBO's Social Security
@@ -2351,24 +2495,27 @@ def build_annual_static_aging(
     )
     column_groups: dict[str, ColumnGroup] = {}
     if social_security_factor == POOLED_SOCIAL_SECURITY:
+        # The whole declaration must follow one total before the stored
+        # columns are picked from it.
+        social_security_total = social_security_series(base_year, system=system)
         pooled = tuple(
             column for column in SOCIAL_SECURITY_COLUMNS if column in mapping
         )
         if pooled:
+            borrowers = tuple(
+                column for column in SOCIAL_SECURITY_BORROWERS if column in mapping
+            )
+            check_social_security_sums(frame, pooled, borrowers)
             column_groups[_SOCIAL_SECURITY_GROUP] = ColumnGroup(
-                columns=pooled,
-                borrowers=tuple(
-                    column for column in SOCIAL_SECURITY_BORROWERS if column in mapping
-                ),
+                columns=pooled, borrowers=borrowers
             )
         else:
             # With no member stored there is no group, and so no check that
             # every column on the series is declared: refuse them here.
-            _, _, own = uprating_series(
-                SOCIAL_SECURITY_COLUMNS, (base_year,), system=system
-            )
             followers = sorted(
-                column for column, name in mapping.items() if name in set(own.values())
+                column
+                for column, name in mapping.items()
+                if name == social_security_total
             )
             if followers:
                 raise ValueError(

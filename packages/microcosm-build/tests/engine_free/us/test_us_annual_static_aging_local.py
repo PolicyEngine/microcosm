@@ -2979,6 +2979,148 @@ def test_a_pooled_build_whose_base_stores_no_member_refuses_the_followers(
         )
 
 
+def _with_retirement_moved(columns, years, *, system):
+    """An engine that grows retirement by a national total of its own and
+    every other Social Security column, the reported disability twin
+    included, by the shared one."""
+    totals, indices, mapping = _with_social_security(columns, years, system=system)
+    totals = {**totals, "ss_retirement": dict(totals["ss"])}
+    mapping = dict(mapping)
+    if "social_security_disability_reported" in columns:
+        mapping["social_security_disability_reported"] = "ss"
+    if "social_security_retirement" in columns:
+        mapping["social_security_retirement"] = "ss_retirement"
+    return totals, indices, mapping
+
+
+@pytest.mark.parametrize(
+    "engine, stored, match",
+    [
+        # Sol review r1 of #1965: retirement moved to another total. Checking
+        # only the stored columns would pool retirement alone and leave the
+        # disability twin a factor of its own.
+        (
+            _with_retirement_moved,
+            {
+                "social_security_retirement": "social_security_retirement",
+                "social_security_disability_reported": "social_security_disability",
+            },
+            r"maps \{'social_security_retirement': 'ss_retirement \(national "
+            r"total\)', 'social_security_disability': 'ss \(national total\)'",
+        ),
+        # An engine that grows none of them by any series.
+        (
+            uprating_map,
+            {column: column for column in _SOCIAL_SECURITY},
+            r"'social_security_retirement': 'no uprating series'.*"
+            r"'social_security': 'no uprating series'",
+        ),
+    ],
+)
+def test_a_pooled_build_needs_the_whole_declaration_on_one_total(
+    tmp_path, monkeypatch, engine, stored, match
+):
+    install_engine_stand_ins(monkeypatch)
+    monkeypatch.setattr(annual, "uprating_series", engine)
+    kwargs = local_build_kwargs(
+        tmp_path,
+        person_columns={
+            column: _SOCIAL_SECURITY[source] for column, source in stored.items()
+        },
+    )
+    with pytest.raises(ValueError, match=match):
+        annual.build_annual_static_aging(
+            **kwargs, years=[2026], social_security_factor="pooled"
+        )
+    assert not kwargs["output_dir"].exists()
+
+
+def test_a_stored_sum_holding_a_type_the_base_does_not_store_fails_the_build(
+    tmp_path, monkeypatch
+):
+    """Sol review r1 of #1965: retirement [100, 0] is the only type stored,
+    beside a sum [100, 100] that also holds a benefit no stored type holds.
+    Lent the pooled factor under weights [1, 1] to [2, 1] and growth 1.2, the
+    sum would take 1.2 * 100 / 200 = 0.6 and its weighted total would fall
+    from 200 to 2 * 60 + 60 = 180 instead of growing to 240 [I]."""
+    install_engine_stand_ins(monkeypatch)
+    monkeypatch.setattr(annual, "uprating_series", _with_social_security)
+    zeros = [0.0] * 5
+    kwargs = local_build_kwargs(
+        tmp_path,
+        person_columns={
+            "social_security_retirement": [100.0, 0.0, *zeros],
+            "social_security": [100.0, 100.0, *zeros],
+        },
+    )
+    with pytest.raises(
+        ValueError,
+        match=r"stored 'social_security' borrows the pooled Social Security "
+        r"factor, .*\['social_security_retirement'\], record by record; 1 of 7 "
+        r"person records differ .* the first at row 1 \(social_security 100\.0, "
+        r"the types' sum 0\.0\)",
+    ):
+        annual.build_annual_static_aging(
+            **kwargs, years=[2026], social_security_factor="pooled"
+        )
+    assert not kwargs["output_dir"].exists()
+
+
+def test_the_sum_check_allows_float_rounding_and_nothing_more():
+    members = (
+        "social_security_retirement",
+        "social_security_disability",
+        "social_security_survivors",
+    )
+    zeros = [0.0] * 6
+    types = {
+        column: [value, *zeros]
+        for column, value in zip(members, (0.1, 0.2, 0.3), strict=True)
+    }
+    base = local_frame(default_households())
+
+    def check(total, dtype=np.float64):
+        frame = base.with_columns(
+            "person",
+            **{
+                column: np.array(values, dtype=dtype)
+                for column, values in types.items()
+            },
+            social_security=np.array(total, dtype=dtype),
+        )
+        annual.check_social_security_sums(frame, members, ("social_security",))
+
+    # 0.6 against ((0.1 + 0.2) + 0.3) = 0.6000000000000001, one unit in the
+    # last place apart: rounding, so it passes.
+    check([0.6, *zeros])
+    # A record whose types are all zero needs a sum of exactly zero.
+    with pytest.raises(ValueError, match=r"1 of 7 person records .* at row 3"):
+        check([0.6, 0.0, 0.0, 1e-300, 0.0, 0.0, 0.0])
+    # An extra cent on the first record is no rounding.
+    with pytest.raises(ValueError, match=r"1 of 7 person records .* at row 0"):
+        check([0.61, *zeros])
+    # A sum that is not a number never matches.
+    with pytest.raises(ValueError, match=r"1 of 7 person records .* at row 0"):
+        check([float("nan"), *zeros])
+    # Float32 columns: float32's own sum of the three types is float32(0.6),
+    # about 7.5e-9 from their float64 sum (relative 1.2e-8 [I]), within four
+    # float32 epsilons (4.8e-7) though far beyond 1e-12.
+    single = np.float32(0.1) + np.float32(0.2) + np.float32(0.3)
+    check([single, *zeros], dtype=np.float32)
+    # The sum and its types must sit on one entity.
+    split = base.with_columns(
+        "person", social_security_retirement=types["social_security_retirement"]
+    ).with_columns("household", social_security=[0.1, 0.0, 0.0, 0.0, 0.0])
+    with pytest.raises(
+        ValueError,
+        match=r"'social_security' sits on 'household' but members "
+        r"\{'social_security_retirement': 'person'\}",
+    ):
+        annual.check_social_security_sums(
+            split, ("social_security_retirement",), ("social_security",)
+        )
+
+
 def test_ungrouped_shared_series_lists_totals_several_columns_follow():
     mapping = {
         "wages": "soi.wages",
@@ -3005,6 +3147,9 @@ def test_a_build_without_social_security_columns_passes_no_column_groups(
     tmp_path, monkeypatch
 ):
     install_engine_stand_ins(monkeypatch)
+    # The engine grows the declared columns by one total, as policyengine-us
+    # does; the base stores none of them.
+    monkeypatch.setattr(annual, "uprating_series", _with_social_security)
     calls: list = []
     real_static_aging = annual.static_aging
 

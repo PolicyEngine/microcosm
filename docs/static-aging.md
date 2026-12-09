@@ -742,10 +742,20 @@ amounts and losses share the same growth rate; a net projection alone does not
 identify their separate growth rates. `YearProjection.factors` represents these
 pairs with `microcosm.frame.SignedScale`. Index columns retain one common ratio.
 
-An all-zero column stays zero. A component with zero weighted support in both
-years uses an identity factor. If only one year has weighted support, the
-operator raises an error: positive factors cannot create or remove support.
-Both `frame_for` and the US dataset exporter apply factors in float64.
+An all-zero column stays zero. A component has weighted support in a year
+when some record holds a nonzero value of its sign and a positive weight in
+that year. Support is read from the values and the weights, not from the
+weighted totals, which can underflow to zero although a record has support.
+A component with no weighted support in either year uses an identity factor.
+If only one year has weighted support, the operator raises an error: positive
+factors cannot create or remove support. When both weighted totals are normal
+float64 numbers, the factor is `g * B / A` computed from them directly. When
+a total underflowed, is subnormal or overflowed, the supported records'
+weights and values are each rescaled by a power of two, which is exact and
+leaves `B / A` unchanged, and the factor comes from the rescaled totals; if
+even those are not normal float64 numbers, the year raises, naming the column
+and the year. Both `frame_for` and the US dataset exporter apply factors in
+float64.
 
 ## Column groups
 
@@ -759,23 +769,44 @@ disfavour gets one above it, although the series says nothing about the split.
 one shared factor instead: `g * B / A`, where `B` and `A` are the members'
 summed weighted totals under the base and projected weights. Each member keeps
 the base year's amount per record times that factor, so the members' sum grows
-by `g`. Each member's own total grows by `g` times its own weighted-total ratio
-over the group's (`A_m / B_m` over `A / B`), so a member the reweighting raised
-by more than the group grows faster than the series, and one it raised by less
-grows more slowly. Members may
-sit on different entities; each uses its own entity's weights. A group whose
-members have both signs pools positive amounts and losses separately, as a
-single mixed-sign column does.
+by `g`. Members may sit on different entities; each uses its own entity's
+weights. A group whose members have both signs pools positive amounts and
+losses separately, as a single mixed-sign column does: each sign has its own
+`B`, `A` and factor, and each sign's sum grows by `g`.
+
+Each member's own total grows by `g` times its own weighted-total ratio over
+the group's (`A_m / B_m` over `A / B`), so a member the reweighting raised by
+more than the group grows faster than the series, and one it raised by less
+grows more slowly. In a mixed-sign group this holds separately for each sign
+in which the member has base-year weighted support, with that sign's totals:
+its positive amounts grow by `g` times `A_m+ / B_m+` over `A+ / B+`, and its
+losses likewise. A member's net total then has no single growth ratio of
+this form, and none is defined when its base-year net total is zero.
 
 Some columns follow a total without being one of its parts: an index borrowed
 from it, a lagged amount, or a stored sum of the members. List them as the
 group's borrowers, `column_groups={"name": ColumnGroup(columns, borrowers)}`:
-each takes the members' factor and adds nothing to the pooled totals.
-Microcosm declares each group's members and borrowers itself; it never reads
-them from an engine's uprating map. A group with borrowers needs members of
-one sign, since a mixed-sign group's factor has two scales and a borrower can
-take only one, and a year whose members are all zero cannot lend a factor to
-borrowers that hold values; both fail the year.
+each takes the members' factor and adds nothing to the pooled totals. Static
+aging checks only that a borrower's values are finite; that the members'
+factor suits a borrower is the caller's claim. A stored sum must hold exactly
+the members' sum, record by record: a sum that also holds parts no member
+stores takes a factor solved without them and grows by less than the series.
+The US annual builder checks its `social_security` sum before calibration
+([annual candidates](us-annual-static-aging.md)). Microcosm declares each
+group's members and borrowers itself; it never reads them from an engine's
+uprating map.
+
+A group with borrowers needs members of one sign, since a mixed-sign group's
+factor has two scales and a borrower can take only one. Whenever a borrower
+holds a value, the group also needs members with weighted support (a nonzero
+value on a record whose base-year or year weight is positive): without it the
+members' factor is the identity, not a solved factor, and no borrower may take
+it. The sign check reads raw values, so it can refuse a group whose second
+sign sits only on zero weights, but it never lends a factor. Either failure
+fails the year, naming the group and the year. A group's recorded totals are
+float64 sums: one too small for float64 records as its rounded value (possibly
+0) while the factor comes from the rescaled totals
+([income and losses](#income-and-losses)), and one too large fails the year.
 
 Every member and borrower must follow the group's one national total, a column
 may sit in one group only, a series has one group, and index columns cannot be
