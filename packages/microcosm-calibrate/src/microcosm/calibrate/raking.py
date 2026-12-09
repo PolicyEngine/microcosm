@@ -46,7 +46,8 @@ names the margins, and the bounds are never loosened. It is raised only on a
 proof: a margin that no record with a positive starting weight holds (read
 from the matrix's sparsity pattern), a margin whose needed average ratio is a
 normal float64 number outside the bounds, or a linear program's infeasibility
-verdict (HiGHS's ``kInfeasible``, on rows scaled to their targets). A
+verdict (HiGHS's ``kInfeasible``, on rows scaled to their targets and each
+record's column scaled by a power of two). A
 computation that failed numerically proves nothing: an overflow, a linear
 program that ends in a model error or any other status, or rounding that moves
 a returned weight outside its bounds or to zero raises :class:`RakingError` or
@@ -117,6 +118,12 @@ _TINY = float(np.finfo(np.float64).tiny)
 #: refuses a model holding one at or above the second (``kModelError``).
 _HIGHS_SMALL_MATRIX_VALUE = 1e-9
 _HIGHS_LARGE_MATRIX_VALUE = 1e15
+#: HiGHS's default ``infinite_bound``: it reads a bound at or above this as
+#: infinite, which relaxes an upper bound but turns a lower bound into
+#: ``+inf``, a different program.
+_HIGHS_INFINITE_BOUND = 1e20
+#: The largest power of two below that (about ``7.4e19``).
+_HIGHS_BELOW_INFINITE = 2.0**66
 #: How SciPy's message for HiGHS's ``kInfeasible`` begins. SciPy (1.17) maps
 #: ``kModelError`` to linprog status 2 too, with a message that does not.
 _HIGHS_INFEASIBLE = "The problem is infeasible"
@@ -537,65 +544,118 @@ def _feasible(
 ) -> bool | None:
     """Whether some ratios within the bounds meet the margins (HiGHS LP).
 
-    The program's variables are the ratios ``r_h = w_h / d_h`` in
-    ``[L, U]``, and margin ``k``'s row is
-    ``sum_h (x_hk d_h / T_k) r_h = 1``: every target is 1 and each
-    coefficient is a record's share of its margin's target. On the raw rows
-    HiGHS met entries it cannot take (``x = 1e16`` is a model error, which
-    SciPy reports as linprog status 2, as it does infeasibility). Each
-    coefficient is formed from float64 mantissas and powers of two
-    (``frexp``), so no intermediate product over- or underflows.
+    In the ratios ``r_h = w_h / d_h`` in ``[L, U]``, margin ``k`` is
+    ``sum_h a_hk r_h = 1``, where ``a_hk = x_hk d_h / T_k`` is record
+    ``h``'s share of the margin's target: each row is divided by its target.
+    On the raw rows HiGHS met entries it cannot take (``x = 1e16`` is a model
+    error, which SciPy reports as linprog status 2, as it does
+    infeasibility). Each record's column is scaled too, by a power of two
+    ``2 ** s_h``: the program's variable is ``y_h = 2 ** s_h r_h``, in
+    ``[2 ** s_h L, 2 ** s_h U]``, with coefficients ``a_hk 2 ** -s_h``, the
+    same problem. ``s_h`` is halfway, in powers of two, between the
+    record's largest and smallest positive share, so its coefficients lie
+    between about ``2 ** -(m / 2)`` and ``2 ** (m / 2)``, where ``2 ** m``
+    is the spread of its shares. Scaling rows alone left a record whose
+    weight is small beside its margins' targets (``d = 1e-10`` at ``T = 1``)
+    with shares HiGHS would drop as zero, so a jointly infeasible problem
+    that the raw rows proved infeasible got no verdict. Every share and
+    coefficient is formed from float64 mantissas and integer powers of two
+    (``frexp``), so none over- or underflows on the way, and scaling by a
+    power of two changes no digit of a normal number.
+
+    A scaled bound that float64 or HiGHS cannot hold as given is loosened,
+    never tightened: a positive lower bound below float64's smallest normal
+    value to 0, and one at or above HiGHS's ``infinite_bound`` (``1e20``,
+    which it would read as ``+inf``) to ``2 ** 66``; an upper bound below
+    the smallest normal value up to it, and one past float64's largest value
+    to ``inf``. HiGHS itself reads a finite upper bound at or above ``1e20``
+    as infinite. Each needs a share or a ratio bound far from 1 (shares near
+    ``1e-300`` with a finite ``U``, or ``2 ** s U`` past ``1e20``), and none
+    arises at ``L = 0`` and ``U = inf``.
 
     Returns:
-        ``True`` when HiGHS finds such ratios. ``False`` only when it reports
-        ``kInfeasible``: linprog status 2 with the message SciPy gives that
-        status ("The problem is infeasible."). ``None``, with no verdict,
-        otherwise: when any other status ends the solve (a model error
+        ``True`` when HiGHS finds such ratios within the bounds as given.
+        ``False`` only when it reports ``kInfeasible``: linprog status 2
+        with the message SciPy gives that status ("The problem is
+        infeasible."), a proof for loosened bounds too. ``None``, with no
+        verdict, otherwise: when HiGHS finds ratios only within loosened
+        bounds, when any other status ends the solve (a model error
         included), and before any solve when a positive entry's coefficient
         is not finite, is at or below HiGHS's ``small_matrix_value``
         (``1e-9``; HiGHS would drop it as zero, which can turn a feasible
         margin infeasible) or is at or above its ``large_matrix_value``
-        (``1e15``; a model error). HiGHS reads a bound at or above ``1e20``
-        as infinite, so for such a ``U`` it decides the relaxation, whose
-        ``False`` still proves the bounded margins infeasible.
+        (``1e15``; a model error), which happens only when a record's
+        largest share is more than ``2 ** 57`` (about ``1.4e17``) times its
+        smallest.
     """
     from scipy.optimize import linprog
 
-    rows = np.repeat(np.arange(matrix.shape[0]), np.diff(matrix.indptr))
+    n = matrix.shape[0]
+    rows = np.repeat(np.arange(n), np.diff(matrix.indptr))
     entry_mantissa, entry_exponent = np.frexp(matrix.data)
     base_mantissa, base_exponent = np.frexp(base)
     target_mantissa, target_exponent = np.frexp(targets)
+    # Each share x d / T as a mantissa in [0.5, 1) times an integer power of
+    # two: the mantissas' quotient lies in (0.25, 2), and frexp of it moves
+    # its own power of two into the exponent exactly.
+    mantissa, power = np.frexp(
+        entry_mantissa * base_mantissa[rows] / target_mantissa[matrix.indices]
+    )
     exponent = (
-        entry_exponent.astype(np.int64)
+        power.astype(np.int64)
+        + entry_exponent
         + base_exponent[rows]
         - target_exponent[matrix.indices]
     )
+    positive = matrix.data > 0.0
+    # Each record's largest and smallest positive share's power of two. A
+    # record with no positive entry is in no margin; its column scale is 1.
+    top = np.full(n, np.iinfo(np.int64).min, dtype=np.int64)
+    bottom = np.full(n, np.iinfo(np.int64).max, dtype=np.int64)
+    np.maximum.at(top, rows[positive], exponent[positive])
+    np.minimum.at(bottom, rows[positive], exponent[positive])
+    held = top != np.iinfo(np.int64).min
+    shift = np.zeros(n, dtype=np.int64)
+    shift[held] = (top[held] + bottom[held]) // 2
     with np.errstate(over="ignore", under="ignore"):
-        shares = np.ldexp(
-            entry_mantissa * base_mantissa[rows] / target_mantissa[matrix.indices],
-            exponent.astype(np.intc),
-        )
-    held = shares[matrix.data > 0.0]
+        data = np.ldexp(mantissa, (exponent - shift[rows]).astype(np.intc))
+    coefficients = data[positive]
     if not (
-        np.isfinite(held).all()
-        and (held > _HIGHS_SMALL_MATRIX_VALUE).all()
-        and (held < _HIGHS_LARGE_MATRIX_VALUE).all()
+        np.isfinite(coefficients).all()
+        and (coefficients > _HIGHS_SMALL_MATRIX_VALUE).all()
+        and (coefficients < _HIGHS_LARGE_MATRIX_VALUE).all()
     ):
         return None
-    coefficients = sparse.csr_matrix(
-        (shares, matrix.indices, matrix.indptr), shape=matrix.shape
+    # 2 ** s L and 2 ** s U are exact where they are normal numbers. A bound
+    # float64 (ldexp rounds below the normal range and overflows above it) or
+    # HiGHS (1e20 and up is infinite) cannot hold as given is loosened, never
+    # tightened, so only the loosened program's infeasibility is a verdict.
+    with np.errstate(over="ignore", under="ignore"):
+        low = np.ldexp(np.full(n, lower), shift.astype(np.intc))
+        high = np.ldexp(np.full(n, upper), shift.astype(np.intc))
+    loosened = (
+        ((low > 0.0) & (low < _TINY))
+        | (low >= _HIGHS_INFINITE_BOUND)
+        | (high < _TINY)
+        | ((high >= _HIGHS_INFINITE_BOUND) & math.isfinite(upper))
     )
-    coefficients.eliminate_zeros()
-    n = matrix.shape[0]
+    low = np.where(low < _TINY, 0.0, np.minimum(low, _HIGHS_BELOW_INFINITE))
+    high = np.maximum(high, _TINY)
+    # Stored zeros (data 0) are dropped; no positive entry is 0 after the
+    # range check above.
+    scaled = sparse.csr_matrix(
+        (data, matrix.indices, matrix.indptr), shape=matrix.shape
+    )
+    scaled.eliminate_zeros()
     result = linprog(
         c=np.zeros(n),
-        A_eq=coefficients.T.tocsr(),
+        A_eq=scaled.T.tocsr(),
         b_eq=np.ones(matrix.shape[1]),
-        bounds=np.column_stack([np.full(n, lower), np.full(n, upper)]),
+        bounds=np.column_stack([low, high]),
         method="highs",
     )
     if result.status == 0:
-        return True
+        return None if loosened.any() else True
     if result.status == 2 and str(result.message).startswith(_HIGHS_INFEASIBLE):
         return False
     return None
@@ -623,8 +683,10 @@ def _fail(
             the bounds that meet the margins (HiGHS's ``kInfeasible``; see
             :func:`_feasible`).
         RakingConvergenceError: Otherwise: the program found such weights, or
-            gave no verdict (a model error, another status, or coefficients
-            HiGHS cannot hold), so the margins are not proven infeasible.
+            gave no verdict (a model error, another status, coefficients
+            HiGHS cannot hold even after scaling, or weights found only
+            within bounds loosened for HiGHS), so the margins are not proven
+            infeasible.
     """
     missed = _missed(errors, tolerance)
     worst = [f"{_label(names, j)} off by {errors[j]:.3g}" for j in missed]
@@ -792,9 +854,11 @@ def bounded_raking(
             average ratio outside the bounds (checked only when the start
             misses a margin, and only where that ratio is a normal float64
             number), or (after the solver stops) a linear program over rows
-            scaled to their targets finds the margins jointly infeasible
-            (HiGHS's ``kInfeasible``; a model error or any other status
-            gives no verdict).
+            scaled to their targets and columns scaled by powers of two
+            finds the margins jointly infeasible (HiGHS's ``kInfeasible``; a
+            model error, any other status, coefficients HiGHS cannot hold,
+            or weights found only within bounds loosened for HiGHS give no
+            verdict).
         RakingConvergenceError: If the margins are not proven infeasible but
             the solver stopped first: at ``max_iterations``, when the line
             search stalls, when an iterate turns non-finite, or when the

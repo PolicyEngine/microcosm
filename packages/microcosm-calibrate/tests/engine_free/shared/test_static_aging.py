@@ -3991,7 +3991,12 @@ def test_a_frame_target_whose_growth_underflows_is_taken_whole(
     times the growth, came out 0, though it is ``1e-250``, a normal number:
     Adam targeted the cell at 0, and the ladder pooled the fabricated zero
     away. The target is now taken without that intermediate rounding, and
-    reaches the nested cell whole."""
+    reaches the nested cell whole.
+
+    Verifier R12b: ``pytest.approx`` given only ``rel`` keeps its default
+    ``abs=1e-12``, which admitted the bug's 0 against ``1e-250``; the
+    comparisons set ``abs=0``, so 0 or any value off by more than ``1e-15``
+    relative fails."""
     demographics, margin = _woman_margins(1e200, 1e-150)
     targets = _solver_targets(
         monkeypatch,
@@ -4004,8 +4009,9 @@ def test_a_frame_target_whose_growth_underflows_is_taken_whole(
     )
     exact = float(Fraction(1e100) * Fraction(1e-150) / Fraction(1e200))
     demographic = targets["population[age_group=65,is_female=True]"]
-    assert demographic == pytest.approx(exact, rel=1e-15)
-    assert demographic == pytest.approx(1e-250, rel=1e-15)
+    assert demographic >= np.finfo(np.float64).tiny
+    assert demographic == pytest.approx(exact, rel=1e-15, abs=0)
+    assert demographic == pytest.approx(1e-250, rel=1e-15, abs=0)
     married = "population[age_group=65,is_female=True,marital_status=married]"
     assert targets[married] == demographic
 

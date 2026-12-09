@@ -723,34 +723,141 @@ def test_the_linear_program_reads_only_highs_infeasibility_as_infeasible(
 @pytest.mark.parametrize(
     "entries, base, targets",
     [
-        # x d / T = 1e16: at or above large_matrix_value, a model error.
-        ([[1e16]], [1.0], [1.0]),
-        # x d / T = 1e-12: at or below small_matrix_value, which HiGHS drops
-        # as zero (record 1 would leave the margin).
-        ([[1.0], [1.0]], [1.0, 1e-12], [1.0]),
-        # x d / T = 1e308 * 1e308 / 1: overflows to inf.
-        ([[1e308]], [1e308], [1.0]),
+        # Record 0's shares x d / T are 1 and 1e-30. With its column scaled
+        # halfway between them, its coefficients are about 5.6e14 and
+        # 5.6e-16: the second at or below small_matrix_value, which HiGHS
+        # drops as zero (record 0 would leave margin 1).
+        ([[1.0, 1.0], [0.0, 1.0]], [1.0, 1.0], [1.0, 1e30]),
+        # Shares of 1e308 and 1e-308 spread past what any column scale can
+        # bring into float64: a coefficient overflows.
+        ([[1e308, 1e-308]], [1e308], [1e-308, 1e308]),
     ],
 )
 def test_the_linear_program_gives_no_verdict_on_coefficients_highs_cannot_hold(
     monkeypatch, entries, base, targets
 ) -> None:
     """Each record's coefficient is its share ``x d / T`` of its margin's
-    target. One HiGHS cannot hold as given gives no verdict, before any
+    target, its column scaled by a power of two halfway between its largest
+    and smallest share. A record whose shares spread past what that brings
+    into HiGHS's range (about ``2 ** 57``) gives no verdict, before any
     solve."""
 
     def never(*args, **kwargs):
         raise AssertionError("the linear program ran")
 
     monkeypatch.setattr(optimize, "linprog", never)
-    verdict = raking_module._feasible(
-        sparse.csr_matrix(np.array(entries)),
-        np.array(base),
-        np.array(targets),
-        0.5,
-        2.0,
+    for lower, upper in ((0.0, math.inf), (0.5, 2.0)):
+        verdict = raking_module._feasible(
+            sparse.csr_matrix(np.array(entries)),
+            np.array(base),
+            np.array(targets),
+            lower,
+            upper,
+        )
+        assert verdict is None
+
+
+@pytest.mark.parametrize(
+    "entries, base, targets, verdict",
+    [
+        # Record 0's shares are 1 and 1e-16 (a spread below 2 ** 57): its
+        # coefficients are about 6.7e7 and 6.7e-9, which HiGHS holds. The
+        # ratios 1 and 1e16 - 1 meet both margins.
+        ([[1.0, 1.0], [0.0, 1.0]], [1.0, 1.0], [1.0, 1e16], True),
+        # A share of 1e16 (a model error on the raw rows) is one coefficient
+        # of about 0.56 in a column scaled by 2 ** 54. The record's weight
+        # is at least 0.5, so it puts at least 5e15 in a margin of 1.
+        ([[1e16]], [1.0], [1.0], False),
+        # A share of 1e-12 (dropped as zero on rows scaled to their targets
+        # alone): record 1's column is scaled by 2 ** -39, and the ratio
+        # about 1 on record 0 meets the margin.
+        ([[1.0], [1.0]], [1.0, 1e-12], [1.0], True),
+        # A share of 1e616, past float64's largest value: formed from
+        # mantissas and powers of two, it is one coefficient of about 0.62
+        # in a column scaled by 2 ** 2047. The lower bound 0.5 * 2 ** 2047
+        # is loosened to 2 ** 66, and the program is still infeasible.
+        ([[1e308]], [1e308], [1.0], False),
+    ],
+)
+def test_a_record_whose_shares_lie_far_from_1_keeps_its_verdict(
+    entries, base, targets, verdict
+) -> None:
+    """r3 of microcosm#1950, verifier R12a: with only its rows divided by
+    their targets the linear program gave no verdict whenever a record's
+    share was at or below HiGHS's ``small_matrix_value`` (``1e-9``) or at or
+    above its ``large_matrix_value`` (``1e15``). (The raw rows decided the
+    small shares; their entries of ``1e16`` and ``1e308`` were model errors.)
+    Scaling each record's column by a power of two brings its shares into
+    HiGHS's range, and the program decides each case."""
+    lower, upper = (0.0, math.inf) if verdict else (0.5, 2.0)
+    assert (
+        raking_module._feasible(
+            sparse.csr_matrix(np.array(entries)),
+            np.array(base),
+            np.array(targets),
+            lower,
+            upper,
+        )
+        is verdict
     )
-    assert verdict is None
+
+
+@pytest.mark.parametrize("small", [1e-10, 1e-200])
+def test_a_record_with_a_tiny_weight_keeps_the_infeasibility_proof(small) -> None:
+    """r3 of microcosm#1950, verifier R12a: ``X = [[1, 1], [1, 0]]``,
+    ``T = [1, 2]``, ``d = [1e-10, 1]``, unbounded. Margin B needs
+    ``w_0 = 2``, so margin A needs ``w_1 = -1``: jointly infeasible. The raw
+    rows' linear program proved it; on rows divided by their targets record
+    0's shares, ``1e-10`` and ``5e-11``, are at or below HiGHS's
+    ``small_matrix_value``, the program gave no verdict, and the solver
+    raised ``RakingConvergenceError``. A household weight below about
+    ``1e-9`` times its cells' targets does that on an ordinary frame, so
+    the ladder's unbounded rung lost its only proof. With record 0's column
+    scaled by a power of two its coefficients are about 1.7 and 0.86, and
+    the proof stands, at ``d = 1e-200`` too."""
+    matrix, targets = np.array([[1.0, 1.0], [1.0, 0.0]]), np.array([1.0, 2.0])
+    base = np.array([small, 1.0])
+    assert (
+        raking_module._feasible(sparse.csr_matrix(matrix), base, targets, 0.0, math.inf)
+        is False
+    )
+    with pytest.raises(RakingInfeasibleError, match="jointly"):
+        bounded_raking(matrix, targets, base)
+
+
+def _raw_verdict(matrix, base, targets, lower, upper):
+    """The verdict of the linear program on the raw rows, as before r3 of
+    microcosm#1950: weights in ``[d L, d U]`` and rows ``X' w = T``."""
+    upper_bounds = base * upper if math.isfinite(upper) else np.full_like(base, np.inf)
+    result = optimize.linprog(
+        c=np.zeros(base.size),
+        A_eq=matrix.T,
+        b_eq=targets,
+        bounds=np.column_stack([base * lower, upper_bounds]),
+        method="highs",
+    )
+    return {0: True, 2: False}.get(result.status)
+
+
+@pytest.mark.parametrize("stretch", [1.0, 3.0])
+@pytest.mark.parametrize("bounds", [(0.0, math.inf), (0.5, 2.0), (0.75, 1.3)])
+@pytest.mark.parametrize("seed", [0, 3, 5])
+def test_the_scaled_linear_program_gives_the_raw_rows_verdict_on_ordinary_inputs(
+    seed, bounds, stretch
+) -> None:
+    """On ordinary inputs (counts of 0 to 3, weights of 0.5 to 2) scaling the
+    rows and columns changes no verdict: the targets some ratios in
+    ``[0.8, 1.25]`` reach are feasible within each bound pair, and three
+    times them are feasible only unbounded."""
+    matrix, targets, base = _overlapping_problem(seed, n=40, k=5)
+    targets = targets * stretch
+    lower, upper = bounds
+    raw = _raw_verdict(matrix, base, targets, lower, upper)
+    assert raw is (stretch == 1.0 or not math.isfinite(upper))
+    assert (
+        raking_module._feasible(sparse.csr_matrix(matrix), base, targets, lower, upper)
+        is raw
+    )
 
 
 def test_a_support_sum_that_overflows_gives_no_false_verdict() -> None:
@@ -768,7 +875,7 @@ def test_a_support_sum_that_overflows_gives_no_false_verdict() -> None:
         sparse.csr_matrix(matrix), base, np.array(targets)
     )
     # 1.5e308 / 1e308 in float64 is 1.5 to within an ulp or two.
-    assert needed[0] == pytest.approx(0.75, rel=1e-15)
+    assert needed[0] == pytest.approx(0.75, rel=1e-15, abs=0)
     with pytest.raises(RakingConvergenceError, match="not proven infeasible") as caught:
         bounded_raking(matrix, np.array(targets), base, lower=0.5, upper=2.0)
     assert "finds weights that meet them" in str(caught.value)
@@ -780,14 +887,21 @@ def test_a_support_sum_that_underflows_is_still_support() -> None:
     called unsupported ("no weights can meet them"). Support is now read
     from the sparsity pattern; the needed ratio, ``1e-300 / 1e-400 =
     1e100``, is formed without the underflow. The solve cannot move the
-    underflowing estimate and stops, and the linear program, whose share
-    ``1e-100`` HiGHS would drop as zero, gives no verdict: not proven
-    infeasible."""
+    underflowing estimate and stops: not proven infeasible. The linear
+    program, whose share ``1e-100`` HiGHS would drop as zero on rows divided
+    by their targets alone, finds the ratio ``1e100`` once the record's
+    column is scaled by a power of two (verifier R12a)."""
     matrix, base, targets = np.array([[1e-200]]), np.array([1e-200]), [1e-300]
     needed = raking_module._needed_ratios(
         sparse.csr_matrix(matrix), base, np.array(targets)
     )
-    assert needed[0] == pytest.approx(1e100, rel=1e-15)
+    assert needed[0] == pytest.approx(1e100, rel=1e-15, abs=0)
+    assert (
+        raking_module._feasible(
+            sparse.csr_matrix(matrix), base, np.array(targets), 0.0, math.inf
+        )
+        is True
+    )
     with pytest.raises(RakingError) as caught:
         bounded_raking(matrix, np.array(targets), base)
     assert not isinstance(caught.value, RakingInfeasibleError)

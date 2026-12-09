@@ -74,10 +74,15 @@ A cell is supported when a person with a positive base weight holds it,
 decided before any pooling or rescaling: zero-weight records cannot carry a
 target, since weights move multiplicatively. Under ``anchor="frame"`` a
 supported cell's target is its base-year weighted count times the
-projection's growth. Growth from a zero base-year count to a positive one,
-or a growth that is not finite, raises, naming the cell and year; a cell the
-projection counts zero in both years keeps the frame's count
-(:attr:`YearProjection.zero_source_cells`).
+projection's growth. Growth from a zero base-year count to a positive one
+raises, and so does a target that is not finite; a growth that over- or
+underflows on the way to a normal target (a frame count of ``1e100`` and a
+projection from ``1e200`` to ``1e-150``: a growth of ``1e-350``, which
+rounds to 0, and a target of ``1e-250``) is taken again without that
+rounding; and a target from positive counts that is still 0 or below
+float64's smallest normal value raises before any pooling. Each names the
+cell and year. A cell the projection counts zero in both years keeps the
+frame's count (:attr:`YearProjection.zero_source_cells`).
 
 Either method reports, for each year: its :class:`WeightShift` from the
 base-year weights; its :class:`PersonDistance`, beside Lagrange-dual lower
@@ -112,8 +117,15 @@ positive count (the projection's, or under ``anchor="frame"`` the frame's
 count kept from zero to zero), in a group with a positive target, whose
 scaled target is 0 or below float64's smallest normal value, naming the
 year, the margin, the group and the cell. A subnormal group target gives
-such a target, and so does a count whose share of its group, or whose
-growth, rounds away. A group whose target is 0 gives its cells zero
+such a target, and so does a share of the group so small that the target
+itself is below that value. A share or product that merely rounds on the
+way to a normal target (a group target of ``1e300``, and a cell counting
+``1e-20`` of its group's ``1e300``: a share of ``1e-320``, which keeps few
+digits, and a target of ``1e-20``) is taken again without that rounding
+and kept. Under ``anchor="frame"`` a cell whose count before scaling (the
+frame's count times the growth) is 0 or below that value though its
+counts are positive is refused earlier, where that count is taken, naming
+the cell and year. A group whose target is 0 gives its cells zero
 targets, and a cell the
 projection counts 0 in the year gets a zero target (unless, under
 ``anchor="frame"``, it counts the cell 0 in the base year too, which keeps

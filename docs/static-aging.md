@@ -222,11 +222,18 @@ weighted sum that can underflow), a cell that needs an average ratio outside
 the bounds (where that ratio is a normal float64 number), cells that a
 linear program finds infeasible together, or, with a positive lower bound,
 a zero target on a cell a positive-weight record holds. The linear program
-works in the ratios `w / d`, with each cell's row divided by its target, and
-counts only HiGHS's infeasibility verdict: a model error (SciPy reports one
-with the same status), any other status, or a coefficient HiGHS would drop
-or refuse gives no verdict. A problem not proven infeasible that stops before
-meeting the tolerance raises `RakingConvergenceError`. A numerical failure
+works in the ratios `w / d`, with each cell's row divided by its target and
+each record's column scaled by a power of two halfway between its largest
+and smallest share of a cell's target, so a household whose weight is tiny
+beside its cells' targets (`1e-10` against a target of 1) keeps its
+coefficients near 1 and the proof stands. It counts only HiGHS's
+infeasibility verdict: a model error (SciPy reports one with the same
+status), any other status, a record whose shares spread over more than
+about `1.4e17` (`2 ** 57`), which leaves a coefficient HiGHS would drop or
+refuse, or weights found only within bounds loosened because float64 or
+HiGHS could not hold them as given gives no verdict. A problem not proven
+infeasible that stops before meeting the tolerance raises
+`RakingConvergenceError`. A numerical failure
 raises a plain `RakingError` that says the cells are not proven infeasible:
 an overflow in the scaled problem or the damping, float64 rounding that
 moves a returned weight outside its bounds or to zero, or a zero target
@@ -311,7 +318,12 @@ The solver does not trust its own arithmetic for the answer:
   from a stalled one also reads the original rows and starting weights,
   each row divided by its target (`x = 1e16`, `d = 1`, `T = 2e16` gives
   the coefficient 0.5, where the raw row was a model error that SciPy
-  reported as infeasibility).
+  reported as infeasibility) and each record's column scaled by a power of
+  two (`d = 1e-10` against targets of 1 and 2 gives coefficients of about
+  1.7 and 0.86, where the shares `1e-10` and `5e-11` alone are values
+  HiGHS drops as zero). A scaled bound float64 or HiGHS cannot hold as
+  given is loosened, never tightened, so the loosened program's
+  infeasibility is still a proof; weights it finds prove nothing.
 
 ### Distance form
 
