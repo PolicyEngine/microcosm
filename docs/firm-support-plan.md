@@ -478,6 +478,27 @@ more small-firm employment than ASHE's 2015 jobs shares. The ratios are
 double-counts the gradient that industry mix already carries; public
 corporations take a private gradient. All figures are post hoc and in-sample.
 
+Pay spread in micro employers (opt-in; fails). Tier 2 step T5b
+(`pay_spread_lambda`) works on top of T5-ph, so its base includes a post hoc
+step. In employers with 1-9 employees it spreads pay per head around the T5-ph
+level, with the held ONS ASHE 2025 Table 4.7a section percentile curve and one
+scalar, λ between 0 and 1, holding each industry section's micro paybill;
+central and local government rows are untouched. It also keeps the
+single-director flag on one-employee companies with a probability of 0.9, an
+assumption with no held source. λ was to be closed on HMRC's 2024-25 Employment
+Allowance cost (£3.30bn), which makes that cost in-sample within the step. λ
+reached the end of its range (λ = 1) without meeting it, and the step fails: on
+thinned builds of seeds 42-44, Employment Allowance cost is £4.86-4.88bn and
+claimants fall to 0.911-0.913 of HMRC's 1,223,000 (the 1-9 band down about
+9.5%), while employer NIC before the allowance rises 0.26%; the rule doubles
+match policyengine-uk. The cause: the spread pushes about 99,000 drawn micro
+claimants to zero employer NIC, and the take-up draw does not see liability. The
+flag stays as an unused opt-in, the next step (T6) starts from T5-ph's build,
+and Employment Allowance cost stays a check. The model's mean allowance per
+claimant at T5-ph's build is 1.76 times HMRC's overall mean (£4,754 against
+£2,698): micro employers' NIC liability looks too high, a named residual that a
+later sourced step is proposed to take. The 50-249 band still has no claimants.
+
 The other policyengine-uk firm inputs (capital expenditure, the other
 pay-distribution inputs and several flags) wait for sources.
 
