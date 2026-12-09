@@ -6,11 +6,14 @@ geographies.
 
 ## United States (`us_block_spine_2020.npz`, `us_county_names.json`, `ct_planning_region_tracts.json`, `ct_town_fmr_areas.json`)
 
-- **U.S. Census Bureau** — 2020 Census PL 94-171 Redistricting Data, 2020 Census
-  Block Assignment Files (BAF) for congressional districts (119th Congress),
-  state legislative districts (SLDU/SLDL), incorporated/census designated places,
-  ZCTAs, PUMAs, and NCES school districts (LEAID). Works of the U.S. federal
-  government are in the public domain under 17 U.S.C. § 105.
+- **U.S. Census Bureau** — 2020 Census PL 94-171 Redistricting Data; the 2020
+  Census Block Assignment Files (BAF) for state legislative districts
+  (SLDU/SLDL), incorporated places and census designated places, and school
+  districts (SDUNI/SDELM/SDSEC, as 7-digit NCES LEAIDs); the 119th
+  Congressional District Block Equivalency File (NationalCD119.txt); and the
+  2020 ZCTA5-to-tabulation-block and 2020 tract-to-PUMA relationship files.
+  Works of the U.S. federal government are in the public domain under
+  17 U.S.C. § 105.
 - **Office of Management and Budget (OMB)** — Core Based Statistical Area (CBSA)
   delineations (public domain).
 - **U.S. Census Bureau** — the Connecticut county-subdivision to 2022
