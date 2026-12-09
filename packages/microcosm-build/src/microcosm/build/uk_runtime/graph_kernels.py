@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pandas as pd
 
-from microcosm.calibrate import geography_constants, record_aging, static_aging
+from microcosm.calibrate import geography_constants, record_aging
 from microcosm.fit import categorical as fit_categorical
 from microcosm.fit import donors as fit_donors
 from microcosm.fit import held_out as fit_held_out
@@ -427,14 +427,16 @@ _STAGE_HELPER_MODULES = {
     # The FRS year ager reads each row's year off its id's vintage field
     # through frs_pool, its shared pool core's id rule and the copy-id table,
     # and the pinned years from the FRS release, and ages through the shared
-    # record ager on static_aging's series container (microcosm#1765).
+    # record ager on static_aging's series container (microcosm#1765). The
+    # package re-exports its function static_aging under the module's name,
+    # so the module comes from the import system.
     "frs_year_aging": (
         *_FRS_YEAR_MODULES,
         source_pool,
         copy_id_table,
         frs_release,
         record_aging,
-        static_aging,
+        importlib.import_module("microcosm.calibrate.static_aging"),
     ),
     # The Scottish level reads CTAS's Band D as vendored facts, as the council
     # tax stage did before it moved here (microcosm#1095, microcosm#1765).
