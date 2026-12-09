@@ -656,7 +656,7 @@ def test_a_malformed_profile_refuses_before_any_source_is_read(
     ("edit", "message"),
     [
         (lambda d: d.update(profile="populace-us-cps-asec-nz"), "Unknown donor"),
-        (lambda d: d.update(version=3), "Unknown donor profile"),
+        (lambda d: d.update(version=4), "Unknown donor profile"),
         (lambda d: d.update(format="microcosm.donor-profile/0"), "format"),
         (lambda d: d.update(country="nz"), "unknown field"),
         (lambda d: d["choices"].update(rent="x"), "declares no choice field"),
