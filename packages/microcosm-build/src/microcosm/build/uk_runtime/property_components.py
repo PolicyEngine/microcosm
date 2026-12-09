@@ -70,11 +70,13 @@ import numpy as np
 import pandas as pd
 
 from microcosm.build.gates import FitWeightRecord
+from microcosm.build.replicate_strata import ReplicateStratum
 from microcosm.build.source_manifest import SourceStageSpec
 from microcosm.build.stochastic_assignment import (
     keyed_tie_order,
     stable_identity_uniforms,
 )
+from microcosm.build.uk_runtime.clone_strata import clone_strata
 from microcosm.build.uk_runtime.geographic_clones import geographic_clone_count
 from microcosm.build.uk_runtime.hmrc_property_rental import (
     HMRC_PROPERTY_RENTAL_RECEIPTS_BAND_LOWER_BOUNDS,
@@ -901,6 +903,106 @@ def allocate_property_rental_income(
     return ReceiptsAllocation(receipts=receipts, receipt=receipt)
 
 
+def allocate_property_rental_income_within_clones(
+    *,
+    person_ids: np.ndarray,
+    profit: np.ndarray,
+    weights: np.ndarray,
+    facts: HMRCPropertyRentalFacts,
+    spec: ReceiptsAllocationSpec,
+    strata: Sequence[ReplicateStratum],
+) -> ReceiptsAllocation:
+    """:func:`allocate_property_rental_income`, walked within each clone.
+
+    ``strata`` are the persons of each geographic clone
+    (``clone_strata``). Each clone's landlords are ranked and walked into
+    Table 13's bands on their own, at the weights of a one-clone spine (the
+    clone count times the stage's), so every clone fills the bands as a
+    one-clone spine does and clone 0's receipts do not move with the other
+    clones' profits (microcosm#1815). One walk over every clone's landlords
+    placed each landlord by its rank among all of them.
+
+    With one stratum the walk is the plain one, on the same arrays. With
+    more, the receipt is clone 0's walk, in one-clone weights, with two
+    changes and one block:
+
+    - ``rows_floored_at_profit`` and ``rows_with_profit_above_their_band``
+      add every clone's rows, since the stage's check allows the clone count
+      times its declared row maxima;
+    - ``clones`` holds what the check needs of the other clones' walks, as
+      ratios and counts: the largest band error over its rounding allowance
+      (the allowance capped at twice the clone's largest landlord weight, as
+      the check caps it), the bands with an error and no allowance, and the
+      largest top-band profit multiplier.
+
+    Clone 0 without a landlord is refused, as one clone is; another clone
+    without one is left at zero receipts.
+    """
+
+    if len(strata) == 1:
+        return allocate_property_rental_income(
+            person_ids=person_ids,
+            profit=profit,
+            weights=weights,
+            facts=facts,
+            spec=spec,
+        )
+    profit = np.asarray(profit, dtype=float)
+    weights = np.asarray(weights, dtype=float)
+    ids = np.asarray(person_ids)
+    receipts = np.zeros(len(profit), dtype=float)
+    first: dict[str, Any] | None = None
+    floored = above = unallowed = 0
+    largest_ratio = 0.0
+    largest_multiplier = 0.0
+    for stratum in strata:
+        rows = stratum.rows
+        if stratum.replicate != 0 and not (profit[rows] > 0.0).any():
+            continue
+        part = allocate_property_rental_income(
+            person_ids=ids[rows],
+            profit=profit[rows],
+            weights=weights[rows] * stratum.weight_factor,
+            facts=facts,
+            spec=spec,
+        )
+        receipts[rows] = part.receipts
+        walked = part.receipt
+        floored += int(walked["rows_floored_at_profit"])
+        above += int(walked["rows_with_profit_above_their_band"])
+        cap = 2.0 * float(walked["largest_landlord_weight"])
+        for band in walked["bands_top_down"][:-1]:
+            error = abs(
+                float(band["walk_landlords_weight"]) - float(band["target_landlords"])
+            )
+            allowance = min(float(band["boundary_allowance_weight"]), cap)
+            if allowance > 0.0:
+                largest_ratio = max(largest_ratio, error / allowance)
+            elif error > 0.0:
+                unallowed += 1
+        largest_multiplier = max(
+            largest_multiplier, float(walked["bands_top_down"][0]["profit_multiplier"])
+        )
+        if stratum.replicate == 0:
+            first = walked
+    assert first is not None
+    receipt = {
+        **first,
+        "rows_floored_at_profit": floored,
+        "rows_with_profit_above_their_band": above,
+        "clones": {
+            "walk": (
+                "each geographic clone's landlords walked on their own at "
+                "one-clone weights; the bands and totals given are clone 0's"
+            ),
+            "largest_band_error_in_boundary_weights": largest_ratio,
+            "bands_with_an_error_and_no_allowance": unallowed,
+            "largest_top_band_profit_multiplier": largest_multiplier,
+        },
+    }
+    return ReceiptsAllocation(receipts=receipts, receipt=receipt)
+
+
 # --------------------------------------------------------------------------
 # Stage transform
 # --------------------------------------------------------------------------
@@ -1069,13 +1171,18 @@ class UKPropertyComponentsStageTransform:
         profit_out = profit_in + added
         rental_out = rental + added
 
-        # Receipts.
-        allocation = allocate_property_rental_income(
+        # Receipts, walked within each geographic clone (microcosm#1815).
+        allocation = allocate_property_rental_income_within_clones(
             person_ids=person_ids,
             profit=rental_out,
             weights=weights,
             facts=facts,
             spec=receipts_spec,
+            strata=clone_strata(
+                {"person": person, "household": household},
+                "person",
+                stage=UK_PROPERTY_COMPONENTS_STAGE_NAME,
+            ),
         )
         receipts = allocation.receipts + sublet
         if (receipts + 1e-6 < profit_out).any():

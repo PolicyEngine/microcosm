@@ -25,7 +25,7 @@ line share one executor, one content store and one evidence discipline:
 
 The driver (:mod:`.full_build_cli`) materialises the seam-shaped files from
 those artifacts: the diagnostics through the seam writer, the battery
-replayed from the stored phase report and signed, the H5, the build record,
+replayed from the stored phase report, the H5, the build record,
 the registries and the manifest (:mod:`.national_role`).
 """
 
@@ -48,7 +48,7 @@ import pandas as pd
 from microcosm.build.country_spec import load_country_spec
 from microcosm.build.gate_battery import (
     EvidenceContext,
-    _gates_manifest_payload,
+    _gates_binding_payload,
     _json_safe,
     evaluate_phase,
     gate_phase_report_payload,
@@ -396,9 +396,7 @@ def uk_national_graph(
                 # The scope the kernel evaluates is the posture's, read from
                 # the node; the manifest digest below pins its compilation.
                 "gate_scope": canonical_json(list(posture.gate_scope)).decode(),
-                "gate_manifest": canonical_json(
-                    _gates_manifest_payload(gates)
-                ).decode(),
+                "gate_manifest": canonical_json(_gates_binding_payload(gates)).decode(),
                 "doctrine": canonical_json(
                     national_doctrine_payload(doctrine)
                 ).decode(),
@@ -1262,7 +1260,7 @@ class UKNationalGateKernel(_NationalKernel):
             policy_suffix=str(context.params["gate_policy_suffix"]),
         )
         if (
-            canonical_json(_gates_manifest_payload(gates)).decode()
+            canonical_json(_gates_binding_payload(gates)).decode()
             != context.params["gate_manifest"]
         ):
             raise ValueError(
@@ -1550,14 +1548,14 @@ def replay_uk_national_gate_battery(
     diagnostics_sha256: str,
     posture: UKRowwisePosture = UK_ROWWISE_NATIONAL_POSTURE,
 ) -> dict[str, object]:
-    """Persist, enforce and sign the seam battery from the graph's phase report.
+    """Persist and enforce the seam battery from the graph's phase report.
 
     The graph evaluated the gates once (``uk.full.gates.calibrated``); the
     battery is replayed from that stored phase report through the same
     write-then-block boundary the seam used (``GateBatteryRun.record_phase``,
     microcosm#901), the diagnostics digest measured from the written file
-    rides its attestation, and the scoped trio is grafted and signed exactly
-    as the seam signed it. A blocking outcome raises
+    rides its attestation, and the scoped trio is grafted exactly as the
+    seam grafted it. A blocking outcome raises
     :class:`~microcosm.build.gate_battery.GateBatteryBlockedError` after the
     report, block included, is on disk.
     """
@@ -1586,7 +1584,7 @@ def replay_uk_national_gate_battery(
         release_id=release_id,
         report_path=report_path,
         # The seam never runs release-candidate posture: its scoped battery
-        # covers the eight entries and must never sign a shippability claim;
+        # covers the eight entries and must never make a shippability claim;
         # shippability comes only from the release-cut certification.
         release_candidate=False,
         registry=UK_GATE_REGISTRY,
@@ -1607,8 +1605,8 @@ def replay_uk_national_gate_battery(
 
 #: The release id of a dense gate report no Logbook attempt bound (a direct
 #: ``execute_full_build`` call). It is never a build id, so the dense
-#: contract's release-id binding cannot accept it, and the report stays
-#: unsigned.
+#: contract's release-id binding cannot accept it, and the report is never
+#: shippable.
 UK_DENSE_UNBOUND_RELEASE_ID = "unbound-uk-dense-attempt"
 
 
@@ -1623,8 +1621,8 @@ def replay_uk_dense_gate_battery(
     """Write the local gate report the dense release contract verifies.
 
     The graph evaluated every UK gate once (``uk.full.gates.calibrated``);
-    the dense line ships the six-gate local battery, signed and bound to its
-    Logbook attempt. The stored terminal outcomes are projected onto the
+    the dense line ships the six-gate local battery, bound to its Logbook
+    attempt by release id. The stored terminal outcomes are projected onto the
     local scope in the scoped manifest's order — nothing is re-evaluated:
     both manifests hold the same frozen declarations, and the projection
     checks it — then replayed through the battery's write boundary under
@@ -1632,9 +1630,8 @@ def replay_uk_dense_gate_battery(
     status, so the replay never raises a block), and the scoped-report trio
     is grafted as the legacy local battery grafted it.
 
-    The report is signed only when an attempt bound the build (``release_id``)
-    and the UK signing key is present; otherwise it is written unsigned, its
-    attestation carrying ``signing_error``, and is never shippable.
+    A build no attempt bound (``release_id`` is ``None``) writes the report
+    under :data:`UK_DENSE_UNBOUND_RELEASE_ID`, and it is never shippable.
 
     A target filter that selects no local targets drops the local fit claim:
     the graph excluded the local fit entries, and recording them as
@@ -1686,20 +1683,13 @@ def replay_uk_dense_gate_battery(
     battery.record_phase(GatePhaseReport("terminal", projected))
     battery.enforce("terminal", mode=BlockingMode.MARKS_ARTIFACT)
     payload = battery.report_payload()
-    attestation = payload["attestation"]
-    if release_id is None and "signing_error" not in attestation:
-        attestation["signature"] = None
-        attestation["signing_key_sha256"] = None
-        attestation["signing_error"] = (
-            "No Logbook attempt bound this build; the report is not signed."
-        )
+    if release_id is None:
         payload["shippable"] = False
     calibration_run.finalize_uk_scoped_gate_report(
         payload,
         posture="local_candidate",
         scope_exclusions=uk_local_gate_scope_exclusions(),
         aggregate_admin_measurement=None,
-        resign="signing_error" not in attestation,
     )
     calibration_run._write_json(report_path, payload)
     return payload
@@ -1752,8 +1742,13 @@ def national_build_record(
     artifacts: Mapping[str, Mapping[str, object]],
     staging_delivery: Mapping[str, object] | None,
     graph: Mapping[str, object],
+    certification_path: Path,
 ) -> dict[str, object]:
-    """The seam-shaped ``build_record.json`` the release-cut certifier reads."""
+    """The seam-shaped ``build_record.json`` the release-cut certifier reads.
+
+    ``certification_path`` is where certification writes its record: the
+    build folder's ``build/`` (``national_build_folder``).
+    """
 
     from microcosm.build.logbook_adoption import role_pins_digest
     from microcosm.build.staging_v2 import validate_staging_delivery
@@ -1774,12 +1769,8 @@ def national_build_record(
         # covers eight of the declared gate entries. The release verdict is
         # the release-cut certification's, produced over this record.
         "certification": {
-            "expected_artifact": str(
-                Path(str(artifacts["staging_h5"]["path"])).with_suffix(
-                    ".release_certification.json"
-                )
-            ),
-            "producer": "tools/certify_uk_release_cut.py",
+            "expected_artifact": str(certification_path),
+            "producer": "tools/certify_build.py",
         },
         "artifacts": {k: dict(v) for k, v in artifacts.items()},
         "graph": dict(graph),

@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import importlib.util
+import inspect
 import json
 from datetime import date
 from pathlib import Path
@@ -13,7 +13,6 @@ from types import SimpleNamespace
 import pytest
 
 from microcosm.build.country_spec import load_country_spec
-from microcosm.build.gate_battery import gate_signing_key_env
 from microcosm.build.uk_runtime import release_certification
 from microcosm.build.uk_runtime.calibration_run import (
     UK_CALIBRATION_GATE_SCOPE,
@@ -22,7 +21,6 @@ from microcosm.build.uk_runtime.calibration_run import (
     UK_NATIONAL_GATE_SCOPE,
     UK_SHARED_GATE_IDS,
     UK_SPINE_GATE_SCOPE,
-    resign_uk_gate_report,
 )
 from microcosm.build.uk_runtime.cgt_projection import UK_CGT_PROJECTION_PINS_ENGINE
 from microcosm.build.uk_runtime.release_certification import (
@@ -31,6 +29,10 @@ from microcosm.build.uk_runtime.release_certification import (
     rehydrate_uk_fit_weight_records,
     run_uk_release_cut_battery,
     uk_release_cut_scope_exclusions,
+)
+from microcosm.data.release_certification import (
+    RELEASE_CERTIFICATION_COUNTRY_PART_FIELDS,
+    RELEASE_CERTIFICATION_FIELDS,
 )
 from test_support.paths import paths_for
 
@@ -47,19 +49,14 @@ def _load_fixture_module():
 
 
 _FIXTURES = _load_fixture_module()
-_TEST_KEY = _FIXTURES.TEST_KEY
 _green_certification_inputs_fixture = _FIXTURES.green_certification_inputs
 green_score_receipt = _FIXTURES.green_score_receipt
 GREEN_REFERENCE_RECORD = _FIXTURES.GREEN_REFERENCE_RECORD
 GREEN_REFERENCE_LABEL = _FIXTURES.GREEN_REFERENCE_LABEL
-_signing_key_fixture = _FIXTURES.signing_key
 _sha = _FIXTURES.sha256
 _stub_registry = _FIXTURES.stub_registry
 
-_SHARED_FIXTURES = (
-    _green_certification_inputs_fixture,
-    _signing_key_fixture,
-)
+_SHARED_FIXTURES = (_green_certification_inputs_fixture,)
 
 
 def test_scope_exclusions_cover_every_non_national_gate():
@@ -164,51 +161,40 @@ def test_parity_evidence_refuses_bare_name_grain():
 
 def test_compose_green_certification(green_certification_inputs):
     certification = compose_uk_release_certification(**green_certification_inputs)
-    assert certification["shippable"] is True
-    assert certification["kind"] == "uk_release_certification"
-    assert set(certification["parts"]) == {"spine", "calibration_seam", "release_cut"}
+    assert certification["certified"] is True
+    assert certification["kind"] == "microcosm_release_certification"
+    # The record names the reform validation the certification checked.
+    validation = green_certification_inputs["reform_validation_path"]
+    assert certification["reform_validation"] == {
+        "filename": "reform_validation.json",
+        "sha256": _sha(validation),
+    }
+    uk_part = certification["uk"]
+    assert set(uk_part["parts"]) == {"spine", "calibration_seam", "release_cut"}
     declared = {entry.id for entry in load_country_spec("uk").gates.gates}
     union = set()
-    for part in certification["parts"].values():
+    for part in uk_part["parts"].values():
         union.update(part["entry_ids"])
-    assert union | set(certification["spec"]["certification_excluded_gate_ids"]) == (
-        declared
-    )
-    assert certification["spec"]["certification_excluded_gate_ids"] == sorted(
+    assert union | set(uk_part["spec"]["certification_excluded_gate_ids"]) == (declared)
+    assert uk_part["spec"]["certification_excluded_gate_ids"] == sorted(
         set(UK_LOCAL_GATE_SCOPE) | set(UK_LOCAL_DIAGNOSTIC_GATE_SCOPE)
     )
-    assert certification["spec"]["shared_gate_ids"] == sorted(UK_SHARED_GATE_IDS)
-    assert certification["doctrine"]["overrides"] == {
+    assert uk_part["spec"]["shared_gate_ids"] == sorted(UK_SHARED_GATE_IDS)
+    assert uk_part["doctrine"]["overrides"] == {
         "epochs": {"default": 256, "effective": 1500}
     }
     written = json.loads(
         green_certification_inputs["certification_path"].read_text(encoding="utf-8")
     )
-    assert written["attestation"]["signature"]
-    # The certification's own signature verifies under the release key, over
-    # the gate battery's canonical bytes (the form every signed UK report
-    # and the data contract's verifier share).
-    import hmac as hmac_module
-
-    from microcosm.build.gate_battery import canonical_report_bytes
-
-    unsigned = json.loads(json.dumps(written))
-    unsigned["attestation"]["signature"] = None
-    recomputed = hmac_module.new(
-        base64.b64decode(_TEST_KEY), canonical_report_bytes(unsigned), hashlib.sha256
-    ).hexdigest()
-    assert recomputed == written["attestation"]["signature"]
+    assert written["certified"] is True
 
 
-def test_compose_verifies_parts_the_battery_signed_over_floats(
-    green_certification_inputs,
-):
+def test_compose_accepts_parts_that_carry_floats(green_certification_inputs):
     """A real battery report carries floats such as 1.0 and 1e-05.
 
-    The battery signs over its own canonical bytes, which render them as
-    Python does; the logbook's #628 form renders them as 1 and 0.00001, so
-    a verifier using it refused every real spine report while agreeing with
-    the float-free synthetic fixtures (the 3 October 2026 certifier run on
+    A verifier that re-rendered them in the logbook's #628 form (1 and
+    0.00001) refused every real spine report while agreeing with the
+    float-free synthetic fixtures (the 3 October 2026 certifier run on
     microcosm#1063's final build). The seam part gets such floats here and
     must still compose.
     """
@@ -220,7 +206,6 @@ def test_compose_verifies_parts_the_battery_signed_over_floats(
         "tiny_share": 1e-05,
         "plain": 0.5,
     }
-    _FIXTURES.resign_uk_gate_report(payload)
     seam_path.write_text(
         json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8"
     )
@@ -228,23 +213,7 @@ def test_compose_verifies_parts_the_battery_signed_over_floats(
         "sha256"
     ] = _sha(seam_path)
     certification = compose_uk_release_certification(**green_certification_inputs)
-    assert certification["attestation"]["signature"]
-
-
-def test_compose_refuses_tampered_part_signature(green_certification_inputs):
-    seam_path = green_certification_inputs["seam_report_path"]
-    payload = json.loads(seam_path.read_text(encoding="utf-8"))
-    payload["release_id"] = "dev-seam-tampered"
-    seam_path.write_text(
-        json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8"
-    )
-    # Keep the build record's byte pin in step so the signature check is
-    # the refusal that fires, not the identity join.
-    green_certification_inputs["build_record"]["artifacts"]["terminal_gate_json"][
-        "sha256"
-    ] = _sha(seam_path)
-    with pytest.raises(UKReleaseCertificationError, match="signature"):
-        compose_uk_release_certification(**green_certification_inputs)
+    assert certification["certified"] is True
 
 
 def test_compose_refuses_entry_id_gap(green_certification_inputs):
@@ -284,13 +253,12 @@ def test_compose_refuses_failing_release_blocking_entry(green_certification_inpu
 
 
 def _rewrite_seam_part(inputs, mutate):
-    """Mutate the seam part, re-sign it and keep the build record's byte pin
-    in step, so the refusal under test is the one that fires."""
+    """Mutate the seam part and keep the build record's byte pin in step, so
+    the refusal under test is the one that fires."""
 
     seam_path = inputs["seam_report_path"]
     payload = json.loads(seam_path.read_text(encoding="utf-8"))
     mutate(payload)
-    resign_uk_gate_report(payload)
     seam_path.write_text(
         json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8"
     )
@@ -299,12 +267,28 @@ def _rewrite_seam_part(inputs, mutate):
     )
 
 
+def test_compose_refuses_a_part_of_an_older_attestation_schema(
+    green_certification_inputs,
+):
+    """A part report written before signatures were removed (attestation
+    schema 6) comes from older code and cannot certify."""
+
+    def to_schema_6(payload):
+        payload["attestation"]["schema_version"] = 6
+
+    _rewrite_seam_part(green_certification_inputs, to_schema_6)
+    with pytest.raises(
+        UKReleaseCertificationError, match="attestation.schema_version must be 7"
+    ):
+        compose_uk_release_certification(**green_certification_inputs)
+
+
 def test_compose_refuses_a_seam_fence_projected_from_the_pins(
     green_certification_inputs,
 ):
     """Without an installed engine the seam states the projection from the
     manifest pins and the fence passes, drift-checked against itself; the
-    signed receipt says so, and that receipt can never certify a cut."""
+    receipt says so, and that receipt can never certify a cut."""
 
     def to_pins(payload):
         payload["gates"]["uk_cgt_projection_entrants"]["details"][
@@ -357,6 +341,58 @@ def test_compose_refuses_foreign_release_id(green_certification_inputs):
     green_certification_inputs["release_id"] = "uk-some-other-cut"
     with pytest.raises(UKReleaseCertificationError, match="release id"):
         compose_uk_release_certification(**green_certification_inputs)
+
+
+def _without_a_reform(payload: dict) -> None:
+    payload["reforms"] = payload["reforms"][:-1]
+
+
+def _without_an_effect(payload: dict) -> None:
+    payload["reforms"][0]["microcosm"]["budget_effect"] = None
+
+
+def _on_another_dataset(payload: dict) -> None:
+    payload["dataset"]["sha256"] = "0" * 64
+
+
+def _out_of_sample_skipped(payload: dict) -> None:
+    payload["out_of_sample_simulated"] = False
+
+
+def _for_another_release(payload: dict) -> None:
+    payload["release_id"] = "another-release"
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (_without_a_reform, "uk_vat_standard_rate_plus_1pp"),
+        (_without_an_effect, "no finite simulated budget effect"),
+        (_on_another_dataset, "0" * 64),
+        (_out_of_sample_skipped, "out_of_sample_simulated"),
+        (_for_another_release, "another-release"),
+    ],
+)
+def test_compose_refuses_an_incomplete_reform_validation(
+    green_certification_inputs, change, message
+):
+    path = green_certification_inputs["reform_validation_path"]
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    change(payload)
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(
+        UKReleaseCertificationError, match="reform validation"
+    ) as raised:
+        compose_uk_release_certification(**green_certification_inputs)
+    assert message in str(raised.value)
+    assert not green_certification_inputs["certification_path"].exists()
+
+
+def test_compose_refuses_a_missing_reform_validation(green_certification_inputs):
+    green_certification_inputs["reform_validation_path"].unlink()
+    with pytest.raises(UKReleaseCertificationError, match="reform validation"):
+        compose_uk_release_certification(**green_certification_inputs)
+    assert not green_certification_inputs["certification_path"].exists()
 
 
 def test_compose_refuses_unpinned_score_receipt(green_certification_inputs):
@@ -426,8 +462,8 @@ def test_compose_certifies_a_candidate_that_fits_worse_than_its_reference(
         json.dumps(receipt), encoding="utf-8"
     )
     certification = compose_uk_release_certification(**green_certification_inputs)
-    assert certification["shippable"] is True
-    assert certification["score_receipt"]["evaluation"]["candidate_full_loss"] == 0.5
+    assert certification["certified"] is True
+    assert certification["uk"]["score_evaluation"]["candidate_full_loss"] == 0.5
 
 
 def test_compose_refuses_a_score_receipt_without_an_evaluation(
@@ -535,8 +571,8 @@ def test_certification_names_its_reference_and_summarises_the_comparison(
     green_certification_inputs,
 ):
     certification = compose_uk_release_certification(**green_certification_inputs)
-    assert certification["schema_version"] == 2
-    assert certification["reference"] == {
+    assert certification["schema_version"] == 1
+    assert certification["comparison"]["reference"] == {
         "release": GREEN_REFERENCE_RECORD["release"],
         "build": GREEN_REFERENCE_RECORD["build"],
         "filename": GREEN_REFERENCE_RECORD["filename"],
@@ -544,8 +580,10 @@ def test_certification_names_its_reference_and_summarises_the_comparison(
         "built_with_model_package": GREEN_REFERENCE_RECORD["built_with_model_package"],
         "selection": "current",
     }
-    assert certification["score_receipt"]["filename"] == "score_vs_reference.json"
-    assert certification["score_receipt"]["evaluation"] == {
+    assert certification["comparison"]["report"]["filename"] == (
+        "score_vs_reference.json"
+    )
+    assert certification["uk"]["score_evaluation"] == {
         "reference": GREEN_REFERENCE_LABEL,
         "n_scored": 307,
         "n_pruned": 0,
@@ -558,10 +596,64 @@ def test_certification_names_its_reference_and_summarises_the_comparison(
     }
 
 
-def test_compose_refuses_absent_signing_key(green_certification_inputs, monkeypatch):
-    monkeypatch.delenv(gate_signing_key_env("uk"))
-    with pytest.raises(UKReleaseCertificationError, match="must be set"):
-        compose_uk_release_certification(**green_certification_inputs)
+def test_the_certification_records_each_report_digest_and_no_signature(
+    green_certification_inputs,
+):
+    """The certification ties each report to the dataset by SHA-256 alone."""
+
+    compose_uk_release_certification(**green_certification_inputs)
+    written = json.loads(
+        green_certification_inputs["certification_path"].read_text(encoding="utf-8")
+    )
+    assert written["schema_version"] == 1
+    assert "attestation" not in written
+    assert (
+        written["dataset"]["sha256"] == (green_certification_inputs["candidate_sha256"])
+    )
+    for part_name, input_name in (
+        ("spine", "spine_report_path"),
+        ("calibration_seam", "seam_report_path"),
+        ("release_cut", "release_cut_report_path"),
+    ):
+        report_sha = _sha(green_certification_inputs[input_name])
+        assert written["checks"][part_name]["sha256"] == report_sha
+        assert written["uk"]["parts"][part_name]["sha256"] == report_sha
+    assert written["comparison"]["report"]["sha256"] == _sha(
+        green_certification_inputs["score_receipt_path"]
+    )
+
+
+def test_compose_needs_no_signing_key(green_certification_inputs, monkeypatch):
+    monkeypatch.delenv("MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY", raising=False)
+    try:
+        certification = compose_uk_release_certification(**green_certification_inputs)
+    except UKReleaseCertificationError as error:
+        pytest.fail(f"certifying asked for a signing key: {error}")
+    assert certification["certified"] is True
+
+
+def test_finalizing_a_scoped_report_needs_no_signing_key(monkeypatch):
+    from microcosm.build.uk_runtime.calibration_run import (
+        finalize_uk_scoped_gate_report,
+    )
+
+    monkeypatch.delenv("MICROCOSM_UK_TERMINAL_GATE_SIGNING_KEY", raising=False)
+    payload = {"attestation": {"schema_version": 7}}
+    try:
+        finalize_uk_scoped_gate_report(
+            payload,
+            posture="release_cut",
+            scope_exclusions={"uk_other_gate": "another part runs it"},
+            aggregate_admin_measurement=None,
+        )
+    except RuntimeError as error:
+        pytest.fail(f"finalizing asked for a signing key: {error}")
+    assert payload == {
+        "attestation": {"schema_version": 7},
+        "posture": "release_cut",
+        "scope_exclusions": {"uk_other_gate": "another part runs it"},
+        "aggregate_admin_measurement": None,
+    }
 
 
 def test_release_cut_battery_refuses_a_compiled_period_with_no_unsupported_report(
@@ -592,7 +684,7 @@ def test_release_cut_battery_refuses_a_compiled_period_with_no_unsupported_repor
         )
 
 
-def test_release_cut_battery_runs_and_signs(tmp_path: Path, monkeypatch):
+def test_release_cut_battery_runs_and_writes_its_report(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(
         release_certification,
         "uk_aggregate_admin_totals",
@@ -630,19 +722,134 @@ def test_release_cut_battery_runs_and_signs(tmp_path: Path, monkeypatch):
         | set(UK_LOCAL_DIAGNOSTIC_GATE_SCOPE)
     ) - set(UK_NATIONAL_GATE_SCOPE)
     on_disk = json.loads(report_path.read_text(encoding="utf-8"))
-    assert on_disk["attestation"]["signature"] == payload["attestation"]["signature"]
+    assert (
+        on_disk["attestation"]["gate_outcomes_sha256"]
+        == (payload["attestation"]["gate_outcomes_sha256"])
+    )
+    assert "signature" not in on_disk["attestation"]
 
 
 def test_certification_fields_mirror_the_data_contract(green_certification_inputs):
-    """The composed certification carries exactly the field set the data
-    contract pins (lockstep: a field added on one side moves the other)."""
+    """The composed certification is the shared record with a UK part, its
+    checks and comparison report named as the data contract names them, and
+    it passes the contract's UK content checks (lockstep: a field added on
+    one side moves the other)."""
     from microcosm.data import contract as data_contract
 
     certification = compose_uk_release_certification(**green_certification_inputs)
-    assert set(certification) == set(data_contract._UK_CERTIFICATION_REQUIRED_FIELDS)
-    assert certification["parent_spine"] == {
+    assert list(certification) == [*RELEASE_CERTIFICATION_FIELDS, "uk"]
+    assert list(certification["uk"]) == list(
+        RELEASE_CERTIFICATION_COUNTRY_PART_FIELDS["uk"]
+    )
+    assert certification["uk"]["parent_spine"] == {
         "sha256": green_certification_inputs["spine_sha256"]
     }
+    assert {
+        part: check["filename"] for part, check in certification["checks"].items()
+    } == dict(data_contract._UK_CERTIFICATION_PART_EVIDENCE_FILES)
+    assert certification["comparison"]["report"]["filename"] == (
+        data_contract._UK_CERTIFICATION_SCORE_RECEIPT_FILE
+    )
+    failures: list[str] = []
+    data_contract._check_uk_part_of_release_certification(
+        certification,
+        calibration_diagnostics_sha256=certification["uk"]["diagnostics_sha256"],
+        failures=failures,
+    )
+    assert failures == []
+
+
+def test_the_certification_names_the_build_and_the_commits(
+    green_certification_inputs,
+):
+    """The shared record names the build by the build record's ID, the
+    commit that certified it and the one that built it, the paths changed
+    between them, the build record's digest and the reform validation; it is
+    written in its own field order, and its part summaries name no file path."""
+
+    certification = compose_uk_release_certification(**green_certification_inputs)
+    assert certification["country"] == "uk"
+    assert certification["release"] == green_certification_inputs["release_id"]
+    assert certification["build"] == _FIXTURES.GREEN_BUILD_ID
+    assert certification["tier"] == "certified"
+    assert certification["code"] == _FIXTURES.GREEN_CERTIFYING_CODE
+    assert certification["build_commit"] == _FIXTURES.GREEN_BUILD_COMMIT
+    assert certification["changed_since_build"] == list(
+        _FIXTURES.GREEN_CHANGED_SINCE_BUILD
+    )
+    assert certification["build_record"] == {
+        "sha256": _FIXTURES.GREEN_BUILD_RECORD_SHA256
+    }
+    assert certification["dataset"] == {
+        "filename": "microcosm_uk_2024_25.h5",
+        "sha256": green_certification_inputs["candidate_sha256"],
+        "size_bytes": green_certification_inputs["candidate_path"].stat().st_size,
+    }
+    # A UK certification checks the build's reform validation, so the record
+    # always names it.
+    assert certification["reform_validation"] == {
+        "filename": "reform_validation.json",
+        "sha256": _sha(green_certification_inputs["reform_validation_path"]),
+    }
+    assert certification["overrides"] == []
+    for part in certification["uk"]["parts"].values():
+        assert "path" not in part
+    written = json.loads(
+        green_certification_inputs["certification_path"].read_text(encoding="utf-8")
+    )
+    assert written == certification
+    assert list(written) == list(certification)
+
+
+def test_the_certification_records_the_staging_override_it_was_given(
+    green_certification_inputs,
+):
+    """The record lists the overrides certification was given (tracker task
+    7b · 6). A UK certification takes one, --allow-missing-staging, which
+    tools/certify_build.py gives the assembly too, so the build manifest's
+    build_checks record lists the same."""
+
+    assert "overrides" in inspect.signature(compose_uk_release_certification).parameters
+    certification = compose_uk_release_certification(
+        **green_certification_inputs, overrides=("--allow-missing-staging",)
+    )
+
+    assert certification["overrides"] == ["--allow-missing-staging"]
+    written = json.loads(
+        green_certification_inputs["certification_path"].read_text(encoding="utf-8")
+    )
+    assert written["overrides"] == ["--allow-missing-staging"]
+
+
+def test_compose_refuses_a_reform_validation_override(green_certification_inputs):
+    """A UK build's checks run no reform validation, so no UK certification
+    is given that override."""
+
+    assert "overrides" in inspect.signature(compose_uk_release_certification).parameters
+    with pytest.raises(UKReleaseCertificationError, match="overrides must be"):
+        compose_uk_release_certification(
+            **green_certification_inputs,
+            overrides=("--allow-incomplete-reform-validation",),
+        )
+    assert not green_certification_inputs["certification_path"].exists()
+
+
+def test_compose_refuses_a_build_record_without_a_build_id(
+    green_certification_inputs,
+):
+    del green_certification_inputs["build_record"]["build_id"]
+    with pytest.raises(UKReleaseCertificationError, match="build must be the build's"):
+        compose_uk_release_certification(**green_certification_inputs)
+    assert not green_certification_inputs["certification_path"].exists()
+
+
+def test_compose_refuses_a_certification_from_a_dirty_checkout(
+    green_certification_inputs,
+):
+    green_certification_inputs["code"]["git_dirty"] = True
+    with pytest.raises(UKReleaseCertificationError, match="git_dirty must be false"):
+        compose_uk_release_certification(**green_certification_inputs)
+    assert not green_certification_inputs["certification_path"].exists()
 
 
 def test_compose_refuses_a_receipt_scored_under_another_register(
@@ -687,7 +894,7 @@ def test_compose_refuses_a_receipt_scored_under_another_register(
     )
     path.write_text(json.dumps(receipt), encoding="utf-8")
     certification = compose_uk_release_certification(**green_certification_inputs)
-    assert certification["score_receipt"]["evaluation"]["n_pruned"] == 1
+    assert certification["uk"]["score_evaluation"]["n_pruned"] == 1
 
 
 def test_compose_refuses_a_reference_that_is_the_candidate_itself(
@@ -732,7 +939,7 @@ def test_the_certification_records_the_change_since_the_baseline(
     coverage = _FIXTURES.GREEN_SINCE_BASELINE_COVERAGE
 
     certification = compose_uk_release_certification(**green_certification_inputs)
-    assert certification["since_baseline"] == {
+    assert certification["uk"]["since_baseline"] == {
         "baseline": mass["baseline"],
         # The chain starts at the national line's origin: no restart.
         "restarted_from": None,
@@ -944,7 +1151,7 @@ def test_compose_reads_a_sidecar_without_a_clone_count_as_one_clone(
     as the bound checkpoint reads it (microcosm#931)."""
     del green_certification_inputs["spine_sidecar"]["geographic_clone_count"]
     certification = compose_uk_release_certification(**green_certification_inputs)
-    assert certification["shippable"] is True
+    assert certification["certified"] is True
 
 
 @pytest.mark.parametrize("clones", [1, 15])

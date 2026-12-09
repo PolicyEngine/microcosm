@@ -562,6 +562,13 @@ class TestBelgianPackage:
             "transport_inputs.json",
             "geography_assignment.json",
             "transport_atomic_geography_support.json",
+            "calibration_bindings.json",
+            "calibration_settings.json",
+            "concept_mapping.json",
+            "donor_profile.json",
+            "reference_selection.json",
+            "scenarios.json",
+            "transport_graph.json",
         }
         assert set(spec.resource_hashes) == set(spec.resources) | {
             "country_package.json"
@@ -1166,6 +1173,9 @@ class TestUKCountryPackage:
             # microcosm#1095: report-only, uk_runtime.single_year_ages.
             "ons_mid2025_single_year_age_by_sex.json",
             "hmrc_child_benefit_statistics.json",
+            # The UK reform validation's HMRC ready-reckoner changes, read
+            # after the build by uk_runtime.reform_validation.
+            "hmrc_ready_reckoner_reforms.json",
             "lcfs_consumption_support_bounds.json",
             "etb_vat_support_bounds.json",
             "etb_services_support_bounds.json",
@@ -1375,6 +1385,9 @@ class TestExistingPackagesGeneralize:
             # microcosm#1095: report-only, uk_runtime.single_year_ages.
             "ons_mid2025_single_year_age_by_sex.json",
             "hmrc_child_benefit_statistics.json",
+            # The UK reform validation's HMRC ready-reckoner changes, read
+            # after the build by uk_runtime.reform_validation.
+            "hmrc_ready_reckoner_reforms.json",
             "lcfs_consumption_support_bounds.json",
             "etb_vat_support_bounds.json",
             "etb_services_support_bounds.json",
@@ -1995,8 +2008,8 @@ class TestUKGatesManifest:
             "accommodation",
             "region",
         ]
-        # María's ruling of 2026-10-12 (microcosm#1164).
-        assert energy_rake["maximum_relative_deviation"] == 0.035
+        # María's ruling of 2026-12-07 (microcosm#1815); 3.5 % since 2026-10-12.
+        assert energy_rake["maximum_relative_deviation"] == 0.045
         assert energy_rake["convergence_window_sweeps"] == 10
         assert energy_rake["maximum_residual_change_over_window"] == 0.001
 

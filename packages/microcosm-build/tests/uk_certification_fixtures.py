@@ -1,8 +1,7 @@
-"""Shared signed green-certification fixtures for UK release tests."""
+"""Shared green-certification fixtures for UK release tests."""
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import json
 from datetime import date
@@ -16,14 +15,12 @@ from microcosm.build.gate_battery import (
     EvidenceContext,
     FunctionBinding,
     GateBatteryRun,
-    gate_signing_key_env,
 )
 from microcosm.build.gates import GateResult
 from microcosm.build.uk_runtime.calibration_run import (
     UK_CALIBRATION_GATE_SCOPE,
     UK_NATIONAL_GATE_SCOPE,
     UK_SPINE_GATE_SCOPE,
-    resign_uk_gate_report,
     uk_scoped_gate_manifest,
 )
 from microcosm.build.uk_runtime.release_certification import (
@@ -33,17 +30,14 @@ from test_support.microcosm_build.uk_full_build_cli import (
     patch_support_register,
     synthetic_spine_geography,
 )
+from test_support.microcosm_build.uk_reform_validation import (
+    write_complete_uk_reform_validation,
+)
 
-TEST_KEY = base64.b64encode(bytes(range(32))).decode("ascii")
 #: The projection source the stub seam records on its fence: the certifier
 #: requires an installed engine there. The version matches the runtime the
-#: assembler fixture signs into its diagnostics.
+#: assembler fixture writes into its diagnostics.
 STUB_PROJECTION_ENGINE = "policyengine-uk==2.89.0"
-
-
-@pytest.fixture(name="uk_certification_signing_key", autouse=True)
-def signing_key(monkeypatch):
-    monkeypatch.setenv(gate_signing_key_env("uk"), TEST_KEY)
 
 
 GREEN_SINCE_BASELINE_MASS = {
@@ -133,7 +127,6 @@ def write_part(
     payload = battery.report_payload()
     if augment:
         payload.update(augment)
-        resign_uk_gate_report(payload)
     path.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
     return payload
 
@@ -144,6 +137,18 @@ def sha256(path: Path) -> str:
 
 #: The parent spine the green fixture's calibration recorded.
 GREEN_PARENT_SPINE_SHA256 = "a" * 64
+#: The build the green fixture certifies, as its build record names it.
+GREEN_BUILD_ID = "uk-frs-calibration-attempt-20261201T090000Z-0a1b2c3d"
+#: The build record file's digest; the fixture keeps the record in memory.
+GREEN_BUILD_RECORD_SHA256 = "d" * 64
+#: The commit that built the build, and the clean checkout that certified it.
+GREEN_BUILD_COMMIT = "0123456789abcdef0123456789abcdef01234567"
+GREEN_CERTIFYING_CODE = {
+    "repository": "PolicyEngine/microcosm",
+    "git_commit": "89abcdef0123456789abcdef0123456789abcdef",
+    "git_dirty": False,
+}
+GREEN_CHANGED_SINCE_BUILD = ("docs/uk-cut-anyone.md",)
 
 
 #: The reference the green fixture's cut recorded (microcosm#1095).
@@ -237,7 +242,7 @@ def green_score_receipt(candidate_sha: str) -> dict:
 
 @pytest.fixture(name="green_certification_inputs")
 def green_certification_inputs(tmp_path: Path, monkeypatch):
-    """Three green signed parts plus a closed identity join.
+    """Three green parts plus a closed identity join.
 
     The spine sidecar describes a spine of one geographic clone whose
     geography binding is a release's (microcosm#931): the stand-in spine's
@@ -300,6 +305,7 @@ def green_certification_inputs(tmp_path: Path, monkeypatch):
         "geography": synthetic_spine_geography(),
     }
     build_record = {
+        "build_id": GREEN_BUILD_ID,
         "run_config": {
             "doctrine": {"epochs": 1500},
             "doctrine_overrides": {"epochs": {"default": 256, "effective": 1500}},
@@ -327,6 +333,13 @@ def green_certification_inputs(tmp_path: Path, monkeypatch):
     score_receipt.write_text(
         json.dumps(green_score_receipt(candidate_sha)), encoding="utf-8"
     )
+    # Every configured reform scored on the candidate (the reform
+    # validation step of the cut).
+    reform_validation = write_complete_uk_reform_validation(
+        tmp_path / "reform_validation.json",
+        dataset_sha256=candidate_sha,
+        release_id="uk-757-first-certified-cut",
+    )
     return {
         "release_id": "uk-757-first-certified-cut",
         "candidate_name": "microcosm_uk_2024_25",
@@ -338,7 +351,12 @@ def green_certification_inputs(tmp_path: Path, monkeypatch):
         "release_cut_report_path": release_cut_report,
         "spine_sidecar": sidecar,
         "build_record": build_record,
+        "build_record_sha256": GREEN_BUILD_RECORD_SHA256,
+        "code": dict(GREEN_CERTIFYING_CODE),
+        "build_commit": GREEN_BUILD_COMMIT,
+        "changed_since_build": list(GREEN_CHANGED_SINCE_BUILD),
         "score_receipt_path": score_receipt,
+        "reform_validation_path": reform_validation,
         "reference_record": dict(GREEN_REFERENCE_RECORD),
         "exclusions_evaluated_on": date(2026, 8, 27),
         "certification_path": tmp_path / "release_certification.json",

@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "country": "be",
+  "reference_method_card": {
+    "row": "BE-MC6",
+    "status": "proposed_pending_d1902",
+    "note": "The open choices for the calibration references and fit and weight diagnostics are now before d3517."
+  },
+  "status": "The weight transition declares mass: free, inferred from the 0.025 mass-change limit in adopted METHOD-CARD-BE row BE-MC11, which presumes that calibrated mass may move. The ordered Adam solver's mass parameter must match the weight transition. No method-card row states epochs or learning_rate. Both stay unset and must be set before any calibration run."
+}

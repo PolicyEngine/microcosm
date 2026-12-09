@@ -78,7 +78,6 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from microcosm.data.build_folder_manifests import require_offered_build
-from microcosm.data.gate_signing_keys import UK_GATE_SIGNING_KEY_ENV
 from microcosm.data.releases_record import build_folder
 
 PEPY_REPO = "PolicyEngine/policyengine.py"
@@ -691,12 +690,8 @@ def run_logged(argv: list[str], *, cwd: Path, env: dict[str, str], handle):
 
 #: What policyengine.py's commands never get from this process: the caller's
 #: environment selectors (uv would sync, install into or run another
-#: project's venv) and Microcosm's gate signing key, which no policyengine.py
-#: step signs or verifies with, while its install and test steps run
-#: third-party code.
-WITHHELD_ENVIRONMENT = frozenset(
-    {"UV_PROJECT_ENVIRONMENT", "VIRTUAL_ENV", UK_GATE_SIGNING_KEY_ENV}
-)
+#: project's venv).
+WITHHELD_ENVIRONMENT = frozenset({"UV_PROJECT_ENVIRONMENT", "VIRTUAL_ENV"})
 
 
 #: Hugging Face tokens: policyengine.py's scripts and tests read the private

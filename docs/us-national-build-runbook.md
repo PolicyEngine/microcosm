@@ -61,7 +61,7 @@ unit on Linux (README, "Running on Linux").
 | ASEC pool (d2603, #1559) | `STORAGE` | `census_cps_2023.h5`, `census_cps_2024.h5`, `census_cps_2025.h5` | The driver's `ASEC_*_SHA` |
 | ASEC person archives | `EDU` | `asecpub24csv.zip`, `asecpub25csv.zip`, `asecpub26csv.zip` | The driver's `ASEC_EDU_*_SHA` |
 | PUF and ACS donors | `STORAGE` | As the published run | Their stages check them. PUF-derived: they stay on the build laptop (M2) |
-| Feed | `FEED`, `FEED_SHA`, `FEED_BYTES` | Build it, see below | `facts_sha256` `1d45a89c28177a95371b4cc4068d3657c7bf12bd8edad7c82fe25bf453f9ea07` |
+| Feed | `FEED`, `FEED_SHA`, `FEED_BYTES` | Build it, see below | `facts_sha256` `2e880fd33d8c6d0d96785552ccb92d4413ec6b0271ebe4bd01363a425c27720c` |
 | Block ladder (F18) | `LADDER`, `LADDER_SHA`, `LADDER_BYTES` | `us_block_ladder_2020.npz`, staged at `policyengine/populace-us-staging` `inputs/us-block-ladder/528085de/` | `528085de8b4a9ba3ba3f25e841158c8f2807e790f00bf084ba5dc4378a7d1217`, 19,098,783 bytes |
 | District crosswalk | `CROSSWALK_SHA` | Packaged in the build commit | `a347303fff3fea145f758488c43cb94355df5a8cb5e512552b2ee3791d2aa233` |
 | SCF 2022 summary extract | `SCF` | `rscfp2022.dta` from the Fed's current `scfp2022s.zip` (in 2025 dollars since 9 October 2026, reissued on 18 November 2026; see below) | `ab53e33ede4fed467016812f2c6dcd767c5b3838d757eca5c2818797590b174a`, 34,487,960 bytes |
@@ -108,7 +108,7 @@ and then fails with "File exists".
 .venv/bin/python -c "from microcosm.build.us_runtime.scf_wealth import fetch_scf_2022_summary_extract as f; print(f())"
 ```
 
-Build the feed once, at Chronicle `41b2fb2b864a28c0eda03322b77a97ef147dfa3c`
+Build the feed once, at Chronicle `13294b93baf9f18d347312827de2f95e8c14a62d`
 (`us/chronicle_feed.json` gives the full recipe), with
 `tools/build_us_chronicle_feed.py --skip-artifact`. Then set `FEED_SHA` to the
 pin above and `FEED_BYTES` to the file's size in bytes. `--resolve` refuses
@@ -126,7 +126,7 @@ LADDER=<path>/us_block_ladder_2020.npz
 LADDER_SHA=528085de8b4a9ba3ba3f25e841158c8f2807e790f00bf084ba5dc4378a7d1217
 LADDER_BYTES=19098783
 FEED=<path to the feed built above>
-FEED_SHA=1d45a89c28177a95371b4cc4068d3657c7bf12bd8edad7c82fe25bf453f9ea07
+FEED_SHA=2e880fd33d8c6d0d96785552ccb92d4413ec6b0271ebe4bd01363a425c27720c
 FEED_BYTES=<its size in bytes>
 CROSSWALK_SHA=a347303fff3fea145f758488c43cb94355df5a8cb5e512552b2ee3791d2aa233
 MICROCOSM_TELEMETRY_REQUIRED=1
@@ -383,16 +383,23 @@ bash tools/route_a/route_a.sh --certify
   `evidence` with `ROUTE_A_EVIDENCE_FAILURE_OWNERS` for any failure the
   standing register does not own.
 - On the same `RUN_ROOT`, the driver skips the accepted stages, does not hash
-  the raw inputs again, and runs `tools/certify_us_national_build.py` on the
+  the raw inputs again, and runs `tools/certify_build.py` on the
   build. Certification runs the post-export checks (the reform-coverage smoke,
-  reform validation, demographics) on the written H5 and writes the manifests.
+  reform validation, demographics) on the written H5, scores the build against
+  the national release's current build
+  ([the comparison](us-release-build-rule.md#build-then-certify)) and writes
+  the manifests.
   On 19 October these checks took about 48 of the run's 56.5 hours.
 - Then it runs the release-gate preflight on the release manifest and the
   publisher's `--preflight-only` check, and writes the hand-off
   (`ROUTE_A_DONE.json` or `ROUTE_A_BLOCKED.json`) with `published: false`.
 - A failed certification reruns alone with `--certify`; the build is never
   rerun. A gate failure it finds stops it before the manifests (S5), and goes
-  into the build's `certification_failures.json`.
+  into the build's `certification_failures.json`. Once both manifests are
+  written, a refusal from the build checks, or a stop while they run, also
+  goes there but keeps both manifests, so certification is not rerun:
+  `microcosm-publish-release-build` runs those checks again when it
+  publishes the build (see the US release build rule).
 - Success: the release manifest exists, the release-gate preflight verdict is 0
   or 2, and `publisher --preflight-only` prints `{"valid": true ...}`. Then
   send the evidence again (step 6). Do not upload or publish anything
