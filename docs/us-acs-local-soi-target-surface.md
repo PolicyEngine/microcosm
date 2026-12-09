@@ -2,7 +2,9 @@
 
 `tools/build_us_acs_local_release.py --stage materialize` calibrates the ACS
 local-area artifact to an administrative surface: USDA SNAP, CMS Medicaid
-enrollment and IRS SOI, plus PUMA-ladder population marginals. `--soi-mode`
+enrollment and IRS SOI, plus state and district population marginals and,
+with the default `age` family, Census Vintage 2025 state age groups (see
+[the state age groups note](us-acs-local-state-age.md)). `--soi-mode`
 decides which SOI specs it keeps.
 
 | `--soi-mode` | What it keeps | Status |
@@ -112,6 +114,30 @@ surface](#what-stays-off-the-surface)):
 |---|---:|---:|---:|
 | `irs_soi` | 4,431 | 102 | 25,310 |
 | **Admin specs** | **4,584** | **255** | **25,463** |
+
+**Re-measured 9 December 2026 on the same feed** (sha256 `2e880fd3…`),
+after microcosm#1720: the ACS local compile no longer passes
+`supersede_stale_soi_ptc_with_cms_aca=False`, so the CMS 2024 ACA rows
+supersede the 102 state premium tax credit rows (TY2022, returns and
+amounts), as in the national build (decision d3800, microcosm#1905). The
+stage that draws ACA take-up meets the CMS 2024 APTC recipients, and the
+TY2022 return counts, which are never aged, would pull the takers' weights
+back toward 2022 enrollment. The local families have no `cms_aca` yet
+(microcosm#1994), so no mode fits a state ACA row, and `totals` keeps no SOI
+row:
+
+| Family | `state` | `totals` | `full` |
+|---|---:|---:|---:|
+| `irs_soi` | 4,329 | 0 | 25,208 |
+| **Admin specs** | **4,482** | **153** | **25,361** |
+
+**Since microcosm#1528** the `age` family is in `--families` by default, and
+the pinned feed's scope lists the Census Vintage 2025 state age rows (816
+rows, at the same Chronicle commit). With the family `state` calibrates to
+5,734 targets: the 765 Census Vintage 2025 state age groups join the 4,482
+admin specs, and the 487 population marginals take Census Vintage 2025 levels
+([the state age groups note](us-acs-local-state-age.md)). With
+`--families snap,medicaid,soi` the counts above are unchanged.
 
 The rest of this section describes the 2026-09-22 measurement.
 
@@ -339,16 +365,18 @@ change forces the same review.
 |---|---:|
 | `usda_snap` | 102 |
 | `cms_medicaid` (enrollment) | 51 |
-| `irs_soi` state, Historic Table 2 | 4,431 |
+| `irs_soi` state, Historic Table 2 | 4,329 |
 | `irs_soi` district (427 districts x 49 measures, less 44 banded) | 20,879 |
-| **Admin specs** | **25,463** |
+| **Admin specs** | **25,361** |
 
 Every district row nests in a Historic Table 2 parent. The 2,102 (state,
 concept) district blocks each sum to their parent within 1e-9. Adding the 487
-population marginals gives 25,950 targets, before the holdout. The Historic
+population marginals gives 25,848 targets, before the holdout. The Historic
 Table 2 state count includes the 408 state AGI-band rows of #940 and, since
 the 2026-11-30 re-pin, the 204 state rows of charitable contributions and the
-QBI deduction. On the previous pin (Chronicle `41b2fb2`) the surface had 26,425
+QBI deduction. Since microcosm#1720 it leaves out the 102 state premium tax
+credit rows, which the CMS 2024 ACA rows supersede (4,431 state rows, 25,463
+admin specs and 25,950 targets before). On the previous pin (Chronicle `41b2fb2`) the surface had 26,425
 admin specs: 4,227 Historic Table 2 state rows, 302 district-file state rows
 under the level bridges and 21,743 district rows (51 measures, less 34
 banded). The feed-gated test
@@ -534,8 +562,10 @@ identical calibrated weights.
   (finalize), which `build_manifest.json` also embeds under `gates`.
 - `build_manifest.json`, under `materialize.soi_mode` (package).
 - The `refresh_recipe.release` command in `build_manifest.json` and
-  `release_manifest.json`, which names `--soi-mode <mode>`, so re-running it
-  reproduces the recorded surface even if the default changes again.
+  `release_manifest.json`. A recipe written since microcosm#1528 names
+  `--families` and `--soi-mode <mode>`, so re-running it reproduces the recorded
+  surface even if a default changes again. An older recipe may name neither, so
+  pass the recorded values, as this note's last section does for #974.
 
 `--stage package` refuses a checkpoint whose `materialize_rss.json` does not
 record one of the four modes, before any release directory exists.
@@ -592,12 +622,14 @@ record one of the four modes, before any release directory exists.
   calibrate stage's peak is the artifact write.
 - A checkpoint written before the sparse matrix (measures as dense H5
   columns) is refused by `--stage calibrate`; re-run `--stage materialize`.
-- To reproduce the 2026-09-22 hours rebuild (#974), pass `--soi-mode totals`
-  on a compiler from before microcosm#1038; after it, `totals` no longer
-  carries the 487 district-file premium-tax-credit return rows that run
-  calibrated to.
+- To reproduce the 2026-09-22 hours rebuild (#974), pass
+  `--families snap,medicaid,soi --soi-mode totals` on a compiler from before
+  microcosm#1038; after it, `totals` no longer carries the 487 district-file
+  premium-tax-credit return rows that run calibrated to.
   To reproduce a build that ran as `full` after `b7922b089`, pass
-  `--soi-mode full`.
+  `--families snap,medicaid,soi --soi-mode full`. Both builds predate the
+  `age` family, which `--families` now includes by default
+  ([the state age groups note](us-acs-local-state-age.md)).
 - A checkpoint materialized under an earlier default records its own mode and
   packages as that mode.
 - `--soi-mode` only matters when `soi` is in `--families`. `state_cd` is

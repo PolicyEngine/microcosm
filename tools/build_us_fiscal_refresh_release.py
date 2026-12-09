@@ -620,6 +620,7 @@ from microcosm.build.us_runtime.warm_start_selection import (
     select_frozen_support,
 )
 from microcosm.build.worker_pool import (
+    MemoryHold,
     WorkerPool,
     WorkerPoolError,
     WorkerPoolReport,
@@ -5652,6 +5653,7 @@ def _run_input_batches_in_pool(
                 dict(arguments),
             ),
             describe_unit=_describe_input_run_unit,
+            report_hold=partial(_print_pool_hold, f"The {INPUT_RUN_LABELS[run]} run"),
         ) as pool:
             # Each result is taken with next() and every reference to it is
             # dropped before the pool is asked again, as target compilation
@@ -9367,6 +9369,7 @@ class _PooledPostExportScorer(_HouseholdBatchedPostExportScorer):
                 pooling.reform_builder,
             ),
             describe_unit=_describe_post_export_unit,
+            report_hold=partial(_print_pool_hold, "Post-export scoring"),
         )
 
     def _start_pool(self) -> None:
@@ -9742,6 +9745,10 @@ class _PooledPostExportScorer(_HouseholdBatchedPostExportScorer):
             "max_units_per_worker": settings.max_units_per_worker,
             "max_attempts": settings.max_attempts,
             "max_units_ahead": settings.max_units_ahead,
+            # New units and worker starts wait while free memory, less what
+            # busy workers may still grow by, is below this (tracker task
+            # 2.6 · 3).
+            "planned_worker_peak_bytes": settings.planned_worker_peak_bytes,
             # The variables each worker was given: the settings' own and this
             # process's lock-check record.
             "worker_environment_variables": sorted(
@@ -9781,6 +9788,36 @@ class _PooledPostExportScorer(_HouseholdBatchedPostExportScorer):
             super().close()
 
 
+def _print_pool_hold(work: str, hold: MemoryHold) -> None:
+    """One line, naming ``work``, when a pool starts holding new units for
+    lack of free memory, and one when it stops: post-export scoring's, target
+    compilation's and each input run's pool (``report_hold``)."""
+
+    def gibibytes(count: int) -> str:
+        return f"{count / 1024**3:.2f} GiB"
+
+    if hold.holding:
+        print(
+            f"{work} holds new units and worker starts: "
+            f"{gibibytes(hold.free_memory_bytes)} free memory, less "
+            f"{gibibytes(hold.growth_bytes)} that busy workers may still grow "
+            "by, is below one worker's planned peak of "
+            f"{gibibytes(hold.planned_worker_peak_bytes)}.",
+            flush=True,
+        )
+        return
+    reason = (
+        "the run ended"
+        if hold.run_ended
+        else f"{gibibytes(hold.free_memory_bytes)} free memory leaves room"
+    )
+    print(
+        f"{work} stopped holding for free memory after "
+        f"{hold.held_seconds:.1f} s: {reason}.",
+        flush=True,
+    )
+
+
 def _worker_pool_reports_record(
     reports: Sequence[WorkerPoolReport],
 ) -> dict[str, object]:
@@ -9790,6 +9827,11 @@ def _worker_pool_reports_record(
         for report in reports
         if report.peak_worker_memory_bytes is not None
     ]
+    lowest_free = [
+        report.lowest_free_memory_bytes
+        for report in reports
+        if report.lowest_free_memory_bytes is not None
+    ]
     return {
         "pools": len(reports),
         "worker_starts": sum(report.worker_starts for report in reports),
@@ -9798,6 +9840,14 @@ def _worker_pool_reports_record(
         "peak_worker_memory_bytes": max(peaks) if peaks else None,
         "workers_stopped_over_cap": sum(
             report.workers_stopped_over_cap for report in reports
+        ),
+        # Holding new work while free memory was below one worker's planned
+        # peak (tracker task 2.6 · 3).
+        "holds": sum(report.holds for report in reports),
+        "held_seconds": sum(report.held_seconds for report in reports),
+        "lowest_free_memory_bytes": min(lowest_free) if lowest_free else None,
+        "units_sent_while_held": sum(
+            report.units_sent_while_held for report in reports
         ),
         # Attempts are numbered within each pool; a unit a stopped run had
         # finished and a fresh pool ran again is counted in both.
@@ -11579,6 +11629,7 @@ def _compile_targets_in_pool(
                 tuple(target_specs),
             ),
             describe_unit=_describe_target_compilation_unit,
+            report_hold=partial(_print_pool_hold, "Target compilation"),
         ) as pool:
             # Each result is taken with next(), not zip: zip keeps the tuple
             # it last returned, and so the previous result, until the next

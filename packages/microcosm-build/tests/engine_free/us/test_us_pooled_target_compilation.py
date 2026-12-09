@@ -65,6 +65,8 @@ from test_support.microcosm_build.worker_pool_identity import (
 
 VARIABLE = "MICROCOSM_BUILD_ENGINE_WORKERS"
 BATCH_SIZE = 1  # five batches of the five fixture households
+GIB = 2**30
+PLENTY_OF_FREE_MEMORY = 1024 * GIB
 
 
 @pytest.fixture(scope="module")
@@ -74,8 +76,17 @@ def builder():
 
 @pytest.fixture(autouse=True)
 def _clean_fake_environment(monkeypatch):
+    from microcosm.build import worker_pool as worker_pool_module
+
     for name in (FAKE_OPTIONS, ENGINE_LOG, MEMORY_ONCE, VARIABLE):
         monkeypatch.delenv(name, raising=False)
+    # Pools whose settings carry a planned worker peak read this machine's
+    # free memory before each unit and worker start (tracker task 2.6 · 3);
+    # psutil, which reads it, is not installed here. A reading far above any
+    # worker's peak holds nothing.
+    monkeypatch.setattr(
+        worker_pool_module, "_free_memory_bytes", lambda: PLENTY_OF_FREE_MEMORY
+    )
 
 
 def _pooling(builder, out: Path, setting: str, **overrides):
@@ -476,6 +487,57 @@ def test_the_pool_settings_add_only_the_lock_check_record(
     assert settings.worker_environment == {"MICROCOSM_FIXTURE_LOCK_CHECK": "passed"}
     assert settings.max_units_per_worker is None
     assert settings.memory_cap_bytes is not None
+    # The plan's worker peak, for one-household batches.
+    assert settings.planned_worker_peak_bytes == 6 * GIB
+
+
+def test_a_compilation_held_for_free_memory_gives_the_serial_loop_s_bytes(
+    builder, monkeypatch, tmp_path, capsys
+) -> None:
+    """With less free memory than one worker's planned peak, the pool holds
+    new units and worker starts while a unit runs, so one worker compiles
+    every unit, one at a time. The outputs are still the serial loop's bytes;
+    the pool's record holds the hold's figures, and a line is printed when the
+    hold starts and when it ends."""
+
+    from microcosm.build import worker_pool as worker_pool_module
+
+    serial = _outputs(_compile(builder, monkeypatch))
+    monkeypatch.setattr(worker_pool_module, "_free_memory_bytes", lambda: 1 * GIB)
+    capsys.readouterr()
+    compiled = _compile(builder, monkeypatch, pooling=_pooling(builder, tmp_path, "2"))
+    printed = capsys.readouterr().out
+
+    assert canonical_result_bytes(_outputs(compiled)) == canonical_result_bytes(serial)
+    record = compiled[2]["target_compilation_workers"]
+    assert record["plan"]["worker_peak_bytes"] == 6 * GIB
+    pool = record["pool"]
+    assert pool["units_completed"] == 11
+    assert pool["worker_starts"] == 1
+    assert pool["max_live_workers"] == 1
+    assert {
+        name: pool.get(name)
+        for name in ("holds", "units_sent_while_held", "lowest_free_memory_bytes")
+    } == {"holds": 1, "units_sent_while_held": 11, "lowest_free_memory_bytes": GIB}
+    assert pool.get("held_seconds", 0) > 0
+    # The printed plan also names free memory; these are the hold's lines.
+    held_lines = [
+        line
+        for line in printed.splitlines()
+        if line.startswith(
+            ("Target compilation holds ", "Target compilation stopped holding ")
+        )
+    ]
+    assert len(held_lines) == 2, printed
+    assert held_lines[0] == (
+        "Target compilation holds new units and worker starts: 1.00 GiB free "
+        "memory, less 0.00 GiB that busy workers may still grow by, is below "
+        "one worker's planned peak of 6.00 GiB."
+    )
+    assert held_lines[1].startswith(
+        "Target compilation stopped holding for free memory after "
+    )
+    assert held_lines[1].endswith(" s: the run ended.")
 
 
 def test_the_build_and_the_export_audit_ask_for_the_pool(
