@@ -19,10 +19,11 @@ geographies.
 - **U.S. Census Bureau** — the Connecticut county-subdivision to 2022
   planning-region crosswalk, the 2020 Census Block Assignment File for
   Connecticut county subdivisions, and 2020 Census PL 94-171 Redistricting
-  Data, which together give each 2020 Connecticut tract its 2022 planning
-  region (`ct_planning_region_tracts.json`; public domain).
+  Data, which together give 880 of the 883 2020 Connecticut tracts their 2022
+  planning region (`ct_planning_region_tracts.json`; public domain). The other
+  three are coastal-water tracts with no county subdivision.
 - **Derived from U.S. Census Bureau data** — 2022 planning-region plus
-  county-subdivision codes for 2020 Connecticut tracts and blocks
+  county-subdivision codes for those 880 Connecticut tracts and their blocks
   (`ct_town_fmr_areas.json`; public domain).
 
 ## United Kingdom (`uk_oa_spine_2021.npz`)
