@@ -89,3 +89,68 @@ def test_bundle_publication_rolls_back_old_complete_bundle(
     for role in targets:
         assert targets[role].read_bytes() == ("old-" + role).encode()
     assert not list(tmp_path.glob(".bundle-backup-*"))
+
+
+#: A UK national build folder's bundle: its dataset, its build record and its
+#: completion marker, each in its own directory of the folder.
+_BUILD_FOLDER_BUNDLE = {
+    "dataset": "artifacts/full.h5",
+    "build_record": "build_record.json",
+    "manifest": "build/build.json",
+}
+
+
+def _staged_build_folder_bundle(stage):
+    sources = {}
+    for role, relative in _BUILD_FOLDER_BUNDLE.items():
+        sources[role] = stage / relative
+        sources[role].parent.mkdir(parents=True, exist_ok=True)
+        sources[role].write_bytes(("new-" + role).encode())
+    return sources
+
+
+def test_bundle_publication_spans_the_directories_of_a_build_folder(tmp_path):
+    from microcosm.build.artifact_files import publish_staged_bundle
+
+    sources = _staged_build_folder_bundle(tmp_path / "stage")
+    folder = tmp_path / "folder"
+    targets = {
+        role: folder / relative for role, relative in _BUILD_FOLDER_BUNDLE.items()
+    }
+
+    publish_staged_bundle(sources, targets)
+
+    for role, target in targets.items():
+        assert target.read_bytes() == ("new-" + role).encode()
+    assert sorted(path.name for path in folder.iterdir()) == [
+        "artifacts",
+        "build",
+        "build_record.json",
+    ]
+    assert not list(tmp_path.rglob(".bundle-backup-*"))
+
+
+def test_a_failed_build_folder_publication_removes_the_directories_it_made(
+    tmp_path, monkeypatch
+):
+    from pathlib import Path
+
+    from microcosm.build.artifact_files import publish_staged_bundle
+
+    sources = _staged_build_folder_bundle(tmp_path / "stage")
+    folder = tmp_path / "folder"
+    targets = {
+        role: folder / relative for role, relative in _BUILD_FOLDER_BUNDLE.items()
+    }
+    original = Path.replace
+
+    def interrupt_the_marker(path, destination):
+        if path == sources["manifest"]:
+            raise KeyboardInterrupt("synthetic publication interruption")
+        return original(path, destination)
+
+    monkeypatch.setattr(Path, "replace", interrupt_the_marker)
+    with pytest.raises(KeyboardInterrupt):
+        publish_staged_bundle(sources, targets)
+    assert not folder.exists()
+    assert not list(tmp_path.rglob(".bundle-backup-*"))

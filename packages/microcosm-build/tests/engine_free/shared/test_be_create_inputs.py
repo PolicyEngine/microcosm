@@ -1,9 +1,8 @@
 """Belgium's CREATE inputs: the destination mass row and the donor pin.
 
-Both files are inactive data. Belgium has no transport graph, so no CREATE node
-reads them yet and activation still refuses. The mass row's series and year are
-adopted under d1902 (METHOD-CARD-BE row BE-MC11); the 0.025 mass-change limit
-waits for Belgium's gate declarations, with the graph.
+Belgium's inactive transport graph selects both files. Max adopted the mass
+row's series and year and the gate's 0.025 mass-change limit under d1902
+(METHOD-CARD-BE row BE-MC11).
 
 The CREATE test runs ``transport.create@1`` itself on the synthetic donor, with
 Belgium's mass row and a fixture of two of the pinned artifact's FPB T07
@@ -62,7 +61,7 @@ _RECORD_SET = (
     "fpb.economic_outlook_2026_2031.cy{year}.labour_market.levels.total_population"
 )
 _MASS_2025 = 11850400.0
-_INPUTS = ("mass_references.json", "transport_inputs.json")
+_INPUTS = ("mass_references.json", "transport_inputs.json", "donor_profile.json")
 
 MASS_DOCUMENT = {
     "country": "be",
@@ -391,32 +390,43 @@ def test_transport_inputs_donor_is_the_source_stage_pin():
     assert "source_stages.json" in donor["integrity_note"]
 
 
-def _gaps(spec_dir):
-    with pytest.raises(ValueError, match="not activated") as error:
-        validate_transport_activation(load_transport_spec(spec_dir))
-    message = str(error.value).removeprefix("Transport spec is not activated: ")
-    return message.removesuffix(".").split("; ")
+def test_create_selects_the_adopted_be_mc8_donor_profile():
+    spec = load_transport_spec(_BE)
+    (create,) = (
+        node
+        for node in transport_resource(spec, "transport_graph")["nodes"]
+        if node["id"] == "be.create"
+    )
+    assert create["params"]["donor_profile"] == {
+        "resource": "donor_profile",
+        "path": [],
+        "encoding": "json",
+    }
+    pinned = _document("source_stages.json")["stages"][0]["artifacts"][0]
+    assert transport_resource(spec, "donor_profile") == {
+        "format": "microcosm.donor-profile/1",
+        "profile": "populace-us-cps-asec",
+        "version": 1,
+        "donor_sha256": pinned["sha256"],
+        "choices": {
+            "assisted_renter_tenure": "rented_public_authority",
+            "blank_full_time_study": "read_false",
+            "housing_cost_contradicting_tenure": "tenure_wins",
+        },
+    }
 
 
-def test_create_inputs_leave_activation_gaps_unchanged(tmp_path):
-    """Regression check: the two files add and remove no activation gap.
+@pytest.mark.parametrize("filename", _INPUTS)
+def test_activation_requires_each_selected_create_input(filename):
+    spec = load_transport_spec(_BE)
+    with pytest.raises(ValueError, match="not activated") as before:
+        validate_transport_activation(spec)
+    assert "holdout separation:" not in str(before.value)
 
-    Activation also runs compose's holdout-separation check over the mass
-    document, which it adds even when no node selects it. That check compares
-    measure names, so a mass row whose measure equalled a holdout row's would
-    show up here as a new gap. It does not compare selectors; the next test
-    holds the mass row's fact apart from every other Belgian row.
-    """
-    without = tmp_path / "be"
-    shutil.copytree(_BE, without)
-    for name in _INPUTS:
-        (without / name).unlink()
-    package = json.loads((without / "country_package.json").read_text())
-    package["resources"] = [
-        row for row in package["resources"] if row["path"] not in _INPUTS
-    ]
-    (without / "country_package.json").write_text(json.dumps(package, indent=2) + "\n")
-    assert sorted(_gaps(_BE)) == sorted(_gaps(without))
+    del spec["resources"][Path(filename).stem]
+    with pytest.raises(ValueError) as missing:
+        validate_transport_activation(spec)
+    assert str(missing.value) == f"Transport spec is missing resource {filename}."
 
 
 @pytest.mark.parametrize(

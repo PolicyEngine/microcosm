@@ -63,8 +63,9 @@ package; each is separately resumable):
                 participation rate).
   finalize    : release-style gate report (PUMA-ladder gate, calibration
                 gate, district ESS collapse gate -- report-only unless
-                ``--district-ess-gate-blocking`` --, spine-composition
-                evidence) + the reviewed-limitations
+                ``--district-ess-gate-blocking`` --, both ESI employer-premium
+                gates on the calibrated artifact (microcosm#454),
+                spine-composition evidence) + the reviewed-limitations
                 register for this lineage (inherited #507 SSI aged-band
                 collapse, #393 miscellaneous-income defect, CD marginal
                 vintage, ESS concentration, sparse-selection donor, mixed
@@ -150,6 +151,7 @@ import argparse
 import functools
 import gc
 import hashlib
+import io
 import json
 import resource
 import shutil
@@ -160,6 +162,7 @@ from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from types import MappingProxyType
 
 import numpy as np
 import pandas as pd
@@ -169,7 +172,9 @@ from microcosm.build.gate_battery import EvidenceContext
 from microcosm.build.program_telemetry import program_telemetry
 from microcosm.build.resource_plan import (
     BatchSize,
+    HouseholdLimit,
     InvocationPlans,
+    SampleSize,
     invocation_plans,
     read_invocation_plans,
     resource_plan,
@@ -177,6 +182,26 @@ from microcosm.build.resource_plan import (
 from microcosm.build.stage_resource_use import stage_resource_use_block
 from microcosm.build.us_runtime import target_loss_weights as loss_weighting
 from microcosm.build.us_runtime.acs_inputs import acs_self_employment_identity_gate
+from microcosm.build.us_runtime.acs_local_aca_take_up import (
+    ACS_LOCAL_ACA_TAKE_UP_COLUMNS,
+    ACS_LOCAL_ACA_TAKE_UP_GATE_NAME,
+    ACS_LOCAL_ACA_TAKE_UP_ISSUE,
+    ACS_LOCAL_ACA_TAKE_UP_METHOD,
+    acs_local_aca_take_up_assignment,
+    acs_local_aca_take_up_signal_gate,
+    with_acs_local_aca_take_up,
+    with_recorded_acs_local_aca_take_up,
+)
+from microcosm.build.us_runtime.acs_local_coverage_anchors import (
+    ACS_LOCAL_COVERAGE_ANCHOR_COLUMNS,
+)
+from microcosm.build.us_runtime.acs_local_esi_premiums import (
+    ACS_LOCAL_ESI_PREMIUM_GATE_HOUSEHOLD_COLUMNS,
+    ACS_LOCAL_ESI_PREMIUM_GATE_PERSON_COLUMNS,
+    acs_local_esi_premium_anchor_gate,
+    acs_local_esi_premium_gate_payload,
+    acs_local_esi_premium_signal_gate,
+)
 from microcosm.build.us_runtime.acs_local_hours import acs_local_hours_signal_gate
 from microcosm.build.us_runtime.acs_local_immigration import (
     ACS_LOCAL_IMMIGRATION_COLUMNS,
@@ -207,6 +232,10 @@ from microcosm.build.us_runtime.acs_local_reviewed_fill_consumers import (
     load_reviewed_fill_consumer_register,
     reviewed_fill_register_summary,
 )
+from microcosm.build.us_runtime.acs_local_se_health_premiums import (
+    ACS_LOCAL_SE_HEALTH_PREMIUM_COLUMNS,
+    ACS_LOCAL_SE_HEALTH_PREMIUMS_ISSUE,
+)
 from microcosm.build.us_runtime.acs_local_ssi_disability import (
     ACS_LOCAL_SSI_DISABILITY_COLUMN,
     ACS_LOCAL_SSI_DISABILITY_GATE_NAME,
@@ -224,12 +253,18 @@ from microcosm.build.us_runtime.acs_local_ssi_medicaid_take_up import (
     with_acs_local_ssi_medicaid_take_up,
     with_recorded_acs_local_ssi_medicaid_take_up,
 )
+from microcosm.build.us_runtime.acs_local_status_inputs import (
+    ACS_LOCAL_STATUS_INPUTS_COLUMNS,
+    ACS_LOCAL_STATUS_INPUTS_ISSUE,
+)
 from microcosm.build.us_runtime.acs_local_take_up import (
+    ACS_LOCAL_EITC_TAKE_UP_ISSUE,
     ACS_LOCAL_ENGINE_FREE_FILL_COLUMNS,
     ACS_LOCAL_ENGINE_FREE_FILLS_ISSUE,
     ACS_LOCAL_TAKE_UP_COLUMNS,
     ACS_LOCAL_TAKE_UP_GATE_NAME,
     ACS_VEHICLES_AVAILABLE_RECEIPT,
+    US_EITC_TAKE_UP_OUTPUT_COLUMN,
     acs_local_take_up_signal_gate,
     with_acs_local_take_up_inputs,
 )
@@ -238,12 +273,24 @@ from microcosm.build.us_runtime.acs_local_vehicles_head_start import (
     US_VEHICLES_OWNED_COLUMN,
     US_VEHICLES_VALUE_COLUMN,
 )
+from microcosm.build.us_runtime.acs_local_voluntary_filing import (
+    ACS_LOCAL_VOLUNTARY_FILING_COLUMN,
+    ACS_LOCAL_VOLUNTARY_FILING_ISSUE,
+)
+from microcosm.build.us_runtime.acs_local_weeks_deferrals import (
+    ACS_LOCAL_WEEKS_DEFERRALS_COLUMNS,
+    ACS_LOCAL_WEEKS_DEFERRALS_ISSUE,
+)
+from microcosm.build.us_runtime.acs_local_wic_take_up import (
+    ACS_LOCAL_WIC_TAKE_UP_ISSUE,
+    US_WIC_TAKE_UP_COLUMN,
+)
 from microcosm.build.us_runtime.acs_local_work_disability import (
     ACS_LOCAL_DISABILITY_COLUMNS,
     ACS_LOCAL_WORK_DISABILITY_GATE_NAME,
     ACS_LOCAL_WORK_DISABILITY_ISSUE,
     ACS_NATIVE_PROVENANCE,
-    WEEKS_WORKED_EXPORT_BLOCKER,
+    WEEKS_WORKED_INPUT_CHANGE,
     acs_local_work_disability_signal_gate,
 )
 from microcosm.build.us_runtime.acs_pums import ACS_2024_1YR_SPINE
@@ -303,9 +350,11 @@ from microcosm.data.build_folder_manifests import (
     rewrite_release_dir,
 )
 from microcosm.data.contract import (
+    US_EVIDENCE_RELEASE_ID,
     US_LOCAL_AREA_SPM_MEASUREMENT_STAGE,
     US_LOCAL_AREA_STORED_INPUTS_STAGE,
     US_LOCAL_RELEASE_ID,
+    US_NATIONAL_RELEASE_ID,
     US_RELEASE_DATASET_FILES,
     US_SPM_MEASUREMENT_EVIDENCE_KEY,
     US_STORED_INPUTS_EVIDENCE_KEY,
@@ -769,15 +818,18 @@ def _compiled_fiscal_registry(feed: str | Path, *, crosswalk=None):
         crosswalk = load_congressional_district_vintage_crosswalk(
             default_congressional_district_vintage_crosswalk_path()
         )
+    # The CMS 2024 ACA rows supersede the TY2022 SOI premium tax credit rows
+    # here too, as in the national build (decision d3800, microcosm#1905).
+    # ACS local's families (snap, medicaid, soi) have no cms_aca yet
+    # (microcosm#1994), so the solve fits no state ACA row: the ACA take-up
+    # stage alone meets the CMS 2024 APTC recipients. The SOI return counts
+    # are TY2022 and never aged, so fitting them would pull the takers'
+    # weights back toward 2022 enrollment (microcosm#1720, item 15).
     registry = compile_us_fiscal_target_registry(
         artifact.facts,
         target_period=PERIOD,
         congressional_district_vintage_crosswalk=crosswalk,
         age_targets=True,
-        # ACS local's declared family allowlist ({snap, medicaid, soi}) omits
-        # cms_aca, so dropping SOI PTC rows here would leave ACS local with no
-        # state ACA fiscal controls (d3800 applies to the national build).
-        supersede_stale_soi_ptc_with_cms_aca=False,
     )
     return apply_us_medicaid_enrollment_substitutions(registry)
 
@@ -888,19 +940,25 @@ def state_admin_surface(
     )
 
 
-def acs_local_ssi_medicaid_take_up_targets(feed: str | Path) -> dict[str, object]:
+def acs_local_ssi_medicaid_take_up_targets(
+    feed: str | Path, *, compiled: tuple | None = None
+) -> dict[str, object]:
     """The counts the ACS SSI/Medicaid take-up stage scales (microcosm#1022).
 
     Compiled from the same feed and path as :func:`state_admin_specs` (a
     second compile, run before the staging frame is loaded) and read exactly
     as the fiscal lane's take-up stages read them: the SSA age-band SSI
     recipient counts, and the post-substitution CMS state Medicaid enrollment
-    table with its reviewed substitution records.
+    table with its reviewed substitution records. ``compiled`` is that
+    compile, :func:`_compiled_fiscal_registry` of ``feed``, when the caller
+    already holds it.
     """
 
     import build_us_fiscal_refresh_release as release_tool
 
-    registry, substitutions = _compiled_fiscal_registry(feed)
+    registry, substitutions = (
+        _compiled_fiscal_registry(feed) if compiled is None else compiled
+    )
     try:
         ssi = release_tool._ssi_take_up_band_targets_from_registry(registry.specs)
         medicaid = release_tool._medicaid_source_target_table(registry.specs)
@@ -914,6 +972,38 @@ def acs_local_ssi_medicaid_take_up_targets(feed: str | Path) -> dict[str, object
         "medicaid_state_targets": medicaid,
         "medicaid_substitutions": [dict(record) for record in substitutions],
     }
+
+
+def acs_local_aca_take_up_targets(
+    feed: str | Path, *, compiled: tuple | None = None
+) -> dict[str, object]:
+    """The state tables the ACS ACA take-up stage scales (microcosm#1720).
+
+    Read from the registry :func:`acs_local_ssi_medicaid_take_up_targets`
+    compiles (``compiled``; materialize passes it, so the feed is not
+    compiled a third time) exactly as the fiscal lane's ACA stage reads them
+    (``_aca_source_target_tables``): each state table by ``target_role``,
+    the CMS 2024 APTC recipients and the CMS bronze consumers where the feed
+    carries them. The stage reads no IRS SOI premium tax credit table: the
+    donor's stage retired its SOI joint step (microcosm#1905, decision
+    d3800). Like the fiscal lane, the stage needs the APTC-recipient table:
+    its FPL-band propensity, rate and calibration read it.
+    """
+
+    import build_us_fiscal_refresh_release as release_tool
+
+    registry, _substitutions = (
+        _compiled_fiscal_registry(feed) if compiled is None else compiled
+    )
+    tables = release_tool._aca_source_target_tables(tuple(registry.specs))
+    if release_tool.US_ACA_APTC_TARGET_TABLE not in tables:
+        raise SystemExit(
+            "The ledger feed cannot supply the ACS local ACA take-up counts "
+            f"({ACS_LOCAL_ACA_TAKE_UP_ISSUE}): no "
+            f"{release_tool.US_ACA_APTC_TARGET_TABLE} table. The fiscal lane's "
+            "ACA stage needs it too."
+        )
+    return {"target_tables": tables}
 
 
 # ---------------------------------------------------------------------------
@@ -942,6 +1032,13 @@ _NEVER_DEFAULT_FILLED_REASONS: dict[tuple[str, str], str] = {
         )
         for column in ACS_LOCAL_TAKE_UP_COLUMNS
     },
+    # microcosm#1675: likewise EITC take-up, which the ACS take-up stage draws
+    # from the take-up contract on ACS tax units.
+    ("tax_unit", US_EITC_TAKE_UP_OUTPUT_COLUMN): (
+        "the engine default is universal EITC take-up "
+        f"({ACS_LOCAL_EITC_TAKE_UP_ISSUE}); run the ACS local take-up stage "
+        "first"
+    ),
     # microcosm#1020: the immigration defaults are a citizen with a valid SSN
     # and 5 years since entry; staging's ACS local immigration stage fills
     # them.
@@ -1034,12 +1131,90 @@ _NEVER_DEFAULT_FILLED_REASONS: dict[tuple[str, str], str] = {
             ACS_LOCAL_SSI_MEDICAID_TAKE_UP_COLUMNS, ("SSI", "Medicaid"), strict=True
         )
     },
+    # microcosm#1720: the ACA take-up default, True, is universal take-up of
+    # the premium tax credit, and the plan-ratio default, 1.0, puts every
+    # taker on the benchmark plan; materialize assigns both on ACS tax units
+    # after an engine pre-pass and the consumer export applies the recorded
+    # assignment.
+    **{
+        ("tax_unit", column): (
+            f"the engine default is {meaning} ({ACS_LOCAL_ACA_TAKE_UP_ISSUE}); "
+            "run the ACS local ACA take-up stage first"
+        )
+        for column, meaning in zip(
+            ACS_LOCAL_ACA_TAKE_UP_COLUMNS,
+            (
+                "universal premium tax credit take-up",
+                "the benchmark plan for every taker",
+            ),
+            strict=True,
+        )
+    },
+    # microcosm#1154: the WIC take-up default, True, is universal take-up;
+    # staging draws the ACS rows' decisions with the national generator and
+    # the donor release carries its own.
+    ("person", US_WIC_TAKE_UP_COLUMN): (
+        "the engine default is universal WIC take-up "
+        f"({ACS_LOCAL_WIC_TAKE_UP_ISSUE}); re-run staging with the current "
+        "builder"
+    ),
+    # microcosm#1720: staging maps the ACS rows' marital, military and
+    # occupation status from MAR, MIL and OCCP, and the donor release carries
+    # its own; the default False would ignore the measured item.
+    **{
+        ("person", column): (
+            "the engine default False ignores the ACS rows' measured MAR, MIL "
+            f"or OCCP item ({ACS_LOCAL_STATUS_INPUTS_ISSUE}); re-run staging "
+            "with the current builder"
+        )
+        for column in ACS_LOCAL_STATUS_INPUTS_COLUMNS
+    },
+    # microcosm#1720: staging runs the donor's self-employed premium
+    # attribution on the ACS rows; the defaults (False, 0) deny every ACS
+    # person the self-employed health insurance deduction.
+    **{
+        ("person", column): (
+            "the engine default denies every ACS person the self-employed "
+            f"health insurance deduction ({ACS_LOCAL_SE_HEALTH_PREMIUMS_ISSUE}); "
+            "re-run staging with the current builder"
+        )
+        for column in ACS_LOCAL_SE_HEALTH_PREMIUM_COLUMNS
+    },
+    # microcosm#1720: staging draws weeks unemployed and three retirement
+    # deferrals on the ACS rows from the donor's ASEC observations.
+    **{
+        ("person", column): (
+            f"the engine default 0 drops {reason} for every ACS person "
+            f"({ACS_LOCAL_WEEKS_DEFERRALS_ISSUE}); re-run staging with the "
+            "current builder"
+        )
+        for column, reason in zip(
+            ACS_LOCAL_WEEKS_DEFERRALS_COLUMNS,
+            (
+                "the months of UC receipt (SNAP's work-registration exemption)",
+                "traditional 401(k) deferrals, so AGI includes deferred wages",
+                "Roth 401(k) deferrals and their saver's credit",
+                "Roth IRA contributions and their saver's credit",
+            ),
+            strict=True,
+        )
+    },
+    # microcosm#1720: staging runs the donor's SIPP voluntary-filing model on
+    # the ACS tax units.
+    ("tax_unit", ACS_LOCAL_VOLUNTARY_FILING_COLUMN): (
+        "the engine default False makes no ACS tax unit a voluntary filer, so "
+        "Medicaid's non-filer rules apply to more of them "
+        f"({ACS_LOCAL_VOLUNTARY_FILING_ISSUE}); re-run staging with the current "
+        "builder"
+    ),
 }
 NEVER_DEFAULT_FILLED = frozenset(_NEVER_DEFAULT_FILLED_REASONS)
 
 #: The checkpoint file holding the ACS rows' SSI and Medicaid take-up that
 #: materialize assigned (microcosm#1022); the consumer export applies it.
 ACS_SSI_MEDICAID_TAKE_UP_FILENAME = "acs_local_ssi_medicaid_take_up.npz"
+#: Likewise the ACS tax units' ACA take-up and plan ratio (microcosm#1720).
+ACS_ACA_TAKE_UP_FILENAME = "acs_local_aca_take_up.npz"
 
 
 def _formula_owned_columns(base_frame) -> set[str]:
@@ -1156,6 +1331,7 @@ def fill_reviewed_nulls(
     *,
     engine=None,
     system=None,
+    quiet: bool = False,
 ):
     """Apply the nullable-artifact contract for the engine pass (H5 untouched).
 
@@ -1168,7 +1344,9 @@ def fill_reviewed_nulls(
     one, or a null one, raises :class:`DeclaredSourceInputNullError`. Nor
     is the ESI employer premium input, registered or not: a null there
     refuses the build. ``engine`` and ``system`` default to the
-    PolicyEngine-US adapter and tax-benefit system.
+    PolicyEngine-US adapter and tax-benefit system. ``quiet`` logs nothing,
+    for a pass over one household chunk of the frame, whose null counts
+    never match the register's.
     """
 
     _refuse_denied_default_fills(
@@ -1179,9 +1357,12 @@ def fill_reviewed_nulls(
         }
     )
 
-    # microcosm#454: the ESI employer premium exists only where the
-    # meps_esi_premiums stage ran (the ASEC donor rows). Refuse before any
-    # fill: a registered null here would become a silent zero on the ACS spine.
+    # microcosm#454: the staging build transfers the ESI employer premium onto
+    # the ACS spine and holds it to the donor rows' scale, so every row of a
+    # current staging frame carries it. A null means a staging H5 built before
+    # that, or a diagnostic one that waived it (--allow-esi-premium-gaps).
+    # Refuse before any fill: a registered null here would become a silent
+    # zero on the ACS spine.
     refuse_unassigned_us_esi_premiums(
         frame, consumer="ACS local release (fill_reviewed_nulls)"
     )
@@ -1224,6 +1405,7 @@ def fill_reviewed_nulls(
         register_entries=len(context.register),
         manifest_path=manifest_path,
         period=period,
+        quiet=quiet,
     )
     return fills, drift_warnings
 
@@ -1413,8 +1595,12 @@ def _finish_reviewed_null_fills(
     register_entries: int,
     manifest_path: Path | None,
     period: int,
+    quiet: bool = False,
 ) -> None:
-    """Write the fill manifest, log the fills, and refuse any violation."""
+    """Write the fill manifest, log the fills, and refuse any violation.
+
+    ``quiet`` logs nothing; violations are refused either way.
+    """
 
     if manifest_path is not None:
         Path(manifest_path).write_text(
@@ -1431,16 +1617,17 @@ def _finish_reviewed_null_fills(
                 indent=2,
             )
         )
-    log(
-        f"reviewed-null fill: {len(fills)} registered column(s), "
-        f"{sum(f['filled_rows'] for f in fills):,} values (engine pass only)"
-    )
-    for drift in drift_warnings:
+    if not quiet:
         log(
-            f"  WARNING count drift {drift['entity']}.{drift['column']}: "
-            f"actual {drift['filled_rows']} vs register "
-            f"{drift['register_missing_rows']}"
+            f"reviewed-null fill: {len(fills)} registered column(s), "
+            f"{sum(f['filled_rows'] for f in fills):,} values (engine pass only)"
         )
+        for drift in drift_warnings:
+            log(
+                f"  WARNING count drift {drift['entity']}.{drift['column']}: "
+                f"actual {drift['filled_rows']} vs register "
+                f"{drift['register_missing_rows']}"
+            )
     if violations:
         detail = "; ".join(
             f"{v['entity']}.{v['column']} ({v['missing_rows']} null rows, "
@@ -1558,6 +1745,109 @@ def _household_codes(release_tool, households, column: str) -> np.ndarray:
         ),
         dtype=np.int64,
     )
+
+
+def _needs_county_soi_support(args, geographies) -> bool:
+    """Whether minimum support must give county SOI rows support too.
+
+    Only a county SOI surface (``--soi-mode state_county`` with county
+    geography) builds county AGI rows, and ``--county-min-support 0`` turns
+    minimum support off altogether (microcosm#1661).
+    """
+
+    return (
+        getattr(args, "soi_mode", None) == SOI_MODE_STATE_COUNTY
+        and "county" in geographies
+        and int(getattr(args, "county_min_support", 0) or 0) > 0
+    )
+
+
+#: Households per chunk of the AGI pass: the AGI's dependencies alone are
+#: light (the pre-R2 AGI check's chunk).
+AGI_PASS_HH_CHUNK = 100_000
+
+
+def _household_agi(
+    frame,
+    summary_path: Path,
+    *,
+    hh_chunk: int = AGI_PASS_HH_CHUNK,
+    period: int = PERIOD,
+) -> np.ndarray:
+    """Each household's AGI as the state SOI AGI row stores it, before the
+    engine pass (microcosm#1661).
+
+    The household sum of ``adjusted_gross_income`` over its tax units, in the
+    household table's order, from the same input projection and reviewed-null
+    fill as :func:`materialize_chunked`, one household chunk at a time so no
+    second copy of the frame is held. Minimum support reads it to give a
+    county whose households all store an AGI of 0 households with an AGI. In
+    the build's year the AGI does not read a household's county, so the moves
+    that follow leave it unchanged.
+    """
+
+    import build_us_fiscal_refresh_release as release_tool
+    from policyengine_us import CountryTaxBenefitSystem, Microsimulation
+
+    from microcosm.frame.adapters.policyengine_us import PolicyEngineUSEngine
+
+    engine = PolicyEngineUSEngine()
+    system = CountryTaxBenefitSystem()
+    household_ids = frame.table("household")["household_id"].to_numpy()
+    n_households = len(household_ids)
+    positions = pd.Index(household_ids)
+    if not positions.is_unique:
+        raise ValueError("Household ids must be unique.")
+    person_position = positions.get_indexer(
+        frame.table("person")["person_household_id"].to_numpy()
+    )
+    if (person_position < 0).any():
+        raise RuntimeError(
+            "person rows reference household ids absent from the household "
+            "table; frame is invalid."
+        )
+    if n_households > hh_chunk:
+        assert_group_entities_nest_in_households(frame)
+    agi = np.zeros(n_households, dtype=np.float64)
+    started = time.time()
+    for low in range(0, n_households, hh_chunk):
+        high = min(low + hh_chunk, n_households)
+        chunk = frame.select((person_position >= low) & (person_position < high))
+        projected, _held = project_input_only(chunk, period=period)
+        fill_reviewed_nulls(
+            projected,
+            summary_path,
+            manifest_path=None,
+            period=period,
+            engine=engine,
+            system=system,
+            quiet=True,
+        )
+        simulation = Microsimulation(
+            dataset=release_tool._dataset_from_frame(
+                projected, assert_no_formula_owned_columns=False, period_only=True
+            )
+        )
+        got = np.asarray(simulation.calculate("household_id", period).values)
+        if not np.array_equal(got, household_ids[low:high]):
+            raise RuntimeError(
+                "The AGI pass's engine chunk does not carry its households in "
+                "frame order; refusing to place its AGI."
+            )
+        agi[low:high] = np.asarray(
+            simulation.calculate(
+                "adjusted_gross_income", period, map_to="household"
+            ).values,
+            dtype=np.float64,
+        )
+        del simulation, projected, chunk
+        gc.collect()
+    log(
+        f"household AGI for county SOI support: {n_households} households, "
+        f"{int((agi.astype(np.float32) != 0).sum())} with a nonzero AGI "
+        f"({time.time() - started:.1f}s)"
+    )
+    return agi
 
 
 def materialize_chunked(
@@ -2269,6 +2559,8 @@ def _materialize_columns_before_draw() -> dict[str, tuple[str, ...]]:
         "HINS3",
         "SPORDER",
         *_SOURCE_IDENTITY_COLUMNS,
+        # ACS take-up refuses an incomplete WIC flag (microcosm#1154).
+        US_WIC_TAKE_UP_COLUMN,
     )
     household = (
         spine_column("household"),
@@ -2294,10 +2586,18 @@ def _materialize_columns_before_draw() -> dict[str, tuple[str, ...]]:
         "takes_up_housing_assistance_if_eligible",
         support_source_id_column("spm_unit"),
     )
+    # ACS take-up: the EITC flag, the units' spine and their source identity
+    # (microcosm#1675). The draw's number of children is a count over ``age``.
+    tax_unit = (
+        spine_column("tax_unit"),
+        US_EITC_TAKE_UP_OUTPUT_COLUMN,
+        support_source_id_column("tax_unit"),
+    )
     return {
         "person": tuple(dict.fromkeys(person)),
         "household": tuple(dict.fromkeys(household)),
         "spm_unit": tuple(dict.fromkeys(spm_unit)),
+        "tax_unit": tax_unit,
     }
 
 
@@ -2500,6 +2800,10 @@ def _finalize_columns() -> dict[str, tuple[str, ...]]:
         # SNAP receipt anchors.
         "RELSHIPP",
         "PAP",
+        # WIC take-up (microcosm#1154) and the ESI employer-premium gates
+        # (microcosm#454), which read the raw ASEC fields and source ids.
+        US_WIC_TAKE_UP_COLUMN,
+        *ACS_LOCAL_ESI_PREMIUM_GATE_PERSON_COLUMNS,
     )
     household = (
         spine_column("household"),
@@ -2515,6 +2819,13 @@ def _finalize_columns() -> dict[str, tuple[str, ...]]:
         "TYPEHUGQ",
         # SNAP receipt anchors.
         "FS",
+        # The ESI employer-premium gates.
+        *ACS_LOCAL_ESI_PREMIUM_GATE_HOUSEHOLD_COLUMNS,
+    )
+    # EITC take-up is a tax-unit flag (microcosm#1675).
+    tax_unit = (
+        spine_column("tax_unit"),
+        US_EITC_TAKE_UP_OUTPUT_COLUMN,
     )
     spm_unit = (
         spine_column("spm_unit"),
@@ -2531,6 +2842,7 @@ def _finalize_columns() -> dict[str, tuple[str, ...]]:
     return {
         "person": tuple(dict.fromkeys(person)),
         "household": tuple(dict.fromkeys(household)),
+        "tax_unit": tax_unit,
         "spm_unit": tuple(dict.fromkeys(spm_unit)),
     }
 
@@ -2735,13 +3047,7 @@ def _acs_engine_values(
     }
     helper = helpers[variable]
     started = time.time()
-    formula_owned = _formula_owned_columns(view)
-    for entity in view.entities:
-        table = view.table(entity)
-        held = sorted(set(table.columns) & formula_owned)
-        if held:
-            table.drop(columns=held, inplace=True)
-    fill_reviewed_nulls(view, summary_path, period=PERIOD)
+    _prepass_view_contract(view, summary_path=summary_path)
     # The view holds the donor households or the ACS households, never the
     # whole population, so a population-aggregate variable (a sum or rank
     # over everyone in the engine) would cover only this view even when it
@@ -2760,6 +3066,120 @@ def _acs_engine_values(
         f"({time.time() - started:.1f}s, peak RSS {rss():.2f}GB)"
     )
     return values
+
+
+#: Never-default columns that a later materialize stage assigns on ACS rows:
+#: the ACA take-up stage runs after the SSI and Medicaid pre-pass, so that
+#: pass's ACS view still carries them null (microcosm#1720).
+_PREPASS_PENDING_COLUMNS: tuple[tuple[str, str], ...] = tuple(
+    ("tax_unit", column) for column in ACS_LOCAL_ACA_TAKE_UP_COLUMNS
+)
+
+
+def _prepass_pending_nulls(view) -> bool:
+    """Whether a pending column still holds a null cell on ``view``."""
+
+    for entity, column in _PREPASS_PENDING_COLUMNS:
+        table = view.table(entity)
+        if column in table.columns and table[column].isna().any():
+            return True
+    return False
+
+
+def _with_prepass_pending_defaults(view, system) -> dict[str, int]:
+    """Read a pending column's null cells at the engine default, in place.
+
+    Only a pre-pass view gets this: the cells read what the reviewed fill
+    gave them before their stage existed (for ACA take-up, ``True`` and a
+    ratio of ``1.0``), and the stage fills them before materialize's engine
+    pass, whose fill refuses a null there. Returns the cells read so, by
+    column.
+    """
+
+    read: dict[str, int] = {}
+    for entity, column in _PREPASS_PENDING_COLUMNS:
+        table = view.table(entity)
+        if column not in table.columns:
+            continue
+        missing = table[column].isna()
+        if not missing.any():
+            continue
+        value, _kind = _resolve_engine_default(system, column)
+        filled = table[column].astype(object).where(~missing, value)
+        value_type = getattr(system.variables[column], "value_type", None)
+        if value_type is bool:
+            filled = filled.astype(bool)
+        elif value_type is float:
+            filled = filled.astype(np.float64)
+        table[column] = filled
+        read[f"{entity}.{column}"] = int(missing.sum())
+    return read
+
+
+def _prepass_view_contract(view, *, summary_path: Path, system=None) -> None:
+    """Materialize's engine-pass contract on a pre-pass view, in place.
+
+    The classifier of :func:`project_input_only`, without its copy, then the
+    reviewed-null fill. The view is the stage's own copy of its households,
+    so both steps edit it in place: a pre-pass never holds a second copy of
+    the rows. A column a later materialize stage assigns reads its engine
+    default where it is still null (:func:`_with_prepass_pending_defaults`).
+    Only such a cell needs the policyengine-us tax-benefit system here, so
+    ``system`` is built for it alone when not given; otherwise the
+    reviewed-null fill resolves its own, as it did before the ACA stage
+    existed. The engine pass that follows refuses population aggregates on
+    every view, which also refuses a view whose groups or Medicaid claims
+    cross households, so the contract adds no nesting check of its own.
+    """
+
+    formula_owned = _formula_owned_columns(view)
+    for entity in view.entities:
+        table = view.table(entity)
+        held = sorted(set(table.columns) & formula_owned)
+        if held:
+            table.drop(columns=held, inplace=True)
+    if system is None and _prepass_pending_nulls(view):
+        from policyengine_us import CountryTaxBenefitSystem
+
+        system = CountryTaxBenefitSystem()
+    if system is not None:
+        pending = _with_prepass_pending_defaults(view, system)
+        if pending:
+            log(f"pre-pass reads pending cells at the engine default: {pending}")
+    fill_reviewed_nulls(view, summary_path, period=PERIOD, system=system)
+
+
+def _acs_engine_aca_tax_units(
+    view, target_tables, *, summary_path: Path, hh_chunk: int
+) -> pd.DataFrame:
+    """The fiscal lane's ACA tax-unit table over a pre-pass view (#1720).
+
+    The ACA stage calls this on the donor households, then on the ACS
+    households, as :func:`_acs_engine_values` serves the SSI and Medicaid
+    stage: the same in-place contract, then the fiscal lane's own batched
+    ``_aca_source_tax_unit_table_batched`` in chunks of ``hh_chunk``
+    households, one chunk's simulation at a time, with the same refusal of
+    population aggregates on every view.
+    """
+
+    import build_us_fiscal_refresh_release as release_tool
+    from policyengine_us import Microsimulation
+
+    started = time.time()
+    _prepass_view_contract(view, summary_path=summary_path)
+    table = release_tool._aca_source_tax_unit_table_batched(
+        view,
+        target_tables,
+        microsimulation_cls=Microsimulation,
+        maximum_microsim_batch_size=hh_chunk,
+        refuse_population_aggregates=True,
+    )
+    gc.collect()
+    log(
+        f"Engine pre-pass ACA tax units: {len(table):,} tax units "
+        f"({time.time() - started:.1f}s, peak RSS {rss():.2f}GB)"
+    )
+    return table
 
 
 def _with_local_ssi_medicaid_take_up(
@@ -2908,6 +3328,163 @@ def _with_recorded_ssi_medicaid_take_up(frame, receipt: dict, path: Path):
         ) from exc
 
 
+def _with_local_aca_take_up(
+    frame, *, seed: int, targets: dict, summary_path: Path, hh_chunk: int
+):
+    """Assign ACS-row ACA take-up and the plan ratio, and grade them (#1720).
+
+    Runs after the SSI and Medicaid assignment and before materialize's
+    engine pass, so the state CMS APTC recipient counts select takers among
+    eligible ACS units instead of shrinking their weights. Each ACS target
+    is what the donor rows leave of the fiscal lane's state counts on the
+    pooled weights, measured with one more household-batched engine pass
+    over the donor households, then one over the ACS households.
+
+    The grade is report-only: it goes into the receipt and the diagnostic
+    shadow entry, a failure is logged, and the stage goes on. Only an input
+    the stage cannot run on stops it.
+    """
+
+    started = time.time()
+    try:
+        frame, receipt = with_acs_local_aca_take_up(
+            frame,
+            seed=seed,
+            target_tables=targets["target_tables"],
+            aca_tax_units=lambda view, tables: _acs_engine_aca_tax_units(
+                view, tables, summary_path=summary_path, hh_chunk=hh_chunk
+            ),
+            period=PERIOD,
+        )
+    except ValueError as exc:
+        raise SystemExit(
+            f"ACS local ACA take-up stage failed ({ACS_LOCAL_ACA_TAKE_UP_ISSUE}): {exc}"
+        ) from exc
+    receipt["engine_prepass"].update(
+        stage_wall_s=round(time.time() - started, 1),
+        hh_chunk=hh_chunk,
+        peak_rss_gb=round(rss(), 2),
+    )
+    try:
+        # Report-only: the entry's criticality is diagnostic.
+        gate = shadow_gate(
+            "us_local_aca_take_up_materialize",
+            lambda: acs_local_aca_take_up_signal_gate(frame, receipt=receipt),
+            lambda: EvidenceContext(frame=frame, artifacts={"aca_receipt": receipt}),
+        )
+        grade = {
+            "name": gate.name,
+            "passed": gate.passed,
+            "failures": list(gate.failures),
+        }
+    except Exception as error:  # noqa: BLE001 - the grade never stops the stage
+        grade = {
+            "name": ACS_LOCAL_ACA_TAKE_UP_GATE_NAME,
+            "passed": False,
+            "failures": [f"the grade could not run: {error!r}"],
+        }
+    receipt["gate"] = {**grade, "report_only": True}
+    if not grade["passed"]:
+        log(
+            "WARNING ACS local ACA take-up grade (report-only, "
+            f"{ACS_LOCAL_ACA_TAKE_UP_ISSUE}): " + "; ".join(grade["failures"])
+        )
+    for key in ("take_up", "plan_ratio"):
+        entry = receipt[key]
+        log(f"ACS take-up {entry['column']}: filled {entry['filled_rows']:,} rows")
+    log(
+        "ACS ACA take-up: weighted share of eligible units "
+        f"{receipt['take_up']['weighted_take_up_share_of_eligible']}"
+    )
+    anchor = receipt.get("anchor") or {}
+    thinning = anchor.get("thinning") or {}
+    log(
+        f"ACS ACA anchors: {anchor.get('anchored_tax_units')} kept, "
+        f"{thinning.get('thinned_tax_units')} thinned in "
+        f"{len(thinning.get('thinned_states') or [])} state(s); anchor share "
+        f"of takers {receipt['take_up'].get('anchor_share_of_takers')}"
+    )
+    return frame, receipt
+
+
+def _write_aca_take_up(frame, path: Path) -> str:
+    """Record the ACS tax units' ACA inputs; return the file sha256."""
+
+    assignment = acs_local_aca_take_up_assignment(frame)
+    tax_unit_ids = assignment["tax_unit_id"].to_numpy()
+    if tax_unit_ids.dtype == object:
+        tax_unit_ids = tax_unit_ids.astype(str)
+    take_up, ratio = ACS_LOCAL_ACA_TAKE_UP_COLUMNS
+    with Path(path).open("wb") as handle:
+        np.savez(
+            handle,
+            tax_unit_id=tax_unit_ids,
+            **{
+                take_up: assignment[take_up].to_numpy(dtype=bool),
+                ratio: assignment[ratio].to_numpy(dtype=np.float64),
+            },
+        )
+    return _sha256(path)
+
+
+def _recorded_aca_take_up(identity: dict, checkpoint_dir: Path):
+    """The ACS ACA take-up materialize assigned, or refuse.
+
+    Returns the run-identity receipt and the recorded assignment file. A
+    checkpoint without the receipt, or whose file is missing or changed, was
+    materialized with every eligible ACS tax unit taking up the premium tax
+    credit at the benchmark plan (the engine defaults), or cannot prove
+    what it calibrated against. The receipt's grade is report-only, so its
+    verdict is not required here.
+    """
+
+    receipt = identity.get("acs_local_aca_take_up")
+    recorded = receipt.get("assignment_file") if isinstance(receipt, dict) else None
+    if (
+        not isinstance(receipt, dict)
+        or receipt.get("issue") != ACS_LOCAL_ACA_TAKE_UP_ISSUE
+        or receipt.get("method") != ACS_LOCAL_ACA_TAKE_UP_METHOD
+        or type(receipt.get("seed")) is not int
+        or not isinstance(receipt.get("assigned_sha256"), str)
+        or not isinstance(recorded, dict)
+        or recorded.get("name") != ACS_ACA_TAKE_UP_FILENAME
+        or not isinstance(recorded.get("sha256"), str)
+    ):
+        raise SystemExit(
+            "run_identity.json records no ACS local ACA take-up assignment "
+            f"({ACS_LOCAL_ACA_TAKE_UP_ISSUE}): the checkpoint was materialized "
+            "with every eligible ACS tax unit taking up the premium tax credit "
+            "at the benchmark plan (the engine defaults). Re-run --stage "
+            "materialize."
+        )
+    path = Path(checkpoint_dir) / ACS_ACA_TAKE_UP_FILENAME
+    if not path.is_file() or _sha256(path) != recorded["sha256"]:
+        raise SystemExit(
+            f"The recorded ACS ACA take-up assignment {path} is missing or "
+            f"changed since materialize ({ACS_LOCAL_ACA_TAKE_UP_ISSUE}). Re-run "
+            "--stage materialize."
+        )
+    return receipt, path
+
+
+def _with_recorded_aca_take_up(frame, receipt: dict, path: Path):
+    """Apply the recorded ACS ACA take-up and plan ratio; refuse a mismatch."""
+
+    columns = ("tax_unit_id", *ACS_LOCAL_ACA_TAKE_UP_COLUMNS)
+    try:
+        with np.load(path, allow_pickle=False) as recorded:
+            table = pd.DataFrame({column: recorded[column] for column in columns})
+        return with_recorded_acs_local_aca_take_up(
+            frame, table, assigned_sha256=receipt["assigned_sha256"]
+        )
+    except (KeyError, OSError, ValueError) as exc:
+        raise SystemExit(
+            "The consumer export cannot reproduce the ACS ACA take-up "
+            f"materialize calibrated against ({ACS_LOCAL_ACA_TAKE_UP_ISSUE}): "
+            f"{exc} Re-run --stage materialize against this staging file."
+        ) from exc
+
+
 def _cd_holdout_fraction(args) -> float:
     """The CD holdout fraction this run draws (0 when there is no CD surface)."""
 
@@ -3016,9 +3593,21 @@ def do_materialize(args) -> None:
     _require_local_income_transfer(staging_summary)
     _require_local_ssi_disability(staging_summary)
     _require_local_receipt_anchors(staging_summary)
-    # microcosm#1022: the SSI and Medicaid take-up counts, from the same feed
-    # and compile path, before the staging frame is loaded.
-    ssi_medicaid_targets = acs_local_ssi_medicaid_take_up_targets(args.feed)
+    _require_staging_engine(staging_summary)
+    # microcosm#1661: the donor's REVIEWED_DONOR_LINEAGES entry is required
+    # from calibrate on, not here. Materialize writes nothing the entry
+    # decides, so it can run while the new donor's evidence is reviewed;
+    # calibrate fixes the commit package accepts, so the entry must be in
+    # the checkout before calibrate starts, and finalize checks it again.
+    # microcosm#1022/#1720: the SSI, Medicaid and ACA take-up counts, from
+    # the same feed and compile path, before the staging frame is loaded.
+    # One compile serves both stages.
+    compiled = _compiled_fiscal_registry(args.feed)
+    ssi_medicaid_targets = acs_local_ssi_medicaid_take_up_targets(
+        args.feed, compiled=compiled
+    )
+    aca_targets = acs_local_aca_take_up_targets(args.feed, compiled=compiled)
+    del compiled
     log("hashing staging inputs for the run identity …")
     staging_sha = _sha256(args.staging_h5)
     ladder_sha = _sha256(args.ladder)
@@ -3050,6 +3639,24 @@ def do_materialize(args) -> None:
         ),
     }
     gc.collect()
+    # microcosm#1720: assign the ACS tax units' ACA take-up and plan ratio.
+    # Medicaid eligibility bars the credit and reads SSI receipt, so this
+    # follows the SSI assignment. Recorded for calibrate and the export.
+    frame, aca = _with_local_aca_take_up(
+        frame,
+        seed=args.seed,
+        targets=aca_targets,
+        summary_path=summary_path,
+        hh_chunk=args.hh_chunk,
+    )
+    del aca_targets
+    aca["assignment_file"] = {
+        "name": ACS_ACA_TAKE_UP_FILENAME,
+        "sha256": _write_aca_take_up(
+            frame, args.checkpoint_dir / ACS_ACA_TAKE_UP_FILENAME
+        ),
+    }
+    gc.collect()
 
     started = time.time()
     args.checkpoint_dir.mkdir(parents=True, exist_ok=True)
@@ -3060,8 +3667,18 @@ def do_materialize(args) -> None:
         Path(args.gate_report).unlink(missing_ok=True)
     # microcosm#922: a county with ladder population but no household gets a
     # fixed number of same-PUMA households before any measure is built; the
-    # frame returned carries their rewritten county columns.
-    frame = county_surface.check_support(frame, populations, args)
+    # frame returned carries their rewritten county columns. On a county SOI
+    # surface, a county whose households all store an AGI of 0 gets
+    # households with an AGI too (microcosm#1661), so the AGI comes first.
+    household_agi = (
+        _household_agi(frame, summary_path, period=PERIOD)
+        if _needs_county_soi_support(args, geographies)
+        else None
+    )
+    frame = county_surface.check_support(
+        frame, populations, args, household_agi=household_agi
+    )
+    del household_agi
     materialized = materialize_chunked(
         frame,
         registry.specs,
@@ -3179,6 +3796,7 @@ def do_materialize(args) -> None:
                 "sampling": sampling,
                 "acs_local_take_up": take_up,
                 "acs_local_ssi_medicaid_take_up": ssi_medicaid,
+                "acs_local_aca_take_up": aca,
             },
             indent=2,
         )
@@ -3222,6 +3840,8 @@ def _verify_run_identity(args, *, require: bool = True) -> dict:
                 "--stage materialize first."
             )
         return {}
+    # microcosm#1661: before hashing the staging file or any later work.
+    county_surface.refuse_dropped_soi_rows(identity)
     staging_sha = _sha256(args.staging_h5)
     if staging_sha != identity.get("staging_sha256"):
         raise SystemExit(
@@ -3986,9 +4606,15 @@ def do_calibrate(args) -> None:
     _require_local_income_transfer(staging_summary)
     _require_local_ssi_disability(staging_summary)
     _require_local_receipt_anchors(staging_summary)
+    # microcosm#1661: and a donor of another lineage whose inherited
+    # limitations nobody reviewed. Calibrate fixes the commit package accepts,
+    # so the entry must be in the checkout before the solve starts.
+    _require_reviewed_donor_lineage(staging_summary)
     # microcosm#1022: and a checkpoint without the recorded ACS SSI/Medicaid
     # take-up the export must apply.
     _recorded_ssi_medicaid_take_up(identity, args.checkpoint_dir)
+    # microcosm#1720: likewise the recorded ACS ACA take-up and plan ratio.
+    _recorded_aca_take_up(identity, args.checkpoint_dir)
     _apply_county_solver_profile(args, identity=identity)
     frame, design_weights, registry, roles, matrix = load_checkpoint_surface(
         args.checkpoint_dir, identity
@@ -5117,6 +5743,7 @@ def _write_calibrated_artifact(
     ssi_medicaid, ssi_medicaid_path = _recorded_ssi_medicaid_take_up(
         identity, args.checkpoint_dir
     )
+    aca, aca_path = _recorded_aca_take_up(identity, args.checkpoint_dir)
     staging = _open_staging_for_calibrated_write(
         args.staging_h5, expected_sha256=identity["staging_sha256"]
     )
@@ -5150,6 +5777,8 @@ def _write_calibrated_artifact(
         frame = _with_recorded_ssi_medicaid_take_up(
             frame, ssi_medicaid, ssi_medicaid_path
         )
+        # microcosm#1720: and the ACS ACA take-up and plan ratio, likewise.
+        frame = _with_recorded_aca_take_up(frame, aca, aca_path)
         # microcosm#922: re-apply the county support moves materialize
         # recorded, so the published file carries the county codes
         # calibration saw.
@@ -5175,13 +5804,10 @@ def _write_calibrated_artifact(
                 f"{len(staging_ids)} households."
             )
 
-        # TODO(policyengine-us#9660): the staging ACS rows carry native
-        # weeks_worked (microcosm#1021), but the pinned policyengine-us gives
-        # it a formula_2025, so this projection holds it back as
-        # formula-owned. Once #9660 part A1 deletes that formula and the
-        # pin/ABI lock are bumped, it becomes an input and ships; the donor
-        # rows then need weeks_worked from WKSWORK too
-        # (US_HOURS_WORKED_POOL_EXCLUDED_COLUMNS).
+        # On policyengine-us 2.145.3 weeks_worked is an input
+        # (policyengine-us#9660 part A1), so the projection keeps it: ACS rows
+        # carry native WKWN weeks (microcosm#1021), and donor rows the
+        # national's WKSWORK weeks.
         plans, dropped, fills, live_provenance, live, calibrated_weights, chunk_rows = (
             _streamed_calibrated_tables(
                 args,
@@ -5242,6 +5868,10 @@ def _write_calibrated_artifact(
                 "acs_local_ssi_medicaid_take_up": {
                     "assigned_sha256": ssi_medicaid["assigned_sha256"],
                     "assignment_file": ssi_medicaid["assignment_file"],
+                },
+                "acs_local_aca_take_up": {
+                    "assigned_sha256": aca["assigned_sha256"],
+                    "assignment_file": aca["assignment_file"],
                 },
                 "live_stored_inputs": live_provenance,
                 # The code that wrote these bytes, as read when the stage
@@ -5787,11 +6417,93 @@ def _ess_concentration_limitation(diagnostics: dict) -> dict:
 #: populace-us-2024-spm-20260915 that erased 4,495 PUF-support records. The
 #: fix runs where a national base is built. The ACS staging takes its donor
 #: as a finished H5 and never re-runs it, so a release inherits whatever its
-#: donor carries. The register is empty: every published US national release
-#: predates #1186. Add a donor's build ID only after checking its
+#: donor carries. Add a donor's build ID only after checking its
 #: PUF-support CPS reporters keep their reported benefit; until then the
-#: release discloses the inherited erasure.
-DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE: frozenset[str] = frozenset()
+#: release discloses the inherited erasure. The national built at 12693b9db
+#: (after #1186) was checked on 30 Nov 2026 by #1186's own measure, build-wide
+#: since its H5 marks no PUF-support rows: 83.2% of its weighted people aged 65
+#: and over receive Social Security, against 77.9% CPS-reported and 55.9%
+#: modelled on the erasing default.
+DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE: frozenset[str] = frozenset(
+    {"populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z"}
+)
+
+#: The inherited limitations ``finalize_reviewed_limitations`` writes about
+#: the donor. Each describes the Build O lineage (the certified Build O sparse
+#: release and the enrichments built on it): its aged SSI take-up, its
+#: miscellaneous income loss side, its tip-return count, its 57,240-household
+#: selection and its Social Security erasure.
+BUILD_O_LINEAGE_LIMITATIONS = (
+    "ssi_aged_band_collapse_inherited",
+    "miscellaneous_income_loss_side_donor_defect",
+    "tips_return_count_carrier_deficit_inherited",
+    "donor_sparse_selection_training_set",
+    "social_security_cps_reporters_erased_inherited",
+)
+#: Donor builds outside the Build O lineage, each mapping the
+#: :data:`BUILD_O_LINEAGE_LIMITATIONS` that a review of its own evidence found
+#: to hold for it to the reason that evidence gives; finalize writes that reason
+#: in place of the Build O text, and the other limitations leave its releases'
+#: register (microcosm#1661).
+#:
+#: The national built at 12693b9db, reviewed on 30 Nov 2026: its weighted SSI
+#: recipients aged 65 and over meet SSA's count (2,384,997 against 2,382,142),
+#: it is a dense full-row donor (345,942 households) and its Social Security
+#: is not erased (:data:`DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE`), so those
+#: three limitations drop; the two below hold.
+REVIEWED_DONOR_LINEAGES: Mapping[str, Mapping[str, str]] = MappingProxyType(
+    {
+        "populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z": MappingProxyType(
+            {
+                "miscellaneous_income_loss_side_donor_defect": (
+                    "The donor's miscellaneous_income loss side remains "
+                    "distorted (microcosm#393, open): 1.60M weighted tax units "
+                    "carry a net loss, 5.0 times SOI's 318,839 TY2023 loss "
+                    "returns before aging, and the column nets -$8.85B. The QRF "
+                    "transfer replicates the donor distribution onto the ACS "
+                    "spine."
+                ),
+                "tips_return_count_carrier_deficit_inherited": (
+                    "The donor under-carries tip-return counts: 1.38M weighted "
+                    "tax units carry tips against SOI's 6.04M Form W-2 Box 7 "
+                    "returns (-77.2%), while the tips amount is calibrated "
+                    "($28.29B against $28.28B). Tip columns transfer from the "
+                    "donor, so the deficit rides this artifact too."
+                ),
+            }
+        ),
+    }
+)
+#: A national build published into a build folder of these releases (since
+#: microcosm#1570 and #1585 item 11) is not of the Build O lineage, so a
+#: staging from one is refused until it has a :data:`REVIEWED_DONOR_LINEAGES`
+#: entry.
+_REVIEWED_LINEAGE_DONOR_RELEASES = frozenset(
+    {US_NATIONAL_RELEASE_ID, US_EVIDENCE_RELEASE_ID}
+)
+
+
+def _require_reviewed_donor_lineage(staging_summary: dict) -> None:
+    """Refuse a national donor whose inherited limitations nobody reviewed.
+
+    A release's register says what its donor carries. Without this, a donor
+    of another lineage would publish the Build O lineage's limitations as its
+    own (microcosm#1661).
+    """
+
+    donor = (staging_summary.get("base") or {}).get("donor_release") or {}
+    if donor.get("release") not in _REVIEWED_LINEAGE_DONOR_RELEASES:
+        return
+    build = _donor_build_id(donor)
+    if build not in REVIEWED_DONOR_LINEAGES:
+        raise SystemExit(
+            f"The staging's donor is national build {build!r} of "
+            f"{donor.get('release')!r}, which is not of the Build O lineage "
+            "that the release's inherited limitations "
+            f"({', '.join(BUILD_O_LINEAGE_LIMITATIONS)}) describe. Review each "
+            "against the donor's own evidence and add the build to "
+            "REVIEWED_DONOR_LINEAGES with those that hold (microcosm#1661)."
+        )
 
 
 def _donor_build_id(donor_release: dict) -> str | None:
@@ -5998,20 +6710,25 @@ def finalize_reviewed_limitations(
                 "FS anchor, acs_snap_receipt_anchor), Medicare take-up is "
                 "native ACS HINS3 and Head Start take-up a keyed draw at the "
                 "donor spine's share among ages 3-5 "
-                "(acs_engine_free_default_fills), and SSI and Medicaid "
-                "take-up are assigned after an engine pre-pass "
-                "(acs_local_ssi_medicaid_take_up). The other runtime-owned "
-                "takes_up_* flags (EITC, ACA, Early Head Start and the rest) "
-                "are neither transferred nor seeded on ACS rows, so they ship "
-                "at the engine default, universal take-up; the reviewed-fill "
-                "consumer register records their known biases "
-                "(acs_reviewed_default_fill_consumers). The QA "
+                "(acs_engine_free_default_fills), SSI and Medicaid take-up "
+                "are assigned after an engine pre-pass "
+                "(acs_local_ssi_medicaid_take_up), and ACA take-up with the "
+                "Marketplace plan ratio after one more "
+                f"(acs_local_aca_take_up, {ACS_LOCAL_ACA_TAKE_UP_ISSUE}). EITC "
+                "take-up is the take-up contract's seeded draw by number of "
+                "qualifying children (microcosm#1675), and WIC take-up the "
+                "national generator's draw, made in staging (microcosm#1154). "
+                "The other runtime-owned takes_up_* flags (Early Head Start, "
+                "CHIP and the rest) are neither transferred nor seeded on ACS "
+                "rows, so they ship at the engine default, universal take-up; "
+                "the reviewed-fill consumer register records their known "
+                "biases (acs_reviewed_default_fill_consumers). The QA "
                 "probe's SNAP take-up table is a December-eligible snapshot "
                 "(unit- and person-weighted), informational and never "
                 "graded; it is not the FNS fiscal-year participation rate, "
                 "which is among eligible people over a federal fiscal year."
             ),
-            "treatment": "Tracked via microcosm#1022.",
+            "treatment": f"Tracked via {ACS_LOCAL_ACA_TAKE_UP_ISSUE}.",
             "calibration_blocker": False,
         },
         {
@@ -6034,8 +6751,9 @@ def finalize_reviewed_limitations(
                 "receives_housing_assistance copies the transferred "
                 "takes_up_housing_assistance_if_eligible (equal on the donor by "
                 "construction) and is False in TYPEHUGQ 2/3 group quarters, "
-                "whose transferred take-up flag is the open transfer-side fix "
-                "microcosm#975. takes_up_medicare_if_eligible is ACS HINS3 == 1 "
+                "where staging also sets the transferred take-up flag False "
+                "(microcosm#975; reviewed limitation acs_local_staged_inputs). "
+                "takes_up_medicare_if_eligible is ACS HINS3 == 1 "
                 "(coverage at interview), as the donor maps ASEC MCARE == 1; a "
                 "blank or invalid HINS3 reads as not covered. "
                 "takes_up_head_start_if_eligible is True for a person aged 3-5 "
@@ -6081,21 +6799,24 @@ def finalize_reviewed_limitations(
                 "at home and available to the household, long-term leased and "
                 "employer-provided ones included, while the donor's SIPP "
                 "TVEH_NUM and the engine count vehicles owned. policyengine-us "
-                "2.2.1 reads the owned count on its own in San Francisco CAAP's "
-                "one-vehicle limit for a single person "
+                "2.145.3 reads the owned count on its own only in San "
+                "Francisco CAAP's one-vehicle limit for a single person "
                 "(ca_sf_caap_vehicle_eligible), Los Angeles General Relief's "
                 "vehicle cap (la_general_relief_motor_vehicle_value_eligible) "
                 "and lives_in_vehicle, which Los Angeles and Marin General "
                 "Relief read, so VEH as the owned count would deny a single San "
-                "Francisco applicant who leases two cars and owns none. The "
-                "engine has no vehicles-available input, so VEH is recorded in "
+                "Francisco applicant who leases two cars and owns none. Its "
+                "other readers only scale exemptions of the value by the count "
+                "or average the value over it, which the zero value leaves at "
+                "zero. The engine has no vehicles-available input, so VEH is "
+                "recorded in "
                 "the take-up receipt as availability only. A zero count always "
                 "passes the San Francisco CAAP and Los Angeles General Relief "
                 "count caps, so they overstate eligibility for households that "
                 "own more vehicles than the cap, the same direction as the zero "
                 "value; lives_in_vehicle is never true on ACS rows, which only "
                 "picks Los Angeles's value limit and Marin's vehicle exemption, "
-                "both applied to the zero value. In policyengine-us 2.2.1 the "
+                "both applied to the zero value. In policyengine-us 2.145.3 the "
                 "value's only SNAP consumer is Texas's broad-based categorical "
                 "eligibility asset test (meets_tanf_non_cash_asset_test), which "
                 "counts vehicle value above $22,500 for the first vehicle and "
@@ -6163,16 +6884,16 @@ def finalize_reviewed_limitations(
                 "arriving (arrival in 2014 and status in 2023 gives 10 "
                 "modeled years in 2024, against one qualifying year; "
                 "policyengine-us#9658). That affects the policyengine-us "
-                "2.2.1 tests that read the clock: Medicaid (CHIP follows "
-                "it) and Washington TANF read it against a five-year bar, "
-                "so the long clock can clear the bar early; Washington RCA "
-                "reads it as a window that closes (years_since_us_entry < "
-                "window_years), so the long clock can wrongly exclude a "
-                "recently qualified person from RCA. Under the statute the "
-                "SNAP five-year bar also runs from entry with qualified "
-                "status, but the pinned engine's federal SNAP status test "
-                "reads the status, not this clock, so any SNAP effect is "
-                "indirect. The receipt "
+                "2.145.3 tests that read the clock. SNAP's qualified-alien "
+                "waiting period, the federal Medicaid and CHIP "
+                "immigration-status tests, Medicare Part B for permanent "
+                "residents, Washington TANF, Missouri and New Hampshire SSP, "
+                "Nevada LIHEAP and Utah HEAT read it against a bar, five years "
+                "for SNAP and Medicaid, so the long clock can clear the bar "
+                "early; Washington RCA reads it as a window that closes "
+                "(years_since_us_entry < window_years), so the long clock can "
+                "wrongly exclude a recently qualified person from RCA. The "
+                "receipt "
                 "reports the size of the affected group under each lag of "
                 "one to ten, 15 and 20 years; the real-data check is "
                 "microcosm#1093."
@@ -6203,10 +6924,11 @@ def finalize_reviewed_limitations(
                 "definition), and is_blind is DEYE == 1. An item below its "
                 "minimum question age (5 for DPHY/DREM/DDRS, 15 for DOUT) is "
                 "blank and reads as no difficulty. Native ACS weeks_worked "
-                "(WKWN, under the WKHP universe rules) is carried on the "
-                "staging ACS spine only: the pinned policyengine-us gives "
-                "weeks_worked a formula_2025, so the export holds it back as "
-                f"formula-owned until {WEEKS_WORKED_EXPORT_BLOCKER}. is_veteran "
+                "(WKWN, under the WKHP universe rules) is exported on ACS "
+                "rows: on policyengine-us 2.145.3 it is an input "
+                f"({WEEKS_WORKED_INPUT_CHANGE}). Its blank cells, persons "
+                "under 16 among them, take the reviewed fill 0, the value the "
+                "donor gives its own not-in-universe rows. is_veteran "
                 "(ACS MIL == 2) is not exported because policyengine-us "
                 "computes it from veterans_benefits for every year; "
                 "is_incapable_of_self_care stays on the ASEC transfer."
@@ -6340,7 +7062,7 @@ def finalize_reviewed_limitations(
                 "probability residual / anchored eligible weight on a keyed "
                 "draw, and the state's excess is recorded. The treatment is "
                 "state-level because the CMS counts carry no child/adult "
-                "split; policyengine-us 2.2.1 keeps CHIP take-up separate "
+                "split; policyengine-us 2.145.3 keeps CHIP take-up separate "
                 "and CHIP eligibility exclusive of Medicaid eligibility. "
                 "Draws are keyed on acs_2024_1yr:SERIALNO:SPORDER and the "
                 "build seed. The targets bind the pre-calibration frame; the "
@@ -6361,6 +7083,73 @@ def finalize_reviewed_limitations(
                 "Medicaid states and every shortfall and excess are "
                 "reported, not failed. The consumer export applies the "
                 "recorded assignment and must reproduce its digest."
+            ),
+            "calibration_blocker": False,
+        },
+        {
+            "id": "acs_local_aca_take_up",
+            "status": "reviewed_modeling_decision",
+            "affected_spines": ["acs_2024_1yr"],
+            "columns": list(ACS_LOCAL_ACA_TAKE_UP_COLUMNS),
+            "reason": (
+                "ACS tax units get takes_up_aca_if_eligible and "
+                "selected_marketplace_plan_benchmark_ratio from the fiscal "
+                "lane's own aca_marketplace_inputs manifest stage at "
+                f"materialize ({ACS_LOCAL_ACA_TAKE_UP_ISSUE}), after one more "
+                "household-batched engine pre-pass over the donor households "
+                "and then the ACS households, with the ACS rows' SSI take-up "
+                "assigned: Medicaid eligibility bars the credit and reads SSI "
+                "receipt. Each state target is the residual of the stage's "
+                "count (the CMS 2024 APTC recipients) after the donor rows' "
+                "contribution on the pooled weights, floored at zero. As on "
+                "the donor since microcosm#1905 (decision d3800), each "
+                "unit's keyed draw is divided by the propensity of its state "
+                "and CMS 2024 OEP FPL band (from its aca_magi_fraction), "
+                "computed against the residual after the kept anchors, so "
+                "the takers follow the state's FPL-band mix, and the CMS "
+                "APTC recipient residual binds; the stage reads no IRS SOI "
+                "premium tax credit table. R2's solve fits no state ACA row: "
+                "the CMS 2024 rows supersede the state SOI premium tax "
+                "credit returns and amounts (TY2022), as in the national "
+                "build, and this lane's target families omit cms_aca "
+                "(microcosm#1994), so the weights can move the takers away "
+                "from the stage's CMS 2024 count. The anchor is "
+                "the manifest stage's own column, "
+                "reported_has_subsidized_marketplace_health_coverage_at_interview, "
+                "which staging writes on ACS persons from the PUMS subsidy "
+                "item HIMRKS; it reads False where absent, the fiscal lane's "
+                "rule. Where a state's anchors weigh more than its residual "
+                "recipient count, each stays anchored with probability residual "
+                "/ anchored weight on its own keyed draw "
+                "(acs_local_aca_subsidized_anchor_keep), the Medicaid stage's "
+                "HINS4 rule in the shared microcosm.build.anchor_thinning; a "
+                "unit not kept is an ordinary non-anchor. The draw meets the "
+                "residual in expectation only, and the kept anchors' excess "
+                "over each table is recorded. "
+                "The plan ratio is (premium + credit) / SLCSP for takers, "
+                "clipped to 0.5-1.5, and 1.0 otherwise; the feed carries no "
+                "bronze count, so the ratio is not calibrated, as on the "
+                "donor. Draws are keyed on acs_2024_1yr:SERIALNO and the "
+                "unit's lowest SPORDER, with the build seed. The eligible pool "
+                "reads the employer coverage staging writes from ACS HINS1 "
+                "and the direct-purchase flags it bounds with HINS2 (reviewed "
+                "limitation acs_local_staged_inputs), and the targets bind "
+                "the pre-calibration frame."
+            ),
+            "treatment": (
+                "Graded by acs_local_aca_take_up_signal at materialize, "
+                "report-only: the grade and its diagnostic shadow entry "
+                "(us_local_aca_take_up_materialize) are recorded and "
+                "materialize never stops on them. The receipt records each "
+                "table's state residuals, ACS capacity and delivery, every "
+                "shortfall and donor excess, each state's anchored weight, "
+                "keep probability and thinned rows, the share of ACS takers "
+                "that are anchors, the people per taker unit of each set of "
+                "rows (microcosm#168) and the ACS takers' FPL-band mix against "
+                "the CMS 2024 OEP shares (microcosm#232). A thinned state is "
+                "reported, not graded against the tolerance. The consumer "
+                "export applies the recorded "
+                "assignment and must reproduce its digest."
             ),
             "calibration_blocker": False,
         },
@@ -6429,6 +7218,115 @@ def finalize_reviewed_limitations(
                 "ACS rows hold. The "
                 "weighted FS == 1 share of ACS housing units is reported "
                 "against the 2023 ACS figure (12.2%), not graded."
+            ),
+            "calibration_blocker": False,
+        },
+        {
+            "id": "acs_local_staged_inputs",
+            "status": "reviewed_modeling_decision",
+            "affected_spines": ["acs_2024_1yr"],
+            "columns": [
+                *ACS_LOCAL_STATUS_INPUTS_COLUMNS,
+                *ACS_LOCAL_SE_HEALTH_PREMIUM_COLUMNS,
+                *ACS_LOCAL_WEEKS_DEFERRALS_COLUMNS,
+                ACS_LOCAL_VOLUNTARY_FILING_COLUMN,
+                "takes_up_housing_assistance_if_eligible",
+                *ACS_LOCAL_COVERAGE_ANCHOR_COLUMNS,
+            ],
+            "reason": (
+                "Staging writes these inputs on ACS rows from ACS items or the "
+                "donor's own rules instead of leaving the engine default "
+                f"({ACS_LOCAL_STATUS_INPUTS_ISSUE}). is_separated and "
+                "is_surviving_spouse follow the donor's relationship_inputs "
+                "rule on the ACS rows' A_MARITL (ACS MAR 4, separated, and MAR "
+                "2, widowed; as on the donor, widowed is wider than the "
+                "surviving-spouse tax status). policyengine-us's "
+                "surviving_spouse_eligible does not check that the spouse died "
+                "in one of the two prior tax years (IRC section 2(a)), so on "
+                "both spines every widowed, unmarried tax unit head with a "
+                "child dependent files as a surviving spouse, with the joint "
+                "brackets and standard deduction, not as a head of household. "
+                "policyengine-us#10059 tracks the missing window: the engine "
+                "has no input for when the spouse died. On ACS rows, MARHW "
+                "(widowed in the past 12 months) could feed one, though it "
+                "overlaps the window only in part. "
+                "is_military is ACS MIL == 1, now "
+                "on active duty, and MIL's blank under 17 reads False; the "
+                "donor reads a military occupation (POCCU2 52), which on ACS "
+                "rows would also mark a veteran whose last job was military. "
+                "has_never_worked, is_computer_scientist, is_farmer_fisher and "
+                "is_executive_administrative_professional follow the donor's "
+                "org_wages rule on the native detailed_occupation_recode. "
+                "is_self_employed and health_insurance_premiums come from the "
+                "donor's own attribution (attribute_us_se_health_premiums), run "
+                "on the ACS rows after the shared transfer: the flag marks "
+                "positive Schedule C income (SEMP plus the transferred SSTB "
+                "leaf), not ACS COW 6 or 7, and the premium is the transferred "
+                "non-Part-B premium of a flagged person under 65 with no Social "
+                "Security disability and no employer coverage. The ACS rows' "
+                "MAGI is then final before materialize assigns Medicaid take-up; "
+                "the national build applies the attribution in another order "
+                "(microcosm#1689). weeks_unemployed and the traditional and "
+                "Roth 401(k) and Roth IRA deferrals come from a separate local "
+                "QRF pass on the donor's ASEC observation role (measured "
+                "LKWEEKS, and RETCB_VAL split by the archived shares), run after "
+                "the shared transfer so the weeks read its "
+                "unemployment_compensation, with the donor's own "
+                "post-processing: weeks 0 without UC, 401(k) deferrals 0 "
+                "without wages. The shared plan keeps the traditional IRA and "
+                "self-employed pension leaves. The deferrals lower the ACS rows' "
+                "AGI. would_file_taxes_voluntarily (tax unit) comes from the "
+                "donor release's own SIPP model (voluntary_filing: the weighted "
+                "QRF on the pinned full SIPP 2023 file's December filing "
+                "answers), run on the ACS tax units with tax-unit wages, the "
+                "head's age and sex, JOINT filing status and the household's "
+                "persons under 18 as predictors; it reads the file staging "
+                "already verifies for the SSI disability model. Last, staging "
+                "sets the transferred takes_up_housing_assistance_if_eligible "
+                "False on every group-quarters SPM unit (TYPEHUGQ 2/3), which "
+                "has no housing unit (microcosm#975): a lane-own step after "
+                "the shared transfer, whose plan is unchanged, rather than the "
+                "structural policy inside the shared transfer that "
+                "microcosm#975 proposed. has_esi is ACS HINS1 == 1 (employer "
+                "or union coverage, current or former, own or a family "
+                "member's, at interview; the donor reads ASEC NOW_GRP), written "
+                "over the shared transfer's draw after every transfer, so no "
+                "other draw moves, and before the self-employed premium "
+                "attribution reads it. HINS2 (any direct purchase) sets both "
+                "direct-purchase flags False where it is 2; where it is 1 the "
+                "draws stand unless both are False, and then one keyed draw "
+                "picks the type at the donor ASEC role's shares among direct "
+                "purchasers by age band, except that HIMRKS (Subsidized "
+                "Marketplace Coverage) code 1, direct purchase with a premium "
+                "subsidy, sets the Marketplace flag True (ruled 25 Nov 2026). "
+                "Staging also writes the ACA stage's anchor column, "
+                "reported_has_subsidized_marketplace_health_coverage_at_"
+                "interview, on ACS rows: True where HINS2 is 1 and HIMRKS is 1 "
+                "(ruled 25 Nov 2026), Census-allocated values included. The "
+                "donor reads no such item, so donor rows carry the column "
+                "missing; the ACA stage reads it on ACS rows only."
+            ),
+            "treatment": (
+                "Written at staging only in missing ACS cells, except the "
+                "group-quarters housing take-up flag and the three coverage "
+                "flags, which override the shared transfer's draws; donor rows "
+                "keep the donor release's values. The staging summary's "
+                "receipts record each rule, its "
+                "source columns and the filled and true rows "
+                "(acs_local_status_inputs: also the agreement of is_military "
+                "with POCCU2 52 and ESR 4 or 5; acs_local_se_health_premiums: "
+                "also the premiums the Medicare proxy and employer coverage "
+                "withheld, and the agreement of the flag with COW 6 or 7; "
+                "acs_local_weeks_deferrals: the donor's ASEC coverage and the "
+                "post-processing counts; acs_local_voluntary_filing: the SIPP "
+                "identity and the ACS and donor true shares; "
+                "acs_local_group_quarters_housing: the units turned False by "
+                "TYPEHUGQ; acs_local_coverage_anchors: the agreement of each "
+                "native value with the draw it replaces and the donor's type "
+                "shares). Recorded, not graded. A null in any column that "
+                "replaced an engine default stops materialize "
+                "(NEVER_DEFAULT_FILLED), so a staging run from before them is "
+                "refused there."
             ),
             "calibration_blocker": False,
         },
@@ -6531,6 +7429,16 @@ def finalize_reviewed_limitations(
     withheld_partner = _withheld_partner_flag_limitation(staging_summary)
     if withheld_partner is not None:
         limitations.append(withheld_partner)
+    # A donor outside the Build O lineage keeps only the inherited
+    # limitations its review found to hold, each with the reason its own
+    # evidence gives rather than the Build O text (microcosm#1661).
+    reviewed = REVIEWED_DONOR_LINEAGES.get(_donor_build_id(donor_release))
+    if reviewed is not None:
+        limitations = [
+            {**item, "reason": reviewed[item["id"]]} if item["id"] in reviewed else item
+            for item in limitations
+            if item["id"] not in BUILD_O_LINEAGE_LIMITATIONS or item["id"] in reviewed
+        ]
     deduped: dict[str, dict] = {}
     for limitation in limitations:
         deduped[limitation["id"]] = limitation
@@ -7248,6 +8156,32 @@ REVIEWED_FILL_MANIFESTS = (
 )
 
 
+def _require_staging_engine(
+    staging_summary: dict, *, installed: str | None = None
+) -> None:
+    """Refuse a staging run made on another policyengine-us than this one.
+
+    Staging audits the nulls of every input its own engine defines
+    (``reviewed_engine_input_nulls``), so on another engine the fill step
+    meets inputs that audit never listed, hours into materialize, and package
+    refuses the columns that engine retired. A staging summary that records
+    no engine predates the record, so it is refused too: re-run staging on
+    this engine. ``installed`` defaults to the installed policyengine-us (the
+    reviewed-fill pre-check passes its own).
+    """
+
+    recorded = (staging_summary.get("engine_versions") or {}).get("policyengine_us")
+    if installed is None:
+        installed = _installed_engine_version()
+    if recorded != installed:
+        raise SystemExit(
+            f"The staging summary records policyengine-us {recorded!r} and this "
+            f"release runs {installed!r}. Staging audits the nulls of the "
+            "inputs its own engine defines, so re-run staging on this engine "
+            "(the summary's engine_versions)."
+        )
+
+
 def _installed_engine_version() -> str:
     try:
         from importlib.metadata import version
@@ -7422,6 +8356,64 @@ _SELF_EMPLOYMENT_DOUBLE_COUNT_DETAILS = (
 )
 
 
+#: The lane's verdict on the ESI employer premium (microcosm#454), in the
+#: gate report finalize writes and package requires.
+ESI_PREMIUM_GATE_NAMES = ("esi_premiums_signal", "esi_premiums_anchor")
+
+
+def _esi_premium_gate_entry(gate, *, artifact_sha256: str, enforced: bool) -> dict:
+    """One ESI premium verdict, bound to the artifact bytes it graded."""
+
+    payload = acs_local_esi_premium_gate_payload(gate)
+    return {
+        "passed": payload["passed"],
+        "failures": payload["failures"],
+        "detail": payload["details"],
+        "artifact_sha256": artifact_sha256,
+        "enforced": enforced,
+    }
+
+
+def _require_esi_premium_gates(gates, *, h5_sha: str, allow_gaps: bool) -> None:
+    """Refuse to package without the lane's ESI premium verdict on these bytes.
+
+    Without ``--allow-esi-premium-gaps`` both gates must be present, passing
+    and bound to the bytes being packaged, the check every other finalize
+    gate gets (:func:`_require_bound_finalize_gate`). With it, each gate must
+    still carry a boolean verdict bound to these bytes: a report finalized
+    before the gates existed carries neither and is always refused. A red
+    gate then packages only as the waiver finalize recorded (``enforced:
+    false``), so the shipped report says the waiver was taken; a red gate
+    finalize enforced is refused, whatever this stage's flag says.
+    """
+
+    for name in ESI_PREMIUM_GATE_NAMES:
+        if not allow_gaps:
+            _require_bound_finalize_gate(gates, name, h5_sha)
+            continue
+        gate = gates.get(name) if isinstance(gates, dict) else None
+        if not isinstance(gate, dict) or not isinstance(gate.get("passed"), bool):
+            raise SystemExit(
+                f"The finalize gate report carries no {name} verdict "
+                "(microcosm#454); an old simulation_ready summary is "
+                "insufficient. Re-run --stage finalize."
+            )
+        if gate.get("artifact_sha256") != h5_sha:
+            raise SystemExit(
+                f"The {name} gate is missing its artifact binding or certifies "
+                "different H5 bytes. Re-run --stage finalize against the "
+                "current artifact."
+            )
+        if not gate["passed"] and gate.get("enforced") is not False:
+            raise SystemExit(
+                f"The {name} gate is red and finalize did not record a waiver "
+                "for it (enforced is not false), so the report would ship a "
+                "red verdict marked enforced. --allow-esi-premium-gaps at "
+                "package admits only a waiver finalize recorded: re-run --stage "
+                "finalize with --allow-esi-premium-gaps."
+            )
+
+
 def do_finalize(args) -> None:
     from microcosm.build.us_runtime.hours_worked import (
         US_HOURS_WORKED_POOL_OUTPUT_COLUMNS,
@@ -7434,6 +8426,7 @@ def do_finalize(args) -> None:
     from microcosm.calibrate import TargetRegistry
 
     staging_summary = _load_json(_staging_summary_path(args))
+    _require_reviewed_donor_lineage(staging_summary)
     diagnostics = _load_json(args.checkpoint_dir / "calibration_summary.json")
     if not diagnostics:
         raise SystemExit(
@@ -7561,7 +8554,8 @@ def do_finalize(args) -> None:
     # microcosm#1021: refuse ACS disability flags that are missing, constant,
     # or not the native ACS difficulty items on the packaged bytes, or a
     # staging receipt that shows them imputed. weeks_worked is graded at
-    # staging only: the export holds it back until policyengine-us#9660.
+    # staging, where its blanks are the ACS universe's; the packaged file
+    # carries it with the reviewed fill in those cells.
     work_disability_gate = shadow_gate(
         "us_local_work_disability",
         lambda frame=frame: acs_local_work_disability_signal_gate(
@@ -7643,6 +8637,24 @@ def do_finalize(args) -> None:
                     "acs_local_receipt_anchors"
                 )
             },
+        ),
+    )
+    # microcosm#454: the lane's own verdict on the ESI employer premium, on
+    # the calibrated bytes. The donor rows get the MEPS-IC recomputation, the
+    # ACS rows are compared with them, and the anchor-universe total is held
+    # to the stage's national anchor at the calibrated weights.
+    esi_signal_gate = _shadow_local_frame_gate(
+        "us_local_esi_premiums_signal",
+        lambda frame=frame: acs_local_esi_premium_signal_gate(frame),
+        frame,
+    )
+    esi_anchor_gate = shadow_gate(
+        "us_local_esi_premiums_anchor",
+        lambda frame=frame: acs_local_esi_premium_anchor_gate(
+            frame, time_period=PERIOD
+        ),
+        lambda frame=frame: EvidenceContext(
+            frame=frame, artifacts={"time_period": PERIOD}
         ),
     )
     del frame
@@ -7813,17 +8825,35 @@ def do_finalize(args) -> None:
             ),
             "detail": diagnostics.get("weight_origin"),
         },
+        "esi_premiums_signal": _esi_premium_gate_entry(
+            esi_signal_gate,
+            artifact_sha256=hours_artifact_sha,
+            enforced=not args.allow_esi_premium_gaps,
+        ),
+        "esi_premiums_anchor": _esi_premium_gate_entry(
+            esi_anchor_gate,
+            artifact_sha256=hours_artifact_sha,
+            enforced=not args.allow_esi_premium_gaps,
+        ),
         "input_coverage": {
-            # Enforced upstream: the staging driver's donor-coverage gate
-            # hard-fails before transfer, so reaching finalize means it held.
-            "passed": True,
+            # The donor's own coverage is enforced upstream: the staging
+            # driver's donor-coverage gate hard-fails before transfer, so
+            # reaching finalize means it held. That says nothing about a
+            # required input on the ACS spine, so the one this lane produces
+            # there from a stage output, the ESI employer premium, is graded
+            # on this artifact by the two gates above (microcosm#454).
+            "passed": bool(esi_signal_gate.passed and esi_anchor_gate.passed),
             "binds": "donor_certified_release",
+            "graded_on_artifact": list(ESI_PREMIUM_GATE_NAMES),
             "note": (
                 "Input coverage is enforced on the certified donor release "
                 "before transfer; the ACS spine inherits required inputs via "
-                "QRF transfer. ACS native GQ-housing / source-universe nulls "
-                "are reviewed_limitations (calibration_blocker: false) and "
-                "are NOT re-imposed on the ACS spine. Take-up draws are not "
+                "QRF transfer. The ESI employer premium (microcosm#454) is "
+                "also graded on the calibrated artifact: esi_premiums_signal "
+                "and esi_premiums_anchor. ACS native GQ-housing / "
+                "source-universe nulls are reviewed_limitations "
+                "(calibration_blocker: false) and are NOT re-imposed on the "
+                "ACS spine. Take-up draws are not "
                 "transferred: ACS SNAP/TANF take-up is seeded by this tool "
                 "and gated by acs_local_take_up_signal (microcosm#1019). The "
                 "same stage fills the ACS rows' discretionary ABAWD exemption "
@@ -7851,8 +8881,8 @@ def do_finalize(args) -> None:
                 "row, gated by acs_local_work_disability_signal "
                 "(microcosm#1021; reviewed limitation "
                 "acs_work_disability_inputs). Native ACS weeks_worked is "
-                "staged but held back from the export until "
-                f"{WEEKS_WORKED_EXPORT_BLOCKER}. ACS child support "
+                "exported: on policyengine-us 2.145.3 it is an input "
+                f"({WEEKS_WORKED_INPUT_CHANGE}). ACS child support "
                 "received/paid, workers' compensation, disability benefits "
                 "and 401(k)/403(b)/SEP/Keogh/Roth-IRA distributions come from "
                 "a separate local QRF pass on the donor's ASEC observation "
@@ -7978,6 +9008,12 @@ def do_finalize(args) -> None:
         hard_failures.append(DISTRICT_ESS_GATE)
     if block_location_gate is not None and not block_location_gate.passed:
         hard_failures.append("us_block_location_gate")
+    # microcosm#454: --allow-esi-premium-gaps records a red ESI premium gate
+    # without failing a diagnostic build; the gate entries keep what was red.
+    if not args.allow_esi_premium_gaps:
+        hard_failures += [
+            name for name in ESI_PREMIUM_GATE_NAMES if not gates[name]["passed"]
+        ]
     updated_summary = dict(staging_summary)
     updated_summary.update(
         {
@@ -7998,7 +9034,7 @@ def do_finalize(args) -> None:
         "reviewed_limitations": limitations,
         "generated_at": datetime.now(UTC).isoformat(),
     }
-    args.gate_report.write_text(json.dumps(gate_report, indent=2))
+    _write_gate_report(args, gate_report)
     if hard_failures:
         raise SystemExit(
             f"finalize: hard gate failure(s): {hard_failures} — see {args.gate_report}."
@@ -8267,7 +9303,7 @@ def do_package(
             "calibration_summary.json has no valid calibration_diagnostics status; "
             "run --stage calibrate with the current builder."
         )
-    gate_report = _load_json(args.gate_report)
+    gate_report = _load_gate_report(args)
     staging_summary = _load_json(_staging_summary_path(args))
     final_summary = _load_json(args.out_summary)
     held_back = _load_json(args.checkpoint_dir / "held_back_columns.json")
@@ -8348,6 +9384,14 @@ def do_package(
         out_h5=calibrated_h5,
         out_h5_sha256=h5_sha,
         stage="package",
+    )
+    # microcosm#454: the lane's verdict on the ESI employer premium must be
+    # in the report and bound to these bytes. A refusal leaves no release
+    # directory behind.
+    _require_esi_premium_gates(
+        gate_report.get("gates"),
+        h5_sha=h5_sha,
+        allow_gaps=args.allow_esi_premium_gaps,
     )
 
     code = _repo_code_identity(args.allow_dirty)
@@ -8571,10 +9615,9 @@ def do_package(
     donor_release = (staging_summary.get("base") or {}).get("donor_release")
     refresh_recipe = {
         "note": (
-            "When the next certified default publishes (e.g. the microcosm#508 "
-            "SSI fix -> O-2), refresh this artifact by re-running the chain "
-            "against the new certified release H5; everything else is "
-            "unchanged."
+            "When the next certified national release publishes, refresh this "
+            "artifact by re-running the chain against its H5; everything else "
+            "is unchanged."
         ),
         "staging": staging_refresh_recipe(staging_summary),
         "release": release_refresh_recipe(
@@ -9180,6 +10223,22 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--allow-dirty", action="store_true")
     parser.add_argument(
+        "--allow-esi-premium-gaps",
+        action="store_true",
+        help=(
+            "Diagnostic escape hatch (microcosm#454): record the ESI premium "
+            "gates on the calibrated artifact -- "
+            "employer_sponsored_insurance_premiums absent, zero-mass, missing "
+            "on the ACS spine, missing its raw ASEC coverage columns, or off "
+            "the stage's national anchor -- without failing finalize or "
+            "package (for example on a staging H5 built from a donor that "
+            "predates the meps_esi_premiums stage). The failures are still "
+            "written to the gate report. Package takes a red gate only as the "
+            "waiver finalize recorded, so finalize needs the flag too. Release "
+            "builds must leave this unset."
+        ),
+    )
+    parser.add_argument(
         "--allow-partial-geography",
         action="store_true",
         help=(
@@ -9387,7 +10446,282 @@ def _local_stage_observations(args, stage: str) -> Path:
     return _local_gate_shadow_directory(args) / f"{stage}.observations.json"
 
 
-def _local_gate_shadow(args, directory: Path) -> GateBatteryShadow:
+#: The --allow-* flags that waive one of this scope's entries today, by
+#: argparse destination: (destination, flag, stage, entry ids), where the
+#: stage is the one that evaluates those entries. The shadow records them by
+#: entry id; the battery evaluates every entry as if unwaived. The stages may
+#: run as separate processes with different flags, so an entry's waiver is
+#: the one its own stage ran with (:func:`_recorded_local_gate_waivers`).
+_LOCAL_GATE_WAIVERS: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
+    (
+        "allow_esi_premium_gaps",
+        "--allow-esi-premium-gaps",
+        "finalize",
+        ("us_local_esi_premiums_signal", "us_local_esi_premiums_anchor"),
+    ),
+)
+
+
+def _local_gate_waivers(args, *, stage: str | None = None) -> dict[str, list[str]]:
+    """The waivers these flags apply, by entry id.
+
+    With ``stage``, only to the entries that stage evaluates.
+    """
+
+    waivers: dict[str, list[str]] = {}
+    for destination, flag, evaluated_at, entry_ids in _LOCAL_GATE_WAIVERS:
+        if stage is not None and evaluated_at != stage:
+            continue
+        if getattr(args, destination, False):
+            for entry_id in entry_ids:
+                waivers.setdefault(entry_id, []).append(flag)
+    return waivers
+
+
+def _local_stage_waivers(args, stage: str) -> Path:
+    return _local_gate_shadow_directory(args) / f"{stage}.waivers.json"
+
+
+#: The stage that writes the gate report package selects (``--gate-report``).
+#: Its waiver record names that report by SHA-256, so the shadow attaches the
+#: record only to the report the same finalize run wrote.
+_GATE_REPORT_STAGE = "finalize"
+
+
+def _gate_report_sha256(args) -> str | None:
+    """The SHA-256 of the gate report at ``args.gate_report``; None without one."""
+
+    path = getattr(args, "gate_report", None)
+    if path is None or not Path(path).is_file():
+        return None
+    return _sha256(Path(path))
+
+
+def _write_gate_report(args, gate_report: dict) -> None:
+    """Finalize's write of its gate report to ``args.gate_report``.
+
+    Once the write succeeds, it sets ``args.gate_report_bytes_sha256`` to the
+    SHA-256 of the bytes written, which finalize's waiver record names
+    (:func:`_local_gate_shadow_stage`).
+    """
+
+    payload = json.dumps(gate_report, indent=2).encode("utf-8")
+    Path(args.gate_report).write_bytes(payload)
+    args.gate_report_bytes_sha256 = hashlib.sha256(payload).hexdigest()
+
+
+def _load_gate_report(args) -> dict:
+    """Package's read of the gate report, parsed as :func:`_load_json` parses it.
+
+    It reads ``args.gate_report`` once and sets ``args.gate_report_bytes_sha256``
+    to the SHA-256 of the bytes it parses (None without a file), so the
+    shadow matches finalize's waiver record to those bytes, not to whatever
+    file the path holds when the stage ends.
+    """
+
+    path = Path(args.gate_report)
+    if not path.exists():
+        args.gate_report_bytes_sha256 = None
+        return {}
+    payload = path.read_bytes()
+    args.gate_report_bytes_sha256 = hashlib.sha256(payload).hexdigest()
+    # Decoded as ``Path.read_text`` decodes: default encoding, universal newlines.
+    with io.TextIOWrapper(io.BytesIO(payload)) as text:
+        return json.loads(text.read())
+
+
+def _save_local_stage_waivers(
+    args, stage: str, *, gate_report_sha256: str | None = None
+) -> None:
+    """Record the waivers ``stage`` applied to its own entries, for later stages.
+
+    The gate report stage's record also names, by SHA-256, the gate report
+    that stage wrote, or None when it wrote none.
+    """
+
+    record: dict[str, object] = {"waivers": _local_gate_waivers(args, stage=stage)}
+    if stage == _GATE_REPORT_STAGE:
+        record["gate_report_sha256"] = gate_report_sha256
+    path = _local_stage_waivers(args, stage)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    staging = path.with_name(f"{path.name}.tmp")
+    staging.write_text(
+        json.dumps(record, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    staging.replace(path)
+
+
+#: A record's ``gate_report_sha256`` when it has none: records saved before
+#: they named a gate report held only the waivers, by entry id.
+_NO_RECORDED_GATE_REPORT = object()
+
+
+def _read_local_stage_waivers(
+    path: Path, stage: str
+) -> tuple[dict[str, list[str]], object]:
+    """A stage's saved waivers by entry id, and the gate report digest it names.
+
+    Raises ``FileNotFoundError`` when there is no file, and another
+    ``OSError``, ``RecursionError`` (JSON nested past the decoder's depth) or
+    ``ValueError`` (``json.JSONDecodeError`` among them) when it cannot read
+    the file or the file is not a waiver record: a mapping of the entries
+    ``stage`` evaluates to lists of flags, under ``waivers`` with an optional
+    ``gate_report_sha256``, or bare, as earlier records were.
+    """
+
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(saved, dict):
+        raise ValueError(f"the record is a {type(saved).__name__}, not a mapping")
+    digest: object = _NO_RECORDED_GATE_REPORT
+    waivers = saved
+    if "waivers" in saved:
+        unexpected = sorted(set(saved) - {"waivers", "gate_report_sha256"})
+        if unexpected:
+            raise ValueError(f"the record has unexpected keys {unexpected}")
+        waivers = saved["waivers"]
+        digest = saved.get("gate_report_sha256", _NO_RECORDED_GATE_REPORT)
+        if digest is not None and digest is not _NO_RECORDED_GATE_REPORT:
+            if not (
+                isinstance(digest, str)
+                and len(digest) == 64
+                and all(character in "0123456789abcdef" for character in digest)
+            ):
+                raise ValueError(
+                    f"gate_report_sha256 {digest!r} is not a SHA-256 hex digest"
+                )
+    if not isinstance(waivers, dict) or not all(
+        isinstance(flags, list) and all(isinstance(flag, str) for flag in flags)
+        for flags in waivers.values()
+    ):
+        raise ValueError("its waivers are not lists of flags by entry id")
+    evaluated = {
+        entry_id
+        for _destination, _flag, evaluated_at, entry_ids in _LOCAL_GATE_WAIVERS
+        if evaluated_at == stage
+        for entry_id in entry_ids
+    }
+    foreign = sorted(set(waivers) - evaluated)
+    if foreign:
+        raise ValueError(
+            f"it names entries the {stage} stage does not waive: {foreign}"
+        )
+    return {entry_id: list(flags) for entry_id, flags in waivers.items()}, digest
+
+
+#: ``args.gate_report_bytes_sha256`` before package reads the gate report.
+_GATE_REPORT_NOT_READ = object()
+
+
+def _waiver_gate_report_mismatch(args, stage: str, recorded: object) -> str | None:
+    """Why ``stage``'s waiver record does not belong to the selected gate
+    report, or None when it names that report's digest, or names none and
+    the selected path holds no file (package then refuses: no gate report).
+
+    The selected report is the bytes package parsed (:func:`_load_gate_report`).
+    A package run stopped before it read the report has none, so the shadow
+    then hashes the file at the path when the stage ends.
+    """
+
+    selected = getattr(args, "gate_report_bytes_sha256", _GATE_REPORT_NOT_READ)
+    if selected is _GATE_REPORT_NOT_READ:
+        try:
+            selected = _gate_report_sha256(args)
+        except OSError as error:
+            return (
+                f"the selected gate report {getattr(args, 'gate_report', None)} "
+                f"could not be read to match the {stage} stage's waiver record "
+                f"to it ({type(error).__name__}: {error})"
+            )
+    if recorded is _NO_RECORDED_GATE_REPORT:
+        return (
+            f"the {stage} stage's waiver record names no gate report, so it "
+            "cannot be matched to the selected gate report "
+            f"{selected or 'none (no file)'}"
+        )
+    if recorded != selected:
+        unnamed = (
+            "none (that run wrote no gate report, or its report could not be read)"
+        )
+        return (
+            f"the {stage} stage's waiver record belongs to gate report "
+            f"{recorded or unnamed}, not to the selected gate report "
+            f"{selected or 'none (no file)'}"
+        )
+    return None
+
+
+#: What the shadow records as the waiver of an entry whose stage's waiver
+#: record it cannot attach, since it then cannot know the flags that stage
+#: ran with.
+_UNKNOWN_STAGE_WAIVER = "unknown: {reason}"
+
+
+def _recorded_local_gate_waivers(args, stage: str) -> dict[str, list[str]]:
+    """Each entry's waivers as the stage that evaluated it ran, by entry id.
+
+    This stage's come from ``args``, and an earlier stage's from the record it
+    saved beside its observations (:func:`_local_gate_shadow_stage`), so a
+    later stage's flags never rewrite the waivers an earlier stage took or
+    refused. Finalize's record also names, by SHA-256, the gate report bytes
+    that run wrote, and the shadow attaches it only when those are the bytes
+    package read (:func:`_waiver_gate_report_mismatch`): a package run on
+    another finalize run's report would otherwise show that run's waiver.
+
+    Each entry an earlier stage can waive records
+    :data:`_UNKNOWN_STAGE_WAIVER`, with the reason, instead of a waiver when
+    the stage left observations without a record (as a checkpoint saved
+    before stages kept one does), when the shadow cannot open or read its
+    record (JSON nested past the decoder's depth among the causes) or it is
+    not a waiver record, or when finalize's names another gate report, names
+    none while package read a gate report, or lacks the digest (as records
+    saved before they named one do). The shadow still rebuilds the
+    comparison. An earlier stage with neither file contributes none. The
+    shadow matches only the waiver to the gate report: it reads the latest
+    saved finalize observations, whichever report package selects.
+    """
+
+    waivers = _local_gate_waivers(args, stage=stage)
+    for name in _LOCAL_GATE_SHADOW_STAGES[: _LOCAL_GATE_SHADOW_STAGES.index(stage)]:
+        path = _local_stage_waivers(args, name)
+        # The read tells an absent record from one the shadow cannot open;
+        # ``Path.is_file`` would report a stat error as no file.
+        try:
+            saved, recorded = _read_local_stage_waivers(path, name)
+        except FileNotFoundError:
+            if not _local_stage_observations(args, name).is_file():
+                continue
+            reason = f"the {name} stage saved no waiver record"
+        except (OSError, RecursionError, ValueError) as error:
+            reason = (
+                f"{path.name} could not be read as a waiver record "
+                f"({type(error).__name__}: {error})"
+            )
+        else:
+            reason = (
+                _waiver_gate_report_mismatch(args, name, recorded)
+                if name == _GATE_REPORT_STAGE
+                else None
+            )
+            if reason is None:
+                for entry_id, flags in saved.items():
+                    waivers.setdefault(entry_id, []).extend(flags)
+                continue
+        unknown = _UNKNOWN_STAGE_WAIVER.format(reason=reason)
+        for _destination, _flag, evaluated_at, entry_ids in _LOCAL_GATE_WAIVERS:
+            if evaluated_at == name:
+                for entry_id in entry_ids:
+                    waivers.setdefault(entry_id, []).append(unknown)
+        log(
+            f"WARNING: gate battery shadow: {reason}; it records the {name} "
+            "stage's waivers as unknown."
+        )
+    return waivers
+
+
+def _local_gate_shadow(
+    args, directory: Path, *, waivers: dict[str, list[str]] | None = None
+) -> GateBatteryShadow:
     gates = us_scoped_gate_manifest(US_LOCAL_GATE_SCOPE)
     report_path, comparison_path = shadow_file_paths(directory, US_LOCAL_GATE_SCOPE)
     return GateBatteryShadow(
@@ -9397,6 +10731,7 @@ def _local_gate_shadow(args, directory: Path) -> GateBatteryShadow:
         report_path=report_path,
         comparison_path=comparison_path,
         registry=us_gate_registry(US_LOCAL_GATE_SCOPE, tool=globals()),
+        waivers=_local_gate_waivers(args) if waivers is None else waivers,
         overrides=us_flag_overrides(gates, us_gate_specs(US_LOCAL_GATE_SCOPE), args),
     )
 
@@ -9415,7 +10750,11 @@ def _finish_local_gate_scope(args, *, stage: str, stopped_by=None) -> None:
         stages_run = _LOCAL_GATE_SHADOW_STAGES[
             : _LOCAL_GATE_SHADOW_STAGES.index(stage) + 1
         ]
-        shadow = _local_gate_shadow(args, _local_gate_shadow_directory(args))
+        shadow = _local_gate_shadow(
+            args,
+            _local_gate_shadow_directory(args),
+            waivers=_recorded_local_gate_waivers(args, stage),
+        )
         for name in _LOCAL_GATE_SHADOW_STAGES:
             observations = _local_stage_observations(args, name)
             if observations.is_file():
@@ -9441,11 +10780,14 @@ def _finish_local_gate_scope(args, *, stage: str, stopped_by=None) -> None:
 def _local_gate_shadow_stage(args, stage: str):
     """Observe one stage's gates in shadow, then bring the scope's files up to date.
 
-    The stages may run as separate processes, so each saves what it observed
-    beside the checkpoint, and rerunning a stage discards its own and every
-    later stage's observations. Afterwards the scope's report and comparison
-    are rebuilt from every stage saved so far. With the switch off (the test
-    suite) the stage runs without a shadow and touches no shadow file.
+    The stages may run as separate processes, so each saves what it observed,
+    and the waivers its flags applied to its own entries, beside the
+    checkpoint; finalize's waiver record also names, by SHA-256, the gate
+    report bytes that run wrote (:func:`_write_gate_report`), or none.
+    Rerunning a stage discards its own and every later stage's files.
+    Afterwards the scope's report and comparison are rebuilt from every stage
+    saved so far. With the switch off (the test suite) the stage runs without
+    a shadow and touches no shadow file.
     """
 
     if not tool_gate_shadows_enabled():
@@ -9454,6 +10796,7 @@ def _local_gate_shadow_stage(args, stage: str):
     try:
         for name in _LOCAL_GATE_SHADOW_STAGES[_LOCAL_GATE_SHADOW_STAGES.index(stage) :]:
             _local_stage_observations(args, name).unlink(missing_ok=True)
+            _local_stage_waivers(args, name).unlink(missing_ok=True)
         # The scope's report and comparison were built from observations just
         # discarded, so they go too: a stage that never reaches its end, killed
         # before it rebuilds them, must not leave an earlier run's verdict.
@@ -9463,10 +10806,25 @@ def _local_gate_shadow_stage(args, stage: str):
             stale.unlink(missing_ok=True)
     except Exception as error:  # noqa: BLE001 - the shadow never stops a stage
         log(f"WARNING: gate battery shadow could not clear earlier files: {error}")
+    # Only this stage's own write or read of the gate report counts
+    # (:func:`_write_gate_report`, :func:`_load_gate_report`): finalize's
+    # record names the bytes it wrote, none if it wrote none, and package's
+    # match uses the bytes it read.
+    try:
+        del args.gate_report_bytes_sha256
+    except AttributeError:
+        pass
     shadow = _local_gate_shadow(args, _local_gate_shadow_directory(args) / stage)
 
     def save() -> None:
         try:
+            # The waiver record first, so observations this code saves always
+            # have one (:func:`_recorded_local_gate_waivers`).
+            _save_local_stage_waivers(
+                args,
+                stage,
+                gate_report_sha256=getattr(args, "gate_report_bytes_sha256", None),
+            )
             shadow.save_observations(_local_stage_observations(args, stage))
         except Exception as error:  # noqa: BLE001 - the shadow never stops a stage
             log(f"WARNING: gate battery shadow could not save {stage}: {error}")
@@ -9510,17 +10868,98 @@ def _legacy_district_ess_verdict(entry: dict) -> LegacyVerdict:
     return LegacyVerdict.from_failures(district_ess_collapse_failures(entry))
 
 
+def _checkpoint_sample(checkpoint_dir: Path) -> tuple[bool, SampleSize | None]:
+    """Whether the checkpoint's run identity says what materialize drew, and
+    the sample it drew (``None`` for the whole staging frame). A checkpoint
+    from before development rungs records no sampling and is full-size. An
+    identity that cannot be read says nothing: the stage refuses it later."""
+    try:
+        identity = _load_json(checkpoint_dir / "run_identity.json")
+    except (OSError, ValueError):
+        return False, None
+    if not isinstance(identity, dict) or not identity:
+        return False, None
+    sampling = identity.get("sampling")
+    if not isinstance(sampling, dict) or not sampling.get("sampled"):
+        return True, None
+    try:
+        households = sampling.get("households")
+        return True, SampleSize(
+            fraction=float(sampling["sample_fraction"]),
+            households=households if isinstance(households, int) else None,
+        )
+    except (KeyError, TypeError, ValueError):
+        return False, None
+
+
+def _staging_household_cap(args: argparse.Namespace) -> int | None:
+    """The household cap the staging file was built with
+    (``tools/build_us_acs_multispine_base.py --max-households``), as its
+    summary's ``orchestration.max_households`` records it.
+
+    ``None`` for an uncapped staging file, and for a summary that is missing,
+    unreadable or records no cap: package refuses those
+    (:func:`_require_uncapped_staging`), but materialize, calibrate, qa and
+    finalize run on them, and what they read is not known here.
+    """
+    try:
+        summary = _load_json(_staging_summary_path(args))
+    except (OSError, ValueError):
+        return None
+    orchestration = summary.get("orchestration") if isinstance(summary, dict) else None
+    cap = (
+        orchestration.get("max_households") if isinstance(orchestration, dict) else None
+    )
+    if isinstance(cap, bool) or not isinstance(cap, int):
+        return None
+    return cap
+
+
+def _local_resource_plan(
+    args: argparse.Namespace, budget: host_resources.ResourceBudget
+) -> dict[str, object]:
+    """This invocation's resource plan (tracker task 1.8 · 4). A run at a
+    reduced size records it, so the per-stage cost model keeps its figures
+    apart from full-size runs' (tracker task 2.6 · 1):
+
+    - a run that materializes draws at its own ``--sample-fraction``, and how
+      many households that is is not known until materialize draws them;
+    - a run of later stages only (calibrate, qa, finalize, package) works on
+      the households an earlier materialize drew, so it records the fraction
+      and households its checkpoint's run identity records, whatever its own
+      ``--sample-fraction`` says;
+    - a run on a staging file built with ``--max-households`` records that
+      cap, which its staging summary holds, whatever its stages: every stage
+      works on households drawn from that file.
+    """
+    sample: SampleSize | None
+    known = False
+    if "materialize" not in args.stages:
+        known, sample = _checkpoint_sample(args.checkpoint_dir)
+    if not known:
+        fraction = args.sample_fraction
+        sample = (
+            None if fraction is None or fraction >= 1 else SampleSize(fraction=fraction)
+        )
+    cap = _staging_household_cap(args)
+    return resource_plan(
+        budget,
+        options=args,
+        batch_size=BatchSize("--hh-chunk", args.hh_chunk),
+        sample=sample,
+        household_limit=(
+            None if cap is None else HouseholdLimit("staging --max-households", cap)
+        ),
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     # This invocation's resource plan (tracker task 1.8 · 4): its telemetry
     # run's first event carries it, and the checkpoint directory keeps it,
     # with the stages this invocation finished, beside the other invocations'
     # for the package stage's manifests.
-    plan = resource_plan(
-        host_resources.report_resource_budget(args),
-        options=args,
-        batch_size=BatchSize("--hh-chunk", args.hh_chunk),
-    )
+    plan = _local_resource_plan(args, host_resources.report_resource_budget(args))
     with program_telemetry(
         pipeline=TELEMETRY_PIPELINE,
         resource_plan=plan,

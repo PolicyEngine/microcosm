@@ -7,8 +7,16 @@ finished release directory before printing its publication and promotion
 commands: a run whose progress uploads never reached the staging repository
 is refused unless ``--allow-missing-staging`` says to go on, the release
 contract runs, and the build manifest records that they did, with the
-override if given. Upload still runs the whole contract: the checks it leaves
-to a build that recorded its own are all US or local-area checks.
+override if given. The assembly must be given the overrides the certification
+record lists, so the two records list the same. Upload still runs the whole
+contract: the checks it leaves to a build that recorded its own are all US or
+local-area checks.
+
+``tools/certify_build.py`` runs it on a UK build folder once certification
+has written the folder's ``release_certification.json``, the shared record of
+kind ``microcosm_release_certification``; it assembles only a certified
+record of that kind. The release manifest lists the record under the key
+``release_certification``.
 
 The national release publishes each build into its own folder,
 ``releases/microcosm-uk-2024-25-national/<build>/``, through the emitter.
@@ -52,6 +60,12 @@ from microcosm.build.uk_runtime.spi_dependency import (
 from microcosm.build.uk_runtime.weight_year import uk_weights_are_at_dataset_year
 from microcosm.data.build_checks import ALLOW_MISSING_STAGING, complete_build_checks
 from microcosm.data.contract import release_artifact_role
+from microcosm.data.release_certification import (
+    RELEASE_CERTIFICATION_ARTIFACT_KEY,
+    RELEASE_CERTIFICATION_ARTIFACT_KIND,
+    RELEASE_CERTIFICATION_FILENAME,
+    RELEASE_CERTIFICATION_KIND,
+)
 
 _GIT_COMMIT = re.compile(r"[0-9a-f]{40}")
 _REPO_ID = "policyengine/populace-uk-private"
@@ -70,12 +84,19 @@ _RUNTIME_PACKAGES = (
 #: the name ``_assemble`` measures its digest under.
 _EVIDENCE = (
     ("calibration_diagnostics", "calibration_diagnostics.json", "diagnostics"),
-    ("release_certification", "release_certification.json", "certification"),
+    (
+        RELEASE_CERTIFICATION_ARTIFACT_KEY,
+        RELEASE_CERTIFICATION_FILENAME,
+        "certification",
+    ),
     ("terminal_gates", "terminal_gates.json", "calibration seam report"),
     ("release_cut_gates", "release_cut_gates.json", "release-cut report"),
     ("spine_gates", "spine_gates.json", "spine report"),
     # The head-to-head with the reference (microcosm#1095).
     ("score_vs_reference", "score_vs_reference.json", "score receipt"),
+    # HMRC's ready-reckoner changes scored on the candidate, which the
+    # certification checked; the emitter hands it to the collector by role.
+    ("reform_validation", "reform_validation.json", "reform validation"),
 )
 
 
@@ -137,6 +158,12 @@ def _assemble(args: argparse.Namespace) -> dict[str, object]:
     _refuse_non_release_smoke_spine(args.spine_h5)
     certification_bytes = args.certification_json.read_bytes()
     certification = _load_json_bytes(certification_bytes, label="--certification-json")
+    _require_equal(
+        "release_certification.kind",
+        certification.get("kind"),
+        RELEASE_CERTIFICATION_KIND,
+    )
+    _require_equal("release_certification.country", certification.get("country"), "uk")
     build_record = _load_json(args.build_record_json, label="--build-record-json")
     raw_staging_delivery = build_record.get("staging_delivery")
     if not isinstance(raw_staging_delivery, Mapping):
@@ -161,11 +188,12 @@ def _assemble(args: argparse.Namespace) -> dict[str, object]:
         "release-cut report": args.release_cut_gate_json,
         "spine report": spine_report_path,
         "score receipt": args.score_receipt,
+        "reform validation": args.reform_validation_json,
         "spine H5": args.spine_h5,
     }
     measured = {name: _sha256(path) for name, path in inputs.items()}
 
-    candidate = _mapping(certification.get("candidate"), "certification.candidate")
+    dataset = _mapping(certification.get("dataset"), "release_certification.dataset")
     artifacts = _mapping(build_record.get("artifacts"), "build_record.artifacts")
     staging_h5 = _mapping(
         artifacts.get("staging_h5"), "build_record.artifacts.staging_h5"
@@ -178,30 +206,49 @@ def _assemble(args: argparse.Namespace) -> dict[str, object]:
         artifacts.get("terminal_gate_json"),
         "build_record.artifacts.terminal_gate_json",
     )
-    parts = _mapping(certification.get("parts"), "certification.parts")
-    spine_part = _mapping(parts.get("spine"), "certification.parts.spine")
+    uk_part = _mapping(certification.get("uk"), "release_certification.uk")
+    # The parts' summaries give the build manifest each part's check results;
+    # the record's checks name each part's report by digest.
+    parts = _mapping(uk_part.get("parts"), "release_certification.uk.parts")
+    spine_part = _mapping(parts.get("spine"), "release_certification.uk.parts.spine")
     seam_part = _mapping(
-        parts.get("calibration_seam"), "certification.parts.calibration_seam"
+        parts.get("calibration_seam"),
+        "release_certification.uk.parts.calibration_seam",
     )
     release_cut_part = _mapping(
-        parts.get("release_cut"), "certification.parts.release_cut"
+        parts.get("release_cut"), "release_certification.uk.parts.release_cut"
+    )
+    checks = _mapping(certification.get("checks"), "release_certification.checks")
+    spine_check = _mapping(checks.get("spine"), "release_certification.checks.spine")
+    seam_check = _mapping(
+        checks.get("calibration_seam"), "release_certification.checks.calibration_seam"
+    )
+    release_cut_check = _mapping(
+        checks.get("release_cut"), "release_certification.checks.release_cut"
+    )
+    comparison = _mapping(
+        certification.get("comparison"), "release_certification.comparison"
     )
     score_binding = _mapping(
-        certification.get("score_receipt"), "certification.score_receipt"
+        comparison.get("report"), "release_certification.comparison.report"
+    )
+    reform_validation_binding = _mapping(
+        certification.get("reform_validation"),
+        "release_certification.reform_validation",
     )
     input_posture = _mapping(
         build_record.get("input_posture"), "build_record.input_posture"
     )
 
     _require_equal(
-        "certification.candidate.filename vs the national line's dataset filename",
-        candidate.get("filename"),
+        "release_certification.dataset.filename vs the national dataset filename",
+        dataset.get("filename"),
         _DATASET_FILENAME,
     )
     _require_equal(
-        "candidate bytes vs certification.candidate.sha256",
+        "candidate bytes vs release_certification.dataset.sha256",
         measured["candidate"],
-        candidate.get("sha256"),
+        dataset.get("sha256"),
     )
     _require_equal(
         "candidate bytes vs build_record.artifacts.staging_h5.sha256",
@@ -209,9 +256,9 @@ def _assemble(args: argparse.Namespace) -> dict[str, object]:
         staging_h5.get("sha256"),
     )
     _require_equal(
-        "diagnostics bytes vs certification.diagnostics_sha256",
+        "diagnostics bytes vs release_certification.uk.diagnostics_sha256",
         measured["diagnostics"],
-        certification.get("diagnostics_sha256"),
+        uk_part.get("diagnostics_sha256"),
     )
     _require_equal(
         "diagnostics bytes vs build_record.artifacts.diagnostics_json.sha256",
@@ -224,24 +271,29 @@ def _assemble(args: argparse.Namespace) -> dict[str, object]:
         terminal_artifact.get("sha256"),
     )
     _require_equal(
-        "calibration seam report vs certification.parts.calibration_seam.sha256",
+        "calibration seam report vs release_certification.checks.calibration_seam.sha256",
         measured["calibration seam report"],
-        seam_part.get("sha256"),
+        seam_check.get("sha256"),
     )
     _require_equal(
-        "release-cut report vs certification.parts.release_cut.sha256",
+        "release-cut report vs release_certification.checks.release_cut.sha256",
         measured["release-cut report"],
-        release_cut_part.get("sha256"),
+        release_cut_check.get("sha256"),
     )
     _require_equal(
-        "spine report vs certification.parts.spine.sha256",
+        "spine report vs release_certification.checks.spine.sha256",
         measured["spine report"],
-        spine_part.get("sha256"),
+        spine_check.get("sha256"),
     )
     _require_equal(
-        "score receipt vs certification.score_receipt.sha256",
+        "score receipt vs release_certification.comparison.report.sha256",
         measured["score receipt"],
         score_binding.get("sha256"),
+    )
+    _require_equal(
+        "reform validation vs release_certification.reform_validation.sha256",
+        measured["reform validation"],
+        reform_validation_binding.get("sha256"),
     )
     _require_equal(
         "spine H5 vs build_record.input_posture.sha256",
@@ -249,17 +301,28 @@ def _assemble(args: argparse.Namespace) -> dict[str, object]:
         input_posture.get("sha256"),
     )
     _require_equal(
-        "certification.release_id",
-        certification.get("release_id"),
+        "release_certification.release",
+        certification.get("release"),
         UK_NATIONAL_RELEASE_ID,
     )
-    if certification.get("shippable") is not True:
+    if certification.get("certified") is not True:
         raise SystemExit(
-            "error: certification.shippable must be true before release assembly"
+            "error: release_certification.certified must be true before release "
+            "assembly"
+        )
+    # Certification was given the overrides its record lists; the build
+    # checks here record theirs in the build manifest, and the two agree.
+    given_overrides = [ALLOW_MISSING_STAGING] if args.allow_missing_staging else []
+    if certification.get("overrides") != given_overrides:
+        raise SystemExit(
+            "error: release_certification.overrides lists "
+            f"{certification.get('overrides')!r}, but the assembly was given "
+            f"{given_overrides!r}; give the assembly the overrides certification "
+            "was given, as tools/certify_build.py does."
         )
 
     # Release identity comes only from the certified diagnostics build block
-    # (its bytes are pinned by certification.diagnostics_sha256). The
+    # (its bytes are pinned by release_certification.uk.diagnostics_sha256). The
     # separately supplied build record is convenience input and must agree
     # with the certified fields, never substitute for them.
     build_block = _mapping(diagnostics.get("build"), "diagnostics.build")
@@ -269,6 +332,12 @@ def _assemble(args: argparse.Namespace) -> dict[str, object]:
     _require_equal(
         "build_record.build_id vs certified diagnostics.build.build_id",
         build_record.get("build_id"),
+        attempt_id,
+    )
+    # The record certifies the build under the ID both manifests name.
+    _require_equal(
+        "release_certification.build vs certified diagnostics.build.build_id",
+        certification.get("build"),
         attempt_id,
     )
     certified_input_posture = _mapping(
@@ -282,6 +351,13 @@ def _assemble(args: argparse.Namespace) -> dict[str, object]:
     spi_marker = _spi_public_use_tape_marker(build_block)
     runtime = _runtime_versions(build_block, dict(args.runtime_version))
     code_pin = _diagnostics_code_pin(diagnostics)
+    # The commit the record says built the build is the one the manifests
+    # name as the build's code.
+    _require_equal(
+        "release_certification.build_commit vs certified diagnostics.build.code_pin",
+        certification.get("build_commit"),
+        code_pin,
+    )
     calibration_filename = f"{_DATASET_KEY}_calibration.npz"
     # Nothing is written in place: assembly stages into a private directory,
     # validates there, and only then atomically renames into empty
@@ -293,6 +369,8 @@ def _assemble(args: argparse.Namespace) -> dict[str, object]:
             f"error: {destination} already exists; remove the previous "
             "assembly before re-assembling"
         )
+    # Beside the dataset: the national build folder's artifacts/, which is
+    # publication's artifact root.
     npz_destination = args.candidate_h5.parent / calibration_filename
     if npz_destination.exists() or npz_destination.is_symlink():
         raise SystemExit(
@@ -513,8 +591,15 @@ def uk_national_release_manifests(
                 calibration_filename,
                 calibration_sha,
             ),
+            # The certification record is listed with the kind of every
+            # other evidence file.
             **{
-                key: artifact(key, "diagnostics", filename, measured[measured_as])
+                key: artifact(
+                    key,
+                    RELEASE_CERTIFICATION_ARTIFACT_KIND,
+                    filename,
+                    measured[measured_as],
+                )
                 for key, filename, measured_as in _EVIDENCE
             },
         },
@@ -587,11 +672,12 @@ def _stage_and_finalize(
 
     sources = {
         "calibration_diagnostics": args.diagnostics_json,
-        "release_certification": args.certification_json,
+        RELEASE_CERTIFICATION_ARTIFACT_KEY: args.certification_json,
         "terminal_gates": args.seam_gate_report,
         "release_cut_gates": args.release_cut_gate_json,
         "spine_gates": spine_report_path,
         "score_vs_reference": args.score_receipt,
+        "reform_validation": args.reform_validation_json,
     }
     evidence_summary: dict[str, dict[str, str]] = {}
     for key, filename, _measured_as in _EVIDENCE:
@@ -684,6 +770,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--seam-gate-report", required=True, type=Path)
     parser.add_argument("--release-cut-gate-json", type=Path)
     parser.add_argument("--score-receipt", required=True, type=Path)
+    parser.add_argument("--reform-validation-json", required=True, type=Path)
     parser.add_argument("--out-dir", type=Path, default=Path("releases"))
     parser.add_argument(
         "--runtime-version",
@@ -718,6 +805,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         "--seam-gate-report": args.seam_gate_report,
         "--release-cut-gate-json": args.release_cut_gate_json,
         "--score-receipt": args.score_receipt,
+        "--reform-validation-json": args.reform_validation_json,
     }
     resolved: dict[Path, str] = {}
     for flag, path in distinct.items():
@@ -769,7 +857,7 @@ def _runtime_versions(
 
     The seam captures the calibrating environment's versions at solve time
     (``diagnostics.build.runtime``), pinned with the diagnostics bytes by
-    ``certification.diagnostics_sha256``. An override may re-assert a
+    ``release_certification.uk.diagnostics_sha256``. An override may re-assert a
     certified value but never replace it: a manifest pin that contradicts the
     certified provenance is an invented environment, which is exactly what the
     release contract cannot detect.

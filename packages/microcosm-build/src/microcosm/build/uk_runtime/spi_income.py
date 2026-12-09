@@ -22,6 +22,10 @@ from microcosm.build.stochastic_assignment import (
 from microcosm.build.uk_runtime.annuity_trust_column import (
     ANNUITY_AND_TRUST_INCOME_COLUMN,
 )
+from microcosm.build.uk_runtime.clone_strata import (
+    clone_strata,
+    clone_zero_training_fold,
+)
 from microcosm.build.uk_runtime.frs_annual_income import (
     ANNUAL_SHARE_COLUMNS,
     EMPLOYMENT_INCOME_ANNUAL_SHARE,
@@ -51,7 +55,6 @@ from microcosm.build.uk_runtime.hmrc_income import (
     self_employment_income_after_loss_relief,
 )
 from microcosm.build.uk_runtime.household_lineage import (
-    fold_geographic_clones,
     geographic_fold_receipt,
 )
 from microcosm.build.uk_runtime.pension_coherence import (
@@ -1604,13 +1607,15 @@ def impute_uk_spi_income_support(
             person[column] = 0.0
 
     # The spine never carries the artifact's bare clone_index: geographic
-    # clones are read from the lineage and folded below, so a table that
-    # carried it would train clone 0 at clone 0's own weight (microcosm#931).
+    # clones are read from the lineage, and the forests train on clone 0's
+    # rows at the clone count times their weight below, so a table that
+    # carried it would not be read as a spine's (microcosm#931,
+    # microcosm#1815).
     if "clone_index" in household:
         raise ValueError(
             "The SPI income stage refuses a household table carrying the "
             "artifact's clone_index; geographic clones are read from the "
-            "household lineage and folded into their survey records."
+            "household lineage, and the forests train on geographic clone 0."
         )
     base_household = household[household_channel] == BASE_FRS_SUPPORT_CHANNEL
     training_household_ids = set(household.loc[base_household, "household_id"])
@@ -1619,14 +1624,17 @@ def impute_uk_spi_income_support(
     )
     if not training_people.any():
         raise ValueError("FRS-only stage has no canonical base training rows.")
-    # Both forests train on each survey record once: its geographic clones
-    # that agree on what the forests read fold into its lowest-id clone with
-    # their weight, clones that differ stay rows of their own, and every
-    # other copy stays its own row; a frame without geographic clones keeps
-    # every row and weight (household_lineage.fold_geographic_clones,
-    # microcosm#931). On more than one clone the evidence records the fold.
+    # Both forests train on each survey record once: on
+    # geographic clone 0's rows alone, each at the clone count times its
+    # weight. Those are the rows and weights a one-clone spine trains on, so
+    # the fit is that spine's whatever the other clones hold; every other
+    # copy stays its own row, and a frame of one clone keeps every row and
+    # weight
+    # (clone_strata.clone_zero_training_fold, microcosm#1815). On more than
+    # one clone the evidence records how many records' clones differ on what
+    # the forests read, which the fit leaves out.
     lineage_tables = {"person": person, "household": household}
-    fold = fold_geographic_clones(
+    fold = clone_zero_training_fold(
         lineage_tables,
         "person",
         training_people.to_numpy(dtype=bool),
@@ -1753,23 +1761,21 @@ def impute_uk_spi_income_support(
         )
     identity_column = SPI_TRANSPORT_KEY_COLUMN
     # The transport keys its training rows on this column and refuses a key
-    # it meets twice. On the clone-first spine every clone carries its own:
-    # geographic_expand mints each clone's ids before the support channel
-    # keys every row on its own id, so clones that the fold above keeps
-    # apart, as they differ on what the forests read, train under keys of
-    # their own. Clones made after the support channel (the dense pool's)
-    # share their record's key, so a frame whose differing clones would meet
-    # the transport under one key is refused here, by its cause
-    # (microcosm#931).
+    # it meets twice. The forests train on geographic clone 0's rows alone
+    # (microcosm#1815), and clone 0 holds each survey record once, so its
+    # keys are a one-clone spine's: a record's other clones never reach the
+    # transport, whether they carry keys of their own (the clone-first
+    # spine, where geographic_expand mints each clone's ids before the
+    # support channel keys every row on its own id) or share their record's
+    # (clones made after the support channel). A key that repeats within
+    # clone 0 is refused here, by its cause.
     training_identities = person.loc[reference_people, identity_column].to_numpy()
     if not pd.Index(training_identities).is_unique:
         raise ValueError(
             "The SPI income stage's transport training rows repeat a "
-            f"{identity_column} after the geographic fold: clones of one survey "
-            "record made after the support channel share its key, and clones "
-            "that differ on what the forests read stay training rows of their "
-            "own. On the clone-first spine each clone carries its own key "
-            "(microcosm#931)."
+            f"{identity_column}: geographic clone 0 holds two training rows "
+            "under one key, where it holds each survey record once "
+            "(microcosm#931, microcosm#1815)."
         )
     recipient_identities = person.loc[spi_people, identity_column].to_numpy()
     # The transport's uniformity receipt reads geographic clone 0's recipients
@@ -1792,10 +1798,10 @@ def impute_uk_spi_income_support(
         folds=SPI_TRANSPORT_FOLDS,
         allow_in_sample=allow_in_sample_reference,
         outputs=SPI_INCOME_QRF_OUTPUT_COLUMNS,
-        # A copy's twin may have folded into its record's lowest-id clone
-        # above, so the twin check finds the twin where the training rows
-        # hold it, while each copy's uniforms stay keyed on its own twin
-        # (microcosm#931).
+        # A copy's twin in a later clone is no training row: its record
+        # trains on clone 0's row above, so the twin check finds the twin
+        # where the training rows hold it, while each copy's uniforms stay
+        # keyed on its own twin (microcosm#931, microcosm#1815).
         twin_identities=_folded_twin_identities(
             person[identity_column].to_numpy(),
             fold.representative,
@@ -3504,10 +3510,11 @@ def _forest_inputs(person: pd.DataFrame, household: pd.DataFrame) -> pd.DataFram
     """What the reference and stage-2 forests read of each person, one row each.
 
     The columns their predictors derive from, the reference rows' rule, and
-    both forests' targets: a record's geographic clones fold where they
-    agree on these (microcosm#931). The stage's later steps derive the fit
-    frames from them deterministically, so clones that agree here agree
-    there.
+    both forests' targets. The forests train on geographic clone 0's rows
+    (microcosm#1815), and the stage's receipt counts the records whose
+    clones differ on these (microcosm#931). The stage's later steps derive
+    the fit frames from them deterministically, so clones that agree here
+    agree there.
     """
 
     columns = [
@@ -3538,15 +3545,17 @@ def _forest_inputs(person: pd.DataFrame, household: pd.DataFrame) -> pd.DataFram
 def _folded_twin_identities(
     identities: np.ndarray, representative: np.ndarray, recipients: np.ndarray
 ) -> np.ndarray:
-    """Each recipient's twin as the folded training rows hold it.
+    """Each recipient's twin as the training rows hold it.
 
     ``identities`` is every person's transport key, ``representative`` the
-    stage's geographic fold's map of each training row to the row it trains
-    on (-1 off the training rows), and ``recipients`` the recipients' keys,
-    each its own twin's. A twin folded into another clone's row is held by
-    that row, so its key reads as that row's; every other key is returned as
-    it is. Without geographic clones no training row folds into another, so
-    the recipients' keys come back unchanged (microcosm#931).
+    map of each selected row to the row its survey record trains on, which
+    is geographic clone 0's (-1 off the selection, and where clone 0 holds
+    no training row of the record), and ``recipients`` the recipients' keys,
+    each its own twin's. A twin in a later clone is held by clone 0's row of
+    its record, so its key reads as that row's; every other key is returned
+    as it is. Without geographic clones every training row is its own, so
+    the recipients' keys come back unchanged (microcosm#931,
+    microcosm#1815).
     """
 
     rows = np.flatnonzero(representative >= 0)
@@ -4038,9 +4047,11 @@ def _spi_pension_coherence(
 #: columns are nominal, as their uprating mapping (None) keeps them.
 SPI_GIFT_ANCHOR_COLUMNS = ("gift_aid", "charitable_investment_gifts")
 SPI_GIFT_ANCHOR_BASIS = (
-    "each column's total over the drawn copies at the stage's household "
-    "weights equals the prepared tape's FACT-weighted total; a column the "
-    "tape or the copies carry none of is left as drawn"
+    "within each geographic clone, each column's total over the clone's drawn "
+    "copies, at the clone count times the stage's household weights, equals "
+    "the prepared tape's FACT-weighted total; a column the tape or the clone's "
+    "copies carry none of is left as drawn; the factors given are geographic "
+    "clone 0's"
 )
 
 
@@ -4053,24 +4064,45 @@ def _anchor_spi_gifts_to_tape(
 ) -> tuple[pd.DataFrame, dict[str, object]]:
     """Scale the copies' gift leaves to the tape's FACT-weighted totals.
 
-    The receipt records each column's factor only, never a total or a count.
+    Each geographic clone's copies are scaled on their own, at the weights of
+    a one-clone spine (the clone count times the stage's), so every clone
+    carries the tape's total as a one-clone spine does and clone 0's values
+    do not depend on the other clones' draws (microcosm#1815). A frame of
+    one clone, with or without the clone index, is scaled as before.
+
+    The receipt records each column's factor only, clone 0's, never a total
+    or a count.
     """
 
     weights = _person_household_weights(person, household).to_numpy(dtype=np.float64)
     rows = spi_people.reindex(person.index).fillna(False).to_numpy(dtype=bool)
     fact = donor["FACT"].to_numpy(dtype=np.float64)
+    strata = clone_strata(
+        {"person": person, "household": household},
+        "person",
+        stage="The SPI income stage",
+    )
     factors: dict[str, float] = {}
     for column in SPI_GIFT_ANCHOR_COLUMNS:
         tape = float((fact * donor[column].to_numpy(dtype=np.float64)).sum())
         values = person[column].to_numpy(dtype=np.float64, copy=True)
-        drawn = float((weights[rows] * values[rows]).sum())
-        if tape <= 0.0 or drawn <= 0.0:
-            factors[column] = 1.0
-            continue
-        factor = tape / drawn
-        values[rows] = values[rows] * factor
-        person[column] = values
-        factors[column] = factor
+        clone_factors: list[float] = []
+        scaled = False
+        for stratum in strata:
+            copies = stratum.rows[rows[stratum.rows]]
+            drawn = float(
+                (weights[copies] * stratum.weight_factor * values[copies]).sum()
+            )
+            if tape <= 0.0 or drawn <= 0.0:
+                clone_factors.append(1.0)
+                continue
+            factor = tape / drawn
+            values[copies] = values[copies] * factor
+            clone_factors.append(factor)
+            scaled = True
+        if scaled:
+            person[column] = values
+        factors[column] = clone_factors[0]
     return person, {
         "columns": list(SPI_GIFT_ANCHOR_COLUMNS),
         "basis": SPI_GIFT_ANCHOR_BASIS,

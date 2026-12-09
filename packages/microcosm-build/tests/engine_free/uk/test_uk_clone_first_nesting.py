@@ -10,9 +10,9 @@ runs at K = 1, 2, 3, 7 and 15 geographic clones; they are small, so K = 15
 takes well under a second. Each K is held to K = 1:
 
 - **Reported first:** ``spi_income_band_donors``' mass scale at K = 1 and at
-  each K. Clone 0's ``spi_income_band_donors`` weights nest on K = 1's only
-  while the scale is the one a one-clone spine takes. On this frame it is one
-  at every K, and the test asserts it.
+  each K. Each clone takes the scale its own regions allow (microcosm#1815),
+  so clone 0's weights nest on K = 1's whatever the other clones' scales
+  are. On this frame every clone's is one, and the test asserts it.
 - **Exact:**
   - clone 0 of G1's output is the one-clone frame, ids and G1's columns
     included;
@@ -878,14 +878,14 @@ def test_stage_17_mass_scale_is_reported_first_and_is_one_at_every_k(runs) -> No
     """Reported first: ``spi_income_band_donors``' mass scale at K = 1 and at
     each K.
 
-    ``spi_income_band_donors`` funds every clone's donors at one scale, the
-    smallest any clone's region allows. So clone 0's weights and funding
-    factors are K = 1's over K only while that scale is the one a one-clone
-    spine takes: one at both, or bound by a region of clone 0. On this frame
-    every clone's regions fund their donors in full, so the scale is exactly
-    one at K = 1 and at every K. The weight classes below rest on that. The
-    seats are counted on the eligible households in distinct sources, so the
-    seating scale is exactly K = 1's.
+    ``spi_income_band_donors`` funds each clone's donors at the scale that
+    clone's own regions allow (microcosm#1815), so clone 0's weights and
+    funding factors are K = 1's over K whatever the other clones hold; the
+    receipt's scale is the least any clone takes. On this frame every
+    clone's regions fund their donors in full, so every clone's scale, and
+    the receipt's, is exactly one at K = 1 and at every K. The seats are
+    counted on the eligible households in distinct sources, so the seating
+    scale is exactly K = 1's.
     """
 
     report = _mass_scale_report(runs)
@@ -895,6 +895,7 @@ def test_stage_17_mass_scale_is_reported_first_and_is_one_at_every_k(runs) -> No
         many = runs[clones].results[DONORS]
         assert many.clone_count == clones
         assert many.mass_scale == one.mass_scale, report
+        assert many.clone_mass_scales == (1.0,) * clones, report
         assert many.seating_scale == one.seating_scale, report
         assert many.evidence()["seating_scale"] == one.evidence()["seating_scale"]
 

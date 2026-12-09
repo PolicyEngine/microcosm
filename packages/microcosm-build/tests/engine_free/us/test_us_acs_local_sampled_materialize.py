@@ -151,6 +151,7 @@ def _staging_frame(
                 (age >= 65) & (person_ids % 5 != 0), acs_person
             ),
             "takes_up_head_start_if_eligible": _flags(head_start_child, acs_person),
+            "takes_up_wic_if_eligible": person_ids % 3 != 0,
             "HINS3": np.where(acs_person, np.where(age >= 65, 1.0, 2.0), np.nan),
             "SPORDER": np.where(acs_person, order_in_household, np.nan),
             "source_year": np.where(has_source_identity, 2024.0, np.nan),
@@ -241,6 +242,15 @@ def _staging_frame(
     tax_unit = pd.DataFrame(
         {
             "tax_unit_id": household_ids,
+            "tax_unit_spine": _strings(household_spine),
+            "takes_up_eitc": _flags(
+                generator.random(household_count) < 0.8, acs_household
+            ),
+            "tax_unit_source_id": np.where(
+                acs_household & (household_ids % 4 != 1),
+                np.nan,
+                household_ids + 50_000.0,
+            ),
             "filing_status_input": _strings(["SINGLE"] * household_count),
             "tax_unit_extra_value": generator.normal(size=household_count),
         }
@@ -409,10 +419,18 @@ def _run_materialize(
         "_require_local_income_transfer",
         "_require_local_ssi_disability",
         "_require_local_receipt_anchors",
+        "_require_staging_engine",
     ):
         monkeypatch.setattr(module, check, lambda *_a: None)
+    # microcosm#1720: materialize compiles the feed once for both take-up
+    # stages, and the invented feed is not a ledger feed.
     monkeypatch.setattr(
-        module, "acs_local_ssi_medicaid_take_up_targets", lambda *_a: {}
+        module,
+        "_compiled_fiscal_registry",
+        lambda *_a, **_k: (SimpleNamespace(specs=[]), []),
+    )
+    monkeypatch.setattr(
+        module, "acs_local_ssi_medicaid_take_up_targets", lambda *_a, **_k: {}
     )
 
     def ssi_medicaid_step(frame, *, seed, **_kwargs):
@@ -432,6 +450,18 @@ def _run_materialize(
     monkeypatch.setattr(
         module, "_write_ssi_medicaid_take_up", write_ssi_medicaid_assignment
     )
+    # microcosm#1720: likewise the ACA take-up stage, which follows the SSI
+    # and Medicaid step and hands its frame on unchanged here.
+    monkeypatch.setattr(module, "acs_local_aca_take_up_targets", lambda *_a, **_k: {})
+    monkeypatch.setattr(
+        module,
+        "_with_local_aca_take_up",
+        lambda frame, *, seed, **_k: (
+            frame,
+            {"seed": seed, "assigned_sha256": _frame_digest(frame)},
+        ),
+    )
+    monkeypatch.setattr(module, "_write_aca_take_up", write_ssi_medicaid_assignment)
 
     def materialize_chunked(frame, specs, **_kwargs):
         person = frame.table("person")

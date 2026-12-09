@@ -1,4 +1,4 @@
-"""Build, certify and assemble a Microcosm UK national cut in one resumable command.
+"""Build and certify a Microcosm UK national cut in one resumable command.
 
 A cut used to be five commands run by hand on one machine (spine, national
 calibration, certify, assemble, publish; ``docs/uk-national-release-assembly-runbook-806.md``),
@@ -24,11 +24,21 @@ spine is done it links the files a dense build binds, and the profile, into
 the build-inputs repository; like publication, that upload is a separate,
 deliberate call.
 
+After the comparison with the reference, the ``reform-validation`` step
+scores HMRC's ready-reckoner changes on the candidate
+(``tools/validate_uk_reforms.py``) into ``reform_validation.json``, as a US
+build scores its reforms; the certification refuses a candidate whose file
+is missing or incomplete, and the assembled release carries it.
+
 ``all`` is resumable: each step first checks whether its outputs already
 exist and verify (the done-check), and skips if so. A step that fails leaves
 its outputs for inspection; nothing here deletes a spine, a calibration run
 or a release directory. Re-run ``all`` after fixing the cause; a failed
 national run is moved aside only with ``--retry-national``.
+
+The ``certify`` step runs ``tools/certify_build.py`` on the build folder: it
+certifies the build, writing ``release_certification.json``, then assembles
+the release folder, ``<cut>/releases/<release>/``, in one step.
 
 The cut checks and certifies its candidate against the current build of the
 national line, as the Hub's ``releases.json`` names it (microcosm#1095). The
@@ -92,6 +102,22 @@ from microcosm.build.uk_runtime.cut_reference import (
     verify_uk_cut_reference_file,
     write_uk_cut_reference_evidence,
 )
+from microcosm.build.uk_runtime.national_build_folder import (
+    UK_RELEASE_CUT_CERTIFICATION_PIPELINE,
+    national_artifacts_directory,
+    national_build_files_directory,
+    national_build_record_path,
+)
+from microcosm.build.uk_runtime.reform_validation import (
+    UK_REFORM_VALIDATION_FILENAME,
+    uk_reform_validation_failures,
+)
+from microcosm.build.uk_runtime.spine_memory_floor import (
+    UK_MULTI_CLONE_SPINE_MEMORY_OPTION,
+    UK_MULTI_CLONE_SPINE_MIN_MEMORY_GIB,
+    uk_spine_memory_floor_check,
+)
+from microcosm.data.release_certification import RELEASE_CERTIFICATION_FILENAME
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 UK_DIR = REPO_ROOT / "packages/microcosm-build/src/microcosm/build/uk"
@@ -126,10 +152,11 @@ SPINE_INPUT_KEYS = frozenset(
 #: A dense spine's free-disk floor. The f100 spine's checkpoint store took
 #: about 15 GB at one clone, and the store grows with the clones (microcosm#931).
 DENSE_SPINE_MIN_FREE_GB = 400.0
-#: A dense spine's physical-memory floor. The 15-clone spine's measured peak
-#: was 68.4 GiB, in ``hmrc_spi_income_spine``, so a 64 GiB host stops there;
-#: the floor leaves room for the system (microcosm#931).
-DENSE_SPINE_MIN_MEMORY_GIB = 72.0
+#: A dense spine's memory floor: the spine build's own
+#: (``spine_memory_floor.UK_MULTI_CLONE_SPINE_MIN_MEMORY_GIB``), which this
+#: command holds the host to before it fetches the spine's inputs
+#: (microcosm#931, microcosm#1815).
+DENSE_SPINE_MIN_MEMORY_GIB = UK_MULTI_CLONE_SPINE_MIN_MEMORY_GIB
 
 
 class CutError(RuntimeError):
@@ -722,8 +749,24 @@ class CutPaths:
         return self.cut / "dense-spine-handoff"
 
     @property
-    def run_dir(self) -> Path:
-        return self.cut / "national"
+    def build_record(self) -> Path:
+        """The national step's build record, at the top of its build folder.
+
+        The build folder is ``self.cut``, the national step's ``--out``, laid
+        out as the US builder's (``national_build_folder``)."""
+        return national_build_record_path(self.cut)
+
+    @property
+    def artifacts(self) -> Path:
+        """The candidate dataset, and the weights the assembler writes beside
+        it: publication's artifact root."""
+        return national_artifacts_directory(self.cut)
+
+    @property
+    def build_files(self) -> Path:
+        """Every other file the national step writes, and certification's
+        outputs."""
+        return national_build_files_directory(self.cut)
 
     @property
     def reference_dir(self) -> Path:
@@ -746,19 +789,33 @@ class CutPaths:
 
     @property
     def score_receipt(self) -> Path:
-        return self.run_dir / "score_vs_reference.json"
+        return self.build_files / "score_vs_reference.json"
+
+    @property
+    def reform_validation(self) -> Path:
+        """The candidate's reform validation, in ``build/``: certification
+        reads it, and the assembled release carries a copy."""
+        return self.build_files / UK_REFORM_VALIDATION_FILENAME
 
     @property
     def candidate_h5(self) -> Path:
-        return self.run_dir / f"{CANDIDATE_NAME}.h5"
+        return self.artifacts / f"{CANDIDATE_NAME}.h5"
 
     @property
-    def release_parent(self) -> Path:
-        return self.cut / "release"
+    def release_cut_gates(self) -> Path:
+        """Certification's check report, in ``build/``."""
+        return self.build_files / f"{CANDIDATE_NAME}.release_cut_gates.json"
+
+    @property
+    def certification(self) -> Path:
+        """Certification's record, in ``build/``, where the build record's
+        ``certification.expected_artifact`` names it."""
+        return self.build_files / f"{CANDIDATE_NAME}.release_certification.json"
 
     @property
     def release_dir(self) -> Path:
-        return self.release_parent / "releases" / RELEASE_ID
+        """The assembled release folder."""
+        return self.cut / "releases" / RELEASE_ID
 
     @property
     def logs(self) -> Path:
@@ -836,15 +893,19 @@ def spine_argv(
     return argv
 
 
-def dense_spine_argv(paths: CutPaths, *, python: str) -> list[str]:
+def dense_spine_argv(
+    paths: CutPaths, *, python: str, min_memory_gib: float | None = None
+) -> list[str]:
     """The dense line's spine (microcosm#931): a release candidate at the
     local doctrine's geographic clones, the only count other than one a
     release-candidate spine takes, with the per-node memory profile the
-    plan's guard reads. Its telemetry stays local."""
+    plan's guard reads. Its telemetry stays local. ``min_memory_gib`` is the
+    memory floor this command was given, which the spine build holds too
+    (microcosm#1815); without it the spine build holds its own default."""
 
     from microcosm.build.uk_runtime.local_doctrine import UK_LOCAL_CLONE_COUNT
 
-    return spine_argv(
+    argv = spine_argv(
         paths,
         python=python,
         staging_local_only=True,
@@ -852,6 +913,9 @@ def dense_spine_argv(paths: CutPaths, *, python: str) -> list[str]:
         n_clones=UK_LOCAL_CLONE_COUNT,
         stage_profile_dir=paths.dense_spine_profile,
     )
+    if min_memory_gib is not None:
+        argv += [UK_MULTI_CLONE_SPINE_MEMORY_OPTION, f"{min_memory_gib:g}"]
+    return argv
 
 
 def national_argv(
@@ -876,7 +940,7 @@ def national_argv(
         "--ledger-manifest-sha256", chronicle["manifest.json"],
         "--reference-h5", str(paths.reference_h5(reference)),
         "--reference-record", str(paths.reference_record),
-        "--out", str(paths.run_dir),
+        "--out", str(paths.cut),
     ]  # fmt: skip
     if logbook_prev_row_digest:
         argv += ["--logbook-prev-row-digest", logbook_prev_row_digest]
@@ -895,92 +959,46 @@ def score_argv(
         "--candidate-sha256", candidate_sha256,
         "--reference-h5", str(paths.reference_h5(reference)),
         "--reference-record", str(paths.reference_record),
-        "--registry-json", str(paths.run_dir / "national_target_registry.json"),
+        "--registry-json", str(paths.build_files / "national_target_registry.json"),
         "--band-edge-registry-json",
-        str(paths.run_dir / "national_contract_registry.json"),
+        str(paths.build_files / "national_contract_registry.json"),
         "--output-json", str(paths.score_receipt),
     ]  # fmt: skip
 
 
-def certify_argv(
-    paths: CutPaths,
-    *,
-    python: str,
-    candidate_sha256: str,
-    spine_sha256: str,
-    sources: Mapping,
-    logbook_prev_row_digest: str | None = None,
+def reform_validation_argv(
+    paths: CutPaths, *, python: str, candidate_sha256: str
 ) -> list[str]:
-    chronicle = {pin.name: pin.sha256 for pin in sources["chronicle_uk"].files}
-    argv = [
-        python,
-        str(REPO_ROOT / "tools/certify_uk_release_cut.py"),
-        "--candidate-h5", str(paths.candidate_h5),
-        "--candidate-sha256", candidate_sha256,
-        "--candidate-name", CANDIDATE_NAME,
-        "--spine-h5", str(paths.spine_h5),
-        "--spine-sha256", spine_sha256,
-        "--diagnostics-json", str(paths.run_dir / "calibration_diagnostics.json"),
-        "--build-record-json", str(paths.run_dir / "build_record.json"),
-        "--seam-gate-report",
-        str(paths.run_dir / f"{CANDIDATE_NAME}.terminal_gates.json"),
-        "--ledger-facts", str(paths.inputs / "chronicle_uk"),
-        "--ledger-facts-sha256", chronicle["consumer_facts.jsonl"],
-        "--ledger-manifest-sha256", chronicle["manifest.json"],
-        "--input-mass-reference", str(paths.reference_input_mass),
-        "--reference-surface", str(paths.reference_surface),
-        "--score-receipt", str(paths.score_receipt),
-        "--reference-record", str(paths.reference_record),
-        "--release-id", RELEASE_ID,
-    ]  # fmt: skip
-    # The conditioned supports the spine read, from which the certifier
-    # recomputes the spine's area definition (microcosm#931).
-    from microcosm.build.uk_runtime.spine_build import SPINE_SUPPORT_FLAGS
-
-    for system, flag in SPINE_SUPPORT_FLAGS.items():
-        argv += [
-            flag,
-            str(
-                paths.input_file(
-                    CONDITIONED_SUPPORTS_DIRECTORY, conditioned_support_file(system)
-                )
-            ),
-        ]
-    if logbook_prev_row_digest:
-        argv += ["--logbook-prev-row-digest", logbook_prev_row_digest]
-    return argv
-
-
-def assemble_argv(paths: CutPaths, *, python: str) -> list[str]:
     return [
         python,
-        str(REPO_ROOT / "tools/assemble_uk_release_dir.py"),
+        str(REPO_ROOT / "tools/validate_uk_reforms.py"),
         "--candidate-h5", str(paths.candidate_h5),
-        "--spine-h5", str(paths.spine_h5),
-        "--certification-json",
-        str(paths.run_dir / f"{CANDIDATE_NAME}.release_certification.json"),
-        "--build-record-json", str(paths.run_dir / "build_record.json"),
-        "--diagnostics-json", str(paths.run_dir / "calibration_diagnostics.json"),
-        "--seam-gate-report",
-        str(paths.run_dir / f"{CANDIDATE_NAME}.terminal_gates.json"),
-        "--release-cut-gate-json",
-        str(paths.run_dir / f"{CANDIDATE_NAME}.release_cut_gates.json"),
-        "--score-receipt", str(paths.score_receipt),
-        "--out-dir", "releases",
+        "--candidate-sha256", candidate_sha256,
+        "--release-id", RELEASE_ID,
+        "--output-json", str(paths.reform_validation),
     ]  # fmt: skip
+
+
+def certify_argv(paths: CutPaths, *, python: str) -> list[str]:
+    """Certify the build and assemble its release folder, into
+    ``<cut>/releases/<release>/``: ``tools/certify_build.py`` takes every
+    input from the build folder and the work dir's inputs."""
+
+    return [python, str(REPO_ROOT / "tools/certify_build.py"), str(paths.cut)]
 
 
 def publish_argv(paths: CutPaths, *, python: str, preflight_only: bool) -> list[str]:
     """Publish the build into its folder; never make it the current build.
 
-    The assembler leaves the dataset and its calibration beside the
-    candidate, outside the release directory, so that is the artifact root.
+    The assembler leaves the dataset and its calibration in the build
+    folder's ``artifacts/``, outside the release directory, so that is the artifact
+    root.
     """
 
     argv = [
         python, "-m", PUBLISHER_MODULE, str(paths.release_dir),
         "--repo-id", PUBLISH_REPO,
-        "--artifact-root", str(paths.candidate_h5.parent),
+        "--artifact-root", str(paths.artifacts),
     ]  # fmt: skip
     if preflight_only:
         argv.append("--preflight-only")
@@ -1045,18 +1063,18 @@ def spine_done(paths: CutPaths, h5: Path | None = None) -> tuple[bool, str]:
 
 
 def national_done(paths: CutPaths) -> tuple[bool, str]:
-    record = _read_json(paths.run_dir / "build_record.json")
+    record = _read_json(paths.build_record)
     if record is None:
         return False, "no build_record.json"
-    for name in (
-        f"{CANDIDATE_NAME}.h5",
-        "calibration_diagnostics.json",
-        f"{CANDIDATE_NAME}.terminal_gates.json",
-        "national_target_registry.json",
-        "national_contract_registry.json",
+    for path in (
+        paths.candidate_h5,
+        paths.build_files / "calibration_diagnostics.json",
+        paths.build_files / f"{CANDIDATE_NAME}.terminal_gates.json",
+        paths.build_files / "national_target_registry.json",
+        paths.build_files / "national_contract_registry.json",
     ):
-        if not (paths.run_dir / name).exists():
-            return False, f"{name} is missing"
+        if not path.exists():
+            return False, f"{path.relative_to(paths.cut)} is missing"
     expected = (record.get("artifacts") or {}).get("staging_h5", {}).get("sha256")
     if not expected or _sha256_file(paths.candidate_h5) != expected:
         return False, "candidate H5 does not match build_record.json"
@@ -1064,7 +1082,7 @@ def national_done(paths: CutPaths) -> tuple[bool, str]:
 
 
 def candidate_sha256(paths: CutPaths) -> str:
-    record = _read_json(paths.run_dir / "build_record.json") or {}
+    record = _read_json(paths.build_record) or {}
     return str(record["artifacts"]["staging_h5"]["sha256"])
 
 
@@ -1118,27 +1136,47 @@ def score_done(paths: CutPaths) -> tuple[bool, str]:
     return True, f"compared with {reference.label}"
 
 
+def reform_validation_done(paths: CutPaths) -> tuple[bool, str]:
+    """Every configured reform scored on this candidate: the check the
+    certifier makes, so a file that passes here certifies."""
+
+    payload = _read_json(paths.reform_validation)
+    if payload is None:
+        return False, "no reform validation"
+    failures = uk_reform_validation_failures(
+        payload, dataset_sha256=candidate_sha256(paths), release_id=RELEASE_ID
+    )
+    if failures:
+        return False, failures[0]
+    return True, f"{len(payload['reforms'])} reforms scored on the candidate"
+
+
 def certify_done(paths: CutPaths) -> tuple[bool, str]:
-    cert = _read_json(paths.run_dir / f"{CANDIDATE_NAME}.release_certification.json")
-    if cert is None:
-        return False, "no release certification"
-    if cert.get("shippable") is not True:
-        return False, "certification is not shippable"
-    if (cert.get("candidate") or {}).get("sha256") != candidate_sha256(paths):
-        return False, "certification names another candidate"
-    if not _names_the_reference(cert.get("reference"), cut_reference(paths)):
-        return False, "certification names another reference"
-    return True, "certified shippable"
+    """The assembled release folder, whose certification record certifies
+    this candidate against the reference the build folder records."""
 
-
-def assemble_done(paths: CutPaths) -> tuple[bool, str]:
     manifest = paths.release_dir / "release_manifest.json"
     summary = _read_json(paths.cut / "assemble_summary.json")
     if not manifest.exists():
         return False, "no release directory"
     if summary is None or not summary.get("build"):
         return False, "release directory exists but its assembly summary is missing"
-    return True, f"assembled {summary['build']}"
+    record = _read_json(paths.release_dir / RELEASE_CERTIFICATION_FILENAME)
+    if record is None or record.get("certified") is not True:
+        return False, "the release directory holds no certified record"
+    if (record.get("dataset") or {}).get("sha256") != candidate_sha256(paths):
+        return False, "certification names another candidate"
+    comparison = record.get("comparison") or {}
+    if not _names_the_reference(comparison.get("reference"), cut_reference(paths)):
+        return False, "certification names another reference"
+    # A reform validation redone since names other bytes than the ones the
+    # certification checked.
+    checked = (record.get("reform_validation") or {}).get("sha256")
+    if not paths.reform_validation.is_file() or checked != _sha256_file(
+        paths.reform_validation
+    ):
+        return False, "certification names another reform validation"
+    return True, f"certified and assembled {summary['build']}"
 
 
 # --------------------------------------------------------------------------- #
@@ -1386,15 +1424,16 @@ def host_checks(
     return checks
 
 
-def physical_memory_gib() -> float | None:
-    """The memory this host gives a build, in GiB: the build's one reading of
-    it (``microcosm.build.host_resources.total_memory_bytes``): physical
-    memory, a container's cgroup limit where that is lower (microcosm#931),
-    and a Modal stage container's request. None where the machine does not
-    give its memory."""
+def usable_memory() -> tuple[int, str] | None:
+    """The most memory this process may use, in bytes, and the figure's
+    source: the build's one reading of it
+    (``microcosm.build.host_resources.memory_ceiling``): physical memory, the
+    lowest limit on the process's own control group and those above it where
+    that is lower (microcosm#931, microcosm#1815), or a Modal stage
+    container's request. None where the machine does not give its memory."""
 
     try:
-        return host_resources.total_memory_bytes() / 2**30
+        return host_resources.memory_ceiling()
     except host_resources.HostResourcesError:
         return None
 
@@ -1410,40 +1449,25 @@ def _memory_floor_gib(value: str) -> float:
     return floor
 
 
-def memory_check(min_memory_gib: float, *, physical_gib: float | None = None) -> Check:
-    """This host's physical memory against a floor; the host is read only when
-    ``physical_gib`` is not given.
+#: No reading given: :func:`memory_check` reads the memory itself.
+_READ_MEMORY = object()
 
-    A memory that cannot be read blocks, unless the floor is zero or less,
-    which is no floor.
+
+def memory_check(min_memory_gib: float, *, reading: object = _READ_MEMORY) -> Check:
+    """The memory this process may use against a floor; it is read
+    (:func:`usable_memory`) only when ``reading`` is not given.
+
+    The spine build's own check (``spine_memory_floor``), whose sentence
+    names the figure's source: the machine's physical memory, a control
+    group's limit or a Modal container's request. A memory that cannot be
+    read blocks, unless the floor is zero or less, which is no floor.
     """
 
-    if not math.isfinite(min_memory_gib):
-        return Check(
-            "physical memory",
-            False,
-            "the floor is not a finite number of GiB "
-            "(--min-memory-gib 0 builds without one)",
-        )
-    physical = physical_memory_gib() if physical_gib is None else physical_gib
-    if physical is None:
-        if min_memory_gib <= 0:
-            return Check("physical memory", True, "could not be read; no floor")
-        return Check(
-            "physical memory",
-            False,
-            f"could not be read; floor {min_memory_gib:g} GiB "
-            "(--min-memory-gib 0 builds without one)",
-        )
-    detail = f"{physical:.1f} GiB; floor {min_memory_gib:g} GiB"
-    if physical < min_memory_gib:
-        return Check(
-            "physical memory",
-            False,
-            detail + ": too little for the dense spine's peak; "
-            "--min-memory-gib lowers the floor",
-        )
-    return Check("physical memory", True, detail)
+    verdict = uk_spine_memory_floor_check(
+        min_memory_gib,
+        reading=usable_memory() if reading is _READ_MEMORY else reading,
+    )
+    return Check("memory", verdict.passed, verdict.detail)
 
 
 def contract_pin_check(python: str) -> Check:
@@ -1641,7 +1665,9 @@ DENSE_SPINE_BOUND_FILES = (
 DENSE_SPINE_EXTRA_FILES = (f"{_SPINE_STEM}.hmrc_replay.json",)
 
 
-def run_dense_spine(runner: Runner, *, retry: bool = False) -> None:
+def run_dense_spine(
+    runner: Runner, *, retry: bool = False, min_memory_gib: float | None = None
+) -> None:
     """Build the dense line's spine once; resumable like every step.
 
     An unfinished attempt is kept. With ``--retry-spine`` it moves aside
@@ -1673,7 +1699,10 @@ def run_dense_spine(runner: Runner, *, retry: bool = False) -> None:
                 runner.log(f"[dense-spine] moved the unfinished attempt to {aside}")
     paths.dense_spine_dir.mkdir(parents=True, exist_ok=True)
     paths.dense_spine_profile.mkdir(mode=0o700, parents=True, exist_ok=True)
-    runner.run("dense-spine", dense_spine_argv(paths, python=runner.python))
+    runner.run(
+        "dense-spine",
+        dense_spine_argv(paths, python=runner.python, min_memory_gib=min_memory_gib),
+    )
     done, detail = spine_done(paths, paths.dense_spine_h5)
     if not done:
         raise CutError(f"the dense spine finished but is not usable: {detail}")
@@ -1745,9 +1774,10 @@ def run_reference(
     Beside the dataset and its record go the evidence the gates read from it
     (its input-mass totals and carriers, and its surface: the columns it
     exports and the inputs it carries). A reference whose evidence is
-    missing gets it written again; nothing re-resolves. ``build`` pins a
-    listed build instead of the current one (``--reference-build``, for a
-    line with no current build); it is checked and recorded as pinned.
+    missing gets it written again; nothing re-resolves. ``build`` pins any
+    listed build instead of the current one (``--reference-build``), whether
+    or not the release has a current build; it is checked and recorded as
+    pinned.
     """
 
     paths = runner.paths
@@ -1759,14 +1789,14 @@ def run_reference(
                 "--re-resolve-reference with --reference-build to move it to "
                 f"{build}."
             )
-    if re_resolve and (paths.run_dir / "build_record.json").exists():
+    if re_resolve and paths.build_record.exists():
         # After the cut's own promotion the line's current build is this
         # candidate, and a comparison with itself passes every gate (the review
         # of microcosm#1574). Checked before the recorded reference moves.
         current = check_uk_cut_reference(
             RELEASE_ID, build=build, hub_download=hub_download
         )
-        record = _read_json(paths.run_dir / "build_record.json") or {}
+        record = _read_json(paths.build_record) or {}
         if current.get("sha256") == candidate_sha256(paths) or current.get(
             "build"
         ) == record.get("build_id"):
@@ -1850,17 +1880,26 @@ def run_national(
     spine = spine_sha256(paths)
     if spine is None:
         raise CutError("the national step needs a finished spine.")
-    if paths.run_dir.exists():
+    # The national step's outputs. Its build folder also holds the spine, the
+    # reference and the runner's own records, which stay where they are.
+    unfinished = [
+        path
+        for path in (paths.artifacts, paths.build_files, paths.build_record)
+        if path.exists()
+    ]
+    if unfinished:
+        names = ", ".join(path.name for path in unfinished)
         if not retry:
             raise CutError(
-                f"{paths.run_dir} holds an unfinished national run ({detail}); "
-                "pass --retry-national to move it aside and start a fresh one."
+                f"{paths.cut} holds an unfinished national run in {names} "
+                f"({detail}); pass --retry-national to move it aside and start "
+                "a fresh one."
             )
-        aside = paths.run_dir.with_name(
-            f"national.failed-{datetime.now(UTC):%Y%m%dT%H%M%SZ}"
-        )
-        paths.run_dir.rename(aside)
-        runner.log(f"[national] moved the unfinished run to {aside}")
+        aside = paths.cut / f"national.failed-{datetime.now(UTC):%Y%m%dT%H%M%SZ}"
+        aside.mkdir()
+        for path in unfinished:
+            path.rename(aside / path.name)
+        runner.log(f"[national] moved the unfinished run ({names}) to {aside}")
     common = dict(
         python=runner.python,
         spine_sha256=spine,
@@ -1899,18 +1938,49 @@ def run_score(runner: Runner) -> None:
         raise CutError(f"the comparison with the reference is not usable: {detail}")
 
 
+def _logbook_row_pipeline(row: Path) -> object:
+    payload = _read_json(row)
+    return payload.get("pipeline") if isinstance(payload, Mapping) else None
+
+
+def run_reform_validation(runner: Runner) -> None:
+    paths = runner.paths
+    done, detail = reform_validation_done(paths)
+    if done:
+        runner.log(f"[reform-validation] done: {detail}")
+        return
+    runner.log(f"[reform-validation] scoring the reforms ({detail})")
+    _set_aside(runner, "reform-validation", paths.reform_validation)
+    runner.run(
+        "reform-validation",
+        reform_validation_argv(
+            paths, python=runner.python, candidate_sha256=candidate_sha256(paths)
+        ),
+    )
+    done, detail = reform_validation_done(paths)
+    if not done:
+        raise CutError(f"the reform validation is not complete: {detail}")
+
+
 def national_logbook_row(paths: CutPaths) -> str:
     """The digest of the national build's own Logbook row.
 
     The build spools exactly one row under ``logbook-spool/``, named by its
     digest; the certification's row chains on it, as the hand-run launchers
-    chain it, so the two never share a predecessor.
+    chain it, so the two never share a predecessor. Each certification
+    attempt spools its own row there too, under
+    ``UK_RELEASE_CUT_CERTIFICATION_PIPELINE``; those are not the build's.
     """
 
-    rows = sorted((paths.run_dir / "logbook-spool").glob("*.json"))
+    spool = paths.build_files / "logbook-spool"
+    rows = [
+        row
+        for row in sorted(spool.glob("*.json"))
+        if _logbook_row_pipeline(row) != UK_RELEASE_CUT_CERTIFICATION_PIPELINE
+    ]
     if len(rows) != 1:
         raise CutError(
-            f"{paths.run_dir / 'logbook-spool'} holds {len(rows)} Logbook rows; "
+            f"{spool} holds {len(rows)} Logbook rows of the build; "
             "certification chains on the national build's single row."
         )
     return rows[0].stem
@@ -1933,7 +2003,10 @@ def _refuse_a_withdrawn_reference(paths: CutPaths) -> None:
         )
 
 
-def run_certify(runner: Runner) -> None:
+def run_certify(runner: Runner) -> dict[str, Any]:
+    """Certify the build and assemble its release folder; return the
+    assembly's summary."""
+
     paths = runner.paths
     # Before the early return: a cut certified against a build withdrawn
     # since must not go on to publish (round 2 of the review).
@@ -1941,27 +2014,31 @@ def run_certify(runner: Runner) -> None:
     done, detail = certify_done(paths)
     if done:
         runner.log(f"[certify] done: {detail}")
-        return
-    _set_aside(
-        runner,
-        "certify",
-        paths.run_dir / f"{CANDIDATE_NAME}.release_cut_gates.json",
-        paths.run_dir / f"{CANDIDATE_NAME}.release_certification.json",
-    )
-    runner.run(
-        "certify",
-        certify_argv(
-            paths,
-            python=runner.python,
-            candidate_sha256=candidate_sha256(paths),
-            spine_sha256=spine_sha256(paths),
-            sources=runner.sources,
-            logbook_prev_row_digest=national_logbook_row(paths),
-        ),
+        return _read_json(paths.cut / "assemble_summary.json") or {}
+    if paths.release_dir.exists():
+        raise CutError(
+            f"{paths.release_dir} exists, but {detail}; inspect it. Certification "
+            "assembles the release directory and refuses an existing one, so "
+            "move it aside, with assemble_summary.json and the calibration "
+            "weights beside the dataset, to certify the build again."
+        )
+    # Certification chains its Logbook row on the build's own row; refused
+    # here before the step starts.
+    national_logbook_row(paths)
+    _set_aside(runner, "certify", paths.release_cut_gates, paths.certification)
+    runner.run("certify", certify_argv(paths, python=runner.python))
+    # tools/certify_build.py prints the assembly's summary last.
+    summary = _last_json_object((paths.logs / "certify.log").read_text())
+    build = summary.get("build")
+    if not isinstance(build, str) or not build:
+        raise CutError("certification printed no assembled build; see logs/certify.log")
+    (paths.cut / "assemble_summary.json").write_text(
+        json.dumps(summary, indent=2, sort_keys=True)
     )
     done, detail = certify_done(paths)
     if not done:
         raise CutError(f"the release cut is not certified: {detail}")
+    return summary
 
 
 def stage1_done(paths: CutPaths, previous_h5: Path) -> tuple[bool, str]:
@@ -2014,31 +2091,6 @@ def run_stage1(runner: Runner, previous_h5: Path | None) -> None:
     )  # fmt: skip
 
 
-def run_assemble(runner: Runner) -> dict[str, Any]:
-    paths = runner.paths
-    done, detail = assemble_done(paths)
-    if done:
-        runner.log(f"[assemble] done: {detail}")
-        return _read_json(paths.cut / "assemble_summary.json") or {}
-    if paths.release_dir.exists():
-        raise CutError(
-            f"{paths.release_dir} exists without an assembly summary; inspect it. "
-            "Assembly refuses an existing release directory."
-        )
-    paths.release_parent.mkdir(parents=True, exist_ok=True)
-    runner.run(
-        "assemble", assemble_argv(paths, python=runner.python), cwd=paths.release_parent
-    )
-    summary = _last_json_object((paths.logs / "assemble.log").read_text())
-    build = summary.get("build")
-    if not isinstance(build, str) or not build:
-        raise CutError("assembly printed no build; see logs/assemble.log")
-    (paths.cut / "assemble_summary.json").write_text(
-        json.dumps(summary, indent=2, sort_keys=True)
-    )
-    return summary
-
-
 def _last_json_object(text: str) -> dict[str, Any]:
     """The last top-level JSON object a tool printed (its summary)."""
 
@@ -2086,7 +2138,7 @@ def run_publish(runner: Runner, build: str, *, publish: bool) -> None:
     runner.run(
         "publish-preflight",
         publish_argv(paths, python=runner.python, preflight_only=True),
-        cwd=paths.release_parent,
+        cwd=paths.cut,
     )
     if not publish:
         runner.log(
@@ -2100,7 +2152,7 @@ def run_publish(runner: Runner, build: str, *, publish: bool) -> None:
     runner.run(
         "publish",
         publish_argv(paths, python=runner.python, preflight_only=False),
-        cwd=paths.release_parent,
+        cwd=paths.cut,
     )
 
 
@@ -2113,7 +2165,7 @@ def _build_time_evaluation(paths: CutPaths) -> dict[str, Any] | None:
     microcosm#1574).
     """
 
-    manifest = _read_json(paths.run_dir / "rowwise_candidate_manifest.json") or {}
+    manifest = _read_json(paths.build_files / "rowwise_candidate_manifest.json") or {}
     evaluation = manifest.get("evaluation")
     if not isinstance(evaluation, Mapping) or "reference" not in evaluation:
         return None
@@ -2157,7 +2209,7 @@ def write_receipt(runner: Runner, extra: Mapping[str, Any]) -> None:
         "build_time_evaluation": _build_time_evaluation(paths),
         "spine_sha256": spine_sha256(paths),
         "candidate_sha256": candidate_sha256(paths)
-        if (paths.run_dir / "build_record.json").exists()
+        if paths.build_record.exists()
         else None,
         "steps": runner.state()["steps"],
         **extra,
@@ -2209,7 +2261,7 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
         type=_memory_floor_gib,
         default=DENSE_SPINE_MIN_MEMORY_GIB,
         help=(
-            "the physical-memory floor in GiB, which only dense-spine checks "
+            "the memory floor in GiB, which only dense-spine checks "
             f"(default {DENSE_SPINE_MIN_MEMORY_GIB:g}; 0 for none)"
         ),
     )
@@ -2255,9 +2307,10 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--reference-build",
         help=(
-            "pin a listed national build as the reference instead of the "
-            "current one, for a line with no current build; checked like the "
-            "current build and recorded as pinned"
+            "pin any listed national build as the reference instead of the "
+            "current one, whether or not the release has a current build; "
+            "checked like the current build, refused if withdrawn, and "
+            "recorded as pinned"
         ),
     )
     parser.add_argument(
@@ -2287,8 +2340,8 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
         args.min_free_gb = (
             DENSE_SPINE_MIN_FREE_GB if args.command == "dense-spine" else 60.0
         )
-    # Steps run from different working directories (assembly and publication
-    # from the release directory), so every path must be absolute.
+    # Steps run from different working directories (publication from the
+    # build folder), so every path must be absolute.
     args.work_dir = args.work_dir.expanduser().resolve()
     if args.reservation_tool is not None:
         args.reservation_tool = args.reservation_tool.expanduser().resolve()
@@ -2381,7 +2434,7 @@ def dense_spine_command(
         print("Preflight failed; nothing was built.")
         return 1
     runner = runner or Runner(paths=paths, sources=sources)
-    run_dense_spine(runner, retry=args.retry_spine)
+    run_dense_spine(runner, retry=args.retry_spine, min_memory_gib=args.min_memory_gib)
     files = dense_spine_handoff(paths)
     digest = spine_sha256(paths, paths.dense_spine_h5)
     print(f"\ndense spine {digest} done; handed over in {paths.dense_spine_handoff}:")
@@ -2401,8 +2454,8 @@ def status(paths: CutPaths, *, check_current=None, check_withdrawal=None) -> Non
         ("spine", spine_done),
         ("national", national_done),
         ("score", score_done),
+        ("reform-validation", reform_validation_done),
         ("certify", certify_done),
-        ("assemble", assemble_done),
     ):
         try:
             done, detail = check(paths)
@@ -2514,13 +2567,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             logbook_prev_row_digest=args.logbook_prev_row_digest,
         )
         run_score(runner)
-        run_certify(runner)
+        run_reform_validation(runner)
+        summary = run_certify(runner)
         run_stage1(runner, args.previous_h5)
-        summary = run_assemble(runner)
         build = summary["build"]
         run_publish(runner, build, publish=args.publish)
         write_receipt(runner, {"build": build, "published": args.publish})
-        print(f"\nbuild {build} assembled; receipt {paths.receipt}")
+        print(f"\nbuild {build} certified and assembled; receipt {paths.receipt}")
         print(
             "Next, each a separate, deliberate call once it is published:\n"
             f"  promote: {promote_command(paths)}\n"
