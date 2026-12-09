@@ -249,8 +249,8 @@ Three gate-only registers take those sign-offs:
   `target_fit_reviewed_exclusions.json`;
 - local target cells (`uk_local_target_fit`, keys `family/area_code/metric`) in
   `local_target_fit_reviewed_exclusions.json`;
-- areas below the support floor (`uk_local_area_support`) in the `exclusions`
-  block of `local_area_support_exclusions.json`.
+- areas below the support floor (`uk_local_area_support`) in
+  `local_area_support_exclusions.json`.
 
 Any other release-blocking failure needs a solve change and a third build.
 That covers per-family fit, the weight gates and the geography ladder.
@@ -350,16 +350,17 @@ described under "The sign-off PR" below. The degenerate register is never
 touched.
 
 The local reference generator keeps its own support-floor constants,
-lockstep-tested against the area register. So the tool never edits the
-`bound_despite_support_floor` block, and it never retires or renews the
+lockstep-tested against the area registers. So the tool never edits the
+bound families' register, `local_area_support_bound_families.json`, and it
+never retires or renews the
 exclusions of the areas whose cells the generator defers
 (`SUPPORT_FLOOR_DEFERRED_AREA_IDS`: the Isles of Scilly and the City of
 London). If build 2 would fail one of those entries, the area-support gate is
 unsignable:
 
 - a stale entry needs the generator to move, which changes the solve;
-- an entry out of its window, or a `bound_despite_support_floor` approval out
-  of its window, is renewed by hand, keeping its reviewed wording and lines.
+- an entry out of its window, or a bound family's approval out of its
+  window, is renewed by hand, keeping its reviewed wording and lines.
   Then draft again.
 
 Likewise, an input-mass entry on the local line that is out of its window at
@@ -396,7 +397,8 @@ and `PR_BODY.md` give the **assembly deadline**, where that range ends: the
 earliest expiry among the measure exclusions build 1's solve ran under, the
 local line's degenerate-register entries and every gate-only entry build 2's
 gates hold to its window after the sign-off: those on the local line, every
-`bound_despite_support_floor` family whatever its line, and the local line's
+entry of `local_area_support_bound_families.json` whatever its release series,
+and the local line's
 input-mass entries. The range starts at the latest of build 1's clock and
 those entries' approvals, and build 2 refuses a `--gate-review-date` outside
 it before anything runs. Build 2, its verification and the release

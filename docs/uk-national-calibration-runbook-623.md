@@ -91,7 +91,7 @@ tables (`UK_NATIONAL_LOSS_FAMILIES`). `--target-weight-rule family_equal` or
 through the doctrine dataclass and echoed as an explicit deviation in the
 manifest, diagnostics and build record. The national role refuses
 `--release-candidate` outright: its six-gate battery cannot claim
-shippability, which comes only from `tools/certify_build.py`.
+shippability, which comes only from `tools/verify_build.py`.
 
 The national role needs no signing key: its gate report
 (`terminal_gates.json` once assembled) carries no signature, and the

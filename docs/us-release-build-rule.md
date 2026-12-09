@@ -71,7 +71,7 @@ A US national build and its certification are two steps (microcosm#1585 item
   publishable: its own directory, `<out>/build/`, holds the calibration
   diagnostics and the gate evidence, but no manifest, and the H5 and the
   calibration weights are in `<out>/artifacts/`.
-- **Certification** (`tools/certify_build.py <out>`) runs from the
+- **Certification** (`tools/verify_build.py <out>`) runs from the
   record: the reform-coverage smoke, reform validation, demographics and the
   holdouts on the written H5, then source coverage and take-up participation,
   then a comparison with a build of the national release, then both
@@ -1374,7 +1374,7 @@ recorded checks: each one's verdict, failure lines and reason, the ones that
 failed, and the ones the build did not reach. A build without the flag writes
 no `sample` key, and its outputs are unchanged.
 
-No tier certifies a sample build: `tools/certify_build.py`
+No tier certifies a sample build: `tools/verify_build.py`
 refuses it with or without `--evidence-release`. Its files start no later
 build and are no check's reference, since a later build would otherwise
 calibrate a sample under an ID that claims none. The release refuses any

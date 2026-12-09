@@ -63,10 +63,14 @@ Agent sessions on Max's build Mac read `HF_TOKEN` with
    dropped. policyengine-uk keeps a copy of the file's arrays in a
    current-law simulation, so while a reform is scored the step holds three
    copies of them, one more than scoring
-8. certify: `tools/certify_build.py` on the build folder certifies the build
-   and then assembles the release directory, which carries
+8. certify: `tools/verify_build.py` on the build folder runs the checks of
+   the UK check file with every check group in `enforce` mode, writes the
+   verification report, `verification_report.json`, and then assembles the
+   release directory, which carries the report and
    `reform_validation.json` for publication to hand to the collector for the
-   dashboard (before any check runs, the certifier checks the spine's
+   dashboard. Run the command by hand with `--checks report` to see every
+   check's result without stopping at a failure; it then assembles nothing.
+   (Before any check runs, the command checks the spine's
    geography binding, recomputes its area definition from the three
    conditioned supports the spine read, holds its recorded resource and
    stage artifact pins to the checkout's package, and refuses a reform
@@ -94,28 +98,30 @@ Nothing is overwritten:
   whole attempt to `spine.failed-<time>` first.
 - An unfinished national run (`artifacts/`, `build/` and `build_record.json`)
   is moved aside, into `national.failed-<time>/`, only with `--retry-national`.
-- A score receipt, a reform validation, a certification or a stage-1
-  comparison that is redone keeps the earlier one as
+- A score receipt, a reform validation, a verification report or a
+  stage-1 comparison that is redone keeps the earlier one as
   `<name>.superseded-<time>`.
 - An existing release directory is never re-assembled. If
   `--re-resolve-reference` moves the reference, or the reform validation is
   redone, after the release directory was assembled, the certify step stops:
   move the release directory, `assemble_summary.json` and the calibration
   weights aside, then run again.
-  `tools/certify_build.py` also refuses calibration weights left in
-  `artifacts/` before it certifies anything.
-- The certify step certifies and assembles in one command. If the assembly
-  refuses a build that certification passed, the next run repeats the whole
-  UK certification, which adds another certification row to the Logbook and
-  keeps the earlier record as `<name>.superseded-<time>`.
+  `tools/verify_build.py` also refuses calibration weights left in
+  `artifacts/` before it verifies anything.
+- The certify step verifies and assembles in one command. If the assembly
+  refuses a build that verification passed, the next run repeats the whole
+  UK verification, which adds another row to the Logbook and keeps the
+  earlier report as `<name>.superseded-<time>`.
 - A build folder made at an earlier commit is never resumed, because the
   runner names each build's folder after the checkout's commit.
-  `tools/certify_build.py` refuses a folder in the layout from before it
+  `tools/verify_build.py` refuses a folder in the layout from before it
   (the dataset and its reports in `national/`). Upload still accepts the
   record the old UK certifier wrote at schema 4 (microcosm#1875), so such a
   build can be certified with the tools of a commit from #1875 until
   `tools/certify_build.py` replaced them; a build whose record is older must
-  be built again.
+  be built again. Upload also still accepts `release_certification.json`,
+  which `tools/certify_build.py` wrote before the verification report
+  replaced it (tracker task 7b · 10).
 
 Other subcommands:
 
@@ -303,11 +309,15 @@ A cut checks and certifies its candidate against the current build of the
 national line, as `releases.json` in `policyengine/populace-uk-private` names
 it (microcosm#1095). Until then every cut compared with the enhanced FRS.
 
-The `reference` step resolves that build once per cut. It refuses a build
-that is withdrawn or whose `release_certification.json` does not certify it,
-certifies another release or names another file. It reads the certification
-by those fields only and ignores any signature fields, so builds published
-while certifications still carried a signature remain usable as references.
+The `reference` step resolves that build once per cut. It reads the
+build's verification report, `verification_report.json`, or, for a build
+certified before that report existed, its `release_certification.json`
+(tracker task 7b · 10). It refuses a build that is withdrawn, whose
+verification report does not show every check group run in `enforce` mode
+with none failed, whose certification does not certify it, or whose record
+names another release or another file. It reads the certification by those
+fields only and ignores any signature fields, so builds published while
+certifications still carried a signature remain usable as references.
 It downloads the dataset, checks its sha256 and writes four files to
 `cuts/<label>-<sha9>/reference/`:
 
@@ -322,8 +332,8 @@ It downloads the dataset, checks its sha256 and writes four files to
 
 The totals are licensed-data aggregates and stay in the work directory like
 the dataset. The candidate's score against the reference is a report with no
-verdict (`score_vs_reference.json`); the certification records the reference
-it was checked against.
+verdict (`score_vs_reference.json`); the verification report records the
+reference it was checked against.
 
 To see what a cut would compare with now, without downloading anything:
 
@@ -333,7 +343,7 @@ uv run --no-sync python tools/resolve_uk_reference.py --release microcosm-uk-202
 
 `--re-resolve-reference` sets a cut's reference aside (as
 `reference.superseded-<time>`) and resolves the current build again; the
-score and the certification then run again against it.
+score and the verification then run again against it.
 
 It refuses to move to the cut's own candidate, which becomes the current build
 once the cut is promoted. A build withdrawn after the fetch stops the certify

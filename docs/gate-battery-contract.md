@@ -53,8 +53,9 @@ Each entry in `gates`:
 | --- | --- |
 | `id` | Unique, country-flavored (`uk_weight_ratio`). One gate function may be selected more than once under different ids and parameters. |
 | `gate` | Country-neutral, from `country_spec.ALLOWED_GATE_FUNCTIONS` (`weight_ratio`, `tail_concentration`, ...). The executor fails a gate closed if the evaluated result's name disagrees with this — one gate cannot impersonate another. |
+| `group` | `build` or `promotion`: the check group the entry belongs to, which the verification command's `--checks` option runs in `enforce`, `report` or `skip` mode, one mode for each group (tracker task 7b · 10). Every entry of a committed country package's `gates.json` must name its group; today every entry is in `build`. A check file that a graph node carries in its parameters may leave it out, and the entry is then in `build`. |
 | `phase` | A member of the manifest's declared `phases`. |
-| `criticality` | `release_blocking` or `diagnostic`. At least one entry must be release-blocking — a country whose every gate is diagnostic has no release contract. |
+| `criticality` | `release_blocking` or `diagnostic`: whether a failure of the entry blocks the build. At least one entry must be release-blocking — a country whose every gate is diagnostic has no release contract. |
 | `parameters` | Declarative gate inputs: tolerances, surfaces, exclusion registers, reference pins. Pure data, recursively frozen at load (mappings become read-only proxies, lists become tuples). Thresholds live *here*, covered by the policy hash — never in runner code. |
 | `not_applicable` | Reviewed reason this gate deliberately does not run for this country. Mutually exclusive with a non-empty `parameters`; the entry appears in every report as `not_applicable` and never evaluates. |
 | `evidence_absent_blocks` | `true` makes an `evidence_absent` outcome block every posture, not only release candidates (see [outcomes and blocking](#outcomes-and-blocking)). Mutually exclusive with `not_applicable`. |
@@ -81,6 +82,23 @@ named by a `*_resource` parameter; a plain reviewed list or mapping with
 no loader of its own lives inline, where editing it moves the policy
 hash directly.
 
+A register of approved exceptions, which names the columns, targets or areas
+a check may pass over, has one layout for every country
+(`microcosm.build.reviewed_exclusions`, tracker task 7b · 10): a JSON object
+with exactly `schema_version` 2, a non-empty `description` and an
+`exclusions` object. Each entry is an approval receipt with `reason`,
+`approved_by`, `adjudication`, `approved_on` and `expires_on`, and optionally
+`release_lines`, the release series it applies on, from the series the
+country names. A key is what the check looks up; an entry scoped to
+something more, such as the UK input-mass list's reference builds, writes
+that scope into its key. The check that reads a list enforces each entry's
+window when it runs: an entry passes over a failure from `approved_on`
+through `expires_on`, and outside that window the check fails. The whole
+receipt is sealed into the check's policy digest, so editing an approver or
+an expiry moves that digest. The UK's five lists have this layout, with the
+families bound despite the local-area support floor in a list of their own,
+`local_area_support_bound_families.json`.
+
 Country packages are spec-only. The package tests reject any JSON key
 that looks executable (tokens like `function`, `module`, `handler`, at
 any nesting depth including inside `parameters`) and any string value
@@ -89,11 +107,13 @@ shaped like a dotted entry point. Name parameters accordingly.
 Three digests pin the declaration, all carried in every report:
 
 - `policy_sha256` — over each entry's `id`/`gate`/`phase`/`criticality`/
-  `parameters`/`not_applicable`, and `evidence_absent_blocks` when it is
-  true, sorted by id. **Excludes `notes`**: editing rationale does not move
-  gate policy.
+  `parameters`/`not_applicable`, `evidence_absent_blocks` when it is true,
+  and `group` when it is not `build`, sorted by id. **Excludes `notes`**:
+  editing rationale does not move gate policy. Leaving out the default
+  group keeps every digest the check files had before entries had groups,
+  so adding `"group": "build"` to every entry moved none of them.
 - `gates_manifest_sha256` — over the full manifest including `notes` and
-  the phase order.
+  the phase order, with `group` left out of an entry in `build` as above.
 - `spec_fingerprint` — the composition fingerprint of `gates.json` only.
   Adding or editing a gate entry moves this value; unrelated country-package
   resources do not. Anything pinning it must be regenerated in the same
@@ -391,9 +411,9 @@ active `reference` kind, `current_build` (microcosm#1095): the current build
 of the cut's own line, which the cut's reference step resolves from the
 Hub's `releases.json` and records, so the spec commits to the rule and the
 cut's record to the build. They also declare the numeric thresholds and the
-`reviewed_exclusions_resource` for the schema-3 per-reference register, whose
-blocks are keyed by the reference's `<release>@<build>` label; an exclusion
-suppresses only for the reference it names. The export-surface entry declares
+`reviewed_exclusions_resource` for the input-mass exception list, whose
+entries are keyed `<release>@<build>/<column>`, the reference build and the
+column; an exclusion suppresses only for the reference it names. The export-surface entry declares
 its reviewed comparison registers the same way (the allowed-extra column
 list, now only what the current national build does not export, and the
 reviewed reference-side exclusions), with the hard-required, never-waivable

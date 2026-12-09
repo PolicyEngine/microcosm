@@ -8,7 +8,7 @@ published once into its own folder,
 the repository's `releases.json` records which build is current. The build is
 the calibration attempt id; nothing is tagged.
 
-Do not run this sequence in PR CI. Calibration, certification, assembly, and
+Do not run this sequence in PR CI. Calibration, verification, assembly, and
 publication consume licensed data and operator credentials.
 
 ## Prerequisites
@@ -23,8 +23,9 @@ Before starting, export:
   diagnostics to the collector.
 
 The token comes from your shell. No step needs a signing key: the gate
-reports and the certification carry no signature, and are tied to the build
-by the SHA-256 digests the certification and the release manifest record
+reports and the verification report carry no signature, and are tied to the
+build by the SHA-256 digests the verification report and the release manifest
+record
 (see [3. Assemble the release directory](#3-assemble-the-release-directory)).
 
 The publication command sends no Slack alert. The calibration diagnostics
@@ -46,7 +47,9 @@ uv run --no-sync python tools/resolve_uk_reference.py \
   --release microcosm-uk-2024-25-national --output-dir <reference-dir>
 ```
 
-This refuses a build that is withdrawn or not certified shippable, and
+This refuses a build that is withdrawn or not verified for release (its
+verification report, or for a build certified before that report existed its
+certification), and
 writes the dataset, `reference.json` (its record), `input_mass_reference.json`
 (its input-mass totals and carriers, licensed-data aggregates that stay with
 the run) and `reference_surface.json` (the columns it exports and the inputs
@@ -91,7 +94,7 @@ telemetry as `artifacts/score_vs_reference.json`, and the manifest records
 `evaluation` (`status`, `reference`, `losses`, `targets`, `scored_surface`,
 `pruned_measures`). The comparison never blocks the build: an error is
 recorded as `status: error` and warned. Without the flags the manifest says
-`not_requested`, and the certifier has no receipt to read until the candidate
+`not_requested`, and verification has no receipt to read until the candidate
 is scored with `tools/score_uk_national_candidate.py`, given `--reference-h5`
 and `--reference-record`.
 
@@ -108,14 +111,14 @@ record's id has the form
 `uk-frs-calibration-attempt-<YYYYMMDDTHHMMSSZ>-<uuid8>`; it is the build's
 name in both release manifests and in its folder on the Hub.
 
-## 2. Score and certify the cut
+## 2. Score and verify the build
 
 The score receipt is the build's own when the national role was given
 `--reference-h5` (`<candidate-dir>/build/score_vs_reference.json`); otherwise
 create it with `tools/score_uk_national_candidate.py`, given `--reference-h5
 <reference-dir>/microcosm_uk_2024_25.h5`, `--reference-record
 <reference-dir>/reference.json` and `--output-json
-<candidate-dir>/build/score_vs_reference.json`. The certifier reads no
+<candidate-dir>/build/score_vs_reference.json`. Verification reads no
 verdict from it: it refuses a receipt that names another candidate or another reference than the
 cut's, whose scored surface does not close over its pruned rows, or which
 carries no evaluation block.
@@ -137,13 +140,13 @@ uv run --no-sync python tools/validate_uk_reforms.py \
   --output-json <candidate-dir>/build/reform_validation.json
 ```
 
-Then certify the build. The certification refuses, before any check runs, a
-reform validation that is missing, was scored on another file, names another
-release, or lacks a configured change or a finite effect; its record names
-the file and its digest:
+Then verify the build with the verification command. It refuses, before
+any check runs, a reform validation that is missing, was scored on another
+file, names another release, or lacks a configured change or a finite
+effect; its verification report names the file and its digest:
 
 ```bash
-uv run --no-sync python tools/certify_build.py <candidate-dir>
+uv run --no-sync python tools/verify_build.py <candidate-dir>
 ```
 
 The command takes every input from the folder `tools/run_uk_cut.py` builds
@@ -152,24 +155,45 @@ from `<work dir>/inputs/`: the dataset and its digest (`build_record.json`),
 the spine and its digest (`spine/`), the build's reports and the reform
 validation (`build/`), the reference (`reference/`), the Chronicle facts and their pins
 (`inputs/chronicle_uk/`) and the conditioned supports
-(`inputs/atomic_area_supports/`). It certifies the build and then, if every
-part passed, assembles the release directory (§3).
+(`inputs/atomic_area_supports/`). It runs the checks of the UK check file,
+`uk/gates.json`, writes the verification report and then, if every check
+group ran in `enforce` mode with none failed, assembles the release directory
+(§3).
+
+`--checks` sets how each check group runs. Each check in `uk/gates.json` has a
+`group`, `build` or `promotion`; today every UK check is in `build`.
+
+- `--checks enforce`, the default, runs the checks; a failed blocking check
+  stops the command once the report recording it is written, and nothing
+  is assembled.
+- `--checks report` runs the checks and records every result without
+  stopping; the command exits 0 and assembles nothing. Use it to see every
+  check's result on a build that fails.
+- `--checks skip` runs none of the group's checks and records each as
+  `skipped`; the command exits 0 and assembles nothing.
+
+`--checks report` sets both groups, and `--checks build=report` sets one; the
+option may be given once for each group, and a group set twice is refused:
+
+```bash
+uv run --no-sync python tools/verify_build.py <candidate-dir> --checks build=report
+```
 
 A build whose progress uploads never reached the staging repository (its
 `build_record.json` `staging_delivery`) needs `--allow-missing-staging`:
 
 ```bash
-uv run --no-sync python tools/certify_build.py <candidate-dir> --allow-missing-staging
+uv run --no-sync python tools/verify_build.py <candidate-dir> --allow-missing-staging
 ```
 
-Without it, the command refuses such a build before it certifies anything,
+Without it, the command refuses such a build before it verifies anything,
 since the assembly's build checks would refuse it. With it, the command gives
-the option to the certification, whose record lists it in `overrides`, and to
+the option to the verification, whose report lists it in `overrides`, and to
 the assembly, whose build checks list it in the build manifest's
 `build_checks` record.
 
 The conditioned atomic-area supports are the three the spine was built on,
-which the spine took as `--atomic-support-*` (microcosm#931). Before any gate runs, the certifier holds each to
+which the spine took as `--atomic-support-*` (microcosm#931). Before any gate runs, verification holds each to
 `sources.yaml`'s conditioned register. It then recomputes the spine's area
 definition from them, and refuses a spine sidecar whose `definition_sha256`
 is another. It also refuses a sidecar whose `resource_pins` or
@@ -186,25 +210,30 @@ total (`maximum_relative_drop`), and each line's reviewed exclusions keyed
 exports must be a declared extra, an entry the reference now carries is
 reported as redundant), and the inputs it carries (each must reach the
 candidate's export with signal, less the coverage manifest's reviewed
-exclusions). The certifier refuses an input-mass reference or a surface that
+exclusions). Verification refuses an input-mass reference or a surface that
 names another build than the reference record (`reference/reference.json`),
-and the certification records the reference in its `comparison.reference`
-block.
+and the verification report records the reference in its
+`comparison.reference` block.
 
-The spine is stage evidence for the family build-state gates, so the spine's digest must be the parent the calibration recorded (`build_record.input_posture.sha256`, `source_pins.input_h5.sha256`, the diagnostics' `build.input_posture`); a spine that pins correctly but is not that parent is refused before any gate runs, and the certification records it as `parent_spine`.
+The spine is stage evidence for the family build-state gates, so the spine's digest must be the parent the calibration recorded (`build_record.input_posture.sha256`, `source_pins.input_h5.sha256`, the diagnostics' `build.input_posture`); a spine that pins correctly but is not that parent is refused before any gate runs, and the verification report records it as `uk.parent_spine`.
 
-The certifier also requires the spine's build sidecar to be the one the build
+Verification also requires the spine's build sidecar to be the one the build
 record names. Before any gate runs, it checks that sidecar's geography binding
 at one clone, with the helper the dense pre-flight uses. It refuses a candidate
 that carries a clone index (microcosm#931).
 
 This writes `microcosm_uk_2024_25.release_cut_gates.json` and
-`microcosm_uk_2024_25.release_certification.json` in `<candidate-dir>/build/`,
-where the build record's `certification.expected_artifact` names the record
-(kind `microcosm_release_certification`). A build that any check refuses
-gets no record and no release directory: the certifier writes the attempt's
-failed Logbook row and an error report, and the command exits with the
-refusal.
+`microcosm_uk_2024_25.verification_report.json` in `<candidate-dir>/build/`
+(kind `microcosm_verification_report`). The report gives each check group its
+mode and verdict (`passed`, `failed`, `skipped`, or `no_checks` when the
+group holds no check verification runs) and each check its group, phase,
+blocking setting (`criticality`) and status; it names the dataset, the
+build record, each check report and the check file by SHA-256. A build whose
+enforced checks fail still gets its report, which records the failures, but
+no release directory. A build refused before its checks run, such as one
+whose reform validation is missing, gets no report. Either way the command
+writes the attempt's failed Logbook row and an error report, and exits with
+the refusal.
 
 **Interim check until microcosm#1276 lands.** microcosm#1281 removed the QRF
 tail-concentration gate, and nothing release-blocking yet checks the SPI
@@ -229,22 +258,23 @@ suppresses carrier counts below 10.
 
 ## 3. Assemble the release directory
 
-`tools/certify_build.py` assembles the release directory once the build is
-certified, with `tools/assemble_uk_release_dir.py`. Assembly verifies the
-complete hash join before writing, mints the calibration NPZ from the
-candidate and spine weights, copies the certified evidence byte-for-byte,
-and validates the finished directory. It refuses a record that does not
-certify the build, or that names another build or another build commit than
+`tools/verify_build.py` assembles the release directory once the build is
+verified for release, with `tools/assemble_uk_release_dir.py`. Assembly
+checks every file's SHA-256 against the records that name it before writing,
+mints the calibration NPZ from the candidate and spine weights, copies the
+verified evidence byte-for-byte, and validates the finished directory. It
+refuses a report that does not show every check group run in `enforce` mode
+with none failed, or that names another build or another build commit than
 the diagnostics record, and refuses to be given other overrides than the
-record's `overrides`, so the build manifest's `build_checks` record lists the
-same. To assemble a certified build again by hand, adding
+report's `overrides`, so the build manifest's `build_checks` record lists the
+same. To assemble a verified build again by hand, adding
 `--allow-missing-staging` if the record lists it:
 
 ```bash
 uv run --no-sync python tools/assemble_uk_release_dir.py \
   --candidate-h5 <candidate-dir>/artifacts/microcosm_uk_2024_25.h5 \
   --spine-h5 <spine-h5> \
-  --certification-json <candidate-dir>/build/microcosm_uk_2024_25.release_certification.json \
+  --verification-report-json <candidate-dir>/build/microcosm_uk_2024_25.verification_report.json \
   --build-record-json <candidate-dir>/build_record.json \
   --diagnostics-json <candidate-dir>/build/calibration_diagnostics.json \
   --seam-gate-report <candidate-dir>/build/microcosm_uk_2024_25.terminal_gates.json \
@@ -264,16 +294,18 @@ top level and each file's `role` (`dataset`, `calibration_weights`,
 pins a revision. The JSON summary records every digest, the release and the
 build, and the exact publication and promotion commands.
 
-The release manifest lists `release_certification.json`, `spine_gates.json`,
+The release manifest lists `verification_report.json`, `spine_gates.json`,
 `terminal_gates.json`, `release_cut_gates.json`, `score_vs_reference.json` and
 `reform_validation.json` with their SHA-256 digests. Validation refuses a manifest that omits one, a
 file whose bytes differ from the digest the manifest lists or the
-certification records for it (`checks.<name>.sha256`,
-`comparison.report.sha256`, `reform_validation.sha256`), and a certification whose `dataset.sha256`
+verification report records for it (`checks.<name>.sha256`,
+`comparison.report.sha256`, `reform_validation.sha256`), and a report whose `dataset.sha256`
 or `dataset.filename` differs from the SHA-256 or the path the manifest
-records for the national dataset (`default_datasets.national`). A
-candidate certified before signatures were removed (certification schema 2)
-fails this validation and must be built again.
+records for the national dataset (`default_datasets.national`). Validation
+still accepts `release_certification.json` in place of the report for a build
+certified before the report existed, but never both. A candidate certified
+before signatures were removed (certification schema 2) fails this
+validation and must be built again.
 
 Assembly stages into a private directory, runs the build checks there
 (`microcosm.data.build_checks`: a run whose progress uploads never reached the
@@ -282,11 +314,10 @@ the release contract runs, and the build manifest records that they did, with
 the override if given), and atomically renames into empty destinations: re-assembling a cut requires removing the
 previous `<candidate-dir>/releases/microcosm-uk-2024-25-national/`
 directory and the previously minted calibration NPZ first.
-`tools/certify_build.py` refuses a build whose release directory or
-calibration NPZ exists before it certifies anything. Because one command
-certifies and assembles, an assembly refusal makes the next run repeat the
-whole UK certification, which adds another certification row to the
-Logbook. Release identity — the attempt id,
+`tools/verify_build.py` refuses a build whose release directory or
+calibration NPZ exists before it verifies anything. Because one command
+verifies and assembles, an assembly refusal makes the next run repeat the
+whole UK verification, which adds another row to the Logbook. Release identity — the attempt id,
 spine digest, and every runtime pin — comes only from the diagnostics
 build block; `--runtime-version PACKAGE=VERSION` may re-assert a recorded value
 as an operator cross-check but refuses to replace one.
@@ -339,7 +370,7 @@ Open the calibration-diagnostics dashboard with:
 ?country=uk&release=microcosm-uk-2024-25-national
 ```
 
-Adjudicate the release using the copied certification, scoped gate reports,
+Adjudicate the release using the copied verification report, scoped gate reports,
 calibration diagnostics, and score receipt. The release remains inspect-only
 until that review is complete.
 

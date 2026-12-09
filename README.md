@@ -210,14 +210,20 @@ This writes `run_manifest.json`, `progress.json`, `events.ndjson`,
 `runs/<run_id>/` in the staging repository.
 The build stops once its H5 and its own gates' verdicts are written, at
 `<out>/build_record.json`, so it can be evaluated first; nothing it writes is
-publishable. To publish it, certify it with
-`tools/certify_build.py <out>`, which chooses its tier (certified,
+publishable. To publish it, verify it with
+`tools/verify_build.py <out>`, the verification command, which for a US
+build runs the US certification: it chooses the build's tier (certified,
 or `--evidence-release`), runs the release's post-export checks, scores the
 build against the national release's current build (or a listed build named
 with `--reference-build`) and writes the manifests
 ([Build, then certify](docs/us-release-build-rule.md#build-then-certify)).
-The same command certifies a UK national build in the folder
-`tools/run_uk_cut.py` builds it in, then assembles its release folder.
+The same command verifies a UK national build in the folder
+`tools/run_uk_cut.py` builds it in: it runs the UK check file's checks
+under `--checks enforce|report|skip` (set for both check groups, or for one
+with `--checks build=report`), writes `verification_report.json`, and
+assembles the release folder only when every group ran in `enforce` mode
+with none failed. `--checks` is refused for a US build until US builds
+write the verification report too.
 Nothing is published to `policyengine/populace-us`: the build is published
 only by the commands described in [Releasing & alerts](#releasing--alerts).
 
@@ -940,7 +946,7 @@ with `microcosm.data.load("us", build="<build>")`.
 Evidence-tier builds (microcosm#506) are builds of their own release,
 `microcosm-us-2024-evidence`: the best available artifact when the release's
 validation checks failed. A build has no tier (microcosm#1585 item 11):
-`tools/certify_build.py <out> --evidence-release` certifies a
+`tools/verify_build.py <out> --evidence-release` certifies a
 finished build at the evidence tier, recording every failed check with an
 owner issue, from `--evidence-failure-owners` or the standing register
 (`us_runtime/data/evidence_failure_owners.json`), in the release manifest's
