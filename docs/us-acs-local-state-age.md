@@ -240,6 +240,13 @@ the reviewed limitation `acs_group_quarters_children_outside_spm_universe` (see
 over household children of the same state and age group. Nationally they make
 up 0.07% of the 72,548,879 children under 18 that Census counts.
 
+Adults in group quarters stay in the frame, and the age groups count them: an
+age group's value counts the persons of its ages in every household of its
+state, group-quarters records included. So the frame holds the students in
+college housing and the nursing-home residents that Census counts in the
+18-to-24 and 75-and-over groups, and no household member has to stand in for
+them.
+
 ## Reproduce the previous surface
 
 `--families snap,medicaid,soi` builds the surface from before microcosm#1528:
