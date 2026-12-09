@@ -288,8 +288,11 @@ tail_contracts:
     - fsla_overtime_premium
     - has_never_worked
     - health_savings_account_ald
+    - home_equity
     - home_mortgage_interest
     - hourly_wage
+    - household_business_assets_equity
+    - household_other_real_estate_equity
     - investment_income_elected_form_4952
     - investment_interest_expense
     - is_computer_scientist
@@ -322,25 +325,6 @@ tail_contracts:
     - rental_income_would_be_qualified
     - s_corp_income
     - salt_refund_income
-    - scf_business_equity
-    - scf_cash_value_life_insurance
-    - scf_certificates_of_deposit
-    - scf_credit_card_debt
-    - scf_mortgage_debt
-    - scf_nonresidential_real_estate_equity
-    - scf_other_debt
-    - scf_other_financial_assets
-    - scf_other_installment_debt
-    - scf_other_lines_of_credit
-    - scf_other_managed_assets
-    - scf_other_nonfinancial_assets
-    - scf_other_residential_debt
-    - scf_other_residential_real_estate
-    - scf_primary_residence_value
-    - scf_retirement_assets
-    - scf_savings_bonds
-    - scf_student_loan_debt
-    - scf_vehicle_installment_debt
     - second_home_mortgage_balance
     - second_home_mortgage_origination_year
     - self_employed_pension_contributions_desired

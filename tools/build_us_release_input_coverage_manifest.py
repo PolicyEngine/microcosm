@@ -114,6 +114,11 @@ POST_REFERENCE_ECPS_REQUIRED_INPUTS = (
     # pensions using ASEC PEN_SC1/PEN_SC2 and PEN_VAL1/PEN_VAL2.
     "taxable_public_pension_income",
     "tax_exempt_public_pension_income",
+    # PolicyEngine/microcosm#49: the equity inputs the scf_wealth stage's
+    # household balance sheet writes.
+    "home_equity",
+    "household_business_assets_equity",
+    "household_other_real_estate_equity",
 )
 
 # Shared tail of the three #978 reported-receipt notes: why each is a hard
@@ -132,7 +137,28 @@ _RECEIPT_INPUT_NOTE_TAIL = (
 # Per-column annotations for post-reference hard requirements whose absence
 # from today's artifacts is the intended red gate (the #368 SSI-asset
 # pattern, extended by #462 to the capital-gain-distributions route).
+_BALANCE_SHEET_NOTE_TAIL = (
+    "Written by the scf_wealth stage's household balance sheet "
+    "(PolicyEngine/microcosm#49), whose net_worth is the signed sum of the "
+    "same draw. Required with NO reviewed exclusion; absent on every artifact "
+    "built before that stage change, the intended red gate until a build "
+    "with it ships."
+)
+
 POST_REFERENCE_COLUMN_NOTES = {
+    "home_equity": (
+        "Primary-residence value less its mortgage and home-equity debt, on "
+        "the household's reference person; read by the Medicaid long-term "
+        "care home-equity limit. " + _BALANCE_SHEET_NOTE_TAIL
+    ),
+    "household_business_assets_equity": (
+        "Net business equity (SCF bus); read by Montana LIHEAP's business "
+        "equity limit. " + _BALANCE_SHEET_NOTE_TAIL
+    ),
+    "household_other_real_estate_equity": (
+        "Net equity in non-homestead real estate (SCF oresre - resdbt + "
+        "nnresre); read by Montana LIHEAP's resource test. " + _BALANCE_SHEET_NOTE_TAIL
+    ),
     "employer_sponsored_insurance_premiums": (
         "Employer share of the premium for employed current ESI policyholders "
         "(PolicyEngine/microcosm#454), written by the meps_esi_premiums "

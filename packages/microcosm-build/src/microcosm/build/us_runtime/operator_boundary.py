@@ -90,6 +90,8 @@ from microcosm.build.us_runtime.retirement_distributions import (
     US_RETIREMENT_DISTRIBUTION_OUTPUT_COLUMNS,
 )
 from microcosm.build.us_runtime.scf_wealth import (
+    US_SCF_BALANCE_SHEET_HOUSEHOLD_OUTPUT_COLUMNS,
+    US_SCF_BALANCE_SHEET_PERSON_OUTPUT_COLUMNS,
     US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS,
     US_SCF_NET_WORTH_OUTPUT_COLUMNS,
 )
@@ -379,8 +381,18 @@ PRE_ASSEMBLY_OPERATOR_OUTPUT_FAMILIES: OperatorOutputFamilies = {
         "person": frozenset(US_EDUCATION_INPUTS_OWNED_OUTPUT_COLUMNS),
     },
     "scf_wealth": {
-        "person": frozenset(US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS),
-        "household": frozenset(US_SCF_NET_WORTH_OUTPUT_COLUMNS),
+        "person": frozenset(
+            {
+                *US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS,
+                *US_SCF_BALANCE_SHEET_PERSON_OUTPUT_COLUMNS,
+            }
+        ),
+        "household": frozenset(
+            {
+                *US_SCF_NET_WORTH_OUTPUT_COLUMNS,
+                *US_SCF_BALANCE_SHEET_HOUSEHOLD_OUTPUT_COLUMNS,
+            }
+        ),
     },
     "take_up": _TAKE_UP_OPERATOR_OUTPUTS,
     "geography_assignment": {

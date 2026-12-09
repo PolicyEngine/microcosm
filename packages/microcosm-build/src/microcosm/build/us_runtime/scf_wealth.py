@@ -41,7 +41,7 @@ The financial-asset QRF adds one income predictor (microcosm#1712):
 business, farm and rental income (SCF ``bussefarminc``: Schedule C, E and F
 income). Without it a family whose wage, interest and pension income is low but
 whose business or rental income is not looks poor to the model, and the SCF half drew more liquid wealth for low-income families
-than the SCF itself reports. Net worth keeps the shared eight.
+than the SCF itself reports. The balance-sheet QRF below uses the same nine.
 
 The SIPP side is the SHA-pinned ``pu2023.csv`` artifact and December
 (``MONTHCODE == 12``) person records. It maps the three leaves directly from
@@ -84,19 +84,41 @@ predate this #374 SIPP blend. Two effects explained the gap:
 The nonzero *incidence* already matches the dense-native reference (40.3% vs
 42.5%); the gap is amount and calibration, not the grain.
 
-Household ``net_worth`` stays exactly as before: a signed QRF draw from SCF
-``networth``. At ``42ed5d45`` the blended leaves entered an internal component
-reconciliation, but they were protected while SCF-only components were adjusted
-until the signed sum equaled the direct ``scf_net_worth`` anchor. Microcosm does
-not manufacture those construction-only components, so retaining the direct
-SCF anchor preserves the archive's observable result. Indebted households may
-have negative net worth; it is never clipped.
+Household ``net_worth`` is the signed sum of a drawn household balance sheet
+(microcosm#49), not a draw of its own. After the liquid leaves are chosen, a
+second chained SCF QRF draws the other 14 balance-sheet components
+(:data:`SCF_BALANCE_SHEET_COMPONENTS`): primary residence and its debt,
+retirement accounts, business equity, other residential real estate and its
+debt, nonresidential real-estate equity, vehicles and their debt, education
+and credit-card debt, and residual other financial assets, other nonfinancial
+assets and other debt. With the three liquid leaves they cover every term of
+the summary extract's ``networth = asset - debt`` identity. The draw
+conditions on the nine asset predictors, the recipient's owner and mortgage
+flags (household ``tenure_type`` and the reference person's
+``spm_unit_tenure_type``), and the household's own liquid leaves, from
+whichever source supplied them. A non-owner gets no home value and no
+mortgage; an owner without a mortgage gets no mortgage. ``net_worth`` is then
+the liquid leaves plus the drawn assets minus the drawn debts, so a household
+can no longer hold more liquid assets than its whole net worth unless its
+other debts exceed its other assets. The stage writes three of the components
+PolicyEngine-US programs read: ``home_equity`` (residence value less its debt,
+on the reference person), ``household_business_assets_equity`` and
+``household_other_real_estate_equity`` (other residential value less its debt,
+plus nonresidential equity). The rest stay inside ``net_worth``: the vehicle,
+student-loan and PUF mortgage stages own those inputs, and the residual terms
+have no PolicyEngine-US variable. Before microcosm#49, ``net_worth`` was a
+direct signed QRF draw from SCF ``networth`` on the shared eight predictors,
+which kept the archive's anchor (``42ed5d45``) but drew it independently of
+the liquid leaves. Indebted households may have negative net worth; it is
+never clipped.
 
 Healing behavior: a frame already carrying all three person columns, the blend
-audit, and household net worth with signal passes through untouched. Supplying
-a SIPP donor to an old SCF-only frame (no audit) redraws the three leaves, and
-so does an audit that names another SCF predictor set; a constant asset or
-net-worth surface is likewise healed.
+audit, household net worth with signal and the matching balance-sheet audit
+passes through untouched. Supplying a SIPP donor to an old SCF-only frame (no
+audit) redraws the three leaves, and so does an audit that names another SCF
+predictor set; a constant asset or net-worth surface is likewise healed. A
+frame whose net worth predates the balance sheet (no balance-sheet audit), or
+whose liquid leaves were just redrawn, redraws the balance sheet.
 """
 
 from __future__ import annotations
@@ -127,6 +149,12 @@ from microcosm.frame import Frame
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
+    "BALANCE_SHEET_AUDIT_KEY",
+    "SCF_BALANCE_SHEET_COMPONENTS",
+    "SCF_BALANCE_SHEET_PREDICTORS",
+    "SCF_BALANCE_SHEET_TENURE_PREDICTORS",
+    "US_SCF_BALANCE_SHEET_HOUSEHOLD_OUTPUT_COLUMNS",
+    "US_SCF_BALANCE_SHEET_PERSON_OUTPUT_COLUMNS",
     "SCF_2022_SUMMARY_EXTRACT_17_NOV_MEMBER_SHA256",
     "SCF_2022_SUMMARY_EXTRACT_2025_DOLLAR_FACTOR",
     "SCF_2022_SUMMARY_EXTRACT_DOLLAR_COLUMNS",
@@ -139,7 +167,6 @@ __all__ = [
     "SCF_FINANCIAL_ASSET_INCOME_PREDICTORS",
     "SCF_FINANCIAL_ASSET_PREDICTORS",
     "SCF_FINANCIAL_ASSET_TARGET_COMPONENTS",
-    "SCF_NET_WORTH_TARGET_COMPONENTS",
     "SCF_WEALTH_PREDICTORS",
     "FINANCIAL_ASSET_BLEND_AUDIT_KEY",
     "FINANCIAL_ASSET_SOURCE_SCF_PROBABILITY",
@@ -152,7 +179,8 @@ __all__ = [
     "fetch_scf_2022_summary_extract",
     "impute_us_sipp_scf_financial_assets",
     "impute_us_scf_financial_assets",
-    "impute_us_scf_net_worth",
+    "balance_sheet_model_seed",
+    "impute_us_scf_balance_sheet",
     "load_scf_2022_financial_asset_donor",
     "read_scf_2022_summary_extract",
     "require_pinned_scf_2022_summary_extract",
@@ -234,6 +262,27 @@ SCF_2022_SUMMARY_EXTRACT_DOLLAR_COLUMNS: tuple[str, ...] = (
     "intdivinc",
     "ssretinc",
     "bussefarminc",
+    # The balance-sheet components (microcosm#49).
+    "houses",
+    "mrthel",
+    "retqliq",
+    "bus",
+    "oresre",
+    "resdbt",
+    "nnresre",
+    "vehic",
+    "veh_inst",
+    "edn_inst",
+    "ccbal",
+    "cds",
+    "savbnd",
+    "cashli",
+    "othma",
+    "othfin",
+    "othnfin",
+    "oth_inst",
+    "othloc",
+    "odebt",
 )
 #: ``DataFrame.attrs`` key recording which extract was read and how.
 SCF_2022_SUMMARY_EXTRACT_READ_ATTR = "scf_2022_summary_extract"
@@ -253,7 +302,8 @@ US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS: tuple[str, ...] = (
     "bond_assets",
 )
 
-#: The signed household-grain PolicyEngine input restored from SCF networth.
+#: The signed household-grain PolicyEngine input computed from the drawn
+#: balance sheet (microcosm#49).
 US_SCF_NET_WORTH_OUTPUT_COLUMNS: tuple[str, ...] = ("net_worth",)
 
 #: Release gates require these person columns to carry signal (≥2 values).
@@ -270,9 +320,6 @@ SCF_FINANCIAL_ASSET_TARGET_COMPONENTS: dict[str, tuple[str, ...]] = {
     "bank_account_assets": ("liq",),
     "stock_assets": ("stocks", "nmmf"),
     "bond_assets": ("bond",),
-}
-SCF_NET_WORTH_TARGET_COMPONENTS: dict[str, tuple[str, ...]] = {
-    "net_worth": ("networth",),
 }
 
 #: The predictor columns the imputation conditions on, in the manifest's
@@ -303,6 +350,69 @@ SCF_FINANCIAL_ASSET_PREDICTORS: tuple[str, ...] = (
     *SCF_WEALTH_PREDICTORS,
     *SCF_FINANCIAL_ASSET_INCOME_PREDICTORS,
 )
+
+#: The household balance-sheet components drawn after the liquid leaves
+#: (microcosm#49), in the order the chained QRF draws them. Each maps to the
+#: SCF summary-extract columns it sums and its sign in net worth. With the
+#: three liquid leaves (``liq``, ``stocks + nmmf``, ``bond``) they cover every
+#: term of the extract's identity, per the Federal Reserve bulletin macro:
+#: ``networth = fin + nfin - debt``, ``fin = liq + cds + nmmf + stocks + bond +
+#: retqliq + savbnd + cashli + othma + othfin``, ``nfin = vehic + houses +
+#: oresre + nnresre + bus + othnfin``, ``debt = mrthel + resdbt + othloc +
+#: ccbal + install + odebt`` and ``install = veh_inst + edn_inst + oth_inst``.
+#: ``bus`` and ``nnresre`` are net equity and may be negative; every other
+#: column is a nonnegative value or balance.
+SCF_BALANCE_SHEET_COMPONENTS: dict[str, tuple[tuple[str, ...], int]] = {
+    "scf_primary_residence_value": (("houses",), 1),
+    "scf_primary_residence_debt": (("mrthel",), -1),
+    "scf_retirement_assets": (("retqliq",), 1),
+    "scf_business_equity": (("bus",), 1),
+    "scf_other_residential_real_estate_value": (("oresre",), 1),
+    "scf_other_residential_real_estate_debt": (("resdbt",), -1),
+    "scf_nonresidential_real_estate_equity": (("nnresre",), 1),
+    "scf_vehicles_value": (("vehic",), 1),
+    "scf_vehicle_debt": (("veh_inst",), -1),
+    "scf_education_debt": (("edn_inst",), -1),
+    "scf_credit_card_debt": (("ccbal",), -1),
+    "scf_other_financial_assets": (("cds", "savbnd", "cashli", "othma", "othfin"), 1),
+    "scf_other_nonfinancial_assets": (("othnfin",), 1),
+    "scf_other_debt": (("oth_inst", "othloc", "odebt"), -1),
+}
+#: Owner and mortgage flags the balance-sheet draw conditions on. SCF side:
+#: ``houses > 0`` and ``mrthel > 0``. Recipient side: household
+#: ``tenure_type`` (CPS ``H_TENURE``) and the reference person's
+#: ``spm_unit_tenure_type`` (CPS ``SPM_TENMORTSTATUS``).
+SCF_BALANCE_SHEET_TENURE_PREDICTORS: tuple[str, ...] = (
+    "is_homeowner",
+    "has_mortgage",
+)
+#: The balance-sheet QRF's predictors: the nine asset predictors, the tenure
+#: flags and the household's three liquid leaves, from whichever source
+#: supplied them.
+SCF_BALANCE_SHEET_PREDICTORS: tuple[str, ...] = (
+    *SCF_FINANCIAL_ASSET_PREDICTORS,
+    *SCF_BALANCE_SHEET_TENURE_PREDICTORS,
+    "bank_account_assets",
+    "stock_assets",
+    "bond_assets",
+)
+#: The household-grain PolicyEngine-US equity inputs the balance sheet writes.
+US_SCF_BALANCE_SHEET_HOUSEHOLD_OUTPUT_COLUMNS: tuple[str, ...] = (
+    "household_business_assets_equity",
+    "household_other_real_estate_equity",
+)
+#: The person-grain input the balance sheet writes on the reference person.
+US_SCF_BALANCE_SHEET_PERSON_OUTPUT_COLUMNS: tuple[str, ...] = ("home_equity",)
+#: DataFrame ``attrs`` key carrying the balance-sheet draw's identity.
+BALANCE_SHEET_AUDIT_KEY = "scf_household_balance_sheet"
+_BALANCE_SHEET_AUDIT_SCHEMA_VERSION = 1
+#: Household ``tenure_type`` values that mean the household owns its home.
+_OWNER_TENURE_TYPES = frozenset({"OWNED_WITH_MORTGAGE", "OWNED_OUTRIGHT"})
+#: SPM-unit ``spm_unit_tenure_type`` value that means a mortgage is owed.
+_MORTGAGE_SPM_TENURE_TYPE = "OWNER_WITH_MORTGAGE"
+#: Largest per-row gap, in dollars, the donor may show between the summed
+#: components and SCF ``networth`` (conversion rounding only).
+_DONOR_IDENTITY_TOLERANCE = 1.0
 
 #: SCF summary-extract missing-data sentinels (manifest ``replace_sentinels``).
 _SCF_SENTINELS: tuple[int, ...] = (-1, -7, -8, -9)
@@ -422,6 +532,8 @@ def us_scf_wealth_stage_spec() -> SourceStageSpec:
     required_outputs = (
         *US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS,
         *US_SCF_NET_WORTH_OUTPUT_COLUMNS,
+        *US_SCF_BALANCE_SHEET_HOUSEHOLD_OUTPUT_COLUMNS,
+        *US_SCF_BALANCE_SHEET_PERSON_OUTPUT_COLUMNS,
     )
     missing = [column for column in required_outputs if column not in declared]
     if missing:
@@ -545,15 +657,19 @@ def us_scf_wealth_stage_spec() -> SourceStageSpec:
         for operation in scf_fits
         if "financial_asset_targets" in operation.parameters
     ]
-    scf_net_worth_fits = [
+    scf_balance_sheet_fits = [
         operation
         for operation in scf_fits
-        if "net_worth_target" in operation.parameters
+        if "balance_sheet_targets" in operation.parameters
     ]
-    if len(scf_fits) != 2 or len(scf_asset_fits) != 1 or len(scf_net_worth_fits) != 1:
+    if (
+        len(scf_fits) != 2
+        or len(scf_asset_fits) != 1
+        or len(scf_balance_sheet_fits) != 1
+    ):
         raise ValueError(
             f"{US_SCF_WEALTH_STAGE_NAME!r} manifest must declare one SCF "
-            "financial-asset QRF and one SCF net-worth QRF."
+            "financial-asset QRF and one SCF balance-sheet QRF."
         )
     scf_asset_fit = scf_asset_fits[0].parameters
     if (
@@ -565,11 +681,21 @@ def us_scf_wealth_stage_spec() -> SourceStageSpec:
             f"{US_SCF_WEALTH_STAGE_NAME!r} SCF financial-asset predictor mapping "
             "has drifted."
         )
-    if tuple(scf_net_worth_fits[0].parameters.get("predictors", ())) != (
-        SCF_WEALTH_PREDICTORS
+    balance_sheet_fit = scf_balance_sheet_fits[0].parameters
+    declared_targets = balance_sheet_fit.get("balance_sheet_targets", {})
+    if (
+        tuple(balance_sheet_fit.get("predictors", ())) != SCF_BALANCE_SHEET_PREDICTORS
+        or not isinstance(declared_targets, Mapping)
+        or list(declared_targets) != list(SCF_BALANCE_SHEET_COMPONENTS)
+        or {
+            name: (tuple(entry.get("columns", ())), entry.get("sign"))
+            for name, entry in declared_targets.items()
+            if isinstance(entry, Mapping)
+        }
+        != dict(SCF_BALANCE_SHEET_COMPONENTS)
     ):
         raise ValueError(
-            f"{US_SCF_WEALTH_STAGE_NAME!r} SCF net-worth predictor mapping has drifted."
+            f"{US_SCF_WEALTH_STAGE_NAME!r} SCF balance-sheet mapping has drifted."
         )
     blends = [
         operation
@@ -1171,12 +1297,15 @@ def load_scf_2022_financial_asset_donor(
 
     Returns:
         A household-grain donor DataFrame carrying the three liquid-asset
-        targets, signed ``net_worth``, the nine financial-asset predictor
-        columns (the shared eight among them), and the donor weight column
-        (``scf_weight``).
+        targets, the 14 balance-sheet components
+        (:data:`SCF_BALANCE_SHEET_COMPONENTS`), the two tenure flags, signed
+        ``net_worth``, the nine financial-asset predictor columns (the shared
+        eight among them), and the donor weight column (``scf_weight``).
 
     Raises:
-        ValueError: If the extract is missing a required source column.
+        ValueError: If the extract is missing a required source column, or
+            if the liquid leaves and the balance-sheet components do not sum
+            to SCF ``networth`` on every row.
     """
 
     raw = read_scf_2022_summary_extract(
@@ -1189,6 +1318,11 @@ def load_scf_2022_financial_asset_donor(
         "bond",
         "networth",
         "bussefarminc",
+        *(
+            column
+            for columns, _ in SCF_BALANCE_SHEET_COMPONENTS.values()
+            for column in columns
+        ),
         *_SCF_SUMMARY_PREDICTOR_SOURCE_COLUMNS,
     }
     missing = sorted(required - set(raw.columns))
@@ -1210,6 +1344,37 @@ def load_scf_2022_financial_asset_donor(
     # Preserve negative values: they are indebted-household source signal, not
     # missing-value sentinels.
     donor["net_worth"] = pd.to_numeric(raw["networth"], errors="coerce").fillna(0.0)
+    # The balance-sheet components (microcosm#49) are read like networth: the
+    # extract's aggregates are fully imputed, and two of them (bus, nnresre)
+    # are signed equity, so no value is replaced or floored. Their signed sum
+    # with the liquid leaves must equal networth on every row.
+    signed_total = np.zeros(len(raw), dtype=np.float64)
+    for column in ("liq", "stocks", "nmmf", "bond"):
+        signed_total = signed_total + pd.to_numeric(
+            raw[column], errors="coerce"
+        ).fillna(0.0).to_numpy(dtype=np.float64)
+    for output, (columns, sign) in SCF_BALANCE_SHEET_COMPONENTS.items():
+        total = np.zeros(len(raw), dtype=np.float64)
+        for column in columns:
+            total = total + pd.to_numeric(raw[column], errors="coerce").fillna(
+                0.0
+            ).to_numpy(dtype=np.float64)
+        donor[output] = total
+        signed_total = signed_total + sign * total
+    identity_gap = np.abs(signed_total - donor["net_worth"].to_numpy(dtype=np.float64))
+    if identity_gap.size and float(identity_gap.max()) > _DONOR_IDENTITY_TOLERANCE:
+        raise ValueError(
+            "SCF 2022 summary extract balance-sheet components do not sum to "
+            f"networth: largest gap ${float(identity_gap.max()):,.2f} on "
+            f"{int(np.count_nonzero(identity_gap > _DONOR_IDENTITY_TOLERANCE))} "
+            "row(s)."
+        )
+    donor["is_homeowner"] = (
+        donor["scf_primary_residence_value"].to_numpy(dtype=np.float64) > 0
+    ).astype(np.float64)
+    donor["has_mortgage"] = (
+        donor["scf_primary_residence_debt"].to_numpy(dtype=np.float64) > 0
+    ).astype(np.float64)
     predictors = _scf_summary_predictor_table(raw)
     for column in (*SCF_WEALTH_PREDICTORS, _DONOR_WEIGHT_COLUMN):
         donor[column] = predictors[column].to_numpy(dtype=np.float64)
@@ -1601,56 +1766,246 @@ def impute_us_sipp_scf_financial_assets(
     return result
 
 
-def impute_us_scf_net_worth(
+def balance_sheet_model_seed(seed: int) -> int:
+    """The balance-sheet QRF's model seed, derived from the build seed.
+
+    The liquid-asset QRF runs on the build seed itself, and both chains draw
+    one uniform per reference person in the same order. Run on the same seed,
+    a household's home-value quantile would repeat its bank-asset quantile on
+    top of the conditioning on bank assets, so the chain takes its own stream
+    (the ``scf_education_debt`` stage's pattern).
+    """
+
+    sequence = np.random.SeedSequence([int(seed), 49])
+    return int(sequence.generate_state(1, dtype=np.uint32)[0])
+
+
+def _recipient_tenure_flags(
     person: pd.DataFrame,
     household: pd.DataFrame,
+    spm_unit: pd.DataFrame,
+) -> pd.DataFrame:
+    """Owner and mortgage flags for each person's household.
+
+    ``is_homeowner`` is the household's ``tenure_type`` (CPS ``H_TENURE``)
+    naming an owner. ``has_mortgage`` also needs the person's SPM unit to
+    report a mortgage (``spm_unit_tenure_type``, CPS ``SPM_TENMORTSTATUS``):
+    the household tenure code does not separate owners with and without one.
+    """
+
+    for table, name, columns in (
+        (household, "household", ("household_id", "tenure_type")),
+        (spm_unit, "spm_unit", ("spm_unit_id", "spm_unit_tenure_type")),
+        (person, "person", (_HOUSEHOLD_ID_COLUMN, "person_spm_unit_id")),
+    ):
+        missing = [column for column in columns if column not in table.columns]
+        if missing:
+            raise ValueError(
+                f"US SCF balance sheet requires {name} column(s): {missing}."
+            )
+    owner_by_household = pd.Series(
+        household["tenure_type"].astype(str).isin(_OWNER_TENURE_TYPES).to_numpy(),
+        index=pd.to_numeric(household["household_id"], errors="coerce").to_numpy(),
+    )
+    mortgage_by_unit = pd.Series(
+        (
+            spm_unit["spm_unit_tenure_type"].astype(str) == _MORTGAGE_SPM_TENURE_TYPE
+        ).to_numpy(),
+        index=pd.to_numeric(spm_unit["spm_unit_id"], errors="coerce").to_numpy(),
+    )
+    owner = owner_by_household.reindex(
+        pd.to_numeric(person[_HOUSEHOLD_ID_COLUMN], errors="coerce").to_numpy()
+    )
+    mortgage = mortgage_by_unit.reindex(
+        pd.to_numeric(person["person_spm_unit_id"], errors="coerce").to_numpy()
+    )
+    if owner.isna().any() or mortgage.isna().any():
+        raise ValueError(
+            "US SCF balance sheet could not map every person to a household "
+            "tenure and an SPM-unit tenure."
+        )
+    is_homeowner = owner.to_numpy(dtype=bool)
+    return pd.DataFrame(
+        {
+            "is_homeowner": is_homeowner.astype(np.float64),
+            "has_mortgage": (is_homeowner & mortgage.to_numpy(dtype=bool)).astype(
+                np.float64
+            ),
+        },
+        index=person.index,
+    )
+
+
+def impute_us_scf_balance_sheet(
+    person: pd.DataFrame,
+    household: pd.DataFrame,
+    spm_unit: pd.DataFrame,
     donor: pd.DataFrame,
+    financial_assets: pd.DataFrame,
     *,
     seed: int,
     n_estimators: int = _DEFAULT_N_ESTIMATORS,
-) -> pd.Series:
-    """Impute signed SCF net worth and align it to household-table order.
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Draw each household's balance sheet and compute net worth from it.
 
-    The retired source imputer treats SCF ``networth`` as a direct QRF anchor,
-    predicts at person grain, and keeps one reference-person value for each
-    household. Its internal component reconciliation is constructed to equal
-    this anchor. This port persists that policy-facing household result without
-    exposing the construction-only ``scf_*`` components.
+    One chained, SCF-weighted QRF draws the 14 components of
+    :data:`SCF_BALANCE_SHEET_COMPONENTS` for each household's reference
+    person, conditioned on the nine asset predictors, the household's owner
+    and mortgage flags, and the household's three liquid leaves as
+    ``financial_assets`` holds them (summed over its members, so from
+    whichever source the blend chose). A non-owner then gets no home value
+    and no mortgage, and an owner without a mortgage gets no mortgage.
+
+    Args:
+        person: The recipient person table.
+        household: The recipient household table (``household_id``,
+            ``tenure_type``).
+        spm_unit: The recipient SPM-unit table (``spm_unit_id``,
+            ``spm_unit_tenure_type``).
+        donor: The SCF donor table (:func:`load_scf_2022_financial_asset_donor`).
+        financial_assets: The three liquid leaves, indexed like ``person``.
+        seed: Build imputation seed. The chain runs on its own stream,
+            :func:`balance_sheet_model_seed` of it, so a household's draw
+            here does not reuse the uniforms of its liquid-asset draw.
+        n_estimators: Forest size per target.
+
+    Returns:
+        ``(household_result, person_result)``. ``household_result`` is
+        indexed like ``household``: the 14 components, ``liquid_assets``,
+        signed ``net_worth`` and the two household equity inputs.
+        ``person_result`` is indexed like ``person``: ``home_equity`` on each
+        reference person, 0 for everyone else.
     """
 
+    from microcosm.fit import QRF
+
     if "household_id" not in household:
-        raise ValueError("US SCF net-worth imputation requires household_id.")
-    drawn, head_mask = _draw_us_scf_targets(
-        person,
-        donor,
-        predictors=SCF_WEALTH_PREDICTORS,
-        targets=US_SCF_NET_WORTH_OUTPUT_COLUMNS,
-        seed=seed,
-        n_estimators=n_estimators,
-    )
-    reference_household_ids = person.loc[head_mask, _HOUSEHOLD_ID_COLUMN].to_numpy()
-    if pd.Series(reference_household_ids).duplicated().any():
+        raise ValueError("US SCF balance sheet requires household_id.")
+    components = tuple(SCF_BALANCE_SHEET_COMPONENTS)
+    donor_missing = [
+        column
+        for column in (*SCF_BALANCE_SHEET_PREDICTORS, *components, _DONOR_WEIGHT_COLUMN)
+        if column not in donor.columns
+    ]
+    if donor_missing:
+        raise ValueError(f"SCF donor table missing column(s): {donor_missing}.")
+    fit_frame = donor.loc[
+        :, [*SCF_BALANCE_SHEET_PREDICTORS, *components, _DONOR_WEIGHT_COLUMN]
+    ].copy()
+    for column in (*SCF_BALANCE_SHEET_PREDICTORS, *components):
+        fit_frame[column] = pd.to_numeric(fit_frame[column], errors="coerce")
+        if not np.isfinite(fit_frame[column].to_numpy(dtype=np.float64)).all():
+            raise ValueError(f"SCF donor column {column!r} contains nonfinite values.")
+
+    household_ids = pd.to_numeric(person[_HOUSEHOLD_ID_COLUMN], errors="coerce")
+    liquid_columns = US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS
+    missing_liquid = [c for c in liquid_columns if c not in financial_assets.columns]
+    if missing_liquid or len(financial_assets) != len(person):
         raise ValueError(
-            "US SCF net-worth imputation produced duplicate reference households."
+            "US SCF balance sheet needs the three liquid leaves for every person: "
+            f"missing {missing_liquid}."
         )
-    values = pd.to_numeric(drawn["net_worth"], errors="coerce").to_numpy(
-        dtype=np.float64
+    liquid = (
+        financial_assets.loc[:, list(liquid_columns)]
+        .apply(pd.to_numeric, errors="coerce")
+        .fillna(0.0)
+        .set_axis(household_ids.to_numpy(), axis=0)
+        .groupby(level=0)
+        .sum()
     )
-    if not np.isfinite(values).all():
-        raise ValueError("US SCF net-worth predictions contain nonfinite values.")
-    by_household = pd.Series(values, index=reference_household_ids)
-    household_ids = household["household_id"].to_numpy()
-    aligned = by_household.reindex(household_ids)
-    if aligned.isna().any():
-        missing = household_ids[aligned.isna().to_numpy()][:5].tolist()
+    head_mask = _household_head_mask(person)
+    head_household_ids = household_ids.to_numpy()[head_mask]
+    features = pd.concat(
+        [
+            _household_head_predictor_table(person),
+            _recipient_tenure_flags(person, household, spm_unit),
+        ],
+        axis=1,
+    ).loc[head_mask]
+    head_liquid = liquid.reindex(head_household_ids)
+    for column in liquid_columns:
+        features[column] = head_liquid[column].to_numpy(dtype=np.float64)
+
+    fitted = QRF(
+        n_estimators=int(n_estimators), seed=balance_sheet_model_seed(seed)
+    ).fit(
+        fit_frame,
+        predictors=list(SCF_BALANCE_SHEET_PREDICTORS),
+        targets=list(components),
+        weights=_DONOR_WEIGHT_COLUMN,
+    )
+    drawn = fitted.predict(features.loc[:, list(SCF_BALANCE_SHEET_PREDICTORS)])
+    sheet = pd.DataFrame(index=pd.Index(head_household_ids))
+    for column in components:
+        values = pd.to_numeric(drawn[column], errors="coerce").to_numpy(
+            dtype=np.float64
+        )
+        if not np.isfinite(values).all():
+            raise ValueError(f"US SCF balance-sheet draw of {column!r} is nonfinite.")
+        sheet[column] = values
+    owner = features["is_homeowner"].to_numpy(dtype=np.float64) > 0
+    mortgage = features["has_mortgage"].to_numpy(dtype=np.float64) > 0
+    sheet.loc[~owner, "scf_primary_residence_value"] = 0.0
+    sheet.loc[~owner, "scf_primary_residence_debt"] = 0.0
+    sheet.loc[~mortgage, "scf_primary_residence_debt"] = 0.0
+    sheet["liquid_assets"] = head_liquid.sum(axis=1).to_numpy(dtype=np.float64)
+    sheet["net_worth"] = sheet["liquid_assets"] + sum(
+        sign * sheet[column]
+        for column, (_, sign) in SCF_BALANCE_SHEET_COMPONENTS.items()
+    )
+    sheet["household_business_assets_equity"] = sheet["scf_business_equity"]
+    sheet["household_other_real_estate_equity"] = (
+        sheet["scf_other_residential_real_estate_value"]
+        - sheet["scf_other_residential_real_estate_debt"]
+        + sheet["scf_nonresidential_real_estate_equity"]
+    )
+    if sheet.index.duplicated().any():
         raise ValueError(
-            f"US SCF net-worth imputation does not cover household id(s) {missing}."
+            "US SCF balance sheet produced duplicate reference households."
         )
-    return pd.Series(
-        aligned.to_numpy(dtype=np.float64),
-        index=household.index,
-        name="net_worth",
-    )
+    target_ids = pd.to_numeric(household["household_id"], errors="coerce").to_numpy()
+    aligned = sheet.reindex(target_ids)
+    if aligned["net_worth"].isna().any():
+        missing = target_ids[aligned["net_worth"].isna().to_numpy()][:5].tolist()
+        raise ValueError(
+            f"US SCF balance sheet does not cover household id(s) {missing}."
+        )
+    household_result = aligned.set_axis(household.index, axis=0)
+
+    home_equity = np.zeros(len(person), dtype=np.float64)
+    home_equity[np.flatnonzero(head_mask)] = (
+        sheet["scf_primary_residence_value"] - sheet["scf_primary_residence_debt"]
+    ).to_numpy(dtype=np.float64)
+    person_result = pd.DataFrame({"home_equity": home_equity}, index=person.index)
+    return household_result, person_result
+
+
+def _balance_sheet_audit(
+    household_result: pd.DataFrame, *, seed: int
+) -> dict[str, object]:
+    """Scalar identity of a balance-sheet draw, kept in household ``attrs``."""
+
+    net_worth = household_result["net_worth"].to_numpy(dtype=np.float64)
+    liquid = household_result["liquid_assets"].to_numpy(dtype=np.float64)
+    return {
+        "schema_version": _BALANCE_SHEET_AUDIT_SCHEMA_VERSION,
+        "seed": int(seed),
+        "predictors": list(SCF_BALANCE_SHEET_PREDICTORS),
+        "components": list(SCF_BALANCE_SHEET_COMPONENTS),
+        "household_count": int(len(net_worth)),
+        "liquid_above_net_worth_count": int(np.count_nonzero(liquid > net_worth)),
+        "owner_count": int(
+            np.count_nonzero(
+                household_result["scf_primary_residence_value"].to_numpy() > 0
+            )
+        ),
+        "liquid_sum": float(liquid.sum()),
+        "net_worth_sum": float(net_worth.sum()),
+        "component_sums": {
+            column: float(household_result[column].sum())
+            for column in SCF_BALANCE_SHEET_COMPONENTS
+        },
+    }
 
 
 def _financial_assets_carry_signal(person: pd.DataFrame) -> bool:
@@ -1696,6 +2051,37 @@ def _net_worth_carries_signal(household: pd.DataFrame) -> bool:
     )
 
 
+def _balance_sheet_carries_signal(
+    person: pd.DataFrame, household: pd.DataFrame
+) -> bool:
+    """Whether household net worth comes from a current balance-sheet draw.
+
+    Like the SCF-only liquid draw, a kept draw is not tied to the seed: a
+    changed seed redraws the blend, and a redrawn blend redraws the balance
+    sheet (see :func:`with_us_scf_wealth_inputs`).
+    """
+
+    audit = household.attrs.get(BALANCE_SHEET_AUDIT_KEY)
+    return (
+        _net_worth_carries_signal(household)
+        and all(
+            column in household.columns
+            for column in US_SCF_BALANCE_SHEET_HOUSEHOLD_OUTPUT_COLUMNS
+        )
+        and all(
+            column in person.columns
+            for column in US_SCF_BALANCE_SHEET_PERSON_OUTPUT_COLUMNS
+        )
+        and isinstance(audit, Mapping)
+        and audit.get("schema_version") == _BALANCE_SHEET_AUDIT_SCHEMA_VERSION
+        and isinstance(audit.get("predictors"), (list, tuple))
+        and tuple(audit["predictors"]) == SCF_BALANCE_SHEET_PREDICTORS
+        and isinstance(audit.get("components"), (list, tuple))
+        and tuple(audit["components"]) == tuple(SCF_BALANCE_SHEET_COMPONENTS)
+        and audit.get("household_count") == len(household)
+    )
+
+
 def _blend_audit_matches(
     person: pd.DataFrame,
     *,
@@ -1723,14 +2109,16 @@ def with_us_scf_wealth_inputs(
     scf_donor: pd.DataFrame,
     sipp_donor: pd.DataFrame | None = None,
 ) -> Frame:
-    """Impute blended financial assets and SCF-anchored household net worth.
+    """Impute blended financial assets and the household balance sheet.
 
-    A frame already carrying all three person outputs and household net worth
-    with nonconstant signal passes through untouched (idempotent). When a SIPP
+    A frame already carrying all three person outputs, household net worth
+    with nonconstant signal, the balance-sheet outputs and the matching
+    balance-sheet audit passes through untouched (idempotent). When a SIPP
     donor is supplied, the frame must also carry the matching blend audit;
-    this makes a former SCF-only checkpoint heal into the #374 blend. Missing
-    or default-valued surfaces are independently healed, so an existing asset
-    draw is not replaced merely because net worth is new.
+    this makes a former SCF-only checkpoint heal into the #374 blend. An
+    existing asset draw is not replaced merely because the balance sheet is
+    new; a redrawn asset draw always redraws the balance sheet, which
+    conditions on it.
 
     Args:
         frame: A US-schema frame whose person table carries the recipient
@@ -1746,7 +2134,8 @@ def with_us_scf_wealth_inputs(
 
     Returns:
         A new frame whose person table carries all three asset columns and
-        whose household table carries signed ``net_worth``.
+        ``home_equity``, and whose household table carries signed
+        ``net_worth`` and the two household equity inputs.
 
     Raises:
         ValueError: If the frame is not US-schema.
@@ -1773,8 +2162,8 @@ def with_us_scf_wealth_inputs(
         and _financial_assets_carry_signal(person)
         and blend_carries_signal
     )
-    net_worth_carries_signal = _net_worth_carries_signal(household)
-    if assets_carry_signal and net_worth_carries_signal:
+    balance_sheet_carries_signal = _balance_sheet_carries_signal(person, household)
+    if assets_carry_signal and balance_sheet_carries_signal:
         return frame
 
     tables = {entity: frame.table(entity).copy() for entity in frame.entities}
@@ -1801,13 +2190,9 @@ def with_us_scf_wealth_inputs(
             )
         else:
             tables["person"].attrs.pop(FINANCIAL_ASSET_BLEND_AUDIT_KEY, None)
-    if not net_worth_carries_signal:
-        tables["household"]["net_worth"] = impute_us_scf_net_worth(
-            person,
-            household,
-            scf_donor,
-            seed=int(seed),
-        ).to_numpy(dtype=np.float64)
+    # The balance sheet conditions on the liquid leaves, so a redraw of the
+    # leaves redraws it too.
+    _write_balance_sheet(tables, scf_donor, seed=int(seed))
     return Frame(
         tables,
         frame.schema,
@@ -1818,12 +2203,49 @@ def with_us_scf_wealth_inputs(
     )
 
 
+def _write_balance_sheet(
+    tables: dict[str, pd.DataFrame],
+    scf_donor: pd.DataFrame,
+    *,
+    seed: int,
+    n_estimators: int = _DEFAULT_N_ESTIMATORS,
+) -> None:
+    """Draw the balance sheet on the tables' liquid leaves and write it in place.
+
+    Writes household ``net_worth`` and the two equity inputs, person
+    ``home_equity``, and the audit in the household table's ``attrs``.
+    """
+
+    household_result, person_result = impute_us_scf_balance_sheet(
+        tables["person"],
+        tables["household"],
+        tables["spm_unit"],
+        scf_donor,
+        tables["person"].loc[:, list(US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS)],
+        seed=int(seed),
+        n_estimators=n_estimators,
+    )
+    for column in (
+        *US_SCF_NET_WORTH_OUTPUT_COLUMNS,
+        *US_SCF_BALANCE_SHEET_HOUSEHOLD_OUTPUT_COLUMNS,
+    ):
+        tables["household"][column] = household_result[column].to_numpy(
+            dtype=np.float64
+        )
+    for column in US_SCF_BALANCE_SHEET_PERSON_OUTPUT_COLUMNS:
+        tables["person"][column] = person_result[column].to_numpy(dtype=np.float64)
+    tables["household"].attrs[BALANCE_SHEET_AUDIT_KEY] = _balance_sheet_audit(
+        household_result, seed=int(seed)
+    )
+
+
 def us_scf_wealth_summary(frame: Frame) -> dict[str, object]:
-    """Weighted financial-asset and net-worth diagnostics."""
+    """Weighted financial-asset, net-worth and balance-sheet diagnostics."""
 
     person = frame.table("person")
     household = frame.table("household")
     blend_audit = person.attrs.get(FINANCIAL_ASSET_BLEND_AUDIT_KEY)
+    balance_sheet_audit = household.attrs.get(BALANCE_SHEET_AUDIT_KEY)
     weights = np.asarray(frame.resolve_weights("person").values, dtype=np.float64)
     total_weight = float(weights.sum())
     household_weights = np.asarray(
@@ -1912,7 +2334,50 @@ def us_scf_wealth_summary(frame: Frame) -> dict[str, object]:
         "financial_asset_blend": (
             dict(blend_audit) if isinstance(blend_audit, Mapping) else None
         ),
+        "balance_sheet": (
+            dict(balance_sheet_audit)
+            if isinstance(balance_sheet_audit, Mapping)
+            else None
+        ),
+        "liquid_above_net_worth_share": _liquid_above_net_worth_share(
+            person, household, household_weights
+        ),
     }
+
+
+def _liquid_above_net_worth_share(
+    person: pd.DataFrame, household: pd.DataFrame, household_weights: np.ndarray
+) -> float | None:
+    """Weighted share of households whose liquid leaves exceed net worth."""
+
+    columns = [*US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS, _HOUSEHOLD_ID_COLUMN]
+    if (
+        "net_worth" not in household
+        or "household_id" not in household
+        or any(column not in person.columns for column in columns)
+        or len(household_weights) != len(household)
+    ):
+        return None
+    liquid = (
+        person.loc[:, list(US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS)]
+        .apply(pd.to_numeric, errors="coerce")
+        .fillna(0.0)
+        .sum(axis=1)
+        .groupby(
+            pd.to_numeric(person[_HOUSEHOLD_ID_COLUMN], errors="coerce").to_numpy()
+        )
+        .sum()
+        .reindex(pd.to_numeric(household["household_id"], errors="coerce").to_numpy())
+        .fillna(0.0)
+        .to_numpy(dtype=np.float64)
+    )
+    net_worth = pd.to_numeric(household["net_worth"], errors="coerce").to_numpy(
+        dtype=np.float64
+    )
+    total = float(household_weights.sum())
+    if total <= 0:
+        return None
+    return float(household_weights[liquid > net_worth].sum()) / total
 
 
 def us_scf_wealth_signal_gate(
@@ -1926,6 +2391,13 @@ def us_scf_wealth_signal_gate(
     nonzero-share leaves its plausibility band — each of which reproduces
     the everyone-has-$0-resources failure of microcosm #356 (SSI resource-test
     reforms silently score $0).
+
+    A balance-sheet audit in the household ``attrs`` must close: its liquid
+    and signed component sums must equal its net-worth sum, and that sum must
+    equal the household ``net_worth`` column (microcosm#49). The H5 writer
+    drops ``attrs``, so a missing audit fails only with ``require_sipp_blend``,
+    which the build passes for the stage's own output frame; that frame
+    carries both stage audits.
     """
 
     person = frame.table("person")
@@ -1934,9 +2406,17 @@ def us_scf_wealth_signal_gate(
         for column in US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS
         if column not in person.columns
     ]
+    missing += [
+        column
+        for column in US_SCF_BALANCE_SHEET_PERSON_OUTPUT_COLUMNS
+        if column not in person.columns
+    ]
     missing_household = [
         column
-        for column in US_SCF_NET_WORTH_OUTPUT_COLUMNS
+        for column in (
+            *US_SCF_NET_WORTH_OUTPUT_COLUMNS,
+            *US_SCF_BALANCE_SHEET_HOUSEHOLD_OUTPUT_COLUMNS,
+        )
         if column not in frame.table("household")
     ]
     if missing or missing_household:
@@ -2003,6 +2483,41 @@ def us_scf_wealth_signal_gate(
                 f"net_worth {label} share {share:.3f} outside plausibility "
                 f"band [{low}, {high}]."
             )
+    balance_sheet = summary["balance_sheet"]
+    if not isinstance(balance_sheet, Mapping):
+        if require_sipp_blend:
+            failures.append(
+                "Balance-sheet audit is missing; net_worth may predate the "
+                "microcosm#49 balance sheet."
+            )
+    else:
+        household_net_worth = pd.to_numeric(
+            frame.table("household")["net_worth"], errors="coerce"
+        ).to_numpy(dtype=np.float64)
+        recorded = balance_sheet.get("component_sums", {})
+        try:
+            implied = float(balance_sheet["liquid_sum"]) + sum(
+                sign * float(recorded[column])
+                for column, (_, sign) in SCF_BALANCE_SHEET_COMPONENTS.items()
+            )
+            recorded_net_worth = float(balance_sheet["net_worth_sum"])
+        except (KeyError, TypeError, ValueError) as error:
+            failures.append(f"Balance-sheet audit cannot be verified: {error}")
+        else:
+            scale = max(1.0, abs(recorded_net_worth))
+            if abs(implied - recorded_net_worth) > 1e-6 * scale:
+                failures.append(
+                    "Balance-sheet audit does not close: liquid plus signed "
+                    f"components sum to {implied:,.0f}, net worth to "
+                    f"{recorded_net_worth:,.0f}."
+                )
+            if abs(float(np.nansum(household_net_worth)) - recorded_net_worth) > (
+                1e-6 * scale
+            ):
+                failures.append(
+                    "Household net_worth no longer matches its balance-sheet "
+                    "draw: a later stage changed it."
+                )
     if require_sipp_blend:
         audit = summary["financial_asset_blend"]
         if not isinstance(audit, Mapping):

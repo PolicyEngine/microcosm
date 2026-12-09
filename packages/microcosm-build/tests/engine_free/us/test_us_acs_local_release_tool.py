@@ -7742,6 +7742,10 @@ _REVIEWED_FILLS_ADDED_SINCE_767312D60 = {
     ("person", "federal_student_loan_graduate_share"),
     ("person", "is_income_based_repayment_new_borrower"),
     ("person", "weeks_worked"),
+    # microcosm#49: the SCF balance sheet's equity inputs, which ACS rows lack.
+    ("person", "home_equity"),
+    ("household", "household_business_assets_equity"),
+    ("household", "household_other_real_estate_equity"),
 }
 #: Reviewed fills of release 767312d60 whose column the reviewed engine no longer
 #: defines, so their entries left the register: policyengine-us 2.145.3 removed

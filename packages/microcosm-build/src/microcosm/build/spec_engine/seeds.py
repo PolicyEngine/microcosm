@@ -935,8 +935,47 @@ LEGACY_V1_1_KERNELS = (
         source_sha256=source_inventory_sha256(_QRF_KERNEL_MODULES),
     ),
 )
+# legacy-v1.1 also records what the ``scf_net_worth_qrf_model`` draw consumes
+# since microcosm#49: net worth is the signed sum of a drawn household balance
+# sheet, so its QRF chain draws these 14 components, in this order, after the
+# blended liquid leaves (``scf_wealth.SCF_BALANCE_SHEET_COMPONENTS``; a test
+# keeps the two lists equal, since this module may not import us_runtime).
+_SCF_BALANCE_SHEET_DRAW_ORDER = (
+    "scf_primary_residence_value",
+    "scf_primary_residence_debt",
+    "scf_retirement_assets",
+    "scf_business_equity",
+    "scf_other_residential_real_estate_value",
+    "scf_other_residential_real_estate_debt",
+    "scf_nonresidential_real_estate_equity",
+    "scf_vehicles_value",
+    "scf_vehicle_debt",
+    "scf_education_debt",
+    "scf_credit_card_debt",
+    "scf_other_financial_assets",
+    "scf_other_nonfinancial_assets",
+    "scf_other_debt",
+)
+_SCF_BALANCE_SHEET_SITE = _site(
+    "scf_net_worth_qrf_model",
+    "qrf_fit_draw",
+    value_source="run_request.build_model_seed",
+    default=0,
+    rng_family="microcosm.fit.QRF SeedSequence(PCG64)",
+    rng_version=_QRF_RNG_VERSION,
+    kernel="regime_gated_qrf",
+    seed_material=("build_model_seed", "literal_49"),
+    consumption_order=_SCF_BALANCE_SHEET_DRAW_ORDER,
+    reset_boundary="fresh_qrf_chain_for_scf_balance_sheet_after_blended_liquid_leaves",
+    derivation=(
+        "model_seed=SeedSequence([seed,49]).generate_state(1,uint32)[0]; "
+        "SeedSequence(model_seed).spawn(2): fit_child_0 draw_child_1"
+    ),
+)
 LEGACY_V1_1_SITES: tuple[DrawSiteProtocol, ...] = tuple(
-    site for site in LEGACY_V1_SITES if site.id != "source_joint_count_calibration"
+    _SCF_BALANCE_SHEET_SITE if site.id == "scf_net_worth_qrf_model" else site
+    for site in LEGACY_V1_SITES
+    if site.id != "source_joint_count_calibration"
 )
 
 
