@@ -93,9 +93,11 @@ country names. A key is what the check looks up; an entry scoped to
 something more, such as the UK input-mass list's reference builds, writes
 that scope into its key. The check that reads a list enforces each entry's
 window when it runs: an entry passes over a failure from `approved_on`
-through `expires_on`, and outside that window the check fails. The whole
-receipt is sealed into the check's policy digest, so editing an approver or
-an expiry moves that digest. The UK's five lists have this layout, with the
+through `expires_on`, and outside that window the check fails. A check that
+reads a list records the whole receipt of each entry it read in its result's
+details (`reviewed_exclusions`), so its check report shows the approval each
+pass rested on. The check file's digests do not cover a list's contents: its
+entries' parameters name the list files. The UK's five lists have this layout, with the
 families bound despite the local-area support floor in a list of their own,
 `local_area_support_bound_families.json`.
 
