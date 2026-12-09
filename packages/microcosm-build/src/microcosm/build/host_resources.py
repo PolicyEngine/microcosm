@@ -2,8 +2,8 @@
 
 The build reads the machine's memory and CPU count through this module
 (tracker task 1.8 · 1), so the thread variables, the post-export, target
-compilation and local-area materialize worker pools, telemetry's description
-of the host and the Route A supervisor agree. Three
+compilation, input-run and local-area materialize worker pools, telemetry's
+description of the host and the Route A supervisor agree. Three
 readings stay outside it: the QRF's own worker sizing (``joblib.cpu_count()``
 in ``microcosm.fit``, which cannot import this package; ``--max-cores``
 reaches it through ``LOKY_MAX_CPU_COUNT``), the Modal runner's record of what
@@ -121,8 +121,8 @@ MEMORY_BUDGET_OPTION: Final = "--memory-budget"
 #: Decision 1.1 · 2: a build plans with 75% of memory unless told otherwise.
 DEFAULT_MEMORY_BUDGET: Final = "0.75"
 #: The most cores a build may use: the highest thread count of any library,
-#: and the most cores the post-export, target compilation and local-area
-#: materialize pools' formulas plan for.
+#: and the most cores the post-export, target compilation, input-run and
+#: local-area materialize pools' formulas plan for.
 MAX_CORES_VARIABLE: Final = "MICROCOSM_MAX_CORES"
 MAX_CORES_OPTION: Final = "--max-cores"
 
@@ -915,9 +915,9 @@ def add_resource_arguments(parser: Any) -> None:
         metavar="N",
         help=(
             "The most cores this build may use: no library thread count is "
-            "above N, and the post-export, target compilation and local-area "
-            "materialize pools' formulas plan at most N - 1 workers, and at "
-            "least one (default: the usable cores). Below the "
+            "above N, and the post-export, target compilation, input-run and "
+            "local-area materialize pools' formulas plan at most N - 1 workers, "
+            "and at least one (default: the usable cores). Below the "
             "thread count used "
             "otherwise, it can change output bytes on Linux. Also "
             f"{MAX_CORES_VARIABLE}, which child processes inherit."
