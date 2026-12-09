@@ -2160,8 +2160,6 @@ def _inputs_key(tmp_path: Path, **changes: str) -> str:
         "FEED": "/fixture/feed.jsonl",
         "FEED_SHA": "a" * 64,
         "FEED_BYTES": "1",
-        "TAIL": "/fixture/tail.json",
-        "QRF_TAIL_EXCLUSIONS_SHA": "c" * 64,
         "SSI": "/fixture/ssi.json",
         "SSI_SHA": "d" * 64,
         "SCF": "/fixture/scf.dta",
@@ -2191,13 +2189,12 @@ def _inputs_key(tmp_path: Path, **changes: str) -> str:
 
 def test_the_rerun_guard_keys_the_files_the_release_reads(tmp_path: Path) -> None:
     """The rerun guard compares the digests of what the release reads by
-    path beside its command: a QRF tail register edited in place with a new
-    QRF_TAIL_EXCLUSIONS_SHA, an export reference replaced in place or a
+    path beside its command: an export reference replaced in place or a
     rebuilt base changes the key; a base-only input does not (review of
     #1676)."""
     same = _inputs_key(tmp_path)
     assert _inputs_key(tmp_path) == same
-    assert _inputs_key(tmp_path, QRF_TAIL_EXCLUSIONS_SHA="9" * 64) != same
+    assert _inputs_key(tmp_path, FEED_SHA="9" * 64) != same
     assert _inputs_key(tmp_path, BASE_SHA="8" * 64) != same
     assert _inputs_key(tmp_path, SSI_SHA="7" * 64) != same
     # The base's own inputs belong to the base, which --rebuild keeps.
@@ -2714,3 +2711,14 @@ def test_a_sample_rerun_with_other_settings_is_refused(tmp_path: Path) -> None:
         assert reason in refused.stdout
         assert "aside" in refused.stdout
         assert "--rebuild" not in refused.stdout
+
+
+def test_route_a_passes_and_hashes_no_per_run_qrf_tail_file() -> None:
+    """The release reads the committed QRF tail exception list
+    (microcosm#1585 item 11), so the driver neither passes a per-run file
+    nor keys a rerun on one."""
+    source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
+
+    assert "--qrf-tail-concentration-exclusions" not in source
+    assert "QRF_TAIL_EXCLUSIONS" not in source
+    assert "qrf_tail_exclusions" not in source

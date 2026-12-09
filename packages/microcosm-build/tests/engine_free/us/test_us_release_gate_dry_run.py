@@ -1739,7 +1739,7 @@ def test_release_dry_run_checks_evidence_tier_missing_register_and_l0(
     * Evidence tier: the standing owner owns the concentrated columns' gate
       lines, so they are OWNED (AT-RISK), not refusals, while the SPM refusal,
       which no standing owner matches, still refuses.
-    * A register path that does not exist is a certain qrf_tail_register
+    * An exception list that does not load is a certain qrf_tail_register
       failure (the release reads it only at its terminal gates) and leaves
       every other check graded.
     * On the L0 path the input-coverage bound reads the signal counts.
@@ -1800,7 +1800,11 @@ def test_release_dry_run_checks_evidence_tier_missing_register_and_l0(
     assert evidence["spm_composition"].details["evidence_unowned_release_lines"]
 
     args.evidence_release = False
-    args.qrf_tail_concentration_exclusions = tmp_path / "missing.json"
+
+    def unreadable_tail_list():
+        raise ValueError("missing-list-sentinel: exclusion register must be an object")
+
+    monkeypatch.setattr(builder, "_qrf_tail_exception_list", unreadable_tail_list)
     l0 = {
         check.name: check
         for check in builder._release_dry_run_checks(
@@ -1809,12 +1813,96 @@ def test_release_dry_run_checks_evidence_tier_missing_register_and_l0(
     }
     missing = l0["qrf_tail_register"]
     assert missing.status == "FAIL" and "terminal gates" in missing.failures[0]
-    assert "missing.json" in missing.failures[0]
+    assert "missing-list-sentinel" in missing.failures[0]
+    assert missing.details["register"]["path"] == (
+        "us/qrf_tail_concentration_reviewed_exclusions.json"
+    )
     assert l0["input_coverage_register"].status == "AT_RISK"
     assert [
         line.split(":", 1)[0] for line in l0["input_coverage_register"].at_risks
     ] == ["casualty_loss"]
     assert len(l0) == 11
+
+
+def test_dry_run_fails_on_a_qrf_tail_receipt_out_of_force(
+    builder, tail_frame, monkeypatch, tmp_path
+) -> None:
+    """The release fails an expired exception receipt at its terminal gates,
+    whether or not its column is still concentrated (microcosm#1585 item 11),
+    so the dry run grades that line as a certain failure."""
+    from microcosm.build.us_runtime.qrf_tail_exception_list import (
+        load_qrf_tail_exception_list,
+    )
+
+    list_path = tmp_path / "qrf_tail_concentration_reviewed_exclusions.json"
+    list_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 2,
+                "description": "A test exception list.",
+                "exclusions": {
+                    "estate_income": {
+                        "reason": "lapsed decision",
+                        "approved_by": "reviewer-handle",
+                        "adjudication": "PolicyEngine/microcosm#481",
+                        "approved_on": "2026-06-01",
+                        "expires_on": "2026-12-09",
+                    }
+                },
+            }
+        )
+    )
+    expired_list = load_qrf_tail_exception_list(list_path)
+    monkeypatch.setattr(builder, "_qrf_tail_exception_list", lambda: expired_list)
+    monkeypatch.setattr(builder, "_engine_input_variables", lambda: ("estate_income",))
+    monkeypatch.setattr(builder, "PolicyEngineUSEngine", lambda: None)
+    monkeypatch.setattr(
+        builder,
+        "us_release_input_coverage_gate",
+        lambda frame, engine: GateResult(name="us_release_input_coverage", passed=True),
+    )
+    monkeypatch.setattr(
+        builder,
+        "us_release_input_coverage_signal_counts",
+        lambda frame, engine: {"estate_income": 550},
+    )
+    args = builder._parse_args(
+        [
+            "--ledger-facts",
+            "facts.jsonl",
+            "--out",
+            "unused-out",
+            "--dense-default-dataset",
+            "--dry-run-gates-report",
+            "r.json",
+        ]
+    )
+
+    checks = {
+        check.name: check
+        for check in builder._release_dry_run_checks(
+            args,
+            margins=dry.DryRunMargins(),
+            base_frame=tail_frame,
+            target_specs=[],
+            early_terminal_gate_failures=[],
+            pre_solve_gates={},
+            input_mass_reference_gate=None,
+            degenerate_input_gate=GateResult(name="degenerate_input_signal", passed=True),
+            ecps_parity_gate=GateResult(name="parity", passed=True),
+            support_fixed=True,
+        )
+    }
+
+    tail = checks["qrf_tail_register"]
+    assert tail.status == "FAIL"
+    [receipt_line] = [
+        line
+        for line in tail.failures
+        if line.startswith(builder.US_QRF_TAIL_RECEIPT_PREFIX)
+    ]
+    assert "estate_income (expires_on 2026-12-09" in receipt_line
+    assert receipt_line in tail.details["release_lines_at_base_weights"]
 
 
 def test_evidence_tier_never_owns_a_refusal_made_before_the_solve(
@@ -1915,7 +2003,7 @@ def test_wrapper_reads_a_supervisor_config(wrapper) -> None:
             "tools/build_us_fiscal_refresh_release.py",
             "--base-h5",
             "old.h5",
-            "--qrf-tail-concentration-exclusions=old.json",
+            "--release-id=old-release",
             "--dense-default-dataset",
         ],
         "cwd": "/somewhere",
@@ -1924,15 +2012,20 @@ def test_wrapper_reads_a_supervisor_config(wrapper) -> None:
     assert release_argv == [
         "--base-h5",
         "old.h5",
-        "--qrf-tail-concentration-exclusions=old.json",
+        "--release-id=old-release",
         "--dense-default-dataset",
     ]
+    # The release reads the committed QRF tail exception list, so the
+    # wrapper no longer offers a per-run file to replace.
+    assert "--qrf-tail-concentration-exclusions" not in dict(
+        wrapper._OVERRIDABLE_FLAGS
+    )
     argv = wrapper.build_release_argv(
         release_argv,
         json_out=Path("gates.json"),
         overrides={
             "--base-h5": "new.h5",
-            "--qrf-tail-concentration-exclusions": "new.json",
+            "--release-id": "new-release",
         },
         margins={"--dry-run-tail-share-rise-margin": "0.3"},
     )
@@ -1940,8 +2033,8 @@ def test_wrapper_reads_a_supervisor_config(wrapper) -> None:
         "--dense-default-dataset",
         "--base-h5",
         "new.h5",
-        "--qrf-tail-concentration-exclusions",
-        "new.json",
+        "--release-id",
+        "new-release",
         "--dry-run-tail-share-rise-margin",
         "0.3",
         "--dry-run-gates-report",
@@ -2345,17 +2438,18 @@ def test_a_sample_dry_run_report_names_the_sample_and_its_recorded_checks(
 def test_a_sample_dry_run_fails_on_a_qrf_tail_register_it_cannot_read(
     builder, tail_frame, monkeypatch, tmp_path
 ) -> None:
-    """A sample build records the QRF tail check's verdict, but a register it
-    cannot read fails it after the solve, as on a full build, so its dry run
-    does not set that failure aside."""
+    """A sample build records the QRF tail check's verdict, but an exception
+    list it cannot read fails it after the solve, as on a full build, so its
+    dry run does not set that failure aside."""
 
-    missing = tmp_path / "missing_register.json"
+    def unreadable_tail_list():
+        raise ValueError("exclusion register must be a JSON object.")
+
+    monkeypatch.setattr(builder, "_qrf_tail_exception_list", unreadable_tail_list)
     checks = _sample_dry_run_checks(
         builder,
         tail_frame,
         monkeypatch,
-        "--qrf-tail-concentration-exclusions",
-        str(missing),
         sample={"households": 3000},
     )
     tail = {check.name: check for check in checks}["qrf_tail_register"]

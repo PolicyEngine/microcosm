@@ -434,7 +434,7 @@ def test_the_commit_check_needs_the_sampler_and_the_release_s_receipt_flag(
     shutil.copy(ROUTE_A_TOOLS / "check_flags.py", tmp_path / "check_flags.py")
     release_flags = (
         "--base-h5 --ledger-facts --ledger-facts-sha256 "
-        "--qrf-tail-concentration-exclusions --ssi-take-up-prior-weight-basis "
+        "--ssi-take-up-prior-weight-basis "
         "--ssi-take-up-prior-weight-basis-sha256 --scf-summary-extract --out "
         "--release-id --checkpoint-root --seed --no-staging"
     ).split()

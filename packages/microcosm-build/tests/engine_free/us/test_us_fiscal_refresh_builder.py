@@ -12,7 +12,8 @@ import sys
 import time
 import weakref
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+from importlib.resources import files
 from pathlib import Path
 from types import CodeType, SimpleNamespace
 
@@ -5470,22 +5471,29 @@ def test_non_sch_d_cgd_value_repair_pins_the_aged_soi_fact(small_frame) -> None:
         builder._with_non_sch_d_cgd_value_repair(frame_missing, (spec,))
 
 
-def test_load_qrf_tail_concentration_exclusions(tmp_path) -> None:
+def test_release_refuses_the_removed_per_run_qrf_tail_option(capsys) -> None:
+    """The release reads the committed exception list (microcosm#1585 item
+    11); a per-run file is no longer an option."""
     builder = _load_builder_module()
-    assert builder._load_qrf_tail_concentration_exclusions(None) == {}
-    good = tmp_path / "tail.json"
-    good.write_text('{"estate_income": "tracked defect microcosm#481"}')
-    assert builder._load_qrf_tail_concentration_exclusions(good) == {
-        "estate_income": "tracked defect microcosm#481"
-    }
-    bad = tmp_path / "bad.json"
-    bad.write_text('{"estate_income": "  "}')
-    with pytest.raises(ValueError, match="non-empty reason"):
-        builder._load_qrf_tail_concentration_exclusions(bad)
-    notdict = tmp_path / "list.json"
-    notdict.write_text("[1]")
-    with pytest.raises(ValueError, match="JSON object"):
-        builder._load_qrf_tail_concentration_exclusions(notdict)
+
+    with pytest.raises(SystemExit):
+        builder._parse_args(
+            [
+                "--ledger-facts",
+                "facts.jsonl",
+                "--out",
+                "unused-out",
+                "--dense-default-dataset",
+                "--qrf-tail-concentration-exclusions",
+                "register.json",
+            ]
+        )
+
+    assert (
+        "unrecognized arguments: --qrf-tail-concentration-exclusions"
+        in capsys.readouterr().err
+    )
+    assert not hasattr(builder, "_load_qrf_tail_concentration_exclusions")
 
 
 def test_release_gate_failures_reject_positive_zero_support_targets() -> None:
@@ -7257,11 +7265,11 @@ def _run_dry_run_release(
         assert len(names) == 11
         (tail,) = [c for c in payload["checks"] if c["name"] == "qrf_tail_register"]
         assert tail["status"] == "FAIL"
-        assert "no_such_register.json" in tail["failures"][0]
+        assert "[bad-list-sentinel]" in tail["failures"][0]
         assert "terminal gates" in tail["failures"][0]
         register = inputs["registers"]["qrf_tail_concentration"]
-        assert register["path"].endswith("no_such_register.json")
-        assert register["error"].startswith("FileNotFoundError")
+        assert register["path"] == _QRF_TAIL_COMMITTED_LIST
+        assert register["error"].startswith("ValueError")
         return
     assert exit_code == 2
     assert payload["status"] == "AT_RISK"
@@ -7939,10 +7947,14 @@ def _run_green_register_release(
     register_sha256 = hashlib.sha256(tail_register.read_bytes()).hexdigest()
     # The manifests bind the register the gate recorded, byte for byte.
     assert tail["surface"]["reviewed_exclusions_sha256"] == register_sha256
+    evaluated_on = tail["surface"]["exclusions_evaluated_on"]
+    assert date.fromisoformat(evaluated_on).isoformat() == evaluated_on
     expected_register = {
         "path": str(tail_register),
         "sha256": register_sha256,
         "entries": {"estate_income": "donor tail concentrated before calibration"},
+        "evaluated_on": evaluated_on,
+        "out_of_force": {"expired": [], "not_yet_in_force": []},
         "mismatch": {"stale": [], "unused": []},
         "enforced": True,
     }
@@ -8113,7 +8125,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     every later terminal group runs, and release artifacts stay suppressed.
     ``spm_missing_pool``: a prepared pool without the source role fails at
     the real SPM signal gate before calibration or terminal coverage checks.
-    ``qrf_tail_register``: the per-run tail register carries a stale and an
+    ``qrf_tail_register``: the tail exception list carries a stale and an
     absent entry under earlier failures; the mismatch rides the batch as its
     own line (it used to collapse into one "evaluation error" line that nulled
     the gate) while the tail JSON, the gate's own failures, and the
@@ -8161,8 +8173,8 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     ``dry_run_refusal``: the degenerate-input evaluation itself crashes before
     the stop point. main() must turn the refusal into the report's certain
     failure (exit 1), not a traceback.
-    ``dry_run_bad_register``: the dry run with a QRF tail register path that
-    does not exist, through the real stop-point grading (nothing stubbed). The
+    ``dry_run_bad_register``: the dry run with a QRF tail exception list that
+    does not load, through the real stop-point grading (nothing stubbed). The
     report must keep every graded check and name the register as a certain
     qrf_tail_register failure, never as a pre-solve refusal.
     """
@@ -8418,18 +8430,17 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             str(tmp_path / "missing-incumbent.json"),
         ]
     if terminal_mode in qrf_tail_register_modes:
-        tail_register = tmp_path / "qrf_tail_exclusions.json"
-        tail_register.write_text(
-            json.dumps(
-                {"estate_income": "donor tail concentrated before calibration"}
-                if green_run
-                else {
-                    "estate_income": "measured concentrated on another lineage",
-                    "bond_assets": "measured concentrated on another lineage",
-                }
-            )
+        tail_list = _qrf_tail_register(
+            tmp_path,
+            {"estate_income": "donor tail concentrated before calibration"}
+            if green_run
+            else {
+                "estate_income": "measured concentrated on another lineage",
+                "bond_assets": "measured concentrated on another lineage",
+            },
         )
-        argv += ["--qrf-tail-concentration-exclusions", str(tail_register)]
+        tail_register = Path(tail_list.label)
+        monkeypatch.setattr(builder, "_qrf_tail_exception_list", lambda: tail_list)
     if green_run:
         export_mass_reference = tmp_path / "reference_populace_us_2024.h5"
         export_mass_reference.write_bytes(b"reference h5")
@@ -8444,10 +8455,14 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     if terminal_mode in dry_run_modes:
         argv += ["--dry-run-gates-report", str(dry_run_report)]
     if terminal_mode == "dry_run_bad_register":
-        argv += [
-            "--qrf-tail-concentration-exclusions",
-            str(tmp_path / "no_such_register.json"),
-        ]
+
+        def unreadable_tail_list():
+            raise ValueError(
+                f"{_QRF_TAIL_COMMITTED_LIST}: exclusion register schema_version "
+                "must be 2 [bad-list-sentinel]"
+            )
+
+        monkeypatch.setattr(builder, "_qrf_tail_exception_list", unreadable_tail_list)
     monkeypatch.setattr(sys, "argv", argv)
     monkeypatch.setattr(builder, "_git_dirty", lambda: False)
     monkeypatch.setattr(builder, "_git_dirty_paths", lambda **_: [])
@@ -10545,8 +10560,8 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             # "evaluation error" that nulls the gate.
             assert "QRF tail concentration failed: Stale reviewed exclusions" in message
             assert (
-                f"{builder.US_QRF_TAIL_REGISTER_MISMATCH_PREFIX} the per-run "
-                "exclusion register must exactly match" in message
+                f"{builder.US_QRF_TAIL_REGISTER_MISMATCH_PREFIX} the exception "
+                "list's entries in force must exactly match" in message
             )
             assert "['estate_income']" in message
             assert "['bond_assets']" in message
@@ -15782,8 +15797,9 @@ def test_build_manifests_binds_gate_evidence_and_the_qrf_tail_register(
     # The register the gate evaluated, then an operator edit during the hours
     # before the manifest write: the manifests must still bind the evaluated
     # bytes and entries, never the file as it stands at manifest time.
-    evaluated_register_sha256 = hashlib.sha256(register.read_bytes()).hexdigest()
-    register.write_text(json.dumps({"estate_income": "edited after the gate ran"}))
+    list_path = Path(register.label)
+    evaluated_register_sha256 = hashlib.sha256(list_path.read_bytes()).hexdigest()
+    _qrf_tail_list_file(tmp_path, {"estate_income": "edited after the gate ran"})
 
     builder._build_manifests(
         export_input_mass_reference=reference,
@@ -15807,14 +15823,16 @@ def test_build_manifests_binds_gate_evidence_and_the_qrf_tail_register(
     )["surface"]
     assert tail_surface["reviewed_exclusions_sha256"] == evaluated_register_sha256
     assert (
-        evaluated_register_sha256 != hashlib.sha256(register.read_bytes()).hexdigest()
+        evaluated_register_sha256 != hashlib.sha256(list_path.read_bytes()).hexdigest()
     )
     expected = {
         "gate_evidence": dict.fromkeys(builder.US_RELEASE_GATE_EVIDENCE_FILES, "bound"),
         "qrf_tail_register": {
-            "path": str(register),
+            "path": str(list_path),
             "sha256": evaluated_register_sha256,
             "entries": {"non_sch_d_capital_gains": "donor-ceiling tail, tracked #481"},
+            "evaluated_on": "2026-12-10",
+            "out_of_force": {"expired": [], "not_yet_in_force": []},
             "mismatch": {"stale": [], "unused": []},
             "enforced": True,
         },
@@ -15869,8 +15887,8 @@ def test_build_manifests_binds_gate_evidence_and_the_qrf_tail_register(
 def test_build_manifests_records_a_blanket_waiver_without_register_and_absent_receipt(
     monkeypatch, tmp_path
 ) -> None:
-    """A --allow-qrf-tail-concentration run on concentrated values, with no
-    register: the block still says so (null path and sha256, no entries) and
+    """A --allow-qrf-tail-concentration run on concentrated values with the
+    committed exception list, which is empty: the block names that list and
     records that the tail gate was not enforced, and a coverage file without
     the PR-1 receipt is referenced as absent rather than silently omitted."""
     builder = _load_builder_module()
@@ -15895,9 +15913,11 @@ def test_build_manifests_records_a_blanket_waiver_without_register_and_absent_re
     release_manifest = json.loads((release_dir / "release_manifest.json").read_text())
     build = release_manifest["build"]
     assert build["qrf_tail_register"] == {
-        "path": None,
-        "sha256": None,
+        "path": _QRF_TAIL_COMMITTED_LIST,
+        "sha256": _committed_qrf_tail_list_sha256(),
         "entries": {},
+        "evaluated_on": "2026-12-10",
+        "out_of_force": {"expired": [], "not_yet_in_force": []},
         "mismatch": {"stale": [], "unused": []},
         "enforced": False,
     }
@@ -19756,10 +19776,58 @@ def _qrf_build_m_values() -> np.ndarray:
     return values
 
 
-def _qrf_tail_register(tmp_path, entries: dict[str, str]) -> Path:
-    path = tmp_path / "qrf_tail_exclusions.json"
-    path.write_text(json.dumps(entries))
-    return path
+#: The date the QRF tail tests evaluate exception receipts on.
+_QRF_TAIL_EVALUATED_ON = date(2026, 12, 10)
+_QRF_TAIL_COMMITTED_LIST = "us/qrf_tail_concentration_reviewed_exclusions.json"
+
+
+def _qrf_tail_receipt(
+    reason: str, *, approved_on: str = "2026-12-01", expires_on: str = "2099-12-31"
+) -> dict[str, str]:
+    return {
+        "reason": reason,
+        "approved_by": "reviewer-handle",
+        "adjudication": "PolicyEngine/microcosm#481",
+        "approved_on": approved_on,
+        "expires_on": expires_on,
+    }
+
+
+def _qrf_tail_list_file(tmp_path, entries: dict[str, str | dict[str, str]]) -> Path:
+    """An exception list in the committed layout; a reason alone becomes a
+    receipt in force from 2026-12-01 on."""
+    list_path = tmp_path / "qrf_tail_concentration_reviewed_exclusions.json"
+    list_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 2,
+                "description": "A test exception list.",
+                "exclusions": {
+                    column: (
+                        _qrf_tail_receipt(entry) if isinstance(entry, str) else entry
+                    )
+                    for column, entry in entries.items()
+                },
+            }
+        )
+    )
+    return list_path
+
+
+def _qrf_tail_register(tmp_path, entries: dict[str, str | dict[str, str]]):
+    from microcosm.build.us_runtime.qrf_tail_exception_list import (
+        load_qrf_tail_exception_list,
+    )
+
+    return load_qrf_tail_exception_list(_qrf_tail_list_file(tmp_path, entries))
+
+
+def _committed_qrf_tail_list_sha256() -> str:
+    return hashlib.sha256(
+        files("microcosm.build.us")
+        .joinpath("qrf_tail_concentration_reviewed_exclusions.json")
+        .read_bytes()
+    ).hexdigest()
 
 
 class _RecordingTelemetry:
@@ -19778,7 +19846,8 @@ def _record_qrf_tail(builder, tmp_path, frame, *, register, allow, failures):
     register_failures = builder._record_qrf_tail_concentration_gate(
         frame,
         base_frame=frame,
-        exclusions_path=register,
+        exception_list=register,
+        exceptions_evaluated_on=_QRF_TAIL_EVALUATED_ON,
         allow_concentration=allow,
         terminal_gate_failures=failures,
         release_dir=tmp_path,
@@ -19811,7 +19880,6 @@ def test_qrf_tail_gate_decides_at_base_weights_and_reports_final_weights(
     register_failures = builder._record_qrf_tail_concentration_gate(
         export,
         base_frame=base,
-        exclusions_path=None,
         allow_concentration=False,
         terminal_gate_failures=failures,
         release_dir=tmp_path,
@@ -19926,9 +19994,11 @@ def test_qrf_tail_register_mismatch_on_a_clean_run_is_batched_not_raised(
         "stale": ["non_sch_d_capital_gains"],
         "unused": ["taxable_interest_income"],
     }
-    assert payload["surface"]["reviewed_exclusions_file"] == str(register)
+    assert payload["schema_version"] == 3
+    assert "reviewed_exclusions_file" not in payload["surface"]
+    assert payload["surface"]["reviewed_exclusions_list"] == register.label
     assert payload["surface"]["reviewed_exclusions_sha256"] == (
-        hashlib.sha256(register.read_bytes()).hexdigest()
+        hashlib.sha256(Path(register.label).read_bytes()).hexdigest()
     )
     assert [event[:2] for event in recorder.events] == [
         ("attach_artifact", "qrf_tail_concentration"),
@@ -20029,9 +20099,158 @@ def test_qrf_tail_matching_register_records_a_clean_pass(tmp_path) -> None:
     ]
 
 
-def test_qrf_tail_evaluation_crash_keeps_the_degraded_contract(tmp_path) -> None:
+def test_qrf_tail_check_reads_the_committed_list_by_default(tmp_path) -> None:
     builder = _load_builder_module()
-    bad_register = _qrf_tail_register(tmp_path, {"non_sch_d_capital_gains": " "})
+    failures: list[str] = []
+
+    register_failures, _ = _record_qrf_tail(
+        builder,
+        tmp_path,
+        _qrf_export_frame(builder, _qrf_dispersed_values()),
+        register=None,
+        allow=False,
+        failures=failures,
+    )
+
+    assert register_failures == failures == []
+    payload = json.loads((tmp_path / "qrf_tail_concentration.json").read_text())
+    assert payload["schema_version"] == 3
+    surface = payload["surface"]
+    assert "reviewed_exclusions_file" not in surface
+    assert surface["reviewed_exclusions_list"] == _QRF_TAIL_COMMITTED_LIST
+    assert surface["reviewed_exclusions_sha256"] == _committed_qrf_tail_list_sha256()
+    assert surface["reviewed_exclusions"] == {}
+    assert surface["reviewed_exclusion_receipts"] == {}
+    assert surface["exclusions_evaluated_on"] == "2026-12-10"
+    assert surface["exclusions_out_of_force"] == {
+        "expired": [],
+        "not_yet_in_force": [],
+    }
+
+
+def test_qrf_tail_expired_receipt_fails_the_check_and_names_its_decision(
+    tmp_path,
+) -> None:
+    builder = _load_builder_module()
+    register = _qrf_tail_register(
+        tmp_path,
+        {
+            "non_sch_d_capital_gains": _qrf_tail_receipt(
+                "donor tail", approved_on="2026-06-01", expires_on="2026-12-09"
+            )
+        },
+    )
+    failures: list[str] = []
+
+    register_failures, _ = _record_qrf_tail(
+        builder,
+        tmp_path,
+        _qrf_export_frame(builder, _qrf_build_m_values()),
+        register=register,
+        allow=False,
+        failures=failures,
+    )
+
+    [receipt_line] = register_failures
+    assert receipt_line.startswith(builder.US_QRF_TAIL_RECEIPT_PREFIX)
+    assert "non_sch_d_capital_gains (expires_on 2026-12-09" in receipt_line
+    assert "reviewer-handle" in receipt_line
+    assert "PolicyEngine/microcosm#481" in receipt_line
+    # An expired entry allows nothing: the concentrated column fails as well.
+    assert failures[0].startswith(
+        "QRF tail concentration failed: non_sch_d_capital_gains: top 100"
+    )
+    assert failures[1:] == [receipt_line]
+    surface = json.loads((tmp_path / "qrf_tail_concentration.json").read_text())[
+        "surface"
+    ]
+    assert surface["reviewed_exclusions"] == {}
+    assert surface["exclusions_out_of_force"] == {
+        "expired": ["non_sch_d_capital_gains"],
+        "not_yet_in_force": [],
+    }
+    assert surface["reviewed_exclusion_receipts"] == {
+        "non_sch_d_capital_gains": _qrf_tail_receipt(
+            "donor tail", approved_on="2026-06-01", expires_on="2026-12-09"
+        )
+    }
+    assert surface["register_mismatch"] == {"stale": [], "unused": []}
+    # Like a register mismatch, it is corrected in the list, never owned.
+    refusal = builder._qrf_tail_register_evidence_refusal(register_failures)
+    assert isinstance(refusal, RuntimeError)
+    assert receipt_line in str(refusal)
+
+
+def test_qrf_tail_receipt_not_yet_in_force_fails_whatever_the_allow_flag_says(
+    tmp_path,
+) -> None:
+    builder = _load_builder_module()
+    register = _qrf_tail_register(
+        tmp_path,
+        {
+            "taxable_interest_income": _qrf_tail_receipt(
+                "dated ahead", approved_on="2026-12-11"
+            )
+        },
+    )
+    failures: list[str] = []
+
+    register_failures, _ = _record_qrf_tail(
+        builder,
+        tmp_path,
+        _qrf_export_frame(builder, _qrf_dispersed_values()),
+        register=register,
+        allow=True,
+        failures=failures,
+    )
+
+    # Out of force, the entry is not an unused one: one line, the receipt's.
+    [receipt_line] = register_failures
+    assert failures == register_failures
+    assert receipt_line.startswith(builder.US_QRF_TAIL_RECEIPT_PREFIX)
+    assert "taxable_interest_income (approved_on 2026-12-11" in receipt_line
+    surface = json.loads((tmp_path / "qrf_tail_concentration.json").read_text())[
+        "surface"
+    ]
+    assert surface["register_mismatch"] == {"stale": [], "unused": []}
+    assert surface["exclusions_out_of_force"]["not_yet_in_force"] == [
+        "taxable_interest_income"
+    ]
+
+
+def test_dry_run_records_the_committed_qrf_tail_list(monkeypatch) -> None:
+    builder = _load_builder_module()
+
+    assert builder._dry_run_qrf_tail_list_source() == {
+        "path": _QRF_TAIL_COMMITTED_LIST,
+        "sha256": _committed_qrf_tail_list_sha256(),
+        "entries": 0,
+    }
+
+    def unreadable_tail_list():
+        raise ValueError("schema_version must be 2")
+
+    monkeypatch.setattr(builder, "_qrf_tail_exception_list", unreadable_tail_list)
+    assert builder._dry_run_qrf_tail_list_source(guarded=True) == {
+        "path": _QRF_TAIL_COMMITTED_LIST,
+        "sha256": None,
+        "entries": None,
+        "error": "ValueError: schema_version must be 2",
+    }
+    with pytest.raises(ValueError, match="schema_version"):
+        builder._dry_run_qrf_tail_list_source()
+
+
+def test_qrf_tail_evaluation_crash_keeps_the_degraded_contract(
+    monkeypatch, tmp_path
+) -> None:
+    builder = _load_builder_module()
+
+    def unreadable_tail_list():
+        raise ValueError("reviewed exclusion reason must be a non-empty string.")
+
+    monkeypatch.setattr(builder, "_qrf_tail_exception_list", unreadable_tail_list)
+    bad_register = None
     frame = _qrf_export_frame(builder, _qrf_dispersed_values())
 
     # A clean run still propagates a genuine evaluation crash.
@@ -25412,7 +25631,6 @@ def test_a_sample_run_records_the_qrf_tail_verdict_whatever_the_option(
         builder._record_qrf_tail_concentration_gate(
             frame,
             base_frame=frame,
-            exclusions_path=None,
             allow_concentration=allow,
             terminal_gate_failures=failures,
             release_dir=tmp_path,

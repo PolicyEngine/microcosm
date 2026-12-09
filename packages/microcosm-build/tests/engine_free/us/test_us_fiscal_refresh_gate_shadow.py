@@ -418,20 +418,22 @@ def test_waivers_and_flag_overrides_are_recorded_by_entry(tmp_path, release):
 
 
 def test_a_tail_register_that_never_loads_records_its_gate_not_run(
-    tmp_path, release
+    monkeypatch, tmp_path, release
 ) -> None:
     # Review of #1635: under earlier failures the degraded-mode handler
-    # swallows a register that failed to load ahead of the gate's site, and
-    # the build goes on; the finished build then called the entry unwired.
+    # swallows an exception list that failed to load ahead of the gate's site,
+    # and the build goes on; the finished build then called the entry unwired.
     release._start_national_gate_shadow(_args(tmp_path), release_id="microcosm-us-test")
-    register = tmp_path / "qrf_tail_exclusions.json"
-    register.write_text("[]")
+
+    def unreadable_tail_list():
+        raise ValueError("exclusion register must be a JSON object.")
+
+    monkeypatch.setattr(release, "_qrf_tail_exception_list", unreadable_tail_list)
     failures = ["an earlier gate failed"]
     assert (
         release._record_qrf_tail_concentration_gate(
             object(),
             base_frame=object(),
-            exclusions_path=register,
             allow_concentration=False,
             terminal_gate_failures=failures,
             release_dir=tmp_path,
