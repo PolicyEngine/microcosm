@@ -1294,6 +1294,74 @@ differences:
 
 The sample is diagnostic input, not a base to publish from.
 
+## Building a base on a household sample
+
+`tools/build_us_puf_support_base.py --asec-sample-fraction` builds the base
+itself on a seeded sample of the Census households, so every stage of the
+base build, not only the release, runs on part of the population:
+
+```bash
+uv run --no-sync python tools/build_us_puf_support_base.py \
+  --asec-h5 2023=/path/to/asec_2023.h5 --asec-h5 2024=/path/to/asec_2024.h5 \
+  --asec-sample-fraction 0.05 --asec-sample-seed 0 \
+  --out /path/to/base-sample-out \
+  …
+```
+
+The other options are the full build's.
+
+- **When.** Each pooled ASEC year is drawn on its own, after its Census person
+  columns are restored from its complete Census person file (the restoration
+  matches every person of the file by `PERIDNUM`, so it needs the whole file)
+  and after the relationship recode. The PUF, the ACS and the other donor
+  files stay whole.
+- **Unit and count.** The draw's unit is the Census household (`H_SEQ`), which
+  enters with every one of its persons. A year of N households keeps
+  `min(N, max(2, floor(fraction * N)))`, the base sampler's count rule.
+- **Draw.** `numpy.random.default_rng((seed, year))` chooses that many of the
+  year's sorted household IDs without replacement, so a year's draw depends
+  only on its file, the seed and the year.
+- **Weights.** Every drawn household's `HSUP_WGT` is multiplied by one factor
+  per year, so the year's weighted person count equals the whole file's. The
+  pool then scales each year to the anchor year's weighted person count times
+  the year's share, so every year's scale, and the pooled population, equal
+  the full build's. A draw whose households all weigh 0 is refused.
+- **Options.** `--asec-sample-fraction` is above 0 and below 1.
+  `--asec-sample-seed` (default 0) is separate from `--seed`, so the sample
+  can change without changing the models' random numbers. Both are refused
+  with `--base-h5`, which pools no ASEC file, and with
+  `--asec-max-households`, which keeps each year's first households in file
+  order. A seed without a fraction is refused.
+- **Records.** Each pooled year's entry in the pool metadata holds a `sample`
+  record (the fraction and seed, the year's household, person and weighted
+  person counts, the drawn ones, the weight factor and the SHA-256 of the
+  drawn household IDs), and each year in the source receipt names the
+  fraction and seed. The run config locked in a `--checkpoint-dir` holds
+  `asec_sample`, so a sampled build's checkpoints never resume as a full
+  build's, nor a full build's as a sampled one's. The resource plan records
+  `sample` with the fraction. Every stage process gets both options.
+- **Receipt.** Before the base H5 is written, a pending receipt naming it is
+  written beside it as `sample_receipt.json` (`complete` false, no SHA-256);
+  after the H5 and its summary are written, it is replaced by the complete
+  receipt (receipt `kind` `us_base_build_asec_household_sample`). It names
+  each ASEC file (path, SHA-256, households, persons, weighted persons), the
+  PUF, its source-year CSV and the ACS (path and SHA-256), the draw's rules,
+  each year's draw record under `strata`, the drawn Census households
+  (`selection.source_households`) and persons, the base households in the H5
+  (`selection.households`), and the H5 (path, SHA-256, size). A full build
+  into the same `--out` removes a receipt of this kind naming its H5, and
+  leaves any other.
+
+A build without `--asec-sample-fraction` writes the same files as before:
+the options add no key to its pool metadata, source receipt, run config or
+plan.
+
+The national release refuses, without `--sample-receipt`, a `--base-h5` with
+either sample receipt naming it beside it, so a base built on a sample never
+runs as a full build. `--sample-receipt` reads only the base sampler's
+receipt for now, so a base built on a sample does not yet run through the
+release.
+
 ## Running the release on a base sample
 
 `--sample-receipt` runs the national release on that sample. Pass the
@@ -1363,8 +1431,9 @@ It differs from a full build in these ways:
   sample build) and `--incumbent-diagnostics` (after the solve, an
   incumbent's calibrated targets must equal the build's, and a sample build
   keeps only the state targets its sample holds). A build
-  without the flag refuses a `--base-h5` with the base sampler's receipt for
-  it in the same directory, so a sample never runs as a full build.
+  without the flag refuses a `--base-h5` with the base sampler's receipt, or
+  the base build's sample receipt, for it in the same directory, so a sample
+  never runs as a full build.
 
 The build record's `sample` section names the receipt (path and SHA-256),
 the sampled and full bases' SHA-256, the fraction and seed, the sampled

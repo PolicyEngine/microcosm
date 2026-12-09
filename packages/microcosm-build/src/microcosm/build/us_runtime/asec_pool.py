@@ -13,6 +13,12 @@ H5 lacks are restored from that file by exact ``PERIDNUM`` identity before the
 year is prepared (:mod:`.asec_census_person_columns`, microcosm #720), so the
 relationship recode, unit construction and every later reader see the same
 columns for every vintage.
+
+When a source carries a household sample (``AsecSource.sample``, tracker task
+2.7 · 3), the year's households are drawn after that restoration, which needs
+every person of the file, and the drawn households' weights are scaled so the
+year's weighted person count equals the whole file's
+(:mod:`.asec_household_sample`).
 """
 
 from __future__ import annotations
@@ -28,7 +34,10 @@ import pandas as pd
 from microcosm.build.us_runtime.asec_census_person_columns import (
     restore_asec_census_person_columns,
 )
-from microcosm.build.us_runtime.asec_household_sample import AsecHouseholdSample
+from microcosm.build.us_runtime.asec_household_sample import (
+    AsecHouseholdSample,
+    draw_asec_households,
+)
 from microcosm.build.us_runtime.spm_role_source import AsecSpmRoleSource
 from microcosm.frame import (
     MICROUNIT_REQUIRED_COLUMNS,
@@ -67,7 +76,18 @@ class AsecSource:
     #: Synthetic-test pin override for ``census_person_source``; production
     #: uses ``spm_role_source.ASEC_SPM_ROLE_SOURCES[year]``.
     census_person_pin: AsecSpmRoleSource | None = None
+    #: A seeded sample of the year's households (tracker task 2.7 · 3),
+    #: drawn after the Census person columns are restored; ``None`` keeps
+    #: every household.
     sample: AsecHouseholdSample | None = None
+
+    def __post_init__(self) -> None:
+        if self.max_households is not None and self.sample is not None:
+            raise ValueError(
+                f"ASEC {self.year} takes a household sample or a "
+                "max_households smoke limit, not both: the limit keeps the "
+                "first households in file order, the sample a seeded draw."
+            )
 
 
 @dataclass(frozen=True)
@@ -145,20 +165,22 @@ def pool_asec_sources(
         )
         weighted_population = float(pooled[ASEC_PERSON_WEIGHT_COLUMN].sum())
         pieces.append(pooled)
-        metadata_sources.append(
-            {
-                "year": source.year,
-                "source_file": source.path.name,
-                "share": share,
-                "raw_person_rows": int(len(person)),
-                "raw_household_rows": int(len(household)),
-                "raw_person_population": raw_person_population,
-                "relationship_recode_source": prepared["relationship_recode_source"],
-                "census_person_columns": prepared["census_person_columns"],
-                "scale": scale,
-                "weighted_person_population": weighted_population,
-            }
-        )
+        source_metadata: dict[str, Any] = {
+            "year": source.year,
+            "source_file": source.path.name,
+            "share": share,
+            "raw_person_rows": int(len(person)),
+            "raw_household_rows": int(len(household)),
+            "raw_person_population": raw_person_population,
+            "relationship_recode_source": prepared["relationship_recode_source"],
+            "census_person_columns": prepared["census_person_columns"],
+            "scale": scale,
+            "weighted_person_population": weighted_population,
+        }
+        if prepared["sample"] is not None:
+            # Only on a sampled year, so a full build's metadata is unchanged.
+            source_metadata["sample"] = prepared["sample"]
+        metadata_sources.append(source_metadata)
 
     pooled_person = pd.concat(pieces, ignore_index=True)
     pooled_person = _globalize_source_unit_column(pooled_person, "SPM_ID")
@@ -279,6 +301,15 @@ def _prepare_year_input(source: AsecSource, *, weight_scale: float) -> dict[str,
         keep = set(household["H_SEQ"].head(source.max_households).tolist())
         household = household[household["H_SEQ"].isin(keep)].copy()
         person = person[person["PH_SEQ"].isin(keep)].copy()
+    sample: dict[str, Any] | None = None
+    if source.sample is not None:
+        household, person, sample = draw_asec_households(
+            household,
+            person,
+            year=source.year,
+            sample=source.sample,
+            weight_scale=weight_scale,
+        )
 
     raw_weights = _household_weights_by_raw_id(household, weight_scale=weight_scale)
     person_weights = person["PH_SEQ"].map(raw_weights).astype(float)
@@ -293,6 +324,7 @@ def _prepare_year_input(source: AsecSource, *, weight_scale: float) -> dict[str,
         "raw_person_population": float(person_weights.sum()),
         "relationship_recode_source": relationship_source,
         "census_person_columns": census_person_columns,
+        "sample": sample,
     }
 
 
