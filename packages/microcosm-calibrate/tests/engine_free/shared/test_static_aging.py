@@ -43,6 +43,8 @@ from microcosm.calibrate import (
     DemographicProjection,
     NestedMargin,
     PersonDistance,
+    RakingConvergenceError,
+    RakingError,
     RakingInfeasibleError,
     SeriesProjection,
     Target,
@@ -2040,6 +2042,105 @@ def test_the_ladder_fails_the_year_after_the_last_rung(monkeypatch) -> None:
         _ladder(frame, projection)
 
 
+def _rake_failing_with(monkeypatch, errors: dict) -> None:
+    """Make each ladder rung's solve raise ``errors[rung]`` (by its bounds:
+    unbounded, the wide envelope, or else the box), or solve as usual when
+    the rung is not listed."""
+    module = _static_aging_module()
+    real = module._rake
+
+    def rake(frame, targets, columns, **options):
+        lower, upper = options["lower"], options["upper"]
+        if math.isinf(upper):
+            name = "unbounded"
+        elif (lower, upper) == module.LADDER_WIDE_BOUNDS:
+            name = "wide"
+        else:
+            name = "box"
+        if name in errors:
+            raise errors[name](f"{name}: a stand-in failure")
+        return real(frame, targets, columns, **options)
+
+    monkeypatch.setattr(module, "_rake", rake)
+
+
+@pytest.mark.parametrize(
+    "errors, expected",
+    [
+        # No rung proves anything: the cells are not proven infeasible.
+        (
+            {
+                "unbounded": RakingConvergenceError,
+                "box": RakingConvergenceError,
+                "wide": RakingConvergenceError,
+            },
+            RakingConvergenceError,
+        ),
+        # The box is proven infeasible, but the wide rung, which contains
+        # it, failed numerically: wider bounds were not ruled out.
+        (
+            {
+                "unbounded": RakingError,
+                "box": RakingInfeasibleError,
+                "wide": RakingError,
+            },
+            RakingConvergenceError,
+        ),
+        # The widest rung is proven infeasible, so the box is too.
+        (
+            {
+                "unbounded": RakingConvergenceError,
+                "box": RakingConvergenceError,
+                "wide": RakingInfeasibleError,
+            },
+            RakingInfeasibleError,
+        ),
+        # The unbounded solve is proven infeasible: no bounds can help.
+        ({"unbounded": RakingInfeasibleError}, RakingInfeasibleError),
+    ],
+)
+def test_the_ladder_calls_a_failed_year_infeasible_only_on_a_proof(
+    monkeypatch, errors, expected
+) -> None:
+    """r3 of microcosm#1950, finding 1: rung 6 raised
+    ``RakingInfeasibleError`` whatever its attempts' errors were, a stalled
+    or numerically failed solve included. It is now infeasible only when the
+    last pooling step's unbounded solve or widest rung was proven so, and
+    ``RakingConvergenceError`` otherwise. The default bounds give the
+    fixture a wide rung, so each step tries three rungs, unless the
+    unbounded solve is proven infeasible."""
+    frame, projection = _banded()
+    _rake_failing_with(monkeypatch, errors)
+    with pytest.raises(expected, match=r"rung 6") as caught:
+        _ladder(frame, projection)
+    assert type(caught.value) is expected
+    message = str(caught.value)
+    if expected is RakingInfeasibleError:
+        assert "was proven infeasible" in message
+    else:
+        assert "not proven infeasible" in message
+    tried = re.findall(r"step 0 (\w+): ", message)
+    assert tried == list(errors)
+
+
+def test_a_numerical_failure_at_the_unbounded_rung_skips_no_bounded_rung(
+    monkeypatch,
+) -> None:
+    """Only a proof of infeasibility skips a step's bounded rungs. An
+    unbounded solve that failed numerically (raking's plain ``RakingError``,
+    as when float64 rounding moves a returned weight outside its bounds)
+    proves nothing, so the box is tried and kept at rung 3, without
+    pooling."""
+    frame, projection = _banded()
+    _rake_failing_with(monkeypatch, {"unbounded": RakingError})
+    year = _ladder(frame, projection, pooling=_LADDER_POOLING)
+    bounds = year.bounds
+    assert (bounds.rung, bounds.bounds) == (3, "box")
+    assert [attempt["bounds"] for attempt in bounds.attempts] == ["unbounded", "box"]
+    assert bounds.attempts[0]["outcome"].startswith("RakingError: ")
+    assert bounds.pooled == ()
+
+
 _LADDER_POOLING = CellPooling("age_group", ((0, 18), (35, 50, 65, 75)))
 
 
@@ -3881,8 +3982,11 @@ def test_a_zero_group_target_or_cell_count_gives_zero_nested_targets(
     """A zero target is no rounding: the refusals above leave it alone,
     under either anchor (under ``anchor="frame"`` a 2025 count of 0 is a
     growth of 0 from a positive base-year count). Adam targets the cells at
-    0; raking refuses a zero target on supported records, as it always has,
-    naming the target."""
+    0; raking's solver, whose weights stay positive, refuses a zero target,
+    naming the target. With a lower ratio bound of 0 that refusal is a plain
+    ``RakingError``, not ``RakingInfeasibleError``: a weight of 0 lies inside
+    the bounds, so the cells are not proven infeasible (r3 of
+    microcosm#1950)."""
     frame, projection, margin = _projected_in_2025(cell, 0.0)
     common = {
         "base_year": BASE_YEAR,
@@ -3894,10 +3998,12 @@ def test_a_zero_group_target_or_cell_count_gives_zero_nested_targets(
     }
     if method == RAKING:
         with pytest.raises(
-            RakingInfeasibleError,
-            match=r"cannot meet a zero target on supported records: " + re.escape(zero),
-        ):
+            RakingError,
+            match=r"its solver cannot meet a zero target: " + re.escape(zero),
+        ) as caught:
             static_aging(frame, max_weight_ratio=None, **common)
+        assert type(caught.value) is RakingError
+        assert "not proven infeasible" in str(caught.value)
         return
     year = static_aging(frame, epochs=20, **common).year(2025)
     (nested,) = year.nested_fit
@@ -3915,6 +4021,40 @@ def test_a_zero_group_target_or_cell_count_gives_zero_nested_targets(
     else:
         assert group_target == 0.0
         assert (targets == 0.0).all()
+
+
+@pytest.mark.parametrize(
+    "cell, zero",
+    [
+        (_WOMEN_65, "population[age_group=65,is_female=True]"),
+        (_WIDOWED_65, "population[age_group=65,is_female=True,marital_status=widowed]"),
+    ],
+)
+@pytest.mark.parametrize("anchor", ["frame", "projection"])
+def test_a_zero_target_under_a_positive_lower_bound_is_proven_infeasible(
+    anchor, cell, zero
+) -> None:
+    """With ``min_weight_ratio > 0`` a record with a positive base weight
+    that holds the cell keeps at least that ratio of its weight, so the
+    cell's total is positive: a zero target is proven infeasible, and raking
+    raises ``RakingInfeasibleError``, naming the cell."""
+    frame, projection, margin = _projected_in_2025(cell, 0.0)
+    with pytest.raises(
+        RakingInfeasibleError,
+        match=r"(?s)No weights with ratios in \[0\.5, inf\] meet a zero target.*"
+        r"so the cell's total is positive: " + re.escape(zero),
+    ):
+        static_aging(
+            frame,
+            base_year=BASE_YEAR,
+            years=(2025,),
+            demographics=projection,
+            nested=(margin,),
+            method=RAKING,
+            anchor=anchor,
+            min_weight_ratio=0.5,
+            max_weight_ratio=None,
+        )
 
 
 @pytest.mark.parametrize("method", [ADAM, RAKING])

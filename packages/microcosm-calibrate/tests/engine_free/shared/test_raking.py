@@ -654,17 +654,229 @@ def test_returned_weights_outside_the_bounds_are_refused() -> None:
 
     Both records rake by 1.8, inside ``U = 1.9``, but ``5e-324 * 1.8`` rounds
     to ``1e-323``: ratio 2. The margin is met, so only the check of each
-    returned ratio against its original starting weight catches it.
+    returned ratio against its original starting weight catches it. That is
+    float64 rounding, not a proof that no weights within the bounds meet the
+    margin (ratio 1.8 does), so r3 of microcosm#1950 asked for a plain
+    ``RakingError``: a ``RakingInfeasibleError`` here made the bounds ladder
+    skip its bounded rungs and pool cells.
     """
     with pytest.raises(
-        RakingInfeasibleError, match=r"leave the ratio bounds.*record 1 at ratio 2"
-    ):
+        RakingError, match=r"leave the ratio bounds.*record 1 at ratio 2"
+    ) as caught:
         bounded_raking(
             np.array([[1.0], [1.0]]),
             np.array([1.8]),
             np.array([1.0, 5e-324]),
             upper=1.9,
         )
+    assert type(caught.value) is RakingError
+    assert "not proven infeasible" in str(caught.value)
+
+
+def test_a_linear_program_model_error_is_no_infeasibility_verdict() -> None:
+    """r3 of microcosm#1950, finding 1: ``X = [[1e16]]``, ``d = 1``,
+    ``T = 2e16``, bounds ``[0.5, 3]``, one Newton iteration.
+
+    The weight 2 meets the margin within the bounds. The linear program on
+    the raw rows held the coefficient ``1e16``, at or above HiGHS's
+    ``large_matrix_value``, so HiGHS ended in a model error, which SciPy
+    reports as linprog status 2, as it does infeasibility, and the solver
+    raised ``RakingInfeasibleError``. On rows scaled to their targets the
+    coefficient is ``0.5`` and the program finds the ratio 2.
+    """
+    problem = (np.array([[1e16]]), np.array([2e16]), np.ones(1))
+    with pytest.raises(RakingConvergenceError, match="not proven infeasible") as caught:
+        bounded_raking(*problem, lower=0.5, upper=3.0, max_iterations=1)
+    assert "finds weights that meet them" in str(caught.value)
+    result = bounded_raking(*problem, lower=0.5, upper=3.0)
+    np.testing.assert_allclose(result.weights, [2.0], rtol=1e-9)
+
+
+def test_the_linear_program_reads_only_highs_infeasibility_as_infeasible(
+    monkeypatch,
+) -> None:
+    """SciPy maps both HiGHS's ``kInfeasible`` and its ``kModelError`` to
+    linprog status 2; only the first carries "The problem is infeasible."
+    Status 2 without that message, or any status but 0 and 2, gives no
+    verdict."""
+    replies = {
+        "infeasible": (2, "The problem is infeasible. (HiGHS Status 8: ...)", False),
+        "model error": (2, "(HiGHS Status 2: Model error)", None),
+        "other": (4, "The problem is unbounded or infeasible. (HiGHS Status 10)", None),
+        "solved": (0, "Optimization terminated successfully.", True),
+    }
+    matrix = sparse.csr_matrix(np.array([[1.0, 0.0], [1.0, 1.0]]))
+    for status, message, verdict in replies.values():
+        monkeypatch.setattr(
+            optimize,
+            "linprog",
+            lambda *args, status=status, message=message, **kwargs: (
+                optimize.OptimizeResult(status=status, message=message)
+            ),
+        )
+        assert (
+            raking_module._feasible(matrix, np.ones(2), np.array([1.5, 1.2]), 0.5, 2.0)
+            is verdict
+        ), message
+
+
+@pytest.mark.parametrize(
+    "entries, base, targets",
+    [
+        # x d / T = 1e16: at or above large_matrix_value, a model error.
+        ([[1e16]], [1.0], [1.0]),
+        # x d / T = 1e-12: at or below small_matrix_value, which HiGHS drops
+        # as zero (record 1 would leave the margin).
+        ([[1.0], [1.0]], [1.0, 1e-12], [1.0]),
+        # x d / T = 1e308 * 1e308 / 1: overflows to inf.
+        ([[1e308]], [1e308], [1.0]),
+    ],
+)
+def test_the_linear_program_gives_no_verdict_on_coefficients_highs_cannot_hold(
+    monkeypatch, entries, base, targets
+) -> None:
+    """Each record's coefficient is its share ``x d / T`` of its margin's
+    target. One HiGHS cannot hold as given gives no verdict, before any
+    solve."""
+
+    def never(*args, **kwargs):
+        raise AssertionError("the linear program ran")
+
+    monkeypatch.setattr(optimize, "linprog", never)
+    verdict = raking_module._feasible(
+        sparse.csr_matrix(np.array(entries)),
+        np.array(base),
+        np.array(targets),
+        0.5,
+        2.0,
+    )
+    assert verdict is None
+
+
+def test_a_support_sum_that_overflows_gives_no_false_verdict() -> None:
+    """r3 of microcosm#1950, finding 1: ``X = [[1], [1]]``,
+    ``d = [1e308, 1e308]``, ``T = 1.5e308``, bounds ``[0.5, 2]``.
+
+    The support ``2e308`` overflowed to ``inf``, the needed ratio came out
+    0, below ``L = 0.5``, and the solver raised ``RakingInfeasibleError``,
+    though the ratio 0.75 meets the margin. The needed ratio is now formed
+    from mantissas and powers of two: 0.75, inside the bounds. The start's
+    margin sum still overflows, so the solve stops; the linear program, on
+    shares ``x d / T = 2/3``, finds weights that meet it."""
+    matrix, base, targets = np.array([[1.0], [1.0]]), np.full(2, 1e308), [1.5e308]
+    needed = raking_module._needed_ratios(
+        sparse.csr_matrix(matrix), base, np.array(targets)
+    )
+    # 1.5e308 / 1e308 in float64 is 1.5 to within an ulp or two.
+    assert needed[0] == pytest.approx(0.75, rel=1e-15)
+    with pytest.raises(RakingConvergenceError, match="not proven infeasible") as caught:
+        bounded_raking(matrix, np.array(targets), base, lower=0.5, upper=2.0)
+    assert "finds weights that meet them" in str(caught.value)
+
+
+def test_a_support_sum_that_underflows_is_still_support() -> None:
+    """r3 of microcosm#1950, finding 1: an entry of ``1e-200`` at a weight
+    of ``1e-200`` sums to a support of 0 in float64, and the margin was
+    called unsupported ("no weights can meet them"). Support is now read
+    from the sparsity pattern; the needed ratio, ``1e-300 / 1e-400 =
+    1e100``, is formed without the underflow. The solve cannot move the
+    underflowing estimate and stops, and the linear program, whose share
+    ``1e-100`` HiGHS would drop as zero, gives no verdict: not proven
+    infeasible."""
+    matrix, base, targets = np.array([[1e-200]]), np.array([1e-200]), [1e-300]
+    needed = raking_module._needed_ratios(
+        sparse.csr_matrix(matrix), base, np.array(targets)
+    )
+    assert needed[0] == pytest.approx(1e100, rel=1e-15)
+    with pytest.raises(RakingError) as caught:
+        bounded_raking(matrix, np.array(targets), base)
+    assert not isinstance(caught.value, RakingInfeasibleError)
+    assert "not proven infeasible" in str(caught.value)
+
+
+def test_a_needed_ratio_float64_cannot_hold_gives_no_verdict() -> None:
+    """A needed ratio past float64's largest value (``1e300`` over a support
+    of ``1e-300``) or below its smallest normal one is ``NaN``: no
+    verdict from that check."""
+    matrix = sparse.csr_matrix(np.array([[1e-300, 1.0]]))
+    needed = raking_module._needed_ratios(matrix, np.ones(1), np.array([1e300, 1e-310]))
+    assert np.isnan(needed).all()
+
+
+def test_a_weight_that_rounds_to_zero_is_refused() -> None:
+    """r3 of microcosm#1950, finding 7: ``d = [5e-324, 1]`` and a single
+    total target of 0.2. Both records rake by 0.2, and ``5e-324 * 0.2``
+    rounds to 0: a positive starting weight returned at zero, which callers
+    read as a zero starting weight, though raking's weights for positive
+    starting weights are positive. The margin is met and the ratio 0 lies
+    inside ``[0, inf]``, so the solver returned it. It is now refused, as a
+    numerical failure naming the record."""
+    with pytest.raises(
+        RakingError, match=r"round to zero.*record 0 \(starting weight 4\.94066e-324"
+    ) as caught:
+        bounded_raking(
+            np.array([[1.0], [1.0]]), np.array([0.2]), np.array([5e-324, 1.0])
+        )
+    assert type(caught.value) is RakingError
+    assert "not proven infeasible" in str(caught.value)
+
+
+def test_the_line_search_takes_a_step_only_on_a_finite_remainder_and_bound() -> None:
+    """r3 of microcosm#1950, finding 8: ``inf <= inf`` accepted an infinite
+    remainder against an infinite Armijo bound (a slope that overflowed)."""
+    accepts = raking_module._armijo_accepts
+    assert not accepts(math.inf, 1.0, -math.inf)
+    assert not accepts(math.inf, 1.0, -1.0)
+    assert not accepts(0.5, 1.0, -math.inf)
+    assert not accepts(math.nan, 1.0, -1.0)
+    assert not accepts(1.0, 1.0, -1.0)  # above (1 - 1e-4) * 1 * 1
+    assert accepts(0.5, 1.0, -1.0)
+    assert accepts(0.0, 0.5, -1e-300)
+
+
+@pytest.mark.parametrize("bounds", [(0.0, math.inf), (0.5, 2.0), (0.75, 1.3)])
+@pytest.mark.parametrize("seed", [0, 3, 5])
+def test_the_r3_guards_leave_an_ordinary_solve_bit_identical(
+    monkeypatch, seed, bounds
+) -> None:
+    """On ordinary inputs the guards added for r3 of microcosm#1950 change
+    nothing: the solve with the earlier forms of the line-search test, the
+    needed ratio and no positivity check returns the same bits, and neither
+    raises a warning. The needed ratio itself agrees with the earlier
+    ``T / (X' d)`` to a few ulps (a sparse product compiled with fused
+    multiply-adds can round the earlier form's sum differently); it decides
+    only a verdict, with a ``1e-12`` slack."""
+    matrix, targets, base = _overlapping_problem(seed, n=40, k=5)
+    lower, upper = bounds
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        guarded = bounded_raking(matrix, targets, base, lower=lower, upper=upper)
+    csr = sparse.csr_matrix(matrix)
+    np.testing.assert_allclose(
+        raking_module._needed_ratios(csr, base, targets),
+        targets / (csr.T @ base),
+        rtol=1e-14,
+        atol=0.0,
+    )
+    armijo = raking_module._ARMIJO
+    monkeypatch.setattr(
+        raking_module,
+        "_armijo_accepts",
+        lambda rest, step, slope: rest <= (1.0 - armijo) * step * (-slope),
+    )
+    monkeypatch.setattr(
+        raking_module,
+        "_needed_ratios",
+        lambda matrix, base, targets: targets / (matrix.T @ base),
+    )
+    monkeypatch.setattr(raking_module, "_check_positive", lambda *args: None)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        earlier = bounded_raking(matrix, targets, base, lower=lower, upper=upper)
+    np.testing.assert_array_equal(guarded.weights, earlier.weights)
+    np.testing.assert_array_equal(guarded.multipliers, earlier.multipliers)
+    assert guarded.iterations == earlier.iterations
+    np.testing.assert_array_equal(guarded.error_trajectory, earlier.error_trajectory)
 
 
 #: Distance scales for the property test. The first three must solve; the

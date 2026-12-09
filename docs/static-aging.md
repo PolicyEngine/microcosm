@@ -197,18 +197,31 @@ year from the base-year weights.
   learning rates or seeds. A household's weight carries all of its persons,
   so each household's column counts its persons in each cell.
 
-Raking fails closed. A cell that needs an average ratio outside the bounds
-raises `RakingInfeasibleError` naming the cell; cells that no weights within
-the bounds meet together raise it after a linear program confirms it; a
-feasible problem that stops before meeting the tolerance raises
-`RakingConvergenceError`. Fine cells held only by households that also hold
-other cells may have no exact solution; Adam misses them silently, and
-raking refuses them.
+Raking fails closed. It raises `RakingInfeasibleError` only on a proof that
+no weights within the bounds meet the cells: a cell no record with a
+positive base weight holds (read from which records hold it, not from a
+weighted sum that can underflow), a cell that needs an average ratio outside
+the bounds (where that ratio is a normal float64 number), cells that a
+linear program finds infeasible together, or, with a positive lower bound,
+a zero target on a cell a positive-weight record holds. The linear program
+works in the ratios `w / d`, with each cell's row divided by its target, and
+counts only HiGHS's infeasibility verdict: a model error (SciPy reports one
+with the same status), any other status, or a coefficient HiGHS would drop
+or refuse gives no verdict. A problem not proven infeasible that stops before
+meeting the tolerance raises `RakingConvergenceError`. A numerical failure
+raises a plain `RakingError` that says the cells are not proven infeasible:
+an overflow in the scaled problem or the damping, float64 rounding that
+moves a returned weight outside its bounds or to zero, or a zero target
+under a lower bound of 0 (the solver's weights stay positive, but a weight
+of 0 lies inside those bounds). Fine cells held only by households that
+also hold other cells may have no exact solution; Adam misses them
+silently, and raking refuses them.
 
 What one raking solve enforces: it never loosens its own bounds and never
 drops a cell it was given. Every weight it returns has a ratio `w / d`
-inside `[L, U]` (to a relative `1e-12`, for float64 rounding of `d r`), and
-every cell it was given is met to `margin_tolerance`; otherwise it raises.
+inside `[L, U]` (to a relative `1e-12`, for float64 rounding of `d r`) and,
+for a positive base weight, is positive, and every cell it was given is met
+to `margin_tolerance`; otherwise it raises.
 With `ratio_bounds="fixed"` those bounds are
 `[min_weight_ratio, max_weight_ratio]` and the cells are every supported
 demographic and nested cell of the year. The bounds ladder (below) is the
@@ -250,21 +263,36 @@ The solver does not trust its own arithmetic for the answer:
   the iterate, with or without a scale.
 - The line search's second-order remainder is computed with float64
   overflow warnings off: a trial step can overflow it (`expm1` of a large
-  step), and the infinite remainder is its value, which rejects the step,
-  not an error. So a caller running with `RuntimeWarning` as an error no
-  longer gets that overflow warning from the remainder in place of the
-  solve's own result or `RakingError`.
+  step), and the infinite remainder is its value, not an error. A trial step
+  is taken only when its remainder and its Armijo bound are both finite, so
+  an infinite remainder rejects the step even against an infinite bound,
+  and a direction whose slope overflows is refused before the line search.
+  So a caller running with `RuntimeWarning` as an error no longer gets that
+  overflow warning from the remainder in place of the solve's own result or
+  `RakingError`.
+- The checks before the solve cannot be misled by float64's ends. Whether
+  a record holds a cell is read from the matrix's entries, so entries of
+  `1e-200` at weights of `1e-200`, whose weighted sum underflows to 0, still
+  support the cell. A cell's needed average ratio is formed from mantissas
+  and powers of two, so a weighted sum that overflows (two weights of
+  `1e308`, target `1.5e308`: the ratio is 0.75, not 0) gives no verdict;
+  a ratio float64 cannot hold as a normal number gives none either, and the
+  solver and the linear program decide that cell.
 - It stops on any non-finite iterate, and its tolerance tests are written so
   that a `NaN` error never counts as within tolerance.
-- Before returning, it recomputes every cell's total from the original
-  matrix and the weights it returns, and every ratio from the original
-  starting weights. A missed cell raises `RakingConvergenceError` (or
-  `RakingInfeasibleError` if the linear program finds the cells
-  infeasible), and a ratio outside the bounds raises
-  `RakingInfeasibleError`. `RakingResult.estimates` and
-  `max_relative_error` come from that recompute. The linear program that
-  tells an infeasible problem from a stalled one also reads the original
-  rows.
+- Before returning, it refuses a weight that rounds to 0 though its base
+  weight is positive (`d = 5e-324` at the ratio `0.2`), recomputes every
+  cell's total from the original matrix and the weights it returns, and
+  every ratio from the original starting weights. A missed cell raises
+  `RakingConvergenceError` (or `RakingInfeasibleError` if the linear
+  program finds the cells infeasible), and a ratio outside the bounds, or a
+  weight rounded to 0, raises `RakingError`: float64 rounding of `d r`, not
+  infeasibility. `RakingResult.estimates` and `max_relative_error` come
+  from that recompute. The linear program that tells an infeasible problem
+  from a stalled one also reads the original rows and starting weights,
+  each row divided by its target (`x = 1e16`, `d = 1`, `T = 2e16` gives
+  the coefficient 0.5, where the raw row was a model error that SciPy
+  reported as infeasibility).
 
 ### Distance form
 
@@ -300,20 +328,27 @@ base, over targetable cells), in rungs:
 5. If that fails, pool cells one `CellPooling` step at a time, retrying rungs
    1 to 4 at each step. `five_year_age_pooling` pools single ages into
    five-year bands, oldest first, within each sex.
-6. Otherwise raise `RakingInfeasibleError` listing every attempt.
+6. Otherwise raise, listing every attempt: `RakingInfeasibleError` when the
+   last pooling step's unbounded solve or widest rung was proven infeasible
+   (its cells are sums of the year's cells, so no weights within those
+   bounds meet the year's cells), and `RakingConvergenceError`, saying the
+   cells are not proven infeasible, otherwise.
 
 A rung fails on any `RakingError` (`RakingInfeasibleError`,
-`RakingConvergenceError`, or a refused `distance_scale`); an unbounded solve
-that is infeasible skips its step's bounded solves.
+`RakingConvergenceError`, or a numerical failure such as a refused
+`distance_scale` or a returned weight that rounding moves outside its
+bounds); only an unbounded solve proven infeasible skips its step's bounded
+solves.
 `YearProjection.bounds` (`BoundsRung`) records the rung, the kept bounds, the
 box, the growth range, the pooled cells and every attempt with its outcome.
 At rung 5 the pooled cells are met; the single cells inside them are not
 targeted, and `demographic_fit` shows how far each one landed.
 
 The ladder builds a pooling step only when it reaches it: once the step
-before has failed (every rung failed, or its unbounded solve was infeasible,
-which skips its bounded rungs), it releases that step, and any unbounded
-solve it rejected for leaving the box, before building the next. Within a
+before has failed (every rung failed, or its unbounded solve was proven
+infeasible, which skips its bounded rungs), it releases that step, and any
+unbounded solve it rejected for leaving the box, before building the next.
+Within a
 year's ladder, then, one step's pooled arrays are alive at a time, and once
 a year is recorded static aging releases its kept step before the next
 year's ladder begins. An

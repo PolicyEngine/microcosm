@@ -62,10 +62,13 @@ around the year's cell growth range; the box itself; the envelope of the box
 and ``[1/3, 3]``; then cells pooled in a declared order (:class:`CellPooling`),
 each step retried with the same three bounds. The ladder builds a pooling
 step only when the step before has failed (every rung failed, or its
-unbounded solve was infeasible, which skips its bounded rungs), and releases
-that step first; once a year is recorded, its kept step is released too. The
-year fails if every rung fails. :class:`BoundsRung` records the rung each
-year used and every attempt before it.
+unbounded solve was proven infeasible, which skips its bounded rungs; a
+numerical failure proves nothing and skips nothing), and releases that step
+first; once a year is recorded, its kept step is released too. The year
+fails if every rung fails: with :class:`RakingInfeasibleError` only when the
+last step's unbounded solve or widest rung was proven infeasible, and
+otherwise with :class:`RakingConvergenceError`. :class:`BoundsRung` records
+the rung each year used and every attempt before it.
 
 A cell is supported when a person with a positive base weight holds it,
 decided before any pooling or rescaling: zero-weight records cannot carry a
@@ -186,6 +189,7 @@ from scipy import sparse, special
 from microcosm.calibrate.raking import (
     DEFAULT_MARGIN_TOLERANCE,
     DEFAULT_MAX_ITERATIONS,
+    RakingConvergenceError,
     RakingError,
     RakingInfeasibleError,
     bounded_raking,
@@ -965,7 +969,8 @@ class PersonDistance:
             ``None`` when float64 cannot hold them.
         kl_lower_bound, chi_square_lower_bound: The bounds, or ``None`` when
             unavailable: the year targets no cell, person-level raking fails
-            (KL; infeasible or stopped short), a cell with a positive target
+            (KL; proven infeasible, stopped short or failed numerically), a
+            cell with a positive target
             is held only by persons with a zero base weight (chi-square;
             proven infeasible, since no weights at a finite distance meet
             it), no finite linear-calibration multiplier is found
@@ -1411,22 +1416,34 @@ def static_aging(
         A :class:`StaticAgingResult` with one :class:`YearProjection` per year.
 
     Raises:
-        RakingInfeasibleError: Under ``method="raking"``, when no weights
-            within the ratio bounds meet a year's cells, when every rung of
-            the ladder fails, or when ``anchor="projection"`` gives a positive
-            target to a demographic cell that no record with a positive base
-            weight holds (checked before any pooling, which would otherwise
-            hand that target to the cells pooled with it).
+        RakingInfeasibleError: Under ``method="raking"``, only on a proof:
+            with fixed bounds, when no weights within the ratio bounds meet a
+            year's cells (a cell no record with a positive base weight
+            holds, a cell whose needed average ratio lies outside the
+            bounds, a linear program's infeasibility verdict, or, with
+            ``min_weight_ratio > 0``, a zero target on a cell such a record
+            holds); under the ladder, when
+            every rung fails and the last pooling step's unbounded solve or
+            widest rung was proven infeasible; or when
+            ``anchor="projection"`` gives a positive target to a demographic
+            cell that no record with a positive base weight holds (checked
+            before any pooling, which would otherwise hand that target to
+            the cells pooled with it).
         RakingConvergenceError: Under ``method="raking"`` with fixed bounds,
             when the cells are not proven infeasible but the solver stopped
             before meeting them, or the weights it would return miss a cell
-            when rechecked on the original matrix.
-        RakingError: Under ``method="raking"`` with fixed bounds and
-            ``distance_form="mean"``, when the scaled problem does not fit
-            in float64 (static aging's scales are person counts of at least
-            1, so only a base weight near float64's largest value reaches
-            it). The ladder records any :class:`RakingError` as a failed
-            rung instead.
+            when rechecked on the original matrix; under the ladder, when
+            every rung fails without that proof.
+        RakingError: Under ``method="raking"`` with fixed bounds, on a
+            numerical failure, which proves nothing about feasibility: with
+            ``distance_form="mean"``, the scaled problem does not fit in
+            float64 (static aging's scales are person counts of at least 1,
+            so only a base weight near float64's largest value reaches it);
+            float64 rounding moves a returned weight outside its ratio
+            bounds or to zero; or a cell's target is zero with
+            ``min_weight_ratio`` 0, which the solver cannot meet though the
+            cells are not proven infeasible. The ladder records any
+            :class:`RakingError` as a failed rung instead.
         ValueError: When a requested year is not a whole number from 1900 to
             2300 (naming it), a projection-anchored :class:`NestedMargin`
             needs a frame metadata flag that is not the Boolean ``True`` (a
@@ -2203,9 +2220,23 @@ def _ladder(
 
     ``problem(level)`` builds a pooling step's targets. A step is built only
     once the step before it has failed: every rung failed, or its unbounded
-    solve was infeasible, which skips that step's bounded rungs, since no
-    bounds can help. The failed step, with any solve it rejected, is released
-    first, so one step's pooled arrays are alive at a time.
+    solve was proven infeasible (:class:`RakingInfeasibleError`), which skips
+    that step's bounded rungs, since no bounds can help. Any other
+    :class:`RakingError` (a solve that stopped, or a numerical failure such as
+    rounding that moves a returned weight outside its bounds) proves nothing,
+    so the bounded rungs are still tried. The failed step, with any solve it
+    rejected, is released first, so one step's pooled arrays are alive at a
+    time.
+
+    Raises:
+        RakingInfeasibleError: When every rung fails and the last pooling
+            step's unbounded solve or its widest rung was proven infeasible.
+            That step's cells are sums of the year's cells, so no weights
+            within those bounds meet the year's cells either, and the ladder
+            keeps an unbounded solve only inside the box, which the widest
+            rung contains.
+        RakingConvergenceError: When every rung fails without that proof:
+            the cells are not proven infeasible.
     """
     low, high = growth_range
     box = (
@@ -2217,9 +2248,15 @@ def _ladder(
     if wide != box:
         rungs.append(("wide", *wide))
     supported = base > 0.0
+    widest = rungs[-1][0]
     attempts: list[dict[str, object]] = []
+    # Whether the current step's unbounded solve or widest rung was proven
+    # infeasible. Only this flag is kept, never the error: its traceback would
+    # hold the step's pooled arrays past the step's release.
+    proven = False
     for level in range(steps + 1):
         current = problem(level)
+        proven = False
         for name, lower, upper in rungs:
             attempt: dict[str, object] = {
                 "pooling_step": level,
@@ -2244,7 +2281,14 @@ def _ladder(
             except RakingError as error:
                 attempt["outcome"] = f"{type(error).__name__}: {error}"
                 attempts.append(attempt)
-                if name == "unbounded" and isinstance(error, RakingInfeasibleError):
+                # Only a proof skips the bounded rungs: RakingInfeasibleError
+                # is raised on a structural or linear-program proof, never on
+                # a numerical failure (raking's RakingError or
+                # RakingConvergenceError).
+                infeasible = isinstance(error, RakingInfeasibleError)
+                if infeasible and name in ("unbounded", widest):
+                    proven = True
+                if name == "unbounded" and infeasible:
                     break  # no bounds can help: pool the next step
                 continue
             if name == "unbounded":
@@ -2282,8 +2326,17 @@ def _ladder(
     shown = "; ".join(
         f"step {a['pooling_step']} {a['bounds']}: {a['outcome']}" for a in attempts
     )
-    raise RakingInfeasibleError(
-        f"{year}: every rung of the bounds ladder failed (rung 6). {shown}"
+    if proven:
+        raise RakingInfeasibleError(
+            f"{year}: every rung of the bounds ladder failed (rung 6). The last "
+            "pooling step's unbounded solve or widest rung was proven "
+            "infeasible, so no weights within the ladder's bounds meet the "
+            f"year's cells. {shown}"
+        )
+    raise RakingConvergenceError(
+        f"{year}: every rung of the bounds ladder failed (rung 6). The cells are "
+        "not proven infeasible: neither the last pooling step's unbounded solve "
+        f"nor its widest rung ({widest}) raised RakingInfeasibleError. {shown}"
     )
 
 
@@ -2627,16 +2680,48 @@ def _rake(
     distance_scale: np.ndarray | None = None,
     distance_form: str = COUNT_FORM,
 ) -> CalibrationResult:
-    """One year's bounded raking, recorded as a :class:`CalibrationResult`."""
+    """One year's bounded raking, recorded as a :class:`CalibrationResult`.
+
+    Raking's solver takes only positive targets: its weights ``d exp(u)``
+    (clipped to the bounds) stay positive. A zero target is refused before
+    the solve. With ``lower > 0`` and a record with a positive base weight
+    holding the cell, that is proven infeasible (the record keeps at least
+    ``lower`` times its base weight, so the cell's total is positive):
+    :class:`RakingInfeasibleError`. With ``lower == 0`` it is not: a weight
+    of 0 lies inside the bounds, at a finite distance, and zero weights for
+    the cell's records could meet it, so the refusal is a plain
+    :class:`RakingError` saying the cells are not proven infeasible.
+    """
     values = np.array([target.value for target in targets], dtype=np.float64)
     names = [target.name for target in targets]
-    zero = [name for name, value in zip(names, values, strict=True) if value <= 0.0]
-    if zero:
-        raise RakingInfeasibleError(
-            "Raking keeps every weight positive, so it cannot meet a zero target "
-            f"on supported records: {', '.join(zero[:10])}."
-        )
     base = np.asarray(frame.weights_for(weight_entity).values, dtype=np.float64)
+    zero = [index for index, value in enumerate(values) if value <= 0.0]
+    if zero:
+        held = [
+            index
+            for index in zero
+            if (base[np.flatnonzero(columns[index])] > 0.0).any()
+        ]
+        if lower > 0.0 and held:
+            raise RakingInfeasibleError(
+                f"No weights with ratios in [{lower:g}, {upper:g}] meet a zero "
+                "target on a cell a record with a positive base weight holds: "
+                f"that record keeps at least {lower:g} times its base weight, so "
+                "the cell's total is positive: "
+                f"{', '.join(names[index] for index in held[:10])}."
+            )
+        why = (
+            "With a lower ratio bound of 0 the cells are not proven infeasible: "
+            "a weight of 0 lies inside the bounds, and zero weights for the "
+            "records that hold them could meet them."
+            if lower <= 0.0
+            else "No record with a positive base weight holds them, so any "
+            "weights meet them: the cells are not proven infeasible."
+        )
+        raise RakingError(
+            "Raking keeps every weight positive, so its solver cannot meet a "
+            f"zero target: {', '.join(names[index] for index in zero[:10])}. {why}"
+        )
     if not columns:
         raise ValueError("Static aging found no supported cell to target.")
     # Built sparse column by column: a dense records-by-cells copy would

@@ -68,7 +68,11 @@ cells inside it).
 - `--raking-bounds fixed` keeps each household's ratio between
   `--min-weight-ratio` (default 0) and `--max-weight-ratio` (default 5).
 
-A year whose cells no such weights meet fails the build. `--marital-margin`
+A year whose cells raking cannot meet within such bounds fails the build:
+with `RakingInfeasibleError` only when no such weights are proven to exist,
+and otherwise with `RakingConvergenceError` or `RakingError`, saying the
+cells are not proven infeasible
+([fails closed](static-aging.md#weight-method)). `--marital-margin`
 adds the marital-status split within each age band of 15 and over and sex;
 it maps CPS `A_MARITL` codes 1, 2, 3 and 6 (married, including separated) to
 married, 4 to widowed, 5 to divorced and 7 to never married, and refuses a base
