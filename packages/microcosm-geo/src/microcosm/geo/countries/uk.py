@@ -520,6 +520,10 @@ class UKGeographyResolver:
         Coarse inputs return the smallest populated Output Area that matches
         them all. An exact ``oa_code`` is returned as given, populated or not,
         once every other input agrees with its row.
+
+        Omitted input is skipped: under every known key, a value that is
+        ``None``, empty once stripped of whitespace, or ``"UNKNOWN"`` (the
+        country models' value for an unset input) in any letter case.
         """
         spine = self.load_spine()
         aliases_applied: dict[str, str] = {}

@@ -1638,6 +1638,15 @@ class USGeographyResolver:
         Coarse inputs return the smallest populated block that matches them
         all. An exact ``block_geoid`` is returned as given, populated or not,
         once every other input agrees with its row.
+
+        Omitted input is skipped: a known key whose value is ``None`` or,
+        once stripped of whitespace, empty, except that the ``in_*`` flags
+        reject an empty value. ``"UNKNOWN"``, the country models' value for
+        an unset input, is omitted too, in any letter case, under ``county``,
+        ``county_str``, ``zcta``, ``zip_code`` and ``three_digit_zip_code``;
+        under any other key it raises. A custom ``county_resolver`` receives
+        ``county`` and ``county_str`` values as given, empty and ``"UNKNOWN"``
+        included, and skips the input by returning ``None``.
         """
         effective_county_resolver = county_resolver or self._county_resolver
         aliases_applied: dict[str, str] = {}
