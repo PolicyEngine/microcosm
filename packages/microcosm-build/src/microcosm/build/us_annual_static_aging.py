@@ -483,14 +483,18 @@ def check_social_security_sums(
 ) -> None:
     """Refuse a stored Social Security sum that is not its members' sum.
 
-    A sum borrows the members' pooled factor, which grows it by the series
-    only when it holds exactly what they hold. A sum that also holds a type
-    the base does not store scales that type by the members' factor, so its
-    weighted total falls short of the series' growth: with retirement
-    ``[100, 0]`` alone beside a sum ``[100, 100]``, weights moving from
-    ``[1, 1]`` to ``[2, 1]`` and growth 1.2, the factor is
-    ``1.2 * 100 / 200 = 0.6`` and the sum's total falls from 200 to 180
-    instead of growing to 240.
+    A sum borrows the members' pooled factor ``g * B / A``, so its weighted
+    total grows by ``g`` times its own weighted-total ratio over the
+    members' (``A_s / B_s`` over ``A / B``). A sum that holds exactly what
+    the members hold grows by ``g``. One that also holds a type the base
+    does not store takes a factor solved without that type, so it misses
+    ``g``, up or down, unless its ratio happens to equal the members'. With
+    retirement ``[100, 0]`` alone beside a sum ``[100, 100]`` and growth
+    1.2, weights moving from ``[1, 1]`` to ``[2, 1]`` give the factor
+    ``1.2 * 100 / 200 = 0.6``, and the sum's total falls from 200 to 180
+    instead of growing to 240; weights moving to ``[1, 2]`` give
+    ``1.2 * 100 / 100 = 1.2``, and it rises to 360. The check reads no
+    weights, so it refuses such a sum whichever way the weights move.
 
     Each record's stored sum must equal the sum of ``members`` on that record
     to within a relative tolerance of the larger of the stored sum's
@@ -541,9 +545,10 @@ def check_social_security_sums(
                 f"{int(differs.sum())} of {differs.size} {entity} records differ "
                 f"by more than a relative {tolerance:.3g}, the first at row "
                 f"{first} ({column} {float(stored[first])!r}, the types' sum "
-                f"{float(summed[first])!r}). A sum holding a type the base does "
-                "not store would grow by less than the series: store every type "
-                "it sums, drop it, or pass social_security_factor='per_column'."
+                f"{float(summed[first])!r}). A sum holding anything else, such as "
+                "a type the base does not store, takes a factor solved without it "
+                "and need not grow by the series: store every type it sums, drop "
+                "it, or pass social_security_factor='per_column'."
             )
 
 

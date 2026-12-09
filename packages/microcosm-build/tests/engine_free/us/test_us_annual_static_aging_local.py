@@ -3042,7 +3042,12 @@ def test_a_stored_sum_holding_a_type_the_base_does_not_store_fails_the_build(
     beside a sum [100, 100] that also holds a benefit no stored type holds.
     Lent the pooled factor under weights [1, 1] to [2, 1] and growth 1.2, the
     sum would take 1.2 * 100 / 200 = 0.6 and its weighted total would fall
-    from 200 to 2 * 60 + 60 = 180 instead of growing to 240 [I]."""
+    from 200 to 2 * 60 + 60 = 180 instead of growing to 240 [I]. The
+    contract verifier's weights [1, 1] to [1, 2] would give it 1.2 * 100 /
+    100 = 1.2 and take it to 120 + 2 * 120 = 360 [I]: the sum misses the
+    series either way. The check reads the stored values alone, before any
+    weights are solved, so these same values fail the build whichever way
+    the weights would move, and the error claims no direction."""
     install_engine_stand_ins(monkeypatch)
     monkeypatch.setattr(annual, "uprating_series", _with_social_security)
     zeros = [0.0] * 5
@@ -3058,7 +3063,9 @@ def test_a_stored_sum_holding_a_type_the_base_does_not_store_fails_the_build(
         match=r"stored 'social_security' borrows the pooled Social Security "
         r"factor, .*\['social_security_retirement'\], record by record; 1 of 7 "
         r"person records differ .* the first at row 1 \(social_security 100\.0, "
-        r"the types' sum 0\.0\)",
+        r"the types' sum 0\.0\)\. A sum holding anything else, such as a type "
+        r"the base does not store, takes a factor solved without it and need "
+        r"not grow by the series: ",
     ):
         annual.build_annual_static_aging(
             **kwargs, years=[2026], social_security_factor="pooled"

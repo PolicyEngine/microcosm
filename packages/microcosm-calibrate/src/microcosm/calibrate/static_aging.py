@@ -1377,14 +1377,20 @@ class ColumnGroup:
             sum of the members. Each takes the members' factor and adds
             nothing to the pooled totals. Static aging checks only that a
             borrower's values are finite; that the members' factor suits it
-            is the caller's claim. A stored sum must hold exactly the
-            members' sum, record by record: one that also holds parts no
-            member stores grows by less than the series (the US annual
-            builder checks its ``social_security`` sum before calibration).
-            A group with borrowers must have members of one sign, so that
-            its factor is one scale, and, if a borrower holds any nonzero
-            value, members with weighted support: a nonzero member value on
-            a record whose base-year or year weight is positive.
+            is the caller's claim. A borrower's own weighted total grows by
+            the series' growth times its weighted-total ratio over the
+            members' (``A_b / B_b`` over ``A / B``, as for a member in
+            :class:`ColumnGroupFactor`). A stored sum that holds exactly the
+            members' sum, record by record, therefore grows by the series'
+            growth. One that also holds parts no member stores takes a
+            factor solved without them, so it misses that growth, up or
+            down, unless its ratio happens to equal the members' (the US
+            annual builder checks its ``social_security`` sum before
+            calibration). A group with borrowers must have members of one
+            sign, so that its factor is one scale, and, if a borrower holds
+            any nonzero value, members with weighted support: a nonzero
+            member value on a record whose base-year or year weight is
+            positive.
     """
 
     columns: tuple[str, ...]

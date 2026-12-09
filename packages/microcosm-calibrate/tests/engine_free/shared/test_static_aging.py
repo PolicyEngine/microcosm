@@ -5674,6 +5674,56 @@ def test_ordinary_factors_stay_the_plain_quotient_to_the_bit(seed) -> None:
 
 
 @pytest.mark.parametrize(
+    "year_weights, stored_sum, factor, sum_total",
+    [
+        # Sol review r1 of #1965: the sum's extra 100 sits on the record the
+        # new weights favour less, so it falls short of the series:
+        # 1.2 * 100 / 200 = 0.6, and 0.6 * (2 * 100 + 100) = 180 < 240 [I].
+        ([2.0, 1.0], [100.0, 100.0], 0.6, 180.0),
+        # verify-R1a-contract on #1965: the same sum, its extra 100 on the
+        # record the new weights favour more, overshoots the series:
+        # 1.2 * 100 / 100 = 1.2, and 1.2 * (100 + 2 * 100) = 360 > 240 [I].
+        ([1.0, 2.0], [100.0, 100.0], 1.2, 360.0),
+        # An ordinary sum that holds exactly the member grows by the series:
+        # 1.2 * 100 = 120 [I].
+        ([1.0, 2.0], [100.0, 0.0], 1.2, 120.0),
+    ],
+)
+def test_a_borrowed_sum_grows_by_its_own_ratio_over_the_members(
+    year_weights, stored_sum, factor, sum_total
+) -> None:
+    """A borrower's weighted total grows by ``g * (A_b / B_b) / (A / B)``:
+    by ``g`` when it holds exactly the members' sum, and above or below
+    ``g`` when it also holds a part no member stores. The factor is the
+    members' plain quotient to the bit; the borrower never enters it."""
+    from microcosm.calibrate.static_aging import _group_factor
+
+    member = np.array([100.0, 0.0])
+    held = np.array(stored_sum)
+    base_w, year_w = np.array([1.0, 1.0]), np.array(year_weights)
+    frame, aged = _single_person_frames(
+        list(base_w), year_weights, a=list(member), total=stored_sum
+    )
+    series = SeriesProjection(totals={"ss": {2024: 1.0, 2025: 1.2}})
+    group = _group_factor(
+        "g", ("a",), aged, frame, 2024, 2025, series, "ss", borrowers=("total",)
+    )
+    base_m, aged_m = float(base_w @ member), float(year_w @ member)
+    assert group.factor == 1.2 * base_m / aged_m
+    assert group.factor == pytest.approx(factor, rel=1e-15)
+    base_s, aged_s = float(base_w @ held), float(year_w @ held)
+    grown = group.factor * aged_s
+    assert grown == pytest.approx(sum_total, rel=1e-15)
+    assert grown / base_s == pytest.approx(
+        1.2 * (aged_s / base_s) / (aged_m / base_m), rel=1e-15
+    )
+    # Of these three, only the sum that holds exactly the member grows by the
+    # series; the other two miss it, one below and one above.
+    exact = list(held) == list(member)
+    assert (grown == pytest.approx(1.2 * base_s, rel=1e-15)) == exact
+
+
+@pytest.mark.parametrize(
     "groups, match",
     [
         ({"": ("retirement",)}, "non-empty string name"),

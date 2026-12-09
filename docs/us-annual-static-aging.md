@@ -158,10 +158,16 @@ fails the build:
   whose types are all zero needs a sum of exactly zero. The error names the
   column, the number of persons that differ and the first of them. A sum
   that also holds a type the base does not store would take a factor solved
-  without that type and grow by less than the series: with retirement
-  `[100, 0]` alone beside a sum `[100, 100]`, weights moving from `[1, 1]`
-  to `[2, 1]` and growth 1.2, the factor is 0.6 and the sum's weighted
-  total falls from 200 to 180 instead of growing to 240.
+  without that type. Its weighted total would then grow by the series'
+  growth times its own weighted-total ratio over the stored types' (each
+  ratio is the total under the year's weights over the total under the
+  base weights; [column groups](static-aging.md#column-groups)), so it
+  would miss the series' growth, up or down, unless the two ratios happen
+  to match. With retirement `[100, 0]` alone beside a sum `[100, 100]` and
+  growth 1.2, weights moving from `[1, 1]` to `[2, 1]` give the factor 0.6
+  and take the sum's weighted total from 200 to 180 instead of 240;
+  weights moving to `[1, 2]` give 1.2 and take it to 360. The check reads
+  no weights, so it refuses such a sum whichever way the weights move.
 
 `--demographic-source` names the file behind the age and sex cells and the
 marital split: `ssa` (default, `--ssa-csv`) or `cbo`, CBO's Social Security

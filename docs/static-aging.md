@@ -788,9 +788,15 @@ from it, a lagged amount, or a stored sum of the members. List them as the
 group's borrowers, `column_groups={"name": ColumnGroup(columns, borrowers)}`:
 each takes the members' factor and adds nothing to the pooled totals. Static
 aging checks only that a borrower's values are finite; that the members'
-factor suits a borrower is the caller's claim. A stored sum must hold exactly
-the members' sum, record by record: a sum that also holds parts no member
-stores takes a factor solved without them and grows by less than the series.
+factor suits a borrower is the caller's claim. A borrower's own total grows
+by `g` times its own weighted-total ratio over the members' (`A_b / B_b` over
+`A / B`), as a member's does. A stored sum that holds exactly the members'
+sum, record by record, therefore grows by `g`. A sum that also holds parts no
+member stores takes a factor solved without them, so it misses `g`, up or
+down, unless its ratio happens to equal the members'. With a member
+`[100, 0]` beside a sum `[100, 100]` and `g` 1.2, weights moving from
+`[1, 1]` to `[2, 1]` give the factor 0.6 and take the sum's total from 200 to
+180, not 240; weights moving to `[1, 2]` give 1.2 and take it to 360.
 The US annual builder checks its `social_security` sum before calibration
 ([annual candidates](us-annual-static-aging.md)). Microcosm declares each
 group's members and borrowers itself; it never reads them from an engine's
