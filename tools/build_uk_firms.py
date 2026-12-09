@@ -289,6 +289,16 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--headcount-250-plus",
+        action="store_true",
+        help=(
+            "move the headcount of in-frame private firms at 250+ employment to "
+            "BPE 2025 Table 1's 1000+ and 500-999 rows and its 250-499 employee "
+            "total (tier 2 step T6, post hoc; needs --bpe-dir and "
+            "--bpe-mid-headcount)"
+        ),
+    )
+    parser.add_argument(
         "--abs-check-dir",
         type=Path,
         help=(
@@ -433,6 +443,7 @@ def main(argv: list[str] | None = None) -> int:
         public_headcount_by_industry_dir=args.public_headcount_by_industry_dir,
         pay_by_size_dir=args.pay_by_size_dir,
         pay_by_size_post_hoc=args.pay_by_size_post_hoc,
+        headcount_250_plus=args.headcount_250_plus,
     )
     receipt = built["receipt"]
     print(

@@ -108,6 +108,9 @@ from microcosm.build.uk_runtime.firm_headcount import (
     uk_firm_employees,
     uk_firm_small_headcount_diagnostics,
 )
+from microcosm.build.uk_runtime.firm_headcount_250_plus import (
+    apply_uk_firm_headcount_250_plus,
+)
 from microcosm.build.uk_runtime.firm_headcount_coverage import (
     check_uk_firm_headcount_coverage,
     uk_firm_headcount_coverage_record,
@@ -360,6 +363,7 @@ def build_uk_firm_dataset(
     public_headcount_by_industry_dir: str | Path | None = None,
     pay_by_size_dir: str | Path | None = None,
     pay_by_size_post_hoc: bool = False,
+    headcount_250_plus: bool = False,
 ) -> dict[str, Any]:
     """Build the UK firm table and its receipt into ``output_dir``.
 
@@ -513,6 +517,19 @@ def build_uk_firm_dataset(
     ``pay_by_size_post_hoc`` (needs ``pay_by_size_dir``; T5-ph, post hoc,
     after the pre-registered T5's stop S3) reads the fixture with E4 as a
     report rather than a stop; the receipt and the record say so.
+    ``headcount_250_plus`` (needs ``bpe_dir`` and ``bpe_mid_headcount``;
+    tier 2 step T6, ``firm_headcount_250_plus.py``; opt-in, post hoc, route
+    (c) in its employee-total form; BPE is not a Chronicle source) moves the
+    headcount of in-frame private (statuses 1-4) firms at 250+ employment
+    after the public-sector rescales and before the paybill: step 5's large
+    remap, unchanged, meets BPE 2025 Table 1's 1000+ and 500-999 rows, and
+    the remaining firms share BPE's 250-499 employee total. Every later
+    consumer of headcount reads the new employment, and T5's pay level by
+    size re-keys its bands on it. It cannot be combined with
+    ``bpe_large_headcount``, ``headcount_coverage``, ``bpe_turnover`` or
+    ``config.large_employment_mean``. The receipt's
+    ``uk_firm_headcount_250_plus`` records the assignment; Employment
+    Allowance cost stays a check, not in-sample.
     Returns ``table`` (the
     validated policyengine-uk firm table), ``receipt`` (the dict written as
     JSON), ``result`` (the ``UKFirmGenerationResult``), ``table_path`` and
@@ -558,6 +575,18 @@ def build_uk_firm_dataset(
         raise ValueError("pay_by_size_dir needs paybill_dir.")
     if pay_by_size_post_hoc and pay_by_size_dir is None:
         raise ValueError("pay_by_size_post_hoc needs pay_by_size_dir.")
+    if headcount_250_plus and (bpe_dir is None or not bpe_mid_headcount):
+        raise ValueError("headcount_250_plus needs bpe_dir and bpe_mid_headcount.")
+    if headcount_250_plus and (
+        bpe_large_headcount
+        or headcount_coverage
+        or bpe_turnover
+        or config.large_employment_mean is not None
+    ):
+        raise ValueError(
+            "headcount_250_plus cannot be combined with bpe_large_headcount, "
+            "headcount_coverage, bpe_turnover or large_employment_mean."
+        )
     if bpe_section_tail != (bpe_coverage_dir is not None):
         raise ValueError("bpe_section_tail and bpe_coverage_dir go together.")
     if bpe_section_tail and bpe_turnover:
@@ -745,6 +774,10 @@ def build_uk_firm_dataset(
     if public_industry_source is not None:
         firms, public_industry_record = rescale_uk_firm_public_headcount_by_industry(
             before_public_rescale, firms, public_sector_source, public_industry_source
+        )
+    if headcount_250_plus:
+        firms, headcount_250_plus_record = apply_uk_firm_headcount_250_plus(
+            firms, bpe_source, seed=result.config.seed
         )
     # The rows the paybill and pay split read: with bpe_dir their headcount
     # is employees (employment less the assumed working proprietors).
@@ -1227,6 +1260,9 @@ def build_uk_firm_dataset(
             pay_by_size_source.file: pay_by_size_source.sha256
         }
         receipt["uk_firm_pay_by_size"] = pay_by_size_record
+    if headcount_250_plus:
+        receipt["config"]["headcount_250_plus"] = True
+        receipt["uk_firm_headcount_250_plus"] = headcount_250_plus_record
     if result.vat_registration_by_sector is not None:
         receipt["uk_firm_vat_registration_by_sector"] = dict(
             result.vat_registration_by_sector
