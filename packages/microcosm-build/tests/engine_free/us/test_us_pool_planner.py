@@ -22,15 +22,23 @@ import pytest
 
 from microcosm.build import host_resources, pool_planner, stage_cost_model
 from microcosm.build.pool_planner import (
+    INPUT_RUN_STAGES,
     INTERIM,
     MEASURED,
     PLANNER,
     POOLED_STAGES,
     POST_EXPORT_SCORING,
+    REFUSE,
     SERIAL,
+    STAGES_PLANNED_WHEN_THEY_START,
+    SUPPLIED,
+    TARGET_COMPILATION,
+    ParentAtStart,
     PooledStage,
     PoolPlanError,
     plan_pooled_stage,
+    plan_pooled_stage_at_start,
+    plan_pooled_stage_at_start_from_environment,
     plan_pooled_stages,
     plan_pooled_stages_from_environment,
 )
@@ -43,6 +51,7 @@ from microcosm.build.stage_cost_model import (
     load_stage_cost_model,
     read_stage_cost_model_document,
 )
+from microcosm.build.worker_pool import WorkerPoolSettings
 
 GIB = 2**30
 SETTING = "MICROCOSM_POST_EXPORT_WORKERS"
@@ -795,14 +804,16 @@ def test_a_pooled_stage_needs_interim_figures_for_both_batch_bands() -> None:
 
 def test_every_planned_stage_has_full_size_entries_in_the_packaged_model() -> None:
     """The packaged model holds a pooled full-size entry for each band of
-    each planned stage, so a plan records the model's own figures or its
-    reason they are unmeasured, and no stage is refused as not pooled. (The
-    planner also plans a stage the model has no entry for.)"""
+    each planned stage, those that plan when their command starts and those
+    that plan when they start (tracker task 2.6 · 5), so a plan records the
+    model's own figures or its reason they are unmeasured, and no stage is
+    refused as not pooled. (The planner also plans a stage the model has no
+    entry for.)"""
     model = load_stage_cost_model()
     assert POOLED_STAGES == {"post_export_scoring": POST_EXPORT_SCORING}
     settings = [stage.workers_setting for stage in POOLED_STAGES.values()]
     assert len(set(settings)) == len(settings)
-    for stage in POOLED_STAGES.values():
+    for stage in (*POOLED_STAGES.values(), *STAGES_PLANNED_WHEN_THEY_START.values()):
         assert set(stage.interim_worker_peak_bytes) == set(BATCH_BANDS)
         for size, band in ((2_000, SMALL_BATCHES), (5_000, LARGE_BATCHES)):
             entry = model.find(
@@ -821,6 +832,7 @@ def test_the_planner_s_copies_of_other_modules_names_match_them() -> None:
     assert pool_planner._BATCH_BANDS == BATCH_BANDS
     assert pool_planner._SMALL_BATCH_HOUSEHOLDS == SMALL_BATCH_HOUSEHOLDS
     assert pool_planner._MEMORY_BUDGET_VARIABLE == host_resources.MEMORY_BUDGET_VARIABLE
+    assert pool_planner._MEMORY_BUDGET_OPTION == host_resources.MEMORY_BUDGET_OPTION
     assert pool_planner._MAX_CORES_OPTION == host_resources.MAX_CORES_OPTION
 
 
@@ -869,3 +881,390 @@ print(json.dumps([plan.record(),
     )
     assert completed.returncode == 0, completed.stderr
     assert json.loads(completed.stdout) == [expected.record(), False]
+
+
+# ---------------------------------------------------------------------------
+# Stages that plan when they start (tracker task 2.6 · 5)
+# ---------------------------------------------------------------------------
+
+BUILD_ENGINE_WORKERS = "MICROCOSM_BUILD_ENGINE_WORKERS"
+INPUT_RUN_NAMES = (
+    "december_ssi_amounts",
+    "aca_source_inputs",
+    "medicaid_eligibility",
+    "snap_eligibility",
+    "other_health_insurance_premiums",
+)
+#: What target compilation sets aside beside its footprint on the build Mac
+#: at 2,000-household batches: 6,102 targets × 352,932 households × 8 bytes
+#: of base target columns, and 1 GiB for results waiting.
+NATIONAL_COLUMNS = 6_102 * 352_932 * 8
+
+
+def _national_parent(footprint: int | None = 20 * GIB) -> ParentAtStart:
+    return ParentAtStart(
+        footprint_bytes=footprint,
+        reserved=(
+            ("the base target columns", NATIONAL_COLUMNS),
+            ("results waiting", GIB),
+        ),
+    )
+
+
+def _plan_at_start(
+    memory: float,
+    cores: int,
+    *,
+    stage: PooledStage = TARGET_COMPILATION,
+    parent: ParentAtStart | None = None,
+    model=None,
+    environment: dict[str, str] | None = None,
+    maximum_batch_size: int | None = 2_000,
+    units: int | None = None,
+    units_at_once: int | None = None,
+):
+    environment = environment or {}
+    return plan_pooled_stage_at_start(
+        stage,
+        parent=_national_parent() if parent is None else parent,
+        budget=_budget(memory, cores, environment),
+        model=_model() if model is None else model,
+        environment=environment,
+        maximum_batch_size=maximum_batch_size,
+        units=units,
+        units_at_once=units_at_once,
+    )
+
+
+def _start_stage_entry(
+    stage: PooledStage, band: str, readings: list[dict[str, object]]
+) -> dict[str, object]:
+    return _entry(band, readings, stage=stage.name, run_kind=stage.run_kind)
+
+
+def test_stages_that_plan_when_they_start_are_kept_apart_from_the_others() -> None:
+    """Anthony, 9 December: target compilation and the five population-wide
+    input runs plan when each starts, from the build process's figure then;
+    with no room for one worker under ``auto`` they run in the build
+    process, as before; they share ``MICROCOSM_BUILD_ENGINE_WORKERS``. They
+    stay out of ``POOLED_STAGES``, which Route A's supervisor plans when each
+    command starts (tracker task 2.6 · 4)."""
+    assert list(STAGES_PLANNED_WHEN_THEY_START) == [
+        "pooled_target_compilation",
+        *INPUT_RUN_NAMES,
+    ]
+    assert list(INPUT_RUN_STAGES) == list(INPUT_RUN_NAMES)
+    assert STAGES_PLANNED_WHEN_THEY_START["pooled_target_compilation"] is (
+        TARGET_COMPILATION
+    )
+    assert not set(STAGES_PLANNED_WHEN_THEY_START) & set(POOLED_STAGES)
+    for stage in STAGES_PLANNED_WHEN_THEY_START.values():
+        assert stage.plans_at_stage_start
+        assert stage.without_room == SERIAL
+        assert stage.workers_setting == BUILD_ENGINE_WORKERS
+        assert (stage.pipeline, stage.run_kind) == ("us_fiscal_refresh", "release")
+        # Workers are replaced only when over their cap.
+        assert stage.max_units_per_worker is None
+        # Post-export scoring's interim worker figures, as before.
+        assert stage.interim_worker_peak_bytes == (
+            POST_EXPORT_SCORING.interim_worker_peak_bytes
+        )
+        assert stage.interim_parent_peak_bytes is None
+    assert TARGET_COMPILATION.description == "target compilation"
+    assert [stage.description for stage in INPUT_RUN_STAGES.values()] == [
+        "the December SSI run",
+        "the ACA source-input run",
+        "the Medicaid eligibility run",
+        "the SNAP eligibility run",
+        "the other-health-insurance premium run",
+    ]
+    assert not POST_EXPORT_SCORING.plans_at_stage_start
+    assert POST_EXPORT_SCORING.without_room == REFUSE
+
+
+def test_a_stage_that_plans_when_it_starts_is_not_planned_at_command_start() -> None:
+    with pytest.raises(ValueError, match="when it starts"):
+        plan_pooled_stage(
+            TARGET_COMPILATION, budget=_budget(128 * GIB, 18), model=_model()
+        )
+    with pytest.raises(ValueError, match="when its command starts"):
+        _plan_at_start(128 * GIB, 18, stage=POST_EXPORT_SCORING)
+
+
+def test_the_stage_s_own_parent_figure_replaces_the_model_s() -> None:
+    """The build process's footprint when target compilation starts, plus
+    the base target columns and 1 GiB for results waiting, is the parent's
+    planned peak; the model's measured parent peak is not used, its worker
+    peak is, 25% above it."""
+    measured = _model(
+        _start_stage_entry(
+            TARGET_COMPILATION,
+            SMALL_BATCHES,
+            [_reading("run-t", parent=50 * GIB, worker=4 * GIB)],
+        )
+    )
+    plan = _plan_at_start(128 * GIB, 16, model=measured)
+    supplied = 20 * GIB + NATIONAL_COLUMNS + GIB
+    assert (plan.parent_peak.bytes, plan.parent_peak.source) == (supplied, SUPPLIED)
+    assert plan.parent_peak.measured_bytes is None
+    assert (plan.worker_peak.bytes, plan.worker_peak.source) == (5 * GIB, MEASURED)
+    room = 96 * GIB - supplied
+    assert plan.workers == min(15, room // (5 * GIB))
+    assert plan.chosen_by == PLANNER
+    assert plan.reason is None
+    assert plan.memory_cap_bytes == max(5 * GIB, room // plan.workers)
+    assert plan.planned_peak_bytes == supplied + plan.workers * 5 * GIB
+    assert plan.parent_at_start == _national_parent()
+    # Unmeasured, the worker is the interim 6 GiB at 2,000-household
+    # batches and 8 GiB above.
+    interim = _plan_at_start(128 * GIB, 16)
+    assert (interim.worker_peak.bytes, interim.worker_peak.source) == (
+        6 * GIB,
+        INTERIM,
+    )
+    assert _plan_at_start(
+        128 * GIB, 16, maximum_batch_size=5_000
+    ).worker_peak.bytes == (8 * GIB)
+
+
+def test_with_no_room_a_stage_runs_in_its_parent_or_is_refused_as_it_says() -> None:
+    """A 48 GiB machine's 36 GiB budget is below the build process's 20 GiB,
+    16.05 GiB of base columns and 1 GiB for results, so no worker fits:
+    target compilation runs in the build process and says why; a stage that
+    says ``refuse`` is refused."""
+    plan = _plan_at_start(48 * GIB, 16)
+    assert plan.serial and plan.workers is None
+    assert plan.chosen_by == PLANNER
+    assert plan.pool_settings() is None
+    assert "no room for one pool worker of 6.00 GiB" in plan.reason
+    assert "within the memory budget of 36.00 GiB" in plan.reason
+    assert "this process's footprint 20.00 GiB, 16.05 GiB for the base target " in (
+        plan.reason
+    )
+    assert "and 1.00 GiB for results waiting leave 0.00 GiB" in plan.reason
+    assert f"Set {BUILD_ENGINE_WORKERS} to a number of workers" in plan.reason
+    assert "--memory-budget" in plan.reason
+    assert plan.describe() == f"Target compilation runs in this process: {plan.reason}"
+    # 64 GiB leaves room for one.
+    assert _plan_at_start(64 * GIB, 16).workers == 1
+    refusing = PooledStage(
+        **{
+            **_stage_fields(TARGET_COMPILATION),
+            "name": "fixture_refusing_stage",
+            "description": "the fixture's refusing stage",
+            "without_room": REFUSE,
+        }
+    )
+    with pytest.raises(
+        PoolPlanError,
+        match="The fixture's refusing stage cannot run on this machine: there is "
+        "no room for one pool worker",
+    ):
+        _plan_at_start(48 * GIB, 16, stage=refusing)
+    # A count needs no room: the operator asked for it.
+    counted = _plan_at_start(48 * GIB, 16, environment={BUILD_ENGINE_WORKERS: "2"})
+    assert (counted.serial, counted.workers) == (False, 2)
+    assert counted.memory_cap_bytes == 6 * GIB
+
+
+def _stage_fields(stage: PooledStage) -> dict[str, object]:
+    return {name: getattr(stage, name) for name in PooledStage.__dataclass_fields__}
+
+
+def test_a_footprint_that_cannot_be_read_plans_no_room() -> None:
+    plan = _plan_at_start(128 * GIB, 16, parent=_national_parent(None))
+    assert plan.serial
+    assert plan.parent_peak is None
+    assert "memory footprint cannot be read" in plan.reason
+    assert f"Set {BUILD_ENGINE_WORKERS} to a number of workers" in plan.reason
+    counted = _plan_at_start(
+        128 * GIB,
+        16,
+        parent=_national_parent(None),
+        environment={BUILD_ENGINE_WORKERS: "3"},
+    )
+    assert (counted.serial, counted.workers) == (False, 3)
+    assert counted.parent_peak is None
+    assert counted.planned_peak_bytes is None
+    assert counted.memory_cap_bytes == 6 * GIB
+    line = counted.describe()
+    assert "This process's footprint cannot be read" in line
+    assert "no room within the budget of 96.00 GiB is planned" in line
+    assert "0.00 GiB" not in line
+
+
+def test_units_cap_the_workers_and_one_unit_runs_in_the_parent() -> None:
+    """An input run starts no more workers than it has household batches,
+    also when the operator names more, and a run of one batch runs in the
+    build process."""
+    stage = INPUT_RUN_STAGES["snap_eligibility"]
+    parent = ParentAtStart(footprint_bytes=20 * GIB, reserved=(("its results", GIB),))
+    plan = _plan_at_start(128 * GIB, 16, stage=stage, parent=parent, units=177)
+    # 96 GiB less 21 GiB: twelve 6 GiB workers.
+    assert plan.workers == 12
+    assert plan.memory_cap_bytes == 75 * GIB // 12
+    assert plan.units == 177
+    assert (
+        _plan_at_start(128 * GIB, 16, stage=stage, parent=parent, units=5).workers == 5
+    )
+    counted = _plan_at_start(
+        128 * GIB,
+        16,
+        stage=stage,
+        parent=parent,
+        units=3,
+        environment={BUILD_ENGINE_WORKERS: "20"},
+    )
+    assert counted.workers == 3
+    assert counted.memory_cap_bytes == 75 * GIB // 3
+    for setting in ("auto", "4"):
+        one = _plan_at_start(
+            128 * GIB,
+            16,
+            stage=stage,
+            parent=parent,
+            units=1,
+            environment={BUILD_ENGINE_WORKERS: setting},
+        )
+        assert one.serial
+        assert "one household batch" in one.reason
+        assert one.chosen_by == (
+            PLANNER if setting == "auto" else f"{BUILD_ENGINE_WORKERS}=4"
+        )
+        assert one.describe() == (
+            f"The SNAP eligibility run runs in this process: {one.reason}"
+        )
+
+
+def test_units_at_once_cap_the_workers_and_the_units_in_flight() -> None:
+    """Target compilation keeps at most the units whose results fit in the
+    1 GiB it sets aside running or waiting at once, and at most twice the
+    workers; ``auto`` starts no more workers than that."""
+    plan = _plan_at_start(128 * GIB, 16, units_at_once=10)
+    assert plan.workers == 9
+    assert plan.max_units_ahead == 10
+    four = _plan_at_start(128 * GIB, 16, units_at_once=4)
+    assert (four.workers, four.max_units_ahead) == (4, 4)
+    # A count is used as given; the limit on units at once still holds.
+    counted = _plan_at_start(
+        128 * GIB, 16, units_at_once=10, environment={BUILD_ENGINE_WORKERS: "4"}
+    )
+    assert (counted.workers, counted.max_units_ahead) == (4, 8)
+    many = _plan_at_start(
+        128 * GIB, 16, units_at_once=10, environment={BUILD_ENGINE_WORKERS: "12"}
+    )
+    assert (many.workers, many.max_units_ahead) == (12, 10)
+    assert _plan_at_start(128 * GIB, 16).max_units_ahead is None
+
+
+def test_a_stage_start_plan_s_pool_settings_record_and_line() -> None:
+    plan = _plan_at_start(128 * GIB, 16, units_at_once=10)
+    room = 96 * GIB - (20 * GIB + NATIONAL_COLUMNS + GIB)
+    # Each worker's planned peak also holds back new units while free
+    # memory is low (tracker task 2.6 · 3).
+    assert plan.pool_settings() == WorkerPoolSettings(
+        workers=9,
+        memory_cap_bytes=max(6 * GIB, room // 9),
+        max_units_per_worker=None,
+        max_units_ahead=10,
+        planned_worker_peak_bytes=6 * GIB,
+    )
+    record = plan.record()
+    assert record["stage"] == "pooled_target_compilation"
+    assert record["mode"] == "pooled"
+    assert record["chosen_by"] == PLANNER
+    assert record["reason"] is None
+    assert record["workers"] == 9
+    assert record["units"] is None
+    assert record["max_units_ahead"] == 10
+    assert record["parent_peak_bytes"] == 20 * GIB + NATIONAL_COLUMNS + GIB
+    assert record["worker_peak_bytes"] == 6 * GIB
+    assert record["parent_at_start"] == {
+        "footprint_bytes": 20 * GIB,
+        "reserved_bytes": {
+            "the base target columns": NATIONAL_COLUMNS,
+            "results waiting": GIB,
+        },
+        "bytes": 20 * GIB + NATIONAL_COLUMNS + GIB,
+    }
+    assert record["figures"]["parent"]["source"] == SUPPLIED
+    assert record["figures"]["worker"]["source"] == INTERIM
+    assert record["budget"] == plan.budget.record()
+    assert json.loads(json.dumps(record)) == record
+    line = plan.describe()
+    assert line.startswith("Target compilation: up to 9 pool workers (planner; ")
+    for figure in (
+        "16 usable core(s)",
+        "128.00 GiB of memory",
+        "This process's footprint 20.00 GiB",
+        "16.05 GiB for the base target columns",
+        "1.00 GiB for results waiting",
+        "leave 58.95 GiB of the budget of 96.00 GiB",
+        "6.00 GiB per worker for batches of up to 2,000 households",
+        "capped at 6.55 GiB",
+        "at most 10 units at once",
+    ):
+        assert figure in line, figure
+    serial = _plan_at_start(128 * GIB, 16, environment={BUILD_ENGINE_WORKERS: "serial"})
+    assert serial.serial and serial.reason is None
+    assert serial.record()["mode"] == "serial"
+    assert serial.chosen_by == f"{BUILD_ENGINE_WORKERS}=serial"
+
+
+def test_a_stage_that_plans_when_it_starts_declares_so() -> None:
+    """Only a stage that plans when it starts may leave out the parent's
+    interim figure, since its parent supplies its own; ``without_room`` is
+    ``refuse`` or ``serial``."""
+    fields = _stage_fields(TARGET_COMPILATION)
+    assert PooledStage(**fields) == TARGET_COMPILATION
+    for change in (
+        {"plans_at_stage_start": False},
+        {"without_room": "wait"},
+        {"unit_name": ""},
+        {"setting_counts": ""},
+        {"interim_parent_peak_bytes": GIB},
+    ):
+        with pytest.raises(ValueError):
+            PooledStage(**{**fields, **change})
+
+
+def test_the_environment_supplies_the_budget_and_the_model_at_stage_start() -> None:
+    plan = plan_pooled_stage_at_start_from_environment(
+        TARGET_COMPILATION,
+        {"MICROCOSM_MEMORY_BUDGET": "64GiB"},
+        parent=_national_parent(),
+        total_memory_bytes=128 * GIB,
+        usable_cores=16,
+        maximum_batch_size=2_000,
+    )
+    # 64 GiB less 37.05 GiB: four 6 GiB workers, from the packaged model.
+    assert (plan.workers, plan.budget_bytes) == (4, 64 * GIB)
+    assert plan.worker_peak.source == INTERIM
+    entry = load_stage_cost_model().find(
+        "us_fiscal_refresh",
+        "pooled_target_compilation",
+        run_kind="release",
+        maximum_batch_size=2_000,
+    )
+    assert plan.worker_peak.reason == entry.unmeasured
+    for value in ("lots", "0", " 2"):
+        with pytest.raises(
+            PoolPlanError,
+            match=f"{BUILD_ENGINE_WORKERS} must be auto, serial or a positive "
+            "whole number of pool workers for the build's policyengine-us runs",
+        ):
+            plan_pooled_stage_at_start_from_environment(
+                TARGET_COMPILATION,
+                {BUILD_ENGINE_WORKERS: value},
+                parent=_national_parent(),
+                total_memory_bytes=128 * GIB,
+                usable_cores=16,
+            )
+    with pytest.raises(PoolPlanError, match="MICROCOSM_MEMORY_BUDGET"):
+        plan_pooled_stage_at_start_from_environment(
+            TARGET_COMPILATION,
+            {"MICROCOSM_MEMORY_BUDGET": "75"},
+            parent=_national_parent(),
+            total_memory_bytes=128 * GIB,
+            usable_cores=16,
+        )

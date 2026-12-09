@@ -121,6 +121,9 @@ _MEMORY_BUDGET_VARIABLE: Final = "MICROCOSM_MEMORY_BUDGET"
 #: The core limit's option, named in the plan's line
 #: (``host_resources.MAX_CORES_OPTION``, which a test holds this to).
 _MAX_CORES_OPTION: Final = "--max-cores"
+_MEMORY_BUDGET_OPTION: Final = ""  # Interface stub (tracker task 2.6 · 5).
+REFUSE: Final = "refuse"
+SUPPLIED: Final = "supplied"
 
 
 class PoolPlanError(ValueError):
@@ -193,6 +196,10 @@ class PooledStage:
     interim_worker_peak_bytes: Mapping[str, int]
     interim_source: str
     measured_parent_peak: str | None = None
+    plans_at_stage_start: bool = False
+    without_room: str = REFUSE
+    unit_name: str = "unit"
+    setting_counts: str | None = None
 
     def __post_init__(self) -> None:
         for name in (
@@ -277,6 +284,44 @@ POST_EXPORT_SCORING: Final = PooledStage(
 POOLED_STAGES: Final[Mapping[str, PooledStage]] = {
     stage.name: stage for stage in (POST_EXPORT_SCORING,)
 }
+
+# Interface stubs (tracker task 2.6 · 5).
+TARGET_COMPILATION: Final = PooledStage(
+    name="pooled_target_compilation",
+    pipeline="us_fiscal_refresh",
+    run_kind="release",
+    description="target compilation",
+    workers_setting="MICROCOSM_BUILD_ENGINE_WORKERS",
+    max_units_per_worker=None,
+    interim_parent_peak_bytes=6 * _GIB,
+    interim_worker_peak_bytes=POST_EXPORT_SCORING.interim_worker_peak_bytes,
+    interim_source="an interface stub",
+)
+INPUT_RUN_STAGES: Final[Mapping[str, PooledStage]] = {
+    name: TARGET_COMPILATION
+    for name in (
+        "december_ssi_amounts",
+        "aca_source_inputs",
+        "medicaid_eligibility",
+        "snap_eligibility",
+        "other_health_insurance_premiums",
+    )
+}
+STAGES_PLANNED_WHEN_THEY_START: Final[Mapping[str, PooledStage]] = {
+    TARGET_COMPILATION.name: TARGET_COMPILATION
+}
+
+
+@dataclass(frozen=True)
+class ParentAtStart:
+    """Interface stub (tracker task 2.6 · 5)."""
+
+    footprint_bytes: int | None
+    reserved: tuple[tuple[str, int], ...] = ()
+
+    @property
+    def bytes(self) -> int | None:
+        return None
 
 
 # --------------------------------------------------------------------------- #
@@ -482,6 +527,14 @@ class PooledStagePlan:
     worker_peak: PlannedPeak
     memory_cap_bytes: int | None
     max_units_per_worker: int | None
+    reason: str | None = None
+    max_units_ahead: int | None = None
+    parent_at_start: ParentAtStart | None = None
+    units: int | None = None
+
+    @property
+    def room_bytes(self) -> int | None:
+        return None
 
     @property
     def total_memory_bytes(self) -> int:
@@ -800,4 +853,71 @@ def plan_pooled_stages_from_environment(
         environment=environment,
         maximum_batch_size=maximum_batch_size,
         sample_fraction=sample_fraction,
+    )
+
+
+def plan_pooled_stage_at_start(
+    stage: PooledStage,
+    *,
+    parent: ParentAtStart,
+    budget: ResourceBudget,
+    model: StageCostModel,
+    environment: Mapping[str, str] = os.environ,
+    maximum_batch_size: int | None = None,
+    sample_fraction: float = 1.0,
+    units: int | None = None,
+    units_at_once: int | None = None,
+) -> PooledStagePlan:
+    """Interface stub (tracker task 2.6 · 5): a serial plan."""
+    return PooledStagePlan(
+        stage=stage,
+        serial=True,
+        workers=None,
+        chosen_by="an interface stub",
+        budget=budget,
+        maximum_batch_size=maximum_batch_size,
+        sample_fraction=float(sample_fraction),
+        parent_peak=PlannedPeak(bytes=1, source=SUPPLIED),
+        worker_peak=PlannedPeak(bytes=1, source=INTERIM),
+        memory_cap_bytes=None,
+        max_units_per_worker=None,
+        reason="an interface stub",
+    )
+
+
+def plan_pooled_stage_at_start_from_environment(
+    stage: PooledStage,
+    environment: Mapping[str, str] = os.environ,
+    *,
+    parent: ParentAtStart,
+    total_memory_bytes: int | None = None,
+    usable_cores: int | None = None,
+    maximum_batch_size: int | None = None,
+    sample_fraction: float = 1.0,
+    model: StageCostModel | None = None,
+    units: int | None = None,
+    units_at_once: int | None = None,
+) -> PooledStagePlan:
+    """Interface stub (tracker task 2.6 · 5)."""
+    from microcosm.build import host_resources
+
+    requested_workers(stage, environment.get(stage.workers_setting, ""))
+    try:
+        budget = host_resources.resource_budget(
+            environment,
+            total_memory_bytes=total_memory_bytes,
+            usable_cores=usable_cores,
+        )
+    except host_resources.HostResourcesError as error:
+        raise PoolPlanError(str(error)) from None
+    return plan_pooled_stage_at_start(
+        stage,
+        parent=parent,
+        budget=budget,
+        model=model,  # type: ignore[arg-type]
+        environment=environment,
+        maximum_batch_size=maximum_batch_size,
+        sample_fraction=sample_fraction,
+        units=units,
+        units_at_once=units_at_once,
     )

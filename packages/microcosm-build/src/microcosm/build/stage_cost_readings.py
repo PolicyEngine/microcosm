@@ -107,6 +107,11 @@ SAMPLE_RUN_ID_SEGMENT: Final = "-sample-"
 #: has none.
 POOL_WORKERS_DETAIL: Final = "workers"
 
+# Interface stubs (tracker task 2.6 · 5).
+TARGET_COMPILATION_DETAIL: Final = ""
+INPUT_RUN_DETAIL: Final = ""
+AFTER_CALIBRATION_SUFFIX: Final = ""
+
 _STAGE_FIGURES: Final = "tree_peak_footprint_bytes"
 _BASE_STEP_FIGURES: Final = "process_peak_rss_bytes"
 _BASE_STEP_CPU: Final = (

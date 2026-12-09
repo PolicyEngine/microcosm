@@ -286,6 +286,37 @@ class InputRunWorkerPlan:
 
 
 def plan_input_run_workers(
+    run: str,
+    environment: Mapping[str, str] = os.environ,
+    *,
+    footprint_bytes: int | None,
+    batches: int,
+    maximum_batch_size: int | None,
+    total_memory_bytes: int | None = None,
+    usable_cores: int | None = None,
+    model=None,
+):
+    """Interface stub (tracker task 2.6 · 5)."""
+    from microcosm.build.pool_planner import (
+        INPUT_RUN_STAGES,
+        TARGET_COMPILATION,
+        ParentAtStart,
+        plan_pooled_stage_at_start_from_environment,
+    )
+
+    return plan_pooled_stage_at_start_from_environment(
+        INPUT_RUN_STAGES.get(run, TARGET_COMPILATION),
+        environment,
+        parent=ParentAtStart(footprint_bytes),
+        total_memory_bytes=total_memory_bytes,
+        usable_cores=usable_cores,
+        maximum_batch_size=maximum_batch_size,
+        model=model,
+        units=batches,
+    )
+
+
+def _plan_input_run_workers_before(
     environment: Mapping[str, str] = os.environ,
     *,
     footprint_bytes: int | None,

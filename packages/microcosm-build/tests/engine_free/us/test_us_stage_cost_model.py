@@ -190,6 +190,69 @@ def test_the_packaged_pooled_scoring_entry_is_unmeasured_and_says_why() -> None:
         assert "pooled" in pool.unmeasured
 
 
+STAGE_START_POOLS = (
+    "pooled_target_compilation",
+    "december_ssi_amounts",
+    "aca_source_inputs",
+    "medicaid_eligibility",
+    "snap_eligibility",
+    "other_health_insurance_premiums",
+)
+
+
+def test_the_packaged_stage_start_pool_entries_are_unmeasured_and_say_why() -> None:
+    """Tracker task 2.6 · 5 (Anthony, 9 December 2026): pooled target
+    compilation and each pooled input run hold entries of their own, one for
+    each batch band, beside the release's stage entries; no pooled build has
+    reported, so they hold no figures. Target compilation's own entry, read
+    from builds that compiled in the build process, stays as it is."""
+    model = load_stage_cost_model()
+    for stage in STAGE_START_POOLS:
+        for size in (2_000, 5_000):
+            pool = _found(
+                model,
+                "us_fiscal_refresh",
+                stage,
+                run_kind="release",
+                maximum_batch_size=size,
+            )
+            assert pool.pooled
+            assert pool.key.batch_band == batch_band(size)
+            assert not pool.measured
+            assert pool.readings == ()
+            assert "pool" in pool.unmeasured
+    compilation = _found(
+        model, "us_fiscal_refresh", "target_compilation", run_kind="release"
+    )
+    assert not compilation.pooled
+    assert compilation.measured
+
+
+def test_a_worker_peak_from_the_pool_s_own_report_is_read() -> None:
+    """A pooled target compilation's or input run's worker peak is the
+    largest footprint its pool read from any worker (the pool's report)."""
+    assert "pool_report" in stage_cost_model.SOURCES
+    reading = _reading(
+        "pooled-run", "2026-12-10T00:00:00Z", main_bytes=30 * GIB, batch_size=2_000
+    )
+    reading["worker_peak"] = {
+        "bytes": 5 * GIB,
+        "measure": "footprint",
+        "source": "pool_report",
+    }
+    reading["cpu_seconds"] = None
+    reading["wall_seconds"] = None
+    model = read_stage_cost_model_document(
+        _document(_entry("pooled_target_compilation", [reading], band=SMALL_BATCHES))
+    )
+    worker = _figure(model.entries[0], "worker_peak")
+    assert (worker.value, worker.source) == (5 * GIB, "pool_report")
+    assert (
+        model_document(model)["entries"][0]["readings"][0]["worker_peak"]
+        == (reading["worker_peak"])
+    )
+
+
 def test_a_stage_the_model_lacks_is_none_and_a_sample_run_is_kept_apart() -> None:
     model = load_stage_cost_model()
     _found(model, "us_fiscal_refresh", "target_compilation", run_kind="release")

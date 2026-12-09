@@ -36,6 +36,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from microcosm.build import stage_cost_readings
 from microcosm.build.worker_pool import WorkerPoolReport, WorkerPoolSettings
 from test_support.microcosm_build.us_batched_target_materialization import (
     _AGGREGATE_PROBE_TARGETS,
@@ -180,6 +181,7 @@ def test_pooled_compilation_matches_the_serial_loop_at_one_and_two_workers(
         )
         monkeypatch.delenv(ENGINE_LOG)
         records[workers] = compiled[2]["target_compilation_workers"]
+        assert records[workers]["plan"]["mode"] == "pooled"
         # The batch files, the leftover's too, are gone. (The test made the
         # parent directory for the leftover, so it stays.)
         assert not leftover.exists()
@@ -224,8 +226,9 @@ def test_pooled_compilation_matches_the_serial_loop_at_one_and_two_workers(
         assert pool["worker_starts"] == workers
         assert pool["max_live_workers"] == workers
         assert pool["workers_stopped_over_cap"] == 0
-        # The plan reached telemetry before any unit ran.
-        assert reports[workers] == [plan]
+        # The plan reached telemetry before any unit ran, then the plan, the
+        # units and the pool's report once the pool had closed.
+        assert reports[workers] == [{"plan": plan}, record]
 
 
 def test_pooled_compilation_builds_the_serial_loop_s_sparse_rows(
@@ -373,7 +376,7 @@ def test_serial_compiles_in_the_build_process(builder, monkeypatch, tmp_path) ->
     assert record["plan"]["mode"] == "serial"
     assert record["units"] is None
     assert record["pool"] is None
-    assert reports == [record["plan"]]
+    assert reports == [{"plan": record["plan"]}]
     assert _batch_directories(tmp_path, builder) == []
 
 
@@ -398,7 +401,7 @@ def test_no_room_for_a_worker_compiles_in_the_build_process_and_says_why(
     )
     plan = compiled[2]["target_compilation_workers"]["plan"]
     assert plan["mode"] == "serial"
-    assert plan["chosen_by"] == "formula"
+    assert plan["chosen_by"] == "planner"
     assert "no room for one pool worker" in plan["reason"]
     assert f"Target compilation runs in this process: {plan['reason']}" in (
         capsys.readouterr().out
@@ -501,17 +504,34 @@ def test_the_plan_reaches_the_build_s_telemetry_stage(
     request = builder._target_compilation_pooling(
         tmp_path, telemetry=Telemetry(), stage="target_compilation"
     )
-    record = {"mode": "pooled", "workers": 3}
-    request.report(record)
+    planned = {"plan": {"mode": "pooled", "workers": 3}}
+    finished = {**planned, "units": {"base": 5}, "pool": {"units_completed": 5}}
+    request.report(planned)
+    request.report(finished)
+    # The plan before any unit runs, then the plan, the units and the pool's
+    # report once the pool has closed, at compilation's stage, which is still
+    # the current stage, so the second event is progress within it; the
+    # stage cost model's reader reads the pool's report from it.
     assert events == [
         (
             "target_compilation",
             {
                 "message": "Planned target compilation's pool workers.",
-                "target_compilation_workers": record,
+                "target_compilation_workers": planned,
             },
-        )
+        ),
+        (
+            "target_compilation",
+            {
+                "message": "Target compilation's pool finished.",
+                "target_compilation_workers": finished,
+            },
+        ),
     ]
+    assert stage_cost_readings.TARGET_COMPILATION_DETAIL == (
+        "target_compilation_workers"
+    )
+    record = planned
 
     class BrokenTelemetry:
         def stage(self, stage, **details):

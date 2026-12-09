@@ -5563,6 +5563,7 @@ def _plan_input_run(
     printed and reported (as ``{"plan": ...}``) before any batch runs."""
     try:
         worker_plan = plan_input_run_workers(
+            run,
             input_run_workers.environment,
             footprint_bytes=process_memory_bytes(os.getpid()),
             batches=len(plan.batches),
@@ -5572,7 +5573,7 @@ def _plan_input_run(
         )
     except BuildEngineWorkersError as error:
         raise SystemExit(str(error)) from None
-    print(worker_plan.describe(run), flush=True)
+    print(worker_plan.describe(), flush=True)
     if input_run_workers.report is not None:
         input_run_workers.report(
             run + input_run_workers.record_suffix, {"plan": worker_plan.record()}

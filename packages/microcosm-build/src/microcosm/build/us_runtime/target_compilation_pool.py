@@ -509,7 +509,43 @@ class TargetCompilationWorkerPlan:
         )
 
 
+def units_within_results(
+    targets: int, households: int, maximum_batch_size: int | None
+) -> int:
+    """Interface stub (tracker task 2.6 · 5)."""
+    return 0
+
+
 def plan_target_compilation_workers(
+    environment: Mapping[str, str] = os.environ,
+    *,
+    footprint_bytes: int | None,
+    targets: int,
+    households: int,
+    maximum_batch_size: int | None,
+    total_memory_bytes: int | None = None,
+    usable_cores: int | None = None,
+    model=None,
+):
+    """Interface stub (tracker task 2.6 · 5)."""
+    from microcosm.build.pool_planner import (
+        TARGET_COMPILATION,
+        ParentAtStart,
+        plan_pooled_stage_at_start_from_environment,
+    )
+
+    return plan_pooled_stage_at_start_from_environment(
+        TARGET_COMPILATION,
+        environment,
+        parent=ParentAtStart(footprint_bytes),
+        total_memory_bytes=total_memory_bytes,
+        usable_cores=usable_cores,
+        maximum_batch_size=maximum_batch_size,
+        model=model,
+    )
+
+
+def _plan_target_compilation_workers_before(
     environment: Mapping[str, str] = os.environ,
     *,
     footprint_bytes: int | None,

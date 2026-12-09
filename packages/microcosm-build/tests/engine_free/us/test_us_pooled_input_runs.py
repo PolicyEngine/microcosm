@@ -38,6 +38,7 @@ import numpy as np
 import pytest
 
 import microcosm.build.us_runtime.other_health_insurance as other_health_insurance
+from microcosm.build import stage_cost_readings
 from microcosm.build.us_runtime.input_run_pool import (
     ACA_SOURCE_INPUT_RUN,
     DECEMBER_SSI_RUN,
@@ -206,7 +207,7 @@ def test_each_run_gives_this_process_s_bytes_at_one_and_three_workers(
         assert plan["mode"] == "pooled"
         assert plan["chosen_by"] == f"{VARIABLE}={workers}"
         assert plan["workers"] == workers
-        assert plan["batches"] == 3
+        assert plan["units"] == 3
         assert plan["maximum_batch_size"] == BATCH_SIZE
         pool = kept[run]["pool"]
         assert pool["units_completed"] == 3
@@ -337,7 +338,7 @@ def test_one_household_batch_runs_in_this_process_and_says_why(
     assert canonical_result_bytes(result) == canonical_result_bytes(serial)
     plan = request.records[MEDICAID_ELIGIBILITY_RUN]["plan"]
     assert plan["mode"] == "serial"
-    assert plan["batches"] == 1
+    assert plan.get("units") == 1
     assert "one household batch" in plan["reason"]
     assert (
         f"The Medicaid eligibility run runs in this process: {plan['reason']}"
@@ -355,7 +356,7 @@ def test_no_room_for_a_worker_runs_in_this_process_and_says_why(
     _run(builder, DECEMBER_SSI_RUN, input_run_workers=request)
     plan = request.records[DECEMBER_SSI_RUN]["plan"]
     assert plan["mode"] == "serial"
-    assert plan["chosen_by"] == "formula"
+    assert plan["chosen_by"] == "planner"
     assert "no room for one pool worker" in plan["reason"]
     assert f"The December SSI run runs in this process: {plan['reason']}" in (
         capsys.readouterr().out
@@ -496,6 +497,10 @@ def test_the_build_s_request_reports_each_run_at_its_stage(
             ),
         )
     ]
+    # The stage cost model's reader reads each pool's report from these
+    # events, and names a rerun after calibration's pool as the run's.
+    assert stage_cost_readings.INPUT_RUN_DETAIL == "input_run_workers"
+    assert stage_cost_readings.AFTER_CALIBRATION_SUFFIX == builder._AFTER_CALIBRATION
     record = planned
 
     class BrokenTelemetry:

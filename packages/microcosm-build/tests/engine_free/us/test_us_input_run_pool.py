@@ -1,32 +1,45 @@
-"""The input runs' worker plan, units, shared setting and serial batch runner.
+"""The input runs' worker plan, units and serial batch runner.
 
 Tracker task 2.3 · 2 runs the US release's five population-wide input runs
 in the shared worker pool. ``microcosm.build.us_runtime.input_run_pool``
-holds each run's worker plan and units, ``build_engine_workers`` the
-operator's setting that target compilation and the input runs share, and
+holds each run's worker plan and units, and
 ``household_batches.run_input_batches_here`` the batches run one after
 another in one process. The pooled runs are tested in
 ``test_us_pooled_input_runs.py``.
 
 Anthony's decisions of 5 and 7 December 2026: one setting,
-``MICROCOSM_BUILD_ENGINE_WORKERS`` (unset or ``auto`` for each pool's formula,
-a positive count, or ``serial``), for target compilation and the input runs;
-each run plans the build process as its memory footprint when the run starts
-plus 1 GiB for the run's results, and each worker as post-export scoring's
-figure (6 GiB for batches of up to 2,000 households, 8 GiB above) until a
-build measures the runs' own; no room for one worker runs in the build
-process and says why; workers are replaced only when over their cap; one
-pool per run.
+``MICROCOSM_BUILD_ENGINE_WORKERS`` (unset or ``auto`` for the planner's
+count, a positive count, or ``serial``), for target compilation and the
+input runs; no room for one worker runs in the build process and says why;
+workers are replaced only when over their cap; one pool per run.
+
+Since tracker task 2.6 · 5 (Anthony, 9 December 2026) the pooled-stage
+planner (``microcosm.build.pool_planner``) plans each run's pool when the run
+starts: the build process as its memory footprint then plus 1 GiB for the
+run's results, and each worker as the cost model's measured peak for the
+pooled run plus 25%, or post-export scoring's interim figure (6 GiB for
+batches of up to 2,000 households, 8 GiB above) while no build has measured
+it. With no measurement the plan is the one the formula before it gave,
+which a test holds it to.
 """
 
 from __future__ import annotations
 
 import gc
+import importlib.util
+import itertools
 
 import numpy as np
 import pytest
 
-from microcosm.build.us_runtime import build_engine_workers, target_compilation_pool
+from microcosm.build import host_resources, stage_cost_model
+from microcosm.build.pool_planner import (
+    INPUT_RUN_STAGES,
+    PLANNER,
+    TARGET_COMPILATION,
+    PoolPlanError,
+)
+from microcosm.build.stage_cost_model import read_stage_cost_model_document
 from microcosm.build.us_runtime import input_run_pool as pool_module
 from microcosm.build.us_runtime.household_batches import (
     household_batch_plan,
@@ -39,11 +52,23 @@ from test_support.microcosm_build.us_input_batch_loops import (
 GIB = 2**30
 VARIABLE = "MICROCOSM_BUILD_ENGINE_WORKERS"
 NATIONAL_BATCHES = 177  # 352,932 households in batches of 2,000
+#: A cost model with no entry for the input runs: the planner plans each with
+#: its interim figures, so these tests do not change when a refresh records a
+#: pooled build in the packaged model.
+EMPTY_MODEL = read_stage_cost_model_document(
+    {
+        "kind": stage_cost_model.MODEL_KIND,
+        "schema_version": stage_cost_model.SCHEMA_VERSION,
+        "runs_kept": stage_cost_model.RUNS_KEPT,
+        "entries": [],
+    }
+)
 
 
 def _plan(
     environment=None,
     *,
+    run=pool_module.SNAP_ELIGIBILITY_RUN,
     memory=128 * GIB,
     cores=16,
     footprint=20 * GIB,
@@ -51,44 +76,68 @@ def _plan(
     batch=2_000,
 ):
     return pool_module.plan_input_run_workers(
+        run,
         environment or {},
         footprint_bytes=footprint,
         batches=batches,
         maximum_batch_size=batch,
         total_memory_bytes=int(memory),
         usable_cores=cores,
+        model=EMPTY_MODEL,
     )
 
 
-def test_the_formula_plans_the_build_process_and_its_results() -> None:
+def test_each_run_is_a_stage_the_planner_plans_when_it_starts() -> None:
+    assert tuple(INPUT_RUN_STAGES) == (
+        pool_module.DECEMBER_SSI_RUN,
+        pool_module.ACA_SOURCE_INPUT_RUN,
+        pool_module.MEDICAID_ELIGIBILITY_RUN,
+        pool_module.SNAP_ELIGIBILITY_RUN,
+        pool_module.OTHER_HEALTH_INSURANCE_PREMIUM_RUN,
+    )
+    assert tuple(pool_module.INPUT_RUN_LABELS) == tuple(INPUT_RUN_STAGES)
+    for run in INPUT_RUN_STAGES:
+        assert _plan(run=run).stage is INPUT_RUN_STAGES[run]
+    with pytest.raises(ValueError, match="no_such_run"):
+        _plan(run="no_such_run")
+
+
+def test_the_planner_plans_the_build_process_and_its_results() -> None:
     """A national build at 2,000-household batches on the 128 GiB build Mac
     with 16 cores, the build process at 20 GiB when the run starts: the
     budget is 96 GiB, the room 75 GiB, and 12 workers of 6 GiB fit."""
 
     plan = _plan()
     assert plan.serial is False
-    assert plan.chosen_by == "formula"
+    assert plan.chosen_by == PLANNER
     assert plan.reason is None
+    assert plan.parent_at_start.footprint_bytes == 20 * GIB
+    assert plan.parent_at_start.reserved == (("its results", GIB),)
     assert plan.room_bytes == 96 * GIB - 20 * GIB - GIB
-    assert plan.worker_peak_bytes == 6 * GIB
+    assert plan.worker_peak.bytes == 6 * GIB
+    assert plan.units == NATIONAL_BATCHES
     assert plan.workers == 12
     assert plan.memory_cap_bytes == (75 * GIB) // 12
     settings = plan.pool_settings()
     assert settings.workers == 12
     assert settings.memory_cap_bytes == plan.memory_cap_bytes
     assert settings.max_units_per_worker is None
+    assert settings.max_units_ahead is None
     assert settings.worker_environment is None
+    # Each worker's planned peak also holds back new units while free memory
+    # is low (tracker task 2.6 · 3).
+    assert settings.planned_worker_peak_bytes == 6 * GIB
 
 
-def test_cores_and_batches_bound_the_formula() -> None:
+def test_cores_and_batches_bound_the_planner_s_count() -> None:
     assert _plan(cores=4).workers == 3
     assert _plan(cores=1).workers == 1
     assert _plan(batches=5).workers == 5
-    assert _plan(batch=5_000).worker_peak_bytes == 8 * GIB
+    assert _plan(batch=5_000).worker_peak.bytes == 8 * GIB
     assert _plan(batch=5_000).workers == 75 // 8
 
 
-def test_a_count_or_serial_overrides_the_formula() -> None:
+def test_a_count_or_serial_overrides_the_planner() -> None:
     counted = _plan({VARIABLE: "20"})
     assert counted.serial is False
     assert counted.workers == 20
@@ -102,7 +151,9 @@ def test_a_count_or_serial_overrides_the_formula() -> None:
     assert serial.reason is None
     assert serial.chosen_by == f"{VARIABLE}=serial"
     assert serial.pool_settings() is None
-    assert "runs in this process" in serial.describe(pool_module.SNAP_ELIGIBILITY_RUN)
+    assert serial.describe().startswith(
+        "The SNAP eligibility run runs in this process alone ("
+    )
 
 
 @pytest.mark.parametrize("setting", ["auto", "4"])
@@ -110,14 +161,17 @@ def test_one_household_batch_runs_in_the_build_process(setting) -> None:
     plan = _plan({VARIABLE: setting}, batches=1)
     assert plan.serial is True
     assert "one household batch" in plan.reason
-    assert plan.chosen_by == ("formula" if setting == "auto" else f"{VARIABLE}=4")
+    assert plan.chosen_by == (PLANNER if setting == "auto" else f"{VARIABLE}=4")
 
 
 def test_no_room_runs_in_the_build_process_and_says_why() -> None:
     plan = _plan(memory=24 * GIB, footprint=14 * GIB)
     assert plan.serial is True
-    assert plan.chosen_by == "formula"
+    assert plan.chosen_by == PLANNER
     assert "no room for one pool worker of 6.00 GiB" in plan.reason
+    assert "this process's footprint 14.00 GiB and 1.00 GiB for its results" in (
+        plan.reason
+    )
     assert VARIABLE in plan.reason
     assert "--memory-budget" in plan.reason
     # A count still uses the pool, each worker capped at its planned peak.
@@ -136,7 +190,7 @@ def test_an_unreadable_footprint_runs_in_the_build_process_unless_counted() -> N
     assert counted.memory_cap_bytes == 6 * GIB
     # The printed plan says so, as target compilation's does, rather than
     # print a footprint and room of 0.00 GiB.
-    line = counted.describe(pool_module.SNAP_ELIGIBILITY_RUN)
+    line = counted.describe()
     assert "This process's footprint cannot be read" in line
     assert "no room within the budget of 96.00 GiB is planned" in line
     assert "0.00 GiB" not in line
@@ -144,42 +198,110 @@ def test_an_unreadable_footprint_runs_in_the_build_process_unless_counted() -> N
 
 @pytest.mark.parametrize("value", ["0", "-1", "two", "1.5", "٣", " 2"])
 def test_a_value_that_is_not_a_setting_is_refused(value) -> None:
-    with pytest.raises(build_engine_workers.BuildEngineWorkersError, match=VARIABLE):
+    with pytest.raises(PoolPlanError, match=VARIABLE):
         _plan({VARIABLE: value})
 
 
-def test_target_compilation_reads_the_same_setting() -> None:
-    plan = target_compilation_pool.plan_target_compilation_workers(
-        {VARIABLE: "serial"},
-        footprint_bytes=20 * GIB,
-        targets=6_102,
-        households=352_932,
-        maximum_batch_size=2_000,
-        total_memory_bytes=128 * GIB,
-        usable_cores=16,
+def test_target_compilation_and_every_run_read_the_same_setting() -> None:
+    """One variable for all of them (Anthony, 7 December 2026), read by the
+    planner; the module that read it before is gone."""
+    assert TARGET_COMPILATION.workers_setting == VARIABLE
+    for stage in INPUT_RUN_STAGES.values():
+        assert stage.workers_setting == VARIABLE
+    assert (
+        importlib.util.find_spec("microcosm.build.us_runtime.build_engine_workers")
+        is None
     )
-    assert plan.serial is True
-    assert plan.chosen_by == f"{VARIABLE}=serial"
-    assert build_engine_workers.requested_build_engine_workers({VARIABLE: "3"}) == 3
-    assert build_engine_workers.requested_build_engine_workers({}) is None
-    assert build_engine_workers.BUILD_ENGINE_WORKERS_VARIABLE == VARIABLE
 
 
 def test_the_record_and_the_printed_plan() -> None:
-    plan = _plan()
+    plan = _plan(run=pool_module.DECEMBER_SSI_RUN)
     record = plan.record()
+    assert record["stage"] == pool_module.DECEMBER_SSI_RUN
     assert record["mode"] == "pooled"
-    assert record["batches"] == NATIONAL_BATCHES
-    assert record["footprint_bytes"] == 20 * GIB
-    assert record["parent_margin_bytes"] == GIB
+    assert record["units"] == NATIONAL_BATCHES
+    assert record["parent_at_start"] == {
+        "footprint_bytes": 20 * GIB,
+        "reserved_bytes": {"its results": GIB},
+        "bytes": 21 * GIB,
+    }
     assert record["workers"] == 12
     assert record["max_units_per_worker"] is None
+    assert record["maximum_batch_size"] == 2_000
     assert record["budget"] == plan.budget.record()
-    line = plan.describe(pool_module.DECEMBER_SSI_RUN)
+    line = plan.describe()
     assert line.startswith(
         "The December SSI run: 177 household batches on up to 12 pool workers"
     )
+    assert "This process's footprint 20.00 GiB and 1.00 GiB for its results" in line
     assert "batches of up to 2,000 households" in line
+
+
+def _formula_before_the_planner(
+    environment, *, footprint, batches, batch, memory, cores
+):
+    """The input runs' worker formula as it stood before tracker task 2.6 · 5
+    moved it onto the planner (``plan_input_run_workers`` on main at merge
+    commit 402c3587d), copied here: the mode, workers and each worker's
+    cap."""
+    value = environment.get(VARIABLE, "")
+    requested = (
+        None if value in ("", "auto") else "serial" if value == "serial" else int(value)
+    )
+    budget = host_resources.resource_budget(
+        environment, total_memory_bytes=memory, usable_cores=cores
+    )
+    per_worker = 6 * GIB if batch is not None and 0 < batch <= 2_000 else 8 * GIB
+    room = None if footprint is None else budget.memory_budget_bytes - footprint - GIB
+    if requested == "serial" or batches == 1:
+        return ("serial", None, None)
+    if requested is None:
+        if room is None or room // per_worker < 1:
+            return ("serial", None, None)
+        workers = min(max(1, budget.cores - 1), room // per_worker, batches)
+    else:
+        workers = min(requested, batches)
+    return ("pooled", workers, max(per_worker, max(room or 0, 0) // workers))
+
+
+def test_with_no_measurement_the_plan_is_the_formula_s_before_it() -> None:
+    """While the cost model holds no pooled reading for a run, its workers,
+    caps and fallback to the build process are the formula's before the
+    planner (Anthony, 9 December 2026)."""
+    compared = 0
+    for memory, cores, footprint, batches, batch, setting in itertools.product(
+        (16 * GIB, 24 * GIB, int(31.3 * GIB), 48 * GIB, 128 * GIB),
+        (1, 2, 10, 16, 18),
+        (None, 2 * GIB, 14 * GIB, 40 * GIB),
+        (1, 3, NATIONAL_BATCHES),
+        (None, 0, 1, 2_000, 2_001, 5_000),
+        ("", "auto", "serial", "1", "4", "20"),
+    ):
+        environment = {VARIABLE: setting}
+        plan = _plan(
+            environment,
+            memory=memory,
+            cores=cores,
+            footprint=footprint,
+            batches=batches,
+            batch=batch,
+        )
+        expected = _formula_before_the_planner(
+            environment,
+            footprint=footprint,
+            batches=batches,
+            batch=batch,
+            memory=memory,
+            cores=cores,
+        )
+        assert (
+            "serial" if plan.serial else "pooled",
+            plan.workers,
+            plan.memory_cap_bytes,
+        ) == expected, (memory, cores, footprint, batches, batch, setting)
+        assert plan.max_units_ahead is None
+        compared += 1
+    assert compared == 5 * 5 * 4 * 3 * 6 * 6
 
 
 def test_input_run_units_check_their_fields_and_name_their_batch() -> None:

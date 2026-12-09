@@ -731,6 +731,255 @@ def test_a_pooled_plan_whose_pool_never_started_gives_no_pool_reading() -> None:
     }
 
 
+def _pool_report(peak: int | None) -> dict[str, object]:
+    """A pool's report (``pool_report_record``) whose workers reached
+    ``peak``."""
+    return {
+        "worker_starts": 9,
+        "units_completed": 11,
+        "failed_attempts": [],
+        "max_live_workers": 9,
+        "peak_worker_memory_bytes": peak,
+        "workers_stopped_over_cap": 0,
+    }
+
+
+def _stage_start_plan(
+    stage: str, mode: str = "pooled", batch_size: int | None = 2_000
+) -> dict[str, object]:
+    return {
+        "stage": stage,
+        "mode": mode,
+        "chosen_by": "planner",
+        "workers": None if mode == "serial" else 9,
+        "maximum_batch_size": batch_size,
+    }
+
+
+def _stage_start_pool_events(*, batch_size: int | None = 2_000) -> _Events:
+    """A release build whose December SSI run, target compilation and
+    December SSI rerun after calibration ran pooled: each reports its plan
+    when it starts and its plan and pool report once its pool has closed, as
+    progress within its telemetry stage, and each stage sends the build's
+    figures when it ends."""
+    compilation = _stage_start_plan("pooled_target_compilation", batch_size=batch_size)
+    ssi = _stage_start_plan("december_ssi_amounts", batch_size=batch_size)
+    return (
+        _Events()
+        .stage("ssi_take_up", "started", 0)
+        .stage(
+            "ssi_take_up",
+            "progress",
+            10,
+            input_run_workers={"december_ssi_amounts": {"plan": ssi}},
+        )
+        .stage(
+            "ssi_take_up",
+            "progress",
+            90,
+            input_run_workers={
+                "december_ssi_amounts": {"plan": ssi, "pool": _pool_report(4 * GIB)}
+            },
+        )
+        .stage(
+            "ssi_take_up",
+            "completed",
+            100,
+            **_figures(
+                tree=60 * GIB,
+                main=22 * GIB,
+                child=5 * GIB,
+                cpu_user=1_000.0,
+                cpu_system=10.0,
+                wall=100.0,
+            ),
+        )
+        .stage("target_compilation", "started", 100)
+        .stage(
+            "target_compilation",
+            "progress",
+            110,
+            target_compilation_workers={"plan": compilation},
+        )
+        .stage(
+            "target_compilation",
+            "progress",
+            290,
+            target_compilation_workers={
+                "plan": compilation,
+                "units": {"base": 177, "reform": 46, "reform_unit_batches": 8},
+                "pool": _pool_report(6 * GIB),
+            },
+        )
+        .stage(
+            "target_compilation",
+            "completed",
+            300,
+            **_figures(
+                tree=80 * GIB,
+                main=40 * GIB,
+                child=7 * GIB,
+                cpu_user=9_000.0,
+                cpu_system=50.0,
+                wall=200.0,
+            ),
+        )
+        .stage("take_up_final_diagnostics", "started", 300)
+        .stage(
+            "take_up_final_diagnostics",
+            "progress",
+            390,
+            input_run_workers={
+                "december_ssi_amounts_after_calibration": {
+                    "plan": ssi,
+                    "pool": _pool_report(int(4.5 * GIB)),
+                }
+            },
+        )
+        .stage(
+            "take_up_final_diagnostics",
+            "completed",
+            400,
+            **_figures(
+                tree=50 * GIB,
+                main=25 * GIB,
+                child=5 * GIB,
+                cpu_user=800.0,
+                cpu_system=10.0,
+                wall=100.0,
+            ),
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    ("batch_size", "band"), [(2_000, SMALL_BATCHES), (5_000, LARGE_BATCHES)]
+)
+def test_a_pooled_compilation_and_input_run_give_their_pools_readings(
+    batch_size, band
+) -> None:
+    """Tracker task 2.6 · 5 (Anthony, 9 December 2026): the pool's entry
+    takes the build process's peak from the figures its telemetry stage sent
+    when it ended, and one worker's peak from the pool's own report. The
+    stage holds other work besides the pool, so no CPU or wall seconds are
+    read for the pool. A run's rerun after calibration is the same run's
+    pool: one reading of the larger figures."""
+    result = readings_from_run(
+        _run(
+            _stage_start_pool_events(batch_size=batch_size),
+            resource_plan=FULL_RELEASE_PLAN,
+        )
+    )
+    compilation = _only(result.readings, "pooled_target_compilation")
+    assert compilation.pooled
+    assert compilation.key == StageKey(
+        pipeline="us_fiscal_refresh",
+        run_kind="release",
+        stage="pooled_target_compilation",
+        sample_fraction=1.0,
+        batch_band=band,
+    )
+    reading = compilation.reading
+    assert (
+        reading.main_process_peak.bytes,
+        reading.main_process_peak.measure,
+        reading.main_process_peak.source,
+    ) == (40 * GIB, "footprint", "stage_end_figures")
+    assert (
+        reading.worker_peak.bytes,
+        reading.worker_peak.measure,
+        reading.worker_peak.source,
+    ) == (6 * GIB, "footprint", "pool_report")
+    assert reading.tree_peak.bytes == 80 * GIB
+    assert reading.cpu_seconds is None
+    assert reading.wall_seconds is None
+    assert reading.batch_size == batch_size
+    assert reading.stage_ended_at == _at(300)
+    ssi = _only(result.readings, "december_ssi_amounts")
+    assert ssi.pooled
+    assert ssi.key.batch_band == band
+    assert ssi.reading.main_process_peak.bytes == 25 * GIB
+    assert ssi.reading.worker_peak.bytes == int(4.5 * GIB)
+    assert ssi.reading.tree_peak.bytes == 60 * GIB
+    assert ssi.reading.stage_ended_at == _at(400)
+    # Each telemetry stage is read on its own too.
+    for stage in ("ssi_take_up", "target_compilation", "take_up_final_diagnostics"):
+        assert not _only(result.readings, stage).pooled
+    assert "december_ssi_amounts_after_calibration" not in {
+        keyed.key.stage for keyed in result.readings
+    }
+
+
+def test_a_pool_that_reported_no_worker_peak_or_did_not_end_gives_no_reading() -> None:
+    """Only a pool whose report reached telemetry, with a worker's peak, in
+    a stage that completed gives a reading; a plan that ran in the build
+    process gives none."""
+    serial = _stage_start_plan("snap_eligibility", mode="serial")
+    pooled = _stage_start_plan("medicaid_eligibility")
+    events = (
+        _Events()
+        .stage("snap_state_take_up", "started", 0)
+        .stage(
+            "snap_state_take_up",
+            "progress",
+            10,
+            input_run_workers={"snap_eligibility": {"plan": serial, "pool": None}},
+        )
+        .stage("snap_state_take_up", "completed", 100)
+        .stage("medicaid_take_up", "started", 100)
+        .stage(
+            "medicaid_take_up",
+            "progress",
+            150,
+            input_run_workers={
+                "medicaid_eligibility": {"plan": pooled, "pool": _pool_report(None)}
+            },
+        )
+        .stage("medicaid_take_up", "completed", 200)
+        .stage("source_inputs", "started", 200)
+        .stage(
+            "source_inputs",
+            "progress",
+            250,
+            input_run_workers={
+                "aca_source_inputs": {
+                    "plan": _stage_start_plan("aca_source_inputs"),
+                    "pool": _pool_report(4 * GIB),
+                }
+            },
+        )
+        .stage("source_inputs", "failed", 260)
+        .stage("other_health_insurance_inputs", "started", 300)
+        .stage(
+            "other_health_insurance_inputs",
+            "progress",
+            310,
+            input_run_workers={
+                "not_an_input_run": {
+                    "plan": _stage_start_plan("not_an_input_run"),
+                    "pool": _pool_report(4 * GIB),
+                }
+            },
+        )
+        .stage("other_health_insurance_inputs", "completed", 400)
+    )
+    result = readings_from_run(_run(events, resource_plan=FULL_RELEASE_PLAN))
+    assert {keyed.key.stage for keyed in result.readings} == {
+        "snap_state_take_up",
+        "medicaid_take_up",
+        "other_health_insurance_inputs",
+    }
+    # A certification run's report is not a release build's pool.
+    certification = readings_from_run(
+        _run(
+            _stage_start_pool_events(),
+            run_kind="certification",
+            resource_plan=FULL_RELEASE_PLAN,
+        )
+    )
+    assert not any(keyed.pooled for keyed in certification.readings)
+
+
 def test_a_run_with_a_household_limit_is_skipped() -> None:
     """A smoke run capped at a number of households (the base's
     --asec-max-households, the ACS staging's --max-households) is not a
