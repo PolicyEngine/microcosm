@@ -134,6 +134,9 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # their shape and nonzero count once the release no longer needs
         # their entries.
         "microcosm.calibrate.dropped_matrix",
+        # microcosm.calibrate.solve imports stored_rows, whose compiler
+        # calibrate calls for target rows stored before calibration.
+        "microcosm.calibrate.stored_rows",
         "microcosm.diagnostics.catalogs",
         # microcosm#1490: microcosm.fit exports its categorical classifier,
         # held-out scores and keyed donors, so a binding that imports the
@@ -201,6 +204,9 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         "microcosm.data.loader",
         "microcosm.data.registry",
         "microcosm.data.release",
+        # Tracker task 7b · 6: the contract checks the shared certification
+        # record with the module that composes it.
+        "microcosm.data.release_certification",
         "microcosm.data.releases_record",
         "microcosm.data.source_enrichment",
         "microcosm.data.stored_inputs",

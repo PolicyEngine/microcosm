@@ -1,7 +1,7 @@
 {
   "version": 2,
   "country": "be",
-  "policy": "Declaration-only intended Belgian gate posture. Belgium has no incumbent dataset, so incumbent-comparison gates (parity, export_surface, target_surface) are not selected. National and NUTS1 references are declared release-blocking and commune-grain references diagnostic, but this schema change does not wire target-profile tiers or roles into runtime gates. External-oracle implementation (EUROMOD-BE baselines and Federal Planning Bureau reform scores) remains separate work in #264 and is not implemented here.",
+  "policy": "Declaration-only intended Belgian gate posture while transport is inactive. Belgium has no incumbent dataset, so incumbent-comparison gates (parity, export_surface, target_surface) are not selected. National and NUTS1 references are declared release-blocking and commune-grain references diagnostic. The target-profile tiers remain unwired. BE-MC6 fit tolerances remain proposals where already declared. External-oracle implementation (EUROMOD-BE baselines and Federal Planning Bureau reform scores) remains separate work in #264 and is not implemented here.",
   "phases": [
     "terminal"
   ],
@@ -61,7 +61,7 @@
         "allow_engine_optional": false
       },
       "evidence_absent_blocks": true,
-      "notes": "Authenticate the exact Build P donor artifact and close every declared Frame/Axiom input. A missing substantive root input of any module bound in axiom_rules_bindings.json is a build failure, never an engine default. allow_engine_optional is false: an engine default never closes an input here, and the gate names every engine-optional input it finds. The gate has no evidence before PR 4b: it reads the artifacts of a graph's closure node and donor receipt node, and Belgium has no transport graph yet. evidence_absent_blocks makes that absence block in every posture (docs/gate-battery-contract.md). Until then packages/microcosm-build/tests/engine_free/shared/test_be_axiom_input_closure.py runs the closure's partition on the committed surface."
+      "notes": "Authenticate the exact Build P donor artifact and close every declared Frame/Axiom input. With allow_engine_optional false, an engine default cannot close an input. This gate reads the donor receipt and the closure artifact. The skeleton has donor receipt evidence. Closure evidence arrives with PR 4b. Until then test_be_axiom_input_closure.py checks the closure declarations."
     },
     {
       "id": "demographics_vs_statbel",
@@ -138,6 +138,124 @@
         }
       },
       "notes": "Broad release-blocking band against the NBB household-sector anchor \u2014 a levels sanity check, not a calibration target (the populace#212 lesson)."
+    },
+    {
+      "id": "calibration_reference_inventory",
+      "gate": "calibration_reference_coverage",
+      "phase": "terminal",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "evidence_absent_blocks": true,
+      "notes": "Every active calibration reference must enter the compiled problem. The skeleton reads the 18 proposed BE-MC6 Statbel demography cells."
+    },
+    {
+      "id": "calibration_weights_audit",
+      "gate": "weights_audit",
+      "phase": "terminal",
+      "criticality": "release_blocking",
+      "parameters": {
+        "maximum_relative_mass_change": 0.025
+      },
+      "evidence_absent_blocks": true,
+      "notes": "METHOD-CARD-BE row BE-MC11, adopted under d1902, limits design-to-calibrated person mass change to 0.025. The limit was sized against BE-MC6's proposed 2% demography tolerance. The assigned household weight remains the common weight vector."
+    },
+    {
+      "id": "donor_support_bounds",
+      "gate": "support",
+      "phase": "terminal",
+      "criticality": "release_blocking",
+      "parameters": {
+        "structural_columns": [
+          {
+            "entity": "household",
+            "column": "be_atomic_area",
+            "reason": "BE-MC12 assigns a commune to each household."
+          },
+          {
+            "entity": "household",
+            "column": "be_area_system",
+            "reason": "The household assignment records the adopted BE-MC12 geography system."
+          },
+          {
+            "entity": "household",
+            "column": "be_area_basis",
+            "reason": "The household assignment records the adopted BE-MC12 draw basis."
+          },
+          {
+            "entity": "household",
+            "column": "commune_nis",
+            "reason": "BE-MC12 assigns geography to households and projects it to persons."
+          },
+          {
+            "entity": "household",
+            "column": "province_nis",
+            "reason": "BE-MC12 assigns geography to households and projects it to persons."
+          },
+          {
+            "entity": "household",
+            "column": "region_nuts1",
+            "reason": "BE-MC12 assigns geography to households and projects it to persons."
+          },
+          {
+            "entity": "household",
+            "column": "community_code",
+            "reason": "BE-MC12 assigns geography to households and projects it to persons."
+          },
+          {
+            "entity": "person",
+            "column": "commune_nis",
+            "reason": "BE-MC12 assigns geography to households and projects it to persons."
+          },
+          {
+            "entity": "person",
+            "column": "province_nis",
+            "reason": "BE-MC12 assigns geography to households and projects it to persons."
+          },
+          {
+            "entity": "person",
+            "column": "region_nuts1",
+            "reason": "BE-MC12 assigns geography to households and projects it to persons."
+          },
+          {
+            "entity": "person",
+            "column": "community_code",
+            "reason": "BE-MC12 assigns geography to households and projects it to persons."
+          },
+          {
+            "entity": "family_benefit_unit",
+            "column": "family_benefit_unit_head_person_id",
+            "reason": "CREATE synthesizes the unit head pointer under the adopted BE-MC7 unit declaration."
+          },
+          {
+            "entity": "household",
+            "column": "source_household_id",
+            "reason": "The donor supplies this household identifier for lineage and source-household weight aggregation."
+          }
+        ]
+      },
+      "evidence_absent_blocks": true,
+      "notes": "Gate reports donor support for the battery slice and the calibration problem's measures. Structural columns carry BE-MC12 destination geography, BE-MC7 unit identity or donor household lineage."
+    },
+    {
+      "id": "weight_effective_sample_size",
+      "gate": "weight_ess",
+      "phase": "terminal",
+      "criticality": "release_blocking",
+      "not_applicable": "awaiting d3517: The minimum source-household effective sample size proposed by METHOD-CARD-BE row BE-MC6 remains open."
+    },
+    {
+      "id": "weight_max_to_median_ratio",
+      "gate": "weight_ratio",
+      "phase": "terminal",
+      "criticality": "release_blocking",
+      "not_applicable": "awaiting d3517: The maximum source-household weight ratio proposed by METHOD-CARD-BE row BE-MC6 remains open."
+    },
+    {
+      "id": "reported_cell_support",
+      "gate": "cell_support",
+      "phase": "terminal",
+      "criticality": "release_blocking",
+      "not_applicable": "awaiting d3517: The cell screens proposed by METHOD-CARD-BE row BE-MC6 remain open, and the graph lacks a producer of reported-cell diagnostics."
     }
   ]
 }

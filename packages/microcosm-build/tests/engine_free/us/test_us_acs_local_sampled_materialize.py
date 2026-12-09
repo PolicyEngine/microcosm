@@ -398,19 +398,16 @@ def _run_materialize(
             str(fraction),
         ]
     )
-    surface = SimpleNamespace(
-        registry=TargetRegistry(list(_SPECS), country="us"),
-        ri_substitutions=[],
-        soi_receipt={},
-        levels_left_out=[],
-    )
+    surface = module.AdminSurface(TargetRegistry(list(_SPECS), country="us"), [], {})
     populations = {
         "state": {6: 3_000.0, 36: 3_000.0},
         "cd": {601: 3_000.0, 3601: 3_000.0},
     }
     monkeypatch.setattr(module, "state_admin_surface", lambda *_a, **_k: surface)
     monkeypatch.setattr(module, "ladder_population", lambda *_a, **_k: populations)
-    monkeypatch.setattr(module, "require_one_label_per_geography", lambda *_a: None)
+    monkeypatch.setattr(
+        module, "require_one_label_per_geography", lambda *_a, **_k: None
+    )
     # The staging summary's receipts of earlier staging steps are not what
     # these tests check.
     for check in (
@@ -422,8 +419,15 @@ def _run_materialize(
         "_require_staging_engine",
     ):
         monkeypatch.setattr(module, check, lambda *_a: None)
+    # microcosm#1720: materialize compiles the feed once for both take-up
+    # stages, and the invented feed is not a ledger feed.
     monkeypatch.setattr(
-        module, "acs_local_ssi_medicaid_take_up_targets", lambda *_a: {}
+        module,
+        "_compiled_fiscal_registry",
+        lambda *_a, **_k: (SimpleNamespace(specs=[]), []),
+    )
+    monkeypatch.setattr(
+        module, "acs_local_ssi_medicaid_take_up_targets", lambda *_a, **_k: {}
     )
 
     def ssi_medicaid_step(frame, *, seed, **_kwargs):
@@ -443,6 +447,18 @@ def _run_materialize(
     monkeypatch.setattr(
         module, "_write_ssi_medicaid_take_up", write_ssi_medicaid_assignment
     )
+    # microcosm#1720: likewise the ACA take-up stage, which follows the SSI
+    # and Medicaid step and hands its frame on unchanged here.
+    monkeypatch.setattr(module, "acs_local_aca_take_up_targets", lambda *_a, **_k: {})
+    monkeypatch.setattr(
+        module,
+        "_with_local_aca_take_up",
+        lambda frame, *, seed, **_k: (
+            frame,
+            {"seed": seed, "assigned_sha256": _frame_digest(frame)},
+        ),
+    )
+    monkeypatch.setattr(module, "_write_aca_take_up", write_ssi_medicaid_assignment)
 
     def materialize_chunked(frame, specs, **_kwargs):
         person = frame.table("person")

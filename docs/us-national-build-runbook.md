@@ -61,7 +61,7 @@ unit on Linux (README, "Running on Linux").
 | ASEC pool (d2603, #1559) | `STORAGE` | `census_cps_2023.h5`, `census_cps_2024.h5`, `census_cps_2025.h5` | The driver's `ASEC_*_SHA` |
 | ASEC person archives | `EDU` | `asecpub24csv.zip`, `asecpub25csv.zip`, `asecpub26csv.zip` | The driver's `ASEC_EDU_*_SHA` |
 | PUF and ACS donors | `STORAGE` | As the published run | Their stages check them. PUF-derived: they stay on the build laptop (M2) |
-| Feed | `FEED`, `FEED_SHA`, `FEED_BYTES` | Build it, see below | `facts_sha256` `2e880fd33d8c6d0d96785552ccb92d4413ec6b0271ebe4bd01363a425c27720c` |
+| Feed | `FEED`, `FEED_SHA`, `FEED_BYTES` | Build it, see below | `facts_sha256` `9a5b1f9652fbef115e416cee9c263f9a0dff205fc7bad51e16758bb9ed29fac2` |
 | Block ladder (F18) | `LADDER`, `LADDER_SHA`, `LADDER_BYTES` | `us_block_ladder_2020.npz`, staged at `policyengine/populace-us-staging` `inputs/us-block-ladder/528085de/` | `528085de8b4a9ba3ba3f25e841158c8f2807e790f00bf084ba5dc4378a7d1217`, 19,098,783 bytes |
 | District crosswalk | `CROSSWALK_SHA` | Packaged in the build commit | `a347303fff3fea145f758488c43cb94355df5a8cb5e512552b2ee3791d2aa233` |
 | SCF 2022 summary extract | `SCF` | `rscfp2022.dta` from the Fed's current `scfp2022s.zip` (in 2025 dollars since 9 October 2026, reissued on 18 November 2026; see below) | `ab53e33ede4fed467016812f2c6dcd767c5b3838d757eca5c2818797590b174a`, 34,487,960 bytes |
@@ -126,7 +126,7 @@ LADDER=<path>/us_block_ladder_2020.npz
 LADDER_SHA=528085de8b4a9ba3ba3f25e841158c8f2807e790f00bf084ba5dc4378a7d1217
 LADDER_BYTES=19098783
 FEED=<path to the feed built above>
-FEED_SHA=2e880fd33d8c6d0d96785552ccb92d4413ec6b0271ebe4bd01363a425c27720c
+FEED_SHA=9a5b1f9652fbef115e416cee9c263f9a0dff205fc7bad51e16758bb9ed29fac2
 FEED_BYTES=<its size in bytes>
 CROSSWALK_SHA=a347303fff3fea145f758488c43cb94355df5a8cb5e512552b2ee3791d2aa233
 MICROCOSM_TELEMETRY_REQUIRED=1
@@ -383,9 +383,12 @@ bash tools/route_a/route_a.sh --certify
   `evidence` with `ROUTE_A_EVIDENCE_FAILURE_OWNERS` for any failure the
   standing register does not own.
 - On the same `RUN_ROOT`, the driver skips the accepted stages, does not hash
-  the raw inputs again, and runs `tools/certify_us_national_build.py` on the
+  the raw inputs again, and runs `tools/certify_build.py` on the
   build. Certification runs the post-export checks (the reform-coverage smoke,
-  reform validation, demographics) on the written H5 and writes the manifests.
+  reform validation, demographics) on the written H5, scores the build against
+  the national release's current build
+  ([the comparison](us-release-build-rule.md#build-then-certify)) and writes
+  the manifests.
   On 19 October these checks took about 48 of the run's 56.5 hours.
 - Then it runs the release-gate preflight on the release manifest and the
   publisher's `--preflight-only` check, and writes the hand-off

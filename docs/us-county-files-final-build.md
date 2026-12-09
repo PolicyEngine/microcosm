@@ -5,8 +5,7 @@ ACS staging (R1), the 2024 county release (R2), then the projection to 2026
 and 2027. It runs on the next US national build as its donor, on
 policyengine-us 2.145.3 (microcosm#1676). The proof of concept (#1660,
 #1647) ran with a temporary setup. None of it is used here: no patched donor,
-no `--allow-default-donor-column`, no `--county-drop-empty-soi-rows`, and a
-published donor manifest.
+no `--allow-default-donor-column`, and a published donor manifest.
 
 The final run starts once the national build is certified and published.
 Before that, the same commands run files-only as a rehearsal (section 5).
@@ -44,7 +43,7 @@ export DONOR_H5=/abs/path/microcosm_us_2024.h5              # the national build
 export DONOR_MANIFEST=/abs/path/release_manifest.json       # its certified release manifest
 export LADDER=/abs/path/us_puma_ladder_2020.npz             # SHA-256 39a2ab2abeab07a88362af7ab2940e0e1d50a297c919e4bbc6fb65bab51147d8
 export FEED=/abs/path/us-chronicle-feed-13294b93/consumer_facts.jsonl
-export FEED_SHA256=2e880fd33d8c6d0d96785552ccb92d4413ec6b0271ebe4bd01363a425c27720c
+export FEED_SHA256=9a5b1f9652fbef115e416cee9c263f9a0dff205fc7bad51e16758bb9ed29fac2
 export COUNTY_FACTS=/abs/path/consumer_facts_us_county_3e9d3a0.jsonl
 export COUNTY_FACTS_SHA256=67b0998aa2ee1aeed6637dab6a846f405246706508074b1c1b5bab7bd98c8bea
 export PYTHONUNBUFFERED=1
@@ -58,7 +57,10 @@ export PYTHONUNBUFFERED=1
   `policyengine/populace-us-staging` dataset at
   `inputs/us-puma-ladder/39a2ab2a/`.
 - The feed is the pin in `us/chronicle_feed.json`: Chronicle
-  `13294b93baf9f18d347312827de2f95e8c14a62d`, 62,268 rows. Build it with
+  `13294b93baf9f18d347312827de2f95e8c14a62d`, 63,084 rows, the Census
+  Vintage 2025 state age groups included (microcosm#1528). A feed built at
+  `13294b93` before them has 62,268 rows and another digest, and materialize
+  refuses it: build it again. Build it with
   `uv run --no-sync python tools/build_us_chronicle_feed.py --chronicle-root
   <a clean Chronicle checkout at 13294b93> --out <dir> --skip-artifact`
   ([the re-pin guide](us-chronicle-feed-repin.md)). `$FEED` is the
@@ -186,7 +188,7 @@ r2() {
     --staging-summary "$RUN/acs_multispine_staging.summary.json" \
     --checkpoint-dir "$RUN/checkpoints" --ladder "$LADDER" \
     --out-h5 "$RUN/populace_us_2024_acs_local.h5" \
-    --families snap,medicaid,soi,ssa --geographies state,cd,county --soi-mode state_county \
+    --families snap,medicaid,soi,age,ssa --geographies state,cd,county --soi-mode state_county \
     --county-column county_fips_2023 --county-holdout-fraction 0.1 \
     --county-holdout-salt acs-local-county-v1 --county-min-support 3 \
     --county-target-loss-cap 10 --county-max-weight-ratio 5 --hh-chunk 20000 --seed 0
@@ -205,12 +207,30 @@ clean && r2 --stage package --out "$RUN/release"
   support, SOI support included (`county_support.json`). On 5 December the
   SSI and Medicaid take-up pre-pass took 3 h 17 min and the engine pass
   4 h 57 min: materialize 8 h 19 min in all, then calibrate 48 min, qa
-  2 h 14 min, finalize 3 min and package 2 min. That build had no SSA rows.
+  2 h 14 min, finalize 3 min and package 2 min. That build had no ACA
+  take-up, state age groups or SSA rows.
+- Before the AGI, after the SSI and Medicaid take-up, materialize draws the
+  ACS tax units' ACA take-up and plan ratio after one more engine pre-pass
+  (time not measured yet) and writes `acs_local_aca_take_up.npz` to the
+  checkpoint (microcosm#1720). Reported subsidized coverage (HIMRKS)
+  anchors take-up, thinned by a keyed draw where a state's anchors exceed
+  its remaining CMS APTC recipient count; as on the donor, the other takers
+  follow each state's CMS 2024 FPL-band mix (microcosm#1905). Its grade in
+  `run_identity.json` is report-only: it never stops the run.
+- `age` in `--families` adds the Census Vintage 2025 state age groups, fifteen
+  in each state and DC, and moves each state's population total to the same
+  estimates; the district and county totals keep their ladder shares of it
+  (microcosm#1528; [the state age groups](us-acs-local-state-age.md)).
 - `ssa` in `--families` adds SSA's state SSI rows to the targets: 51
   recipient counts and 51 payment totals, without the age bands
   (microcosm#1973; [the target sets](us-target-sets.md)). qa records SSI
   recipients and payments against SSA by state, nationally and by age band
   in `spine_qa.json` (`ssa_ssi_comparison`). It records and never refuses.
+  SSA's state recipient counts are about 10% above the recipients the
+  take-up stage assigns, because it assigns 0.38M under 18 against SSA's
+  1.00M. Without SSA's age bands, calibration raises recipients of every age
+  to meet the state counts, so adults should end above SSA's counts for
+  their bands; `ssa_ssi_comparison` records by how much.
 - If the register or the donor's lineage entry is not in the checkout yet,
   commit it after materialize and before calibrate (section 3). The `clean`
   check before calibrate then holds, and calibrate refuses a donor without
@@ -244,8 +264,7 @@ projected years.
 
 ### R2 alone, on an existing staging
 
-R2 can run again on a staging R1 has already written, as microcosm#1973 does
-on the 5 December staging:
+R2 can run again on a staging R1 has already written:
 
 1. Keep that run's folder as it is. Make a new `$RUN` and hard-link or copy
    the staging into it: `acs_multispine_staging.h5` and
@@ -259,27 +278,10 @@ on the 5 December staging:
    `--target-family-loss-multiplier ssa=<value>`, then qa, finalize and
    package: about 3 hours, with no new materialize.
 
-A build made this way on the 5 December staging has these known limits
-(microcosm#1973):
-
-- R1 ran at `5e8944bfa` and R2 at this commit; the staging summary records
-  no commit.
-- R2 reads the feed at Chronicle `13294b93`; the donor national was
-  calibrated on the feed at `41b2fb2`.
-- Public pensions sit in the private-pension columns: the donor national
-  `12693b9db` predates microcosm#1068.
-- The staging has no unmarried-partner flag (microcosm#1844), and the release
-  does not say so: R2 reads that limitation from a staging field the
-  5 December R1 did not write.
-- SSA's state totals are about 10% above the SSI recipients the take-up
-  stage assigns, because it assigns 0.38M recipients under 18 against SSA's
-  1.00M. Without SSA's age rows, calibration raises recipients of every age
-  to meet the state totals, so adults should end above SSA's counts for
-  their bands. qa's `ssa_ssi_comparison` records by how much.
-- 1,946 children under 15 in group quarters are left out: keeping them needs
-  a policyengine-us release that defines `spm_unit_spm_universe_status`.
-- Strike benefits are zero: no respondent in the pinned ASEC files reports
-  them.
+The staging has to come from an R1 with microcosm#1720's staging stages. The
+5 December staging predates them: 14 columns they fill are null on its ACS
+rows, so the reviewed-fill check of step 2 refuses it, as materialize would
+(`NEVER_DEFAULT_FILLED`).
 
 ## 5. The rehearsal, before certification ends (files only)
 

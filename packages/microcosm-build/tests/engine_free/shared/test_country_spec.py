@@ -39,7 +39,7 @@ _TEST_PATHS = paths_for("microcosm-build")
 
 COUNTRY_PACKAGE_ROOT = _TEST_PATHS.package / "src/microcosm/build"
 GOLDEN_ROOT = _TEST_PATHS.tests / "golden"
-GOLDEN_COUNTRIES = ("am", "be", "nz")
+GOLDEN_COUNTRIES = ("am", "be", "ca", "nz")
 FORBIDDEN_TARGET_VALUE_KEYS = {"value", "values", "observed", "observed_value"}
 
 
@@ -56,7 +56,10 @@ def _loaded_spec_summary(country: str) -> dict[str, object]:
             reference.name for reference in spec.target_references
         ],
         "gate_ids": [gate.id for gate in spec.gates.gates],
-        "release": {
+        # Canada's TRANSPORT package (d3930) declares no release contract.
+        "release": None
+        if spec.release_contract is None
+        else {
             "builder": spec.release_contract.builder,
             "artifact_repo": spec.release_contract.artifact_repo,
             "staging_repo": spec.release_contract.staging_repo,
@@ -562,6 +565,13 @@ class TestBelgianPackage:
             "transport_inputs.json",
             "geography_assignment.json",
             "transport_atomic_geography_support.json",
+            "calibration_bindings.json",
+            "calibration_settings.json",
+            "concept_mapping.json",
+            "donor_profile.json",
+            "reference_selection.json",
+            "scenarios.json",
+            "transport_graph.json",
         }
         assert set(spec.resource_hashes) == set(spec.resources) | {
             "country_package.json"
@@ -2001,8 +2011,8 @@ class TestUKGatesManifest:
             "accommodation",
             "region",
         ]
-        # María's ruling of 2026-10-12 (microcosm#1164).
-        assert energy_rake["maximum_relative_deviation"] == 0.035
+        # María's ruling of 2026-12-07 (microcosm#1815); 3.5 % since 2026-10-12.
+        assert energy_rake["maximum_relative_deviation"] == 0.045
         assert energy_rake["convergence_window_sweeps"] == 10
         assert energy_rake["maximum_residual_change_over_window"] == 0.001
 

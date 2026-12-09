@@ -1806,14 +1806,16 @@ def test_target_registry_is_identical_across_artifact_record_counts() -> None:
     # whether the build carries the SCF education-debt columns the FSA
     # family binds (microcosm#1074), and supersede_stale_soi_ptc_with_cms_aca
     # says whether CMS 2024 OEP ACA targets replace stale TY2022 SOI PTC rows
-    # (disabled for ACS local, which excludes cms_aca); both are independent
-    # of artifact scale.
+    # (every build keeps the default since microcosm#1720; microcosm#1994
+    # decides whether the knob stays); both are independent of artifact scale.
     assert set(inspect.signature(compile_us_fiscal_target_registry).parameters) == {
         "facts",
         "target_period",
         "congressional_district_vintage_crosswalk",
         "age_targets",
         "allow_unaged_dollar_targets",
+        # microcosm#1528: a fence on one record-set family, not a scale knob.
+        "state_age_band_targets",
         "student_loan_targets",
         "supersede_stale_soi_ptc_with_cms_aca",
     }
@@ -3422,7 +3424,8 @@ def test_cms_aca_derives_state_outlays_national_rollups_and_drops_stale_soi_ptc(
     """Decision d3800: CMS OEP 2024 state APTC recipients * average monthly APTC * 12
     produces 51 state outlays plus national outlays & recipient rollups sharing
     the state hierarchy category, and drops older TY2022 IRS SOI PTC rows (while
-    ``supersede_stale_soi_ptc_with_cms_aca=False`` preserves them for ACS local)."""
+    ``supersede_stale_soi_ptc_with_cms_aca=False`` preserves them; ACS local
+    passed it until microcosm#1720)."""
     from microcosm.build.us_runtime.fiscal_targets import US_STATE_FIPS_TO_POSTAL
 
     facts = list(packaged_reference_facts())
@@ -3580,7 +3583,8 @@ def test_cms_aca_derives_state_outlays_national_rollups_and_drops_stale_soi_ptc(
     for stale_id in stale_ids:
         assert stale_id not in spelled_source_specs
 
-    # P1-3: ACS local disables supersession so its 102 SOI PTC controls stay intact.
+    # P1-3: with supersession disabled, the SOI PTC controls stay intact. ACS
+    # local passed False until microcosm#1720; no build does now (microcosm#1994).
     local_registry = compile_us_fiscal_target_registry(
         facts,
         target_period=2024,
