@@ -84,8 +84,10 @@ standard library, so importing the builder does not load
 positive count, in an age-sex group with a positive target, gets a target
 that float64 rounds to 0 or below its smallest normal value stops the
 build, naming the year, the group and the cell
-([nested margins](static-aging.md#nested-margins)). A cell the population
-file counts 0 in the year is not refused.
+([nested margins](static-aging.md#nested-margins)), and so does an age-sex
+or marital cell whose frame-anchored target, from positive counts, is 0 or
+below that value ([anchoring](static-aging.md#anchoring)). A cell the
+population file counts 0 in the year is not refused.
 
 Every base person must hold an age and sex cell the population file names:
 a base whose persons hold any other cell stops the build before any year is
@@ -168,8 +170,10 @@ It contains:
   parameter series, demographic targets and achievements, calibration fit, and
   the weight shift from the base weights (KL and chi-square distance, weight
   ratio range, effective sample size, share of households changed and largest
-  cell error, with `unavailable` giving the reason for any null distance or
-  effective sample size); with `--marital-margin`, the marital cells' fit.
+  cell error, with `unavailable` giving the reason for any null distance,
+  effective sample size, weight-ratio statistic or cell error: a value
+  float64 cannot hold is null with its reason, never 0, infinite or NaN);
+  with `--marital-margin`, the marital cells' fit.
   Each receipt also carries:
   - `person_distance`: the KL and chi-square distance of the person-level
     weights from the base, beside Lagrange-dual lower bounds over weights
@@ -186,15 +190,19 @@ It contains:
     projected population, the reason and the value the solver targets it at
     (`solver_target`, at pooling step 0: a year the ladder keeps at a pooled
     step targets the pooled cells instead); a marital row also names its
-    age-sex group and the cells that carry the group's target
-    ([receipts](static-aging.md#receipts)).
+    age-sex group, its share of the group and the cells that carry the
+    group's target. Each row's `unavailable` gives the reason for a null
+    share (one below float64's smallest normal value) and is empty
+    otherwise ([receipts](static-aging.md#receipts)).
   - `zero_source_cells`: cells a positive-weight person holds that the
     population file counts zero in both the base year and the year; each
     keeps the base's count. A held cell the file grows from zero stops the
     build ([anchoring](static-aging.md#anchoring)).
   - `bounds` (raking with the ladder): the rung the year used, its ratio
     bounds, the box built from the cell-growth range, any pooled cells and
-    each attempt.
+    each attempt. A year whose growth range or box float64 cannot hold as
+    0 or a normal number stops the build before any solve, naming the cells
+    ([bounds ladder](static-aging.md#bounds-ladder)).
   - `raking` (raking only): the solve's iterations and its largest relative
     cell error, recomputed over the original cell matrix.
   - `composition` for the base and the projected weights: living-alone and

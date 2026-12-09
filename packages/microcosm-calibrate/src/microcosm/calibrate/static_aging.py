@@ -549,13 +549,20 @@ class WeightShift:
     Attributes:
         kl_distance: ``sum(w log(w / d) - w + d) / sum(d)``, the distance
             raking minimizes (:func:`~microcosm.calibrate.raking.kl_distance`),
-            with the terms near ratio one summed by a series (see
-            :func:`_kl`).
+            with the terms near ratio one summed by a series, and a term
+            whose ratio float64 cannot hold taken from ``log w - log d``
+            (see :func:`_kl`).
         chi_square_distance: ``sum((w - d) ** 2 / d) / sum(d)``
             (:func:`~microcosm.calibrate.chi_square_distance`).
         min_ratio, max_ratio: The smallest and largest ``w / d``.
         p1_ratio, median_ratio, p99_ratio: The 1st, 50th and 99th
-            percentiles of ``w / d`` over records, unweighted.
+            percentiles of ``w / d`` over records, unweighted (numpy's
+            linear interpolation between the two order statistics around
+            each). Each of these five is ``None`` when an order statistic
+            it reads is a ratio float64 cannot hold: past its largest value
+            (a weight more than about ``2 ** 1024`` times its base weight),
+            or a positive weight's ratio below its smallest normal value,
+            where it rounds to 0 or loses digits (:func:`_ratio_statistics`).
         effective_sample_size: Kish's ``(sum w) ** 2 / sum(w ** 2)`` for the
             year's weights.
         base_effective_sample_size: The same for the base-year weights.
@@ -563,26 +570,27 @@ class WeightShift:
             than :data:`CHANGED_RATIO`.
         max_margin_error: The largest ``|achieved - target| / target`` over
             the fitted cells with a positive base-year weighted count and a
-            positive target, or ``None`` when no fit was given.
-        unavailable: Why each ``None`` distance or effective sample size is
-            withheld, keyed by its name (``effective_sample_size_ratio``
-            included). Held as a read-only copy of the mapping given;
-            :meth:`to_dict` writes it as a plain ``dict``, and
-            ``dataclasses.asdict`` cannot convert the record (use
-            :meth:`to_dict`).
+            positive target, or ``None`` when no fit was given (no reason
+            then) or when it is not finite in float64 (with its reason).
+        unavailable: Why each ``None`` distance, effective sample size,
+            ratio statistic or margin error is withheld, keyed by its name
+            (``effective_sample_size_ratio`` included). Held as a read-only
+            copy of the mapping given; :meth:`to_dict` writes it as a plain
+            ``dict``, and ``dataclasses.asdict`` cannot convert the record
+            (use :meth:`to_dict`).
     """
 
     kl_distance: float | None
     chi_square_distance: float | None
-    min_ratio: float
-    max_ratio: float
+    min_ratio: float | None
+    max_ratio: float | None
     effective_sample_size: float | None
     base_effective_sample_size: float | None
     share_changed: float
     max_margin_error: float | None
-    p1_ratio: float
-    median_ratio: float
-    p99_ratio: float
+    p1_ratio: float | None
+    median_ratio: float | None
+    p99_ratio: float | None
     # Left out of the hash (a mappingproxy has none); equality still reads it.
     unavailable: Mapping[str, str] = field(
         default_factory=lambda: MappingProxyType({}), hash=False
@@ -655,7 +663,10 @@ def weight_shift(
     supported = base > 0.0
     if not supported.any():
         raise ValueError("weight_shift needs a positive base weight.")
-    ratio = year[supported] / base[supported]
+    # A weight past about 2 ** 1024 times its base weight overflows the
+    # ratio; _ratio_statistics withholds what that reaches.
+    with np.errstate(over="ignore", under="ignore"):
+        ratio = year[supported] / base[supported]
     errors = []
     for fit in fits:
         missing = sorted({"base", "target", "achieved"} - set(fit.columns))
@@ -665,8 +676,19 @@ def weight_shift(
         if rows.any():
             target = fit.loc[rows, "target"].to_numpy(dtype=np.float64)
             achieved = fit.loc[rows, "achieved"].to_numpy(dtype=np.float64)
-            errors.append(float(np.max(np.abs(achieved - target) / target)))
+            # Checked below: an error past float64's largest value is withheld.
+            with np.errstate(over="ignore", invalid="ignore"):
+                errors.append(float(np.max(np.abs(achieved - target) / target)))
     kl, chi, unavailable = _distances(year, base)
+    statistics, ratio_reasons = _ratio_statistics(year[supported], base[supported])
+    unavailable.update(ratio_reasons)
+    max_margin_error = max(errors) if errors else None
+    if errors and not all(math.isfinite(error) for error in errors):
+        max_margin_error = None
+        unavailable["max_margin_error"] = (
+            "not finite in float64: a cell's achieved count, or its error "
+            "relative to its target, is past float64's largest value"
+        )
     year_ess, year_reason = _effective_sample_size(year)
     base_ess, base_reason = _effective_sample_size(base)
     for name, reason in (
@@ -682,17 +704,98 @@ def weight_shift(
     return WeightShift(
         kl_distance=kl,
         chi_square_distance=chi,
-        min_ratio=float(ratio.min()),
-        max_ratio=float(ratio.max()),
+        min_ratio=statistics["min_ratio"],
+        max_ratio=statistics["max_ratio"],
         effective_sample_size=year_ess,
         base_effective_sample_size=base_ess,
+        # An overflowed ratio (inf) or one rounded to 0 moved from 1 too.
         share_changed=float(np.mean(np.abs(ratio - 1.0) > CHANGED_RATIO)),
-        max_margin_error=max(errors) if errors else None,
-        p1_ratio=float(np.quantile(ratio, 0.01)),
-        median_ratio=float(np.quantile(ratio, 0.5)),
-        p99_ratio=float(np.quantile(ratio, 0.99)),
+        max_margin_error=max_margin_error,
+        p1_ratio=statistics["p1_ratio"],
+        median_ratio=statistics["median_ratio"],
+        p99_ratio=statistics["p99_ratio"],
         unavailable=unavailable,
     )
+
+
+#: Each :class:`WeightShift` ratio statistic and the quantile it takes.
+_RATIO_QUANTILES = (
+    ("min_ratio", 0.0),
+    ("p1_ratio", 0.01),
+    ("median_ratio", 0.5),
+    ("p99_ratio", 0.99),
+    ("max_ratio", 1.0),
+)
+
+
+def _ratio_statistics(
+    weights: np.ndarray, base: np.ndarray
+) -> tuple[dict[str, float | None], dict[str, str]]:
+    """The weight-ratio statistics of :class:`WeightShift`, and why any is
+    withheld.
+
+    ``weights`` and ``base`` are aligned, finite and non-negative, and every
+    ``base`` value is positive. The ratios are ``weights / base``. A ratio
+    float64 cannot hold is one past its largest value (``inf``: a weight
+    more than about ``2 ** 1024`` times its base weight) or a positive
+    weight's ratio below its smallest normal value, where it rounds to 0 or
+    loses digits; a zero weight's ratio is exactly 0. A statistic is taken
+    as before (``min``, ``max`` or ``np.quantile``'s linear interpolation)
+    when every order statistic it reads holds a ratio float64 can hold, and
+    is otherwise ``None`` with its reason: interpolating with ``inf`` gives
+    ``inf`` or ``NaN``, and a rounded-away ratio would be reported as 0.
+
+    Rounding keeps the ratios' order, so the order statistics are ranked by
+    the computed ratio, a zero weight's exact 0 before a positive weight's
+    ratio rounded to 0. ``np.quantile`` at ``q`` reads ranks ``floor(v)``
+    and ``floor(v) + 1`` for ``v = (n - 1) q``, or rank ``n - 1`` alone
+    when ``v >= n - 1`` (numpy 2's ``_get_indexes``).
+    """
+    with np.errstate(over="ignore", under="ignore"):
+        ratio = weights / base
+    overflowed = ~np.isfinite(ratio)
+    rounded = (weights > 0.0) & (ratio < _TINY)
+    lost = overflowed | rounded
+    order = np.lexsort((weights > 0.0, ratio))
+    count = ratio.size
+    values: dict[str, float | None] = {}
+    unavailable: dict[str, str] = {}
+    for name, quantile in _RATIO_QUANTILES:
+        if name == "min_ratio":
+            ranks = [0]
+        elif name == "max_ratio":
+            ranks = [count - 1]
+        else:
+            virtual = (count - 1) * quantile
+            first = math.floor(virtual)
+            ranks = [count - 1] if virtual >= count - 1 else [first, first + 1]
+        read = order[ranks]
+        if not lost[read].any():
+            if name == "min_ratio":
+                values[name] = float(ratio.min())
+            elif name == "max_ratio":
+                values[name] = float(ratio.max())
+            else:
+                values[name] = float(np.quantile(ratio, quantile))
+            continue
+        kinds = []
+        if overflowed[read].any():
+            kinds.append(
+                "past float64's largest value (a weight more than about "
+                "2 ** 1024 times its base weight)"
+            )
+        if rounded[read].any():
+            kinds.append(
+                "below float64's smallest normal value for a positive weight "
+                "(less than about 2 ** -1022 times its base weight), where it "
+                "rounds to 0 or loses digits"
+            )
+        values[name] = None
+        unavailable[name] = (
+            "withheld: it reads a weight ratio float64 cannot hold, "
+            f"{' and '.join(kinds)}"
+        )
+    return values, unavailable
 
 
 def _sum_exponent(values: np.ndarray) -> int:
@@ -717,6 +820,77 @@ def _rounded_sum(values: np.ndarray) -> float:
         return math.fsum(values.tolist())
     except OverflowError:
         return math.inf
+
+
+def _product_quotient(
+    factor: np.ndarray, numerator: np.ndarray, denominator: np.ndarray
+) -> np.ndarray:
+    """``factor * (numerator / denominator)`` for positive, finite, aligned
+    arrays, with no intermediate over- or underflow.
+
+    Each value is split into its mantissa in ``[0.5, 1)`` and its power of
+    two (:func:`numpy.frexp`, exact on subnormals too), the mantissas are
+    combined in the same order and with the same two roundings as the
+    direct form, and the powers of two are added once, at the end
+    (:func:`numpy.ldexp`). Where the direct form's quotient and product are
+    normal numbers the two agree bit for bit; where the quotient alone
+    over- or underflows (``1e100 * (1e-150 / 1e200)``: the quotient
+    ``1e-350`` rounds to 0, the result is ``1e-250``) this one is still the
+    correctly scaled product. A result past float64's largest value is
+    ``inf``, and one below its smallest normal value rounds to a subnormal
+    or 0: callers refuse both.
+    """
+    factor_mantissa, factor_exponent = np.frexp(factor)
+    numerator_mantissa, numerator_exponent = np.frexp(numerator)
+    denominator_mantissa, denominator_exponent = np.frexp(denominator)
+    with np.errstate(over="ignore", under="ignore"):
+        return np.ldexp(
+            factor_mantissa * (numerator_mantissa / denominator_mantissa),
+            factor_exponent + numerator_exponent - denominator_exponent,
+        )
+
+
+def _share(
+    part: np.ndarray, whole: np.ndarray, denominator: float | None = None
+) -> tuple[float | None, str | None]:
+    """``sum(part) / sum(whole)`` for finite, non-negative ``part`` and
+    ``whole``, ``part`` a part of ``whole``, and why it is withheld.
+
+    The direct quotient of the two sums (``denominator``, when given, is the
+    caller's own sum of ``whole``) is kept wherever both sums are finite,
+    so on any ordinary counts the share is the direct one bit for bit. When
+    a sum is past float64's largest value (two counts of ``1e308`` each sum
+    to ``inf``, which put each one's share at 0), each sum is taken with its
+    values scaled by the power of two that brings it into ``[0.5, 1)``
+    (:func:`_sum_exponent`) and the quotient scaled back: two counts of
+    ``1e308`` are half each. The share is 0 when ``part`` holds no positive
+    value or ``whole`` sums to 0, and ``None``, with the reason, when it is
+    positive but below float64's smallest normal value, where it rounds to
+    0 or loses digits.
+    """
+    part = np.asarray(part, dtype=np.float64)
+    whole = np.asarray(whole, dtype=np.float64)
+    if not (part > 0.0).any() or not (whole > 0.0).any():
+        return 0.0, None
+    with np.errstate(over="ignore", under="ignore"):
+        numerator = float(part.sum())
+        if denominator is None:
+            denominator = float(whole.sum())
+        if math.isfinite(numerator) and math.isfinite(denominator):
+            share = numerator / denominator
+        else:
+            part_exponent = _sum_exponent(part)
+            whole_exponent = _sum_exponent(whole)
+            scaled = float(np.ldexp(part, part_exponent).sum()) / float(
+                np.ldexp(whole, whole_exponent).sum()
+            )
+            share = float(np.ldexp(scaled, whole_exponent - part_exponent))
+    if share >= _TINY and math.isfinite(share):
+        return share, None
+    return None, (
+        "withheld: positive, but below float64's smallest normal value "
+        f"({_TINY:.6g}), where it rounds to 0 or loses digits"
+    )
 
 
 def _distances(
@@ -855,15 +1029,30 @@ def _kl(weights: np.ndarray, anchor: np.ndarray) -> float:
     and ``u = (w - d) / d`` rounds once, so the term is good to a few units
     in the last place. Other terms keep the direct form, whose relative
     error there is under about ``15 eps`` (largest near ``u = 1 / 2``), and
-    are the direct form's bit for bit. Callers check the inputs (finite,
-    non-negative, aligned, a positive ``sum(d)``, no positive ``w`` where
-    ``d`` is 0) and rescale them.
+    are the direct form's bit for bit, except a positive ``w`` whose ratio
+    ``w / d`` float64 cannot hold as a normal number: past its largest
+    value, the ratio is ``inf`` and so is the direct term, though ``w log w
+    - w log d`` is finite (``w = 1``, ``d = 1e-309``: about ``710.5``);
+    below its smallest normal value, the ratio rounds to 0 (a ``-inf``
+    term) or loses digits. Those terms are ``w (log w - log d) - w + d``,
+    each logarithm of a float64 value good to an ulp. Callers check the
+    inputs (finite, non-negative, aligned, a positive ``sum(d)``, no
+    positive ``w`` where ``d`` is 0) and rescale them.
     """
     supported = anchor > 0.0
     w, d = weights[supported], anchor[supported]
-    terms = special.xlogy(w, w / d) - w + d
+    with np.errstate(over="ignore", under="ignore", divide="ignore"):
+        quotient = w / d
+        terms = special.xlogy(w, quotient) - w + d
+        unheld = (w > 0.0) & ~(np.isfinite(quotient) & (quotient >= _TINY))
+        if unheld.any():
+            w_unheld, d_unheld = w[unheld], d[unheld]
+            terms[unheld] = (
+                w_unheld * (np.log(w_unheld) - np.log(d_unheld)) - w_unheld + d_unheld
+            )
     residual = w - d
-    ratio = residual / d
+    with np.errstate(over="ignore"):
+        ratio = residual / d
     near = np.abs(ratio) <= _KL_SERIES_RADIUS
     if near.any():
         u = ratio[near]
@@ -915,7 +1104,9 @@ class BoundsRung:
             unbounded).
         box: The year's box ``(L, U)``.
         growth_range: The smallest and largest target-to-base ratio over the
-            year's targeted demographic cells.
+            year's targeted demographic cells. Both, and the box, are 0 or
+            finite normal numbers: a year whose range or box float64 cannot
+            hold that way is refused before any pooling (``_growth_range``).
         pooled: The pooled cells' labels at the kept step (empty below rung
             5).
         attempts: Every solve tried, in order, with its outcome.
@@ -975,8 +1166,11 @@ class PersonDistance:
             proven infeasible, since no weights at a finite distance meet
             it), no finite linear-calibration multiplier is found
             (chi-square; numerically unavailable), the bound is not finite
-            in float64, or (KL only) a cell's target is zero, since KL
-            weights stay positive.
+            in float64, or (KL only) a cell's target is zero, since the
+            diagnostic solver behind the KL bound (unbounded person-level
+            raking) requires strictly positive targets. The KL distance to
+            weights meeting a zero target can be finite (a base weight of 1
+            moved to 0 adds 1), so the bound is withheld, not infinite.
         bound_tolerance: ``tau``, the relative cell error the bounds allow.
         unavailable_bounds: Why each ``None`` bound is unavailable, keyed by
             its attribute name (``"kl_lower_bound"`` or
@@ -1060,10 +1254,12 @@ class UncoveredPersons:
             the sum is past float64's largest value or the weights are not
             all finite and non-negative.
         base_share, share: Those counts as a share of the weighted person
-            total at the same weights, taken with the weights scaled by a
-            power of two so the total cannot overflow; 0 when no person has
-            a positive weight, and ``None`` when the weights are not all
-            finite and non-negative.
+            total at the same weights (:func:`_share`: the direct quotient,
+            or, when a sum is past float64's largest value, each sum scaled
+            by a power of two); 0 when no person has a positive weight, and
+            ``None`` when the weights are not all finite and non-negative or
+            the share is positive but below float64's smallest normal
+            value, where it rounds to 0 or loses digits.
         unavailable: Why each ``None`` value is withheld, keyed by its
             attribute name; held and written as in :class:`PersonDistance`.
     """
@@ -1131,14 +1327,12 @@ def _uncovered_persons(
         else:
             values[count_name] = None
             unavailable[count_name] = "past float64's largest value"
-        if not (weights > 0.0).any():
-            values[share_name] = 0.0
-            continue
-        # The power of two brings the total into [0.5, 1), so neither sum
-        # overflows; a weight it rounds to 0 is below 2**-1074 of the total.
-        with np.errstate(under="ignore"):
-            scaled = np.ldexp(weights, _sum_exponent(weights))
-        values[share_name] = float(scaled[uncovered].sum() / scaled.sum())
+        # 0 when no person has a positive weight; past float64's largest
+        # value, each sum is scaled by its own power of two (_share).
+        share, reason = _share(weights[uncovered], weights)
+        values[share_name] = share
+        if reason is not None:
+            unavailable[share_name] = reason
     return UncoveredPersons(
         persons=int((uncovered & (np.asarray(base_weights) > 0.0)).sum()),
         base_count=values["base_count"],
@@ -1192,7 +1386,14 @@ class YearProjection:
             also names its ``parent`` group, its ``parent_share`` of that
             group's projected count, the group's ``parent_target`` and the
             cells that carry that target (``carried_by``); those four are
-            ``None`` on a demographic row.
+            ``None`` on a demographic row. Each share is the direct
+            quotient, taken without overflow when a projected total is past
+            float64's largest value (two counts of ``1e308`` are half each),
+            or ``None`` when it is positive but below float64's smallest
+            normal value; every row's ``unavailable`` maps a withheld
+            share's name (``share`` or ``parent_share``) to the reason, and
+            is empty otherwise. ``share`` is float64 unless a share is
+            withheld.
         zero_source_cells: The supported cells whose projection counts
             zero in both the base year and this year, under
             ``anchor="frame"``. Their growth is taken as 1, so each keeps
@@ -1452,9 +1653,17 @@ def static_aging(
             under
             ``anchor="frame"``, a supported cell (demographic or nested)
             grows from a zero base-year projection count to a positive one,
-            or its growth or target is not finite (a subnormal base-year
-            projection count overflows the growth). Each growth error names
-            the cell and the year.
+            its target is not finite (a subnormal base-year projection count
+            can give a growth and target past float64's largest value), or,
+            though its frame count and both projection counts are positive,
+            its target is 0 or below float64's smallest normal value (a
+            growth that merely over- or underflows on the way to a normal
+            target is taken without that rounding instead). Under the
+            ladder it also raises when the cells' growth range, or the box
+            around it, is past float64's largest value or below its
+            smallest normal value, and when a pooled cell's targets sum past
+            float64's largest value. Each names the cells and the year, and
+            all but the pooled sum are raised before any pooling.
     """
     if anchor not in ("frame", "projection"):
         raise ValueError(f"anchor must be 'frame' or 'projection', got {anchor!r}.")
@@ -1774,7 +1983,9 @@ def static_aging(
                 max_iterations=iterations,
                 distance_scale=distance_scale,
                 distance_form=distance_form,
-                growth_range=_growth_range(cell_counts, base_counts, target_counts),
+                growth_range=_growth_range(
+                    cell_counts, base_counts, target_counts, labels, year=year
+                ),
             )
         elif method == RAKING:
             kept = problem(0)
@@ -1969,8 +2180,17 @@ def _year_problem(
     for label, group, counts, mask in zip(
         cells.labels, cells.members, cells.counts, cells.masks, strict=True
     ):
-        value = float(target_counts[list(group)].sum())
-        base = float(base_counts[list(group)].sum())
+        # Each cell's target is finite; a pooled cell's sum of them can
+        # overflow, checked here so the refusal names the cell and the year.
+        with np.errstate(over="ignore"):
+            value = float(target_counts[list(group)].sum())
+            base = float(base_counts[list(group)].sum())
+        if not math.isfinite(value):
+            raise ValueError(
+                f"{year}: pooling step {level} pools cells into {label}, whose "
+                "targets sum past float64's largest value, so the pooled cell "
+                "has no target float64 can hold. Check the cells' targets."
+            )
         if counts.sum() == 0:
             continue  # no record supports this cell; it cannot be targeted
         if method == RAKING and base == 0.0 and value == 0.0:
@@ -2070,13 +2290,29 @@ def _anchored_counts(
 
     An unsupported cell's target is 0 and never takes a growth, which could
     be infinite (0 times an infinite growth is NaN). Run :func:`_zero_source`
-    first: a cell with a zero base-year projection count takes growth 1. A
-    supported cell whose growth or target is not finite, as when a subnormal
-    base-year projection count overflows the ratio, raises, naming the cells
-    and the year.
+    first: a cell with a zero base-year projection count takes growth 1.
+
+    The target is ``base * (projected / base_projection)``, the direct form, on
+    every cell whose growth and target are normal numbers. A supported cell
+    whose three counts are positive has a positive target in exact
+    arithmetic, but either step can over- or underflow though the target
+    itself is a normal number: a frame count of ``1e100`` and a projection
+    from ``1e200`` to ``1e-150`` is a growth of ``1e-350``, which rounds to
+    0, and a target of ``1e-250``. Such a cell's target is taken again with
+    no intermediate rounding (:func:`_product_quotient`).
+
+    Raises:
+        ValueError: Naming the cells and the year, when a supported cell's
+            target is past float64's largest value (as when a subnormal
+            base-year projection count gives a huge growth), or when a
+            supported cell whose three counts are positive gets a target
+            of 0 or below float64's smallest normal value, which would
+            otherwise be met as a different count, or pooled away, though
+            the projection gives the cell people. Both are raised before
+            any pooling.
     """
-    # Overflow is checked below on the cells that use the result.
-    with np.errstate(over="ignore", invalid="ignore"):
+    # Over- and underflow are checked below on the cells that use the result.
+    with np.errstate(over="ignore", under="ignore", invalid="ignore"):
         growth = np.divide(
             projected,
             base_projection,
@@ -2084,6 +2320,19 @@ def _anchored_counts(
             where=base_projection > 0,
         )
         anchored = base_counts * growth
+    positive = (
+        supported & (base_counts > 0.0) & (base_projection > 0.0) & (projected > 0.0)
+    )
+    rounded = positive & ~(
+        np.isfinite(growth)
+        & (growth >= _TINY)
+        & np.isfinite(anchored)
+        & (anchored >= _TINY)
+    )
+    if rounded.any():
+        anchored[rounded] = _product_quotient(
+            base_counts[rounded], projected[rounded], base_projection[rounded]
+        )
     undefined = np.flatnonzero(supported & ~np.isfinite(anchored))
     if undefined.size:
         named = ", ".join(
@@ -2091,10 +2340,29 @@ def _anchored_counts(
             for index in undefined[:10]
         )
         raise ValueError(
-            f"{year}: anchor='frame' gives {what} a growth from base year "
-            f"{base_year} to {year}, or a target, that is not finite: {named}. "
-            "Check the projection's base-year counts, or pool the cells so "
-            "each has a base-year count the growth can divide by."
+            f"{year}: anchor='frame' gives {what} a target (the frame's "
+            f"base-year count times the growth from base year {base_year} to "
+            f"{year}) that is not finite: {named}. Check the projection's "
+            "base-year counts, or pool the cells so each has a base-year count "
+            "the growth can divide by."
+        )
+    lost = np.flatnonzero(positive & ~(anchored >= _TINY))
+    if lost.size:
+        named = ", ".join(
+            f"{labels[index]} (frame count {base_counts[index]:.6g}, projected "
+            f"{base_projection[index]:.6g} to {projected[index]:.6g}, target "
+            f"{anchored[index]:.6g})"
+            for index in lost[:10]
+        )
+        raise ValueError(
+            f"{year}: anchor='frame' gives {what} a target of 0 or below "
+            f"float64's smallest normal value ({_TINY:.6g}), though the frame's "
+            f"count and the projection's counts in {base_year} and {year} are "
+            f"positive: {named}. The target is the frame's count times the "
+            "projection's growth, taken without intermediate rounding, and "
+            "float64 cannot hold it: a target rounded to 0 or to a subnormal "
+            "value would be met as another count, or pooled away. Check the "
+            "projection's counts, or pool the cells."
         )
     return np.where(supported, anchored, 0.0)
 
@@ -2134,10 +2402,14 @@ def _skipped_cells(
     rows come first, then each nested margin's rows (``nested``, from
     :meth:`_NestedPart.year_targets`). The receipt is JSON written with
     ``allow_nan=False``, so the columns one kind of row leaves empty hold
-    ``None``, never NaN.
+    ``None``, never NaN. A share is :func:`_share`'s: the direct quotient
+    on ordinary counts, taken without overflow when the margin's projected
+    total is past float64's largest value, and ``None``, with the reason in
+    the row's ``unavailable`` map (empty otherwise), when it is positive
+    but below float64's smallest normal value; the ``share`` column is
+    float64 unless a share is withheld.
     """
     projected = cells[COUNT].to_numpy(dtype=np.float64)
-    total = float(projected.sum())
     rows, reasons, solver_targets = [], [], []
     for index, counts in enumerate(cell_counts):
         if supported[index]:
@@ -2171,15 +2443,23 @@ def _skipped_cells(
         )
 
     # Counts are non-negative, so a zero total holds only zero counts.
-    shares = (projected[rows] / total).tolist() if total > 0 else [0.0] * len(rows)
+    shares, unavailable = [], []
+    for index in rows:
+        share, reason = _share(projected[index : index + 1], projected)
+        shares.append(share)
+        unavailable.append({} if reason is None else {"share": reason})
+    withheld = any(share is None for share in shares) or any(
+        row["share"] is None for row in nested_rows
+    )
     skipped["projected"] = column(projected[rows].tolist(), "projected", np.float64)
-    skipped["share"] = column(shares, "share", np.float64)
+    skipped["share"] = column(shares, "share", object if withheld else np.float64)
     skipped["reason"] = column(reasons, "reason", object)
     skipped["solver_target"] = column(solver_targets, "solver_target", object)
     skipped["margin"] = column(["demographic"] * len(rows), "margin", object)
     skipped["cell"] = column([labels[index] for index in rows], "cell", object)
     for key in _SKIPPED_NESTED_COLUMNS:
         skipped[key] = column([None] * len(rows), key, object)
+    skipped["unavailable"] = column(unavailable, "unavailable", object)
     return skipped
 
 
@@ -2187,18 +2467,61 @@ def _growth_range(
     cell_counts: Sequence[np.ndarray],
     base_counts: np.ndarray,
     target_counts: np.ndarray,
+    labels: Sequence[str],
+    *,
+    year: int,
 ) -> tuple[float, float]:
     """The year's cell growth range: target over base, over targetable cells.
 
     A cell counts when a record holds it and its base weighted count is
     positive. With no such cell the range is (1, 1).
+
+    Raises:
+        ValueError: Naming the cells and the year, before any pooling, when
+            the range, or the ladder's box around it (``0.8`` times its
+            low end, ``1.25`` times its high end), is past float64's largest
+            value or rounds below its smallest normal value: a cell with a
+            positive target whose growth overflows (its target over a
+            subnormal base count), or, unless a zero target makes the low
+            end exactly 0, whose growth rounds to 0 or loses digits (a
+            target of ``1e-250`` over a base count of ``1e100``). The box
+            would then be ``inf`` (which no receipt can hold), or a bound
+            float64 rounded, and the rung the ladder keeps would be wrong.
     """
     held = np.array([counts.sum() > 0 for counts in cell_counts], dtype=bool)
     usable = held & (base_counts > 0.0)
     if not usable.any():
         return 1.0, 1.0
-    ratio = target_counts[usable] / base_counts[usable]
-    return float(ratio.min()), float(ratio.max())
+    # Over- and underflow are checked below.
+    with np.errstate(over="ignore", under="ignore"):
+        ratio = target_counts[usable] / base_counts[usable]
+        box_low = LADDER_BOX_MULTIPLIERS[0] * ratio
+        box_high = LADDER_BOX_MULTIPLIERS[1] * ratio
+    low, high = float(ratio.min()), float(ratio.max())
+    positive = target_counts[usable] > 0.0
+    overflowed = positive & ~np.isfinite(box_high)
+    rounded = positive & ~(box_low >= _TINY)
+    # A zero target makes the low end exactly 0, so a rounded growth is
+    # then neither end of the range, unless every positive growth rounded.
+    zero_target = bool((~positive).any())
+    if overflowed.any() or (rounded.any() and (not zero_target or high < _TINY)):
+        cells = np.flatnonzero(usable)[overflowed | rounded]
+        named = ", ".join(
+            f"{labels[index]} (base-year count {base_counts[index]:.6g}, target "
+            f"{target_counts[index]:.6g})"
+            for index in cells[:10]
+        )
+        raise ValueError(
+            f"{year}: the bounds ladder sets its box from each cell's growth "
+            "(its target over its base-year weighted count), between "
+            f"{LADDER_BOX_MULTIPLIERS[0]} times the smallest and "
+            f"{LADDER_BOX_MULTIPLIERS[1]} times the largest, and these cells' "
+            "growth, or the box around it, is past float64's largest value or "
+            f"below its smallest normal value ({_TINY:.6g}), so the box cannot "
+            f"be set: {named}. Check the cells' targets and base-year counts, "
+            "or pool the cells."
+        )
+    return low, high
 
 
 def _ladder(
@@ -2292,7 +2615,12 @@ def _ladder(
                     break  # no bounds can help: pool the next step
                 continue
             if name == "unbounded":
-                ratio = result.weights[supported] / base[supported]
+                # A ratio that overflows to inf, or a positive weight's that
+                # rounds below float64's normal range, falls on the same side
+                # of the box as the exact ratio: the box's ends are 0 or
+                # normal numbers (_growth_range refuses any other).
+                with np.errstate(over="ignore", under="ignore"):
+                    ratio = result.weights[supported] / base[supported]
                 if ratio.min() < box[0] * (1 - 1e-12) or ratio.max() > box[1] * (
                     1 + 1e-12
                 ):
@@ -2390,10 +2718,17 @@ def _person_distance(
         shape=(base_weights.size, len(problem.person_masks)),
     )
     kl_bound: float | None = None
-    # Adam may target a cell at zero; raking cannot, so that year has no KL bound.
+    # Adam may target a cell at zero. The KL distance itself is finite there
+    # (a weight of 0 adds its base weight: d = 1, w = 0 and a target of 0
+    # give a KL of 1), but the bound's multipliers come from unbounded
+    # person-level raking, which requires strictly positive targets.
     if not (values > 0.0).all():
         unavailable["kl_lower_bound"] = (
-            "a cell's target is zero, which KL weights (always positive) cannot meet"
+            "a cell's target is zero, and the diagnostic solver behind this "
+            "bound (unbounded person-level raking, bounded_raking) requires "
+            "strictly positive targets; the KL distance to weights that meet "
+            "a zero target can still be finite, so no bound is given rather "
+            "than an infinite one"
         )
     else:
         try:
@@ -2757,7 +3092,17 @@ def _rake(
         )
         for weights in (base, raked.weights)
     ]
-    prune_atol = _PRUNE_REL_ATOL * float(np.mean(base))
+    # The solver's own threshold (solve.py's _PRUNE_REL_ATOL times the
+    # mean base weight); past float64's largest value the base weights' sum
+    # overflows (so their mean is inf and n_nonzero would read 0), and the
+    # mean is taken on the weights scaled by a power of two instead.
+    with np.errstate(over="ignore"):
+        mean = float(np.mean(base))
+    if not math.isfinite(mean):
+        exponent = _sum_exponent(base)
+        with np.errstate(under="ignore"):
+            mean = math.ldexp(float(np.mean(np.ldexp(base, exponent))), -exponent)
+    prune_atol = _PRUNE_REL_ATOL * mean
     return rebuild_calibration_result(
         frame,
         TargetSet(targets),
@@ -2968,10 +3313,16 @@ class _NestedPart:
                 frame count kept from zero to zero), in a group with a
                 positive target, gets a target of 0 or below float64's
                 smallest normal value: a subnormal group target, or a share
-                of the group or a growth that rounds away. A group target of
-                0 gives its cells zero targets, and a projected count of 0
-                its cell a zero target (unless ``anchor="frame"`` keeps the
-                cell at the frame's count from zero to zero).
+                of the group that makes the target itself that small. A
+                share or product that merely rounds on the way to a normal
+                target is taken again without that rounding; under
+                ``anchor="frame"`` a cell whose count before scaling would
+                round to 0 or a subnormal value is refused earlier
+                (:func:`_anchored_counts`). A group target of 0 gives its
+                cells zero targets, and a projected count of 0 its cell a
+                zero target (unless ``anchor="frame"`` keeps the cell at the
+                frame's count from zero to zero). A skipped cell's
+                ``share`` and ``parent_share`` are :func:`_share`'s.
         """
         projection = self.margin.projection
         cells = projection.for_year(year)
@@ -3065,17 +3416,35 @@ class _NestedPart:
             where=parent_raw[self.cell_parent] > 0,
         )
         group_target = parent_total[self.cell_parent]
-        values = group_target * share
+        with np.errstate(under="ignore"):
+            values = group_target * share
+        # A share or product below float64's normal range rounds, though the
+        # target itself can be a normal number (a group target of 1e10 and a
+        # share of 1e-310, which keeps only a few digits): such a target is
+        # taken again without intermediate rounding, and kept where it is
+        # a normal number. The check below refuses what is still not.
+        rounded = (
+            (raw > 0.0) & (group_target > 0.0) & ~((share >= _TINY) & (values >= _TINY))
+        )
+        if rounded.any():
+            retaken = _product_quotient(
+                group_target[rounded],
+                raw[rounded],
+                parent_raw[self.cell_parent][rounded],
+            )
+            values[rounded] = np.where(retaken >= _TINY, retaken, values[rounded])
         # A supported cell with a positive count, in a group with a positive
         # target, has a positive target in exact arithmetic, but in float64 it
         # can round to 0 or to a subnormal value: when the group's target is
         # itself tiny (subnormal, say), when the cell's share of the group
         # underflows (a count of 1e-322 against a group's 3e4 is a share of
-        # 0), or, under anchor="frame", when its growth over a base-year count
-        # does (1e-322 over 500 is 0, so its count before scaling, ``raw``, is
-        # 0 too). So positivity is read from the projected count, never from
-        # the share or ``raw``; ``raw > 0`` adds the cells anchor="frame"
-        # keeps at the frame's count from zero to zero. Without this check
+        # 0), or when the group target times a normal share does. (Under
+        # anchor="frame" a count before scaling, ``raw``, that would round to
+        # 0 or a subnormal value from positive counts, as 1e-322 over 500
+        # does, is refused earlier, in _anchored_counts.) So positivity is
+        # read from the projected count, never from the share or ``raw``;
+        # ``raw > 0`` adds the cells anchor="frame" keeps at the frame's count
+        # from zero to zero. Without this check
         # Adam targets such a cell at 0 or at the subnormal value, silently.
         # Raking refuses a target of exactly 0 as a zero target, and cannot
         # meet a subnormal one (the subnormal cases tested ran to its
@@ -3137,32 +3506,43 @@ class _NestedPart:
         # List every unsupported cell, whatever the method and anchor: Adam
         # still targets a zero-weight-only cell, at zero, so its
         # solver_target says so.
-        total = float(projected.sum())
-        group_projected = np.bincount(
-            self.cell_parent, weights=projected, minlength=n_parents
-        )
+        # A sum past float64's largest value is taken again, scaled, by
+        # _share, which also withholds a share below its normal range.
+        with np.errstate(over="ignore"):
+            group_projected = np.bincount(
+                self.cell_parent, weights=projected, minlength=n_parents
+            )
         skipped = []
         for index in np.flatnonzero(~self.supported):
             parent = int(self.cell_parent[index])
             carriers = np.flatnonzero((self.cell_parent == parent) & (raw > 0.0))
             count = float(projected[index])
+            part = projected[index : index + 1]
+            # Counts are non-negative, so a zero total holds a zero count.
+            share, share_reason = _share(part, projected)
+            parent_share, parent_reason = _share(
+                part,
+                projected[self.cell_parent == parent],
+                float(group_projected[parent]),
+            )
+            unavailable = {}
+            if share_reason is not None:
+                unavailable["share"] = share_reason
+            if parent_reason is not None:
+                unavailable["parent_share"] = parent_reason
             skipped.append(
                 {
                     "projected": count,
-                    # Counts are non-negative, so a zero total holds a zero count.
-                    "share": count / total if total > 0.0 else 0.0,
+                    "share": share,
                     "reason": _ZERO_WEIGHT_ONLY if self.held[index] else _NO_RECORD,
                     "solver_target": (float(values[index]) if emitted[index] else None),
                     "margin": self.name,
                     "cell": self.labels[index],
                     "parent": self.parent_labels[parent],
-                    "parent_share": (
-                        count / float(group_projected[parent])
-                        if group_projected[parent] > 0.0
-                        else 0.0
-                    ),
+                    "parent_share": parent_share,
                     "parent_target": float(parent_total[parent]),
                     "carried_by": [self.labels[i] for i in carriers],
+                    "unavailable": unavailable,
                 }
             )
         return _NestedYear(

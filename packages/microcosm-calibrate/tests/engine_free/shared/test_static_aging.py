@@ -26,7 +26,7 @@ from fractions import Fraction
 import numpy as np
 import pandas as pd
 import pytest
-from scipy import sparse
+from scipy import sparse, special
 
 from microcosm.calibrate import (
     ADAM,
@@ -1164,25 +1164,142 @@ def test_weight_shift_withholds_what_float64_cannot_hold() -> None:
         spread = weight_shift(
             np.array([1.0, 3 * 2.0**-1074]), np.array([1.0, 3 * 2.0**-1074])
         )
-    # A year weight 2 ** 1030 times the base total: both distances are above
-    # float64's range. (So is the weight ratio, outside this test's scope.)
-    with np.errstate(over="ignore", invalid="ignore"):
+        # A year weight 2 ** 1030 times the base total: both distances, and
+        # the one weight ratio every ratio statistic reads, are above
+        # float64's range (r3 review finding 4: the ratio statistics were
+        # inf, and computing them warned).
         huge = weight_shift(np.array([1e-300]), np.array([1e10]))
-    for shift, start in (
-        (infinite, "infinite"),
-        (huge, "not finite in float64"),
-        (spread, "withheld"),
+    for shift, start, ratios in (
+        (infinite, "infinite", set()),
+        (huge, "not finite in float64", set(_RATIO_STATISTICS)),
+        (spread, "withheld", set()),
     ):
         assert shift.kl_distance is None and shift.chi_square_distance is None
-        assert set(shift.unavailable) == {"kl_distance", "chi_square_distance"}
+        assert set(shift.unavailable) == {"kl_distance", "chi_square_distance"} | ratios
         assert shift.unavailable["kl_distance"].startswith(start)
+        for name in ratios:
+            assert getattr(shift, name) is None
+            assert "past float64's largest value" in shift.unavailable[name]
         # Kish's sizes need no shared scale, so they stay available.
         assert shift.effective_sample_size_ratio is not None
-        record = json.loads(json.dumps(shift.to_dict()))
+        record = json.loads(json.dumps(shift.to_dict(), allow_nan=False))
         assert record["kl_distance"] is None
         assert record["unavailable"] == dict(shift.unavailable)
     assert spread.effective_sample_size == pytest.approx(1.0)
     assert spread.base_effective_sample_size == pytest.approx(1.0)
+
+
+#: The weight shift's ratio statistics, each withheld on its own.
+_RATIO_STATISTICS = ("min_ratio", "p1_ratio", "median_ratio", "p99_ratio", "max_ratio")
+
+
+def test_weight_shift_holds_the_r3_review_example() -> None:
+    """Sol r3 (microcosm#1950) finding 4: base weights ``[0.75, 1e-309]``
+    moved to ``[0.75, 1]``. The second ratio, about ``1e309``, is past
+    float64's largest value, so the maximum and every percentile that
+    interpolates toward it came out ``inf`` or ``NaN`` (with warnings), and
+    the KL distance was withheld though it is about 947.33: the direct
+    term ``w log(w / d)`` overflowed, while ``w (log w - log d)`` is about
+    710.5. Each ratio statistic that reads the overflowed ratio is now
+    ``None`` with its reason, the minimum (which reads only the ratio 1)
+    stays, and the KL distance takes that term from the logarithms."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        shift = weight_shift(np.array([0.75, 1e-309]), np.array([0.75, 1.0]))
+    assert shift.min_ratio == 1.0
+    assert "min_ratio" not in shift.unavailable
+    for name in _RATIO_STATISTICS[1:]:
+        assert getattr(shift, name) is None
+        assert shift.unavailable[name].startswith("withheld: it reads a weight ratio")
+        assert "past float64's largest value" in shift.unavailable[name]
+    # The first record's term is 0; the second's is
+    # 1 (log 1 - log 1e-309) - 1 + 1e-309, over sum(d) = 0.75.
+    expected = ((0.0 - math.log(1e-309)) - 1.0 + 1e-309) / 0.75
+    assert shift.kl_distance == pytest.approx(expected, rel=1e-14)
+    assert shift.kl_distance == pytest.approx(947.33, abs=0.01)
+    assert "kl_distance" not in shift.unavailable
+    # Chi-square's (w - d) ** 2 / d is itself about 1.3e309: withheld.
+    assert shift.chi_square_distance is None
+    assert shift.unavailable["chi_square_distance"].startswith("not finite in float64")
+    record = json.loads(json.dumps(shift.to_dict(), allow_nan=False))
+    assert record["max_ratio"] is None and record["min_ratio"] == 1.0
+    assert record["unavailable"] == dict(shift.unavailable)
+    for copied in (pickle.loads(pickle.dumps(shift)), copy.deepcopy(shift)):
+        assert copied == shift
+
+
+def test_weight_shift_ranks_a_zero_weight_before_a_ratio_rounded_to_zero() -> None:
+    """A positive weight of ``5e-324`` over a base weight of ``1e10`` has a
+    ratio float64 rounds to 0, which would be reported as a weight that fell
+    to nothing; a zero weight's ratio is exactly 0. The minimum reads the
+    zero weight's ratio and stays 0. The 1st percentile and the median
+    (ranks 0 and 1, and 1 and 2, of 3) and the 99th (ranks 1 and 2) read
+    the rounded ratio and are withheld; the maximum, 1, stays."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        shift = weight_shift(np.array([1.0, 1e10, 1.0]), np.array([1.0, 5e-324, 0.0]))
+    assert shift.min_ratio == 0.0
+    assert shift.max_ratio == 1.0
+    assert {"min_ratio", "max_ratio"}.isdisjoint(shift.unavailable)
+    for name in ("p1_ratio", "median_ratio", "p99_ratio"):
+        assert getattr(shift, name) is None
+        assert "below float64's smallest normal value" in shift.unavailable[name]
+    json.dumps(shift.to_dict(), allow_nan=False)
+
+
+def test_weight_shift_keeps_the_direct_forms_on_ordinary_weights() -> None:
+    """On ordinary weights nothing is withheld or taken another way: the
+    ratio statistics are numpy's own on ``w / d`` and the KL distance is the
+    direct form (with the series near ratio one) on the scaled weights, bit
+    for bit."""
+    module = _static_aging_module()
+    rng = np.random.default_rng(3)
+    base = rng.uniform(0.5, 2000.0, 400)
+    year = base * rng.uniform(0.2, 3.0, 400)
+    year[:5] = 0.0
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        shift = weight_shift(base, year)
+    assert shift.unavailable == {}
+    ratio = year / base
+    assert shift.min_ratio == float(ratio.min())
+    assert shift.max_ratio == float(ratio.max())
+    for name, quantile in (
+        ("p1_ratio", 0.01),
+        ("median_ratio", 0.5),
+        ("p99_ratio", 0.99),
+    ):
+        assert getattr(shift, name) == float(np.quantile(ratio, quantile))
+    exponent = module._sum_exponent(base)
+    w, d = np.ldexp(year, exponent), np.ldexp(base, exponent)
+    terms = special.xlogy(w, w / d) - w + d
+    u = (w - d) / d
+    near = np.abs(u) <= module._KL_SERIES_RADIUS
+    assert near.any() and (~near).any()
+    series = np.full(int(near.sum()), module._KL_SERIES[-1])
+    for coefficient in reversed(module._KL_SERIES[:-1]):
+        series = series * u[near] + coefficient
+    terms[near] = (w - d)[near] * u[near] * series
+    assert shift.kl_distance == float(np.sum(terms) / float(d.sum()))
+
+
+def test_weight_shift_withholds_a_margin_error_past_float64s_largest_value() -> None:
+    """A cell achieved at ``1e10`` against a target of ``1e-300`` misses it
+    by about ``1e310`` times the target, past float64's largest value: the
+    margin error is ``None`` with its reason, not ``inf``. An ordinary fit's
+    error is the direct one."""
+    fit = pd.DataFrame(
+        {"base": [1.0, 1.0], "target": [1e-300, 2.0], "achieved": [1e10, 2.2]}
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        shift = weight_shift(np.ones(2), np.ones(2), [fit])
+    assert shift.max_margin_error is None
+    assert shift.unavailable["max_margin_error"].startswith("not finite in float64")
+    json.dumps(shift.to_dict(), allow_nan=False)
+    ordinary = weight_shift(np.ones(2), np.ones(2), [fit.iloc[1:]])
+    assert ordinary.max_margin_error == abs(2.2 - 2.0) / 2.0
+    assert ordinary.unavailable == {}
 
 
 def test_a_difference_whose_square_underflows_withholds_the_distance() -> None:
@@ -2383,7 +2500,14 @@ def test_an_adam_year_with_a_zero_target_has_no_kl_bound() -> None:
     assert distance.kl_lower_bound is None
     assert distance.chi_square_lower_bound is not None
     assert set(distance.unavailable_bounds) == {"kl_lower_bound"}
-    assert "target is zero" in distance.unavailable_bounds["kl_lower_bound"]
+    reason = distance.unavailable_bounds["kl_lower_bound"]
+    assert "target is zero" in reason
+    # Sol r3 finding 7: the reason is the diagnostic solver's, not KL's. The
+    # KL distance itself is finite at a zero target: a base weight of 1
+    # moved to 0 meets a target of 0 at a KL of 1.
+    assert "requires strictly positive targets" in reason
+    assert "always positive" not in reason
+    assert weight_shift(np.ones(1), np.zeros(1)).kl_distance == 1.0
 
 
 def _year_problem(masks: list[np.ndarray], targets: np.ndarray, household: np.ndarray):
@@ -3224,6 +3348,104 @@ def test_uncovered_persons_withhold_a_count_past_float64s_largest_value() -> Non
     assert json.dumps(uncovered.to_dict(), allow_nan=False)
 
 
+def test_uncovered_persons_withhold_a_share_below_float64s_normal_values() -> None:
+    """A person in no cell weighted ``1e-300`` beside one weighted ``1e10``
+    is a share of about ``1e-310``, a subnormal that keeps only a few
+    digits: both shares are ``None`` with the reason (they were reported as
+    the subnormal), while the count, a normal number, stays."""
+    module = _static_aging_module()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        uncovered = module._uncovered_persons(
+            np.array([True, False]), np.array([1e-300, 1e10]), np.array([1e-300, 1e10])
+        )
+    assert uncovered.base_count == 1e-300 and uncovered.count == 1e-300
+    for name in ("base_share", "share"):
+        assert getattr(uncovered, name) is None
+        assert "below float64's smallest normal value" in uncovered.unavailable[name]
+    assert set(uncovered.unavailable) == {"base_share", "share"}
+    assert json.dumps(uncovered.to_dict(), allow_nan=False)
+
+
+def _skipped_demographic_cells(counts: list[float]) -> pd.DataFrame:
+    """``_skipped_cells`` for three age cells projected at ``counts``: the
+    first held by one record, the other two by none."""
+    module = _static_aging_module()
+    cells = pd.DataFrame({"age_group": [0, 65, 75], "count": counts})
+    return module._skipped_cells(
+        cells[["age_group"]],
+        cells,
+        [np.ones(1), np.zeros(1), np.zeros(1)],
+        np.array([True, False, False]),
+        np.array([1.0, 0.0, 0.0]),
+        np.array([1.0, 0.0, 0.0]),
+        ADAM,
+        ["age_group=0", "age_group=65", "age_group=75"],
+    )
+
+
+def test_skipped_cell_shares_hold_at_the_ends_of_float64() -> None:
+    """Sol r3 (microcosm#1950) finding 4: two cells no record holds, each
+    projected at ``1e308``, sum past float64's largest value, so each one's
+    share of the projected total came out 0. Each is half. A share below
+    float64's smallest normal value is ``None``, with the reason in the
+    row's ``unavailable``; an ordinary share is the direct quotient."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        huge = _skipped_demographic_cells([1.0, 1e308, 1e308])
+        tiny = _skipped_demographic_cells([1e10, 1e-300, 0.0])
+        ordinary = _skipped_demographic_cells([3.0, 5.0, 7.0])
+    assert huge["cell"].tolist() == ["age_group=65", "age_group=75"]
+    assert huge["share"].tolist() == [0.5, 0.5]
+    assert huge["share"].dtype == np.float64
+    assert huge["unavailable"].tolist() == [{}, {}]
+    assert tiny["share"].tolist() == [None, 0.0]
+    assert tiny["share"].dtype == object
+    assert (
+        "below float64's smallest normal value" in tiny["unavailable"].iloc[0]["share"]
+    )
+    assert tiny["unavailable"].iloc[1] == {}
+    assert ordinary["share"].tolist() == [5.0 / 15.0, 7.0 / 15.0]
+    assert ordinary["share"].dtype == np.float64
+    for table in (huge, tiny, ordinary):
+        json.dumps(table.to_dict(orient="records"), allow_nan=False)
+
+
+@pytest.mark.parametrize("method", [ADAM, RAKING])
+def test_nested_skipped_shares_hold_when_the_counts_sum_past_float64(method) -> None:
+    """Sol r3 finding 4, for a nested margin: the widowed and divorced women
+    65 to 74, whom no record holds, projected at ``1e308`` each. The
+    margin's total and their parent group's both sum past float64's largest
+    value, so each share and parent share came out 0; each is half."""
+    frame, projection = _married_old_women("no_record")
+    margin = _split_margin(frame, projection, {"married": 0.6, "widowed": 0.4})
+    counts = margin.projection
+    for status in ("widowed", "divorced"):
+        counts = _source_counts(
+            counts, {**_WOMEN_65, "marital_status": status}, {2025: 1e308}
+        )
+    margin = NestedMargin(projection=counts, within=margin.within)
+    options = {"epochs": 20} if method == ADAM else {"max_weight_ratio": None}
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        year = static_aging(
+            frame,
+            base_year=BASE_YEAR,
+            years=(2025,),
+            demographics=projection,
+            nested=(margin,),
+            method=method,
+            **options,
+        ).year(2025)
+    skipped = year.skipped_cells.set_index("cell")
+    for status in ("widowed", "divorced"):
+        row = skipped.loc[f"age_group=65,is_female=True,marital_status={status}"]
+        assert row["share"] == 0.5
+        assert row["parent_share"] == 0.5
+        assert row["unavailable"] == {}
+    json.dumps(year.skipped_cells.to_dict(orient="records"), allow_nan=False)
+
+
 def test_projection_anchor_raking_refuses_a_cell_no_record_holds() -> None:
     frame, projection = _banded()
     with pytest.raises(
@@ -3759,6 +3981,210 @@ def test_a_tiny_demographic_target_over_a_huge_base_reaches_the_nested_cell(
         assert demographic == count
 
 
+@pytest.mark.parametrize("method", [ADAM, RAKING])
+def test_a_frame_target_whose_growth_underflows_is_taken_whole(
+    monkeypatch, method
+) -> None:
+    """Sol r3 (microcosm#1950) finding 2: a frame count of ``1e100`` and a
+    source count falling from ``1e200`` to ``1e-150`` is a growth of
+    ``1e-350``, which float64 rounds to 0, so the target, the base count
+    times the growth, came out 0, though it is ``1e-250``, a normal number:
+    Adam targeted the cell at 0, and the ladder pooled the fabricated zero
+    away. The target is now taken without that intermediate rounding, and
+    reaches the nested cell whole."""
+    demographics, margin = _woman_margins(1e200, 1e-150)
+    targets = _solver_targets(
+        monkeypatch,
+        method,
+        _one_married_woman(1e100),
+        base_year=BASE_YEAR,
+        years=(2025,),
+        demographics=demographics,
+        nested=(margin,),
+    )
+    exact = float(Fraction(1e100) * Fraction(1e-150) / Fraction(1e200))
+    demographic = targets["population[age_group=65,is_female=True]"]
+    assert demographic == pytest.approx(exact, rel=1e-15)
+    assert demographic == pytest.approx(1e-250, rel=1e-15)
+    married = "population[age_group=65,is_female=True,marital_status=married]"
+    assert targets[married] == demographic
+
+
+def _never_solve(monkeypatch) -> None:
+    """Make any solve fail the test: a refusal must come before one."""
+    module = _static_aging_module()
+
+    def solve(*args, **kwargs):
+        raise AssertionError("static_aging ran a solve")
+
+    monkeypatch.setattr(module, "calibrate", solve)
+    monkeypatch.setattr(module, "_rake", solve)
+
+
+def test_the_ladder_refuses_a_growth_range_float64_cannot_hold(monkeypatch) -> None:
+    """Sol r3 finding 2 under the ladder: the target of ``1e-250`` over the
+    base count of ``1e100`` is a growth of ``1e-350``, which float64 rounds
+    to 0, so the box would be built on a fabricated zero. The year raises,
+    naming the cell and the year, before any solve or pooling."""
+    _never_solve(monkeypatch)
+    demographics, margin = _woman_margins(1e200, 1e-150)
+    with pytest.raises(
+        ValueError,
+        match=r"^2025: the bounds ladder sets its box .*: age_group=65,"
+        r"is_female=True \(base-year count 1e\+100, target 1e-250\)\. Check",
+    ):
+        static_aging(
+            _one_married_woman(1e100),
+            base_year=BASE_YEAR,
+            years=(2025,),
+            demographics=demographics,
+            nested=(margin,),
+            method=RAKING,
+            ratio_bounds=BOUNDS_LADDER,
+            max_weight_ratio=None,
+        )
+
+
+@pytest.mark.parametrize(
+    "source_base, source_count, target",
+    [
+        # 1e100 * 1e-300 / 1e300 is 1e-500, which float64 rounds to 0.
+        (1e300, 1e-300, "0"),
+        # 1e100 * 1e-210 / 1e200 is 1e-310: subnormal, its digits lost.
+        (1e200, 1e-210, "1e-310"),
+    ],
+)
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"method": ADAM},
+        {"method": RAKING, "ratio_bounds": BOUNDS_LADDER, "max_weight_ratio": None},
+    ],
+)
+def test_a_frame_target_float64_cannot_hold_is_refused_before_pooling(
+    monkeypatch, options, source_base, source_count, target
+) -> None:
+    """Sol r3 finding 2: a frame target from positive counts that is 0 or
+    subnormal even taken without intermediate rounding is refused where it
+    is taken, naming the cell and the year, before any solve or pooling:
+    Adam would target a person-bearing cell at 0 or a rounded value, and the
+    ladder would pool it away."""
+    _never_solve(monkeypatch)
+    demographics, margin = _woman_margins(source_base, source_count)
+    with pytest.raises(
+        ValueError,
+        match=r"^2025: anchor='frame' gives demographic cells of synthetic a "
+        r"target of 0 or below float64's smallest normal value "
+        r"\(2\.22507e-308\), though the frame's count and the projection's "
+        r"counts in 2024 and 2025 are positive: "
+        + re.escape(
+            f"age_group=65,is_female=True (frame count 1e+100, projected "
+            f"{source_base:.6g} to {source_count:.6g}, target {target})"
+        ),
+    ):
+        static_aging(
+            _one_married_woman(1e100),
+            base_year=BASE_YEAR,
+            years=(2025,),
+            demographics=demographics,
+            nested=(margin,),
+            **options,
+        )
+
+
+def test_frame_targets_keep_the_direct_form_on_ordinary_counts() -> None:
+    """On ordinary counts the frame target is the direct ``base * (projected /
+    base_projection)``, bit for bit: the retaking applies only where that
+    form over- or underflows."""
+    frame, projection = _banded()
+    year = static_aging(
+        frame, base_year=BASE_YEAR, years=(2025,), demographics=projection, epochs=5
+    ).year(2025)
+    fit = year.demographic_fit
+    cells = list(projection.cells)
+    keys = pd.MultiIndex.from_frame(fit[cells])
+    base = projection.for_year(BASE_YEAR).set_index(cells)["count"].loc[keys]
+    later = projection.for_year(2025).set_index(cells)["count"].loc[keys]
+    base, later = base.to_numpy(dtype=float), later.to_numpy(dtype=float)
+    growth = np.divide(later, base, out=np.ones_like(later), where=base > 0)
+    np.testing.assert_array_equal(
+        fit["target"].to_numpy(dtype=float), fit["base"].to_numpy() * growth
+    )
+
+
+def test_the_growth_range_holds_its_ends_or_refuses() -> None:
+    """The ladder's growth range is the direct ``min`` and ``max`` of target
+    over base on ordinary counts. A zero target makes its low end exactly
+    0, so a positive growth that rounds is then neither end; otherwise a
+    growth, or the box around it, that float64 cannot hold as a normal
+    number refuses the year, naming the cell."""
+    module = _static_aging_module()
+    held = [np.ones(1)] * 3
+
+    def growth_range(base, target):
+        return module._growth_range(
+            held, np.array(base), np.array(target), ["a", "b", "c"], year=2025
+        )
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        base, target = np.array([2.0, 3.0, 5.0]), np.array([2.2, 2.7, 6.0])
+        ratio = target / base
+        assert growth_range(base, target) == (
+            float(ratio.min()),
+            float(ratio.max()),
+        )
+        assert growth_range([1.0, 1e100, 1.0], [0.0, 1e-250, 1.1]) == (0.0, 1.1)
+        for base, target in (
+            # 1e-250 over 1e100 rounds to 0, with no zero target below it.
+            ([1.0, 1e100, 1.0], [1.0, 1e-250, 1.1]),
+            # Every positive growth rounds: the high end would be 0.
+            ([1.0, 1e100, 1.0], [0.0, 1e-250, 0.0]),
+            # 1e10 over 1e-300 overflows.
+            ([1.0, 1e-300, 1.0], [1.0, 1e10, 1.1]),
+            # 1.5e308 is finite; the box's 1.25 times it is not.
+            ([1.0, 1.0, 1.0], [1.0, 1.5e308, 1.1]),
+        ):
+            with pytest.raises(
+                ValueError,
+                match=r"^2025: the bounds ladder sets its box .*: b \(base-year "
+                r"count [^,]+, target [^)]+\)\. Check",
+            ):
+                growth_range(base, target)
+
+
+def test_a_pooled_cells_target_past_float64s_largest_value_is_refused() -> None:
+    """Each cell's target is finite, but a pooled cell's sum of them can
+    overflow; the pooling step raises, naming the pooled cell and the year,
+    where the target would have been ``inf``."""
+    module = _static_aging_module()
+    cells = module._PooledCells(
+        labels=("age_group=65-84",),
+        members=((0, 1),),
+        counts=(np.ones(2),),
+        masks=(np.ones(2, dtype=bool),),
+        pooled=("age_group=65-84",),
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(
+            ValueError,
+            match=r"^2025: pooling step 1 pools cells into age_group=65-84, whose "
+            r"targets sum past float64's largest value",
+        ):
+            module._year_problem(
+                cells,
+                np.array([1e308, 1e308]),
+                np.ones(2),
+                [],
+                year=2025,
+                level=1,
+                method=ADAM,
+                weight_entity="household",
+                source="synthetic",
+            )
+
+
 def test_a_parent_groups_demographic_targets_that_overflow_are_refused() -> None:
     """Two demographic cells in one parent group, each with a finite target
     near float64's largest value: the group's sum of them overflows, so the
@@ -3862,13 +4288,24 @@ def test_a_nested_target_rounded_below_float64s_normal_values_is_refused(
     exactly 0 met raking's zero-target refusal); neither named the rounding.
     Now the year raises, naming the year, the margin, the parent group and
     the cell. Under ``anchor="frame"`` the frame's counts grow by the same
-    tiny factor, so their targets round the same way."""
+    tiny factor, so the cell's own target (the demographic cell's, or the
+    nested cell's count before scaling) is subnormal from positive counts:
+    since Sol r3 (finding 2) that is refused where it is taken, naming the
+    cell and the year, before any nested scaling or pooling."""
     frame, projection, margin = _projected_in_2025(cell, 1e-310)
-    with pytest.raises(
-        ValueError,
-        match=_LOST + rf"age_group=65,is_female=True,{lost} in parent group "
-        r"age_group=65,is_female=True \(projected count ",
-    ) as caught:
+    if anchor == "frame":
+        label = ",".join(f"{key}={value}" for key, value in cell.items())
+        match = (
+            r"^2025: anchor='frame' gives \S+ cells of .* a target of 0 or below "
+            r"float64's smallest normal value \(2\.22507e-308\), though .*: "
+            + re.escape(f"{label} (frame count ")
+        )
+    else:
+        match = (
+            _LOST + rf"age_group=65,is_female=True,{lost} in parent group "
+            r"age_group=65,is_female=True \(projected count "
+        )
+    with pytest.raises(ValueError, match=match) as caught:
         static_aging(
             frame,
             base_year=BASE_YEAR,
@@ -3893,23 +4330,37 @@ def test_a_positive_nested_count_whose_share_or_growth_underflows_is_refused(
     least 500) underflows to exactly 0 still got a zero target, which Adam
     took silently and raking refused as a zero target, neither naming the
     rounding. Positivity is now read from the projected count, so the year
-    raises, naming the year, the margin, the group and that one cell."""
+    raises, naming the year, the margin, the group and that one cell. Under
+    the frame anchor the count before scaling, the frame's count times the
+    growth, is itself subnormal taken without the growth's rounding (about
+    ``1e-322`` times the frame's count over the source's), and since Sol r3
+    (finding 2) is refused where it is taken, before any scaling."""
     count = 1e-322
     assert count > 0.0 and count / 500.0 == 0.0  # the premise: it underflows
     frame, projection, margin = _projected_in_2025(_WIDOWED_65, count)
-    # Under the frame anchor the count before scaling is the frame's count
-    # times the growth, which is the 0 that rounds away.
-    raw = count if anchor == "projection" else 0.0
-    with pytest.raises(
-        ValueError,
-        match=_LOST
-        + re.escape(
-            "age_group=65,is_female=True,marital_status=widowed in parent group "
-            f"age_group=65,is_female=True (projected count {count:.6g}, count "
-            f"before scaling {raw:.6g}, group target "
+    if anchor == "frame":
+        match = (
+            r"^2025: anchor='frame' gives nested\[0\] cells of .* a target of 0 "
+            r"or below float64's smallest normal value \(2\.22507e-308\), "
+            r"though .*: "
+            + re.escape(
+                "age_group=65,is_female=True,marital_status=widowed (frame count "
+            )
+            + r"[^,]+, projected [^ ]+ to "
+            + re.escape(f"{count:.6g}, target ")
+            + r"[^)]+\)\. The target"
         )
-        + r"[^,]+, share 0, target 0\)\. Each cell's target",
-    ) as caught:
+    else:
+        match = (
+            _LOST
+            + re.escape(
+                "age_group=65,is_female=True,marital_status=widowed in parent group "
+                f"age_group=65,is_female=True (projected count {count:.6g}, count "
+                f"before scaling {count:.6g}, group target "
+            )
+            + r"[^,]+, share 0, target 0\)\. Each cell's target"
+        )
+    with pytest.raises(ValueError, match=match) as caught:
         static_aging(
             frame,
             base_year=BASE_YEAR,
@@ -3928,18 +4379,31 @@ def test_a_frame_count_kept_from_zero_to_zero_is_refused_when_rounded_away(
 ) -> None:
     """Under ``anchor="frame"`` a cell the projection counts 0 in both years
     keeps the frame's count, so its count before scaling is positive though
-    its projected count is 0. Here it is its group's only cell with a count
-    in 2025 (the others fall to 0), in a group whose target is about
-    1e-310, so its target is subnormal. The refusal reads its positivity
-    from that kept count and names it alone."""
-    frame, projection, margin = _projected_in_2025(_WOMEN_65, 1e-310)
+    its projected count is 0. Here its group's target is about 1e-300 and
+    the group's married cell, grown 1e300-fold, holds nearly all of the
+    group's count (the other cells fall to 0), so the kept cell's share is
+    about 1e-300 and its target, about 1e-600, rounds to 0, even taken
+    without intermediate rounding. The refusal reads its positivity from
+    that kept count and names it alone. (Sol r3 finding 2: a frame target
+    or count before scaling that is itself subnormal from positive counts,
+    as a group target of 1e-310 here was, is refused earlier, where it is
+    taken; this case keeps every one of them a normal number.)"""
+    frame, projection, margin = _projected_in_2025(_WOMEN_65, 1e-300)
     counts = margin.projection
     table = counts.counts
-    in_group = table["age_group"].eq(65) & table["is_female"] & table["year"].eq(2025)
-    statuses = table.loc[in_group, "marital_status"].tolist()
-    assert "widowed" in statuses and len(statuses) > 1
+    in_group = table["age_group"].eq(65) & table["is_female"]
+    statuses = table.loc[in_group & table["year"].eq(2025), "marital_status"].tolist()
+    assert {"widowed", "married"} <= set(statuses) and len(statuses) > 2
     for status in statuses:
-        years = {BASE_YEAR: 0.0, 2025: 0.0} if status == "widowed" else {2025: 0.0}
+        if status == "widowed":
+            years = {BASE_YEAR: 0.0, 2025: 0.0}
+        elif status == "married":
+            rows = in_group & table["marital_status"].eq(status)
+            base = table.loc[rows & table["year"].eq(BASE_YEAR), "count"].item()
+            assert base > 0.0
+            years = {2025: base * 1e300}
+        else:
+            years = {2025: 0.0}
         counts = _source_counts(counts, {**_WOMEN_65, "marital_status": status}, years)
     margin = NestedMargin(projection=counts, within=margin.within)
     with pytest.raises(
@@ -3950,7 +4414,7 @@ def test_a_frame_count_kept_from_zero_to_zero_is_refused_when_rounded_away(
             "age_group=65,is_female=True (projected count 0, count before "
             "scaling "
         )
-        + r"[^,]+, group target [^,]+, share 1, target [^)]+\)\. Each cell's",
+        + r"[^,]+, group target [^,]+, share [^,]+, target 0\)\. Each cell's",
     ) as caught:
         static_aging(
             frame,

@@ -62,9 +62,24 @@ base-year count:
   frame's count (growth 1). The year lists it in `zero_source_cells`, with
   its margin (`"demographic"` or `"nested[i]"`), its label, its parent group
   (nested cells only) and its base-year count.
-- A supported cell whose growth or target is not finite in float64, as when
-  a subnormal base-year count overflows the ratio, raises `ValueError`
-  naming the cell and the year.
+- A supported cell whose target is not finite in float64, as when a
+  subnormal base-year count gives a growth and a target past float64's
+  largest value, raises `ValueError` naming the cell and the year.
+- The target is the frame's count times the growth, `b * (p / q)`, taken
+  directly wherever the growth and the target are normal numbers. Either step
+  can over- or underflow though the target itself is a normal number: a
+  frame count of `1e100` and a projection from `1e200` to `1e-150` is a
+  growth of `1e-350`, which float64 rounds to 0, and a target of `1e-250`.
+  Such a target is taken again from the three counts' mantissas and powers
+  of two, with no intermediate rounding. That 0 used to reach Adam as the
+  cell's target, and the ladder's pooling as a zero to pool away.
+- A supported cell whose frame count and both projection counts are
+  positive, but whose target, taken that way, is 0 or below float64's
+  smallest normal value (about `2.2e-308`), raises `ValueError` naming the
+  cell, its counts and the year, before any pooling: a target rounded to 0
+  or to a subnormal value would be met as another count, or pooled away,
+  though the projection gives the cell people. Nested cells' counts before
+  scaling follow the same rules.
 
 Under `anchor="projection"`, raking refuses an unsupported demographic cell
 with a positive target: it raises
@@ -344,6 +359,20 @@ box, the growth range, the pooled cells and every attempt with its outcome.
 At rung 5 the pooled cells are met; the single cells inside them are not
 targeted, and `demographic_fit` shows how far each one landed.
 
+The growth range and the box must be 0 or normal numbers in float64. Before
+any solve or pooling, the year raises `ValueError`, naming the cells and the
+year, when a cell with a positive target has a growth past float64's
+largest value (a target over a subnormal base count), or a box end past it
+(`1.25 g_max`), or a growth, or `0.8 g_min`, below float64's smallest normal
+value: a target of `1e-250` over a base count of `1e100` is a growth of
+`1e-350`, which rounds to 0, and the box would be built on that fabricated
+zero. A zero target makes `g_min` exactly 0, so a rounded growth that is
+then neither end of the range is not refused, unless every positive growth
+rounded and `g_max` would be 0. A pooled cell whose targets sum past
+float64's largest value raises `ValueError`, naming the pooling step, the
+pooled cell and the year, rather than handing the solver an infinite
+target.
+
 The ladder builds a pooling step only when it reaches it: once the step
 before has failed (every rung failed, or its unbounded solve was proven
 infeasible, which skips its bounded rungs), it releases that step, and any
@@ -370,8 +399,9 @@ Under either method, each year reports:
   minimum, 1st percentile, median, 99th percentile and maximum weight ratio;
   Kish's effective sample size before and after and their ratio; the share
   of records whose weight changed; the largest cell error; and
-  `unavailable`, the reason for each distance or effective sample size
-  withheld as `None` (see [Distances in float64](#distances-in-float64)).
+  `unavailable`, the reason for each distance, effective sample size, ratio
+  statistic or cell error withheld as `None` (see
+  [Distances in float64](#distances-in-float64)).
 - `person_distance` (`PersonDistance`): the KL and chi-square distances over
   persons, each person carrying their record's weight, beside a lower bound
   on each. See [Person-level bounds](#person-level-bounds).
@@ -387,7 +417,15 @@ Under either method, each year reports:
   nested row also names its `parent` group, its `parent_share` of that
   group's projected count, the group's `parent_target` and the supported
   cells that carry that target (`carried_by`); those four are `None` on a
-  demographic row. Raking's rows all have `solver_target` `None`. An Adam
+  demographic row. Each share is the direct quotient on ordinary counts.
+  When a projected total is past float64's largest value, each sum is
+  scaled by its own power of two first: two cells projected at `1e308`
+  each are half each, where the overflowed total made both 0. A share
+  that is positive but below float64's smallest normal value is `None`,
+  and the row's `unavailable` maps its name (`share` or `parent_share`) to
+  the reason; `unavailable` is empty otherwise, and the `share` column is
+  float64 unless a share is withheld. Raking's rows all have
+  `solver_target` `None`. An Adam
   row has `None` for a cell no record holds; for a cell only zero-weight
   records hold it has 0, or, for a demographic cell under
   `anchor="projection"`, the projected count, which Adam leaves unmet when
@@ -403,8 +441,9 @@ Under either method, each year reports:
   weights, and `base_share` and `share` those counts' shares of the
   weighted person total at the same weights (0 when no person has a
   positive weight). A count past float64's largest value is `None`, with
-  its reason in `unavailable`; the shares are taken on the weights scaled
-  by a power of two, so they stay available. Weights that are not all
+  its reason in `unavailable`; the shares are taken as the skipped cells'
+  are, so they stay available then, and a share below float64's smallest
+  normal value is `None`, with its reason. Weights that are not all
   finite and non-negative, which neither method returns, make every count
   and share `None`, with the reason. A projection that names every
   cell the frame's persons hold leaves no one out, and every value is 0.
@@ -443,9 +482,31 @@ of about `d u` to get about `d u ** 2 / 2`, keeping an absolute rounding
 error of a few eps per unit of base weight: a year whose weights barely
 moved could come out negative, or below its person-level bound. The series
 is good to a few units in the last place of each term. Other terms keep the
-direct form, bit for bit. The KL distance therefore differs from
+direct form, bit for bit, except a positive weight whose ratio `w / d`
+float64 cannot hold as a normal number. Past float64's largest value the
+ratio, and the direct term, are `inf`, though the term is finite: base
+weights `[0.75, 1e-309]` moved to `[0.75, 1]` have a KL distance of about
+947.33, the second term being `1 (log 1 - log 1e-309) - 1`, about 710.5.
+Below the smallest normal value the ratio rounds to 0, a `-inf` term, or
+loses digits. Those terms are `w (log w - log d) - w + d`, each logarithm
+of a float64 value good to an ulp. The KL distance therefore differs from
 `raking.kl_distance` by that function's own rounding, under about `1e-15`
 when the year's weights sum to about the base's.
+
+The ratio statistics read order statistics of `w / d` over the records with
+a positive base weight: the minimum and maximum one each, and each
+percentile the two numpy's linear interpolation reads (ranks `floor(v)` and
+`floor(v) + 1` for `v = (n - 1) q`, or the last alone). A statistic is
+`None`, with its reason, when a ratio it reads is past float64's largest
+value (a weight more than about `2 ** 1024` times its base weight, which
+made the maximum `inf` and the percentiles that interpolate toward it `inf`
+or `NaN`) or is a positive weight's ratio below its smallest normal value
+(which would report a weight that fell to nothing). A zero weight's ratio
+is exactly 0 and ranks below a rounded one, so the minimum then stays 0.
+The base example above keeps its minimum, 1, and withholds the other four.
+The largest cell error is `None`, with its reason, when it is past
+float64's largest value (a cell achieved at `1e10` against a target of
+`1e-300`).
 
 A distance or effective sample size float64 cannot hold is `None`, with its
 reason in `WeightShift.unavailable` or `PersonDistance.unavailable_distances`,
@@ -509,7 +570,11 @@ gives none.
 A bound is `None` when it is unavailable:
 
 - the year targets no cell;
-- a cell's target is zero (KL only, since KL weights stay positive);
+- a cell's target is zero (KL only): the diagnostic solver behind the KL
+  bound, unbounded person-level raking, requires strictly positive
+  targets. The KL distance itself can be finite there (a base weight of 1
+  moved to 0 meets a target of 0 at a KL of 1), so the bound is withheld,
+  not infinite;
 - person-level raking fails (KL);
 - a cell with a positive target is held only by persons with a zero base
   weight, and `tau < 1` (chi-square): the reason says "proven infeasible",
@@ -580,11 +645,15 @@ naming the
 year, the margin, the group and the cell, when a supported cell with a
 positive count, in a group with a positive target, gets a target of 0 or
 below float64's smallest normal value (about `2.2e-308`). A subnormal
-group target does that, and so does a count whose share of its group, or
-whose growth, rounds away: under `anchor="projection"` a count of `1e-322`
-in a group of about `3e4` is a share of 0, and under `anchor="frame"` a
-count of `1e-322` over a base-year count of 500 is a growth of 0, so the
-cell's count before scaling is 0 too. The count read is the projected
+group target does that, and so does a count whose share of its group
+makes the target that small: under `anchor="projection"` a count of
+`1e-322` in a group of about `3e4` is a share of 0. A share or product
+that merely rounds on the way to a normal target (a group target of `1e10`
+and a share of `1e-310`, which keeps only a few digits) is taken again
+from the mantissas and powers of two instead. Under `anchor="frame"` a
+cell's count before scaling that is itself 0 or subnormal from positive
+counts (`1e-322` over a base-year count of 500) is refused earlier, where
+it is taken ([Anchoring](#anchoring)). The count read is the projected
 count, or under `anchor="frame"` the frame's count kept from zero to zero,
 never the share or the scaled count. Without the check, Adam would target
 such a cell at 0 or at the subnormal value without a word. Raking would
