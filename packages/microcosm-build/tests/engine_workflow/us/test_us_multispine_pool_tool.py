@@ -389,7 +389,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # Calibration from stored target rows (target_rows on the
             # calibrate kernel's entries) moves it again.
             # microcosm#1911's zcta/school_district arrays (geography_ladder) move it again.
-            "spec_sha256": '001b130d7bb162139493c38b92a218c8ce097b8e636e756fa886cf364c27dc39',
+            "spec_sha256": '924235b989ce23ca35460893c8556da2fdb1a9b3d4260b844e3c45f3a379dd7f',
         },
     }
 
