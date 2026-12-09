@@ -36,6 +36,7 @@ from microcosm.build.uk_runtime.release_identity import (
     UK_DENSE_RELEASE_ID,
     UK_NATIONAL_RELEASE_ID,
 )
+from microcosm.data.release_certification import RELEASE_CERTIFICATION_KIND
 
 __all__ = [
     "UK_CUT_REFERENCE_KIND",
@@ -263,9 +264,53 @@ def _line(release: str) -> tuple[str, str]:
 def _check_national_certification(
     payload: object, *, release: str, build: str, dataset_sha256: str
 ) -> None:
+    """A UK build is compared only with a national build certified for its
+    dataset.
+
+    The build carries the shared certification record (tracker task 7b · 6)
+    or, if it was certified before that record existed, a UK certification.
+    """
+
     where = f"release_certification.json of {release}@{build}"
     if not isinstance(payload, Mapping):
         raise ValueError(f"The {where} is not a JSON object.")
+    if payload.get("kind") == RELEASE_CERTIFICATION_KIND:
+        if payload.get("country") != "uk":
+            raise ValueError(
+                f"The {where} certifies a build of another country "
+                f"({payload.get('country')!r})."
+            )
+        if payload.get("release") != release:
+            raise ValueError(f"The {where} certifies another release.")
+        if payload.get("certified") is not True:
+            raise ValueError(
+                f"The current build {release}@{build} is not certified shippable; "
+                "a UK build is compared only with a certified build."
+            )
+        dataset = payload.get("dataset")
+        if not isinstance(dataset, Mapping) or dataset.get("sha256") != dataset_sha256:
+            raise ValueError(
+                f"The {where} certifies another file than the build's dataset."
+            )
+        return
+    _check_old_format_national_certification(
+        payload,
+        where=where,
+        release=release,
+        build=build,
+        dataset_sha256=dataset_sha256,
+    )
+
+
+def _check_old_format_national_certification(
+    payload: Mapping, *, where: str, release: str, build: str, dataset_sha256: str
+) -> None:
+    """A UK certification made before the shared record, read as before it.
+
+    Remove this once no national build certified before tracker task 7b · 6
+    remains (Anthony decides when).
+    """
+
     if payload.get("kind") != "uk_release_certification":
         raise ValueError(f"The {where} is not a UK release certification.")
     if payload.get("release_id") != release:
@@ -680,7 +725,8 @@ def uk_cut_reference_chain(
 
     Every check compares a cut with the build before it, so drift can add up
     across cuts (the review of microcosm#1574). A national build's
-    certification records its change since a fixed baseline: each column's
+    certification records its change since a fixed baseline (the shared
+    record in its UK part, ``uk.since_baseline``): each column's
     input-mass total as a ratio of the baseline's, the columns that have left
     that chain with why and their last ratio, the inputs the baseline
     carried, and which of them it no longer carries. The cut continues that
@@ -705,8 +751,7 @@ def uk_cut_reference_chain(
             f"{reference.label}'s own evidence, so keep it again before writing "
             "the cut's evidence (the reference step of tools/run_uk_cut.py does)."
         )
-    payload = json.loads(evidence.read_text())
-    chain = payload.get("since_baseline") if isinstance(payload, Mapping) else None
+    chain = _recorded_since_baseline(json.loads(evidence.read_text()))
     if isinstance(chain, Mapping):
         return {
             "baseline": str(chain["baseline"]),
@@ -734,6 +779,19 @@ def uk_cut_reference_chain(
         "input_mass_left": {},
         "baseline_inputs": sorted(str(name) for name in carried_inputs),
     }
+
+
+def _recorded_since_baseline(certification: object) -> object:
+    """The change since the baseline a reference's certification records:
+    in the shared record's UK part (``uk.since_baseline``, tracker task
+    7b · 6), or at the top of a certification made before that record."""
+
+    if not isinstance(certification, Mapping):
+        return None
+    if certification.get("kind") == RELEASE_CERTIFICATION_KIND:
+        uk_part = certification.get("uk")
+        return uk_part.get("since_baseline") if isinstance(uk_part, Mapping) else None
+    return certification.get("since_baseline")
 
 
 def write_uk_cut_reference_evidence(

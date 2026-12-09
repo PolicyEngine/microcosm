@@ -443,8 +443,11 @@ EXPECTED_HASHES = {
     # draw, RNG rule or QRF target does, and the stage outputs are unchanged.
     # The QRF draw filling its grid from a forest trained on a single value, in
     # place of querying it, moves both again: the draws are byte-identical.
-    "seed_map": '02248e0ab21f5030e0f8fb65c9b3f1602a48e62fea223d7a5c50bf3046d5379c',
-    "seed_protocol": 'd908947e8ff98dfa7f17a0f44960d802ca426d547f9198fa869ca23aa121594b',
+    # Calibration from stored target rows, a target_rows argument on solve's
+    # entries, moves both again: solve's attested bytes change; without the
+    # argument no solve changes, and no draw does.
+    "seed_map": 'eca8c9eea9bb59ee839bf0fc235270e4be3457be60b7bb6bb72f175bd4f3c41b',
+    "seed_protocol": '00701c2d6796dac7c8cba4671b185d5f57a13af8c0542bfaef17bd359ed7d113',
     "source_manifest": 'e37a05791d20a03a337f55a967da9ffbe85b283ee4da282b1f010f4c7f553b47',
     "take_up": "ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c",
     "tail": 'ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04',
