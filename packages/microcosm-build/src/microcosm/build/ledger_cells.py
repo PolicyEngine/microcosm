@@ -29,6 +29,16 @@ rule (a selection, a geography translation, a fill) must compare facts in
 the same way, or one of them drops a fact that the rule would refuse:
 :func:`restricting` gives each of them the dimensions that count.
 
+Those steps read rows before a target exists, and the same rule holds for
+them. A step that adds rows (a geography translation, a sum of the members
+of a file) or keeps one of them (a selection) reads each source row one
+time. :func:`one_row_per_cell` gives a step one row for each of its cells:
+rows of one cell that give one value are copies of one row and count one
+time, and rows that give different values refuse the compile
+(:class:`LedgerRowConflictError`). The step says which rows are one cell.
+Without it, a sum counts a copy two times, and the wrong total passes
+every check that reads a published total.
+
 The rule reads only the metadata that the shared Ledger compile writes on
 each spec (``_ledger_metadata`` in :mod:`microcosm.build.ledger_targets`), so
 a country declares nothing. A country runs the rule on the registry that its
@@ -39,7 +49,7 @@ rule sees what the calibration reads.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Hashable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -79,6 +89,10 @@ LedgerCell = tuple[tuple[str, str], ...]
 
 class LedgerCellConflictError(ValueError):
     """The targets of one calibration cell give different values."""
+
+
+class LedgerRowConflictError(ValueError):
+    """The rows of one cell that a step reads as one row give different values."""
 
 
 @dataclass(frozen=True)
@@ -207,6 +221,68 @@ def one_target_per_ledger_cell(
         for index, spec in enumerate(specs)
         if index not in dropped
     )
+
+
+def one_row_per_cell[Row](
+    rows: Iterable[Row],
+    *,
+    cell: Callable[[Row], Hashable],
+    row_id: Callable[[Row], str],
+    value: Callable[[Row], float],
+    step: str,
+) -> tuple[tuple[Row, tuple[Row, ...]], ...]:
+    """One row for each cell of a step, each with the copies that it stands for.
+
+    For a step that adds the rows of its input or keeps one of them, in any
+    country and at any level. ``cell`` says which rows the step reads as one
+    row: one quantity at one source place and period, from one source. Rows
+    of one cell that give one value are copies: the one of the smallest
+    ``row_id`` stays, so feed order never chooses, and the others come with
+    it. The kept rows are in their input order.
+
+    Args:
+        rows: The rows that the step reads.
+        cell: The cell of a row.
+        row_id: The id of a row, to choose the row that stays and to name a
+            row in a refusal.
+        value: The value of a row.
+        step: The name of the step, for the refusal.
+
+    Raises:
+        LedgerRowConflictError: If the rows of a cell give different values:
+            two levels, or two parts, of one quantity, and no rule can choose
+            between them or add them. The message names the first conflicts
+            and the number of all.
+    """
+
+    rows = tuple(rows)
+    positions: dict[Hashable, list[int]] = {}
+    for index, row in enumerate(rows):
+        positions.setdefault(cell(row), []).append(index)
+    kept: dict[int, tuple[Row, ...]] = {}
+    conflicts: list[list[tuple[str, float]]] = []
+    for indexes in positions.values():
+        first, *others = sorted(indexes, key=lambda index: (row_id(rows[index]), index))
+        if others and not values_agree(value(rows[index]) for index in indexes):
+            conflicts.append(
+                [
+                    (row_id(rows[index]), value(rows[index]))
+                    for index in (first, *others)
+                ]
+            )
+            continue
+        kept[first] = tuple(rows[index] for index in others)
+    if conflicts:
+        named = "; ".join(
+            ", ".join(f"{name} = {number!r}" for name, number in conflict[:3])
+            for conflict in sorted(conflicts)[:_CONFLICTS_NAMED]
+        )
+        raise LedgerRowConflictError(
+            f"{len(conflicts)} cell(s) of {step} have rows with different "
+            f"values, so the step cannot read each of them as one row: {named}. "
+            "Give each quantity one time at each place and period."
+        )
+    return tuple((rows[index], kept[index]) for index in sorted(kept))
 
 
 def _positions_by_cell(specs: tuple[TargetSpec, ...]) -> dict[LedgerCell, list[int]]:

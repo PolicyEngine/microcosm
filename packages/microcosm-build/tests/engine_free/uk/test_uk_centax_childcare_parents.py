@@ -655,11 +655,13 @@ def test_the_compile_sites_read_the_merged_rows() -> None:
     sites = (
         "packages/microcosm-build/src/microcosm/build/uk_runtime/full_targets.py",
         "tools/build_uk_ledger_compile_parity_signed_differences.py",
-        "tools/certify_uk_release_cut.py",
+        "packages/microcosm-build/src/microcosm/build/uk_runtime/"
+        "release_cut_certifier.py",
         "tools/diagnose_uk_uc_matrix.py",
         "tools/evaluate_uk_incumbent_surface.py",
     )
     for site in sites:
+        assert (ROOT / site).is_file(), site
         text = (ROOT / site).read_text()
         assert "uk_derived_fact_rows(" in text, site
         assert "load_uk_high_value_home_stock_facts().rows" not in text, site

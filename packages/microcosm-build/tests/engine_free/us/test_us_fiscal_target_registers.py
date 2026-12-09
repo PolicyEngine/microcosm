@@ -114,26 +114,29 @@ PINNED_REGISTERS = {
 #: capital-gains and taxable-interest pairs, the state AGI band partition):
 #: the counts hold, the taxable-interest slices move in the last bits (5.6e-16
 #: at most), and the metadata of those rows and of the bands moves.
+#: Measured again after the merge of microcosm#1905: 53 CMS ACA rows come in,
+#: and the 104 stale SOI premium tax credit rows that the newer CMS ACA rows
+#: replace go out (51 targets fewer under each flag set).
 PINNED_COMPILES = {
     "unaged": (
-        27_435,
-        "53f77ca92eb2",
-        "04c9b71871729741394d710610868cc5576c99c2714a30cafdae3958f2f2accc",
+        27_384,
+        "815743fca568",
+        "f5d2995f31b7cc6c03f18570340e40516ecd3db091d559f3892c8e3118254d96",
     ),
     "aged": (
-        27_435,
-        "4be31c5ec43e",
-        "69ea24a0986f469c198d423184fee74f5505a39e09f41670a45a318b5a7643a2",
+        27_384,
+        "cfb00b9e5677",
+        "ba72c5eeee86bd0d2f4d8771c0353b7bc04a5b5cbb5199853fba39f03d863485",
     ),
     "unaged_student_loans": (
-        27_565,
-        "f4a468dac6b3",
-        "4a1d0a86475ebe97e825bb140234ce2fcca27aa0204b7277fba1dac541a974d1",
+        27_514,
+        "625544ea154e",
+        "6fd967daf75cd1b2f825ce0ce62842f9c7bbc02248095bba96a5501219c57578",
     ),
     "aged_student_loans": (
-        27_565,
-        "75c3d0e1c13d",
-        "fc07ae152f5e19c36c43d6375f8a0bed8d707eeac5133280cdc98e228e7c6599",
+        27_514,
+        "076476920045",
+        "f68a67741e05a06c7d223685877c5277f0cb303efe12d656fc12e2e0b2154220",
     ),
 }
 COMPILE_FLAGS = {

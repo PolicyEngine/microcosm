@@ -490,12 +490,39 @@ def test_qrf_multi_regime_chain_has_golden_shared_draw_state() -> None:
     )
 
 
-def test_legacy_v1_seed_protocol_equals_the_pinned_inventory_digest() -> None:
+def test_legacy_v1_1_retires_only_source_joint_count_calibration_while_v1_stays_immutable() -> (
+    None
+):
+    from microcosm.build.spec_engine.seeds import (
+        F0_SEED_PROTOCOLS,
+        LEGACY_V1_1_PROTOCOL,
+        LEGACY_V1_PROTOCOL,
+    )
+
+    assert set(F0_SEED_PROTOCOLS) == {"legacy-v1", "legacy-v1.1"}
+    assert len(LEGACY_V1_PROTOCOL.sites) == 53
+    assert len(LEGACY_V1_1_PROTOCOL.sites) == 52
+    assert {site.id for site in LEGACY_V1_PROTOCOL.sites} - {
+        site.id for site in LEGACY_V1_1_PROTOCOL.sites
+    } == {"source_joint_count_calibration"}
+    assert (
+        LEGACY_V1_PROTOCOL.implementation_sha256
+        == "b6c5c52bc72fce88fbb1a5d8c93d0a088463db96caea6d6c66dd4ff4f2725ffb"
+    )
+    assert (
+        LEGACY_V1_1_PROTOCOL.implementation_sha256
+        != LEGACY_V1_PROTOCOL.implementation_sha256
+    )
+
+
+def test_legacy_v1_1_seed_protocol_equals_the_pinned_inventory_digest() -> None:
     """Engine-free tripwire: a byte edit to any seed-kernel module (even a
     formatter pass) moves this digest; the engine lane's coverage check would
     otherwise be the first to notice."""
 
     from microcosm.build.spec_engine.inventory_coverage import EXPECTED_HASHES
-    from microcosm.build.spec_engine.seeds import LEGACY_V1_PROTOCOL
+    from microcosm.build.spec_engine.seeds import LEGACY_V1_1_PROTOCOL
 
-    assert LEGACY_V1_PROTOCOL.implementation_sha256 == EXPECTED_HASHES["seed_protocol"]
+    assert (
+        LEGACY_V1_1_PROTOCOL.implementation_sha256 == EXPECTED_HASHES["seed_protocol"]
+    )

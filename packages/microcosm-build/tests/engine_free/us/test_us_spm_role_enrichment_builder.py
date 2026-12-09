@@ -15,9 +15,9 @@ import pytest
 
 from microcosm.build.us_runtime.spm_role_source import SpmRoleSourceResult
 from microcosm.data import source_enrichment as contract
+from microcosm.data.build_checks import staging_undelivered
 from microcosm.data.contract import US_NATIONAL_RELEASE_ID
 from microcosm.data.h5_enrichment import file_sha256
-from microcosm.data.release import _staging_undelivered
 from tools import build_us_spm_role_enrichment as builder
 
 pytest.importorskip("tables")
@@ -203,7 +203,7 @@ def test_builder_assembles_new_candidate_through_real_contract(inputs):
     assert build["calibration"]["mode"] == "inherited"
     assert build["calibration"]["diagnostics_schema_version"] == 5
     assert build["staging"]["enabled"] is False
-    assert _staging_undelivered(release) is False
+    assert staging_undelivered(release) is False
     manifest = json.loads((release / "release_manifest.json").read_text())
     assert manifest["compatible_core_packages"] == []
     assert manifest["compatible_model_packages"] == []

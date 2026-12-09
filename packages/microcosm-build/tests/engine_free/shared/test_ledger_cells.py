@@ -15,11 +15,14 @@ from hypothesis import strategies as st
 from microcosm.build.ledger_cells import (
     ALSO_GIVEN_BY_KEY,
     LedgerCellConflictError,
+    LedgerRowConflictError,
     ledger_cell,
     ledger_cell_conflicts,
+    one_row_per_cell,
     one_target_per_ledger_cell,
     restricting,
     restricts_nothing,
+    values_agree,
 )
 from microcosm.calibrate import TargetSpec
 
@@ -249,6 +252,76 @@ def test_each_cell_keeps_one_target_of_one_value(
     assert set(kept) == set(expected)
     for name, also in expected.items():
         assert kept[name].metadata.get(ALSO_GIVEN_BY_KEY) == also, name
+
+
+#: A row that a step reads: its cell, its id and its value.
+_Row = tuple[int, str, float]
+
+
+@settings(max_examples=200, deadline=None)
+@given(
+    rows=st.lists(
+        st.tuples(
+            st.integers(0, 3),
+            st.integers(0, 5).map("row{}".format),
+            st.sampled_from((2.0, 2.0, 2.0, 5.0)),
+        ),
+        max_size=10,
+    ),
+    data=st.data(),
+)
+# A copy under a smaller id, later in the feed: the smaller id stays.
+@example(rows=[(0, "row1", 2.0), (0, "row0", 2.0)], data=None)
+# Two values of one cell.
+@example(rows=[(0, "row0", 2.0), (1, "row1", 2.0), (0, "row2", 5.0)], data=None)
+# Values that differ by the order of float operations only are one value.
+@example(rows=[(0, "row0", 0.1 + 0.2), (0, "row1", 0.3)], data=None)
+def test_each_cell_of_a_step_keeps_one_row_of_one_value(rows, data) -> None:
+    """Property: the rows that a step reads, at four cells, under ids that can
+    repeat, with one of two values, in any order. The rows of a cell that give
+    one value are one row, the one of the smallest id, and the other rows of
+    the cell come with it, so a sum of the kept rows counts each cell one
+    time. The rows of a cell that give two values refuse, and the refusal
+    names the step. Feed order chooses nothing."""
+
+    def run(feed: list[_Row]):
+        return one_row_per_cell(
+            feed,
+            cell=lambda row: row[0],
+            row_id=lambda row: row[1],
+            value=lambda row: row[2],
+            step="a step of a test",
+        )
+
+    by_cell: dict[int, list[_Row]] = {}
+    for row in rows:
+        by_cell.setdefault(row[0], []).append(row)
+    shuffled = (
+        list(reversed(rows)) if data is None else data.draw(st.permutations(rows))
+    )
+    if not all(
+        values_agree(value for _, _, value in cell) for cell in by_cell.values()
+    ):
+        for feed in (rows, shuffled):
+            with pytest.raises(LedgerRowConflictError, match="a step of a test"):
+                run(feed)
+        return
+
+    kept = run(rows)
+    # One row for each cell, in the order of the feed.
+    assert sorted(row[0] for row, _ in kept) == sorted(by_cell)
+    positions = [rows.index(row) for row, _ in kept]
+    assert positions == sorted(positions)
+    for row, copies in kept:
+        cell = by_cell[row[0]]
+        assert row[1] == min(name for _, name, _ in cell)
+        assert sorted([row, *copies]) == sorted(cell)
+    assert sum(row[2] for row, _ in kept) == pytest.approx(
+        sum(cell[0][2] for cell in by_cell.values())
+    )
+    assert {row: sorted(copies) for row, copies in run(shuffled)} == {
+        row: sorted(copies) for row, copies in kept
+    }
 
 
 @pytest.mark.parametrize(

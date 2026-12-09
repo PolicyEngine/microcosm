@@ -16,7 +16,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from microcosm.build.ledger_cells import restricting
+from microcosm.build.ledger_cells import one_row_per_cell, restricting
 from microcosm.calibrate.geography_constants import (
     US_STATE_FIPS_TO_NAME,
     US_STATE_FIPS_TO_POSTAL,
@@ -62,6 +62,9 @@ CONGRESSIONAL_DISTRICT_VINTAGE_CROSSWALK_SHA256_ATTR = (
 CONGRESSIONAL_DISTRICT_VINTAGE_TARGET_ATTR = (
     "populace_congressional_district_vintage_target"
 )
+#: The key of a lineage contribution that names the other source facts of its
+#: row: copies of one quantity at one source district, which count one time.
+_COPIES_KEY = "also_given_by"
 
 _CONGRESS_PLAN = re.compile(r"^(1\d\d)(?:st|nd|rd|th)_congress$")
 _CONGRESS_PLAN_PREFIX = re.compile(r"^500(\d\d)00US$")
@@ -366,6 +369,18 @@ def translate_congressional_district_facts_to_current_vintage(
     that leaves the dimension out add into one fact. Two facts of one
     quantity at one district would reach the target compile as one target
     shape, and it would keep one of them (review of microcosm#1791).
+
+    A source district counts one time. The rows of one quantity at one
+    source district are one row (:func:`microcosm.build.ledger_cells.one_row_per_cell`):
+    rows that give one value are copies, and the translated fact names the
+    copies of the row that it adds; rows that give different values refuse
+    the compile. Before, the translation added each of them, so a copy of a
+    row under a second fact id gave its district two times the value, and a
+    published total of the file hid it (review of microcosm#1791).
+
+    Raises:
+        LedgerRowConflictError: If the rows of one quantity at one source
+            district give different values.
     """
 
     prepared_crosswalk = _prepare_crosswalk(
@@ -391,10 +406,7 @@ def translate_congressional_district_facts_to_current_vintage(
         )
     }
     passthrough: list[dict[str, Any]] = []
-    translated: dict[tuple[str, ...], dict[str, Any]] = {}
-    # The keys of each quantity at each current district: one key, or one for
-    # each way that its source rows write a dimension that restricts nothing.
-    spellings: dict[tuple[str, ...], list[tuple[str, ...]]] = {}
+    source_rows_read: list[_SourceDistrictRow] = []
     for fact in materialized_facts:
         geography = _mapping_at(fact, "geography")
         geography_id = str(geography.get("id") or "")
@@ -413,15 +425,39 @@ def translate_congressional_district_facts_to_current_vintage(
                     target_prefix=target_prefix,
                 )
             )
-        source_rows = rows_by_source.get(
-            crosswalk_source_geography_id(geography_id, source_prefix=source_prefix)
+        crosswalk_id = crosswalk_source_geography_id(
+            geography_id, source_prefix=source_prefix
         )
-        if source_rows is None:
+        if crosswalk_id not in rows_by_source:
             raise ValueError(
                 f"CD vintage crosswalk is missing source geography {geography_id!r}."
             )
-        source_value = _required_numeric_value(fact)
-        for row in source_rows.to_dict("records"):
+        source_rows_read.append(
+            _SourceDistrictRow(
+                fact=fact,
+                geography_id=geography_id,
+                crosswalk_id=crosswalk_id,
+                value=_required_numeric_value(fact),
+            )
+        )
+    translated: dict[tuple[str, ...], dict[str, Any]] = {}
+    # The keys of each quantity at each current district: one key, or one for
+    # each way that its source rows write a dimension that restricts nothing.
+    spellings: dict[tuple[str, ...], list[tuple[str, ...]]] = {}
+    # One row for each quantity at each source district, so the sums below
+    # count a source district one time.
+    for source_row, copies in one_row_per_cell(
+        source_rows_read,
+        cell=lambda row: (
+            row.crosswalk_id,
+            *_translated_quantity_key(row.fact, target_geography_id=""),
+        ),
+        row_id=lambda row: _source_record_id(row.fact),
+        value=lambda row: row.value,
+        step="the congressional district crosswalk (one quantity at one source district)",
+    ):
+        fact = source_row.fact
+        for row in rows_by_source[source_row.crosswalk_id].to_dict("records"):
             target_geography_id = str(row["target_geography_id"])
             share = float(row["share"])
             key = _translated_fact_key(
@@ -432,7 +468,7 @@ def translate_congressional_district_facts_to_current_vintage(
             if target_fact is None:
                 target_fact = _translated_fact_shell(
                     fact,
-                    source_geography_id=geography_id,
+                    source_geography_id=source_row.geography_id,
                     target_geography_id=target_geography_id,
                     target_vintage=target_vintage,
                     crosswalk_basis=crosswalk_basis,
@@ -445,14 +481,17 @@ def translate_congressional_district_facts_to_current_vintage(
                     ),
                     [],
                 ).append(key)
-            target_fact["value"] = _numeric_value(target_fact) + source_value * share
+            target_fact["value"] = (
+                _numeric_value(target_fact) + source_row.value * share
+            )
             _append_lineage_contribution(
                 target_fact,
                 source_fact=fact,
-                source_geography_id=geography_id,
+                source_geography_id=source_row.geography_id,
                 target_geography_id=target_geography_id,
                 share=share,
                 crosswalk_basis=crosswalk_basis,
+                copies=tuple(_source_record_id(copy_.fact) for copy_ in copies),
             )
     return tuple(
         [
@@ -518,6 +557,20 @@ def congressional_district_crosswalk_source_plan(
     return congressional_district_plan_of_prefix(prefix)
 
 
+@dataclass(frozen=True)
+class _SourceDistrictRow:
+    """One source-plan district fact that the translation reads.
+
+    ``crosswalk_id`` is the district as the crosswalk names it (seat 98 is
+    read at seat 00), and ``value`` the fact's value as a number.
+    """
+
+    fact: Mapping[str, Any]
+    geography_id: str
+    crosswalk_id: str
+    value: float
+
+
 def prepare_congressional_district_vintage_crosswalk(
     crosswalk: pd.DataFrame | Iterable[Mapping[str, Any]],
     *,
@@ -581,11 +634,12 @@ def congressional_district_vintage_sources(
 ) -> tuple[str, ...]:
     """The source districts that the translation added into a fact.
 
-    One entry for each source fact that the crosswalk sent to this fact's
+    One entry for each source row that the crosswalk sent to this fact's
     district, the state-total proxies included, as the crosswalk names the
-    source district (seat 98 is read at seat 00). The translation writes them
-    in the fact's lineage. A fact that did not come through the crosswalk
-    has none.
+    source district (seat 98 is read at seat 00). The translation reads the
+    copies of a row as one row, so a source district is here one time. The
+    translation writes them in the fact's lineage. A fact that did not come
+    through the crosswalk has none.
     """
 
     contributions = (
@@ -639,8 +693,8 @@ def _with_state_total_proxy_source_districts(
     have, in whichever record set that total sits. The gaps of a source are
     its own: the district rows of another source in the state neither stop
     nor make its fill. A state total never fills a seat in a state where its
-    own record set gives a district row: the seat row would be a second copy
-    of that source's row, which the translation adds into one. The state
+    own record set gives a district row: the seat row would be a second row
+    of that source at the seat. The state
     rows stay, and bind at their own level. With one source of district
     rows, as on the pinned feeds, a seat is filled where no SOI district row
     sits. Two sources that then give one seat two values are refused after
@@ -686,8 +740,8 @@ def _with_state_total_proxy_source_districts(
         return facts
 
     # A state total fills a seat only where its own record set gives no
-    # district row in that state: there, its seat row would be a second copy
-    # of a row of the same source, which the translation adds into one.
+    # district row in that state: there, its seat row would be a second row
+    # of the same source at the seat.
     proxy_facts = [
         _state_total_proxy_source_district_fact(
             fact,
@@ -1114,19 +1168,26 @@ def _append_lineage_contribution(
     target_geography_id: str,
     share: float,
     crosswalk_basis: str,
+    copies: tuple[str, ...] = (),
 ) -> None:
+    """Add one source row to a translated fact's lineage.
+
+    ``copies`` names the other source facts that give the same row
+    (:data:`_COPIES_KEY`). A row with no copy has no such key, so the lineage
+    of a feed with no copies is as it was.
+    """
+
+    contribution = {
+        "source_record_id": _source_record_id(source_fact),
+        "source_geography_id": source_geography_id,
+        "target_geography_id": target_geography_id,
+        "share": share,
+        "basis": crosswalk_basis,
+    }
+    if copies:
+        contribution[_COPIES_KEY] = sorted(copies)
     _set_lineage_contributions(
-        target_fact,
-        [
-            *_lineage_contributions(target_fact),
-            {
-                "source_record_id": _source_record_id(source_fact),
-                "source_geography_id": source_geography_id,
-                "target_geography_id": target_geography_id,
-                "share": share,
-                "basis": crosswalk_basis,
-            },
-        ],
+        target_fact, [*_lineage_contributions(target_fact), contribution]
     )
 
 
@@ -1144,9 +1205,13 @@ def _set_lineage_contributions(
     lineage["congressional_district_vintage_contributions"] = contributions
     lineage["source_record_ids"] = sorted(
         {
-            str(contribution["source_record_id"])
+            str(source_record_id)
             for contribution in contributions
-            if contribution.get("source_record_id")
+            for source_record_id in (
+                contribution.get("source_record_id"),
+                *(contribution.get(_COPIES_KEY) or ()),
+            )
+            if source_record_id
         }
     )
     target_fact["lineage"] = lineage

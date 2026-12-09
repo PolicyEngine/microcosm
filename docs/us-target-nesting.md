@@ -70,7 +70,7 @@ receipt); no build acts on it.
 | Derived control | A control that no source publishes as one row. Two kinds: the `sum` of the lower rows, and `scaled`, a value times the lower rows' share of their own source's total | `derived_controls`: a state's households are the sum of its county estimates (`sum_of_lower_rows`); the national level of the state rows of twenty-four SOI quantities (`scaled`), two of them through a concept bridge and two through a universe bridge |
 | Bound | The limits on the factor of a bridge, around one or around the median factor across the legs, and the action out of bound: `refuse` the pass or `unbind` the leg | Both selectors: +0.25 and -0.20 around the median, `unbind` |
 | Members | The members that each leg must hold. A member can stand for two geographies | `members`: the districts of the current plan; the counties of the ACS households table of the county facts, with one combined cell |
-| Not reconciled | A pair of levels that is not scaled, with a reason | `relations` (eight `subset` pairs) and `local_routes` (three families with no higher control) |
+| Not reconciled | A pair of levels that is not scaled, with a reason | `relations` (ten `subset` pairs) and `local_routes` (three families with rows that have no higher control) |
 
 `bridges` (by id) is empty in the US file. `partitions` holds one entry:
 the state AGI bands, which divide a state's all-returns row (see "Rows 1
@@ -222,6 +222,28 @@ step joins, and a part of the quantity would drop:
 - **The fill of one-seat states** matches a state total to the district rows
   of its quantity.
 
+Those steps read rows before a target exists, and the same rule holds for
+their rows, through one shared function (`one_row_per_cell` of
+`microcosm.build.ledger_cells`). A step that adds rows, or that keeps one of
+them, says which rows are one row for it: one quantity at one source place
+and period, from one source. Rows that give one value are copies of one row.
+They count one time, and the row of the smallest fact id stands for them.
+Rows that give different values refuse the compile
+(`LedgerRowConflictError`). The result is the same with and without a
+crosswalk, and with and without a published total of the file:
+
+- **The district crosswalk** reads the rows of one quantity at one source
+  district as one row before it adds them, and the translated fact names the
+  copies in its lineage. Before, it added each of them: a copy of a row
+  under a second fact id gave its current districts two times the value, and
+  a file with a published total takes no check of its district rows that
+  could see it.
+- **The latest-vintage selection** held to the rule already
+  (`ConflictingLatestFactsError` is a `LedgerRowConflictError`).
+- **A sum of a district file's rows** reads the rows of one district as one
+  row. Before, it refused a district with two rows, also when they gave one
+  value.
+
 On the pinned feed the rule finds no cell of two values. Table 1.2 gives the
 TY2023 national return count and adjusted gross income with the values of
 Table 1.1, so the Table 1.1 targets stay and the Table 1.2 copies stop
@@ -272,15 +294,18 @@ every concept that the district file's bound rows measure.
   not hide another source's gap. A state total never fills the seat where its
   own file gives the seat's row: that would be a second copy of the file's
   row. The state rows stay and bind at their own level. One file at
-  two tax years is one source: selection keeps its latest year. A sum must hold
-  each district one time, or the compile refuses. When
+  two tax years is one source: selection keeps its latest year. The rows of
+  one district are one row
+  ([above](#one-target-for-each-calibration-cell)): copies count one time,
+  and two values refuse the compile. A sum must hold each district of the
+  plan, or the compile refuses. When
   the compile translates the district facts onto the current plan, the check
   runs on both plans. Before the crosswalk, the rows hold each source district
-  of the crosswalk one time, the state-total proxies included, as the lineage
+  of the crosswalk, the state-total proxies included, as the lineage
   of each translated row records them. After it, they hold each district of
-  the current plan one time. The crosswalk adds every source row of one
-  district into one row, so a source row twice, or a missing one whose current
-  districts also take other source districts, cannot be seen after it. The
+  the current plan. The crosswalk adds the source rows of one current
+  district into one row, so a missing source row whose current
+  districts also take other source districts cannot be seen after it. The
   nesting then divides the Historic Table 2 state row among the district rows.
   The one call of the follow-up PR replaced this rule (see "One call over
   the SOI levels" below): a district row of capital gains nests in its
@@ -365,8 +390,10 @@ keys, and the keys of the retired rules left
 capital-gains rows). So the versions of local `full` and `state_cd` moved.
 
 Since the move of the SOI rows to tax year 2023 (8 December 2026,
-[the re-pin page](us-chronicle-feed-repin.md)) the compile holds 27,436
-targets and `national_state` 6,449. The district file of tax year 2023 is
+[the re-pin page](us-chronicle-feed-repin.md)) the compile held 27,436
+targets and `national_state` 6,449; since the merge of microcosm#1905, which
+replaces the 104 SOI premium tax credit rows with 53 CMS Marketplace rows,
+27,385 and 6,398. The district file of tax year 2023 is
 on the 118th Congress's plan and has 49 measures (no EITC amount). National
 `full` binds 20,987 district rows, so 377 of the file's 21,364 rows leave
 it: 343 in the seven states that are at large on that plan (one seat for
@@ -568,7 +595,8 @@ rows take a factor (20 quantities, 51 states); the 20 Historic Table 2 US
 rows of the pairs and the second copy of the US return count stop binding;
 408 state AGI band rows follow; and 5,577 district-file rows of 13 measures
 nest in the state rows after them (429 of each measure). The compile holds
-27,436 targets and `national_state` 6,449. On the feed of tax year 2022,
+27,385 targets and `national_state` 6,398 (27,436 and 6,449 before the merge
+of microcosm#1905). On the feed of tax year 2022,
 5,541 district-file rows nested (427 of each measure, and 417 of the
 charitable amount, whose Washington districts were out of the band), and the
 compile held 27,653 targets and `national_state` 6,347. Before the one call,
@@ -677,7 +705,8 @@ the facts.
   AGI line, has no binding band.
 
 **On the pinned feed** (Chronicle `e24e290e`, tax year 2023) the same
-27,436 targets bind, and `national_state` holds the same 6,449.
+27,436 targets bound, and `national_state` held the same 6,449 (27,385 and
+6,398 since the merge of microcosm#1905).
 
 | Pair | Control | Factor | States over the control, after |
 |---|---|---:|---:|
@@ -1010,11 +1039,14 @@ it compiles the registry and checks these things:
 - each role that the top level and a lower level both hold is named: by a
   relation of its own, or by a derived control or a known gap that lists the
   role. A family is covered as a whole, so without this a new
-  role in a covered family would pass unseen. On the pinned feed ten roles
-  are at two levels: eight have a relation (SNAP, Medicaid, CHIP, TANF and
-  the two premium tax credit roles of Historic Table 2), the national-to-state
-  pass lists one (the general SOI role), and a known gap lists one (the
-  Census age rows);
+  role in a covered family would pass unseen. On the pinned feed twelve roles
+  are at two levels: ten have a relation (SNAP, Medicaid, CHIP, TANF, the
+  two premium tax credit roles of Historic Table 2 and the two roles of the
+  CMS Marketplace file), the national-to-state pass lists one (the general
+  SOI role), and a known gap lists one (the Census age rows). The two
+  CMS Marketplace roles came with microcosm#1905, which makes a US row as
+  the sum of the 51 state rows: this test found them as roles with no
+  relation, and the declaration now names them;
 - no declaration names rows that are gone;
 - each partition has a member among the rows of its family and grain (a
   row whose `cross_grain_control` is `<partition id>#<n>`);
@@ -1025,6 +1057,12 @@ What it does not prove: that a partition holds every row it should (it
 asks for one member), and anything about a row with no ledger level in
 its metadata. The rows that a pass makes are such rows, and their pass
 declares them.
+
+The test reads one compile: that of the ACS local release, which keeps the
+premium tax credit rows of Historic Table 2. The national compile drops those
+rows where the CMS Marketplace rows replace them (microcosm#1905). So in the
+national compile the two Historic Table 2 relations have no rows, and this
+test does not read that compile.
 
 It is a test of the declaration. It refuses nothing in a build and it is not
 a release gate.

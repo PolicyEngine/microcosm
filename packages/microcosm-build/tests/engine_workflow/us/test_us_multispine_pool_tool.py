@@ -381,23 +381,26 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # Merging the policyengine-us 2.145.3 engine refresh (#1676) moves it again.
             # microcosm#1728's three declared US resources (target sets, local
             # target construction and compile registers) move it again.
+            # microcosm#1883's two exact-k target-set inputs move it again.
+            # microcosm#1943's per-batch premium function in
+            # other_health_insurance moves it again through the seed protocol.
+            # Calibration from stored target rows (target_rows on the
+            # calibrate kernel's entries) moves it again.
             # microcosm#1760 moves it again: the US cross-grain declarations,
             # the feed re-pin to Chronicle 13294b93 with its registers, the
             # district record set and seat 98 in congressional_district_geography
             # (through the seed protocol), and the set order of exclude and
-            # left_out_levels in the target sets.
-            # microcosm#1883's two exact-k target-set inputs move it again,
-            # and so does the national_state exclusion that loses its
-            # known-gap hold-out (microcosm#1760). The local modes' two
-            # district rules leave the target sets when the compile nests
-            # every district row in one call (microcosm#1760). The move of the
-            # SOI rows to tax year 2023 moves it again: the feed and county
-            # pins with their scopes, the registers, the declarations, and the
-            # district record set and source plan (microcosm#1760). The county
-            # rows' move into the compile moves it again: in the target sets,
-            # two compiled clauses of the county mode replace its two built
-            # county entries (microcosm#1760).
-            "spec_sha256": "efce4b493b19272285e16299393c1b2d771ebd584f0855149b720c94850f87e8",
+            # left_out_levels in the target sets. The national_state exclusion
+            # that loses its known-gap hold-out moves it again (microcosm#1760).
+            # The local modes' two district rules leave the target sets when
+            # the compile nests every district row in one call (microcosm#1760).
+            # The move of the SOI rows to tax year 2023 moves it again: the feed
+            # and county pins with their scopes, the registers, the
+            # declarations, and the district record set and source plan
+            # (microcosm#1760). The county rows' move into the compile moves it
+            # again: in the target sets, two compiled clauses of the county mode
+            # replace its two built county entries (microcosm#1760).
+            "spec_sha256": '2457aa8fcfd9c542033f7de718f3b94478c2da6ff9ce3468b33eb51f6ea62af5',
         },
     }
 
@@ -822,7 +825,7 @@ def test_stacked_checkpoint_identity_binds_both_scale_controls_and_manifest(
     producer_schedule = identities["base"]["pool_code"]["gap_fill_producer_schedule"]
     assert producer_schedule["status"] == "all_producers_precede_activation"
     assert producer_schedule["direction_count"] == 2
-    assert producer_schedule["target_count"] == 48
+    assert producer_schedule["target_count"] == 50
     digests = {
         name: pool_tool._pool_checkpoint_identity_sha256(value)
         for name, value in identities.items()

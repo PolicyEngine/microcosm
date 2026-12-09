@@ -17046,7 +17046,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -17054,7 +17054,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -17066,9 +17066,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -17080,10 +17078,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Northland Region Census family type 1, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Northland Region Census family type 1, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_01_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -17150,7 +17148,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -17158,7 +17156,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -17170,9 +17168,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -17184,10 +17180,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Northland Region Census family type 2, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Northland Region Census family type 2, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_01_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -17254,7 +17250,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -17262,7 +17258,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -17274,9 +17270,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -17288,10 +17282,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Northland Region Census family type 3, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Northland Region Census family type 3, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_01_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -17358,7 +17352,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -17366,7 +17360,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -17378,9 +17372,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -17392,10 +17384,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Auckland Census family type 1, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Auckland Census family type 1, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_02_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -17462,7 +17454,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -17470,7 +17462,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -17482,9 +17474,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -17496,10 +17486,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Auckland Census family type 2, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Auckland Census family type 2, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_02_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -17566,7 +17556,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -17574,7 +17564,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -17586,9 +17576,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -17600,10 +17588,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Auckland Census family type 3, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Auckland Census family type 3, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_02_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -17670,7 +17658,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -17678,7 +17666,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -17690,9 +17678,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -17704,10 +17690,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Waikato Region Census family type 1, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Waikato Region Census family type 1, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_03_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -17774,7 +17760,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -17782,7 +17768,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -17794,9 +17780,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -17808,10 +17792,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Waikato Region Census family type 2, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Waikato Region Census family type 2, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_03_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -17878,7 +17862,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -17886,7 +17870,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -17898,9 +17882,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -17912,10 +17894,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Waikato Region Census family type 3, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Waikato Region Census family type 3, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_03_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -17982,7 +17964,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -17990,7 +17972,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -18002,9 +17984,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -18016,10 +17996,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Bay of Plenty Region Census family type 1, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Bay of Plenty Region Census family type 1, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_04_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -18086,7 +18066,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -18094,7 +18074,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -18106,9 +18086,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -18120,10 +18098,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Bay of Plenty Region Census family type 2, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Bay of Plenty Region Census family type 2, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_04_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -18190,7 +18168,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -18198,7 +18176,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -18210,9 +18188,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -18224,10 +18200,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Bay of Plenty Region Census family type 3, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Bay of Plenty Region Census family type 3, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_04_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -18294,7 +18270,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -18302,7 +18278,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -18314,9 +18290,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -18328,10 +18302,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Gisborne Region Census family type 1, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Gisborne Region Census family type 1, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_05_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -18398,7 +18372,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -18406,7 +18380,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -18418,9 +18392,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -18432,10 +18404,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Gisborne Region Census family type 2, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Gisborne Region Census family type 2, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_05_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -18502,7 +18474,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -18510,7 +18482,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -18522,9 +18494,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -18536,10 +18506,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Gisborne Region Census family type 3, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Gisborne Region Census family type 3, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_05_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -18606,7 +18576,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -18614,7 +18584,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -18626,9 +18596,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -18640,10 +18608,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Hawke's Bay Region Census family type 1, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Hawke's Bay Region Census family type 1, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_06_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -18710,7 +18678,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -18718,7 +18686,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -18730,9 +18698,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -18744,10 +18710,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Hawke's Bay Region Census family type 2, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Hawke's Bay Region Census family type 2, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_06_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -18814,7 +18780,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -18822,7 +18788,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -18834,9 +18800,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -18848,10 +18812,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Hawke's Bay Region Census family type 3, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Hawke's Bay Region Census family type 3, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_06_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -18918,7 +18882,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -18926,7 +18890,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -18938,9 +18902,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -18952,10 +18914,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Taranaki Region Census family type 1, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Taranaki Region Census family type 1, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_07_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -19022,7 +18984,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -19030,7 +18992,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -19042,9 +19004,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -19056,10 +19016,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Taranaki Region Census family type 2, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Taranaki Region Census family type 2, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_07_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -19126,7 +19086,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -19134,7 +19094,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -19146,9 +19106,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -19160,10 +19118,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Taranaki Region Census family type 3, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Taranaki Region Census family type 3, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_07_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -19230,7 +19188,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -19238,7 +19196,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -19250,9 +19208,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -19264,10 +19220,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Manawatū-Whanganui Region Census family type 1, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Manawatū-Whanganui Region Census family type 1, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_08_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -19334,7 +19290,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -19342,7 +19298,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -19354,9 +19310,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -19368,10 +19322,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Manawatū-Whanganui Region Census family type 2, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Manawatū-Whanganui Region Census family type 2, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_08_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -19438,7 +19392,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -19446,7 +19400,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -19458,9 +19412,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -19472,10 +19424,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Manawatū-Whanganui Region Census family type 3, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Manawatū-Whanganui Region Census family type 3, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_08_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -19542,7 +19494,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -19550,7 +19502,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -19562,9 +19514,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -19576,10 +19526,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Wellington Region Census family type 1, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Wellington Region Census family type 1, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_09_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -19646,7 +19596,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -19654,7 +19604,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -19666,9 +19616,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -19680,10 +19628,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Wellington Region Census family type 2, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Wellington Region Census family type 2, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_09_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -19750,7 +19698,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -19758,7 +19706,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -19770,9 +19718,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -19784,10 +19730,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Wellington Region Census family type 3, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Wellington Region Census family type 3, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_09_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -19854,7 +19800,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -19862,7 +19808,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -19874,9 +19820,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -19888,10 +19832,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "West Coast Region Census family type 1, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "West Coast Region Census family type 1, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_12_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -19958,7 +19902,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -19966,7 +19910,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -19978,9 +19922,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -19992,10 +19934,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "West Coast Region Census family type 2, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "West Coast Region Census family type 2, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_12_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -20062,7 +20004,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -20070,7 +20012,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -20082,9 +20024,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -20096,10 +20036,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "West Coast Region Census family type 3, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "West Coast Region Census family type 3, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_12_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -20166,7 +20106,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -20174,7 +20114,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -20186,9 +20126,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -20200,10 +20138,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Canterbury Region Census family type 1, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Canterbury Region Census family type 1, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_13_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -20270,7 +20208,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -20278,7 +20216,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -20290,9 +20228,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -20304,10 +20240,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Canterbury Region Census family type 2, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Canterbury Region Census family type 2, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_13_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -20374,7 +20310,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -20382,7 +20318,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -20394,9 +20330,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -20408,10 +20342,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Canterbury Region Census family type 3, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Canterbury Region Census family type 3, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_13_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -20478,7 +20412,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -20486,7 +20420,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -20498,9 +20432,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -20512,10 +20444,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Otago Region Census family type 1, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Otago Region Census family type 1, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_14_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -20582,7 +20514,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -20590,7 +20522,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -20602,9 +20534,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -20616,10 +20546,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Otago Region Census family type 2, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Otago Region Census family type 2, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_14_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -20686,7 +20616,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -20694,7 +20624,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -20706,9 +20636,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -20720,10 +20648,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Otago Region Census family type 3, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Otago Region Census family type 3, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_14_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -20790,7 +20718,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -20798,7 +20726,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -20810,9 +20738,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -20824,10 +20750,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Southland Region Census family type 1, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Southland Region Census family type 1, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_15_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -20894,7 +20820,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -20902,7 +20828,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -20914,9 +20840,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -20928,10 +20852,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Southland Region Census family type 2, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Southland Region Census family type 2, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_15_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -20998,7 +20922,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -21006,7 +20930,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -21018,9 +20942,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -21032,10 +20954,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Southland Region Census family type 3, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Southland Region Census family type 3, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_15_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -21102,7 +21024,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -21110,7 +21032,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -21122,9 +21044,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -21136,10 +21056,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Tasman Region Census family type 1, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Tasman Region Census family type 1, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_16_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -21206,7 +21126,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -21214,7 +21134,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -21226,9 +21146,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -21240,10 +21158,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Tasman Region Census family type 2, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Tasman Region Census family type 2, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_16_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -21310,7 +21228,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -21318,7 +21236,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -21330,9 +21248,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -21344,10 +21260,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Tasman Region Census family type 3, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Tasman Region Census family type 3, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_16_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -21414,7 +21330,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -21422,7 +21338,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -21434,9 +21350,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -21448,10 +21362,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Nelson Region Census family type 1, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Nelson Region Census family type 1, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_17_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -21518,7 +21432,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -21526,7 +21440,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -21538,9 +21452,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -21552,10 +21464,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Nelson Region Census family type 2, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Nelson Region Census family type 2, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_17_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -21622,7 +21534,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -21630,7 +21542,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -21642,9 +21554,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -21656,10 +21566,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Nelson Region Census family type 3, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Nelson Region Census family type 3, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_17_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -21726,7 +21636,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -21734,7 +21644,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -21746,9 +21656,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -21760,10 +21668,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Marlborough Region Census family type 1, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Marlborough Region Census family type 1, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_18_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -21830,7 +21738,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -21838,7 +21746,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -21850,9 +21758,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -21864,10 +21770,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Marlborough Region Census family type 2, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Marlborough Region Census family type 2, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_18_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -21934,7 +21840,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_reference_profile_resolution",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -21942,7 +21848,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -21954,9 +21860,7 @@
         "projection_from_june2025_to_model_period": "none",
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
-        "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b"
+        "allocation_ruling": "d1932"
       },
       "hierarchy": {
         "provider": {
@@ -21968,10 +21872,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Marlborough Region Census family type 3, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b"
+        "target_label": "Marlborough Region Census family type 3, ERP-density bridge to June 2025; d1932 signed reconciliation"
       },
       "filter": "region_18_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-r3b Census-family multiplicity classification (census_families_type_1/2/3) activates mainland regional family-type targets under the signed d1932 family_discrepancy reconciliation.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -22038,7 +21942,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_region_99_release_evidence",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -22046,7 +21950,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-w4 must provide support and release-input coverage evidence for the separate region-99 national-growth proxy; G8-m2 supplies joint geography but no regional ERP series.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -22059,8 +21963,6 @@
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
         "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b",
         "growth_geography_proxy": "national-growth proxy"
       },
       "hierarchy": {
@@ -22073,10 +21975,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Area Outside Region Census family type 1, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b (national-growth proxy)"
+        "target_label": "Area Outside Region Census family type 1, ERP-density bridge to June 2025; d1932 signed reconciliation (national-growth proxy)"
       },
       "filter": "region_99_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-w4 must provide support and release-input coverage evidence for the separate region-99 national-growth proxy; G8-m2 supplies joint geography but no regional ERP series.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -22143,7 +22045,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_region_99_release_evidence",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -22151,7 +22053,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-w4 must provide support and release-input coverage evidence for the separate region-99 national-growth proxy; G8-m2 supplies joint geography but no regional ERP series.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -22164,8 +22066,6 @@
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
         "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b",
         "growth_geography_proxy": "national-growth proxy"
       },
       "hierarchy": {
@@ -22178,10 +22078,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Area Outside Region Census family type 2, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b (national-growth proxy)"
+        "target_label": "Area Outside Region Census family type 2, ERP-density bridge to June 2025; d1932 signed reconciliation (national-growth proxy)"
       },
       "filter": "region_99_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-w4 must provide support and release-input coverage evidence for the separate region-99 national-growth proxy; G8-m2 supplies joint geography but no regional ERP series.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -22248,7 +22148,7 @@
       "assertion_policy": "observed_only",
       "metadata": {
         "contract_target_id": "stats_nz_census_families_by_type_region",
-        "activation_status": "requires_census_family_nucleus_standard",
+        "activation_status": "requires_region_99_release_evidence",
         "criticality": "release_blocking",
         "measure_kind": "prepared_column",
         "publisher": "Stats NZ",
@@ -22256,7 +22156,7 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "stats_nz_census_families_by_type",
-        "parking_reason": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+        "parking_reason": "G8-w4 must provide support and release-input coverage evidence for the separate region-99 national-growth proxy; G8-m2 supplies joint geography but no regional ERP series.",
         "source_snapshot": "2023-03-07 Census",
         "growth_denominator_snapshot": "2023-06-30 ERP",
         "target_level_snapshot": "2025-06-30 ERP",
@@ -22269,8 +22169,6 @@
         "method_decision": "d1598; g8r-hub-rulings 2026-10-22",
         "required_reference_profile": "family_discrepancy",
         "allocation_ruling": "d1932",
-        "exempt": "true",
-        "activation_prerequisites": "G8-r3b",
         "growth_geography_proxy": "national-growth proxy"
       },
       "hierarchy": {
@@ -22283,10 +22181,10 @@
           "label": "Household Structure",
           "provider_id": "stats_nz"
         },
-        "target_label": "Area Outside Region Census family type 3, ERP-density bridge to June 2025; d1932 signed reconciliation; parked for G8-r3b (national-growth proxy)"
+        "target_label": "Area Outside Region Census family type 3, ERP-density bridge to June 2025; d1932 signed reconciliation (national-growth proxy)"
       },
       "filter": "region_99_indicator",
-      "notes": "G8-r3b must implement Census-family multiplicity classification before activation. The hub records the signed d1932 reconciliation; MC7 benefit units and family labels cannot substitute for Census multiplicities.",
+      "notes": "G8-w4 must provide support and release-input coverage evidence for the separate region-99 national-growth proxy; G8-m2 supplies joint geography but no regional ERP series.",
       "value_operation": "rolled_forward_by_ratio",
       "value_operands": [
         {
@@ -28265,19 +28163,151 @@
         "entity_name": "person",
         "period_type": "month",
         "period_value": "2026-06",
-        "geography_level": "country",
-        "geography_id": "NZ",
-        "geography_vintage": "current",
-        "record_set_id": "msd_nzs_vp.june2026.recipient_total",
+        "geography_level": "local_authority",
+        "geography_id": [
+          "nz-ta-001",
+          "nz-ta-002",
+          "nz-ta-003",
+          "nz-ta-011",
+          "nz-ta-012",
+          "nz-ta-013",
+          "nz-ta-015",
+          "nz-ta-016",
+          "nz-ta-017",
+          "nz-ta-018",
+          "nz-ta-019",
+          "nz-ta-020",
+          "nz-ta-021",
+          "nz-ta-022",
+          "nz-ta-023",
+          "nz-ta-024",
+          "nz-ta-025",
+          "nz-ta-026",
+          "nz-ta-027",
+          "nz-ta-028",
+          "nz-ta-029",
+          "nz-ta-030",
+          "nz-ta-031",
+          "nz-ta-032",
+          "nz-ta-033",
+          "nz-ta-034",
+          "nz-ta-035",
+          "nz-ta-036",
+          "nz-ta-037",
+          "nz-ta-038",
+          "nz-ta-039",
+          "nz-ta-040",
+          "nz-ta-041",
+          "nz-ta-042",
+          "nz-ta-043",
+          "nz-ta-044",
+          "nz-ta-045",
+          "nz-ta-046",
+          "nz-ta-047",
+          "nz-ta-048",
+          "nz-ta-049",
+          "nz-ta-050",
+          "nz-ta-051",
+          "nz-ta-052",
+          "nz-ta-053",
+          "nz-ta-054",
+          "nz-ta-055",
+          "nz-ta-056",
+          "nz-ta-057",
+          "nz-ta-058",
+          "nz-ta-059",
+          "nz-ta-060",
+          "nz-ta-062",
+          "nz-ta-063",
+          "nz-ta-064",
+          "nz-ta-065",
+          "nz-ta-066",
+          "nz-ta-068",
+          "nz-ta-069",
+          "nz-ta-070",
+          "nz-ta-071",
+          "nz-ta-072",
+          "nz-ta-073",
+          "nz-ta-074",
+          "nz-ta-075",
+          "nz-ta-076"
+        ],
+        "geography_vintage": "ta_2025",
+        "record_set_id": "msd_nzs_vp.june2026.nzs_territorial_authority",
         "dimensions": [
-          "msd_nzs_vp.benefit_type",
-          "msd_nzs_vp.recipient_total"
+          "msd_nzs_vp.benefit_type"
         ],
         "dimension_values": {
-          "msd_nzs_vp.benefit_type": "nzs",
-          "msd_nzs_vp.recipient_total": "all"
+          "msd_nzs_vp.benefit_type": "nzs"
         },
-        "aggregate_fact_key": "ledger.aggregate_fact.v2:215d8e4916b479cd62438c56"
+        "aggregate_fact_key": [
+          "ledger.aggregate_fact.v2:6dd045263430e1e04ae17785",
+          "ledger.aggregate_fact.v2:ec63d8d8d812364ce24f1e2c",
+          "ledger.aggregate_fact.v2:68d403cf16696f90d08a65d7",
+          "ledger.aggregate_fact.v2:620e337f35fe6cebc9e70243",
+          "ledger.aggregate_fact.v2:2ac3928f424b7fb289c63397",
+          "ledger.aggregate_fact.v2:a82cda3d4dfc5069ede549f1",
+          "ledger.aggregate_fact.v2:365f93329f46bfbbf3dc220a",
+          "ledger.aggregate_fact.v2:dfe2baef1c2d35b50ec92ba3",
+          "ledger.aggregate_fact.v2:f5f4bbb6d7752f9b583d472f",
+          "ledger.aggregate_fact.v2:5e858b0d37da4fb91b8bc7d3",
+          "ledger.aggregate_fact.v2:0cb178b9a873f1181e33956c",
+          "ledger.aggregate_fact.v2:0d42b097028a4e764c1d06dc",
+          "ledger.aggregate_fact.v2:c9b37f32d3173d780c7b76b4",
+          "ledger.aggregate_fact.v2:6580a1d959da658adaaa8e1c",
+          "ledger.aggregate_fact.v2:834f83bb36c523681c4c0530",
+          "ledger.aggregate_fact.v2:9601ddaa8ab5ea285a9a0878",
+          "ledger.aggregate_fact.v2:13e56befc16d5247d1017240",
+          "ledger.aggregate_fact.v2:5661b4860e71888286c8f592",
+          "ledger.aggregate_fact.v2:69f85c386e9af53eae24367b",
+          "ledger.aggregate_fact.v2:e3f7f7d52d2d223cbd018bd3",
+          "ledger.aggregate_fact.v2:f23c168381f2043e481cdd38",
+          "ledger.aggregate_fact.v2:d2a3d69976e2a9d186befdec",
+          "ledger.aggregate_fact.v2:c9fb57852080b2388531e9a5",
+          "ledger.aggregate_fact.v2:44e8775c19284e7521f23e68",
+          "ledger.aggregate_fact.v2:c02439c6d4f3283c297b3d27",
+          "ledger.aggregate_fact.v2:78e5fc13133c881baeec7bf7",
+          "ledger.aggregate_fact.v2:804c759ae0bec2bc03f8af97",
+          "ledger.aggregate_fact.v2:c9a5dd176ccbaaedaa6b0e17",
+          "ledger.aggregate_fact.v2:5e0a2e064290cf7b508fcb3e",
+          "ledger.aggregate_fact.v2:ff5f1ffd559b820898a9eb05",
+          "ledger.aggregate_fact.v2:52bd480150fdad5aa525d09b",
+          "ledger.aggregate_fact.v2:c539debd08d36a92193d795a",
+          "ledger.aggregate_fact.v2:cb8c9fa3fd25a22c1238d8bc",
+          "ledger.aggregate_fact.v2:34eb40ab8ce0e2bf397ff5db",
+          "ledger.aggregate_fact.v2:27b2952cb03d1c7f4322afce",
+          "ledger.aggregate_fact.v2:ed320aeea4bacae2a5c1c686",
+          "ledger.aggregate_fact.v2:7eec6029749fd1a927f39167",
+          "ledger.aggregate_fact.v2:d1bc5b37a628742fefcd6c37",
+          "ledger.aggregate_fact.v2:4a68540d584a820ba00446b3",
+          "ledger.aggregate_fact.v2:0ac5b1a9d78ae67876cbb344",
+          "ledger.aggregate_fact.v2:87d353be6140d913627b8b0d",
+          "ledger.aggregate_fact.v2:68d318843fb1d5c585db3b84",
+          "ledger.aggregate_fact.v2:df8eeb0f9fa682ac35b7800c",
+          "ledger.aggregate_fact.v2:59e850b593b97af62eb967cb",
+          "ledger.aggregate_fact.v2:166296e75ff7b5fbad77ded1",
+          "ledger.aggregate_fact.v2:a525ad0be97fb3da4fa46ad4",
+          "ledger.aggregate_fact.v2:bf5f31a7045a875f57042998",
+          "ledger.aggregate_fact.v2:300cb026515397768b369bb8",
+          "ledger.aggregate_fact.v2:cde071b3100154132a87f545",
+          "ledger.aggregate_fact.v2:b8fd646ccb8eb3796da63a9a",
+          "ledger.aggregate_fact.v2:7b028958f649ce9a609c2e88",
+          "ledger.aggregate_fact.v2:e4c7fd5a92e3c447b82bc276",
+          "ledger.aggregate_fact.v2:8f777b446db7c1070c76f9f7",
+          "ledger.aggregate_fact.v2:8db1b9578152573034efc2cf",
+          "ledger.aggregate_fact.v2:1310f642f3f5d121f7cebddd",
+          "ledger.aggregate_fact.v2:7efaef22baf5d6becae2fa1d",
+          "ledger.aggregate_fact.v2:3323c8fcec48a381f2d24bd7",
+          "ledger.aggregate_fact.v2:9a585d379ba59a5538e32be9",
+          "ledger.aggregate_fact.v2:21f877a4c7f8885241f8be08",
+          "ledger.aggregate_fact.v2:1dba286c1d2276e96eb741ca",
+          "ledger.aggregate_fact.v2:651fe0af52b04eb3f2fa398b",
+          "ledger.aggregate_fact.v2:94ad064bd4a7e8e3a26a463c",
+          "ledger.aggregate_fact.v2:6f0be44df8c51e9f0a07e12e",
+          "ledger.aggregate_fact.v2:b1f7f4c44e6fc8e39c40d248",
+          "ledger.aggregate_fact.v2:62c5526b19e4e977b2ae546b",
+          "ledger.aggregate_fact.v2:011e66cbc23bb5234a1ed598"
+        ]
       },
       "entity": "person",
       "measure": "receives_nz_super",
@@ -28294,7 +28324,10 @@
         "reference_set": "calibration",
         "method_card_row": "MC5",
         "legacy_contract_target_id": "msd_nz_super_veterans_pension_recipients",
-        "measurement_basis": "June 2026 recipient snapshot stock; NZS and VP remain distinct"
+        "composed_from_level": "local_authority",
+        "geography_level": "country",
+        "geography_id": "NZ",
+        "measurement_basis": "June 2026 recipient snapshot stock. The NZ Super named-TA, all-age proxy of 901,923 recipients sums 66 named TA2025 facts. It excludes 72,081 recipients in MSD Other/Unknown (statistical_scope:nz-msd-ta-other-unknown). The cell comprises Chatham Islands, Area Outside Territorial Authorities, and Unknown Territorial Authority. MSD's separate overseas note describes eligibility for NZ Super and Veteran's Pension and leaves Territorial Authority assignment unspecified. The Chatham Islands remain in the model geography. Independent rounding gives 974,001 - 72,081 = 901,920, while the named TA counts sum to 901,923. Veteran's Pension remains parked."
       },
       "hierarchy": {
         "provider": {
@@ -28306,8 +28339,11 @@
           "label": "Superannuation",
           "provider_id": "msd"
         },
-        "target_label": "New Zealand 2026-06 month count msd nzs vp recipient count for person (msd nzs vp benefit type=nzs, msd nzs vp recipient total=all) [msd New Zealand Superannuation and Veteran's Pension - June 2026 quarterly-benefit-fact-sheets-nzs-and-vp-tables-june-2026.xlsx june_2026_quarter]"
-      }
+        "target_label": "June 2026 NZ Super recipients, named TA2025 all-age proxy"
+      },
+      "value_operation": "sum",
+      "expected_member_count": 66,
+      "notes": "June 2026 recipient snapshot stock. The NZ Super named-TA, all-age proxy of 901,923 recipients sums 66 named TA2025 facts. It excludes 72,081 recipients in MSD Other/Unknown (statistical_scope:nz-msd-ta-other-unknown). The cell comprises Chatham Islands, Area Outside Territorial Authorities, and Unknown Territorial Authority. MSD's separate overseas note describes eligibility for NZ Super and Veteran's Pension and leaves Territorial Authority assignment unspecified. The Chatham Islands remain in the model geography. Independent rounding gives 974,001 - 72,081 = 901,920, while the named TA counts sum to 901,923. Veteran's Pension remains parked."
     },
     {
       "name": "msd_veterans_pension_recipients",

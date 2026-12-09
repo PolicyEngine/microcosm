@@ -421,16 +421,16 @@ def canonical_input_pins() -> dict[str, dict[str, int | str]]:
 
 
 def build_bundle() -> dict[str, Any]:
-    """Build settings selecting the compiler-owned legacy-v1 protocol."""
+    """Build settings selecting the compiler-owned legacy-v1.1 protocol."""
 
-    from microcosm.build.spec_engine.seeds import LEGACY_V1_PROTOCOL
+    from microcosm.build.spec_engine.seeds import LEGACY_V1_1_PROTOCOL
     from microcosm.build.us_runtime.multispine_pool import POOL_TIME_PERIOD
 
     return {
         "country": "us",
         "dataset_run": {"target_period": POOL_TIME_PERIOD},
         "identity_generation": 1,
-        "seed_protocol": LEGACY_V1_PROTOCOL.id,
+        "seed_protocol": LEGACY_V1_1_PROTOCOL.id,
     }
 
 
@@ -1137,8 +1137,10 @@ def build_catalogs() -> dict[str, Any]:
     }
     missing_graph_contracts = graph_physical_keys - seen
     # 133 since policyengine-us removed the PUF QRF's two tax-unit
-    # first/second_home_mortgage_interest outputs (policyengine-us#9605).
-    if len(graph_physical_keys) != 133 or len(missing_graph_contracts) != 34:
+    # first/second_home_mortgage_interest outputs (policyengine-us#9605);
+    # 134 since PUF QRF splits taxable pensions into private and public
+    # leaves (microcosm#1068).
+    if len(graph_physical_keys) != 134 or len(missing_graph_contracts) != 34:
         raise ValueError(
             "Canonical producer/catalog closure changed; "
             f"physical_outputs={len(graph_physical_keys)}, "
@@ -1216,9 +1218,11 @@ def build_catalogs() -> dict[str, Any]:
     if not deferred <= {key.split(".", 1)[1] for key in seen}:
         raise ValueError("Deferred pool inputs are absent from the generated catalog.")
     # 179 on policyengine-us 2.145.3: four take-up inputs joined and the two
-    # tax-unit mortgage interest legs left (policyengine-us#9605).
-    if len(seen) != 179:
-        raise ValueError(f"Closed US catalog must contain 179 keys, got {len(seen)}.")
+    # tax-unit mortgage interest legs left (policyengine-us#9605); 181 adds
+    # taxable_public_pension_income and tax_exempt_public_pension_income
+    # (microcosm#1068).
+    if len(seen) != 181:
+        raise ValueError(f"Closed US catalog must contain 181 keys, got {len(seen)}.")
     # Every numeric column's unit comes from the engine index or the reviewed
     # table above, so the catalog declares no metadata waivers.
     return {"columns": sorted(columns, key=lambda row: str(row["key"]))}

@@ -126,8 +126,8 @@ same feed with the SOI rows of tax year 2022 (the re-pin of 7 December
 
 | Product | Mode | Targets | Registry version | With the SOI rows of tax year 2022 | On `13294b93` | On `41b2fb2` |
 |---|---|---:|---|---:|---:|---:|
-| `national` | `full` | 27,436 | `3597bda1b526` | 27,653 | 28,099 | 31,748 |
-| `national` | `national_state` | 6,449 | `a23a596c09e5` | 6,347 | 6,197 | 6,102 |
+| `national` | `full` | 27,385 | `cb3e4f39156e` | 27,653 | 28,099 | 31,748 |
+| `national` | `national_state` | 6,398 | `05a49010dfa4` | 6,347 | 6,197 | 6,102 |
 | `local` | `state` | 4,737 compiled + 487 population = **5,224** | `c8306bbabe8d` (compiled), `567361a8f309` (with population) | 5,122 | 5,071 | 4,380 + 487 = 4,867 |
 | `local` | `totals` | 255 compiled | `f22a85a75c13` | 255 | 255 | 255 |
 | `local` | `full` | 25,724 compiled | `0812d5616e6b` | 25,941 | 25,463 | 29,977 |
@@ -217,6 +217,17 @@ then 6,286 county SOI rows and 3,195 ACS households rows (51 state rows and
 3,144 county rows). The county values move in the last bits. The other
 modes read no county facts, and no count or version of theirs moves.
 
+Then the merge of main brought microcosm#1905: the compile makes 53 CMS
+Marketplace advance premium tax credit rows (51 state rows of annual outlays,
+and two US rows: the sum of the state outlays and the sum of the state
+recipients), and it drops the SOI premium tax credit rows that those newer
+rows replace (102 state rows and 2 US rows). National
+`full` goes from 27,436 (`3597bda1b526`) to 27,385 (`cb3e4f39156e`) and
+`national_state` from 6,449 (`a23a596c09e5`) to 6,398 (`05a49010dfa4`). The
+local modes keep their SOI premium tax credit rows (the local tool turns the
+step off, because it selects no `cms_aca` row), so no local count or version
+moves.
+
 The 487 population rows are 51 state and 436 district totals from the
 ladder with SHA256 `39a2ab2a…` (`--geographies state,cd`).
 `packages/microcosm-build/tests/engine_free/us/test_us_target_sets.py` pins
@@ -232,19 +243,21 @@ builds use `state`. Their state rows, by family:
 
 | Family | `national` `national_state` | `local` `state` |
 |---|---:|---:|
-| `irs_soi` | 4,584 | 4,584 |
+| `irs_soi` | 4,482 | 4,584 |
 | `usda_snap` | 102 | 102 |
 | `cms_medicaid` | 132 | 51 (enrollment only) |
 | `census_population` | 918 (51 states × 18 age bands) | 51 (ladder totals, built) |
-| `cms_aca` | 102 | — |
+| `cms_aca` | 153 | — |
 | `ssa` | 102 | — |
 | `state_income_tax` | 44 | — |
 | `hhs_acf_tanf` | 29 | — |
-| **State rows** | **6,013** | **4,788** |
+| **State rows** | **5,962** | **4,788** |
 
-The two modes have the same 4,584 IRS SOI state rows, with the same values.
-`national_state` also has 436 country rows (382 of them IRS SOI). `local` `state` has none, and it
-has 436 district population rows. Whether the local build fits the national
+The two modes have the same IRS SOI state rows, with the same values, but
+for the 102 state rows of the premium tax credit, which the national compile
+drops for the newer CMS Marketplace rows (microcosm#1905). `national_state`
+also has 436 country rows (380 of them IRS SOI). `local` `state` has none,
+and it has 436 district population rows. Whether the local build fits the national
 rows and the full state set is decision 1 of microcosm#1728.
 
 ## A typed resource of the spec bundle

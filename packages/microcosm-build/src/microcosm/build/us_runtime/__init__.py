@@ -37,13 +37,17 @@ from microcosm.build.source_manifest import (
 )
 from microcosm.build.us_runtime.aca_take_up import (
     CMS_ACA_OEP_2024_FPL_BANDS_FILENAME,
+    CMS_ACA_OEP_2024_FPL_BANDS_PACKAGE,
+    CMS_ACA_OEP_2024_FPL_BANDS_RESOURCE,
     CMS_ACA_OEP_2024_FPL_BANDS_SHA256,
     US_ACA_ABOVE_400_FPL_BANDS,
     US_ACA_FPL_BANDS,
     US_ACA_FPL_UNKNOWN_BAND,
     classify_aca_fpl_band,
     load_cms_aca_oep_2024_fpl_bands,
+    prepare_us_aca_fpl_fill_draws_from_manifest,
     us_aca_fpl_fill_propensity,
+    us_aca_source_operation_handlers,
     us_aca_take_up_diagnostics,
     write_us_aca_take_up_diagnostics,
 )
@@ -531,6 +535,18 @@ from microcosm.build.us_runtime.parity_reference import (
     ParityKnownGap,
     load_ecps_parity_known_gaps,
     load_ecps_parity_reference,
+)
+from microcosm.build.us_runtime.pension_source import (
+    ASEC_PENSION_AUDIT_PINS,
+    ASEC_PENSION_INCOME_YEARS,
+    ASEC_PENSION_PRIVATE_CODES,
+    ASEC_PENSION_PUBLIC_CODES,
+    ASEC_PENSION_SOURCE_COLUMNS,
+    ASEC_PENSION_VALID_CODES,
+    AsecPensionAudit,
+    fill_asec_pension_source,
+    load_asec_pension_sources,
+    split_asec_pensions_public_private,
 )
 from microcosm.build.us_runtime.pregnancy import (
     US_PREGNANCY_NONCONSTANT_PERSON_COLUMNS,
@@ -1363,13 +1379,17 @@ __all__ = [
     "STRIKE_BENEFITS_ASEC_ARCHIVED_DERIVATION_URL",
     "US_ASEC_OTHER_INCOME_OUTPUT_COLUMNS",
     "CMS_ACA_OEP_2024_FPL_BANDS_FILENAME",
+    "CMS_ACA_OEP_2024_FPL_BANDS_PACKAGE",
+    "CMS_ACA_OEP_2024_FPL_BANDS_RESOURCE",
     "CMS_ACA_OEP_2024_FPL_BANDS_SHA256",
     "US_ACA_ABOVE_400_FPL_BANDS",
     "US_ACA_FPL_BANDS",
     "US_ACA_FPL_UNKNOWN_BAND",
     "classify_aca_fpl_band",
     "load_cms_aca_oep_2024_fpl_bands",
+    "prepare_us_aca_fpl_fill_draws_from_manifest",
     "us_aca_fpl_fill_propensity",
+    "us_aca_source_operation_handlers",
     "us_aca_take_up_diagnostics",
     "write_us_aca_take_up_diagnostics",
     "US_ADULT_CARE_CHILD_QUALIFYING_AGE_LIMIT",
@@ -1602,6 +1622,16 @@ __all__ = [
     "fetch_asec_education_assistance_source",
     "fill_asec_education_assistance_source",
     "load_asec_education_assistance_sources",
+    "ASEC_PENSION_AUDIT_PINS",
+    "ASEC_PENSION_INCOME_YEARS",
+    "ASEC_PENSION_PRIVATE_CODES",
+    "ASEC_PENSION_PUBLIC_CODES",
+    "ASEC_PENSION_SOURCE_COLUMNS",
+    "ASEC_PENSION_VALID_CODES",
+    "AsecPensionAudit",
+    "fill_asec_pension_source",
+    "load_asec_pension_sources",
+    "split_asec_pensions_public_private",
     "ASEC_PUBLIC_ASSISTANCE_TYPE_AUDIT_PINS",
     "ASEC_PUBLIC_ASSISTANCE_TYPE_INCOME_YEARS",
     "PAW_TYPE_TANF_CODES",
@@ -2397,8 +2427,9 @@ US_DONORS: Mapping[str, DonorSpec] = {
         survey="Census CPS ASEC",
         source="https://www.census.gov/programs-surveys/cps.html",
         notes=(
-            "Measured household-head and marital-status flags mapped exactly "
-            "from P_SEQ and A_MARITL; nothing is imputed."
+            "Measured household-head, marital-status and unmarried-partner "
+            "flags mapped exactly from P_SEQ, A_MARITL and PERRP (restored "
+            "from the pinned Census person file); nothing is imputed."
         ),
     ),
     US_SPM_INDEPENDENCE_ROLE_STAGE_NAME: DonorSpec(
