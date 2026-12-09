@@ -8174,7 +8174,8 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     the stop point. main() must turn the refusal into the report's certain
     failure (exit 1), not a traceback.
     ``dry_run_bad_register``: the dry run with a QRF tail exception list that
-    does not load, through the real stop-point grading (nothing stubbed). The
+    does not load (its read stubbed to raise), through the real stop-point
+    grading (nothing else stubbed). The
     report must keep every graded check and name the register as a certain
     qrf_tail_register failure, never as a pre-solve refusal.
     """
@@ -20216,6 +20217,43 @@ def test_qrf_tail_receipt_not_yet_in_force_fails_whatever_the_allow_flag_says(
     assert surface["exclusions_out_of_force"]["not_yet_in_force"] == [
         "taxable_interest_income"
     ]
+
+
+def test_a_sample_run_fails_on_a_qrf_tail_receipt_out_of_force(tmp_path) -> None:
+    """A receipt's dates do not change with the household count, so a sample
+    build fails on an entry out of force as a full build does; the
+    concentration itself stays information (review round 1 of tracker task
+    7b · 11)."""
+    builder = _load_builder_module()
+    frame = _qrf_export_frame(builder, _qrf_build_m_values())
+    register = _qrf_tail_register(
+        tmp_path,
+        {
+            "non_sch_d_capital_gains": _qrf_tail_receipt(
+                "lapsed", approved_on="2026-06-01", expires_on="2026-12-09"
+            )
+        },
+    )
+    checks = builder._SampleInformationalChecks(enabled=True)
+    failures: list[str] = []
+
+    register_failures = builder._record_qrf_tail_concentration_gate(
+        frame,
+        base_frame=frame,
+        exception_list=register,
+        exceptions_evaluated_on=_QRF_TAIL_EVALUATED_ON,
+        allow_concentration=False,
+        terminal_gate_failures=failures,
+        release_dir=tmp_path,
+        telemetry=builder._TerminalBatchProgress(_RecordingTelemetry(), failures),
+        sample_checks=checks,
+    )
+
+    [receipt_line] = register_failures
+    assert receipt_line.startswith(builder.US_QRF_TAIL_RECEIPT_PREFIX)
+    assert failures == [receipt_line]
+    recorded = checks.record()["checks"]["us_national_qrf_tail_concentration"]
+    assert recorded["passed"] is False
 
 
 def test_dry_run_records_the_committed_qrf_tail_list(monkeypatch) -> None:

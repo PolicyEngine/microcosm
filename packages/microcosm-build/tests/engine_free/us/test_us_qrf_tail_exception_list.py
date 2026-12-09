@@ -185,3 +185,63 @@ def test_the_list_refuses_the_old_per_run_layout(tmp_path) -> None:
 
     with pytest.raises(ValueError, match="fields must be exactly"):
         module.load_qrf_tail_exception_list(old_layout)
+
+
+def test_the_us_country_package_declares_the_list() -> None:
+    """The spec engine refuses a file its country package does not declare
+    (review round 1 of tracker task 7b · 11)."""
+    from microcosm.build.country_spec import load_country_spec
+
+    package = json.loads(
+        files("microcosm.build.us").joinpath("country_package.json").read_text()
+    )
+
+    assert {
+        "path": "qrf_tail_concentration_reviewed_exclusions.json",
+        "kind": "legacy_json",
+        "schema_id": "legacy_json",
+    } in package["resources"]
+    assert load_country_spec("us") is not None
+
+
+def test_the_dry_run_outlook_is_certain_only_for_expired_entries(tmp_path) -> None:
+    """The release reads the list after its solve, on the dry run's day or
+    later: an expired entry stays expired, but an entry not yet in force may
+    come into force, and one in force may expire, before the release reads
+    it (review round 1 of tracker task 7b · 11)."""
+    module = _exception_list_module()
+    exception_list = module.load_qrf_tail_exception_list(
+        _write_list(
+            tmp_path,
+            {
+                "bond_assets": _receipt(
+                    "lapsed", approved_on="2026-06-01", expires_on="2026-12-09"
+                ),
+                "farm_income": _receipt(
+                    "ahead", approved_on="2026-12-11", expires_on="2027-06-01"
+                ),
+                "estate_income": _receipt(
+                    "expiring", approved_on="2026-12-01", expires_on="2026-12-16"
+                ),
+                "rental_income": _receipt(
+                    "lasting", approved_on="2026-12-01", expires_on="2026-12-17"
+                ),
+            },
+        )
+    )
+    in_force = module.qrf_tail_exceptions_in_force(exception_list, now=_EVALUATED_ON)
+
+    certain, at_risk = module.qrf_tail_receipt_outlook(
+        exception_list, in_force, horizon_days=7
+    )
+
+    [expired_line] = certain
+    assert expired_line.startswith(module.US_QRF_TAIL_RECEIPT_PREFIX)
+    assert "bond_assets (expires_on 2026-12-09" in expired_line
+    assert "farm_income" not in expired_line
+    ahead_line, expiring_line = at_risk
+    assert ahead_line.startswith("farm_income: ")
+    assert "in force from 2026-12-11" in ahead_line
+    assert expiring_line.startswith("estate_income: ")
+    assert "expires on 2026-12-16" in expiring_line
+    assert not any("rental_income" in line for line in at_risk)

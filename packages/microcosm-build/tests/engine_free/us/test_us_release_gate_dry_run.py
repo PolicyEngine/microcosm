@@ -30,6 +30,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1814,6 +1815,9 @@ def test_release_dry_run_checks_evidence_tier_missing_register_and_l0(
     missing = l0["qrf_tail_register"]
     assert missing.status == "FAIL" and "terminal gates" in missing.failures[0]
     assert "missing-list-sentinel" in missing.failures[0]
+    # The fix it asks for is the committed layout, not the old per-run one.
+    assert "approval receipt" in missing.failures[0]
+    assert "column -> non-empty reason" not in missing.failures[0]
     assert missing.details["register"]["path"] == (
         "us/qrf_tail_concentration_reviewed_exclusions.json"
     )
@@ -1822,6 +1826,104 @@ def test_release_dry_run_checks_evidence_tier_missing_register_and_l0(
         line.split(":", 1)[0] for line in l0["input_coverage_register"].at_risks
     ] == ["casualty_loss"]
     assert len(l0) == 11
+
+
+def _qrf_tail_test_list(tmp_path, exclusions):
+    from microcosm.build.us_runtime.qrf_tail_exception_list import (
+        load_qrf_tail_exception_list,
+    )
+
+    list_path = tmp_path / "qrf_tail_concentration_reviewed_exclusions.json"
+    list_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 2,
+                "description": "A test exception list.",
+                "exclusions": {
+                    column: {
+                        "reason": reason,
+                        "approved_by": "reviewer-handle",
+                        "adjudication": "PolicyEngine/microcosm#481",
+                        "approved_on": approved_on,
+                        "expires_on": expires_on,
+                    }
+                    for column, (reason, approved_on, expires_on) in exclusions.items()
+                },
+            }
+        )
+    )
+    return load_qrf_tail_exception_list(list_path)
+
+
+def test_a_sample_dry_run_fails_on_an_expired_qrf_tail_receipt(
+    builder, tail_frame, monkeypatch, tmp_path
+) -> None:
+    """A receipt's dates do not change with the household count, so a sample
+    build fails on an expired entry as a full build does. Its dry run keeps
+    every line, as for any recorded check, and fails on the receipt line
+    alone (review round 1 of tracker task 7b · 11)."""
+
+    expired_list = _qrf_tail_test_list(
+        tmp_path, {"estate_income": ("lapsed", "2025-01-01", "2025-06-30")}
+    )
+    monkeypatch.setattr(builder, "_qrf_tail_exception_list", lambda: expired_list)
+    checks = _sample_dry_run_checks(
+        builder, tail_frame, monkeypatch, sample={"households": 3000}
+    )
+    tail = {check.name: check for check in checks}["qrf_tail_register"]
+
+    assert tail.status == "FAIL"
+    [receipt_line] = tail.details["sample_build"]["enforced_failures"]
+    assert receipt_line.startswith(builder.US_QRF_TAIL_RECEIPT_PREFIX)
+    assert "estate_income (expires_on 2025-06-30" in receipt_line
+    assert receipt_line in tail.failures
+    assert len(tail.failures) > 1
+    assert tail.details["sample_build"]["graded_status"] == "FAIL"
+    assert PreflightReport(checks=tuple(checks)).exit_code == 1
+
+
+def test_dry_run_reports_receipts_the_release_may_find_otherwise_as_at_risk(
+    builder, tail_frame, monkeypatch, tmp_path
+) -> None:
+    """The release reads the list after its solve, on the dry run's day or
+    later, so an entry not yet in force, or one expiring soon, is at risk
+    rather than certain, and the report names the day it read the list on
+    (review round 1 of tracker task 7b · 11)."""
+
+    today = datetime.now(UTC).date()
+    exception_list = _qrf_tail_test_list(
+        tmp_path,
+        {
+            "estate_income": (
+                "expiring soon",
+                (today - timedelta(days=30)).isoformat(),
+                (today + timedelta(days=2)).isoformat(),
+            ),
+            "farm_income": (
+                "concentrated, approved ahead",
+                (today + timedelta(days=30)).isoformat(),
+                (today + timedelta(days=400)).isoformat(),
+            ),
+        },
+    )
+    monkeypatch.setattr(builder, "_qrf_tail_exception_list", lambda: exception_list)
+    checks = _sample_dry_run_checks(builder, tail_frame, monkeypatch, sample=None)
+    tail = {check.name: check for check in checks}["qrf_tail_register"]
+
+    assert not any(
+        line.startswith(builder.US_QRF_TAIL_RECEIPT_PREFIX) for line in tail.failures
+    )
+    receipt_risks = [
+        line
+        for line in tail.at_risks
+        if line.startswith(
+            ("estate_income: exception receipt", "farm_income: exception receipt")
+        )
+    ]
+    assert len(receipt_risks) == 2
+    assert any("expires on" in line for line in receipt_risks)
+    assert any("in force from" in line for line in receipt_risks)
+    assert tail.details["register"]["evaluated_on"] == today.isoformat()
 
 
 def test_dry_run_fails_on_a_qrf_tail_receipt_out_of_force(
