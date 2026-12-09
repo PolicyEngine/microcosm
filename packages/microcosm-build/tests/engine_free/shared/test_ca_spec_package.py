@@ -218,6 +218,8 @@ MASS_HIERARCHY_KEY_PATHS = frozenset(
         ("target_label",),
     }
 )
+#: The two of those paths that hold a mapping; every other path holds a string.
+MASS_HIERARCHY_CONTAINERS = frozenset({("provider",), ("category",)})
 #: The reviewed ``ledger_selector`` keys, the same on every row, and each
 #: one's type. ``dimensions`` is a list of names; nothing else nests.
 SELECTOR_TYPES = {
@@ -573,10 +575,29 @@ def _row_shape_problems(row: Mapping[str, Any]) -> list[str]:
         if set(_key_paths(hierarchy)) != MASS_HIERARCHY_KEY_PATHS:
             problems.append("hierarchy keys")
         for path in MASS_HIERARCHY_KEY_PATHS & set(_key_paths(hierarchy)):
-            leaf = _at(hierarchy, path)
-            if not isinstance(leaf, Mapping) and type(leaf) is not str:
+            value = _at(hierarchy, path)
+            if path in MASS_HIERARCHY_CONTAINERS:
+                reviewed = isinstance(value, Mapping)
+            else:
+                reviewed = type(value) is str
+            if not reviewed:
                 problems.append(f"hierarchy {'.'.join(path)} type")
     return problems
+
+
+def _document_with_row(target: str, mutate: Any) -> tuple[str, dict[str, Any]]:
+    """The reference document holding ``target``'s row, that row mutated."""
+
+    name = "mass_references.json" if target == MASS_ROW else "target_references.json"
+    document = _load(name)
+    (row,) = [
+        row
+        for row in document["target_references"]
+        if row["metadata"]["contract_target_id"] == target
+    ]
+    assert _row_shape_problems(row) == [], target
+    mutate(row)
+    return name, document
 
 
 def _p3_hits(rows: list[Mapping[str, Any]]) -> list[tuple[str, str, str]]:
@@ -814,52 +835,95 @@ class TestCanadaTransportReferences:
             assert _row_shape_problems(row) == [], target
 
     @pytest.mark.parametrize(
-        ("index", "mutate", "problem"),
+        ("target", "mutate", "problem"),
         [
             (
-                0,
+                "CA22-R01",
                 lambda row: row["ledger_selector"]["dimensions"].append(
                     {"harvested_count": 123}
                 ),
                 "selector dimensions members",
             ),
             (
-                0,
+                "CA22-R01",
                 lambda row: row["ledger_selector"].update(period_value="2022"),
                 "selector period_value type",
             ),
-            (2, lambda row: row.update(filter={"harvested_count": 1}), "filter type"),
-            (0, lambda row: row.update(measure=38929902), "measure type"),
             (
-                6,
+                "CA22-R03C",
+                lambda row: row.update(filter={"harvested_count": 1}),
+                "filter type",
+            ),
+            ("CA22-R01", lambda row: row.update(measure=38929902), "measure type"),
+            (
+                MASS_ROW,
                 lambda row: row["hierarchy"].update(target_label=[38929902]),
                 "hierarchy target_label type",
+            ),
+            (
+                MASS_ROW,
+                lambda row: row["hierarchy"].update(target_label={}),
+                "hierarchy target_label type",
+            ),
+            (
+                MASS_ROW,
+                lambda row: row["hierarchy"]["provider"].update(id={}),
+                "hierarchy provider.id type",
             ),
         ],
     )
     def test_row_shape_check_catches_a_nested_or_retyped_field(
-        self, index: int, mutate: Any, problem: str
+        self, monkeypatch: pytest.MonkeyPatch, target: str, mutate: Any, problem: str
     ) -> None:
-        """Round 2's nested selector key, and its kin, fail the shape check."""
+        """Round 2's nested selector key, and its kin, fail the reviewed-keys test."""
 
-        row = copy.deepcopy(_all_rows()[index])
-        assert _row_shape_problems(row) == []
-        mutate(row)
+        name, document = _document_with_row(target, mutate)
+        (row,) = [
+            row
+            for row in document["target_references"]
+            if row["metadata"]["contract_target_id"] == target
+        ]
         assert problem in _row_shape_problems(row)
+        load = _load
+        monkeypatch.setitem(
+            globals(),
+            "_load",
+            lambda n: copy.deepcopy(document) if n == name else load(n),
+        )
+        with pytest.raises(AssertionError):
+            self.test_rows_hold_only_reviewed_keys(name)
 
     @pytest.mark.parametrize("product", ["11100135", "98100001"])
     def test_row_scan_reads_a_percent_encoded_product_in_notes(
-        self, product: str
+        self, monkeypatch: pytest.MonkeyPatch, product: str
     ) -> None:
         """Round 2's encoded citation in notes, of a forbidden or any second product."""
 
-        row = copy.deepcopy(_all_rows()[0])
-        own = REVIEWED_PRODUCT_IDS[row["metadata"]["contract_target_id"]]
-        assert _row_products(row) == {own}
         encoded = "".join(f"%{byte:02X}" for byte in f"{product}01".encode("ascii"))
-        row["notes"] += f" {_LANDING_PAGE}{encoded}"
+
+        def cite(row: dict[str, Any]) -> None:
+            row["notes"] += f" {_LANDING_PAGE}{encoded}"
+
+        name, document = _document_with_row("CA22-R01", cite)
+        (row,) = [
+            row
+            for row in document["target_references"]
+            if row["metadata"]["contract_target_id"] == "CA22-R01"
+        ]
+        own = REVIEWED_PRODUCT_IDS["CA22-R01"]
         assert not _product_ids(row["notes"]) - {own}
         assert _row_products(row) == {own, product}
+        load = _load
+        monkeypatch.setitem(
+            globals(),
+            "_load",
+            lambda n: copy.deepcopy(document) if n == name else load(n),
+        )
+        with pytest.raises(AssertionError):
+            self.test_each_row_names_only_its_reviewed_product()
+        if product in P3_FORBIDDEN_PRODUCT_IDS:
+            with pytest.raises(AssertionError):
+                self.test_p3_no_row_names_a_forbidden_product_and_each_is_clear(name)
 
     @pytest.mark.parametrize("name", REFERENCE_FILES)
     def test_every_row_is_parked_and_the_compiler_refuses_it(self, name: str) -> None:
