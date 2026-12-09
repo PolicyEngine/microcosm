@@ -8,7 +8,9 @@ records them in its receipt, and equals each oracle reading the donor through
 the same parsed profile. A second frozen baseline, captured before a donor
 profile version 3 existed, holds CREATE's frame and receipt under profile
 versions 1 and 2 with both CREATE versions, and each run must keep those bytes.
-Synthetic donors only.
+The same folder holds version 3's CREATE outputs on a purpose-built
+payer-zero donor, under both of its rent choices and both CREATE versions,
+captured after version 3 landed and pinned forward. Synthetic donors only.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ from __future__ import annotations
 import json
 from functools import partial
 from hashlib import sha256
+from math import fsum
 from pathlib import Path
 
 import numpy as np
@@ -24,6 +27,7 @@ import pytest
 
 import microcosm.build.transport.codecs as codecs_module
 import microcosm.build.transport.population_kernels as population_kernels_module
+import test_support.microcosm_build.transport_create_payer_zero_baseline as payer_zero_module
 import test_support.microcosm_build.transport_nz_toy as nz_toy_module
 import test_support.microcosm_build.transport_population as population_module
 from microcosm.build.transport.codecs import load_populace_us_h5
@@ -33,6 +37,7 @@ from microcosm.build.transport.population_kernels import (
 )
 from microcosm.frame.transport import (
     DONOR_PROFILE_FORMAT,
+    derive_transport_seed,
     parse_donor_profile,
     read_populace_us_donor,
 )
@@ -85,6 +90,9 @@ PROFILED_BASELINE = (
     paths_for("microcosm-build").tests / "fixtures/transport_create_profiled_baseline"
 )
 PROFILED_BASE_COMMIT = "c32b2aae16ebf1c54651f22b2089788736b7dcb0"
+#: The commit that added donor-profile version 3 to the frame package's
+#: transport module; the version 3 files were captured with that module.
+PAYER_ZERO_MODULE_COMMIT = "5a5461ebdc4c636b7315565caf89268e57f01e90"
 CHOICES = {
     "assisted_renter_tenure": "rented_public_authority",
     "blank_full_time_study": "read_false",
@@ -101,10 +109,24 @@ SCHOOL_CHOICES = {
     "school_enrollment_high_school": "upper_secondary",
     "school_enrollment_under_16": "assumed_universal_schooling",
 }
+#: Version 3's choice field, its two values, the fill's seed stream and the
+#: fill map's digest tag, written out here rather than read from the module,
+#: so the tests pin them.
+RENT_ZERO = "zero_rent_in_rented_tenure"
+KEEP_ZERO = "keep_zero"
+FILL = "draw_from_paying_renters"
+FILL_STREAM = "donor-profile.payer-zero-fill:rent"
+FILL_MAP_TAG = "microcosm.donor-profile.payer-zero-fill-map/1"
+#: The record fields a change of profile version alone moves.
+DECLARED_ONLY = {"version", "document_sha256", "choices"}
 
 
 def _profile_text(donor, *, version=1, **choices) -> str:
-    """The document as composition hands it to CREATE: canonical JSON text."""
+    """The document as composition hands it to CREATE: canonical JSON text.
+
+    Version 2 adds the school-enrollment choices and version 3 adds
+    ``zero_rent_in_rented_tenure=keep_zero``; ``choices`` override either.
+    """
     return canonical_json(
         {
             "format": DONOR_PROFILE_FORMAT,
@@ -114,6 +136,7 @@ def _profile_text(donor, *, version=1, **choices) -> str:
             "choices": {
                 **CHOICES,
                 **(SCHOOL_CHOICES if version == 2 else {}),
+                **({RENT_ZERO: KEEP_ZERO} if version == 3 else {}),
                 **choices,
             },
         }
@@ -234,10 +257,138 @@ def test_the_frozen_profiled_baseline_names_its_base_commit_and_file_digests():
         # the substitution cannot hide a change in the name it restores.
         restored = sha256(decode(stored, lineage_values())).hexdigest()
         assert restored == provenance["lineage_restored_sha256"][name]
+    # The folder also holds the version 3 files, which their own provenance
+    # section pins (see the version 3 tests below).
     assert {path.name for path in PROFILED_BASELINE.iterdir()} == {
         "provenance.json",
         *provenance["files"],
+        *provenance["version_3"]["files"],
     }
+
+
+# --- The frozen version 3 baseline on the payer-zero donor ------------------
+
+
+def _payer_zero_oracle(choice: str) -> tuple[dict[int, float], str | None]:
+    """Each household's rent after CREATE and the fill map's digest, worked
+    out from the donor's own rows, independently of the reader.
+
+    Rent survives ``tenure_wins`` only in a rented tenure; conflicting renters
+    (SPM unit says owner) are rented. Under the fill, each zero-rent renter
+    whose answers agree draws from the pool of positive rented rents, sorted
+    by (amount, id), at the position its seed gives by floor division.
+    """
+    rows = []
+    for n, row in enumerate(payer_zero_module.HOUSEHOLDS):
+        _, _, label, spm_tenure, _, rent, _ = row
+        rented = label == "RENTED"
+        rows.append(
+            (
+                payer_zero_module.household_id(n),
+                rented,
+                rented and spm_tenure != "RENTER",
+                rent if rented else 0.0,
+            )
+        )
+    after = {h: rent for h, _, _, rent in rows}
+    if choice == KEEP_ZERO:
+        return after, None
+    pool = sorted((rent, h) for h, rented, _, rent in rows if rented and rent > 0)
+    pairs = []
+    for h, rented, conflicting, rent in sorted(rows):
+        if rented and rent == 0.0 and not conflicting:
+            seed = float(derive_transport_seed([h], FILL_STREAM)[0])
+            index = int(seed * 2**53) * len(pool) // 2**53
+            after[h] = pool[index][0]
+            pairs.append([h, pool[index][1]])
+    text = json.dumps([FILL_MAP_TAG, pairs], separators=(",", ":"))
+    return after, sha256(text.encode("utf-8")).hexdigest()
+
+
+def _column(document: dict, entity: str, name: str) -> list:
+    tables = dict(document["create"]["frame"]["tables"])
+    columns = {column["name"]: column for column in tables[entity]["columns"]}
+    return columns[name]["values"]
+
+
+@pytest.mark.parametrize("pair", tuple(payer_zero_module.PAIRS))
+def test_a_version_3_create_keeps_the_frozen_payer_zero_bytes(tmp_path, pair):
+    """P23: each CREATE version, under each version 3 rent choice, keeps the
+    frame and receipt bytes frozen after version 3 landed, ``payer_zeros``
+    and its ``fill_map_sha256`` included. The record's donor and document
+    digests are tokens, put back from this run's own donor file and document
+    text; every other byte is compared as captured. The frozen rents and map
+    digest also match an oracle worked out from the donor's rows."""
+    actual, values = payer_zero_module.pair_run(tmp_path, pair)
+    stored = (PROFILED_BASELINE / f"{pair}.json").read_bytes()
+    expected = decode(stored, values)
+    frozen, now = _parts(json.loads(expected)), _parts(json.loads(actual))
+    if actual != expected:
+        differ = [
+            part
+            for part in frozen
+            if canonical_json(frozen[part]) != canonical_json(now[part])
+        ]
+        pytest.fail(f"{pair}: {differ} differ from the frozen version 3 bytes.")
+    kernel, choice = payer_zero_module.PAIRS[pair]
+    record = now["donor_profile"]
+    assert now["kernel"] == kernel
+    assert (record["profile"], record["version"]) == ("populace-us-cps-asec", 3)
+    assert record["choices"] == {**CHOICES, RENT_ZERO: choice}
+    rents, digest_ = _payer_zero_oracle(choice)
+    document = json.loads(stored)
+    ids = _column(document, "household", "household_id")
+    frozen_rents = _column(document, "household", "rent")
+    assert {h: float(r).hex() for h, r in zip(ids, frozen_rents, strict=True)} == {
+        h: r.hex() for h, r in rents.items()
+    }
+    rent = record["payer_zeros"]["rent"]
+    filled = 34 if choice == FILL else 0
+    assert (
+        rent["choice"],
+        rent["payer_households"],
+        rent["zero_households"],
+        rent["excluded_households"],
+        rent["pool_households"],
+        rent["filled_households"],
+        rent["zero_households_after"],
+        rent["fill_map_sha256"],
+    ) == (choice, 61, 36, 2, 25, filled, 36 - filled, digest_)
+    assert rent["zero_households_by_tenure"] == {
+        "rented_nonprofit_social": 0,
+        "rented_private": 18,
+        "rented_public_authority": 18,
+    }
+
+
+def test_the_frozen_payer_zero_baseline_names_its_module_commit_and_digests():
+    """The version 3 section of the provenance pins the capture module, the
+    commit whose transport module the files were captured with, the pairs
+    and each file's digests, with and without the lineage name restored."""
+    provenance = json.loads((PROFILED_BASELINE / "provenance.json").read_text())
+    section = provenance["version_3"]
+    assert section["module_commit"] == PAYER_ZERO_MODULE_COMMIT
+    capture = paths_for("microcosm-build").repository / section["capture_module"]
+    assert capture.resolve() == Path(payer_zero_module.__file__).resolve()
+    # An edit to the capture module must show again that it reproduces the
+    # files; an edit to the reader must keep them.
+    assert sha256(capture.read_bytes()).hexdigest() == section["capture_module_sha256"]
+    assert section["pairs"] == {
+        f"{name}.json": {
+            "kernel": kernel,
+            "donor_profile_version": 3,
+            RENT_ZERO: choice,
+        }
+        for name, (kernel, choice) in payer_zero_module.PAIRS.items()
+    }
+    assert set(section["files"]) == set(section["pairs"])
+    assert set(section["lineage_restored_sha256"]) == set(section["pairs"])
+    assert not set(section["files"]) & set(provenance["files"])
+    for name, value in section["files"].items():
+        stored = (PROFILED_BASELINE / name).read_bytes()
+        assert sha256(stored).hexdigest() == value
+        restored = sha256(decode(stored, lineage_values())).hexdigest()
+        assert restored == section["lineage_restored_sha256"][name]
 
 
 # --- One donor file, one CREATE with a profile and one without --------------
@@ -428,6 +579,144 @@ def test_a_version_2_profile_stages_education_enrollment_through_create(
         if k not in {"version", "document_sha256", "choices"}
     }
     canonical_json(version2.receipt)
+
+
+#: The donors the version 3 CREATE tests read: the six-person toy donor and
+#: the payer-zero donor. Each value is the donor edit and the expected
+#: (payer, zero, excluded, pool) rent households under ``keep_zero``.
+VERSION_3_DONORS = {
+    "toy": (add_profile_columns, (1, 1, 0, 0)),
+    "payer_zero": (payer_zero_module.add_payer_zero_households, (61, 36, 2, 25)),
+}
+
+
+def _version_3_sources(tmp_path, donor):
+    edit, _ = VERSION_3_DONORS[donor]
+    return write_population_sources(tmp_path, edit_tables=edit, time_period=2024)
+
+
+def _without(mapping, keys):
+    return {key: value for key, value in mapping.items() if key not in keys}
+
+
+@pytest.mark.parametrize("donor", tuple(VERSION_3_DONORS))
+@pytest.mark.parametrize("kernel", [TRANSPORT_CREATE, TRANSPORT_CREATE_DECLARED])
+def test_a_version_3_keep_zero_create_gives_the_version_1_frame_and_record(
+    tmp_path, kernel, donor
+):
+    """P4 through CREATE: version 3 with ``keep_zero`` gives version 1's
+    frame byte for byte and version 1's receipt; the record differs only in
+    ``version``, ``document_sha256``, ``choices`` and the added
+    ``payer_zeros``, which fills nothing. On the toy donor the fill would
+    refuse for an empty pool; ``keep_zero`` never refuses."""
+    sources = _version_3_sources(tmp_path, donor)
+    params = _params_for_kernel(kernel, sources)
+    text1 = _profile_text(sources.donor)
+    text3 = _profile_text(sources.donor, version=3)
+    version1 = run_create(
+        kernel.ref, {**params, "donor_profile": text1}, _paths(sources)
+    )
+    version3 = run_create(
+        kernel.ref, {**params, "donor_profile": text3}, _paths(sources)
+    )
+    assert canonical_json(frame_document(version3.frame)) == canonical_json(
+        frame_document(version1.frame)
+    )
+    assert canonical_json(_without(version3.receipt, {"donor_profile"})) == (
+        canonical_json(_without(version1.receipt, {"donor_profile"}))
+    )
+    record1 = version1.receipt["donor_profile"]
+    record3 = version3.receipt["donor_profile"]
+    assert set(record3) == set(record1) | {"payer_zeros"}
+    assert _without(record3, DECLARED_ONLY | {"payer_zeros"}) == _without(
+        record1, DECLARED_ONLY
+    )
+    assert record3["version"] == 3
+    assert record3["choices"] == {**CHOICES, RENT_ZERO: KEEP_ZERO}
+    assert record3["document_sha256"] == sha256(text3.encode("utf-8")).hexdigest()
+    rent = record3["payer_zeros"]["rent"]
+    assert (
+        rent["payer_households"],
+        rent["zero_households"],
+        rent["excluded_households"],
+        rent["pool_households"],
+    ) == VERSION_3_DONORS[donor][1]
+    assert rent["choice"] == KEEP_ZERO
+    assert rent["filled_households"] == 0
+    assert rent["zero_households_after"] == rent["zero_households"]
+    assert rent["fill_map_sha256"] is None
+    assert rent["total_amount_after"] == fsum(
+        version1.frame.table("household")["rent"].tolist()
+    )
+    canonical_json(version3.receipt)
+
+
+@pytest.mark.parametrize("kernel", [TRANSPORT_CREATE, TRANSPORT_CREATE_DECLARED])
+def test_the_fill_through_create_changes_only_eligible_zero_rents(tmp_path, kernel):
+    """P15 through CREATE, on the payer-zero donor: with the fill, every
+    table, column, weight and receipt entry equals version 1's except rent,
+    ``take_up_seed`` included. Each eligible zero rent takes the oracle's
+    pool value bit for bit; every other rent keeps version 1's bits. The
+    record differs from version 1's only in the declared fields and the
+    added ``payer_zeros``."""
+    sources = _version_3_sources(tmp_path, "payer_zero")
+    params = _params_for_kernel(kernel, sources)
+    text1 = _profile_text(sources.donor)
+    text3 = _profile_text(sources.donor, version=3, **{RENT_ZERO: FILL})
+    version1 = run_create(
+        kernel.ref, {**params, "donor_profile": text1}, _paths(sources)
+    )
+    filled = run_create(kernel.ref, {**params, "donor_profile": text3}, _paths(sources))
+    assert "take_up_seed" in filled.frame.table("person")
+    for entity in ENTITIES:
+        before = version1.frame.table(entity)
+        after = filled.frame.table(entity)
+        if entity == "household":
+            before, after = before.drop(columns="rent"), after.drop(columns="rent")
+        pd.testing.assert_frame_equal(after, before)
+    for entity in filled.frame.weighted_entities:
+        np.testing.assert_array_equal(
+            filled.frame.weights_for(entity).values,
+            version1.frame.weights_for(entity).values,
+        )
+    pd.testing.assert_series_equal(filled.frame.strata, version1.frame.strata)
+    assert dict(filled.frame.metadata) == dict(version1.frame.metadata)
+    assert canonical_json(_without(filled.receipt, {"donor_profile"})) == (
+        canonical_json(_without(version1.receipt, {"donor_profile"}))
+    )
+    household = filled.frame.table("household")
+    before = dict(
+        zip(
+            household["household_id"].tolist(),
+            version1.frame.table("household")["rent"].tolist(),
+            strict=True,
+        )
+    )
+    after = dict(
+        zip(household["household_id"].tolist(), household["rent"].tolist(), strict=True)
+    )
+    expected, digest_ = _payer_zero_oracle(FILL)
+    assert {h: r.hex() for h, r in after.items()} == {
+        h: r.hex() for h, r in expected.items()
+    }
+    changed = {h for h in after if after[h].hex() != before[h].hex()}
+    assert len(changed) == 34
+    assert all(before[h] == 0.0 and after[h] > 0.0 for h in changed)
+    positives = {r.hex() for r in before.values() if r > 0.0}
+    assert {after[h].hex() for h in changed} <= positives
+    record1 = version1.receipt["donor_profile"]
+    record3 = filled.receipt["donor_profile"]
+    assert _without(record3, DECLARED_ONLY | {"payer_zeros"}) == _without(
+        record1, DECLARED_ONLY
+    )
+    rent = record3["payer_zeros"]["rent"]
+    assert (rent["choice"], rent["filled_households"], rent["fill_map_sha256"]) == (
+        FILL,
+        34,
+        digest_,
+    )
+    assert rent["total_amount_after"] == fsum(after.values())
+    canonical_json(filled.receipt)
 
 
 def test_a_profiled_create_runs_under_the_executor_with_declared_columns(tmp_path):

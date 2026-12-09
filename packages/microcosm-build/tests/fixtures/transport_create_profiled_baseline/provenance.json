@@ -45,5 +45,56 @@
   },
   "reproduction": "The capture module with this SHA-256, run at the base commit, writes every file listed here byte for byte. After donor-profile version 3 lands, versions 1 and 2 must still give these bytes.",
   "schema_version": 1,
-  "scope": "Each file holds the canonical bytes of transport.create's frame and receipt, whose donor_profile entry is the profile's record, for one (CREATE kernel, donor-profile version) pair on the six-person synthetic toy donor. The version 1 pairs read the donor with the profile answers; the version 2 pairs read the same donor plus the school column. Every pair selects rented_public_authority, read_false and tenure_wins; version 2 adds the three school-enrollment choices. No file holds real donor data."
+  "scope": "Each file holds the canonical bytes of transport.create's frame and receipt, whose donor_profile entry is the profile's record, for one (CREATE kernel, donor-profile version) pair on the six-person synthetic toy donor. The version 1 pairs read the donor with the profile answers; the version 2 pairs read the same donor plus the school column. Every pair selects rented_public_authority, read_false and tenure_wins; version 2 adds the three school-enrollment choices. No file holds real donor data.",
+  "version_3": {
+    "capture_command": "python -m test_support.microcosm_build.transport_create_payer_zero_baseline packages/microcosm-build/tests/fixtures/transport_create_profiled_baseline",
+    "capture_module": "test_support/microcosm_build/transport_create_payer_zero_baseline.py",
+    "capture_module_sha256": "9c0ac884d35e1e02f3c78aac39a783433fc4e73ca9c2c94f59ad3d4809a05e41",
+    "captured": "2026-12-09",
+    "encoding": "As for the version 1 and 2 files: the lineage column's name is written as @lineage-column@ and the record's donor_sha256 and document_sha256 as @donor-sha256@ and @document-sha256@, restored by the decode function of test_support/microcosm_build/transport_create_profiled_baseline.py. fill_map_sha256 depends only on structural household ids, so it is stored as captured.",
+    "environment": {
+      "numpy": "2.4.6",
+      "pandas": "3.0.3",
+      "pyarrow": "25.0.0",
+      "python": "3.14.7",
+      "tables": "3.11.1"
+    },
+    "files": {
+      "create1_profile3_fill.json": "be6cbc08348c55bac96a80cce10b96385c929d791671a7e254e4df1e8b9fe452",
+      "create1_profile3_keep_zero.json": "a33cd027c4e8c019e319e7fb58f0a4d813b8f484723618964dc4e666f36e1af4",
+      "create2_profile3_fill.json": "6f0b35b7aed70eb083e21bec20895e9dc7aaa369845af6284fd466b422b26664",
+      "create2_profile3_keep_zero.json": "5f0077edb804f1cd49e001b914987cb55e1d9e734f3a19325d24d4c9dedd907e"
+    },
+    "lineage_restored_sha256": {
+      "create1_profile3_fill.json": "a7e1cd0e4ea97ffd8b800737f4c79457774eb924f559862fcc0e77e478e4f832",
+      "create1_profile3_keep_zero.json": "0e1acac0b6e519baf100b8cbd06c332fd9739c270df17cf5d98b546f49ea2374",
+      "create2_profile3_fill.json": "1a8403e809aacd8726afe885f04e1f874d3f3d3e7370f596be42bf0ad1070c96",
+      "create2_profile3_keep_zero.json": "f450dd14cff40d667734d55089c76be78d3d9dac13ab6ef6652d2937777af857"
+    },
+    "module_commit": "5a5461ebdc4c636b7315565caf89268e57f01e90",
+    "pairs": {
+      "create1_profile3_fill.json": {
+        "donor_profile_version": 3,
+        "kernel": "transport.create@1",
+        "zero_rent_in_rented_tenure": "draw_from_paying_renters"
+      },
+      "create1_profile3_keep_zero.json": {
+        "donor_profile_version": 3,
+        "kernel": "transport.create@1",
+        "zero_rent_in_rented_tenure": "keep_zero"
+      },
+      "create2_profile3_fill.json": {
+        "donor_profile_version": 3,
+        "kernel": "transport.create@2",
+        "zero_rent_in_rented_tenure": "draw_from_paying_renters"
+      },
+      "create2_profile3_keep_zero.json": {
+        "donor_profile_version": 3,
+        "kernel": "transport.create@2",
+        "zero_rent_in_rented_tenure": "keep_zero"
+      }
+    },
+    "reproduction": "Frozen forward, not at the base commit, because donor-profile version 3 does not exist there. module_commit is the commit that added version 3 to packages/microcosm-frame/src/microcosm/frame/transport.py; the files were captured with that transport module. The capture module with this SHA-256 writes every file listed here byte for byte, and any later change to the fill, its record or its map digest must show as a byte difference.",
+    "scope": "Each file holds the canonical bytes of transport.create's frame and receipt, whose donor_profile entry is the version 3 record with payer_zeros and fill_map_sha256, for one (CREATE kernel, zero_rent_in_rented_tenure) pair on the payer-zero synthetic donor: 70 households, half with structural ids above 2**53, with 24 paying renters (tied amounts), 34 zero-rent renters across rented_private and rented_public_authority, 3 renters whose SPM unit says owner, 7 owners and 2 rent-free households. Every document selects rented_public_authority, read_false and tenure_wins. No file holds real donor data."
+  }
 }
