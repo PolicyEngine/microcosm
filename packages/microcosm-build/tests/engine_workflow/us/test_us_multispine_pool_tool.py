@@ -381,8 +381,14 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # Merging the policyengine-us 2.145.3 engine refresh (#1676) moves it again.
             # microcosm#1728's three declared US resources (target sets, local
             # target construction and compile registers) move it again.
+            # microcosm#1720's staged inputs move it again through the seed
+            # protocol (weeks_unemployed and retirement_contributions).
             # microcosm#1883's two exact-k target-set inputs move it again.
-            "spec_sha256": 'bc42f755aefcc4666a3bfdbfef799855a08698470c07f08025e30d82a26cde7f',
+            # microcosm#1943's per-batch premium function in
+            # other_health_insurance moves it again through the seed protocol.
+            # Calibration from stored target rows (target_rows on the
+            # calibrate kernel's entries) moves it again.
+            "spec_sha256": 'e4f8de419367dddf540ba3bcf8b8388fbdb6f02eaec0537de7ecc6cfaf432991',
         },
     }
 

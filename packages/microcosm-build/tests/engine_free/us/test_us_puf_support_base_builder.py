@@ -1,15 +1,20 @@
 import hashlib
 import importlib.util
 import json
+import sys
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
 import numpy as np
 import pandas as pd
 import pytest
 
 from microcosm.build import FitWeightRecord
+from microcosm.build.frame_checkpoint import (
+    load_frame_checkpoint,
+    write_frame_checkpoint,
+)
 from microcosm.build.outer_stage_runtime import frame_identity
 from microcosm.build.us_runtime import (
     US_PUF_SUPPORT_FIT_NAME,
@@ -25,7 +30,13 @@ from microcosm.build.us_runtime.spm_independence_role import (
     _role_binding_sha256,
 )
 from microcosm.build.us_runtime.spm_role_source import NATIVE_SPM_ROLE
-from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from microcosm.frame import (
+    US_SCHEMA,
+    Frame,
+    MassChangeRecord,
+    WeightKind,
+    Weights,
+)
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -889,6 +900,283 @@ def test_raw_stage_copy_adds_only_exact_source_mappings(
     builder.assert_operator_free_source_frame(raw, label="raw-stage fixture")
 
 
+# SHA-256 of what checkpoints of the frames these steps build from the
+# fixtures below hold once read back (`_decoded_checkpoint_sha256`), recorded
+# with the steps as they were on main before they stopped copying every table:
+# the raw ASEC step at 794611a (merge of #1929), which has the pension join,
+# and the base H5 loader at 5842909 (merge of #1887). Both H5 formats give the
+# loader the same data.
+_RAW_STAGE_CHECKPOINT_SHA256 = (
+    "afd5cce26f879df4cf8eadfca1eeee84c4e157ecf1644e8fe36b6971f51a8d66"
+)
+_LOADED_BASE_CHECKPOINT_SHA256 = (
+    "49fccc0927e192335ae49774af361723702353ac68f4adad11d948fa4197bf8d"
+)
+
+
+def _raw_asec_frame_with_receipts() -> Frame:
+    """The raw ASEC fixture with a mass-log entry and stage metadata to carry."""
+
+    frame = _raw_asec_frame()
+    return Frame(
+        {entity: frame.table(entity) for entity in frame.entities},
+        frame.schema,
+        {entity: frame.weights_for(entity) for entity in frame.weighted_entities},
+        frame.strata,
+        mass_log=(
+            MassChangeRecord(
+                entity="household",
+                old_total=300.0,
+                new_total=400.0,
+                declared_factor=None,
+                reason="fixture pooling before the raw source copy",
+            ),
+        ),
+        metadata={"fixture_receipt": {"step": "source_construction"}},
+    )
+
+
+def _patch_raw_stage_source_files(monkeypatch: pytest.MonkeyPatch, builder) -> None:
+    monkeypatch.setattr(
+        builder,
+        "load_asec_2023_weeks_unemployed_source",
+        lambda _path: _weeks_source(),
+    )
+    monkeypatch.setattr(
+        builder,
+        "load_asec_education_assistance_sources",
+        lambda _paths, *, income_years: _education_source(),
+    )
+    monkeypatch.setattr(
+        builder,
+        "load_asec_public_assistance_type_sources",
+        lambda _paths, *, income_years: _public_assistance_type_source(),
+    )
+    monkeypatch.setattr(
+        builder,
+        "load_asec_pension_sources",
+        lambda _paths, *, income_years: _pension_source(),
+    )
+
+
+def _columns_in_other_memory(result: pd.DataFrame, source: pd.DataFrame) -> list[str]:
+    """The NumPy-backed columns of ``source`` that ``result`` holds in other memory."""
+
+    return [
+        column
+        for column in source.columns
+        if isinstance(source[column].dtype, np.dtype)
+        and not np.shares_memory(result[column].to_numpy(), source[column].to_numpy())
+    ]
+
+
+def _decoded_checkpoint_sha256(frame: Frame, path: Path) -> str:
+    """SHA-256 of what a checkpoint of ``frame`` holds once read back.
+
+    It covers each table's name, column names, dtypes, index and values, the
+    weights, the strata and the mass log, so it changes with the data a
+    checkpoint holds and not with the HDF5 library's file layout.
+    """
+
+    write_frame_checkpoint(path, frame)
+    loaded = load_frame_checkpoint(path).frame
+    digest = hashlib.sha256()
+    for name in loaded.entities:
+        table = loaded.table(name)
+        header = (name, list(table.columns), [str(dtype) for dtype in table.dtypes])
+        digest.update(repr(header).encode())
+        digest.update(
+            pd.util.hash_pandas_object(table, index=True).to_numpy().tobytes()
+        )
+    for entity in loaded.weighted_entities:
+        weights = loaded.weights_for(entity)
+        digest.update(repr((entity, weights.kind.value)).encode())
+        digest.update(np.ascontiguousarray(weights.values).tobytes())
+    digest.update(
+        pd.util.hash_pandas_object(loaded.strata, index=True).to_numpy().tobytes()
+    )
+    digest.update(repr(loaded.mass_log).encode())
+    return digest.hexdigest()
+
+
+def test_raw_stage_copy_shares_every_table_the_source_joins_leave_alone(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    builder = _load_support_builder_module()
+    _patch_raw_stage_source_files(monkeypatch, builder)
+    source = _raw_asec_frame_with_receipts()
+
+    raw, _mappings = builder._asec_raw_source_mapping_frame(
+        _raw_stage_args(builder, tmp_path),
+        source,
+        weeks_path=tmp_path / "asec_weeks.zip",
+    )
+
+    # The four joins write a new person table; every other table, and the
+    # weights, are the source's own memory.
+    group_entities = [entity for entity in source.entities if entity != "person"]
+    assert {
+        entity: _columns_in_other_memory(raw.table(entity), source.table(entity))
+        for entity in group_entities
+    } == {entity: [] for entity in group_entities}
+    assert np.shares_memory(
+        raw.weights_for("household").values,
+        source.weights_for("household").values,
+    )
+    assert raw.mass_log == source.mass_log
+    assert raw.metadata == source.metadata
+
+
+def test_raw_stage_copy_checkpoint_holds_the_data_main_wrote(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    builder = _load_support_builder_module()
+    _patch_raw_stage_source_files(monkeypatch, builder)
+
+    raw, _mappings = builder._asec_raw_source_mapping_frame(
+        _raw_stage_args(builder, tmp_path),
+        _raw_asec_frame_with_receipts(),
+        weeks_path=tmp_path / "asec_weeks.zip",
+    )
+
+    assert (
+        _decoded_checkpoint_sha256(raw, tmp_path / "raw_stage.frame.h5")
+        == _RAW_STAGE_CHECKPOINT_SHA256
+    )
+
+
+def _write_base_h5(path: Path, h5_format: str) -> None:
+    """A two-household US H5 in the table layout the base H5 loader reads.
+
+    ``h5_format`` is pandas' HDF format. US base H5s are written in
+    ``"table"`` format with data columns, which pandas reads back as views
+    into one record array per table; ``"fixed"`` gives one array per block.
+    """
+
+    tables = {
+        "person": pd.DataFrame(
+            {
+                "person_id": np.asarray([1, 2, 3], dtype="int64"),
+                "person_household_id": np.asarray([1, 1, 2], dtype="int64"),
+                "person_tax_unit_id": np.asarray([10, 10, 20], dtype="int64"),
+                "person_spm_unit_id": np.asarray([100, 100, 200], dtype="int64"),
+                "person_family_id": np.asarray([1000, 1000, 2000], dtype="int64"),
+                "person_marital_unit_id": np.asarray(
+                    [10000, 10000, 20000], dtype="int64"
+                ),
+                "age": np.asarray([41.0, 39.0, 67.0]),
+                "employment_income_before_lsr": np.asarray([50_000.0, 20_000.0, 0.0]),
+            }
+        ),
+        "household": pd.DataFrame(
+            {
+                "household_id": np.asarray([1, 2], dtype="int64"),
+                "household_weight": np.asarray([1_250.5, 830.25]),
+                "state_fips": np.asarray([6, 36], dtype="int64"),
+            }
+        ),
+        "tax_unit": pd.DataFrame({"tax_unit_id": np.asarray([10, 20], dtype="int64")}),
+        "spm_unit": pd.DataFrame(
+            {"spm_unit_id": np.asarray([100, 200], dtype="int64")}
+        ),
+        "family": pd.DataFrame({"family_id": np.asarray([1000, 2000], dtype="int64")}),
+        "marital_unit": pd.DataFrame(
+            {"marital_unit_id": np.asarray([10000, 20000], dtype="int64")}
+        ),
+    }
+    with pd.HDFStore(path, mode="w") as store:
+        for name, table in tables.items():
+            if h5_format == "table":
+                store.put(name, table, format="table", data_columns=True)
+            else:
+                store.put(name, table, format="fixed")
+
+
+def _install_recording_dataset_reader(
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[object]:
+    """Stand in for ``policyengine_us.data.USSingleYearDataset``.
+
+    Like the real class, it reads each table from the H5 into a new
+    DataFrame that only the dataset object holds. Each dataset it makes is
+    appended to the returned list.
+    """
+
+    datasets: list[object] = []
+
+    class RecordingDataset:
+        def __init__(self, file_path: str) -> None:
+            with pd.HDFStore(file_path, mode="r") as store:
+                self.person = store["person"]
+                self.household = store["household"]
+                self.tax_unit = store["tax_unit"]
+                self.spm_unit = store["spm_unit"]
+                self.family = store["family"]
+                self.marital_unit = store["marital_unit"]
+            datasets.append(self)
+
+    package = ModuleType("policyengine_us")
+    data_module = ModuleType("policyengine_us.data")
+    data_module.USSingleYearDataset = RecordingDataset
+    package.data = data_module
+    monkeypatch.setitem(sys.modules, "policyengine_us", package)
+    monkeypatch.setitem(sys.modules, "policyengine_us.data", data_module)
+    return datasets
+
+
+@pytest.mark.parametrize("h5_format", ["fixed", "table"])
+def test_base_h5_loader_takes_the_tables_it_reads_without_copying(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    h5_format: str,
+) -> None:
+    builder = _load_support_builder_module()
+    base_h5 = tmp_path / "base.h5"
+    _write_base_h5(base_h5, h5_format)
+    datasets = _install_recording_dataset_reader(monkeypatch)
+
+    frame = builder._load_frame(base_h5)
+
+    (dataset,) = datasets
+    read_tables = {entity: getattr(dataset, entity) for entity in frame.entities}
+    assert {
+        entity: _columns_in_other_memory(frame.table(entity), read_tables[entity])
+        for entity in frame.entities
+        if entity != "household"
+    } == {entity: [] for entity in frame.entities if entity != "household"}
+    household = frame.table("household")
+    assert list(household.columns) == ["household_id", "state_fips"]
+    assert np.shares_memory(
+        household["household_id"].to_numpy(),
+        read_tables["household"]["household_id"].to_numpy(),
+    )
+    np.testing.assert_array_equal(
+        frame.weights_for("household").values, [1_250.5, 830.25]
+    )
+    assert frame.weights_for("household").kind is WeightKind.CALIBRATED
+
+
+@pytest.mark.parametrize("h5_format", ["fixed", "table"])
+def test_base_h5_loader_checkpoint_holds_the_data_main_wrote(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    h5_format: str,
+) -> None:
+    builder = _load_support_builder_module()
+    base_h5 = tmp_path / "base.h5"
+    _write_base_h5(base_h5, h5_format)
+    _install_recording_dataset_reader(monkeypatch)
+
+    frame = builder._load_frame(base_h5)
+
+    assert (
+        _decoded_checkpoint_sha256(frame, tmp_path / "loaded_base.frame.h5")
+        == _LOADED_BASE_CHECKPOINT_SHA256
+    )
+
+
 @pytest.mark.parametrize("execution", ["all", "pre_clone_enrichment"])
 def test_spm_stage_receives_explicit_asec_source_paths(
     monkeypatch: pytest.MonkeyPatch,
@@ -1699,7 +1987,13 @@ def test_main_legacy_all_has_no_checkpoint_side_effects(
     tmp_path: Path,
 ) -> None:
     builder = _load_support_builder_module()
-    args = SimpleNamespace(stage="all", checkpoint_dir=None, out=tmp_path / "out")
+    # asec_max_households: the parser's default, no household limit.
+    args = SimpleNamespace(
+        stage="all",
+        checkpoint_dir=None,
+        out=tmp_path / "out",
+        asec_max_households=None,
+    )
     calls: list[object] = []
     sentinel_frame = object()
     monkeypatch.setattr(builder, "_parse_args", lambda _argv: args)
@@ -1729,6 +2023,8 @@ def test_main_checkpointed_all_dispatches_fresh_process_supervisor(
         checkpoint_dir=tmp_path,
         target_year=2024,
         out=tmp_path / "out",
+        # The parser's default: no household limit.
+        asec_max_households=None,
     )
     calls: list[object] = []
     monkeypatch.setattr(builder, "_parse_args", lambda _argv: args)
@@ -2272,6 +2568,8 @@ def test_direct_named_stage_requires_fixed_python_hash_seed(
             stage="source_construction",
             checkpoint_dir=Path("checkpoints"),
             out=tmp_path / "out",
+            # The parser's default: no household limit.
+            asec_max_households=None,
         ),
     )
     monkeypatch.setattr(
@@ -2695,6 +2993,8 @@ def test_main_runs_cps_only_inputs_before_clone_and_after_puf_then_fails_gate(
                 "puf_h5": tmp_path / "puf.h5",
                 "acs_h5": tmp_path / "acs.h5",
                 "asec_2023_weeks_unemployed_source": (tmp_path / "asecpub23csv.zip"),
+                # The parser's default: no household limit.
+                "asec_max_households": None,
             },
         )(),
     )

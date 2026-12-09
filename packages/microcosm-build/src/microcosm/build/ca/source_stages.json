@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "country": "ca",
+  "policy": "Canada's TRANSPORT test (ruling d3930) transports the immutable public Microcosm US support artifact into a destination Frame for reference year 2022. Donor records remain US support records, preserve their support-stratum provenance, and are never represented as observed Canadian microdata. The package is data only: no rules engine, no 2022 Canadian law and no country-specific Python runtime enter it. No run may start until a donor release carrying microcosm#1910 and microcosm#1952 is pinned here.",
+  "stages": [
+    {
+      "stage": "load_populace_us_support_pool",
+      "survey": "Microcosm US support population (US donor support records), release not yet pinned",
+      "source": "https://huggingface.co/datasets/policyengine/populace-us",
+      "grain": "person",
+      "artifacts": [
+        {
+          "kind": "public_microdata",
+          "format": "hdf5",
+          "vintage": "HARVEST_REQUIRED",
+          "locator": "policyengine/populace-us",
+          "source": "https://huggingface.co/datasets/policyengine/populace-us",
+          "repository": {
+            "provider": "huggingface",
+            "owner": "policyengine",
+            "name_parts": [
+              "populace-us"
+            ],
+            "repo_type": "dataset"
+          },
+          "integrity_note": "Execution must receive an exact certified revision, filename, SHA-256 and byte size from a release that carries microcosm#1910 and microcosm#1952. Those artifact coordinates are a harvest item, and no fallback to a moving revision is allowed."
+        }
+      ],
+      "operations": [
+        {
+          "kind": "read_tables",
+          "tables": [
+            "person",
+            "household"
+          ],
+          "weight": "household_weight"
+        }
+      ],
+      "outputs": [
+        "person_id",
+        "household_id",
+        "person_household_id",
+        "source_household_id",
+        "household_weight",
+        "support_stratum",
+        "donor_country_code",
+        "age",
+        "sex"
+      ],
+      "nonnegative_outputs": [
+        "household_weight",
+        "age"
+      ],
+      "notes": "HARVEST_REQUIRED is an explicit refusal marker, not a claimed donor vintage. The weight gates aggregate on source_household_id. This stage declares only the donor columns the Frame carries; the census-family builder and the money and tenure transport steps arrive with the TRANSPORT text, before it is frozen."
+    }
+  ]
+}

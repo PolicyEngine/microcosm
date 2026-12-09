@@ -120,6 +120,13 @@ _SOURCE_SPINE_PROVENANCE_OWNERS = frozenset(
         # re-application and per-origin gate (#1022); exact boundary
         # functions are pinned below.
         "acs_local_ssi_medicaid_take_up.py",
+        # Legacy local-lane ACS-row ACA take-up and plan-ratio assignment,
+        # recorded re-application and report-only gate (#1720); exact
+        # boundary functions are pinned below.
+        "acs_local_aca_take_up.py",
+        # Local-lane ACS-unit voluntary-filing fill (#1720); the exact
+        # boundary function is pinned below.
+        "acs_local_voluntary_filing.py",
         # Legacy local-lane per-origin native SNAP receipt-anchor gate
         # (#1022); the exact boundary function is pinned below.
         "acs_local_receipt_anchors.py",
@@ -260,6 +267,12 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # Exact source-universe validator/receipt owner; no population treatment.
         "acs_income_universe.py",
         "acs_inputs.py",
+        # Legacy local-lane employer premium (#454): donor qualification, a
+        # one-family transfer plan and narrow views for the pool anchor and
+        # the two ESI gates. It selects donors by support role and tells the
+        # rows apart by whether the raw ASEC fields are present, never by a
+        # spine or support-channel column, so it owns no provenance boundary.
+        "acs_local_esi_premiums.py",
         # Legacy source-hours completion and release gate; outside the registry.
         "acs_local_hours.py",
         # Legacy local-lane take-up fill and release gate; outside the registry.
@@ -279,13 +292,48 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # Legacy local-lane SSI/Medicaid take-up assignment and release gate
         # (#1022); outside the registry.
         "acs_local_ssi_medicaid_take_up.py",
+        # Legacy local-lane ACA take-up and plan-ratio assignment and its
+        # report-only gate (#1720); outside the registry.
+        "acs_local_aca_take_up.py",
         # Legacy local-lane native FS receipt anchor and release gate (#1022);
         # outside the registry.
         "acs_local_receipt_anchors.py",
+        # Local-lane marital, military and occupation status of ACS rows
+        # (#1720), mapped on the ACS-only frame before any transfer under the
+        # donor's rules; tag-free, it runs before origin tags exist. Outside
+        # the registry.
+        "acs_local_status_inputs.py",
+        # Local-lane self-employed health premium inputs of ACS rows (#1720):
+        # the donor's attribution on the ACS-only frame after the shared
+        # transfer and before pooling; tag-free. Outside the registry.
+        "acs_local_se_health_premiums.py",
+        # Local-lane weeks unemployed and retirement deferrals of ACS rows
+        # (#1720): a one-pass transfer plan on the donor's ASEC role after the
+        # shared transfer, on the ACS-only frame before pooling; tag-free (it
+        # selects the donor role through resolve_acs_donor_channel). Outside
+        # the registry.
+        "acs_local_weeks_deferrals.py",
+        # Local-lane voluntary-filing fill of ACS tax units with the donor's
+        # SIPP model (#1720); outside the registry.
+        "acs_local_voluntary_filing.py",
+        # Local-lane housing take-up of ACS group-quarters SPM units (#975),
+        # on the ACS-only frame after the shared transfer and before pooling;
+        # tag-free. Outside the registry.
+        "acs_local_group_quarters_housing.py",
+        # Local-lane employer and direct-purchase coverage of ACS rows from
+        # HINS1/HINS2 (#1720), on the ACS-only frame after every transfer and
+        # before pooling; tag-free (the donor role through
+        # resolve_acs_donor_channel). Outside the registry.
+        "acs_local_coverage_anchors.py",
         # Legacy local-lane Head Start take-up fill, ACS VEH availability
         # receipt and grade helpers (#1022); tag-free, the take-up stage
         # passes the spine masks. Outside the registry.
         "acs_local_vehicles_head_start.py",
+        # Legacy local-lane WIC take-up draw on the ACS-only frame before
+        # pooling, and its completeness check (#1154); tag-free: it runs before
+        # origin tags exist, and the take-up gate grades both spines. Outside
+        # the registry.
+        "acs_local_wic_take_up.py",
         # Reviewed-fill consumer register loader, dependency walk and release
         # gate (#1022); reads fill manifests and the packaged register, never a
         # frame. Outside the registry.
@@ -318,6 +366,12 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # validating loader and 2010->2020 plan crosswalk. Assigns no
         # households and applies no population treatment.
         "cd_plan_registry.py",
+        # Certification's comparison with a national release build
+        # (microcosm#1889): chooses the build to compare with, downloads and
+        # checks its H5, checks the feed and crosswalk files, and summarizes
+        # the scorecard; reads no frame and applies no population treatment.
+        # Remains subject to the all-runtime source-identity scan.
+        "certification_comparison.py",
         # Reviewed Chronicle feed pin loader; no population treatment. Remains
         # subject to the all-runtime source-identity scan.
         "chronicle_feed.py",
@@ -340,6 +394,10 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # Reached by the stacked pool under --location-rule block_v1 and
         # scanned there like every other reached module.
         "block_location.py",
+        # The operator's worker setting that target compilation and the input
+        # runs share, parsed from the environment; reads no frame and treats
+        # no population.
+        "build_engine_workers.py",
         "cps_carried.py",
         # Parser for Census's CPS ASEC identified-county list (List 4); no
         # population treatment.
@@ -354,8 +412,11 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         "engine_lifecycle.py",
         # MEPS-IC employer-premium input (#454): a base-builder pre-clone
         # stage keyed on restored ASEC coverage fields,
-        # not yet a multispine pool operator. Reads no spine or support-channel
-        # column and remains subject to the all-runtime source-identity scan.
+        # not yet a multispine pool operator. Its gates also grade frames that
+        # mix CPS rows with rows a transfer filled (allow_transferred_rows,
+        # d2283), telling them apart by whether the raw ASEC fields are
+        # present. Reads no spine or support-channel column and remains
+        # subject to the all-runtime source-identity scan.
         "esi_premiums.py",
         "exact_k_ladder.py",  # Calibration/selection seam; no source treatment.
         "fiscal_targets.py",
@@ -376,6 +437,11 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # policyengine-us; reads no frame and treats no population.
         "household_pass_inputs.py",
         "h5_io.py",  # US artifact I/O; no population treatment.
+        # Household batches kept in files with the SHA-256 of their bytes, for
+        # the release's pooled passes (post-export scoring, target
+        # compilation); pickles and reads back batch frames another module
+        # selected, reads no column and treats no population.
+        "household_batch_files.py",
         # Household batches for the release's policyengine-us passes: the
         # partition, the frame checks, the population-aggregate refusal and
         # engine release; reads no spine or support-channel column and applies
@@ -383,6 +449,10 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         "household_batches.py",
         "immigration.py",
         "input_mass.py",
+        # The units and worker plan of the release's population-wide input
+        # runs in the shared worker pool; reads no frame and treats no
+        # population.
+        "input_run_pool.py",
         # The national materializer's ledger filter rules (moved from the
         # release tool, microcosm#1728); reads spec metadata only, no frame.
         "ledger_filter_rules.py",
@@ -505,6 +575,10 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         "take_up.py",
         "take_up_contract.py",
         "target_aging.py",
+        # The units, worker plan and worker entry points of the release's
+        # target compilation in the shared worker pool; reads no frame and
+        # treats no population.
+        "target_compilation_pool.py",
         # Calibration loss weights computed from target specs alone; reads no
         # frame and treats no population.
         "target_loss_weights.py",
@@ -512,6 +586,10 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # operator (microcosm#1760): reads target specs and facts only, no
         # frame and no population.
         "target_nesting.py",
+        # Stores target compilation's household columns as float64 sparse
+        # rows; reads only the household IDs and the columns it is given, and
+        # treats no population.
+        "target_rows.py",
         # Names and loads the declared US target sets (us/spec/target_sets.yaml);
         # selects target specs only, reads no frame and treats no population.
         "target_sets.py",
@@ -3604,12 +3682,13 @@ def test_acs_local_hours_provenance_is_limited_to_reviewed_boundaries() -> None:
 def test_acs_local_take_up_provenance_is_limited_to_reviewed_boundaries() -> None:
     """Pin the ACS-row take-up fill and per-origin take-up gate (#1019).
 
-    Each boundary reads exactly three origin tags, spm_unit, person and
-    household: the engine-free fills (#1022) are person- and SPM-unit-level,
-    and the ACS VEH availability receipt and owned-count grade are
-    household-level. Their helpers, including the tag-free
-    acs_local_vehicles_head_start module, receive the resulting masks and
-    read no tag themselves.
+    Each boundary reads exactly four origin tags, spm_unit, person, household
+    and tax_unit: the engine-free fills (#1022) are person- and SPM-unit-level,
+    the ACS VEH availability receipt and owned-count grade are
+    household-level, and EITC take-up (#1675) is tax-unit-level. Their
+    helpers, including the tag-free acs_local_vehicles_head_start module,
+    receive the resulting masks and read no tag themselves, and the WIC
+    take-up module (#1154) runs before pooling, so it reads none either.
     """
 
     source = (_US_RUNTIME / "acs_local_take_up.py").read_text()
@@ -3619,7 +3698,7 @@ def test_acs_local_take_up_provenance_is_limited_to_reviewed_boundaries() -> Non
     )
     assert tuple(
         sorted(caller for caller, _line in _function_callers(source, "spine_column"))
-    ) == tuple(sorted(boundaries * 3))
+    ) == tuple(sorted(boundaries * 4))
     tree = ast.parse(source)
     remaining = ast.Module(
         body=[
@@ -3633,9 +3712,10 @@ def test_acs_local_take_up_provenance_is_limited_to_reviewed_boundaries() -> Non
         type_ignores=[],
     )
     assert not _source_spine_accesses(ast.unparse(remaining))
-    helpers = (_US_RUNTIME / "acs_local_vehicles_head_start.py").read_text()
-    assert not _function_callers(helpers, "spine_column")
-    assert not _source_spine_accesses(helpers)
+    for module in ("acs_local_vehicles_head_start.py", "acs_local_wic_take_up.py"):
+        helpers = (_US_RUNTIME / module).read_text()
+        assert not _function_callers(helpers, "spine_column"), module
+        assert not _source_spine_accesses(helpers), module
 
 
 def test_acs_local_immigration_provenance_is_limited_to_reviewed_boundaries() -> None:
@@ -3772,6 +3852,40 @@ def test_acs_local_ssi_disability_provenance_is_limited_to_reviewed_boundaries()
     assert not _source_spine_accesses(ast.unparse(remaining))
 
 
+def test_acs_local_voluntary_filing_provenance_is_limited_to_reviewed_boundaries() -> (
+    None
+):
+    """Pin the ACS-unit voluntary-filing fill (#1720).
+
+    The predictor view, the SIPP loader and the receipt helpers read no origin
+    tag; only the stage, which selects the ACS rows, does.
+    """
+
+    source = (_US_RUNTIME / "acs_local_voluntary_filing.py").read_text()
+    boundaries = ("with_acs_local_voluntary_filing",)
+    assert (
+        tuple(
+            sorted(
+                caller for caller, _line in _function_callers(source, "spine_column")
+            )
+        )
+        == boundaries
+    )
+    tree = ast.parse(source)
+    remaining = ast.Module(
+        body=[
+            node
+            for node in tree.body
+            if not (
+                isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and node.name in boundaries
+            )
+        ],
+        type_ignores=[],
+    )
+    assert not _source_spine_accesses(ast.unparse(remaining))
+
+
 def test_acs_local_ssi_medicaid_take_up_provenance_is_limited_to_reviewed_boundaries() -> (
     None
 ):
@@ -3790,6 +3904,40 @@ def test_acs_local_ssi_medicaid_take_up_provenance_is_limited_to_reviewed_bounda
         "with_acs_local_ssi_medicaid_take_up",
         "with_recorded_acs_local_ssi_medicaid_take_up",
     )
+    assert (
+        tuple(
+            sorted(
+                caller for caller, _line in _function_callers(source, "spine_column")
+            )
+        )
+        == boundaries
+    )
+    tree = ast.parse(source)
+    remaining = ast.Module(
+        body=[
+            node
+            for node in tree.body
+            if not (
+                isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and node.name in boundaries
+            )
+        ],
+        type_ignores=[],
+    )
+    assert not _source_spine_accesses(ast.unparse(remaining))
+
+
+def test_acs_local_aca_take_up_provenance_is_limited_to_reviewed_boundaries() -> None:
+    """Pin the ACS-row ACA take-up boundaries (#1720).
+
+    The residual accounting, draw keys, stage tables, receipt grading and
+    digest read no origin tag. Only ``_acs_masks``, which the stage, the
+    recorded re-application, the assignment export and the gate call to pick
+    the ACS persons and tax units, and the gate's own spine check do.
+    """
+
+    source = (_US_RUNTIME / "acs_local_aca_take_up.py").read_text()
+    boundaries = ("_acs_masks", "acs_local_aca_take_up_signal_gate")
     assert (
         tuple(
             sorted(
