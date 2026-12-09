@@ -28,6 +28,7 @@ import pandas as pd
 from microcosm.build.us_runtime.asec_census_person_columns import (
     restore_asec_census_person_columns,
 )
+from microcosm.build.us_runtime.asec_household_sample import AsecHouseholdSample
 from microcosm.build.us_runtime.spm_role_source import AsecSpmRoleSource
 from microcosm.frame import (
     MICROUNIT_REQUIRED_COLUMNS,
@@ -66,6 +67,7 @@ class AsecSource:
     #: Synthetic-test pin override for ``census_person_source``; production
     #: uses ``spm_role_source.ASEC_SPM_ROLE_SOURCES[year]``.
     census_person_pin: AsecSpmRoleSource | None = None
+    sample: AsecHouseholdSample | None = None
 
 
 @dataclass(frozen=True)

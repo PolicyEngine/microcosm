@@ -1,0 +1,842 @@
+"""The base build's seeded sample of whole Census households (tracker task 2.7 · 3).
+
+``tools/build_us_puf_support_base.py --asec-sample-fraction F
+[--asec-sample-seed S]`` keeps, in each pooled ASEC year, a seeded random draw
+of whole households after the Census person columns are restored from the
+year's complete Census person file. The drawn households' weights are scaled
+so the year's weighted person count equals the whole file's. The run records
+the sample in its plan and its run config, and writes a sample receipt beside
+the base H5 that the national release reads.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import json
+import math
+from dataclasses import replace
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
+
+import pandas as pd
+import pytest
+
+from microcosm.build.us_runtime import asec_pool
+from microcosm.build.us_runtime.asec_household_sample import (
+    ASEC_HOUSEHOLD_SAMPLE_RECEIPT_FILENAME,
+    ASEC_HOUSEHOLD_SAMPLE_RECEIPT_KIND,
+    ASEC_HOUSEHOLD_SAMPLE_RECEIPT_SCHEMA_VERSION,
+    AsecHouseholdSample,
+    asec_household_sample_count,
+)
+from microcosm.build.us_runtime.asec_pool import (
+    ASEC_PERSON_WEIGHT_COLUMN,
+    AsecSource,
+    pool_asec_sources,
+)
+from test_support.paths import paths_for
+
+pytest.importorskip("tables")
+
+_TOOLS = paths_for("microcosm-build").repository / "tools"
+_RELEASE_SAMPLER_KIND = "us_base_source_household_sample"
+
+
+def _tool(file_name: str) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(
+        file_name.removesuffix(".py"), _TOOLS / file_name
+    )
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+# ---------------------------------------------------------------------------
+# Raw ASEC fixtures
+# ---------------------------------------------------------------------------
+
+
+def _write_asec(path: Path, households: list[tuple[int, int, int]]) -> None:
+    """A raw ASEC H5 of ``(H_SEQ, persons, HSUP_WGT)`` households.
+
+    Each household's first person heads it and every other person is a
+    child of the head, so the relationship recode reads them as one family.
+    """
+
+    person_rows = []
+    household_rows = []
+    for household_id, persons, household_weight in households:
+        household_rows.append(
+            {
+                "H_SEQ": household_id,
+                "HSUP_WGT": household_weight,
+                "GESTFIPS": 6,
+                "H_TENURE": 1 + (household_id % 2),
+            }
+        )
+        for line in range(1, persons + 1):
+            person_rows.append(
+                {
+                    "PERIDNUM": f"{household_id}-{line}",
+                    "PH_SEQ": household_id,
+                    "P_SEQ": line,
+                    "A_LINENO": line,
+                    "PF_SEQ": 1,
+                    "A_AGE": 40 if line == 1 else 10,
+                    "A_SEX": 1 if line == 1 else 2,
+                    "A_MARITL": 7,
+                    "A_SPOUSE": 0,
+                    "PEPAR1": 0 if line == 1 else 1,
+                    "PEPAR2": 0,
+                    "SPM_ID": household_id,
+                    "A_EXPRRP": 2 if line == 1 else 5,
+                    "A_FNLWGT": household_weight,
+                }
+            )
+    pd.DataFrame(person_rows).to_hdf(path, key="person", mode="w")
+    pd.DataFrame(household_rows).to_hdf(path, key="household", mode="a")
+
+
+def _year_households(first_id: int, count: int) -> list[tuple[int, int, int]]:
+    """``count`` households of one to four persons with unequal weights."""
+
+    return [
+        (first_id + index, 1 + index % 4, 1_000 + 37 * (index % 11))
+        for index in range(count)
+    ]
+
+
+@pytest.fixture
+def two_years(tmp_path: Path) -> tuple[AsecSource, AsecSource]:
+    prior = tmp_path / "asec_2023.h5"
+    current = tmp_path / "asec_2024.h5"
+    _write_asec(prior, _year_households(101, 40))
+    _write_asec(current, _year_households(501, 60))
+    return (
+        AsecSource(year=2023, path=prior),
+        AsecSource(year=2024, path=current),
+    )
+
+
+def _sampled(
+    sources: tuple[AsecSource, ...], fraction: float, seed: int = 0
+) -> list[AsecSource]:
+    sample = AsecHouseholdSample(fraction=fraction, seed=seed)
+    return [replace(source, sample=sample) for source in sources]
+
+
+def _households_by_year(person: pd.DataFrame) -> dict[int, set[int]]:
+    return {
+        int(year): set(group["source_household_id"].tolist())
+        for year, group in person.groupby("source_year")
+    }
+
+
+# ---------------------------------------------------------------------------
+# The draw
+# ---------------------------------------------------------------------------
+
+
+def test_the_sample_count_follows_the_samplers_rule() -> None:
+    """min(N, max(2, floor(fraction * N))) of a year's N households, as the
+    release's samplers count; a year of fewer than two households is kept."""
+
+    assert asec_household_sample_count(1_000, 0.05) == 50
+    assert asec_household_sample_count(60, 0.25) == 15
+    assert asec_household_sample_count(40, 0.05) == 2
+    assert asec_household_sample_count(3, 0.05) == 2
+    assert asec_household_sample_count(1, 0.05) == 1
+    assert asec_household_sample_count(0, 0.05) == 0
+    assert asec_household_sample_count(56_284, 0.05) == math.floor(0.05 * 56_284)
+
+
+def test_a_sample_keeps_whole_households_drawn_in_each_year(two_years) -> None:
+    full = pool_asec_sources(two_years, anchor_year=2024)
+    sampled = pool_asec_sources(_sampled(two_years, 0.25), anchor_year=2024)
+
+    full_households = _households_by_year(full.person)
+    drawn = _households_by_year(sampled.person)
+    assert {year: len(ids) for year, ids in drawn.items()} == {2023: 10, 2024: 15}
+    assert drawn[2023] <= full_households[2023]
+    assert drawn[2024] <= full_households[2024]
+    persons_per_household = full.person.groupby(["source_year", "source_household_id"])
+    full_sizes = persons_per_household.size()
+    sampled_sizes = sampled.person.groupby(
+        ["source_year", "source_household_id"]
+    ).size()
+    # Every drawn household enters with every one of its persons.
+    assert sampled_sizes.to_dict() == {
+        key: full_sizes[key] for key in sampled_sizes.index
+    }
+
+
+def test_a_sample_keeps_each_years_weighted_person_count(two_years) -> None:
+    """The pool sets each year's weighted person count from the anchor
+    year's, so scaling each drawn year to its whole file's count makes every
+    year's scale and the pooled total equal the full build's."""
+
+    full = pool_asec_sources(two_years, anchor_year=2024)
+    sampled = pool_asec_sources(_sampled(two_years, 0.25, seed=3), anchor_year=2024)
+
+    assert len(sampled.person) < len(full.person)
+    assert sampled.metadata["target_person_population"] == pytest.approx(
+        full.metadata["target_person_population"], rel=1e-12
+    )
+    assert sampled.metadata["weighted_person_population"] == pytest.approx(
+        full.metadata["weighted_person_population"], rel=1e-12
+    )
+    for full_year, sampled_year in zip(
+        full.metadata["sources"], sampled.metadata["sources"], strict=True
+    ):
+        for key in ("raw_person_population", "scale", "weighted_person_population"):
+            assert sampled_year[key] == pytest.approx(full_year[key], rel=1e-12), key
+    by_year = sampled.person.groupby("source_year")[ASEC_PERSON_WEIGHT_COLUMN].sum()
+    full_by_year = full.person.groupby("source_year")[ASEC_PERSON_WEIGHT_COLUMN].sum()
+    assert by_year.to_dict() == pytest.approx(full_by_year.to_dict(), rel=1e-12)
+    # A household's persons still share one weight.
+    assert sampled.household_weights.values.sum() > 0
+
+
+def test_the_draw_depends_only_on_the_seed_the_year_and_the_file(
+    two_years, tmp_path: Path
+) -> None:
+    first = pool_asec_sources(_sampled(two_years, 0.25, seed=5), anchor_year=2024)
+    again = pool_asec_sources(_sampled(two_years, 0.25, seed=5), anchor_year=2024)
+    other_seed = pool_asec_sources(_sampled(two_years, 0.25, seed=6), anchor_year=2024)
+    _prior, current = two_years
+    alone = pool_asec_sources(_sampled((current,), 0.25, seed=5), anchor_year=2024)
+    # The same households in another row order.
+    shuffled_path = tmp_path / "asec_2024_shuffled.h5"
+    _write_asec(shuffled_path, list(reversed(_year_households(501, 60))))
+    shuffled = pool_asec_sources(
+        _sampled((replace(current, path=shuffled_path),), 0.25, seed=5),
+        anchor_year=2024,
+    )
+
+    drawn = _households_by_year(first.person)
+    assert _households_by_year(again.person) == drawn
+    assert _households_by_year(other_seed.person) != drawn
+    assert _households_by_year(alone.person)[2024] == drawn[2024]
+    assert _households_by_year(shuffled.person)[2024] == drawn[2024]
+
+
+def test_the_census_person_columns_are_restored_from_the_whole_file(
+    two_years, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The restoration joins on exact PERIDNUM and checks the complete Census
+    person universe, so it must see every person of the file."""
+
+    restored_rows: list[int] = []
+
+    def fake_restore(person, *, income_year, source_path, pin):
+        restored_rows.append(len(person))
+        return person, {"income_year": income_year}
+
+    monkeypatch.setattr(asec_pool, "restore_asec_census_person_columns", fake_restore)
+    census = tmp_path / "pppub.csv"
+    sources = [
+        replace(source, census_person_source=census)
+        for source in _sampled(two_years, 0.25)
+    ]
+
+    pooled = pool_asec_sources(sources, anchor_year=2024)
+
+    full_rows = [sum(size for _id, size, _weight in _year_households(101, 40))]
+    full_rows.append(sum(size for _id, size, _weight in _year_households(501, 60)))
+    assert restored_rows == full_rows
+    assert len(pooled.person) < sum(full_rows)
+
+
+def test_a_sample_record_says_what_was_drawn(two_years) -> None:
+    full = pool_asec_sources(two_years, anchor_year=2024)
+    sampled = pool_asec_sources(_sampled(two_years, 0.25, seed=2), anchor_year=2024)
+
+    # A full build's pool metadata is unchanged: no sample key.
+    assert all("sample" not in source for source in full.metadata["sources"])
+    records = {
+        source["year"]: source.get("sample") for source in sampled.metadata["sources"]
+    }
+    record = records[2024]
+    assert isinstance(record, dict)
+    drawn_ids = sorted(
+        sampled.person.loc[
+            sampled.person["source_year"] == 2024, "source_household_id"
+        ].unique()
+    )
+    full_2024 = next(
+        source for source in full.metadata["sources"] if source["year"] == 2024
+    )
+    assert record["fraction"] == 0.25
+    assert record["seed"] == 2
+    assert record["households"] == 60
+    assert record["persons"] == full_2024["raw_person_rows"]
+    assert record["drawn_households"] == 15
+    assert record["drawn_persons"] == int((sampled.person["source_year"] == 2024).sum())
+    assert record["weighted_persons"] == pytest.approx(
+        full_2024["raw_person_population"], rel=1e-12
+    )
+    assert record["weight_factor"] == pytest.approx(
+        record["weighted_persons"] / record["drawn_weighted_persons"], rel=1e-12
+    )
+    assert (
+        record["drawn_household_ids_sha256"]
+        == hashlib.sha256(
+            json.dumps(
+                [int(value) for value in drawn_ids], separators=(",", ":")
+            ).encode()
+        ).hexdigest()
+    )
+
+
+@pytest.mark.parametrize(
+    ("fraction", "seed"),
+    [
+        (0.0, 0),
+        (1.0, 0),
+        (-0.05, 0),
+        (1.5, 0),
+        (float("nan"), 0),
+        (True, 0),
+        ("0.05", 0),
+        (0.05, -1),
+        (0.05, True),
+        (0.05, 1.5),
+    ],
+)
+def test_a_sample_refuses_settings_it_cannot_draw(fraction, seed) -> None:
+    with pytest.raises(ValueError):
+        AsecHouseholdSample(fraction=fraction, seed=seed)
+
+
+def test_a_source_takes_a_sample_or_a_household_limit_not_both(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(ValueError, match="max_households"):
+        AsecSource(
+            year=2024,
+            path=tmp_path / "asec_2024.h5",
+            max_households=10,
+            sample=AsecHouseholdSample(fraction=0.05),
+        )
+
+
+def test_a_draw_whose_households_weigh_nothing_is_refused(tmp_path: Path) -> None:
+    """Weights cannot be scaled up from drawn households that weigh 0."""
+
+    path = tmp_path / "asec_2024.h5"
+    # One weighted household among forty: a 5% draw takes two weightless ones
+    # unless it happens to take the weighted one.
+    households = [(1, 2, 5_000)] + [(id_, 1, 0) for id_ in range(2, 41)]
+    _write_asec(path, households)
+    source = AsecSource(year=2024, path=path)
+
+    refused = 0
+    for seed in range(5):
+        sample = AsecHouseholdSample(fraction=0.05, seed=seed)
+        try:
+            pool_asec_sources([replace(source, sample=sample)], anchor_year=2024)
+        except ValueError as error:
+            assert "weigh" in str(error)
+            refused += 1
+    assert refused > 0
+
+
+# ---------------------------------------------------------------------------
+# The base build's options
+# ---------------------------------------------------------------------------
+
+
+def _base_argv(tmp_path: Path, *extra: str) -> list[str]:
+    return [
+        "--asec-h5",
+        f"2023={tmp_path / 'asec_2023.h5'}",
+        "--asec-h5",
+        f"2024={tmp_path / 'asec_2024.h5'}",
+        "--asec-education-source",
+        f"2023={tmp_path / 'asecpub24csv.zip'}",
+        "--asec-education-source",
+        f"2024={tmp_path / 'asecpub25csv.zip'}",
+        "--target-year",
+        "2024",
+        "--puf-h5",
+        str(tmp_path / "puf.h5"),
+        "--out",
+        str(tmp_path / "out"),
+        "--without-block-ladder",
+        *extra,
+    ]
+
+
+def _parse_refusal(builder, argv: list[str], capsys) -> str:
+    try:
+        builder._parse_args(argv)
+    except SystemExit:
+        return capsys.readouterr().err
+    return ""
+
+
+def test_the_base_build_takes_a_sample_fraction_and_seed(tmp_path: Path) -> None:
+    builder = _tool("build_us_puf_support_base.py")
+
+    args = builder._parse_args(
+        _base_argv(
+            tmp_path, "--asec-sample-fraction", "0.05", "--asec-sample-seed", "7"
+        )
+    )
+    default_seed = builder._parse_args(
+        _base_argv(tmp_path, "--asec-sample-fraction", "0.05")
+    )
+    full = builder._parse_args(_base_argv(tmp_path))
+
+    assert builder._asec_household_sample(args) == AsecHouseholdSample(0.05, seed=7)
+    assert builder._asec_household_sample(default_seed) == AsecHouseholdSample(
+        0.05, seed=0
+    )
+    assert builder._asec_household_sample(full) is None
+
+
+def test_the_base_build_refuses_a_sample_it_cannot_draw(tmp_path: Path, capsys) -> None:
+    builder = _tool("build_us_puf_support_base.py")
+    sampled = ("--asec-sample-fraction", "0.05")
+    base_h5_argv = [
+        "--base-h5",
+        str(tmp_path / "base.h5"),
+        "--puf-h5",
+        str(tmp_path / "puf.h5"),
+        "--out",
+        str(tmp_path / "out"),
+        "--without-block-ladder",
+    ]
+
+    refusals = (
+        ([*base_h5_argv, *sampled], "--base-h5"),
+        (
+            _base_argv(tmp_path, *sampled, "--asec-max-households", "50"),
+            "--asec-max-households",
+        ),
+        (_base_argv(tmp_path, "--asec-sample-seed", "3"), "--asec-sample-fraction"),
+        (_base_argv(tmp_path, "--asec-sample-fraction", "0"), "--asec-sample-fraction"),
+        (_base_argv(tmp_path, "--asec-sample-fraction", "1"), "--asec-sample-fraction"),
+        (
+            _base_argv(tmp_path, "--asec-sample-fraction", "nan"),
+            "--asec-sample-fraction",
+        ),
+        (
+            _base_argv(tmp_path, *sampled, "--asec-sample-seed", "-1"),
+            "--asec-sample-seed",
+        ),
+    )
+    for argv, named in refusals:
+        refusal = _parse_refusal(builder, argv, capsys)
+        assert named in refusal, argv
+
+
+def test_every_pooled_year_carries_the_sample(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    builder = _tool("build_us_puf_support_base.py")
+    captured = {}
+
+    def fake_build_pooled_asec_unit_frame(sources, *, target_year):
+        captured["sources"] = tuple(sources)
+        return object(), {"weighted_person_population": 1.0}
+
+    monkeypatch.setattr(
+        builder, "build_pooled_asec_unit_frame", fake_build_pooled_asec_unit_frame
+    )
+    monkeypatch.setattr(builder, "_sha256", lambda path: f"sha:{Path(path).name}")
+    args = builder._parse_args(
+        _base_argv(
+            tmp_path, "--asec-sample-fraction", "0.05", "--asec-sample-seed", "7"
+        )
+    )
+
+    _frame, receipt = builder._load_base_frame_from_args(args)
+
+    sample = AsecHouseholdSample(0.05, seed=7)
+    assert [source.sample for source in captured["sources"]] == [sample, sample]
+    assert [source.max_households for source in captured["sources"]] == [None, None]
+    assert [entry["sample"] for entry in receipt["sources"]] == [
+        {"fraction": 0.05, "seed": 7},
+        {"fraction": 0.05, "seed": 7},
+    ]
+
+
+def test_a_full_builds_source_receipt_names_no_sample(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    builder = _tool("build_us_puf_support_base.py")
+    monkeypatch.setattr(
+        builder,
+        "build_pooled_asec_unit_frame",
+        lambda sources, *, target_year: (object(), {}),
+    )
+    monkeypatch.setattr(builder, "_sha256", lambda path: f"sha:{Path(path).name}")
+
+    _frame, receipt = builder._load_base_frame_from_args(
+        builder._parse_args(_base_argv(tmp_path))
+    )
+
+    assert all("sample" not in entry for entry in receipt["sources"])
+
+
+def test_the_support_spine_path_carries_the_sample(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    builder = _tool("build_us_puf_support_base.py")
+    args = builder._parse_args(
+        _base_argv(
+            tmp_path,
+            "--support-spine-spec",
+            "default",
+            "--asec-sample-fraction",
+            "0.05",
+        )
+    )
+
+    sources = builder._pooled_asec_sources_from_args(
+        args, support_spine_spec=builder._support_spine_spec_from_args(args)
+    )
+
+    assert sorted(source.year for source in sources) == [2023, 2024]
+    assert {source.sample for source in sources} == {AsecHouseholdSample(0.05)}
+
+
+def test_each_stage_process_gets_the_sample_options(tmp_path: Path) -> None:
+    builder = _tool("build_us_puf_support_base.py")
+    args = builder._parse_args(
+        _base_argv(
+            tmp_path,
+            "--asec-sample-fraction",
+            "0.05",
+            "--asec-sample-seed",
+            "7",
+            "--checkpoint-dir",
+            str(tmp_path / "checkpoints"),
+        )
+    )
+    full = builder._parse_args(
+        _base_argv(tmp_path, "--checkpoint-dir", str(tmp_path / "checkpoints"))
+    )
+
+    command = builder._stage_cli_args(args, "source_construction")
+    full_command = builder._stage_cli_args(full, "source_construction")
+
+    assert "--asec-sample-fraction" in command
+    assert "--asec-sample-seed" in command
+    fraction_at = command.index("--asec-sample-fraction")
+    assert command[fraction_at + 1] == "0.05"
+    seed_at = command.index("--asec-sample-seed")
+    assert command[seed_at + 1] == "7"
+    assert "--asec-sample-fraction" not in full_command
+    assert "--asec-sample-seed" not in full_command
+    # The stage process parses its own arguments back to the same sample.
+    assert builder._asec_household_sample(
+        builder._parse_args(command)
+    ) == AsecHouseholdSample(0.05, seed=7)
+
+
+def test_a_sampled_builds_checkpoints_never_resume_as_a_full_builds(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    builder = _tool("build_us_puf_support_base.py")
+    monkeypatch.setattr(
+        builder, "_builder_code_identity", lambda: {"source_sha256": "builder"}
+    )
+    full_args = builder._parse_args(_base_argv(tmp_path))
+    sampled_args = builder._parse_args(
+        _base_argv(tmp_path, "--asec-sample-fraction", "0.05")
+    )
+
+    full = builder._stage_run_config(full_args)
+    sampled = builder._stage_run_config(sampled_args)
+
+    # A full build's run config, which every existing checkpoint directory
+    # locked, is unchanged.
+    assert "asec_sample" not in full
+    assert sampled.get("asec_sample") == {"fraction": 0.05, "seed": 0}
+    builder.StageRuntime(
+        tmp_path / "checkpoints", builder.OUTER_STAGE_PIPELINE, run_config=full
+    )
+    with pytest.raises(ValueError, match="run_config differs"):
+        builder.StageRuntime(
+            tmp_path / "checkpoints", builder.OUTER_STAGE_PIPELINE, run_config=sampled
+        )
+
+
+def test_a_sampled_builds_plan_records_its_sample(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fake_telemetry_emitters
+) -> None:
+    """The per-stage cost model keeps a sampled run's figures apart from
+    full-size runs' (resource_plan.SampleSize)."""
+
+    builder = _tool("build_us_puf_support_base.py")
+    args = SimpleNamespace(
+        stage="all",
+        checkpoint_dir=None,
+        out=tmp_path / "base-out",
+        asec_max_households=None,
+        asec_sample_fraction=0.05,
+        asec_sample_seed=None,
+    )
+    monkeypatch.setattr(builder, "_parse_args", lambda argv: args)
+    monkeypatch.setattr(builder, "_run_all", lambda parsed: None)
+    monkeypatch.setenv("MICROCOSM_TELEMETRY_RUN_ID", "sampled-run.all")
+
+    builder.main([])
+
+    [emitter] = fake_telemetry_emitters
+    plan = emitter.start_options.get("resource_plan")
+    assert isinstance(plan, dict)
+    assert plan.get("sample") == {"fraction": 0.05, "households": None}
+    assert "household_limit" not in plan
+
+
+# ---------------------------------------------------------------------------
+# The sample receipt
+# ---------------------------------------------------------------------------
+
+
+def _sampled_summary(tmp_path: Path, output_bytes: bytes) -> dict[str, object]:
+    """The base build's summary of a sampled build, as its export writes it."""
+
+    out = tmp_path / "out"
+    out.mkdir(exist_ok=True)
+    output_h5 = out / "base_populace_us_2024_puf_support.h5"
+    output_h5.write_bytes(output_bytes)
+    year_records = {
+        2023: {
+            "fraction": 0.05,
+            "seed": 0,
+            "households": 40,
+            "persons": 100,
+            "drawn_households": 2,
+            "drawn_persons": 5,
+            "weighted_persons": 1_000.0,
+            "drawn_weighted_persons": 50.0,
+            "weight_factor": 20.0,
+            "drawn_household_ids_sha256": "1" * 64,
+        },
+        2024: {
+            "fraction": 0.05,
+            "seed": 0,
+            "households": 60,
+            "persons": 150,
+            "drawn_households": 3,
+            "drawn_persons": 7,
+            "weighted_persons": 1_500.0,
+            "drawn_weighted_persons": 75.0,
+            "weight_factor": 20.0,
+            "drawn_household_ids_sha256": "2" * 64,
+        },
+    }
+    return {
+        "base_source": {
+            "kind": "pooled_asec",
+            "target_year": 2024,
+            "sources": [
+                {
+                    "year": year,
+                    "path": f"/inputs/asec_{year}.h5",
+                    "sha256": f"{year}" * 16,
+                    "share": None,
+                    "max_households": None,
+                    "sample": {"fraction": 0.05, "seed": 0},
+                }
+                for year in (2023, 2024)
+            ],
+            "support_spine_spec": None,
+            "metadata": {
+                "sources": [
+                    {"year": year, "sample": record}
+                    for year, record in year_records.items()
+                ]
+            },
+        },
+        "puf_h5": "/inputs/puf_2024.h5",
+        "puf_sha256": "p" * 64,
+        "puf_source_year_csv": "/inputs/puf_2015.csv",
+        "puf_source_year_csv_sha256": "c" * 64,
+        "acs_h5": "/inputs/acs_2022.h5",
+        "acs_sha256": "a" * 64,
+        "output_h5": str(output_h5),
+        "output_sha256": hashlib.sha256(output_bytes).hexdigest(),
+        "expanded_rows": {"household": 12, "person": 30},
+    }
+
+
+def _sampled_args(tmp_path: Path) -> SimpleNamespace:
+    return SimpleNamespace(
+        out=tmp_path / "out",
+        target_year=2024,
+        asec_sample_fraction=0.05,
+        asec_sample_seed=None,
+    )
+
+
+def test_a_sampled_build_writes_its_receipt_beside_the_base_h5(
+    tmp_path: Path,
+) -> None:
+    builder = _tool("build_us_puf_support_base.py")
+    summary = _sampled_summary(tmp_path, b"sampled base")
+
+    builder._write_asec_household_sample_receipt(_sampled_args(tmp_path), summary)
+
+    output_h5 = Path(str(summary["output_h5"]))
+    receipt_path = output_h5.parent / ASEC_HOUSEHOLD_SAMPLE_RECEIPT_FILENAME
+    assert receipt_path.is_file()
+    receipt = json.loads(receipt_path.read_text())
+    assert ASEC_HOUSEHOLD_SAMPLE_RECEIPT_FILENAME == "sample_receipt.json"
+    assert receipt["kind"] == ASEC_HOUSEHOLD_SAMPLE_RECEIPT_KIND
+    assert receipt["kind"] != _RELEASE_SAMPLER_KIND
+    assert receipt["schema_version"] == ASEC_HOUSEHOLD_SAMPLE_RECEIPT_SCHEMA_VERSION
+    assert receipt["tool"] == "tools/build_us_puf_support_base.py"
+    # The fields the release reads, at the release sampler's paths.
+    assert receipt["design"]["fraction"] == 0.05
+    assert receipt["design"]["seed"] == 0
+    assert receipt["selection"]["households"] == 12
+    assert receipt["selection"]["source_households"] == 5
+    assert receipt["selection"]["persons"] == 12
+    assert receipt["output"] == {
+        "path": str(output_h5),
+        "sha256": hashlib.sha256(b"sampled base").hexdigest(),
+        "size_bytes": len(b"sampled base"),
+    }
+    # Where the release sampler names a full base, the raw inputs.
+    assert receipt["source"]["asec"] == [
+        {
+            "year": 2023,
+            "path": "/inputs/asec_2023.h5",
+            "sha256": "2023" * 16,
+            "households": 40,
+            "persons": 100,
+            "weighted_persons": 1_000.0,
+        },
+        {
+            "year": 2024,
+            "path": "/inputs/asec_2024.h5",
+            "sha256": "2024" * 16,
+            "households": 60,
+            "persons": 150,
+            "weighted_persons": 1_500.0,
+        },
+    ]
+    assert receipt["source"]["puf_h5"] == {
+        "path": "/inputs/puf_2024.h5",
+        "sha256": "p" * 64,
+    }
+    assert receipt["source"]["puf_source_year_csv"] == {
+        "path": "/inputs/puf_2015.csv",
+        "sha256": "c" * 64,
+    }
+    assert receipt["source"]["acs_h5"] == {
+        "path": "/inputs/acs_2022.h5",
+        "sha256": "a" * 64,
+    }
+    assert receipt["strata"]["2024"]["drawn_households"] == 3
+    assert receipt["strata"]["2024"]["weight_factor"] == 20.0
+    assert receipt["complete"] is True
+    # Written from the build alone, so a resumed export writes the same bytes.
+    first = receipt_path.read_bytes()
+    builder._write_asec_household_sample_receipt(_sampled_args(tmp_path), summary)
+    assert receipt_path.read_bytes() == first
+
+
+def test_a_sampled_h5_is_never_written_without_a_receipt_naming_it(
+    tmp_path: Path,
+) -> None:
+    """Before the H5 is written, a sampled build marks it with a pending
+    receipt, so a build stopped between the two leaves a base the release
+    refuses to run as a full build."""
+
+    builder = _tool("build_us_puf_support_base.py")
+    output_h5 = tmp_path / "out" / "base_populace_us_2024_puf_support.h5"
+    output_h5.parent.mkdir()
+
+    builder._reset_asec_household_sample_receipt(_sampled_args(tmp_path), output_h5)
+
+    receipt_path = output_h5.parent / ASEC_HOUSEHOLD_SAMPLE_RECEIPT_FILENAME
+    assert receipt_path.is_file()
+    receipt = json.loads(receipt_path.read_text())
+    assert receipt["kind"] == ASEC_HOUSEHOLD_SAMPLE_RECEIPT_KIND
+    assert receipt["complete"] is False
+    assert receipt["output"]["path"] == str(output_h5)
+    assert receipt["output"]["sha256"] is None
+    assert receipt["design"]["fraction"] == 0.05
+
+
+def test_a_full_build_removes_an_earlier_sampled_builds_receipt(
+    tmp_path: Path,
+) -> None:
+    builder = _tool("build_us_puf_support_base.py")
+    summary = _sampled_summary(tmp_path, b"sampled base")
+    builder._write_asec_household_sample_receipt(_sampled_args(tmp_path), summary)
+    output_h5 = Path(str(summary["output_h5"]))
+    receipt_path = output_h5.parent / ASEC_HOUSEHOLD_SAMPLE_RECEIPT_FILENAME
+    assert receipt_path.is_file()
+    full_args = SimpleNamespace(
+        out=tmp_path / "out",
+        target_year=2024,
+        asec_sample_fraction=None,
+        asec_sample_seed=None,
+    )
+
+    builder._reset_asec_household_sample_receipt(full_args, output_h5)
+
+    assert not receipt_path.exists()
+    # A full build writes no receipt.
+    builder._write_asec_household_sample_receipt(full_args, summary)
+    assert not receipt_path.exists()
+    # Another tool's receipt, or one naming another H5, is left alone.
+    for kept in (
+        {"kind": _RELEASE_SAMPLER_KIND, "output": {"path": str(output_h5)}},
+        {
+            "kind": ASEC_HOUSEHOLD_SAMPLE_RECEIPT_KIND,
+            "output": {"path": str(output_h5.parent / "other.h5")},
+        },
+    ):
+        receipt_path.write_text(json.dumps(kept))
+        builder._reset_asec_household_sample_receipt(full_args, output_h5)
+        assert json.loads(receipt_path.read_text()) == kept
+
+
+# ---------------------------------------------------------------------------
+# The release
+# ---------------------------------------------------------------------------
+
+
+def test_the_release_runs_a_base_built_on_a_sample_only_as_a_sample_build(
+    tmp_path: Path, capsys
+) -> None:
+    """Without --sample-receipt the release would run a base built on a
+    household sample as a full build, under an ID that claims no sample."""
+
+    release = _tool("build_us_fiscal_refresh_release.py")
+    builder = _tool("build_us_puf_support_base.py")
+    summary = _sampled_summary(tmp_path, b"sampled base")
+    builder._write_asec_household_sample_receipt(_sampled_args(tmp_path), summary)
+    output_h5 = Path(str(summary["output_h5"]))
+    receipt_path = output_h5.parent / ASEC_HOUSEHOLD_SAMPLE_RECEIPT_FILENAME
+
+    assert release._base_sample_receipt_beside(output_h5) == receipt_path
+    refusal = _parse_refusal(
+        release,
+        [
+            "--base-h5",
+            str(output_h5),
+            "--ledger-facts",
+            "facts.jsonl",
+            "--out",
+            str(tmp_path / "release-out"),
+            "--no-staging",
+        ],
+        capsys,
+    )
+    assert "--sample-receipt" in refusal
+    assert str(receipt_path) in refusal
+    # A pending receipt, from a build that stopped before writing the H5's
+    # digest, names the H5 too.
+    builder._reset_asec_household_sample_receipt(_sampled_args(tmp_path), output_h5)
+    assert release._base_sample_receipt_beside(output_h5) == receipt_path

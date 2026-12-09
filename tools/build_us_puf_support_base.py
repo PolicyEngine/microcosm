@@ -523,6 +523,8 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=int,
         help="Optional smoke limit applied to every raw ASEC source.",
     )
+    parser.add_argument("--asec-sample-fraction", type=float)
+    parser.add_argument("--asec-sample-seed", type=int)
     parser.add_argument(
         "--support-spine-spec",
         type=Path,
@@ -5495,6 +5497,22 @@ def _support_spine_spec_metadata(
             for source in support_spine_spec.sources
         ],
     }
+
+
+def _asec_household_sample(args: argparse.Namespace) -> None:
+    return None
+
+
+def _reset_asec_household_sample_receipt(
+    args: argparse.Namespace, output_h5: Path
+) -> None:
+    return None
+
+
+def _write_asec_household_sample_receipt(
+    args: argparse.Namespace, summary: Mapping[str, object]
+) -> None:
+    return None
 
 
 def _parse_asec_source(value: str, *, max_households: int | None) -> AsecSource:
