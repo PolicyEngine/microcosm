@@ -284,10 +284,17 @@ def test_a_stage_that_waits_for_no_memory_starts_at_once(tmp_path: Path) -> None
     assert not (tmp_path / "slept.txt").exists()
 
 
-def _run_check(tmp_path: Path, settings: dict[str, str], stub_exit: int = 0):
+def _run_check(
+    tmp_path: Path,
+    settings: dict[str, str],
+    stub_exit: int = 0,
+    running: tuple[str, ...] = (),
+):
     """Run the driver's check of the run's pooled stages, with a stage memory
     command that records its arguments, prints a plan, and exits
-    ``stub_exit``. The run directory is ``tmp_path / "run"``."""
+    ``stub_exit``. The run directory is ``tmp_path / "run"``; ``running``
+    names the stages whose supervisor, left by an earlier, stopped driver,
+    pgrep finds still running."""
     source = _driver_source()
     start = source.index(RUN_CHECK)
     end = source.index("# --- 2. Wait for the overnight chain")
@@ -316,6 +323,8 @@ def _run_check(tmp_path: Path, settings: dict[str, str], stub_exit: int = 0):
         **settings,
     }
     script = "set -u\n" + _shell_settings(every) + _driver_helpers()
+    patterns = "".join(f' *"/{stage}-sup "*) return 0 ;;' for stage in running)
+    script += f'pgrep() {{ case "$*" in{patterns} *) return 1 ;; esac; }}\n'
     script += _acceptance_helpers()
     script += source[start:end] + "echo CHECKED\n"
     result = _run_script(script)
@@ -439,6 +448,44 @@ def test_a_stage_an_earlier_run_accepted_is_not_planned(
     for stage in finished:
         _finish_by_an_earlier_supervisor(tmp_path / "run", stage)
     result, arguments = _run_check(tmp_path, settings)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert arguments == [
+        "--build-worktree",
+        "/fixture/worktree",
+        "check",
+        *stages,
+        "--release-args=--maximum-microsim-batch-size 2000",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("settings", "accepted", "running", "stages"),
+    [
+        (
+            {"ROUTE_A_CERTIFY": "1", "CERTIFY_ONLY": "1"},
+            ["base", "release"],
+            "certify",
+            [],
+        ),
+        ({"MODE": "probe", "CERTIFY_ONLY": "1"}, ["base", "release"], "probe", []),
+        # Certification is planned at the release's arguments, since the
+        # build still running has recorded no batch size yet.
+        ({"ROUTE_A_CERTIFY": "1"}, ["base"], "release", ["certify"]),
+    ],
+)
+def test_a_stage_an_earlier_supervisor_still_runs_is_not_planned(
+    tmp_path: Path,
+    settings: dict[str, str],
+    accepted: list[str],
+    running: str,
+    stages: list[str],
+) -> None:
+    """A stage the supervisor of an earlier, stopped driver is still running
+    is waited for and its result kept, not started again by this run, so the
+    start check does not plan it."""
+    for stage in accepted:
+        _accept(tmp_path / "run", stage)
+    result, arguments = _run_check(tmp_path, settings, running=(running,))
     assert result.returncode == 0, result.stdout + result.stderr
     assert arguments == [
         "--build-worktree",
