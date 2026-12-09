@@ -33,7 +33,18 @@ def file_sha256(path: str | Path) -> str:
 
 
 class GeographyConflictError(ValueError):
-    """Raised when geographic inputs have an empty intersection or unknown code."""
+    """Raised when geographic inputs have an empty intersection or unknown code.
+
+    ``fields`` names the input fields in conflict, so a caller such as an API
+    or a form can point at them without parsing the message. It is empty when
+    the raising site does not know them.
+    """
+
+    def __init__(self, *args: object, fields: Sequence[str] = ()) -> None:
+        super().__init__(*args)
+        if isinstance(fields, str):
+            raise TypeError("fields must be a sequence of field names, not a str.")
+        self.fields: tuple[str, ...] = tuple(fields)
 
 
 @dataclass(frozen=True)

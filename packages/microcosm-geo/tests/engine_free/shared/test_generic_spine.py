@@ -92,3 +92,27 @@ def test_generic_spine_empty_populated_mask_raises():
     )
     with pytest.raises(GeographyConflictError):
         empty_spine.resolve_mask([])
+
+
+def test_geography_conflict_error_carries_field_names():
+    err = GeographyConflictError(
+        "state and county disagree", fields=["state_code", "county_fips"]
+    )
+    assert str(err) == "state and county disagree"
+    assert err.fields == ("state_code", "county_fips")
+    assert isinstance(err, ValueError)
+    assert GeographyConflictError("no fields known").fields == ()
+
+
+def test_geography_conflict_error_refuses_a_bare_string_for_fields():
+    with pytest.raises(TypeError):
+        GeographyConflictError("conflict", fields="state_code")
+
+
+def test_geography_conflict_error_keeps_fields_through_pickle():
+    import pickle
+
+    err = GeographyConflictError("conflict", fields=("region", "brma"))
+    restored = pickle.loads(pickle.dumps(err))
+    assert restored.fields == ("region", "brma")
+    assert str(restored) == "conflict"
