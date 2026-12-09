@@ -505,13 +505,15 @@ def test_the_district_pass_records_the_operators_receipt(tool) -> None:
     assert "groups" not in surface.receipt
 
 
-#: The ``state_cd`` SOI surface of the pinned feed (Chronicle 13294b93).
+#: The ``state_cd`` SOI surface of the pinned feed (Chronicle 13294b93). Since
+#: microcosm#1720 the CMS 2024 ACA rows supersede the 102 state SOI premium
+#: tax credit rows in the local compile too (4,431 and 25,310 before).
 PINNED_COUNTS = {
-    "historic_table_2_state": 4_431,
+    "historic_table_2_state": 4_329,
     "cd_file_state": 0,
     "congressional_district": 20_879,
     "congressional_district_by_parent_basis": {"historic_table_2": 20_879},
-    "total": 25_310,
+    "total": 25_208,
 }
 PINNED_DROPPED = {
     "at_large_on_source_plan": 441,

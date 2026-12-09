@@ -434,6 +434,11 @@ EXPECTED_HASHES = {
     # move both again; stable_identity_uniforms, the one function the US
     # keyed draws call, is unchanged, so no draw changes.
     # Merging the policyengine-us 2.145.3 engine refresh (#1676) moves both again.
+    # microcosm#1720 moves both again: the ACS local lane's weeks and
+    # deferrals pass makes the donor's weeks-unemployed and
+    # retirement-contribution post-processing two shared functions, which the
+    # PUF-half stages call with the same clip, rounding and zero rules; no
+    # draw changes.
     # Pinning the SCF 2022 reissue and caching SCF members by digest move both
     # again: scf_wealth's and scf_auto_loans' attested bytes change; no draw
     # does.
@@ -442,8 +447,8 @@ EXPECTED_HASHES = {
     # Calibration from stored target rows, a target_rows argument on solve's
     # entries, moves both again: solve's attested bytes change; without the
     # argument no solve changes, and no draw does.
-    "seed_map": 'ef6733bfef275d02ef179296ed2eca810ca7ef3b3b9cf0bdc8564d0bb1a4b5c0',
-    "seed_protocol": '3774b1e607fe1fefcfa00386db7e1ae5d67dc487fcc5848649051359c677ce22',
+    "seed_map": '4f9fe8ec2dc33c5d867f51797f223288d83b32f496622d6995f6f8a9e1331712',
+    "seed_protocol": 'fafcb2ae2f1884451993ecbaadd47a5722900ead40d760d1e9f5b6a4927f3db6',
     "source_manifest": 'e37a05791d20a03a337f55a967da9ffbe85b283ee4da282b1f010f4c7f553b47',
     "take_up": "ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c",
     "tail": 'ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04',

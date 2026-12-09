@@ -1287,15 +1287,17 @@ def test_pinned_feed_state_cd_surface_matches_its_contract() -> None:
     specs = list(surface.registry.specs)
     receipt = surface.soi_receipt
     soi = [spec for spec in specs if spec.family == "irs_soi"]
+    # Since microcosm#1720 the CMS 2024 ACA rows supersede the 102 state SOI
+    # premium tax credit rows here too (4,431 and 25,310 before).
     assert receipt["counts"] == {
-        "historic_table_2_state": 4431,
+        "historic_table_2_state": 4329,
         "cd_file_state": 0,
         "congressional_district": 20879,
         "congressional_district_by_parent_basis": {"historic_table_2": 20879},
-        "total": 25310,
+        "total": 25208,
     }
-    assert len(soi) == 25310
-    assert len(specs) == 25310 + 102 + 51
+    assert len(soi) == 25208
+    assert len(specs) == 25208 + 102 + 51
     reconciliation = module.cd_surface.state_parent_reconciliation(soi)
     assert len(reconciliation) == 2102
     assert all(block["ok"] for block in reconciliation)
@@ -1658,9 +1660,14 @@ def test_resume_refuses_weights_without_the_run_identity_stamp(
     monkeypatch.setattr(module, "calibrate_surface", interrupted)
     with pytest.raises(RuntimeError, match="interrupted"):
         module.do_calibrate(SimpleNamespace(**{**vars(args), "resume": False}))
-    # The recorded SSI/Medicaid assignment is a materialize output, so it stays.
+    # The recorded SSI/Medicaid and ACA assignments (microcosm#1720) are
+    # materialize outputs, so they stay.
     assert sorted(path.name for path in checkpoint.iterdir()) == sorted(
-        ["weights_latest.npz", module.ACS_SSI_MEDICAID_TAKE_UP_FILENAME]
+        [
+            "weights_latest.npz",
+            module.ACS_SSI_MEDICAID_TAKE_UP_FILENAME,
+            module.ACS_ACA_TAKE_UP_FILENAME,
+        ]
     )
 
 
