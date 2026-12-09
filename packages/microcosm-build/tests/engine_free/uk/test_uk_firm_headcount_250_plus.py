@@ -14,6 +14,7 @@ import importlib.util
 import inspect
 import json
 import sys
+from functools import cache
 from pathlib import Path
 
 import numpy as np
@@ -23,6 +24,9 @@ import pytest
 import microcosm.build.uk_runtime.firm_build as firm_build
 import microcosm.build.uk_runtime.firm_headcount_250_plus as t6
 from microcosm.build.uk_runtime.firm_build import build_uk_firm_dataset
+from microcosm.build.uk_runtime.firm_employment_allowance_takeup import (
+    read_uk_firm_employment_allowance_takeup,
+)
 from microcosm.build.uk_runtime.firm_generation import UKFirmGenerationConfig
 from microcosm.build.uk_runtime.firm_headcount import (
     UKFirmBPESource,
@@ -179,12 +183,81 @@ def test_rule_ties_are_keyed_on_firm_id(bpe) -> None:
 
 
 def test_rule_seed_changes_only_the_keyed_ties(bpe) -> None:
+    """The seed reorders rows of equal employment and nothing else: within R a
+    row with more pre-step employment never gets fewer employees."""
+
     frame = _random(5)
-    a, ra = uk_firm_headcount_250_plus_assignment(frame, bpe, seed=42)
-    b, rb = uk_firm_headcount_250_plus_assignment(frame, bpe, seed=43)
     s = _s(frame)
-    np.testing.assert_array_equal(a[~s], b[~s])
-    assert ra["seed"] == 42 and rb["seed"] == 43
+    old = frame["employment"].to_numpy()
+    status = frame["ons_legal_status"].to_numpy()
+    results = []
+    for seed in (42, 43):
+        new, record = uk_firm_headcount_250_plus_assignment(frame, bpe, seed=seed)
+        assert record["seed"] == seed
+        np.testing.assert_array_equal(new[~s], old[~s])
+        remapped = remap_uk_firm_large_headcount(frame, bpe, seed=seed)["employment"]
+        r_mask = s & (remapped.to_numpy() <= 499)
+        by = pd.DataFrame(
+            {"old": old[r_mask], "n": uk_firm_employees(status, new)[r_mask]}
+        ).groupby("old")["n"]
+        assert np.all(by.min().to_numpy()[1:] >= by.max().to_numpy()[:-1])
+        results.append(new)
+    assert np.any(results[0] != results[1])  # this frame has ties
+
+
+def _patched(monkeypatch, fake) -> None:
+    real = t6._employees_at
+    monkeypatch.setattr(t6, "_employees_at", lambda mu, q: fake(real, mu, q))
+
+
+def _constant(real, mu, q, value, clipped=False):
+    _, ratio, _ = real(mu, q)
+    return np.full(q.shape, value, dtype=np.int64), ratio, clipped
+
+
+@pytest.mark.parametrize(
+    ("fake", "match"),
+    [
+        (lambda r, mu, q: _constant(r, mu, q, 250), "cannot reach"),
+        (lambda r, mu, q: _constant(r, mu, q, 310), "residual"),
+        (lambda r, mu, q: (*r(mu, q)[:2], True), "clipped"),
+        (
+            lambda r, mu, q: _constant(r, mu, q, 310 if mu == 499 else 340),
+            "fell as mu rose",
+        ),
+        (
+            lambda r, mu, q: (
+                np.where(q == q.max(), 500, r(mu, q)[0]),
+                *r(mu, q)[1:],
+            ),
+            "outside 250-499",
+        ),
+    ],
+)
+def test_every_s4_branch_stops(bpe, monkeypatch, fake, match) -> None:
+    _patched(monkeypatch, fake)
+    with pytest.raises(UKFirmHeadcount250PlusStopError, match=match) as caught:
+        uk_firm_headcount_250_plus_assignment(_random(0), bpe, seed=42)
+    assert caught.value.code == "S4"
+
+
+@pytest.mark.parametrize("where", ["outside S", "below 250"])
+def test_s4_when_the_remap_misbehaves(bpe, monkeypatch, where) -> None:
+    frame = _random(0)
+    real = t6.remap_uk_firm_large_headcount
+    s = _s(frame)
+    row = np.flatnonzero(~s if where == "outside S" else s)[0]
+
+    def broken(*args, **kwargs):
+        out = real(*args, **kwargs)
+        column = out.columns.get_loc("employment")
+        out.iloc[row, column] = out.iloc[row, column] + 1 if where == "outside S" else 9
+        return out
+
+    monkeypatch.setattr(t6, "remap_uk_firm_large_headcount", broken)
+    with pytest.raises(UKFirmHeadcount250PlusStopError) as caught:
+        uk_firm_headcount_250_plus_assignment(frame, bpe, seed=42)
+    assert caught.value.code == "S4"
 
 
 def test_pmf_equals_step_5s_private_pmf() -> None:
@@ -332,6 +405,7 @@ def test_record_fields(bpe) -> None:
     ):
         assert field in record, field
     assert record["base"] == "includes a post hoc step (T5-ph, after T5's S3)"
+    assert record["ea_cost"] == "a check, not in-sample"
     assert record["route"] == "(c), employee-total form"
     assert record["r_count_residual"] == pytest.approx(record["r_weight"] - 4_290.0)
 
@@ -480,7 +554,7 @@ def test_r1_flag_needs_bpe_dir(tmp_path, monkeypatch) -> None:
         "generate_uk_firm_population",
         lambda *a, **k: (_ for _ in ()).throw(AssertionError("the generator ran")),
     )
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="needs bpe_dir and bpe_mid_headcount"):
         _build(
             tmp_path,
             "n",
@@ -516,11 +590,7 @@ def _differs(ref: pd.DataFrame, step: pd.DataFrame, column: str) -> np.ndarray:
 @pytest.fixture(scope="module")
 def flag_builds(tmp_path_factory):
     root = tmp_path_factory.mktemp("t6")
-    try:
-        on = _build(root, "on", headcount_250_plus=True)
-    except UKFirmHeadcount250PlusStopError as stop:
-        pytest.skip(f"test-size frame is infeasible for T6 ({stop.code})")
-    return _build(root, "off"), on
+    return _build(root, "off"), _build(root, "on", headcount_250_plus=True)
 
 
 def test_r6_the_receipt_carries_the_record(flag_builds) -> None:
@@ -1079,11 +1149,21 @@ def _frame() -> pd.DataFrame:
             "firm_rateable_value": np.arange(8, dtype=float) * 1_000.0,
             "firm_qualifying_rd_expenditure": np.zeros(8),
             "firm_claims_employment_allowance": employees < 250,
+            "firm_employment_allowance_rule_claims": status != 5,
+            "firm_is_public_body": status == 5,
+            "firm_is_single_director_company": np.zeros(8, dtype=bool),
             "firm_sic_section": np.array(["C", "C", "G", "G", "O", "C", "C", "G"]),
             "firm_turnover": np.full(8, 1e6),
             "firm_in_england": np.array([1, 1, 1, 0, 1, 1, 1, 1], dtype=bool),
             "firm_vat": np.full(8, 10.0),
         }
+    )
+
+
+@cache
+def _takeup():
+    return read_uk_firm_employment_allowance_takeup(
+        FIXTURES / "firm_employment_allowance_takeup_2024_25"
     )
 
 
@@ -1114,9 +1194,15 @@ def _move(ref: pd.DataFrame, row: int, employment: int) -> pd.DataFrame:
     return step
 
 
-def _loci(tool, ref, step):
+def _loci(tool, ref, step, claimant_ref=None, claimant_step=None):
     none = np.zeros(len(ref), dtype=bool)
-    return tool.locus_violations(ref, step, {"paybill": None}, none, none)
+    return tool.locus_violations(
+        ref,
+        step,
+        {"paybill": None, "takeup": _takeup()},
+        none if claimant_ref is None else claimant_ref,
+        none if claimant_step is None else claimant_step,
+    )
 
 
 def test_s_is_in_frame_statuses_1_to_4_at_250_plus(groups) -> None:
@@ -1201,6 +1287,92 @@ def test_loci_catch_rv_below_the_lowest_s_employment(groups) -> None:
     got = _loci(tool, ref, step)
     assert not got["holds"]
     assert got["outside"]["firm_rateable_value"] == 1
+
+
+def test_a11_allows_rounding_outside_the_rv_locus_only(groups) -> None:
+    tool = groups
+    ref = _frame()
+    step = _move(ref, 0, 420)
+    step.loc[1, "firm_rateable_value"] = 1_000.0 * (1 + 4e-9)
+    got = _loci(tool, ref, step)
+    assert got["holds"], got
+    assert got[tool.A11_FIELD]["rows"] == 1
+    assert got["rows differing"]["firm_rateable_value"] == 1
+    # £0.02 and 2e-5 relative: more than rounding.
+    step.loc[1, "firm_rateable_value"] = 1_000.02
+    got = _loci(tool, ref, step)
+    assert not got["holds"]
+    assert got["outside"]["firm_rateable_value"] == 1
+    # The tolerance is the rateable value's alone.
+    step.loc[1, "firm_rateable_value"] = 1_000.0
+    step.loc[3, "firm_paybill"] *= 1 + 4e-9
+    assert not _loci(tool, ref, step)["holds"]
+
+
+def _claims_case(tool, *, pool_moves: bool):
+    """Row 0 (S, section C) moves. Row 3 (section X, no S row) changes its
+    claim; row 1 (section C, the same 1-9 band) crosses the eligibility limit
+    only with ``pool_moves``."""
+
+    ref = _frame()
+    ref["firm_sic_section"] = ["C", "C", "G", "X", "O", "C", "C", "G"]
+    ref.loc[1, "ons_employment"] = 8
+    ref = _move(ref, 1, 8)
+    ref.loc[1, "firm_paybill"] = 240_000.0
+    step = _move(ref, 0, 420)
+    if pool_moves:
+        step.loc[1, "firm_paybill"] = 2_400_000.0
+    for table in (ref, step):
+        table["firm_paybill_below_secondary_threshold"] = 0.0
+        table["firm_employees_below_secondary_threshold"] = 0
+        table["firm_mean_pay"] = tool.t5._mean_pay(
+            table["firm_paybill"].to_numpy(), table["firm_employees"].to_numpy()
+        )
+    step.loc[3, "firm_claims_employment_allowance"] = False
+    return ref, step
+
+
+def test_a10_a_claim_may_move_in_another_group_of_a_band_whose_pool_moved(
+    groups,
+) -> None:
+    ref, step = _claims_case(groups, pool_moves=True)
+    got = _loci(groups, ref, step)
+    assert got["outside"]["firm_claims_employment_allowance"] == 0, got
+    assert got["holds"], got
+
+
+def test_a10_a_claim_in_another_group_stops_when_no_pool_moved(groups) -> None:
+    ref, step = _claims_case(groups, pool_moves=False)
+    got = _loci(groups, ref, step)
+    assert not got["holds"]
+    assert got["outside"]["firm_claims_employment_allowance"] == 1
+
+
+def test_a10_an_ineligible_row_never_changes_its_claim(groups) -> None:
+    ref, step = _claims_case(groups, pool_moves=True)
+    for table in (ref, step):
+        table.loc[3, "firm_is_single_director_company"] = True
+    assert _loci(groups, ref, step)["outside"]["firm_claims_employment_allowance"] == 1
+
+
+def test_loci_of_sme_and_rd(groups) -> None:
+    tool = groups
+    ref = _frame()
+    ref.loc[3, "firm_sic_section"] = "X"
+    step = _move(ref, 0, 420)
+    # Row 1: a status 1 company in section C, where an S row changed.
+    step.loc[1, "firm_qualifying_rd_expenditure"] = 5.0
+    assert _loci(tool, ref, step)["holds"]
+    # Row 5 is in section C but not a company; row 3's section has no S row.
+    for row in (5, 3):
+        bad = step.copy()
+        bad.loc[row, "firm_qualifying_rd_expenditure"] = 5.0
+        assert _loci(tool, ref, bad)["outside"]["firm_qualifying_rd_expenditure"] == 1
+    # firm_is_sme outside S: only on an R&D claimant.
+    step.loc[1, "firm_is_sme"] = False
+    claimant = np.arange(len(ref)) == 1
+    assert _loci(tool, ref, step)["outside"]["firm_is_sme"] == 1
+    assert _loci(tool, ref, step, claimant_step=claimant)["holds"]
 
 
 def test_loci_catch_a_stale_size_band(groups) -> None:
@@ -1300,7 +1472,9 @@ def stage0(monkeypatch):
     monkeypatch.setattr(tool, "s8_readers", lambda source: {"holds": True})
     monkeypatch.setattr(tool, "read_sources", lambda: {"sha256": {}, "constants": {}})
     monkeypatch.setattr(
-        tool, "load_results", lambda path: {"taxes": {"42": {"step": {}}}}
+        tool,
+        "load_results",
+        lambda path: {"taxes": {str(s): {"step": {}} for s in (42, 43, 44)}},
     )
     monkeypatch.setattr(
         tool, "load_pinned", lambda seed, builds: (pd.DataFrame(), {"inputs": {}}, {})
@@ -1322,10 +1496,15 @@ def test_stage0_stops_exit_2_not_run(
         raise tool.StopError(code, "synthetic")
 
     monkeypatch.setattr(tool, "stage0_seed", stop)
-    assert tool.main(_safe_argv(tmp_path, "--stage0", "--seeds", "42")) == 2
-    assert f"T6 not run ({code})" in capsys.readouterr().out
-    assert not any((tmp_path / "out").iterdir())
-    assert not any((tmp_path / "notes").iterdir())
+    for kept in (1, 2):  # a second stop never overwrites the first
+        assert tool.main(_safe_argv(tmp_path, "--stage0")) == 2
+        assert f"T6 not run ({code})" in capsys.readouterr().out
+        assert not any((tmp_path / "out").iterdir())
+        notes = list((tmp_path / "notes").iterdir())
+        assert len(notes) == kept
+        for note in notes:
+            assert note.name.startswith(f"tier2-T6-stop-{code}-")
+            assert f"T6 not run ({code})" in note.read_text()
 
 
 def test_stage0_s5_on_a_failed_reproduction(
@@ -1337,7 +1516,7 @@ def test_stage0_s5_on_a_failed_reproduction(
         "reproduce",
         lambda *a: ({"holds": False, "failing": ["firm_rv"]}, None, {}),
     )
-    assert tool.main(_safe_argv(tmp_path, "--stage0", "--seeds", "42")) == 2
+    assert tool.main(_safe_argv(tmp_path, "--stage0")) == 2
     assert "T6 not run (S5)" in capsys.readouterr().out
 
 
@@ -1480,12 +1659,14 @@ def test_a_sealed_stage0_exits_0_with_g_ashe_above_the_line(
         },
     )
     monkeypatch.setattr(tool, "render_stage0", lambda out: "sealed\n")
-    assert tool.main(_safe_argv(tmp_path, "--stage0", "--seeds", "42")) == 0
-    assert (tmp_path / "out" / "expected.json").is_file()
+    assert tool.main(_safe_argv(tmp_path, "--stage0")) == 0
+    sealed = (tmp_path / "out" / "expected.json").read_bytes()
     notes = sorted(p.name for p in (tmp_path / "notes").iterdir())
     assert notes == [
         "tier2-T6-expected.json",
         "tier2-T6-expected_rows_seed42.parquet",
+        "tier2-T6-expected_rows_seed43.parquet",
+        "tier2-T6-expected_rows_seed44.parquet",
         "tier2-T6-stage0.md",
     ]
     assert (
@@ -1494,6 +1675,45 @@ def test_a_sealed_stage0_exits_0_with_g_ashe_above_the_line(
     )
     rows = pd.read_parquet(tmp_path / "out" / "expected_rows_seed42.parquet")
     assert list(rows.columns) == ["firm_id", *tool.LISTED_COLUMNS]
+    # A14: a seal is never overwritten, from either copy.
+    assert tool.main(_safe_argv(tmp_path, "--stage0")) == 2
+    (tmp_path / "out" / "expected.json").unlink()
+    assert tool.main(_safe_argv(tmp_path, "--stage0")) == 2
+    assert "never overwritten" in capsys.readouterr().err
+    assert (tmp_path / "notes" / "tier2-T6-expected.json").read_bytes() == sealed
+
+
+def test_stage0_refuses_fewer_than_the_three_seeds(stage0, tmp_path, capsys) -> None:
+    assert stage0.main(_safe_argv(tmp_path, "--stage0", "--seeds", "42")) == 2
+    assert "together" in capsys.readouterr().err
+    assert not any((tmp_path / "out").iterdir())
+
+
+# --- A15: the commit --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("changed", "holds"),
+    [
+        ([], True),
+        (["docs/firm-support-plan.md"], True),
+        (
+            [
+                "changelog.d/1705-uk-firm-headcount-250-plus.added.md",
+                "docs/firm-support-plan.md",
+            ],
+            True,
+        ),
+        (["docs/firm-support-plan.md", "tools/build_uk_firms.py"], False),
+        (["tools/report_uk_firm_headcount_250_plus.py"], False),
+    ],
+)
+def test_a15_commit_check(changed, holds) -> None:
+    tool = _tool()
+    got = tool.commit_check("aaa", "bbb", lambda *a: "\n".join(changed) + "\n")
+    assert got["holds"] is holds
+    assert tool.commit_check("aaa", "aaa", None)["holds"]
+    assert not tool.commit_check(None, "aaa", None)["holds"]
 
 
 # --- the record comparison ---------------------------------------------------------------
@@ -1513,3 +1733,415 @@ def test_record_mismatch_allows_only_rd_status_and_method_extra() -> None:
 
 def test_help_exits_0(capsys) -> None:
     assert _tool().main(["--help"]) == 0
+
+
+# --- the whole tool, unmocked, on a made-up table ---------------------------------------
+#
+# Only the pins, the tree and commit checks and the build itself are replaced:
+# stage 0, the reproduction, every P condition, the figures, the renderers and
+# P11 run as they will on the real tables. Every number here is invented.
+
+
+SEEDS = (42, 43, 44)
+
+
+def _raw_table(seed: int, lonely_section: bool = False, n: int = 12_000):
+    rng = np.random.default_rng(seed)
+    ns = 1_300
+    employment = np.minimum(
+        np.floor(rng.pareto(1.2, n) * 2) + rng.integers(0, 2, n), 249
+    ).astype(np.int64)
+    employment[:ns] = np.minimum(250 + np.floor(rng.pareto(1.3, ns) * 200), 2_000)
+    status = rng.choice(
+        [1, 2, 3, 4, 5, 6, 7], n, p=[0.7, 0.14, 0.07, 0.005, 0.01, 0.01, 0.065]
+    )
+    status[:ns] = rng.choice([1, 2, 3, 4], ns, p=[0.975, 0.005, 0.01, 0.01])
+    weight = rng.uniform(5, 35, n)
+    weight[:ns] = rng.uniform(0.4, 12, ns)
+    weight[:ns] *= 9_000.0 / weight[:ns].sum()
+    order = rng.permutation(n)
+    employment, status, weight = employment[order], status[order], weight[order]
+    section = rng.choice(list("ABCDEFGHIJKLMNPQRS"), n)
+    if lonely_section:  # a pay group with firms but no S row
+        section[(employment >= 250) & (section == "H")] = "C"
+    employees = np.asarray(uk_firm_employees(status, employment)).astype(np.int64)
+    turnover = np.maximum(employment, 1) * rng.lognormal(11, 1, n)
+    england = rng.random(n) < 0.87
+    return pd.DataFrame(
+        {
+            "firm_id": np.arange(1, n + 1),
+            "source_firm_id": np.arange(1, n + 1),
+            "firm_weight": weight,
+            "base_weight": weight,
+            "in_frame": True,
+            "ons_legal_status": status,
+            "ons_employment": employment,
+            "firm_employees": employees,
+            "firm_employee_size_band": np.asarray(
+                uk_firm_employee_size_bands(employees)
+            ).astype(str),
+            "firm_sic_section": section,
+            "firm_turnover": turnover,
+            "firm_taxable_trading_profit": turnover * 0.05,
+            "firm_standard_rated_supplies": turnover,
+            "firm_input_vat": turnover * 0.1,
+            "firm_in_england": england,
+            "firm_region": np.where(england, "LONDON", "SCOTLAND"),
+            "firm_legal_form": np.where(status == 1, "COMPANY", "SOLE_TRADER"),
+            "firm_is_public_body": np.isin(status, [5, 6]),
+            "firm_paybill": 0.0,
+            "firm_mean_pay": 0.0,
+            "firm_paybill_below_secondary_threshold": 0.0,
+            "firm_employees_below_secondary_threshold": np.int64(0),
+            "firm_qualifying_rd_expenditure": 0.0,
+            "firm_rateable_value": 0.0,
+            "firm_is_sme": False,
+            "firm_claims_employment_allowance": False,
+            "firm_employment_allowance_rule_claims": False,
+            "firm_is_single_director_company": False,
+        }
+    )
+
+
+def _receipt(tool, seed, table, records, t6_record=None) -> dict:
+    claims = table["firm_claims_employment_allowance"].to_numpy(bool)
+    paybill = records["weighted_paybill_gbp"]
+    out = {
+        "seed": seed,
+        "config": {"data_vintage": "2024-25"},
+        "inputs": {"bpe": dict(tool.BPE_SHA256)},
+        "output": {
+            "rows": len(table),
+            "sha256": f"{seed}-{t6_record is not None}",
+            "weighted_paybill_gbp": paybill,
+        },
+        "uk_firm_headcount": {tool.GBPE_FIELD: paybill / 1.29e12, "method": "x"},
+        "uk_firm_employment_allowance": {
+            "weighted_firms_where_true": {
+                tool.CLAIMS: float(table["firm_weight"].to_numpy()[claims].sum())
+            }
+        },
+        **{k: v for k, v in records.items() if k != "weighted_paybill_gbp"},
+    }
+    if t6_record is not None:
+        out["config"]["headcount_250_plus"] = True
+        out[tool.KEY] = t6_record
+    return json.loads(json.dumps(tool._jsonable(out)))
+
+
+def _write_build(folder: Path, table: pd.DataFrame, receipt: dict) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    table.to_parquet(folder / "uk_firms.parquet", index=False)
+    (folder / "uk_firms.receipt.json").write_text(json.dumps(receipt))
+
+
+@pytest.fixture
+def made_up(monkeypatch, tmp_path):
+    """A ``ref`` per seed on disk, its pins, and a build that applies T6."""
+
+    tool = _tool()
+    sources = tool.read_sources()
+    taxes, p_pins, rows = {}, {}, {}
+    parquet, receipts = {}, {}
+    _safe_argv(tmp_path)
+    for seed in SEEDS:
+        ref, info = tool.chain(_raw_table(seed), sources, seed)
+        folder = tmp_path / "t5ph" / f"seed{seed}" / "step"
+        _write_build(folder, ref, _receipt(tool, seed, ref, info["records"]))
+        parquet[seed] = tool.sha256_file(folder / "uk_firms.parquet")
+        receipts[seed] = tool.sha256_file(folder / "uk_firms.receipt.json")
+        p_pins[seed] = tool.p_reread(seed, ref)["value"]
+        rows[seed] = len(ref)
+        taxes[str(seed)] = {"step": tool.t5._taxes(ref)}
+    results = tmp_path / "t5ph-results.json"
+    results.write_text(json.dumps(tool._jsonable({"taxes": taxes})))
+
+    def build(seed, folder):
+        ref = pd.read_parquet(
+            tmp_path / "t5ph" / f"seed{seed}" / "step" / "uk_firms.parquet"
+        )
+        new, record = uk_firm_headcount_250_plus_assignment(
+            ref, sources["bpe"], seed=seed, employment_column="ons_employment"
+        )
+        step, info = tool.chain(ref, sources, seed, new)
+        _write_build(folder, step, _receipt(tool, seed, step, info["records"], record))
+
+    for name, value in {
+        "T5PH_STEP_PARQUET": parquet,
+        "T5PH_STEP_RECEIPT": receipts,
+        "P_PINNED": p_pins,
+        "T5PH_ROWS": rows,
+        "T5PH_RESULTS_SHA256": tool.sha256_file(results),
+        "_build": build,
+        "clean_tree": lambda: (True, "", "c0ffee"),
+        "r7": lambda *a, **k: {"holds": True},
+        "git": lambda *a: "",
+    }.items():
+        monkeypatch.setattr(tool, name, value)
+    clock = iter(range(10_000))
+    monkeypatch.setattr(
+        tool, "utc_now", lambda: f"2030-01-01T00:00:00.{next(clock):06d}Z"
+    )
+    return tool
+
+
+def test_stage0_then_builds_run_unmocked(made_up, tmp_path, capsys) -> None:
+    """F1: stage 0 seals, the builds equal it, every P condition holds and the
+    lines are read (on invented data some fail: exit 3)."""
+
+    tool = made_up
+    assert tool.main(_safe_argv(tmp_path, "--reproduce-only")) == 0
+    assert not any((tmp_path / "notes").iterdir())
+    code = tool.main(_safe_argv(tmp_path, "--stage0"))
+    printed = capsys.readouterr()
+    assert code == 0, printed.out[-3_000:] + printed.err
+    sealed = json.loads((tmp_path / "notes" / "tier2-T6-expected.json").read_text())
+    for seed in SEEDS:
+        s = sealed["seeds"][str(seed)]
+        assert s["construction (P6)"]["holds"] and s["loci (section 9)"]["holds"]
+        assert s["OS105"]["identity holds (1e-9 relative)"]
+    code = tool.main(_safe_argv(tmp_path, "--builds"))
+    printed = capsys.readouterr()
+    assert code == 3, printed.out[-3_000:] + printed.err
+    results = json.loads((tmp_path / "notes" / "tier2-T6-results.json").read_text())
+    for seed in SEEDS:
+        p = results["P"][str(seed)]
+        assert set(p) == {f"P{i}" for i in range(1, 11)}
+        assert all(v["holds"] for v in p.values())
+        stated = results["stated"][str(seed)]
+        ratio = stated["private 250+ / Table 12 (ref, step)"]
+        assert ratio[0] == ratio[1] == pytest.approx(9_000.0 / 8_365.0)
+        reread = stated["T5-ph's lines re-read (report only, never judged)"]
+        assert len(reread) == 5
+        assert all(set(v) == {"ref", "step"} for v in reread.values())
+    assert results["A15"]["holds"]
+    # P11 without the check folders is not a pass, whatever the summary says.
+    (tmp_path / "notes" / "t6-check").mkdir()
+    (tmp_path / "notes" / "t6-check" / "SUMMARY.md").write_text(
+        "**Verdict: P11 holds on every seed.**\n"
+    )
+    assert tool.main(_safe_argv(tmp_path, "--report-only", "--peuk-check")) == 2
+    results = json.loads((tmp_path / "notes" / "tier2-T6-results.json").read_text())
+    assert not results["P11"]["holds"]
+    assert not results["P11"]["machine checks present"]
+
+
+def _edit_step(tmp_path, seed, change) -> None:
+    """Change one build after the fact and re-record its sha256."""
+
+    tool = _tool()
+    folder = tmp_path / "t6" / f"seed{seed}" / "step"
+    table = pd.read_parquet(folder / "uk_firms.parquet")
+    receipt = json.loads((folder / "uk_firms.receipt.json").read_text())
+    change(table, receipt)
+    _write_build(folder, table, receipt)
+    path = tmp_path / "t6" / "report" / "provenance.json"
+    provenance = json.loads(path.read_text())
+    provenance["builds"][f"{seed}/step"]["sha256"] = tool.sha256_file(
+        folder / "uk_firms.parquet"
+    )
+    path.write_text(json.dumps(provenance))
+
+
+def _unlisted(table, receipt):
+    table.loc[0, "firm_turnover"] += 1.0
+
+
+def _weight(table, receipt):
+    table.loc[0, "firm_weight"] *= 1 + 1e-15
+
+
+def _public_paybill(table, receipt):
+    row = np.flatnonzero(table["ons_legal_status"] == 5)[0]
+    table.loc[row, "firm_paybill"] += 1.0
+
+
+def _not_stage0(table, receipt):
+    row = np.flatnonzero(
+        table["ons_legal_status"].eq(1) & table["ons_employment"].eq(40)
+    )[0]
+    table.loc[row, "firm_paybill_below_secondary_threshold"] += 1.0
+
+
+def _other_receipt_key(table, receipt):
+    receipt["uk_firm_profit"] = {"changed": True}
+
+
+def _other_headcount_key(table, receipt):
+    receipt["uk_firm_headcount"]["method"] = "y"
+
+
+@pytest.mark.parametrize(
+    ("change", "condition"),
+    [
+        (_weight, "P2"),
+        (_unlisted, "P3"),
+        (_public_paybill, "P4"),
+        (_not_stage0, "P5"),
+        (_other_receipt_key, "P7"),
+        (_other_headcount_key, "P7"),
+    ],
+)
+def test_a_changed_build_is_not_judged(
+    made_up, tmp_path, capsys, change, condition
+) -> None:
+    tool = made_up
+    assert tool.main(_safe_argv(tmp_path, "--stage0")) == 0
+    assert tool.main(_safe_argv(tmp_path, "--builds")) == 3
+    _edit_step(tmp_path, 43, change)
+    capsys.readouterr()
+    assert tool.main(_safe_argv(tmp_path, "--report-only")) == 2
+    assert "not judged" in capsys.readouterr().out
+    results = json.loads((tmp_path / "notes" / "tier2-T6-results.json").read_text())
+    failed = {
+        name
+        for p in results["P"].values()
+        for name, v in p.items()
+        if v["holds"] is False
+    }
+    assert condition in failed
+    assert "T" not in results and "figures" not in results
+
+
+def test_builds_refuse_another_commit(made_up, monkeypatch, tmp_path, capsys) -> None:
+    tool = made_up
+    assert tool.main(_safe_argv(tmp_path, "--stage0")) == 0
+    monkeypatch.setattr(tool, "clean_tree", lambda: (True, "", "0ther"))
+    monkeypatch.setattr(tool, "git", lambda *a: "tools/build_uk_firms.py\n")
+    assert tool.main(_safe_argv(tmp_path, "--builds")) == 2
+    assert "A15" in capsys.readouterr().err
+    assert not any((tmp_path / "t6").iterdir())
+
+
+def _seed_run(tool, seed, table=None, pin=None, monkeypatch=None):
+    sources = tool.read_sources()
+    raw = _raw_table(seed) if table is None else table
+    ref, info = tool.chain(raw, sources, seed)
+    value = tool.p_reread(seed, ref)["value"]
+    monkeypatch.setitem(tool.P_PINNED, seed, value if pin is None else pin)
+    info["taxes"] = tool.t5._taxes(ref)
+    receipt = _receipt(tool, seed, ref, info["records"])
+    return tool.stage0_seed(seed, ref, receipt, sources, {"holds": True}, info)
+
+
+def test_stage0_seed_holds_when_a_pay_group_has_no_s_row(monkeypatch) -> None:
+    """Stage 0 holds when section H has firms but no S row. On these small
+    tables no claim in H happens to move; the A10 tests above cover one that
+    does."""
+
+    tool = _tool()
+    for seed in SEEDS:
+        out = _seed_run(
+            tool, seed, _raw_table(seed, lonely_section=True), monkeypatch=monkeypatch
+        )
+        assert out["loci (section 9)"]["holds"]
+
+
+def test_stage0_seed_s2(monkeypatch) -> None:
+    tool = _tool()
+    with pytest.raises(tool.StopError) as caught:
+        _seed_run(tool, 42, pin=9_000.0 * (1 + 1e-6), monkeypatch=monkeypatch)
+    assert caught.value.code == "S2"
+
+
+def test_stage0_seed_s3(monkeypatch) -> None:
+    tool = _tool()
+    raw = _raw_table(42)
+    s = tool.s_mask(raw)
+    for column in ("firm_weight", "base_weight"):
+        raw.loc[s, column] *= 1.2  # the 250-499 weight passes 5,948
+    with pytest.raises(tool.StopError) as caught:
+        _seed_run(tool, 42, raw, monkeypatch=monkeypatch)
+    assert caught.value.code == "S3"
+
+
+def _after_t6(change):
+    """Wrap ``chain`` so that T6's table (not ``ref``) is changed afterwards."""
+
+    def wrap(real):
+        def chain(table, sources, seed, employment=None):
+            out, info = real(table, sources, seed, employment)
+            if employment is not None:
+                change(out, info)
+            return out, info
+
+        return chain
+
+    return wrap
+
+
+def _claim_of_a_proprietor_alone(table, info):
+    row = np.flatnonzero(~table["firm_employment_allowance_rule_claims"])[0]
+    table.loc[row, "firm_claims_employment_allowance"] = True
+
+
+def _before_t5(table, info):
+    info["paybill before T5"] = info["paybill before T5"] * (1 + 1e-6)
+
+
+@pytest.mark.parametrize(
+    ("change", "code"), [(_claim_of_a_proprietor_alone, "S7"), (_before_t5, "P6")]
+)
+def test_stage0_seed_s7_and_p6(monkeypatch, change, code) -> None:
+    tool = _tool()
+    monkeypatch.setattr(tool, "chain", _after_t6(change)(tool.chain))
+    with pytest.raises(tool.StopError) as caught:
+        _seed_run(tool, 42, monkeypatch=monkeypatch)
+    assert caught.value.code == code
+
+
+def test_stage0_seed_s4(monkeypatch) -> None:
+    tool = _tool()
+    _patched(monkeypatch, lambda r, mu, q: (*r(mu, q)[:2], True))
+    with pytest.raises(tool.StopError) as caught:
+        _seed_run(tool, 42, monkeypatch=monkeypatch)
+    assert caught.value.code == "S4"
+
+
+# --- P11 (the parent's check folders) ---------------------------------------------------
+
+
+def _p11_folders(tool, monkeypatch, tmp_path, columns):
+    monkeypatch.setattr(
+        tool, "peuk_check", lambda results, builds: {42: {"holds": True}}
+    )
+    (tmp_path / "notes" / "t6-check").mkdir(parents=True)
+    (tmp_path / "notes" / "t6-check" / "SUMMARY.md").write_text(
+        "**Verdict: P11 holds on every seed.**\n"
+    )
+    pins = []
+    for side in ("t5ph", "t6"):
+        check = tmp_path / side / "seed42" / "step" / "check"
+        check.mkdir(parents=True)
+        for name in ("public_split.json", "baseline_by_section.csv"):
+            (check / name).write_text(name)
+            if side == "t5ph":
+                pins.append(tool.sha256_file(check / name))
+        (check / "weight_diagnostics.json").write_text("{}")
+        (check / "results.json").write_text(
+            json.dumps({"baseline": {"firm_vat": 1.0, "bank_surcharge": 2.0}})
+        )
+    if columns is not None:
+        (check / "t6_columns_changed.json").write_text(json.dumps({"columns": columns}))
+    (check / "compare.md").write_text("x")
+    monkeypatch.setattr(tool, "T5PH_STEP_CHECK", {42: tuple(pins)})
+    moved = {tool.EMPLOYMENT: 3, tool.PAYBILL: 9, tool.RD: 0}
+    out = {"taxes": {42: {"step": {}}}, "figures": {42: {"rows differing": moved}}}
+    return tool.p11(tmp_path / "t6", tmp_path / "t5ph", tmp_path / "notes", out)
+
+
+@pytest.mark.parametrize(
+    ("columns", "holds"),
+    [
+        (["ons_employment", "firm_paybill"], True),
+        (["ons_employment"], False),  # a moved column the check missed
+        (["ons_employment", "firm_paybill", "firm_is_sme"], False),
+        (["ons_employment", "firm_paybill", "firm_turnover"], False),
+        (None, False),
+    ],
+)
+def test_p11_needs_the_column_diff_to_equal_section_9s(
+    monkeypatch, tmp_path, columns, holds
+) -> None:
+    got = _p11_folders(_tool(), monkeypatch, tmp_path, columns)
+    assert got["holds"] is holds, got

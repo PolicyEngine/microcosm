@@ -93,7 +93,7 @@ UK_FIRM_HEADCOUNT_250_PLUS_STATUS = "assumed"
 UK_FIRM_HEADCOUNT_250_PLUS_ROLE = "input (post-solve headcount, private 250+)"
 UK_FIRM_HEADCOUNT_250_PLUS_BASE = "includes a post hoc step (T5-ph, after T5's S3)"
 UK_FIRM_HEADCOUNT_250_PLUS_ROUTE = "(c), employee-total form"
-UK_FIRM_HEADCOUNT_250_PLUS_EA = "EA cost a check, not in-sample"
+UK_FIRM_HEADCOUNT_250_PLUS_EA = "a check, not in-sample"
 #: The salt (and key label) of the 250-499 tie-break.
 UK_FIRM_T6_250_499_SALT = "uk_firm_t6_250_499_rank"
 #: BPE 2025 Table 1 private figures the rule reads; checked against the source.
@@ -267,7 +267,7 @@ def uk_firm_headcount_250_plus_assignment(
     ordered = r_rows[np.lexsort((ties, employment[r_rows]))]
     mass = weight[ordered]
     upper = np.cumsum(mass)
-    quantile = (upper - 0.5 * mass) / r_weight
+    quantile = (upper - 0.5 * mass) / upper[-1]
     target = float(bpe["250_499_employees"])
 
     path: list[tuple[float, float]] = []

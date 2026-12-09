@@ -13,8 +13,9 @@ Modes (exactly one):
 ``--reproduce-only``
     Section 7 items 1-2 only: the pins (S1) and the reproduction of every
     downstream column on the unmodified ``ref`` table (S5). It never imports
-    or calls the T6 module, needs no clean tree, and writes nothing to the
-    notes folder (``--out`` gets ``reproduce.json`` when given).
+    or calls the T6 module and needs no clean tree. ``--out`` gets
+    ``reproduce.json`` when given; the notes folder gets a file only on a stop
+    (A14).
 ``--stage0``
     Section 7 in full: pins (S1), BPE and constant checks (S6), the static
     downstream-reader check (S8), the reproduction (S5), then T6's pure
@@ -26,7 +27,8 @@ Modes (exactly one):
     the sha256 of ``expected.json``). It reads no line as a verdict, but
     prints the lines' expected values. Exit 0 when sealed (even with the
     expected G-ASHE above 1.25, section 7 item 6); 2 on a stop ("T6 not run
-    (Sx)").
+    (Sx)", kept in the notes) or a refusal: fewer than the three seeds, or a
+    seal that exists already (A14).
 ``--builds``
     Builds ``step`` for each seed into ``<t6-builds>/seed{N}/step/`` (thinned,
     ``UKFirmGenerationConfig.fast``), then reports as ``--report-only``.
@@ -38,8 +40,7 @@ Modes (exactly one):
     folder (and the report directory).
 ``--peuk-check``
     The report, plus P11: the parent's summary ``t6-check/SUMMARY.md`` in the
-    notes folder (its verdict line), and, where the check directories exist,
-    T5b's machine checks (``peuk_check`` on ``step/check``, the column diff,
+    notes folder (its verdict line), and T5b's machine checks (``peuk_check`` on ``step/check``, the column diff,
     the ``ref`` check pins, what must not move).
 
 Every output carries the base statement and the in-sample statement
@@ -86,12 +87,11 @@ Implementer choices and answers (for the pre-build review)
    constants), S7 (a column outside section 9's loci, or an unlisted column
    change), S8 (the downstream-reader list), and "P6" for T5's invariants
    or OS105's precondition, which no S code names.
-7. P4's loci follow section 9 as written. Row 11 (EA claims) is limited to
-   K rows with employees < 250 in the pay-level groups of row 4; the
-   take-up propensity is per size band, so a group outside row 4's groups
-   can only move if its band's eligibility moves (stage 0 shows it).
-8. P7's receipt list adds the keys that are mechanical sums of section 9's
-   columns and the flag's own keys: ``output`` (sha256, weighted paybill),
+7. P4's loci follow section 9 as amended: row 11 (EA claims) by A10, row 9
+   (rateable value) by A11, whose tolerance applies outside the locus only;
+   the rows that use it are counted.
+8. P7's receipt list is section 9's as amended by A12, which adds the keys
+   that are sums of section 9's columns and the flag's own keys: ``output`` (sha256, weighted paybill),
    ``uk_firm_paybill_in_frame``, ``uk_firm_paybill_anchor``,
    ``uk_firm_paybill_fallback_counts``, ``uk_firm_employment_allowance``
    (the claims sum only), ``uk_firm_headcount`` (paybill and employee
@@ -120,8 +120,12 @@ Implementer choices and answers (for the pre-build review)
 13. Section 11.3 (rates gross): RV is a fixed value set assigned by weighted
     rank, so total RV is checked within 1e-6 (P4); gross rates are stated.
 14. ``--peuk-check`` reads ``t6-check/SUMMARY.md`` (its "**Verdict: P11
-    holds on every seed" line and sha256) and, where the check directories
-    exist, T5b's machine checks; P11 holds only if both do.
+    holds on every seed" line and sha256) and T5b's machine checks on every
+    seed; P11 holds only if both do, and the check's column diff must equal
+    section 9's columns that moved on that seed.
+15. A15: ``--builds`` and ``--report-only`` refuse a commit (theirs or the
+    builds') that differs from stage 0's in more than the changelog fragment
+    and the plan paragraph.
 """
 
 from __future__ import annotations
@@ -152,6 +156,10 @@ from microcosm.build.uk_runtime.firm_build import (
 )
 from microcosm.build.uk_runtime.firm_employment_allowance import (
     uk_firm_employment_allowance_flags,
+)
+from microcosm.build.uk_runtime.firm_employment_allowance_takeup import (
+    uk_firm_employment_allowance_eligible,
+    uk_firm_employment_allowance_takeup_bands,
 )
 from microcosm.build.uk_runtime.firm_headcount import (
     UK_FIRM_BPE_LEGAL_STATUS_FILE,
@@ -311,9 +319,16 @@ OFFICIALS = {
     "nic": ("firm_employer_ni", "cash_nic1_employer_including_class_1a", 116.07e9),
     "levy": ("apprenticeship_levy", "cash", 4.1e9),
 }
-#: Section 2 item 2: P, the weighted private in-frame 250+ count (S2).
-P_PINNED = {42: 9_000.0, 43: 9_074.72, 44: 9_134.5}
-P_TOL = 0.005
+#: Section 2 item 2 as amended by A13: P, the weighted private in-frame 250+
+#: count on ``ref``, unrounded and matched within ``TOL`` relative (S2).
+P_PINNED = {
+    42: 8_999.99846830964,
+    43: 9_074.719327151775,
+    44: 9_134.504408419132,
+}
+#: A11: outside its locus a rateable value is unchanged within these.
+RV_REL_TOL = 1e-6
+RV_ABS_TOL = 0.01
 R_TARGET = 1_487_000.0
 R_BUSINESSES = 4_290.0
 RESIDUAL_LIMIT = 1_487.0
@@ -499,13 +514,16 @@ LOCI = {
     BELOW_COUNT: "S",
     BELOW_PAY: "as firm_paybill",
     SME: "S, and R&D claimants on ref or step",
-    RV: "England rows at or above the lowest pre- or post-T6 S employment",
+    RV: "England rows at or above the lowest pre- or post-T6 S employment; "
+    "elsewhere within 1e-6 relative or £0.01 (A11)",
     RD: "companies (status 1, turnover > 0) in sections with a changed S row",
-    CLAIMS: "K rows with employees < 250 in firm_paybill's groups",
+    CLAIMS: "K rows eligible for take-up on ref or step, in firm_paybill's groups "
+    "or in a take-up size band whose weighted eligible count differs (A10)",
 }
 U_STATUSES = (5, 6)
+A11_FIELD = "rateable values outside the locus within A11's tolerance"
 
-# --- section 9: receipt keys (P7) -----------------------------------------------------
+# --- section 9 as amended by A12: receipt keys (P7) ------------------------------------
 
 RECEIPT_MAY_DIFFER = (
     "output",
@@ -1071,7 +1089,7 @@ def p_reread(seed: int, table: pd.DataFrame) -> dict[str, Any]:
     return {
         "value": value,
         "pinned": pinned,
-        "holds": pinned is not None and abs(value - pinned) <= P_TOL,
+        "holds": pinned is not None and _close(value, pinned, TOL),
     }
 
 
@@ -1719,6 +1737,44 @@ _RD_FIELDS = (
 )
 
 
+def private_over_table12(table: pd.DataFrame, table12: pd.DataFrame) -> float:
+    """Section 11.3: weighted private in-frame 250+ firms (statuses 1-4, ONS
+    employment) / Table 12's 250+ enterprises of statuses 1-4."""
+
+    cells = table12[
+        table12["legal_status"].isin(UK_FIRM_MID_BAND_STATUSES)
+        & (table12["employment_band"] == "250+")
+    ]
+    return math.fsum(_w(table)[s_mask(table)]) / float(cells["enterprises"].sum())
+
+
+def t5ph_lines_reread(
+    ref: pd.DataFrame,
+    step: pd.DataFrame,
+    tax_ref: dict,
+    tax_step: dict,
+    take_ref: dict,
+    take_step: dict,
+    pay_by_size: Any,
+) -> dict[str, dict[str, Any]]:
+    """Section 11.3: T5-ph's line measures on T6's builds. A report, never
+    judged: T5-ph compared with T4a, so no pass or fail is carried over."""
+
+    lines = t5.t_lines(
+        t5.cut_ratios(ref, pay_by_size, "A"),
+        t5.cut_ratios(step, pay_by_size, "A"),
+        tax_ref,
+        tax_step,
+        take_ref,
+        take_step,
+    )
+    return {
+        name: {"ref": v["ref"], "step": v["step"]}
+        for name, v in lines.items()
+        if name != "passes"
+    }
+
+
 def range_rows(seed: Any, f: dict) -> list[dict[str, Any]]:
     rows = []
     for name, rng in FIGURE_RANGES.items():
@@ -1770,6 +1826,54 @@ def seeds_disagree(t_by_seed: dict[Any, dict]) -> list[str]:
 # --- P4 / section 9's loci and P6's construction ---------------------------------------
 
 
+def takeup_pool(
+    table: pd.DataFrame, takeup: Any
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Eligibility, the take-up size band and the weighted eligible count per
+    band, as the take-up draw reads them (claims from the rule)."""
+
+    rule = table.assign(**{CLAIMS: table[RULE_CLAIMS].to_numpy(bool)})
+    eligible = uk_firm_employment_allowance_eligible(rule)["eligible"]
+    edges = np.array(
+        [b.lower for b in uk_firm_employment_allowance_takeup_bands(takeup)],
+        dtype=np.float64,
+    )
+    band = (
+        np.searchsorted(edges, table[EMPLOYEES].to_numpy(np.float64), side="right") - 1
+    )
+    eligible = eligible & (band >= 0)
+    w = _w(table)
+    pool = np.array(
+        [math.fsum(w[eligible & (band == i)]) for i in range(len(edges))],
+        dtype=np.float64,
+    )
+    return eligible, band, pool
+
+
+def claims_locus(
+    ref: pd.DataFrame,
+    step: pd.DataFrame,
+    takeup: Any,
+    k: np.ndarray,
+    in_groups: np.ndarray,
+) -> np.ndarray:
+    """Section 9 row 11 as amended by A10."""
+
+    e_r, b_r, pool_r = takeup_pool(ref, takeup)
+    e_s, b_s, pool_s = takeup_pool(step, takeup)
+    moved = np.flatnonzero(pool_r != pool_s)
+    in_moved_band = (e_r & np.isin(b_r, moved)) | (e_s & np.isin(b_s, moved))
+    return k & (e_r | e_s) & (in_groups | in_moved_band)
+
+
+def rv_rounding(ref: pd.DataFrame, step: pd.DataFrame) -> np.ndarray:
+    """A11: rows whose rateable value differs by no more than rounding."""
+
+    a, b = ref[RV].to_numpy(np.float64), step[RV].to_numpy(np.float64)
+    gap = np.abs(b - a)
+    return (gap <= RV_ABS_TOL) | (gap <= RV_REL_TOL * np.maximum(np.abs(a), np.abs(b)))
+
+
 def locus_violations(
     ref: pd.DataFrame,
     step: pd.DataFrame,
@@ -1780,6 +1884,7 @@ def locus_violations(
     """Section 9's loci (P4 at the build; S7 at stage 0)."""
 
     d = {c: _differing_rows(ref, step, c) for c in ref.columns}
+    rows_differing = {c: int(d[c].sum()) for c in LISTED_COLUMNS}
     s = s_mask(ref)
     u = u_mask(ref)
     emp_r, emp_s = ref[EMPLOYMENT].to_numpy(), step[EMPLOYMENT].to_numpy()
@@ -1799,6 +1904,14 @@ def locus_violations(
     )
     england = ref["firm_in_england"].to_numpy(bool)
     rv_locus = england & ((emp_r >= lowest) | (emp_s >= lowest))
+    # A11: outside the locus only, a rounding difference counts as unchanged.
+    rounding = d[RV] & ~rv_locus & rv_rounding(ref, step)
+    rv_gap = np.abs(step[RV].to_numpy(np.float64) - ref[RV].to_numpy(np.float64))
+    a11 = {
+        "rows": int(rounding.sum()),
+        "largest difference (£)": float(rv_gap[rounding].max(initial=0.0)),
+    }
+    d[RV] = d[RV] & ~rounding
     allowed = {
         EMPLOYMENT: s,
         EMPLOYEES: s,
@@ -1810,7 +1923,7 @@ def locus_violations(
         SME: s | claimant_ref | claimant_step,
         RV: rv_locus,
         RD: rd_locus,
-        CLAIMS: k & ((n_r < 250) | (n_s < 250)) & in_groups,
+        CLAIMS: claims_locus(ref, step, sources["takeup"], k, in_groups),
     }
     outside = {c: int((d[c] & ~allowed[c]).sum()) for c in LISTED_COLUMNS}
     unlisted = {
@@ -1862,7 +1975,8 @@ def locus_violations(
         "outside": outside,
         "unlisted columns differing": unlisted,
         "exact": exact,
-        "rows differing": {c: int(d[c].sum()) for c in LISTED_COLUMNS},
+        "rows differing": rows_differing,
+        A11_FIELD: a11,
         "rows in locus": {c: int(allowed[c].sum()) for c in LISTED_COLUMNS},
     }
 
@@ -1887,7 +2001,13 @@ def construction_checks(
         items[name] = {"code": code, "holds": bool(holds), **detail}
 
     p = p_reread(seed, ref)
-    item("P re-read equals section 2 item 2", "S2", p["holds"], **p)
+    item(
+        "P re-read equals section 2 item 2 (A13)",
+        "S2",
+        p["holds"],
+        value=p["value"],
+        pinned=p["pinned"],
+    )
     after_a = public_remap(ref, sources["bpe"], rseed)
     new_emp = step[EMPLOYMENT].to_numpy(np.int64)
     top = s & (after_a >= 500)
@@ -2299,17 +2419,54 @@ def render_stage0(out: dict) -> str:
         lines.append(f"- construction (P6): {_jdump(s['construction (P6)'])}")
         lines.append(
             f"- loci: rows differing {s['loci (section 9)']['rows differing']}; "
-            f"rows in locus {s['loci (section 9)']['rows in locus']}"
+            f"rows in locus {s['loci (section 9)']['rows in locus']}; A11 "
+            f"{s['loci (section 9)'][A11_FIELD]}"
         )
     lines += ["", "## Unexpected (sealed)", ""]
     lines += [f"- {u}" for u in out["unexpected"]] or ["- none"]
     return "\n".join(lines) + "\n"
 
 
+def note_stop(notes: Path | None, mode: str, commit: str, stop: StopError) -> None:
+    """A14: a stop is kept in the notes; an earlier one is never overwritten."""
+
+    if notes is None or not notes.is_dir():
+        return
+    stamp = re.sub(r"[^0-9T]", "", utc_now())
+    path = notes / f"{STEM}-stop-{stop.code}-{stamp}.md"
+    n = 1
+    while path.exists():
+        n += 1
+        path = notes / f"{STEM}-stop-{stop.code}-{stamp}-{n}.md"
+    path.write_text(
+        f"# T6 stop {stop.code} ({mode})\n\n"
+        f"- status: {not_run_text(stop.code)}\n"
+        f"- commit {commit}; written {utc_now()}\n"
+        f"- {BASE_LABEL}\n- {IN_SAMPLE_LABEL}\n\n{stop}\n"
+    )
+
+
+def seal_refusal(args: argparse.Namespace) -> str | None:
+    """A14: one seal, of the three pre-registered seeds, never overwritten."""
+
+    if sorted(args.seeds) != sorted(SEEDS):
+        return f"stage 0 seals seeds {list(SEEDS)} together, not {args.seeds}"
+    if args.notes is None or not args.notes.is_dir():
+        return f"no notes folder at {args.notes}: the seal and stops are kept there"
+    for path in (args.out / "expected.json", args.notes / f"{STEM}-expected.json"):
+        if path.exists():
+            return f"a seal exists at {path}; it is never overwritten"
+    return None
+
+
 def run_stage0(args: argparse.Namespace) -> int:
     clean, dirty, commit = clean_tree()
     if not clean:
         print(f"refused: uncommitted changes:\n{dirty}", file=sys.stderr)
+        return 2
+    refusal = seal_refusal(args)
+    if refusal is not None:
+        print(f"refused: {refusal}", file=sys.stderr)
         return 2
     rule7 = r7()
     if not rule7["holds"]:
@@ -2341,6 +2498,7 @@ def run_stage0(args: argparse.Namespace) -> int:
             )
             progress(f"stage 0 seed {seed}: {time.time() - t0:.1f} s")
     except StopError as stop:
+        note_stop(args.notes, "stage 0", commit, stop)
         print(f"stop {stop}")
         print(f"status: {not_run_text(stop.code)}")
         print(f"- {IN_SAMPLE_LABEL}")
@@ -2379,13 +2537,12 @@ def run_stage0(args: argparse.Namespace) -> int:
     text = (
         render_stage0(out) + f"\nexpected.json sha256 {sha}, written {out['written']}\n"
     )
-    if args.notes is not None and args.notes.is_dir():
-        shutil.copyfile(path, args.notes / f"{STEM}-expected.json")
-        for entry in per_row.values():
-            shutil.copyfile(
-                args.out / entry["file"], args.notes / f"{STEM}-{entry['file']}"
-            )
-        (args.notes / f"{STEM}-stage0.md").write_text(text)
+    shutil.copyfile(path, args.notes / f"{STEM}-expected.json")
+    for entry in per_row.values():
+        shutil.copyfile(
+            args.out / entry["file"], args.notes / f"{STEM}-{entry['file']}"
+        )
+    (args.notes / f"{STEM}-stage0.md").write_text(text)
     print(text)
     return 0
 
@@ -2472,6 +2629,12 @@ def run_reproduce(args: argparse.Namespace) -> int:
         if code is None
         else f"stop {code}: T6 would not run"
     )
+    if code is not None:
+        detail = out.get("stop") or {
+            s: v.get("stop") or v["reproduction"]["failing"]
+            for s, v in out["seeds"].items()
+        }
+        note_stop(args.notes, "reproduce only", commit, StopError(code, str(detail)))
     text = render_reproduce(out)
     if args.out is not None:
         args.out.mkdir(parents=True, exist_ok=True)
@@ -2481,6 +2644,25 @@ def run_reproduce(args: argparse.Namespace) -> int:
         (args.out / "reproduce.md").write_text(text)
     print(text)
     return 0 if code is None else 2
+
+
+# --- A15: the commit --------------------------------------------------------------------
+
+
+def commit_check(sealed: str | None, head: str, git_fn=None) -> dict[str, Any]:
+    """A15: ``head`` is stage 0's commit, or differs from it only in the
+    changelog fragment and the plan paragraph."""
+
+    run = git_fn or git
+    if not sealed:
+        return {"holds": False, "sealed": sealed, "head": head, "changed": None}
+    changed = [] if sealed == head else run("diff", "--name-only", sealed, head).split()
+    return {
+        "holds": set(changed) <= {CHANGELOG, PLAN},
+        "sealed": sealed,
+        "head": head,
+        "changed": changed,
+    }
 
 
 # --- builds (section 8) ----------------------------------------------------------------
@@ -2792,16 +2974,21 @@ def p11(builds: Path, t5ph_builds: Path, notes: Path | None, out: dict) -> dict:
         entry: dict[str, Any] = {"doubles": doubles.get(seed)}
         if not step_check.exists() or "missing" in (doubles.get(seed) or {}):
             entry["missing"] = True
-            entry["holds"] = None
+            entry["holds"] = False
             per_seed[seed] = entry
             continue
         diff = t5._column_diff(step_check)
+        moved = sorted(
+            c for c, n in out["figures"][seed]["rows differing"].items() if n
+        )
         entry["column diff"] = (
-            "by hand (parent): the check wrote no *columns_changed*.json"
+            "missing: the check wrote no *columns_changed*.json"
             if diff is None
             else {
                 "columns": diff,
                 "unlisted": [c for c in diff if c not in LISTED_COLUMNS],
+                "equals section 9's columns that moved": diff == moved,
+                "section 9's columns that moved": moved,
             }
         )
         must: dict[str, Any] = {}
@@ -2832,20 +3019,19 @@ def p11(builds: Path, t5ph_builds: Path, notes: Path | None, out: dict) -> dict:
         entry["compare.md kept"] = (step_check / "compare.md").exists()
         d = doubles[seed]
         entry["above 1e-6 (unexpected)"] = d.get("above_1e-6")
-        entry["column diff by hand"] = diff is None
         entry["holds"] = (
             bool(d["holds"])
-            and (diff is None or not entry["column diff"]["unlisted"])
+            and diff == moved
             and all(must.values())
             and entry["compare.md kept"]
         )
         per_seed[seed] = entry
-    machine = [e["holds"] for e in per_seed.values() if e.get("holds") is not None]
+    machine = [bool(e["holds"]) for e in per_seed.values()]
     return {
         "summary (t6-check/SUMMARY.md)": summary,
         "seeds": per_seed,
-        "holds": summary["holds"] and all(machine),
-        "machine checks present": bool(machine),
+        "holds": bool(summary["holds"] and machine and all(machine)),
+        "machine checks present": not any(e.get("missing") for e in per_seed.values()),
     }
 
 
@@ -2891,6 +3077,7 @@ def render(out: dict) -> str:
         "## Conditions",
         "",
         f"- R7: {out['R7']['holds']}",
+        f"- A15 (commit): {_jdump(out.get('A15'))}",
     ]
     if not out["R7"]["holds"]:
         lines.append(f"  - {j(out['R7'])}")
@@ -3030,6 +3217,12 @@ def run_report(args: argparse.Namespace, build: bool) -> int:
     expected = json.loads(expected_path.read_text())
     notes_copy = args.notes / f"{STEM}-expected.json" if args.notes else None
     notes_sha = sha256_file(notes_copy) if notes_copy and notes_copy.is_file() else None
+    out["A15"] = commit_check(expected.get("commit"), commit)
+    if not out["A15"]["holds"]:
+        print(
+            f"refused: the commit is not stage 0's (A15): {out['A15']}", file=sys.stderr
+        )
+        return 2
     out["stage 0 unexpected"] = list(expected.get("unexpected", []))
     expected_meta = {"sha256": expected_sha, "time": expected["written"]}
     provenance_path = builds / "report" / "provenance.json"
@@ -3042,6 +3235,13 @@ def run_report(args: argparse.Namespace, build: bool) -> int:
             print("refused: no provenance.json", file=sys.stderr)
             return 2
         provenance = json.loads(provenance_path.read_text())
+        built = commit_check(expected.get("commit"), str(provenance.get("commit")))
+        if not built["holds"]:
+            print(
+                f"refused: the builds' commit is not stage 0's (A15): {built}",
+                file=sys.stderr,
+            )
+            return 2
     out["provenance"] = provenance
     recorded_sha = provenance.get("expected.json", {}).get("sha256")
 
@@ -3240,6 +3440,18 @@ def run_report(args: argparse.Namespace, build: bool) -> int:
         )
         rows_out = range_rows(seed, f)
         stated = f.pop("_stated")
+        stated["private 250+ / Table 12 (ref, step)"] = [
+            private_over_table12(t, top_band_inputs["table12"]) for t in (ref, step)
+        ]
+        stated["T5-ph's lines re-read (report only, never judged)"] = t5ph_lines_reread(
+            ref,
+            step,
+            run["tax_ref"],
+            run["tax_step"],
+            r_receipt[TAKEUP],
+            s_receipt[TAKEUP],
+            sources["pay_by_size"],
+        )
         f["rows differing"] = run["loci"]["rows differing"]
         f["rows in locus"] = run["loci"]["rows in locus"]
         out["figures"][seed] = f
