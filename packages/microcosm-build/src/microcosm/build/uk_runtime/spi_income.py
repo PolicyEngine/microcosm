@@ -1797,6 +1797,7 @@ def impute_uk_spi_income_support(
     recipient_sources = record_source_households(
         lineage_tables, "person", stage="The SPI income stage"
     )[recipient_rows]
+    recipient_counted = record_clone_zero_rows(lineage_tables, "person")[recipient_rows]
     transport = cross_fit_transport(
         fit_reference,
         training_predictors=reference_predictors,
@@ -1824,7 +1825,7 @@ def impute_uk_spi_income_support(
             recipient_identities,
         ),
         sources=recipient_sources,
-        counted=record_clone_zero_rows(lineage_tables, "person")[recipient_rows],
+        counted=recipient_counted,
     )
     # The tape forest reads a located sign uniform as the reference's gate
     # wrote it only when both gates order the same classes (microcosm#840): a
@@ -1872,6 +1873,7 @@ def impute_uk_spi_income_support(
             eligible=~recipient_band_carrier,
             seed=seed,
             rule=dominant_draw_rule,
+            counted=recipient_counted,
         )
     # Nothing draws from the stage-1 forests again, so they are freed before
     # stage 2 is fitted.

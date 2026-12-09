@@ -935,9 +935,9 @@ def test_clone_zero_draws_again_as_a_one_clone_frame_does() -> None:
     _plant(draws, quantiles, (clones == 0) & (sources == 3))
     _plant(draws, quantiles, (clones == 2) & (sources == 9))
 
-    full, _, _ = _run(*frame)
     zero = clones == 0
-    one, _, _ = _run(
+    full, full_receipt, _ = _run(*frame, counted=zero)
+    one, one_receipt, _ = _run(
         draws.loc[zero],
         {target: values[zero] for target, values in quantiles.items()},
         {target: values[zero] for target, values in signs.items()},
@@ -950,6 +950,47 @@ def test_clone_zero_draws_again_as_a_one_clone_frame_does() -> None:
 
     pd.testing.assert_frame_equal(full.loc[zero], one)
     assert not full.loc[zero].equals(draws.loc[zero])
+    # The receipt reads clone 0's copies, so it is the one-clone frame's
+    # (microcosm#1815).
+    assert full_receipt == one_receipt
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_clone_zeros_draws_and_receipt_are_a_one_clone_frames(seed: int) -> None:
+    """Clone 0 of a K-clone frame, whatever the later clones draw, draws as a
+    one-clone frame of its rows does, and its receipt, which reads clone 0's
+    copies, is that frame's (microcosm#1815)."""
+
+    rng = np.random.default_rng(seed)
+    n_clones = int(rng.integers(2, 5))
+    frame = _dominance_frame(
+        n_sources=int(rng.integers(25, 60)),
+        n_clones=n_clones,
+        adults=int(rng.integers(1, 3)),
+        seed=seed,
+    )
+    draws, quantiles, signs, identities, weights, sources, clones = frame
+    # Heavy tails at every uniform: some copies dominate by chance.
+    for target in transport.identity_targets():
+        quantiles[target] = rng.uniform(0.0, 1.0, len(draws))
+        draws[target] = _heavy(quantiles[target])
+    eligible = rng.uniform(size=len(draws)) > 0.1
+    zero = clones == 0
+
+    full, full_receipt, _ = _run(*frame, eligible=eligible, counted=zero)
+    one, one_receipt, _ = _run(
+        draws.loc[zero],
+        {target: values[zero] for target, values in quantiles.items()},
+        {target: values[zero] for target, values in signs.items()},
+        identities[zero],
+        weights[zero] * n_clones,
+        sources[zero],
+        clones[zero],
+        eligible=eligible[zero],
+    )
+
+    pd.testing.assert_frame_equal(full.loc[zero], one)
+    assert full_receipt == one_receipt
 
 
 def test_a_copy_still_dominant_after_the_last_try_keeps_its_best_draw() -> None:

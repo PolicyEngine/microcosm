@@ -731,6 +731,7 @@ def redraw_dominant_identity_draws(
     eligible: np.ndarray,
     seed: int,
     rule: SPIDominantDrawRule,
+    counted: np.ndarray | None = None,
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
     """Draw again the identity leaves of copies that dominate their clone.
 
@@ -761,10 +762,13 @@ def redraw_dominant_identity_draws(
     clone 0 of a K-clone frame draws as a one-clone frame does
     (microcosm#931).
 
-    The receipt counts the copies drawn again, and the copies that still
-    dominate their clone after the rule, in distinct source households,
-    rounded as every receipt count is,
-    and names the leaves that made a copy dominant: no share, value or id.
+    The receipt reads the copies of the ``counted`` recipients alone
+    (geographic clone 0's, every recipient when omitted), so clone 0's
+    receipt of a K-clone frame is a one-clone frame's (microcosm#1815): the
+    tries those copies took, the leaves that made one of them dominant, and
+    the copies drawn again and those that still dominate their clone after
+    the rule, in distinct source households, rounded as every receipt count
+    is. No share, value or id.
     """
 
     columns = list(draws.columns)
@@ -776,6 +780,11 @@ def redraw_dominant_identity_draws(
         "sources": np.asarray(sources),
         "clones": np.asarray(clones),
         "eligible": np.asarray(eligible, dtype=bool),
+        "counted": (
+            np.ones(n, dtype=bool)
+            if counted is None
+            else np.asarray(counted, dtype=bool)
+        ),
     }
     for name, values in arrays.items():
         if values.shape != (n,):
@@ -798,6 +807,13 @@ def redraw_dominant_identity_draws(
     group_clone, _ = pd.factorize(np.asarray(keys.get_level_values(0)))
     group_source = np.asarray(keys.get_level_values(1))
     n_groups = len(keys)
+    # A copy is counted where any of its recipients is (microcosm#1815).
+    group_counted = (
+        np.bincount(
+            group, weights=arrays["counted"].astype(np.float64), minlength=n_groups
+        )
+        > 0.0
+    )
     n_clones = int(group_clone.max()) + 1 if n_groups else 0
 
     def largest_shares(values: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
@@ -847,7 +863,14 @@ def redraw_dominant_identity_draws(
         if not dominant.any():
             break
         keep_if_best(dominant)
-        dominant_leaves.update(targets[index] for index in np.unique(leaves[dominant]))
+        # The receipt reads the counted copies alone, so it reads as a
+        # one-clone frame's at every clone count (microcosm#1815).
+        counted_dominant = dominant & group_counted
+        dominant_leaves.update(
+            targets[index] for index in np.unique(leaves[counted_dominant])
+        )
+        if counted_dominant.any():
+            tries_used = attempt
         drawn_again |= dominant
         rows = dominant[group] & eligible
         new_quantiles = {
@@ -874,7 +897,6 @@ def redraw_dominant_identity_draws(
                 "each row it draws again."
             )
         values.iloc[np.flatnonzero(rows)] = redrawn.to_numpy(dtype=np.float64)
-        tries_used = attempt
         shares, leaves = largest_shares(values)
         keep_if_best(dominant)
     still_dominant = shares > rule.maximum_copy_share
@@ -895,10 +917,12 @@ def redraw_dominant_identity_draws(
         "leaves": list(targets),
         "dominant_leaves": [target for target in targets if target in dominant_leaves],
         "source_households_drawn_again": rounded_count(
-            pd.unique(group_source[drawn_again]).size
+            pd.unique(group_source[drawn_again & group_counted]).size
         ),
         "source_households_still_dominant": rounded_count(
-            pd.unique(group_source[shares > rule.maximum_copy_share]).size
+            pd.unique(
+                group_source[(shares > rule.maximum_copy_share) & group_counted]
+            ).size
         ),
     }
     return values, receipt

@@ -2103,9 +2103,13 @@ def test_the_dominant_draw_rule_reads_each_recipients_clone_and_true_source(
     pd.testing.assert_frame_equal(with_rule.person, without.person)
     # Every clone's recipients copy the same true source households, and no
     # reserved band carrier is on this frame.
-    for name in ("identities", "weights", "sources", "clones", "eligible"):
+    for name in ("identities", "weights", "sources", "clones", "eligible", "counted"):
         assert len(kwargs[name]) == len(draws)
     clones = np.asarray(kwargs["clones"])
+    # The receipt reads clone 0's recipients (microcosm#1815).
+    np.testing.assert_array_equal(
+        np.asarray(kwargs["counted"], dtype=bool), clones == 0
+    )
     sources = np.asarray(kwargs["sources"])
     assert sorted(set(clones.tolist())) == [0, 1, 2]
     for k in (1, 2):
