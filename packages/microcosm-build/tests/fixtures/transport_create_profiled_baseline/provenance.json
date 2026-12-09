@@ -1,0 +1,49 @@
+{
+  "base_commit": "c32b2aae16ebf1c54651f22b2089788736b7dcb0",
+  "capture_command": "python -m test_support.microcosm_build.transport_create_profiled_baseline packages/microcosm-build/tests/fixtures/transport_create_profiled_baseline",
+  "capture_module": "test_support/microcosm_build/transport_create_profiled_baseline.py",
+  "capture_module_sha256": "24883f00188f64633f7469c116850ce895c8349984e54634974d54fcfeccc0d1",
+  "captured": "2026-12-09",
+  "encoding": "Each file holds the canonical JSON bytes of one pair's CREATE frame and receipt with three values written as tokens: the lineage column's name as @lineage-column@, restored from the constant in microcosm.frame.concepts that defines it, and the record's donor_sha256 and document_sha256 as @donor-sha256@ and @document-sha256@. The toy donor's HDF5 bytes differ between writes, so a test restores those two from its own run's donor file and profile document text. files digests the bytes on disk; lineage_restored_sha256 digests them with only the lineage name restored.",
+  "environment": {
+    "numpy": "2.4.6",
+    "pandas": "3.0.3",
+    "pyarrow": "25.0.0",
+    "python": "3.14.7",
+    "tables": "3.11.1"
+  },
+  "files": {
+    "create1_profile1.json": "9872ba9868c2340ebb462423352ed604ef2d2fc0c0db88551b6560ab873f939b",
+    "create1_profile2.json": "416ceadb19f75205569b1e38f936bf1f33198376700e76cec3e74592819e6854",
+    "create2_profile1.json": "79193a8705110de98efff371222b395706b042e34374ddf30d218b4937176e89",
+    "create2_profile2.json": "da105ca66dec6f7bc7ba5ab4f22a11a6587ab7d9b32344ff00e4a3bee750cd14"
+  },
+  "kind": "transport_create_profiled_baseline",
+  "lineage_restored_sha256": {
+    "create1_profile1.json": "f692c6174647f40ad46b50a34dd829468061b11f989e4e7d83be59989af80f61",
+    "create1_profile2.json": "52213c253d4e33356815cfbb669ad8bec8b58b45c4c8353a1b4e7fe6af3f7dad",
+    "create2_profile1.json": "b56ccad23153d69c8ce69e922bd45d4b9a6dce3f90de0f06fa3d10d3c61f7035",
+    "create2_profile2.json": "0a4e714b334bcda9a62b7799d9c0909a7926fd6173d8bdeaad0ceeee8fc98f1f"
+  },
+  "pairs": {
+    "create1_profile1.json": {
+      "donor_profile_version": 1,
+      "kernel": "transport.create@1"
+    },
+    "create1_profile2.json": {
+      "donor_profile_version": 2,
+      "kernel": "transport.create@1"
+    },
+    "create2_profile1.json": {
+      "donor_profile_version": 1,
+      "kernel": "transport.create@2"
+    },
+    "create2_profile2.json": {
+      "donor_profile_version": 2,
+      "kernel": "transport.create@2"
+    }
+  },
+  "reproduction": "The capture module with this SHA-256, run at the base commit, writes every file listed here byte for byte. After donor-profile version 3 lands, versions 1 and 2 must still give these bytes.",
+  "schema_version": 1,
+  "scope": "Each file holds the canonical bytes of transport.create's frame and receipt, whose donor_profile entry is the profile's record, for one (CREATE kernel, donor-profile version) pair on the six-person synthetic toy donor. The version 1 pairs read the donor with the profile answers; the version 2 pairs read the same donor plus the school column. Every pair selects rented_public_authority, read_false and tenure_wins; version 2 adds the three school-enrollment choices. No file holds real donor data."
+}

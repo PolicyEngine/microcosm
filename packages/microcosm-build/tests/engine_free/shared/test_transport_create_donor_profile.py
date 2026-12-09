@@ -5,7 +5,10 @@ a profile: with no profile set, CREATE's frame and receipt and the donor
 codec's frame keep those exact canonical bytes on the toy donors and the
 composed toy graphs. With a profile, CREATE stages the profile's concepts,
 records them in its receipt, and equals each oracle reading the donor through
-the same parsed profile. Synthetic donors only.
+the same parsed profile. A second frozen baseline, captured before a donor
+profile version 3 existed, holds CREATE's frame and receipt under profile
+versions 1 and 2 with both CREATE versions, and each run must keep those bytes.
+Synthetic donors only.
 """
 
 from __future__ import annotations
@@ -52,6 +55,14 @@ from test_support.microcosm_build.transport_create_baseline import (
     run_create,
     scenario_bytes,
 )
+from test_support.microcosm_build.transport_create_profiled_baseline import (
+    PAIRS as PROFILED_PAIRS,
+)
+from test_support.microcosm_build.transport_create_profiled_baseline import (
+    decode,
+    lineage_values,
+    pair_run,
+)
 from test_support.microcosm_build.transport_graph import canonical_text
 from test_support.microcosm_build.transport_population import (
     ENTITIES,
@@ -70,6 +81,10 @@ from test_support.paths import paths_for
 
 BASELINE = paths_for("microcosm-build").tests / "fixtures/transport_create_baseline"
 BASE_COMMIT = "7ff5a26bc203c91a6f259d6efb62001aec0405a0"
+PROFILED_BASELINE = (
+    paths_for("microcosm-build").tests / "fixtures/transport_create_profiled_baseline"
+)
+PROFILED_BASE_COMMIT = "c32b2aae16ebf1c54651f22b2089788736b7dcb0"
 CHOICES = {
     "assisted_renter_tenure": "rented_public_authority",
     "blank_full_time_study": "read_false",
@@ -154,6 +169,72 @@ def test_the_frozen_baseline_names_its_base_commit_and_file_digests():
     for name, value in provenance["files"].items():
         assert sha256((BASELINE / name).read_bytes()).hexdigest() == value
     assert {path.name for path in BASELINE.iterdir()} == {
+        "provenance.json",
+        *provenance["files"],
+    }
+
+
+# --- The frozen profiled baseline: donor-profile versions 1 and 2 ------------
+
+
+def _parts(document: dict) -> dict:
+    receipt = document["create"]["receipt"]
+    return {
+        "kernel": document["create"]["kernel"],
+        "frame": document["create"]["frame"],
+        "receipt": {k: v for k, v in receipt.items() if k != "donor_profile"},
+        "donor_profile": receipt["donor_profile"],
+    }
+
+
+@pytest.mark.parametrize("pair", tuple(PROFILED_PAIRS))
+def test_a_profiled_create_keeps_the_frozen_version_1_and_2_bytes(tmp_path, pair):
+    """Each CREATE version, with each donor-profile version, keeps the frame
+    and receipt bytes captured at the base commit, before a version 3 existed,
+    and its record carries no ``payer_zeros`` entry. The toy donor's HDF5
+    bytes change with every write, so the record's donor and document digests
+    are frozen as tokens and put back from this run's own donor file and
+    document text; every other byte is compared as captured."""
+    actual, values = pair_run(tmp_path, pair)
+    expected = decode((PROFILED_BASELINE / f"{pair}.json").read_bytes(), values)
+    frozen, now = _parts(json.loads(expected)), _parts(json.loads(actual))
+    if actual != expected:
+        differ = [
+            part
+            for part in frozen
+            if canonical_json(frozen[part]) != canonical_json(now[part])
+        ]
+        pytest.fail(f"{pair}: {differ} differ from the frozen profiled bytes.")
+    kernel, version = PROFILED_PAIRS[pair]
+    record = now["donor_profile"]
+    assert now["kernel"] == kernel
+    assert (record["profile"], record["version"]) == ("populace-us-cps-asec", version)
+    assert "payer_zeros" not in record
+
+
+def test_the_frozen_profiled_baseline_names_its_base_commit_and_file_digests():
+    provenance = json.loads((PROFILED_BASELINE / "provenance.json").read_text())
+    assert provenance["kind"] == "transport_create_profiled_baseline"
+    assert provenance["base_commit"] == PROFILED_BASE_COMMIT
+    # As for the no-profile baseline: an edit to the capture module must show
+    # again that it reproduces the files at the base commit.
+    capture = paths_for("microcosm-build").repository / provenance["capture_module"]
+    recorded = provenance["capture_module_sha256"]
+    assert sha256(capture.read_bytes()).hexdigest() == recorded
+    assert provenance["pairs"] == {
+        f"{name}.json": {"kernel": kernel, "donor_profile_version": version}
+        for name, (kernel, version) in PROFILED_PAIRS.items()
+    }
+    assert set(provenance["files"]) == set(provenance["pairs"])
+    assert set(provenance["lineage_restored_sha256"]) == set(provenance["pairs"])
+    for name, value in provenance["files"].items():
+        stored = (PROFILED_BASELINE / name).read_bytes()
+        assert sha256(stored).hexdigest() == value
+        # The bytes with the lineage column's name put back are pinned too, so
+        # the substitution cannot hide a change in the name it restores.
+        restored = sha256(decode(stored, lineage_values())).hexdigest()
+        assert restored == provenance["lineage_restored_sha256"][name]
+    assert {path.name for path in PROFILED_BASELINE.iterdir()} == {
         "provenance.json",
         *provenance["files"],
     }
