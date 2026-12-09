@@ -385,7 +385,7 @@ bash tools/route_a/route_a.sh --certify
   `evidence` with `ROUTE_A_EVIDENCE_FAILURE_OWNERS` for any failure the
   standing register does not own.
 - On the same `RUN_ROOT`, the driver skips the accepted stages, does not hash
-  the raw inputs again, and runs `tools/certify_us_national_build.py` on the
+  the raw inputs again, and runs `tools/certify_build.py` on the
   build. Certification runs the post-export checks (the reform-coverage smoke,
   reform validation, demographics) on the written H5, scores the build against
   the national release's current build

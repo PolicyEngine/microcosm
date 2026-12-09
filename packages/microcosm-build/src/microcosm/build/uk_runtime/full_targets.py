@@ -89,7 +89,7 @@ def load_uk_local_chronicle_pin() -> dict[str, Any]:
 #: While this set is the calibration year alone, the full build compiles one
 #: period and is fail-closed there, so its unsupported report at the gated
 #: period is always empty and the "recorded, not fatal" path below does not
-#: fire. The release-cut producer (tools/certify_uk_release_cut.py) compiles
+#: fire. The release-cut producer (uk_runtime.release_cut_certifier) compiles
 #: the same period without refusing, hands the report to the parity gates and
 #: reuses the registry as the calibration reference. So the two producers
 #: treat an unresolved calibration-year reference differently: this one
@@ -210,7 +210,7 @@ def load_uk_full_target_inputs(
     crosswalk = load_uk_local_area_crosswalk()
     # The calibration year is fail-closed. The historical validation periods
     # keep whatever the pinned feed still compiles, as the release-cut producer
-    # does (tools/certify_uk_release_cut.py keeps ``compilation.registry`` for
+    # does (uk_runtime.release_cut_certifier keeps ``compilation.registry`` for
     # every parity period): the references the feed no longer carries are
     # recorded below instead of blocking the build.
     national_registries = {}

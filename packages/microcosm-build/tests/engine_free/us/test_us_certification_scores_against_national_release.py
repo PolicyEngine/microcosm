@@ -139,6 +139,11 @@ def test_the_comparison_is_checked_first_and_scored_after_every_check(
     ):
         assert source.index(check) < source.index(score), check
     assert source.index(score) < source.index("_build_manifests(")
+    # The certification record names the comparison, so it is written after
+    # scoring (tracker task 7b · 6).
+    assert source.index(score) < source.index(
+        "certification.write_release_certification("
+    )
     for name in (
         "_prepare_certification_comparison",
         "_score_against_comparison_build",
@@ -400,7 +405,7 @@ def _matching_scorecard(**changes) -> dict:
     )
 
 
-def test_the_scorecard_is_kept_reused_and_recorded_in_both_manifests(
+def test_the_scorecard_is_kept_reused_and_named_in_the_certification_record(
     builder, tmp_path: Path, monkeypatch
 ) -> None:
     record = _record(tmp_path, facts=b"facts", crosswalk=b"crosswalk")
@@ -456,9 +461,23 @@ def test_the_scorecard_is_kept_reused_and_recorded_in_both_manifests(
         },
         "summary": SCORECARD_SUMMARY,
     }
-    # The certification block both manifests carry records it.
+    # The certification record names the build compared with and the
+    # scorecard in the release folder (tracker task 7b · 6).
     certification.comparison = block
-    assert certification.manifest_block(record)["comparison"] == block
+    recorded = certification.release_certification(
+        SimpleNamespace(commit=record.commit, file_sha256="9" * 64),
+        dataset_path=record.artifact_root / DATASET_FILENAME,
+        dataset_sha256=sha256_of(CERTIFIED_BYTES),
+    )
+    assert recorded["comparison"] == {
+        "reference": _comparison_build(builder).record(),
+        "report": {
+            "filename": "us_certification_comparison.json",
+            "sha256": hashlib.sha256(copied.read_bytes()).hexdigest(),
+        },
+    }
+    # Its US part keeps the losses and counts of the scorecard.
+    assert recorded["us"].get("comparison_summary") == SCORECARD_SUMMARY
     # The release directory's copy is cleared on a rerun; the kept one is not.
     assert "us_certification_comparison.json" in builder.US_CERTIFICATION_OUTPUT_FILES
 

@@ -19,7 +19,7 @@ certified (see "Sample mode").
 
 `route_a.sh --certify` (or `ROUTE_A_CERTIFY=1`) on the same `RUN_ROOT` skips
 the accepted stages and certifies that build with
-`tools/certify_us_national_build.py`, which runs the release's post-export
+`tools/certify_build.py`, which runs the release's post-export
 checks on the written H5 and writes the manifests publication requires.
 `ROUTE_A_CERTIFY_TIER` chooses the tier: `certified` (the default) certifies
 the build into `microcosm-us-2024-national`; `evidence` certifies it into
@@ -41,15 +41,15 @@ A build whose release gates fail still writes its H5 and its record and exits
 `--certify` ends with `ROUTE_A_BUILT.json` (`release_gates_failed: true`) and
 exit 3, and a run with `--certify` certifies it only at the evidence tier,
 refusing at the certified tier before the certify stage starts. Certifying at
-a later commit, which `tools/certify_us_national_build.py` allows when that
+a later commit, which `tools/certify_build.py` allows when that
 commit changes only tests and their helpers (the root `conftest.py`
 included), docs (`docs/`, `LICENSE`, and Markdown or reStructuredText outside
 the packages' sources), changelog fragments and the standing register, is
 done by hand from a checkout of that commit; the driver certifies in the
 build's own worktree.
 
-The driver, `supervise.py`, `sample_series.py`, `check_flags.py` and
-`with_hf_token.sh` live together here. The driver, supervisor and sampler
+The driver, `supervise.py`, `sample_series.py`, `check_flags.py`,
+`check_registry_pins.py` and `with_hf_token.sh` live together here. The driver, supervisor and sampler
 originated in the off-repository Route A tooling. The release and certify
 stages enable staging telemetry by default; `ROUTE_A_STAGING=0` restores
 `--no-staging` for both; when the build staged and its certification does not,
@@ -293,9 +293,114 @@ income-2022 archive `asecpub23csv.zip`, in every mode. The driver passes no
 path for it: the prefetch stage fills the fetcher's cache,
 `~/.cache/microcosm/cps/asec_2023/`, and the base checks the pin there.
 
-The driver writes each year and pin out. Its build-commit check refuses a
-commit whose `asec_sources.py` or `education_assistance_source.py` lacks one of
-them. `test_route_a_asec_pool.py` fails when the pooled years leave the
+The driver writes each year and pin out. Its build-commit check parses
+`ASEC_SOURCE_ARTIFACTS` in `asec_sources.py` and
+`ASEC_EDUCATION_ASSISTANCE_ARCHIVES` in `education_assistance_source.py` at
+the build commit with `check_registry_pins.py`, and refuses the commit unless
+each registry has one entry per pooled year pinning that year's digest. A
+digest left in a comment, under another year or outside the registry does not
+pass. The checker reads a registry only in the shapes those modules use (a
+dict of keyword `ENTRY(...)` calls keyed by literal years, or a comprehension
+keyed by each entry's `income_year`, optionally in `MappingProxyType` or
+`types.MappingProxyType`), and
+it trusts `ENTRY(income_year=Y, FIELD=X)` to store Y and X. It also refuses
+the statements it recognizes as able to change the registry: a module-level
+statement that rebinds it, a statement that reaches the module's name
+(`global`, `:=`, a star import), an augmented assignment to its bare name
+anywhere (in a class body it can read the module's registry and change it in
+place), and anywhere a store or `del` into an
+expression that names the registry, or a call whose callee names it, other
+than the five read methods on the registry's bare name and any method of the
+new dict `REGISTRY.copy()` returns (`REGISTRY.copy().popitem()` changes only
+that dict). Those exemptions hold only where the name is the module's
+registry: a name another scope binds may be any object, whose `copy` may
+return the registry itself (`def reset(REGISTRY): REGISTRY.copy().clear()`
+counts), and so may a class body's own read, which reads the body's namespace
+first: a metaclass may have filled it, or the body itself through `locals()`.
+A type parameter with the registry's name denies these exemptions
+everywhere. A decorator, a class's metaclass and a raised exception or cause
+are callees too, since Python calls them. A metaclass is the value of
+`metaclass=`, the last `'metaclass'` value of a `**` dict display with string
+keys, or all of any other `**` unpacking; a raise of a call whose callee does
+not name the registry (`raise ValueError(f"... {sorted(REGISTRY)}")`) counts
+only as that call. An attribute with the registry's name
+(`sys.modules[__name__].REGISTRY`) names it, and `len(REGISTRY)` does not,
+unless the `len` the call finds may be another: a scope the call looks `len`
+up in binds or deletes it (its own, an enclosing function's or the module's;
+`global len` in a function sends its lookups and bindings, and those of
+functions inside it that do not bind `len`, to the module's); the call runs
+in a class body's own scope, unless the body declares `global len`: that
+scope reads the body's namespace first, which the metaclass may have filled
+and the body itself may fill through `locals()`; the module stores or
+deletes an attribute named `len` on any object (`builtins.len = ...`, but
+also `notes.len = 3`; an annotation with no value stores nothing); a type
+parameter is named `len`, since the checker does not model type-parameter
+scopes; or the source names `__builtins__`, from which a function takes its
+builtins. The index of the item stored into or deleted goes to the target's
+`__setitem__` or `__delitem__` as an argument, and an augmented store first
+reads the item with `__getitem__`, so the checker trusts the index as any
+call's argument (`seen[REGISTRY[2025]] = 1` passes). It does not work out
+which expressions yield the registry, so a conditional, a view or an iterator
+built from it counts as the registry, and a method call on anything reached
+through it counts even when it only reads, such as
+`REGISTRY[2025].sha256.upper()`. A read of the registry that may run before
+the module binds it (an earlier top-level statement, a class body, decorator,
+default or annotation there, the registry's own value, or a target stored
+into before the registry's name, as in `seen[len(REGISTRY)] = REGISTRY =
+{...}`, but not a function's body) counts too, since importing the module may
+stop there. That check is a best effort: its walk is static, so it also
+counts a read Python may skip (in a branch that does not run, a `try` that
+catches `NameError`, a generator expression's body or a deferred
+annotation), which costs an edit. A name a function or comprehension binds
+for itself is another variable, and a class body's binding holds only once
+it runs; these stores and calls count in every scope. It trusts an entry's class: any use of an entry other than
+calling it (reading, iterating, comparing, formatting, an operator, a `with`
+statement, a class base, which runs `__mro_entries__`, or assigning it in a
+class body, which runs `__set_name__`) runs that class's methods, which the
+checker does not read (the pin modules' entry classes are frozen
+dataclasses). Its promise, within that trust and the limits below: a source
+it accepts, if it imports, runs with each pooled year resolving to the entry
+the source shows. Every exemption (the builtin `len`, the read methods, a
+bare copy's methods, the index stored into, an annotation with no value) is
+one Python cannot use to change the registry, except through code the
+checker trusts or does not follow as stated: the index goes to the target's
+`__setitem__` or `__delitem__`, and a namespace written through an object can
+put another object under a name. A
+refusal may be of code that changes
+nothing (`notes.len = 3`, a read-only method call through an entry), which
+costs an edit, never a wrong pin. Its docstring lists the forms it reads and
+what it does not follow: an alias; a name given as a string (`getattr`,
+`setattr`); a namespace written through an object rather than bound by a
+statement (`globals()`, `locals()`, `vars()`, a frame's `f_locals`, a trace
+function, a function rebuilt by `types.FunctionType` with globals of its
+own); `exec`; another module; a function that reads the
+registry and is called before the module binds it; and code Python hands the
+registry or an entry to as an argument, written or implicit: a call whose
+callee does not name the registry, the other operand of an operator or
+comparison (`REGISTRY == other` and `REGISTRY | other` call `other.__eq__`
+or `other.__ror__` with it, or with the dict behind a `MappingProxyType`), a
+container's `__contains__`, and a class pattern's `__instancecheck__`
+(`match REGISTRY: case Ready():`). The same limits hold for `len`: one
+rebound through a string or keyword name or written through a namespace
+(`globals()["len"] = f`, `setattr(builtins, "len", f)`,
+`vars(builtins).update(len=f)`, `locals().update(len=f)` at module level, a
+function rebuilt by `types.FunctionType` with its own globals), through `exec` or in
+another module is taken for the builtin. A change made any of these ways
+reaches the base, which compares each ASEC CLI digest with the registry's
+entry for its year when there is one and refuses an education-archive year
+its registry does not pin. It reads the
+blob's bytes as Python compiles them, so a byte-order mark and a coding line
+count. A registry problem exits 3. A syntax or encoding error under the
+running Python exits 4: a broken file, newer syntax, a NUL byte or an unknown
+encoding. A resource failure while compiling, such as a parser stack overflow,
+is a checker failure (exit 1). Those and any other failure block as "the
+check ... failed (exit N)" rather than as the commit's problem. When `git show`
+failed too, that message leaves git's error out, since a checker that stops
+before reading can make git fail on the closed pipe; a failed read with a
+checker exit of 0, 3 or 4 blocks as "could not read" with git's error.
+It runs under `PYTHON`, so it keeps to Python 3.9; a `PYTHON` at least as new
+as the pin modules' syntax tells a broken file from newer syntax.
+`test_route_a_asec_pool.py` fails when the pooled years leave the
 default pool or a pin leaves its registry, so the PR that pins a newer year
 moves Route A too. Builds through the November 2026 certified build pooled
 2022-2024. Each keeps the driver of its own commit, and main keeps their Modal
@@ -451,10 +556,10 @@ overnight chain is alive, unless `EARLY_START_AFTER_HEAVY=1` and its log records
 | `preflight-base` | Runs `preflight_us_release_gates.py` on that H5 and the pinned feed, with the configured new-lineage mode and optional export-mass reference. Accepts 0 (clean) or 2 (AT-RISK); `RELEASE_DESPITE_PREFLIGHT_FAIL=1` also accepts 1 here. |
 | `release-dry-run` | With `ROUTE_A_DRY_RUN=1`, the default, and before the release starts: runs `tools/dry_run_us_release_gates.py --release-config <run>/release-config.json`, which replays the release's base load, input stages and pre-solve gates and grades every data-dependent register at base weights, with the release stage's launcher. Accepts 0 (clean) or 2 (AT-RISK only); 1, a certain failure, stops the run before the release. It holds for the release settings it checked: `<run>/release-dry-run.key` is their digest without the build ID, recorded as the dry run starts, and other settings dry-run again, also when the dry run was finished by the supervisor of an earlier, stopped driver. |
 | `release` | Runs `build_us_fiscal_refresh_release.py --base-h5` with the feed, SSI basis, SCF extract and configured release arguments; its `--release-id` is the build ID. Accepts exit 0, or 3 for a build that failed its release gates once its H5 and record were written, and requires `<release-out>/build_record.json`. Staging telemetry is enabled for this stage. Without `--certify` the run ends here with `ROUTE_A_BUILT.json`. |
-| `certify` | With `--certify` only: runs `tools/certify_us_national_build.py <release-out>`, with `--evidence-release` (and `--evidence-failure-owners`) when `ROUTE_A_CERTIFY_TIER=evidence`; the commit check, before any stage and on every run, since each build is certified at its commit later, requires `tools/certify_us_national_build.py` and the certification parser at the build commit, declaring them. Certification stages where its build staged, in a run of its own, so with `ROUTE_A_STAGING=1` it gets the release stage's staging credential; with `ROUTE_A_STAGING=0` it runs as the release stage does, online without the HF credential variables, and with `--no-staging`. Requires exit 0 and `<release-out>/releases/<release>/release_manifest.json`, `<release>` being `microcosm-us-2024-national` or, at the evidence tier, `microcosm-us-2024-evidence`. |
+| `certify` | With `--certify` only: runs `tools/certify_build.py <release-out>`, with `--evidence-release` (and `--evidence-failure-owners`) when `ROUTE_A_CERTIFY_TIER=evidence`; the commit check, before any stage and on every run, since each build is certified at its commit later, requires `tools/certify_build.py` and the certification parser at the build commit, declaring them. A commit from before `tools/certify_build.py` existed is refused. Certification stages where its build staged, in a run of its own, so with `ROUTE_A_STAGING=1` it gets the release stage's staging credential; with `ROUTE_A_STAGING=0` it runs as the release stage does, online without the HF credential variables, and with `--no-staging`. Requires exit 0 and `<release-out>/releases/<release>/release_manifest.json`, `<release>` being `microcosm-us-2024-national` or, at the evidence tier, `microcosm-us-2024-evidence`. |
 | `probe-sample`, `probe` | With `--probe` only, on an accepted build: `tools/sample_us_export_households.py` draws a 5% household sample of the written H5 into `<run>/probe/subsample`, and `tools/probe_us_post_export.py` runs certification's post-export checks on it into `<run>/probe/report`, without the QRF tail and stored-input stages. A build that passed its gates is the probe's reference (its build directory). A failed build is none, nor is one whose certification found gates failing (`certification_failures.json`, counting only attempts on its own record), so their fit and target surface come from the record. Both require exit 0, and the run then stops. |
 | `preflight-release` | Repeats the release-gate preflight with the candidate's release manifest. Accepts 0 or 2. |
-| `publisher-preflight` | Runs `microcosm-publish-release-build --preflight-only` against the release directory certification placed the build in, `<release-out>/releases/<release>`, and the artifacts. Requires exit 0. The command checks the build with its release contract (the evidence contract for the evidence release), prints what it would publish, and starts no emitter. It takes no `--extra-file`: the command publishes every artifact the release manifest lists, including the two SCF education-debt fit tables of a release run with `--scf-education-debt` in `RELEASE_EXTRA_ARGS`. |
+| `publisher-preflight` | Runs `microcosm-publish-release-build --preflight-only` against the release directory certification placed the build in, `<release-out>/releases/<release>`, and the artifacts. Requires exit 0. The command checks the build with its release contract (the evidence contract for the evidence release), simulates a sample of the build in a throwaway `uv` environment with the build's model and policyengine-core versions (the stage passes the driver's `UV`, and the environment installs those packages from PyPI), prints what it would publish, and starts no emitter. It takes no `--extra-file`: the command publishes every artifact the release manifest lists, including the two SCF education-debt fit tables of a release run with `--scf-education-debt` in `RELEASE_EXTRA_ARGS`. |
 
 Both gate preflights and the publisher preflight remove the HF credential
 variables and Slack webhook variables, set `POPULACE_RELEASE_ENV=/dev/null` and
@@ -466,18 +571,25 @@ certification, with `ROUTE_A_BLOCKED.json` instead of `ROUTE_A_DONE.json`.
 
 The release stage compiles its targets in a pool of worker processes sized
 when compilation starts (see [the release build
-rule](../../docs/us-release-build-rule.md#target-compilation-in-the-worker-pool));
-`MICROCOSM_TARGET_COMPILATION_WORKERS` in `route_a.env` (a number of
-workers, or `serial`) overrides it, and the driver exports it. The stage's
+rule](../../docs/us-release-build-rule.md#target-compilation-in-the-worker-pool)),
+and runs each of its five population-wide input runs in a pool sized when
+the run starts ([the same rule](../../docs/us-release-build-rule.md#input-runs-in-the-worker-pool));
+`MICROCOSM_BUILD_ENGINE_WORKERS` in `route_a.env` (a number of workers, or
+`serial`) overrides both, and the driver exports it. The stage's
 110 GiB RSS cap counts the workers too. The formula keeps the release
 process's footprint when compilation starts, the base target columns it
 fills, 1 GiB for results waiting and the workers' caps within the memory
-budget, 75% of the machine's memory by default (96 GiB on the 128 GiB build
-Mac); on a machine over about 147 GiB, `MICROCOSM_MEMORY_BUDGET=100GiB`
-keeps that within the limit, as for certification below. A count set in the
+budget, and for an input run the release process's footprint when the run
+starts, 1 GiB for the run's results and the workers' caps. The budget is
+75% of the machine's memory by default (96 GiB on the 128 GiB build Mac);
+on a machine over about 147 GiB, `MICROCOSM_MEMORY_BUDGET=100GiB` keeps
+that within the limit, as for certification below. A count set in the
 variable is not held to the budget, with each worker capped at 6 GiB or
-more, so it can plan past it; no more workers start than units may run at
-once (10 at 2,000-household batches), whatever the count.
+more, so it can plan past it. Target compilation starts no more workers
+than units may run at once (10 at 2,000-household batches), whatever the
+count; an input run starts as many workers as the count, up to its number
+of household batches, so a count above what the budget fits can take an
+input run past the stage's 110 GiB cap.
 
 Every stage runs through the supervisor's admission check and limits:
 
@@ -495,15 +607,18 @@ Every stage runs through the supervisor's admission check and limits:
 | publisher preflight | 24 | 16 | 22 | 7200 | 14400 |
 
 The certify stage runs the post-export stages' baseline passes itself and
-their reform passes in a pool of worker processes sized from the machine;
-`MICROCOSM_POST_EXPORT_WORKERS` in `route_a.env` (a number of workers, or
-`serial`) overrides it, and the driver exports it. Each worker is planned
-for the build's recorded batch size: 6 GiB for the 2,000-household batches
-this config sets (`--maximum-microsim-batch-size 2000`), 8 GiB for larger
-ones. On a machine under 16 GiB, certification of such a build refuses to
-start without the variable. The stage's 110 GiB RSS cap counts the workers
-too, and the worker plan is not sized to it. The plan's peak is 6 GiB for
-the certifying process plus 6 GiB per worker (96 GiB for 15 workers on the
+their reform passes in a pool of worker processes, which the pooled-stage
+planner (`microcosm.build.pool_planner`) sizes from the machine and the
+per-stage cost model; `MICROCOSM_POST_EXPORT_WORKERS` in `route_a.env` (a
+number of workers, or `serial`) overrides it, and the driver exports it. The
+planner plans a measured peak 25% above it; until a certification measures pooled scoring,
+it plans 6 GiB for the certifying process and, per worker, 6 GiB for the
+2,000-household batches this config sets (`--maximum-microsim-batch-size
+2000`) and 8 GiB for larger ones. With those figures, on a machine under
+16 GiB certification of such a build refuses to start without the variable.
+The stage's 110 GiB RSS cap counts the workers too, and the worker plan is
+not sized to it. With those figures the plan's peak is 6 GiB for the
+certifying process plus 6 GiB per worker (96 GiB for 15 workers on the
 128 GiB build Mac; 16 workers plan 102 GiB, 17 plan 108 GiB). Each worker's
 cap, though, is (memory budget − 6 GiB) ÷ workers, at least 6 GiB, so the
 certifying process's 6 GiB and the workers' caps together come to the memory
@@ -511,7 +626,7 @@ budget, 75% of the machine's memory by default, whatever the worker count. On
 a machine over about 147 GiB the default is more than 110 GiB (144 GiB on a
 192 GiB machine); `MICROCOSM_MEMORY_BUDGET=100GiB` in `route_a.env` keeps it
 within the limit. Setting
-`MICROCOSM_POST_EXPORT_WORKERS` to 16 or fewer where the formula gives more
+`MICROCOSM_POST_EXPORT_WORKERS` to 16 or fewer where the planner gives more
 (about 144 GiB and 18 usable cores or more) keeps the plan at 102 GiB or
 less, leaving 8 GiB of the limit for what the plan does not count (17
 workers, at 108 GiB, would leave 2 GiB); workers that grow toward their caps
