@@ -2431,7 +2431,7 @@ def test_growth_compares_in_logs_on_both_targeting_branches(branch, scale, sprea
     predicted, given, actual = (math.log(level) - math.log(base) for level in levels)
     run = {"methods": (method,), "quantities": (quantity,)}
     if branch == "amount" and levels[1] / base < 2.0**-1022:
-        with pytest.raises(BackcastInputError, match="a float holds in full"):
+        with pytest.raises(BackcastInputError, match="above the least normal float"):
             _run(frame, inputs, actuals, **run)
         return
     if abs(given - actual) > SAME_SERIES_GROWTH_RTOL:
@@ -3649,6 +3649,34 @@ def test_a_long_double_column_is_read_exactly():
     with pytest.raises(BackcastInputError, match="which a float holds only as 1.0"):
         _float_values(wide, "benefit")
     assert _float_values(wide[:1], "benefit").tolist() == [1.0]
+    # The round-16 review's second finding: membership too. An allowed
+    # value the column holds exactly matches it, and a count filtered by
+    # it counts the one person who holds it.
+    assert Filter("x", values=(wide[1],)).mask(wide).tolist() == [False, True]
+    assert Filter("x", values=(1.0,)).mask(wide).tolist() == [True, False]
+    frame = _one_person(1.0)
+    two = Frame(
+        {
+            "person": pd.DataFrame(
+                {
+                    "person_id": np.arange(2, dtype="int64"),
+                    "person_household_id": np.arange(2, dtype="int64"),
+                    "x": wide,
+                }
+            ),
+            "household": pd.DataFrame({"household_id": np.arange(2, dtype="int64")}),
+        },
+        frame.schema,
+        {"household": Weights(values=np.array([1.0, 3.0]), kind=WeightKind.CALIBRATED)},
+    )
+    wide_count = Quantity(
+        "wide",
+        "synthetic",
+        "person",
+        (COUNT,),
+        filters=(Filter("x", values=(wide[1],)),),
+    )
+    assert measure_quantity(two, wide_count)[COUNT] == 3.0
 
 
 @pytest.mark.parametrize("branch", ["population", "amount"])
@@ -3794,6 +3822,14 @@ def test_bounds_allowed_values_and_kinds_are_read_as_given():
     assert type(kept.kind) is str and kept.kind == OUTTURN
     with pytest.raises(BackcastInputError, match="has kind"):
         actual(EqualsOutturn())
+    # The round-16 review's fifth finding: checked as its characters, so
+    # its own comparison cannot pass a kind it does not hold.
+    with pytest.raises(BackcastInputError, match="has kind"):
+        actual(AnyString("invalid_kind"))
+    _, inputs, _ = _small_case()
+    with pytest.raises(BackcastInputError, match="vintage must be one of"):
+        replace(inputs, vintage=AnyString("invalid_vintage"))
+    assert type(replace(inputs, vintage=AnyString(inputs.vintage)).vintage) is str
 
 
 def test_a_filtered_amount_sums_only_the_rows_the_filter_keeps():
@@ -3966,7 +4002,8 @@ def test_uniform_growth_refuses_factors_below_a_floats_normal_range():
     # check stands between it and weights scaled by a rounded subnormal.
     for per_capita in (False, True):
         with pytest.raises(
-            BackcastInputError, match="every weight by 3e-322.*a float holds in full"
+            BackcastInputError,
+            match="every weight by 3e-322.*above the least normal float",
         ):
             _run(
                 frame,
@@ -6160,3 +6197,272 @@ def test_backcast_arguments_hold_only_what_they_name():
         _run(frame, inputs, actuals, quantities=(OLD, "people_65_plus"))
     with pytest.raises(BackcastInputError, match="not an Actual"):
         ActualSet([*actuals, "people_65_plus"])
+
+
+def test_numbers_are_read_once_from_their_exact_values():
+    """The round-16 review's third finding. A value in a float's normal range
+    passed on its exact value alone, and its own conversion was trusted: a
+    number type converting 2 to 1 passed, and an actual changing from 1 to
+    it grew by 1 against an exact log growth of log 2. A value is now read
+    as the float of its exact value and refused when its own conversion
+    disagrees. A decimal whose exponent passes 400 either way is refused
+    without building its exact value, an integer of that many digits."""
+    from decimal import Decimal
+
+    from microcosm.calibrate.backcast import _as_float, _exact, _is_number
+
+    class Miscast(Fraction):
+        def __float__(self):
+            return 1.0
+
+    assert _exact(Miscast(2)) == 2
+    assert not _is_number(Miscast(2))
+    with pytest.raises(BackcastInputError, match="not a real number a float can hold"):
+        Actual(
+            OLD.name,
+            BASE,
+            "calendar_year",
+            {COUNT: Miscast(2)},
+            SOURCE,
+            series=SYNTHETIC,
+            kind=OUTTURN,
+        )
+    _, inputs, _ = _small_case()
+    with pytest.raises(BackcastInputError, match="Population totals must be real"):
+        replace(inputs, population={BASE: 1.0, TARGET: Miscast(2)})
+    miscast = replace(
+        inputs,
+        series=SeriesProjection(
+            totals={"benefit_total": {BASE: 1.0, TARGET: Miscast(2)}}
+        ),
+    )
+    with pytest.raises(BackcastInputError, match=f"Series 'benefit_total' in {TARGET}"):
+        miscast.require_years(BASE, TARGET)
+    for far in (Decimal("1e-999999999"), Decimal("1e999999999"), Decimal("-1e401")):
+        assert _exact(far) is None
+        assert _as_float(far) is None
+    assert _as_float(Decimal("1e-400")) is None
+    assert _as_float(Decimal("Infinity")) == math.inf
+    assert _as_float(Decimal("2.5")) == 2.5
+    stored = Actual(
+        OLD.name,
+        BASE,
+        "calendar_year",
+        {COUNT: Fraction(3, 2), AMOUNT: Decimal("4.5")},
+        SOURCE,
+        series=SYNTHETIC,
+        kind=OUTTURN,
+    )
+    assert dict(stored.values) == {COUNT: 1.5, AMOUNT: 4.5, AVERAGE: 3.0}
+    assert {type(value) for value in stored.values.values()} == {float}
+
+
+def test_an_actuals_average_is_decided_on_its_exact_quotient():
+    """The round-16 review's eighth finding. An amount of 2m(1 - 2**-54) and
+    a count of 2(1 + 2**-53), m the least normal float, each round to 2m and
+    2, whose quotient is m: accepted, though the exact quotient is below m.
+    The average is now the exact quotient rounded once, and decided on it."""
+    least = Fraction(2) ** -1022
+    with pytest.raises(BackcastInputError, match="amount per count"):
+        Actual(
+            OLD.name,
+            BASE,
+            "calendar_year",
+            {
+                AMOUNT: 2 * least * (1 - Fraction(2) ** -54),
+                COUNT: 2 * (1 + Fraction(2) ** -53),
+            },
+            SOURCE,
+            series=SYNTHETIC,
+            kind=OUTTURN,
+        )
+    third = Actual(
+        OLD.name,
+        BASE,
+        "calendar_year",
+        {AMOUNT: Fraction(1, 3), COUNT: 3},
+        SOURCE,
+        series=SYNTHETIC,
+        kind=OUTTURN,
+    )
+    assert third.values[AVERAGE] == float(Fraction(1, 9))
+
+
+def test_filters_read_sequences_as_given_and_order_only_real_numbers():
+    """The round-16 review's fourth and ninth findings. NumPy orders complex
+    numbers by their real part, so a complex128 column holding 1+1j passed a
+    bound of 1 while the same value boxed was refused; and a list mixing
+    2**53 + 1 with a float was read as floats, so 2**53 + 1 passed a bound
+    of 2**53. Bounds now order only real numbers, refusing other columns
+    by name, and a sequence is read element by element as given."""
+    from decimal import Decimal
+
+    assert Filter("x", high=2**53).mask([2**53 + 1, 0.0]).tolist() == [False, True]
+    assert Filter("x", values=(2**53,)).mask([2**53 + 1, float(2**53)]).tolist() == [
+        False,
+        True,
+    ]
+    assert Filter("x", low=1).mask(pd.Series([0, 2], dtype="Int64")).tolist() == [
+        False,
+        True,
+    ]
+    for column in (
+        np.array([1 + 1j, 2 + 0j]),
+        np.array([1, 2], dtype="timedelta64[D]"),
+    ):
+        for condition in (Filter("x", low=1), Filter("x", values=(1,))):
+            with pytest.raises(
+                BackcastInputError, match="Filter on 'x' cannot compare"
+            ):
+                condition.mask(column)
+    boxed = np.empty(1, dtype=object)
+    boxed[0] = np.complex128(1 + 1j)
+    with pytest.raises(BackcastInputError, match="not an ordered real number"):
+        Filter("x", low=1).mask(boxed)
+    assert Filter("x", low=1).mask(np.array([True, False])).tolist() == [True, False]
+    assert Filter("x", values=("a",)).mask(np.array(["a", "b"])).tolist() == [
+        True,
+        False,
+    ]
+    far = np.array([Decimal("1e500"), Decimal("-1e500")], dtype=object)
+    assert Filter("x", low=1).mask(far).tolist() == [True, False]
+
+
+def test_weights_nest_only_within_the_tolerance_in_exact_arithmetic():
+    """The round-16 review's seventh finding. ``np.allclose`` reads the
+    tolerance's product as a float: a person weight of 750,000,000 subnormal
+    units beside a household weight one unit more passed as nested, the
+    product of 0.75 units rounding up to one, though the two differ by
+    1/750,000,000 of the weight, past 1e-9. Decided exactly where rounding
+    could change the answer."""
+    from microcosm.calibrate.backcast import _weights_nest
+
+    schema = _one_person(1.0).schema
+
+    def nested(household, person):
+        count = len(household)
+        frame = Frame(
+            {
+                "person": pd.DataFrame(
+                    {
+                        "person_id": np.arange(count, dtype="int64"),
+                        "person_household_id": np.arange(count, dtype="int64"),
+                    }
+                ),
+                "household": pd.DataFrame(
+                    {"household_id": np.arange(count, dtype="int64")}
+                ),
+            },
+            schema,
+            {
+                "household": Weights(
+                    values=np.array(household, dtype=float),
+                    kind=WeightKind.CALIBRATED,
+                ),
+                "person": Weights(
+                    values=np.array(person, dtype=float), kind=WeightKind.CALIBRATED
+                ),
+            },
+        )
+        return _weights_nest(frame, "household")
+
+    unit = math.ulp(0.0)
+    assert not nested([750_000_001 * unit, 1.0], [750_000_000 * unit, 1.0])
+    assert nested([2_000_000_001 * unit, 1.0], [2_000_000_000 * unit, 1.0])
+    assert nested([1.0, 2.0], [1.0, 2.0])
+    assert nested([1.0 + 5e-10, 2.0], [1.0, 2.0])
+    assert not nested([1.0 + 1e-9, 2.0], [1.0, 2.0])
+
+
+def test_a_one_cell_flag_reads_only_the_cell_its_filter_selects():
+    """The round-16 review's sixth finding. A projection's object cell column
+    holds 2**53 as a float and 2**53 + 1 as a NumPy integer, with counts 1
+    and 1 growing to 2 and 1. A count filtered exactly to the first cell
+    doubles, as its outturn does, and so does the projected cell, so the
+    row is flagged. The cell's growth was read with pandas equality, which
+    matched both cells (a growth of 1.5), so the flag was missed."""
+    from microcosm.calibrate.backcast import _cell_growth
+
+    low, high = float(2**53), np.int64(2**53 + 1)
+
+    def objects(items):
+        array = np.empty(len(items), dtype=object)
+        array[:] = items
+        return array
+
+    def people(weights, metadata=None):
+        return Frame(
+            {
+                "person": pd.DataFrame(
+                    {
+                        "person_id": np.arange(2, dtype="int64"),
+                        "person_household_id": np.arange(2, dtype="int64"),
+                        "cell": objects([low, high]),
+                    }
+                ),
+                "household": pd.DataFrame(
+                    {"household_id": np.arange(2, dtype="int64")}
+                ),
+            },
+            _one_person(1.0).schema,
+            {
+                "household": Weights(
+                    values=np.array(weights, dtype=float), kind=WeightKind.CALIBRATED
+                )
+            },
+            metadata=metadata,
+        )
+
+    cells = DemographicProjection(
+        counts=pd.DataFrame(
+            {
+                "year": [BASE, BASE, TARGET, TARGET],
+                "cell": objects([low, high, low, high]),
+                "count": [1.0, 1.0, 2.0, 1.0],
+            }
+        ),
+        cells=("cell",),
+        source="synthetic",
+    )
+    assert _cell_growth(cells, (low,), BASE, TARGET) == pytest.approx(math.log(2))
+    assert _cell_growth(cells, (high,), BASE, TARGET) == 0.0
+    inputs = ProjectionInputs(
+        demographics=cells,
+        population={BASE: 2.0, TARGET: 3.0},
+        vintage=FORECAST,
+        demographics_series=SYNTHETIC,
+        population_series=SYNTHETIC,
+    )
+    quantity = Quantity(
+        name="low_cell",
+        family="synthetic",
+        entity="person",
+        metrics=(COUNT,),
+        filters=(Filter("cell", values=(low,)),),
+        count_margin=("cell",),
+    )
+    method = _returns("projected", people([2.0, 1.0], {"projection_year": TARGET}))
+    result = _run(
+        people([1.0, 1.0]),
+        inputs,
+        _people_actuals(quantity, COUNT, (1.0, 2.0)),
+        methods=(method,),
+        quantities=(quantity,),
+    )
+    row = _row(result, "projected", quantity.name, COUNT)
+    assert row["role"] == HELD_OUT
+    assert row["same_growth_other_kind"]
+
+
+def test_cell_counts_below_the_normal_range_are_refused():
+    """The round-16 verify pass (tolerance lens). A projection reads cell
+    counts as floats, so 3e-324 and 7e-324 both read as 5e-324, and a
+    one-cell flag would compare a growth of 1 with the outturn's. The
+    harness refuses a nonzero count below a float's normal range."""
+    from decimal import Decimal
+
+    cells = _age_projection(
+        {30: Decimal("3e-324"), 40: 1.0}, {30: Decimal("7e-324"), 40: 1.0}
+    )
+    with pytest.raises(BackcastInputError, match="2 nonzero cell counts below"):
+        _one_total_inputs(cells, {}, {})

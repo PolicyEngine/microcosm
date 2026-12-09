@@ -112,10 +112,11 @@ from microcosm.calibrate.backcast import (
     ProjectionMethod,
     Quantity,
     Source,
+    _as_float,
     _column_values,
     _factor_text,
     _float_values,
-    _is_number,
+    _is_integer,
     _log_gap,
     _log_growth,
     _read_collection,
@@ -1347,7 +1348,11 @@ def chronicle_soi_actuals(
     measures and not others is refused. A year the feed lacks is skipped,
     and :func:`run_us_backcast` then reports the quantity as not scored; a
     feed with no wage rows for any of ``years`` (both years of a run) is
-    refused.
+    refused. Each line is read as :func:`read_series` reads a file: a
+    repeated key is refused, and numbers are read as the decimals the
+    file writes and checked by :class:`Actual`, so a value a float rounds
+    below its normal range, or holds only past its range, is refused (a
+    file of another digest may hold one).
     """
     from microcosm.build.us_runtime.chronicle_feed import load_us_chronicle_feed
 
@@ -1366,7 +1371,7 @@ def chronicle_soi_actuals(
     for line in data.decode("utf-8").splitlines():
         if not line.strip():
             continue
-        row = json.loads(line)
+        row = json.loads(line, object_pairs_hook=_unique_object, parse_float=Decimal)
         layout = row.get("layout") or {}
         period = row.get("period") or {}
         measure = layout.get("measure_id")
@@ -1415,7 +1420,7 @@ def chronicle_soi_actuals(
                 year=year,
                 period="tax_year",
                 values={
-                    metric: float(rows[measure]["value"])
+                    metric: rows[measure]["value"]
                     for measure, metric in SOI_WAGE_MEASURES.items()
                 },
                 source=Source(
@@ -1541,13 +1546,17 @@ def read_us_base_frame(path: str | Path, base_year: int) -> Frame:
     requires of its base. The frame gains :data:`AGE_CELL_COLUMN`
     (:func:`with_age_cells`).
     """
+    if not _is_integer(base_year):
+        raise BackcastInputError(
+            f"The base year must be an integer, not {base_year!r}."
+        )
     with pd.HDFStore(str(path), "r") as store:
         if "/_time_period" not in store.keys():
             raise BackcastInputError(f"{path} has no _time_period metadata.")
         period = store["_time_period"]
         if (
             len(period) != 1
-            or not isinstance(period.iloc[0], Integral)
+            or not _is_integer(period.iloc[0])
             or int(period.iloc[0]) != int(base_year)
         ):
             raise BackcastInputError(
@@ -1593,25 +1602,33 @@ def _year_map(values: Any, what: str) -> dict[int, float]:
             raise BackcastInputError(f"{what} has a non-year key {year!r}.")
         if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
             raise BackcastInputError(f"{what} {year} is not a number: {value!r}.")
-        try:
-            number = float(value)
-        except OverflowError as error:
+        number = _as_float(value)
+        if number is not None and math.isfinite(number):
+            result[int(year)] = number
+            continue
+        if number is not None or (isinstance(value, Decimal) and not value.is_finite()):
+            raise BackcastInputError(f"{what} {year} is not finite.")
+        if isinstance(value, int):
             raise BackcastInputError(
                 f"{what} {year} is an integer too large for a float."
-            ) from error
-        if not math.isfinite(number):
-            if isinstance(value, Decimal) and value.is_finite():
-                raise BackcastInputError(
-                    f"{what} {year} is {value}, past a float's range."
-                )
-            raise BackcastInputError(f"{what} {year} is not finite.")
-        if not _is_number(value):
-            raise BackcastInputError(
-                f"{what} {year} is {value}, which a float rounds below its normal "
-                f"range (to {number!r}), where rounding is not relative."
             )
-        result[int(year)] = number
+        if abs(value) > 1:
+            raise BackcastInputError(
+                f"{what} {year} is {_number_text(value)}, past a float's range."
+            )
+        raise BackcastInputError(
+            f"{what} {year} is {_number_text(value)}, which a float holds only "
+            f"as {float(value)!r}, more than one part in 2**53 away: below a "
+            "float's normal range rounding is not relative."
+        )
     return result
+
+
+def _number_text(value: Any) -> str:
+    """A number as the file writes it, shortened to 17 significant digits
+    when it runs long."""
+    text = str(value)
+    return text if len(text) <= 32 else format(Decimal(value), ".17g")
 
 
 def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -1619,7 +1636,7 @@ def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     seen: dict[str, Any] = {}
     for key, value in pairs:
         if key in seen:
-            raise BackcastInputError(f"Series file repeats the key {key!r}.")
+            raise BackcastInputError(f"A JSON object repeats the key {key!r}.")
         seen[key] = value
     return seen
 
@@ -1694,8 +1711,9 @@ def read_series(path: str | Path) -> SeriesInputs:
     cannot turn a fitted row into held-out evidence. Numbers are read as
     the decimals the file writes, then as floats: below a float's normal
     range rounding is not relative (3e-324 and 7e-324 would both read as
-    5e-324 and grow by 1, not 7/3), so a value there is refused unless the
-    float holds it exactly, as is a value past a float's range.
+    5e-324 and grow by 1, not 7/3), so a value there is refused unless its
+    float is within one part in 2**53 of it, as is a value past a float's
+    range.
     """
     payload = json.loads(
         Path(path).read_text(), object_pairs_hook=_unique_object, parse_float=Decimal
@@ -2029,8 +2047,9 @@ def engine_outturn_identities(
     total measures, an outturn actual of that series must grow as the total
     does (log growths within the harness's
     :data:`~microcosm.calibrate.backcast.SAME_SERIES_GROWTH_RTOL`, compared
-    as the harness compares them), or the run is refused: the actual
-    is another vintage of the series, which the engine does not hold. A
+    as the harness compares them, after allowing for rounding), or the run
+    is refused: an actual not shown to grow as the total does may be
+    another vintage of the series, which the engine does not hold. A
     quantity over other columns, or filtered, measures another statistic and
     tests nothing. A version
     not in :data:`ENGINE_OUTTURNS`, or a parameter it maps to two series over
@@ -2145,9 +2164,10 @@ def engine_outturn_identities(
                 f"{outturn.parameter} from {base_year} to {target_year} "
                 f"({outturn.note}), but the total grows by "
                 f"{_factor_text(growth)} and the {quantity.name} actual by "
-                f"{_factor_text(published)} ({_log_gap(growth, published)}): "
-                "the actual is another vintage of the series. Pass a --series "
-                "file naming the series each total holds."
+                f"{_factor_text(published)} ({_log_gap(growth, published)}), so "
+                "the two cannot be shown to be one vintage: the actual may be "
+                "another vintage of the series. Pass a --series file naming the "
+                "series each total holds."
             )
     return replace(
         chosen,

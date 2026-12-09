@@ -802,8 +802,8 @@ def test_series_files_read_numbers_as_written(tmp_path):
 
     with pytest.raises(
         BackcastInputError,
-        match=r"total 'a' 2023 is 3E-324, which a float rounds below its normal "
-        r"range \(to 5e-324\)",
+        match=r"total 'a' 2023 is 3E-324, which a float holds only as 5e-324, "
+        r"more than one part in 2\*\*53 away",
     ):
         read('"2023": 3e-324, "2024": 7e-324')
     with pytest.raises(
@@ -1798,3 +1798,42 @@ def test_every_us_count_of_cells_selects_several_census_cells():
         for year in us.CENSUS_YEARS:
             cells = _selected_cells(demographics, quantity, year)
             assert len(cells) > 1, (quantity.name, year, cells)
+
+
+def test_soi_actuals_read_numbers_as_the_file_writes_them(tmp_path):
+    """The round-16 review's first finding. The Chronicle reader parsed JSON
+    numbers as floats, so wage counts and amounts of 3e-324 and 7e-324 both
+    read as 5e-324 and grew by 1, not 7/3, in a file of another digest. It
+    now reads them as decimals, as the series reader does, and the actual
+    refuses them by name; a repeated key in a row is refused too."""
+    rows = [
+        _soi_row(2022, "wages_salaries_returns", "LOW", "k1"),
+        _soi_row(2022, "wages_salaries_amount", "LOW", "k2"),
+        _soi_row(2023, "wages_salaries_returns", "HIGH", "k3"),
+        _soi_row(2023, "wages_salaries_amount", "HIGH", "k4"),
+    ]
+    path = tmp_path / "consumer_facts.jsonl"
+    path.write_text(
+        "".join(json.dumps(row) + "\n" for row in rows)
+        .replace('"LOW"', "3e-324")
+        .replace('"HIGH"', "7e-324")
+    )
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    with pytest.raises(BackcastInputError, match="not a real number a float can hold"):
+        us.chronicle_soi_actuals(path, years=(2022, 2023), expected_sha256=digest)
+    row = json.dumps(_soi_row(2022, "wages_salaries_returns", 1.0, "k1"))
+    path.write_text(row[:-1] + ', "value": 2.0}\n')
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    with pytest.raises(BackcastInputError, match="repeats the key 'value'"):
+        us.chronicle_soi_actuals(path, years=(2022,), expected_sha256=digest)
+
+
+def test_the_base_reader_takes_only_an_integer_year(tmp_path):
+    """The round-16 review's tenth finding: a duration of 2023 ticks, or
+    2023.5, read as the base year 2023 when called directly."""
+    _write_base(tmp_path / "base.h5")
+    for year in (np.timedelta64(BASE, "ns"), BASE + 0.5, float(BASE), True):
+        with pytest.raises(BackcastInputError, match="base year must be an integer"):
+            us.read_us_base_frame(tmp_path / "base.h5", year)
+    frame = us.read_us_base_frame(tmp_path / "base.h5", np.int64(BASE))
+    assert frame.metadata["time_period"] == BASE

@@ -99,8 +99,8 @@ holding a value a float does not hold exactly, actuals
 whose concept or period type differs between the two years, a frame
 or method output for the wrong year, inputs that do not cover both years or
 leave a total's concept undeclared, a total or index mapped to a column
-whose growth between the two years is not a finite positive factor in a
-float's normal range (such a population growth is refused by uniform
+whose growth between the two years is not a finite factor above the least
+normal float, 2**-1022 (such a population growth is refused by uniform
 growth, the one built-in method that applies it, as are weights it would
 scale past a float's range or below its normal range, amounts it would
 scale past its range or round below its normal range, and a column to scale
@@ -113,7 +113,9 @@ a quantity whose column the frame lacks
 or whose filter column has missing values, and a person a reweighting method
 cannot place in a cell with a positive base-year count. When a method would
 fit a row by an input, it refuses an input and an actual of the same kind
-that measure one statistic of one series but grow apart; it also refuses a
+that measure one statistic of one series unless they are shown to grow
+alike within :data:`SAME_SERIES_GROWTH_RTOL`, after allowing for rounding;
+it also refuses a
 quantity whose actuals change kind between the years. Growth corroborates a
 declared identity and never establishes one: when the input a method would
 fit is of one kind (outturn or projection) and grows as an actual of the
@@ -422,7 +424,7 @@ class Filter:
             raise ValueError(f"Filter on {_shown(self.column)} has low above high.")
 
     def mask(self, values: np.ndarray) -> np.ndarray:
-        values = np.asarray(values)
+        values = _given_values(values)
         missing = int(np.count_nonzero(pd.isna(values)))
         if missing:
             # NaN, None, NA or NaT passes no bound and matches no allowed
@@ -432,19 +434,20 @@ class Filter:
                 "column; a filter would silently drop them."
             )
         keep = np.ones(len(values), dtype=bool)
-        if self.values is not None:
-            keep &= _isin_exactly(values, self.values)
         try:
+            if self.values is not None:
+                keep &= _isin_exactly(values, self.values)
             if self.low is not None:
                 keep &= _compare_exactly(values, self.low, at_least=True)
             if self.high is not None:
                 keep &= _compare_exactly(values, self.high, at_least=False)
         except TypeError as error:
-            # A string or a date in the column: refused by name, as the
-            # harness refuses other inputs it cannot read.
+            # A column of complex numbers, dates or durations, or a string
+            # against a bound: refused by name, as the harness refuses other
+            # inputs it cannot read.
             raise BackcastInputError(
                 f"Filter on {self.column!r} cannot compare a value of its column "
-                f"with its bounds: {error}"
+                f"with its bounds or allowed values: {error}"
             ) from error
         return keep
 
@@ -459,17 +462,41 @@ class Filter:
         return f"{self.column} " + " and ".join(parts)
 
 
+def _given_values(values: Any) -> np.ndarray:
+    """Values to filter, as given. An array is read as stored and a pandas
+    column by :func:`_column_values`; any other sequence becomes an object
+    array of its elements as given, since NumPy would convert a mixed
+    sequence to one type first (2**53 + 1 beside a float reads as 2**53)."""
+    if isinstance(values, np.ndarray):
+        return values
+    if isinstance(values, pd.Series):
+        return _column_values(values)
+    return _object_array(list(values))
+
+
+def _object_array(items: Sequence[Any]) -> np.ndarray:
+    """``items`` as a one-dimensional object array, each element as given."""
+    array = np.empty(len(items), dtype=object)
+    array[:] = items
+    return array
+
+
 def _isin_exactly(values: np.ndarray, allowed: tuple[Any, ...]) -> np.ndarray:
     """Whether each value is one of ``allowed``, compared exactly. pandas
     compares an integer column with a float as floats, so 2**53 + 1 would
-    match 2**53.0; an integer column is compared only with the allowed
-    values that are whole numbers, each read as its integer in the column's
-    own type (one outside the type's range matches nothing). An object
-    column is compared value by value: a number by its exact value, so a
-    NumPy integer is never rounded to a float, and anything else as pandas
-    compares it. A float column matches only allowed numbers a float holds
-    exactly."""
-    if values.dtype.kind == "O":
+    match 2**53.0; an integer or boolean column is compared only with the
+    allowed values that are whole numbers, each read as its integer in the
+    column's own type (one outside the type's range matches nothing). A
+    float column matches only allowed numbers a float holds exactly. An
+    object column, or a float column wider than a float, is compared value
+    by value: a number by its exact value, so neither it nor an allowed
+    value is rounded to a float, and anything else as pandas compares it. A
+    string column is compared as pandas compares strings. A column of
+    another type (complex numbers, dates, durations) raises TypeError."""
+    kind = values.dtype.kind
+    if kind == "f" and values.dtype.itemsize > 8:
+        values, kind = _object_array(list(values)), "O"
+    if kind == "O":
         exact = [_exact(value) for value in allowed]
         wanted = {each for each in exact if each is not None}
         others = [
@@ -482,9 +509,10 @@ def _isin_exactly(values: np.ndarray, allowed: tuple[Any, ...]) -> np.ndarray:
         )
         numeric = np.array([_exact(value) in wanted for value in values], dtype=bool)
         return kept | numeric
-    if values.dtype.kind == "f":
-        # A float column matches only numbers a float holds exactly, compared
-        # as float64: a narrower column would round the allowed values.
+    if kind == "f":
+        # Compared as float64 with the allowed numbers a float holds exactly.
+        # pandas widens a narrower column itself; widening here does not
+        # rely on it.
         if values.dtype.itemsize < 8:
             values = values.astype(np.float64)
         held = []
@@ -500,8 +528,12 @@ def _isin_exactly(values: np.ndarray, allowed: tuple[Any, ...]) -> np.ndarray:
             if Fraction(converted) == exact:
                 held.append(converted)
         return pd.Series(values).isin(held).to_numpy()
-    if values.dtype.kind not in "iu":
+    if kind in "US":
         return pd.Series(values).isin(allowed).to_numpy()
+    if kind == "b":
+        values = values.astype(np.int8)
+    elif kind not in "iu":
+        raise TypeError(f"its values are {values.dtype}, which a filter does not read")
     info = np.iinfo(values.dtype)
     whole = set()
     for value in allowed:
@@ -516,27 +548,43 @@ def _isin_exactly(values: np.ndarray, allowed: tuple[Any, ...]) -> np.ndarray:
 def _compare_exactly(values: np.ndarray, bound: float, *, at_least: bool) -> np.ndarray:
     """``values >= bound`` (or ``<=``) compared exactly. NumPy compares an
     integer column with a float bound as floats, rounding an integer past
-    2**53 first, so an integer column is compared with the bound's integer
-    edge in its own type instead (every unit, or none, when the edge lies
-    outside the type's range). An object column is compared value by value,
-    a number by its exact value (NumPy would round a boxed integer to a
-    float first). A float column narrower than a float is compared as
-    float64: NumPy would round the bound to the column's type, so a bound of
-    1 + 2**-40 would keep a float32 1.0."""
-    if values.dtype.kind == "f" and values.dtype.itemsize < 8:
-        values = values.astype(np.float64)
-    if values.dtype.kind == "O":
+    2**53 first, so an integer or boolean column is compared with the
+    bound's integer edge in its own type instead (every unit, or none, when
+    the edge lies outside the type's range). An object column, or a float
+    column wider than a float, is compared value by value: a number by its
+    exact value (NumPy would round a boxed integer to a float first), an
+    infinity or a decimal past a float's range as given. A float column
+    narrower than a float is compared as float64: NumPy would round the
+    bound to the column's type, so a bound of 1 + 2**-40 would keep a
+    float32 1.0. Only ordered real numbers are compared: a column of
+    complex numbers, dates, durations or strings, or an object column
+    holding one, raises TypeError (NumPy orders complex numbers by their
+    real part)."""
+    kind = values.dtype.kind
+    if kind == "f" and values.dtype.itemsize > 8:
+        values, kind = _object_array(list(values)), "O"
+    if kind == "f":
+        if values.dtype.itemsize < 8:
+            values = values.astype(np.float64)
+        return values >= bound if at_least else values <= bound
+    if kind == "O":
         edge = Fraction(bound)
         kept = []
         for value in values:
             exact = _exact(value)
-            if exact is None:
+            if exact is not None:
+                kept.append(exact >= edge if at_least else exact <= edge)
+            elif isinstance(value, Decimal) or (
+                isinstance(value, (float, np.floating)) and math.isinf(value)
+            ):
                 kept.append(bool(value >= bound if at_least else value <= bound))
             else:
-                kept.append(exact >= edge if at_least else exact <= edge)
+                raise TypeError(f"{_shown(value)} is not an ordered real number")
         return np.array(kept, dtype=bool)
-    if values.dtype.kind not in "iu":
-        return values >= bound if at_least else values <= bound
+    if kind == "b":
+        values = values.astype(np.int8)
+    elif kind not in "iu":
+        raise TypeError(f"its values are {values.dtype}, which a bound does not order")
     edge = math.ceil(bound) if at_least else math.floor(bound)
     info = np.iinfo(values.dtype)
     if edge > info.max:
@@ -656,6 +704,12 @@ _EXACT_PRODUCT_FLOOR = 2.0**-968
 #: float within one part in 2**53 of it; one below it may round by more.
 _MIN_NORMAL = Fraction(sys.float_info.min)
 
+#: A decimal whose exponent passes this, either way, is far past a float's
+#: range or far below its least subnormal (about 5e-324). Its exact value
+#: is not read: that would build an integer with as many digits as the
+#: exponent (1e-999999999 from a JSON file).
+_DECIMAL_EXPONENT_LIMIT = 400
+
 #: Every finite float times 2**1074 is an integer.
 _FLOAT_SCALE_BITS = 1074
 
@@ -684,7 +738,8 @@ def _exact(value: Any) -> Fraction | None:
     """A finite real scalar's exact value: a boolean, an integer, a float, a
     decimal or a fraction, Python's or NumPy's. None for anything else (a
     string, None, a missing value, a complex number, a date, or a duration,
-    which NumPy stores as an integer) and for a value that is not finite.
+    which NumPy stores as an integer), for a value that is not finite, and
+    for a decimal whose exponent passes :data:`_DECIMAL_EXPONENT_LIMIT`.
     NumPy's integers are read as Python integers, since comparing one with
     a float would first round it to a float."""
     if isinstance(value, (np.datetime64, np.timedelta64)):
@@ -693,6 +748,13 @@ def _exact(value: Any) -> Fraction | None:
         return Fraction(int(value))
     if isinstance(value, numbers.Rational):
         return Fraction(int(value.numerator), int(value.denominator))
+    if (
+        isinstance(value, Decimal)
+        and value.is_finite()
+        and value
+        and abs(value.adjusted()) > _DECIMAL_EXPONENT_LIMIT
+    ):
+        return None
     if isinstance(value, (float, np.floating, Decimal)):
         try:
             return Fraction(*value.as_integer_ratio())
@@ -1031,45 +1093,60 @@ _NOT_A_NUMBER = (
 )
 
 
-def _is_number(value: Any) -> bool:
-    """A real number a float holds to one part in 2**53 (an int, float,
-    decimal, fraction or NumPy real): not a string or a boolean, which
-    ``float`` would silently accept, not None or a complex number, whose
-    imaginary part it would drop, and not a finite value a float holds only
-    past its range (an integer, decimal or fraction too large) or rounded
-    below its normal range, where rounding is not relative: decimals 3e-324
+def _as_float(value: Any) -> float | None:
+    """``value`` as a float, when it is a real number a float holds to one
+    part in 2**53 of it; None otherwise. The float is read from the exact
+    value, rounded once, and the value's own conversion must agree with it:
+    a number type whose conversion disagrees (a subclass that converts 2 to
+    1, say) is refused, so every later conversion reads this float.
+
+    Below a float's normal range rounding is not relative: decimals 3e-324
     and 7e-324 both read as 5e-324 and would grow by 1, not 7/3. Decided on
-    the exact value: every value in the normal range passes, and one below
-    it only when its float is within one part in 2**53 of it (one the float
-    holds exactly, say). A level read this way rounds at most once, by one
-    part in 2**53, and enters only as a log. NaN and infinity given as such pass here, for the
-    checks that name them."""
+    the exact value: a value in the normal range passes (rounding moves it
+    by at most one part in 2**53), and one below it only when its float is
+    within one part in 2**53 of it (one the float holds exactly, say). A
+    value past a float's range is refused. NaN and infinity given as such
+    (a float, a NumPy float or a decimal) are returned as themselves, for
+    the checks that name them."""
     if not isinstance(value, (numbers.Real, Decimal)) or isinstance(
         value, (bool, np.bool_)
     ):
-        return False
+        return None
     try:
         converted = float(value)
     except (OverflowError, TypeError, ValueError):
-        return False
+        return None
     exact = _exact(value)
     if exact is None:
-        # NaN and infinity pass, for the checks that name them. Any other
-        # value whose exact value is unknown is refused: a NumPy duration,
-        # whose float is its count of ticks with the unit dropped, or a real
-        # type the harness does not know, whose float may round it below
-        # the normal range unseen.
-        return not math.isfinite(converted)
-    if not math.isfinite(converted):
-        return False
+        # NaN and infinity pass as themselves. Any other value whose exact
+        # value is unknown is refused: a NumPy duration, whose float is its
+        # count of ticks with the unit dropped; a decimal far past a float's
+        # range or below its least subnormal; or a real type the harness
+        # does not know, whose float may round it unseen.
+        if isinstance(value, Decimal):
+            return None if value.is_finite() else converted
+        if isinstance(value, (float, np.floating)) and not math.isfinite(converted):
+            return converted
+        return None
+    try:
+        held = float(exact)
+    except OverflowError:
+        return None
+    if converted != held or not math.isfinite(held):
+        return None
     if abs(exact) >= _MIN_NORMAL:
-        return True
-    # Below the least normal float rounding is not relative, so the value
-    # passes only when its float is within one part in 2**53 of it: one the
-    # float holds exactly, or one just below the least normal float that
-    # rounds up to it by less. Reading the float alone would also pass the
-    # midpoint 2**-1022 - 2**-1075, which rounds up by 1 / (2**53 - 1).
-    return abs(Fraction(converted) - exact) * 2**53 <= abs(exact)
+        return held
+    # Below the least normal float the value passes only when its float is
+    # within one part in 2**53 of it: one the float holds exactly, or one
+    # just below the least normal float that rounds up to it by less. The
+    # midpoint 2**-1022 - 2**-1075 rounds up by 1 / (2**53 - 1): refused.
+    return held if abs(Fraction(held) - exact) * 2**53 <= abs(exact) else None
+
+
+def _is_number(value: Any) -> bool:
+    """Whether ``value`` is a real number a float holds to one part in 2**53
+    of it, or NaN or infinity given as such (:func:`_as_float`)."""
+    return _as_float(value) is not None
 
 
 def _is_identifier(value: Any) -> bool:
@@ -1131,7 +1208,9 @@ class Actual:
                 f"non-empty string with no surrounding spaces): {_shown(self.series)}."
             )
         object.__setattr__(self, "series", str.__str__(self.series))
-        if not isinstance(self.kind, str) or self.kind not in ACTUAL_KINDS:
+        # Checked as its characters: a string subclass's own comparison
+        # could pass a kind it does not hold.
+        if not isinstance(self.kind, str) or str.__str__(self.kind) not in ACTUAL_KINDS:
             raise BackcastInputError(
                 f"Actual for {self.quantity!r} has kind {_shown(self.kind)}, not one of "
                 f"{ACTUAL_KINDS}."
@@ -1154,19 +1233,24 @@ class Actual:
             raise BackcastInputError(
                 f"Actual for {self.quantity!r} values maps metrics to numbers."
             )
-        if not all(_is_number(value) for value in self.values.values()):
+        # Read once; each value as the float of its exact value.
+        items = list(self.values.items())
+        converted = [_as_float(value) for _, value in items]
+        if any(value is None for value in converted):
             raise BackcastInputError(
                 f"Actual for {self.quantity!r} {self.year} has a value that is not "
                 f"a real number a float can hold {_NOT_A_NUMBER}."
             )
-        if not all(isinstance(metric, str) for metric in self.values):
+        if not all(isinstance(metric, str) for metric, _ in items):
             raise BackcastInputError(
                 f"Actual for {self.quantity!r} has a metric name that is not a string."
             )
         # A string subclass is read as its characters, not its own __str__.
         values = {
-            str.__str__(metric): float(value) for metric, value in self.values.items()
+            str.__str__(metric): value
+            for (metric, _), value in zip(items, converted, strict=True)
         }
+        exact = {str.__str__(metric): _exact(value) for metric, value in items}
         unknown = sorted(set(values) - set(METRICS))
         if unknown:
             raise BackcastInputError(
@@ -1183,15 +1267,17 @@ class Actual:
                 raise BackcastInputError(
                     f"Actual for {self.quantity!r} {self.year} has a non-positive count."
                 )
-            values[AVERAGE] = values[AMOUNT] / values[COUNT]
-            # An amount per count that underflows to zero or below a float's
-            # full precision would score a rounded growth, or none. Decided on
-            # the exact quotient: one just below the least normal float can
-            # round up to it.
+            # The exact quotient of the values as given, rounded once. One
+            # that underflows to zero or below a float's full precision would
+            # score a rounded growth, or none; decided on the exact quotient,
+            # since one just below the least normal float can round up to it.
+            quotient = exact[AMOUNT] / exact[COUNT]
+            try:
+                values[AVERAGE] = float(quotient)
+            except OverflowError:
+                values[AVERAGE] = math.inf
             if not math.isfinite(values[AVERAGE]) or (
-                values[AMOUNT] != 0
-                and abs(Fraction(values[AMOUNT]) / Fraction(values[COUNT]))
-                < _MIN_NORMAL
+                quotient != 0 and abs(quotient) < _MIN_NORMAL
             ):
                 raise BackcastInputError(
                     f"Actual for {self.quantity!r} {self.year} has an amount per "
@@ -1392,10 +1478,28 @@ class ProjectionInputs:
     projected_inputs: frozenset[str] = field(default_factory=frozenset, kw_only=True)
 
     def __post_init__(self) -> None:
-        if self.vintage not in VINTAGES:
+        if (
+            not isinstance(self.vintage, str)
+            or str.__str__(self.vintage) not in VINTAGES
+        ):
             raise BackcastInputError(
                 f"vintage must be one of {VINTAGES}, got {_shown(self.vintage)}."
             )
+        object.__setattr__(self, "vintage", str.__str__(self.vintage))
+        # A cell count below a float's normal range lost precision when the
+        # projection read it as a float (3e-324 and 7e-324 both read as
+        # 5e-324): refused, as the harness refuses such a value elsewhere.
+        if isinstance(self.demographics, DemographicProjection):
+            counts = np.asarray(self.demographics.counts[CELL_COUNT], dtype=float)
+            below = int(
+                np.count_nonzero((counts != 0) & (np.abs(counts) < sys.float_info.min))
+            )
+            if below:
+                raise BackcastInputError(
+                    f"The demographic projection has {below} nonzero cell counts "
+                    "below a float's normal range, which a float holds with fewer "
+                    "than 53 bits; growth from them would be rounded."
+                )
         for label, value in (
             ("demographics_series", self.demographics_series),
             ("population_series", self.population_series),
@@ -1437,7 +1541,7 @@ class ProjectionInputs:
                 f"{', '.join(_shown(year) for year in self.population)}."
             )
         population = {
-            int(year): float(value) for year, value in self.population.items()
+            int(year): _as_float(value) for year, value in self.population.items()
         }
         if any(not math.isfinite(v) or v <= 0 for v in population.values()):
             raise BackcastInputError("Population totals must be finite and positive.")
@@ -1588,7 +1692,8 @@ class ProjectionInputs:
             if year not in self.population:
                 raise BackcastInputError(f"The population series has no year {year}.")
         # Every value of every series in the two years, mapped or not, is a
-        # finite real number a float holds to one part in 2**53.
+        # finite real number a float holds to one part in 2**53, and its own
+        # conversion gives that float, which the series reads.
         for table_name, table in (
             *self.series.totals.items(),
             *self.series.indices.items(),
@@ -1601,7 +1706,7 @@ class ProjectionInputs:
                         f"Series {table_name!r} in {year} is {_shown(table[year])}, "
                         f"not a real number a float can hold {_NOT_A_NUMBER}."
                     )
-                if not math.isfinite(float(table[year])):
+                if not math.isfinite(_as_float(table[year])):
                     raise BackcastInputError(
                         f"Series {table_name!r} in {year} is "
                         f"{_shown(table[year])}, which is not finite."
@@ -1634,8 +1739,8 @@ class ProjectionInputs:
             if not _full_factor(factor):
                 raise BackcastInputError(
                     f"Input {name!r} grows from {base!r} in {base_year} to "
-                    f"{target!r} in {target_year}, a factor that is not a finite "
-                    "positive number a float holds in full; the harness refuses "
+                    f"{target!r} in {target_year}, a factor that is not finite and "
+                    "above the least normal float (2**-1022); the harness refuses "
                     "it, since a method applying it to the columns mapped to it "
                     "could move them by more than a score can read."
                 )
@@ -2038,8 +2143,8 @@ def uniform_growth(
                 f"Uniform growth would scale every weight by {growth!r}, the "
                 f"population's growth from {inputs.population[base_year]!r} in "
                 f"{base_year} to {inputs.population[target_year]!r} in "
-                f"{target_year}, not a finite positive factor a float holds in "
-                "full."
+                f"{target_year}, not a finite factor above the least normal "
+                "float (2**-1022)."
             )
         aged = frame
         for entity in frame.weighted_entities:
@@ -2090,7 +2195,7 @@ def uniform_growth(
                 raise BackcastInputError(
                     f"Uniform growth would scale column {column!r} by {ratio!r} "
                     f"from series {series_name!r}{per_person}, not a finite "
-                    "positive factor a float holds in full."
+                    "factor above the least normal float (2**-1022)."
                 )
             entity = aged.column_entity(column)
             factors[column] = ratio
@@ -2525,7 +2630,10 @@ def _projected_year(
 
 
 def _weights_nest(frame: Frame, group: str) -> bool:
-    """Whether every person carries their ``group`` row's weight.
+    """Whether every person carries their ``group`` row's weight: within a
+    relative 1e-9 of the person's weight, in exact arithmetic (``np.allclose``
+    reads the tolerance's product as a float, so it passes a difference one
+    subnormal unit past it).
 
     Then a person column summed to the group, under the group's weights,
     equals the column's person-weighted total.
@@ -2538,7 +2646,27 @@ def _weights_nest(frame: Frame, group: str) -> bool:
     positions = order[np.searchsorted(ids[order], membership)]
     group_weights = frame.resolve_weights(group).values[positions]
     person_weights = frame.resolve_weights(person).values
-    return bool(np.allclose(group_weights, person_weights, rtol=1e-9, atol=0.0))
+    if np.array_equal(group_weights, person_weights):
+        return True
+    if not (np.isfinite(group_weights).all() and np.isfinite(person_weights).all()):
+        return False
+    # Decided in floats where rounding cannot change the answer: a margin of
+    # 2**-40 of the allowed difference, far past the few units of 2**-53 that
+    # the difference and the product round by while the product is normal.
+    # Every other person is decided exactly.
+    tolerance = 1e-9
+    gap = np.abs(group_weights - person_weights)
+    allowed = tolerance * np.abs(person_weights)
+    normal = allowed >= 2.0**-1000
+    if (normal & (gap >= allowed * (1 + 2.0**-40))).any():
+        return False
+    inside = normal & (gap <= allowed * (1 - 2.0**-40))
+    for index in np.flatnonzero(~inside):
+        group_weight = Fraction(float(group_weights[index]))
+        person_weight = Fraction(float(person_weights[index]))
+        if abs(group_weight - person_weight) > Fraction(tolerance) * abs(person_weight):
+            return False
+    return True
 
 
 def _within_tolerance(logs: np.ndarray, error: float = _LOG_ERROR) -> bool:
@@ -2804,20 +2932,40 @@ def _only_cell_persons(
     may not.
     """
     columns = list(projection.cells)
-    # Python tuples compare values, not dtypes: an age of 30 matches a cell
-    # coded 30.0, as the cell fit matches them.
-    allowed = {tuple(cell) for cell in cells}
     for frame in frames:
         person = frame.person
-        if not allowed or any(column not in person.columns for column in columns):
+        if not cells or any(column not in person.columns for column in columns):
             return False
         keep = frame.resolve_weights(frame.schema.person_entity).values > 0
         for condition in quantity.filters:
             keep &= condition.mask(_column_values(person[condition.column]))
-        counted = person.loc[keep, columns].drop_duplicates()
-        if not all(tuple(row) in allowed for row in counted.itertuples(index=False)):
+        # Compared exactly, as the filters select the cells: an age of 30
+        # matches a cell coded 30.0, and 2**53 + 1 never matches 2**53.
+        if not _in_cells(person.loc[keep], columns, cells).all():
             return False
     return True
+
+
+def _in_cells(
+    table: pd.DataFrame, columns: Sequence[str], cells: Sequence[tuple[Any, ...]]
+) -> np.ndarray:
+    """Whether each row of ``table`` holds, in ``columns``, the values of one
+    of ``cells``, each compared exactly (:func:`_isin_exactly`): pandas
+    compares an integer with a float as floats, so 2**53 + 1 would match a
+    cell coded 2**53."""
+    values = [_column_values(table[column]) for column in columns]
+    found = np.zeros(len(table), dtype=bool)
+    for cell in cells:
+        match = np.ones(len(table), dtype=bool)
+        for column, column_values, value in zip(columns, values, cell, strict=True):
+            try:
+                match &= _isin_exactly(column_values, (value,))
+            except TypeError as error:
+                raise BackcastInputError(
+                    f"Cell column {column!r} cannot be compared with a cell: {error}"
+                ) from error
+        found |= match
+    return found
 
 
 def _cell_growth(
@@ -2829,9 +2977,12 @@ def _cell_growth(
     values = []
     for year in (base_year, target_year):
         cells = projection.for_year(year)
-        match = np.ones(len(cells), dtype=bool)
-        for column, value in zip(projection.cells, cell, strict=True):
-            match &= (cells[column] == value).to_numpy()
+        match = _in_cells(cells, projection.cells, (cell,))
+        if np.count_nonzero(match) != 1:
+            raise BackcastInputError(
+                f"The demographic projection holds {np.count_nonzero(match)} "
+                f"cells with the values {cell!r} in {year}, not one."
+            )
         values.append(float(cells.loc[match, CELL_COUNT].sum()))
     return _log_growth(values[0], values[1])
 
@@ -2890,15 +3041,17 @@ def _factor_text(log_growth: float) -> str:
 def _require_same_growth(
     input_growth: float, actual_growth: float, series: str, what: str
 ) -> None:
-    """Refuse an input and an actual that name one series but grow apart
-    (log growths, compared by :func:`_same_growth`)."""
+    """Refuse an input and an actual that name one series of one kind unless
+    their log growths are shown to agree (:func:`_same_growth`, which passes
+    only when the computed difference plus a bound on its rounding is within
+    the tolerance)."""
     if not _same_growth(input_growth, actual_growth):
         raise BackcastInputError(
             f"{what}: the input and the actual both name series {series!r}, but "
             f"the input grows by {_factor_text(input_growth)} and the actual by "
-            f"{_factor_text(actual_growth)} ({_log_gap(input_growth, actual_growth)}). "
-            "One of them is revised or mislabelled; name them as different "
-            "series, or correct the vintage."
+            f"{_factor_text(actual_growth)} ({_log_gap(input_growth, actual_growth)}), "
+            "so they cannot be shown to grow alike, as one statistic of one "
+            "series must. Check that both are the same vintage of the series."
         )
 
 
@@ -2955,8 +3108,9 @@ def _fits_input(
     Called only once the row is shown to measure the input's statistic: the
     same series, and the population or exactly the columns a total
     declares. The role then follows from the kinds alone. An input
-    of the actual's kind fits it, and the two must grow alike, or the run is
-    refused: one of them is revised or mislabelled. Growth corroborates the
+    of the actual's kind fits it, and the two must be shown to grow alike
+    (within the tolerance after allowing for rounding), or the run is
+    refused. Growth corroborates the
     identity; it never establishes one.
 
     An input of the other kind does not fit: a projection is scored against
@@ -3327,13 +3481,14 @@ def backcast(
             full precision, a period-type or series mismatch between the
             years, a frame or projection for the wrong year, inputs that
             miss a year or map a column to a total or index whose growth
-            between the years is not a finite positive factor in a float's
-            normal range (uniform growth refuses such a population growth,
+            between the years is not a finite factor above the least
+            normal float, 2**-1022 (uniform growth refuses such a population growth,
             weights it would scale past a float's range or below its normal
             range, amounts it would scale past its range or round below its
             normal range, and a column to scale with a value a float does not
             hold exactly), a filter column value a bound cannot be compared
-            with, an input and an actual of one statistic and kind that grow apart, a
+            with, an input and an actual of one statistic and kind not shown to
+            grow alike, a
             quantity column the frame lacks, or a filter column with missing
             values.
     """

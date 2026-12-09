@@ -99,12 +99,15 @@ such as bounded raking or added margins, plug in the same way.
   difference plus a bound on its rounding (2e-11 for two log growths, which
   allows for the rounding of up to eight levels and of their logs; about
   1.1e-12 for each log of a ratio of weights or values) is within 1e-9: a
-  pass holds in exact arithmetic. The flags below are raised whenever the
-  difference could be within 1e-9.
+  pass holds in exact arithmetic. A flag below is raised whenever its
+  growth difference could be within 1e-9; the structural checks that
+  decide whether a row can carry it (that the method keeps a sum's
+  growth, say) are decided strictly.
   The check compares the prediction with the input, never with the actual,
   and a prediction that matches never targets a row by itself. A
   structurally matched row whose input and actual are of one kind is
-  checked before the prediction is: if they grow apart, the run is refused
+  checked before the prediction is: unless they are shown to grow alike,
+  the run is refused
   (below). A targeted row therefore scores an absolute log growth error of
   at most 2e-9, give or take rounding: its
   predicted log growth is within 1e-9 of its input's, which is within 1e-9
@@ -164,9 +167,11 @@ such as bounded raking or added margins, plug in the same way.
   A projected input never fits the outturn of its own series, and an outturn
   input never fits a projection. Roles come from these declarations, never
   from the actuals' growth. Growth only corroborates them: when a row would
-  be targeted, the input must grow as the actual does (log growths within
-  1e-9), or the run is refused, since an input and an actual that claim one
-  statistic but disagree are two vintages. When the input a method grows a
+  be targeted, the input must be shown to grow as the actual does (log
+  growths within 1e-9, after allowing for rounding), or the run is refused:
+  an input and an actual that claim one statistic but grow apart are two
+  vintages, and a pair within 2e-11 of the tolerance cannot be told from
+  one. When the input a method grows a
   row by is of one kind and grows as an actual of the other (log growths
   within 1e-9), the row stays held out and is flagged
   (`same_growth_other_kind`, and a section of the Markdown): an independent
@@ -233,12 +238,12 @@ survey frame whose amount it cannot measure at full precision, a period
 type or series that changes between the two years, a frame for the wrong
 year, inputs that do not cover both years, leave a total's series unnamed
 or map a column to a total or index that grows by a factor that is not a
-finite positive number in a float's normal range (uniform growth refuses
+finite number above the least normal float, 2**-1022 (uniform growth refuses
 such a population growth, weights it would scale past a float's range or
 below its normal range, amounts it would scale past its range or round below
 its normal range, and a column to scale with a value a float does not hold
-exactly; static aging, which does not read the population, runs), an input and an actual of one statistic and kind that
-grow apart, a series value, population or actual value that is not a real
+exactly; static aging, which does not read the population, runs), an input and an actual of one statistic and kind not
+shown to grow alike, a series value, population or actual value that is not a real
 number a float holds to one part in 2**53 (a decimal 3e-324, which a float
 holds only as 5e-324, say), a series value that is not finite, a column of
 dates, durations or strings, a column value a float does not hold exactly, a
@@ -367,9 +372,9 @@ uv run python tools/report_us_static_aging_backcast.py --base-h5 BASE.h5 --base-
   repeated key at any level, an identifier that is not a non-empty string
   with no surrounding spaces, a year that is not four ASCII digits, or a
   `series_ids` entry for no total is refused. Numbers are read as the
-  decimals the file writes: one a float rounds below its normal range
-  (3e-324 and 7e-324 would both read as 5e-324) or holds only past its range
-  is refused by name and year. In this example the four
+  decimals the file writes: one a float holds only past its range, or
+  below its normal range to more than one part in 2**53 of it (3e-324 and
+  7e-324 would both read as 5e-324), is refused by name and year. In this example the four
   types follow the payments total, which therefore measures their sum (no
   `total_columns` needed), so `ssa_oasdi_benefit_payments` is its
   statistic:
