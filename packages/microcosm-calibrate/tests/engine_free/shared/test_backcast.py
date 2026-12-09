@@ -179,7 +179,7 @@ OLD = Quantity(
     filters=(Filter("age", low=65),),
     count_margin=("age", "is_female"),
 )
-#: One fitted cell (70, female): the only kind of count a cell fit targets.
+#: One fitted cell (70, female): held out, like a count of several cells.
 OLD_WOMEN = Quantity(
     name="women_65_plus",
     family="synthetic",
@@ -321,12 +321,14 @@ def test_growth_scoring_separates_base_error_from_projection(demographic_shift):
 
 def test_rows_a_method_fits_are_tagged_targeted(demographic_shift):
     result, _ = demographic_shift
-    assert _row(result, "static_aging", "women_65_plus", COUNT)["role"] == TARGETED
-    # The 65+ count sums two fitted cells: its constituents were fitted, its
-    # composition was not, so it stays evidence.
-    old = _row(result, "static_aging", "people_65_plus", COUNT)
-    assert old["role"] == HELD_OUT
-    assert old["constituents_fitted"]
+    # The 65+ women's count is one fitted cell and the 65+ count sums two.
+    # Neither is targeted: a sum grows with the frame's composition, and a
+    # cell's count is the count fitted only if the method keeps its persons,
+    # which the frames cannot show. Both are marked.
+    for quantity in ("people_65_plus", "women_65_plus"):
+        row = _row(result, "static_aging", quantity, COUNT)
+        assert row["role"] == HELD_OUT
+        assert row["constituents_fitted"]
     for quantity in ("people_65_plus", "women_65_plus"):
         row = _row(result, "uniform_per_capita", quantity, COUNT)
         assert row["role"] == HELD_OUT
@@ -346,11 +348,11 @@ def test_rows_a_method_fits_are_tagged_targeted(demographic_shift):
         ]
     )
     summary = result.summary().set_index(["method", "metric"])
-    assert summary.loc[("static_aging", COUNT), "n_targeted"] == 1
-    assert summary.loc[("static_aging", COUNT), "n_held_out"] == 2
-    # One of the two held-out counts sums cells the method fits; the summary
-    # says so, and uniform growth fits no cells.
-    assert summary.loc[("static_aging", COUNT), "n_constituents_fitted"] == 1
+    assert summary.loc[("static_aging", COUNT), "n_targeted"] == 0
+    assert summary.loc[("static_aging", COUNT), "n_held_out"] == 3
+    # Two of the three held-out counts are of cells the method fits; the
+    # summary says so, and uniform growth fits no cells.
+    assert summary.loc[("static_aging", COUNT), "n_constituents_fitted"] == 2
     assert summary.loc[("uniform_per_capita", COUNT), "n_constituents_fitted"] == 0
 
 
@@ -769,25 +771,34 @@ def test_report_is_strict_json_and_markdown(demographic_shift):
     assert "| static_aging | count |" in markdown
 
 
-def test_common_summary_compares_methods_on_the_same_rows(demographic_shift):
-    """Static aging fits the 65+ women's cell, so its own summary drops that
-    row while the uniform methods keep it. The common summary drops it for
-    all."""
-    result, _ = demographic_shift
+def test_common_summary_compares_methods_on_the_same_rows():
+    """Uniform growth fits the total person count, so its own summary drops
+    that row while static aging, which fits cells but not the population,
+    keeps it. The common summary drops it for both."""
+    frame, inputs, _ = _small_case()
+    people = Quantity("people", "synthetic", "person", (COUNT,))
+    growth = {("people", COUNT): 1.04, (OLD.name, COUNT): 1.2}
+    result = _run(
+        frame,
+        inputs,
+        _actuals(frame, (people, OLD), growth),
+        methods=(uniform_growth(), STATIC),
+        quantities=(people, OLD),
+    )
+    assert _row(result, "uniform_per_capita", "people", COUNT)["role"] == TARGETED
+    assert _row(result, "static_aging", "people", COUNT)["role"] == HELD_OUT
     own = result.summary().set_index(["method", "metric"])
     common = result.common_summary().set_index(["method", "metric"])
-    assert own.loc[("uniform_per_capita", COUNT), "n_held_out"] == 3
+    assert own.loc[("uniform_per_capita", COUNT), "n_held_out"] == 1
     assert own.loc[("static_aging", COUNT), "n_held_out"] == 2
-    for method in ("uniform_per_capita", "uniform_aggregate", "static_aging"):
-        assert common.loc[(method, COUNT), "n_held_out"] == 2
+    for method in ("uniform_per_capita", "static_aging"):
+        assert common.loc[(method, COUNT), "n_held_out"] == 1
         assert bool(common.loc[(method, COUNT), "complete"])
-    errors = [
-        abs(_row(result, "uniform_per_capita", name, COUNT)["log_growth_error"])
-        for name in ("benefit_recipients", "people_65_plus")
-    ]
-    assert common.loc[
-        ("uniform_per_capita", COUNT), "mean_abs_log_growth_error"
-    ] == pytest.approx(sum(errors) / 2)
+        assert common.loc[(method, COUNT), "mean_abs_log_growth_error"] == (
+            pytest.approx(
+                abs(_row(result, method, OLD.name, COUNT)["log_growth_error"])
+            )
+        )
 
 
 # --------------------------------------------------------------------------
@@ -814,16 +825,18 @@ def _run(frame, inputs, actuals, **overrides):
     }
     arguments.update(overrides)
     result = backcast(frame, **arguments)
-    # A targeted amount, or unfiltered count, is one whose prediction grows as
-    # its input: its error is rounding. A cell count may carry its fit's
-    # optimiser residual.
-    given = arguments["quantities"]
-    quantities = {q.name: q for q in given} if isinstance(given, tuple) else {}
+    # A targeted row's prediction grows as its input, which grows as its
+    # actual: its error is rounding.
+    # A targeted row is never flagged or marked: flags and marks describe
+    # held-out rows.
     table = result.table
     for row in table[table["role"] == TARGETED].itertuples(index=False):
-        unfiltered = row.quantity in quantities and not quantities[row.quantity].filters
-        if row.metric == AMOUNT or (row.metric == COUNT and unfiltered):
-            assert abs(row.log_growth_error) <= 1e-8, row
+        assert abs(row.log_growth_error) <= 1e-8, row
+        assert not (
+            row.constituents_fitted
+            or row.same_growth_other_kind
+            or row.same_growth_part_of_total
+        ), row
     return result
 
 
@@ -1026,7 +1039,8 @@ def test_targeting_follows_the_series_a_method_fits():
     """A method fits the statistics it is given, not every statistic of the
     same quantity. Scored against another series (Census estimates against
     a projection's cells, fiscal-year outlays against calendar-year
-    payments), the same rows are evidence."""
+    payments), the same rows are evidence. A count of a fitted cell is never
+    targeted; it is marked as fitted only against the cells' own series."""
     frame, inputs, _ = _small_case()
     quantities = (EVERYONE, OLD_WOMEN, RECIPIENTS)
     growth = {
@@ -1039,7 +1053,6 @@ def test_targeting_follows_the_series_a_method_fits():
     fitted = [
         ("uniform_per_capita", EVERYONE.name, COUNT),
         ("uniform_per_capita", RECIPIENTS.name, AMOUNT),
-        ("static_aging", OLD_WOMEN.name, COUNT),
         ("static_aging", RECIPIENTS.name, AMOUNT),
     ]
     methods = (uniform_growth(), STATIC)
@@ -1061,6 +1074,10 @@ def test_targeting_follows_the_series_a_method_fits():
         assert _row(same, method, quantity, metric)["role"] == TARGETED
         assert _row(other, method, quantity, metric)["role"] == HELD_OUT
     assert set(other.table["role"]) == {HELD_OUT}
+    cell = _row(same, "static_aging", OLD_WOMEN.name, COUNT)
+    assert cell["role"] == HELD_OUT
+    assert cell["constituents_fitted"]
+    assert not _row(other, "static_aging", OLD_WOMEN.name, COUNT)["constituents_fitted"]
 
 
 def test_two_benchmarks_of_one_column_split_by_series():
@@ -1426,13 +1443,14 @@ def test_the_uniform_scaling_shortcut_is_checked_against_the_frames():
 
 
 def test_a_cell_count_takes_in_no_person_outside_the_cell():
-    """A count whose filters select one projection cell is fitted only when
-    every person it counts is in that cell. Here the cells are ages 30 and
-    70 and the frame also holds persons aged 50, whom the filter "40 and
-    over" counts; a method that fits each cell's growth from the frame's
-    own count and doubles the 50-year-olds' weights predicts the count to
-    grow by (4 + 3.9) / 5 = 1.58, not the cell's 1.3, so the row is held out
-    with that error. "60 and over" counts only the cell and is fitted."""
+    """A count whose filters select one projection cell is marked as a count
+    of fitted cells only when every person it counts is in that cell. Here
+    the cells are ages 30 and 70 and the frame also holds persons aged 50,
+    whom the filter "40 and over" counts; a method that fits each cell's
+    growth from the frame's own count and doubles the 50-year-olds' weights
+    predicts the count to grow by (4 + 3.9) / 5 = 1.58, not the cell's 1.3,
+    and the row is unmarked. "60 and over" counts only the cell: marked,
+    with an error of zero. Neither is targeted."""
     ages = np.array([30, 30, 50, 50, 70, 70, 70])
     person = pd.DataFrame(
         {
@@ -1501,7 +1519,8 @@ def test_a_cell_count_takes_in_no_person_outside_the_cell():
     assert held["predicted_growth"] == pytest.approx((4 + 3.9) / 5)
     assert not held["constituents_fitted"]
     fitted = _row(result, "fits_cells", "over_60", COUNT)
-    assert fitted["role"] == TARGETED
+    assert fitted["role"] == HELD_OUT
+    assert fitted["constituents_fitted"]
     assert fitted["log_growth_error"] == pytest.approx(0.0, abs=1e-9)
 
 
@@ -1636,7 +1655,7 @@ def test_inputs_and_methods_must_name_their_series():
             cell_series=SYNTHETIC,
         )
     # Without the projection behind its cells, no count can be shown to be
-    # one fitted cell, so a fitted cell would score as held-out evidence.
+    # a count of fitted cells, so none could be marked.
     with pytest.raises(ValueError, match="pass the projection behind them"):
         ProjectionMethod(
             name="own",
@@ -2021,6 +2040,30 @@ def test_actuals_from_frame_refuses_a_frame_for_another_year():
         )
 
 
+def test_actuals_from_frame_reads_its_quantities_as_a_collection():
+    """A mapping of quantities would read as its keys; one is refused, as
+    by every other declaration that takes a collection."""
+    frame = _frame(metadata={"time_period": BASE})
+    with pytest.raises(BackcastInputError, match="quantities is a sequence, not a"):
+        actuals_from_frame(
+            frame,
+            {OLD: False},
+            year=BASE,
+            period="calendar_year",
+            series=SYNTHETIC,
+            source=SOURCE,
+        )
+    once = actuals_from_frame(
+        frame,
+        iter((OLD,)),
+        year=BASE,
+        period="calendar_year",
+        series=SYNTHETIC,
+        source=SOURCE,
+    )
+    assert [actual.quantity for actual in once] == [OLD.name]
+
+
 def test_mixed_vintage_inputs_are_labelled():
     frame, inputs, actuals = _small_case()
     mixed = ProjectionInputs(
@@ -2127,13 +2170,15 @@ def test_a_zero_prediction_leaves_the_summary_incomplete():
 
 def test_common_summary_keeps_a_failure_on_a_row_another_method_fits():
     """When another method targets the row a method failed, the row leaves
-    the common set; the failed method must still read as incomplete there."""
+    the common set; the failed method must still read as incomplete there.
+    Uniform growth targets the benefit total; a method that zeroes the
+    benefit predicts it nowhere."""
     frame, inputs, _ = _small_case()
 
     def vanish(base, base_year, target_year, projection_inputs):  # noqa: ARG001
         projected = _carry_forward(base, base_year, target_year, projection_inputs)
         person = projected.person.copy()
-        person["age"] = 30
+        person["benefit"] = 0.0
         return Frame(
             {"person": person, "household": projected.table("household")},
             projected.schema,
@@ -2141,39 +2186,37 @@ def test_common_summary_keeps_a_failure_on_a_row_another_method_fits():
             metadata=projected.metadata,
         )
 
-    actuals = _actuals(
-        frame,
-        (EVERYONE, OLD_WOMEN),
-        {(EVERYONE.name, COUNT): 1.04, (OLD_WOMEN.name, COUNT): 1.1},
-    )
+    payments = Quantity("payments", "synthetic", "person", (AMOUNT,), ("benefit",))
+    actuals = _actuals(frame, (payments,), {("payments", AMOUNT): 1.1})
     result = _run(
         frame,
         inputs,
         actuals,
-        methods=(STATIC, ProjectionMethod(name="vanish", project=vanish)),
-        quantities=(EVERYONE, OLD_WOMEN),
+        methods=(uniform_growth(), ProjectionMethod(name="vanish", project=vanish)),
+        quantities=(payments,),
     )
-    assert _row(result, "static_aging", OLD_WOMEN.name, COUNT)["role"] == TARGETED
+    assert _row(result, "uniform_per_capita", "payments", AMOUNT)["role"] == TARGETED
+    assert math.isnan(_row(result, "vanish", "payments", AMOUNT)["log_growth_error"])
     common = result.common_summary().set_index(["method", "metric"])
-    assert not bool(common.loc[("vanish", COUNT), "complete"])
-    assert math.isnan(common.loc[("vanish", COUNT), "mean_abs_log_growth_error"])
+    assert not bool(common.loc[("vanish", AMOUNT), "complete"])
+    assert math.isnan(common.loc[("vanish", AMOUNT), "mean_abs_log_growth_error"])
 
 
 def test_a_method_with_no_held_out_row_is_not_complete():
     frame, inputs, _ = _small_case()
-    actuals = _actuals(frame, (OLD_WOMEN,), {(OLD_WOMEN.name, COUNT): 1.1})
+    actuals = _actuals(frame, (EVERYONE,), {(EVERYONE.name, COUNT): 1.04})
     result = _run(
         frame,
         inputs,
         actuals,
         methods=(uniform_growth(), STATIC),
-        quantities=(OLD_WOMEN,),
+        quantities=(EVERYONE,),
     )
-    assert _row(result, "static_aging", OLD_WOMEN.name, COUNT)["role"] == TARGETED
+    assert _row(result, "uniform_per_capita", EVERYONE.name, COUNT)["role"] == TARGETED
     summary = result.summary().set_index(["method", "metric"])
-    assert summary.loc[("static_aging", COUNT), "n_held_out"] == 0
-    assert not bool(summary.loc[("static_aging", COUNT), "complete"])
-    assert bool(summary.loc[("uniform_per_capita", COUNT), "complete"])
+    assert summary.loc[("uniform_per_capita", COUNT), "n_held_out"] == 0
+    assert not bool(summary.loc[("uniform_per_capita", COUNT), "complete"])
+    assert bool(summary.loc[("static_aging", COUNT), "complete"])
 
 
 def test_a_projected_input_never_fits_the_outturn():
@@ -2375,12 +2418,14 @@ def test_indices_carry_a_vintage():
         )
 
 
-def test_a_targeted_row_is_never_flagged():
+def test_a_cell_never_targets_a_count_the_population_does_not_fit():
     """A method that grows persons by a projected population and also fits
-    one demographic cell of the same series fits an unfiltered person count
-    through the cell. The population input of the other kind grows exactly
-    as the count, but the row is targeted, so it is not flagged or listed as
-    held out."""
+    one demographic cell, an outturn of the same series, that holds every
+    person. The population, of the other kind, does not fit the outturn,
+    and no count is targeted through a cell, so the unfiltered person count
+    is held out: marked as a count of a fitted cell, and flagged because
+    the projected population grows exactly as it. (Every ``_run`` checks
+    that no targeted row is flagged or marked.)"""
     n = 50
     weights = np.random.default_rng(1).uniform(800, 1200, n)
     frame = Frame(
@@ -2424,16 +2469,18 @@ def test_a_targeted_row_is_never_flagged():
     actuals = _actuals(frame, (people,), {("people", COUNT): 1.04})
     result = _run(frame, inputs, actuals, methods=(both,), quantities=(people,))
     row = _row(result, "population_and_cell", "people", COUNT)
-    assert row["role"] == TARGETED
-    assert not row["same_growth_other_kind"]
-    assert "growing as an input of the other kind" not in backcast_markdown(result)
+    assert row["role"] == HELD_OUT
+    assert row["constituents_fitted"]
+    assert row["same_growth_other_kind"]
+    assert "growing as an input of the other kind" in backcast_markdown(result)
 
 
 def test_method_owned_cells_carry_their_own_vintage():
-    """A method that brings its own projected cells does not fit the outturn
-    of the same series; the same cells as outturns do. Projected cells that
-    grow exactly as the outturn stay held out, flagged for their
-    provenance."""
+    """A method's own cells carry their own vintage. A count of one of them,
+    as outturns, is held out and marked as a count of fitted cells, like
+    every cell count; as projections, it is unmarked evidence against the
+    outturn, flagged for its provenance when it grows exactly as the
+    outturn."""
     frame, inputs, _ = _small_case()
     columns = ("age", "is_female", "receives_benefit")
     cells = _demographics(
@@ -2466,7 +2513,9 @@ def test_method_owned_cells_carry_their_own_vintage():
     result = _run(
         frame, inputs, actuals, methods=(method(False),), quantities=(one_cell,)
     )
-    assert _row(result, "outturn", one_cell.name, COUNT)["role"] == TARGETED
+    outturn = _row(result, "outturn", one_cell.name, COUNT)
+    assert outturn["role"] == HELD_OUT
+    assert outturn["constituents_fitted"]
     assert backcast_report(result)["method_inputs"]["outturn"]["cell_series"] == (
         SYNTHETIC
     )
@@ -2477,6 +2526,7 @@ def test_method_owned_cells_carry_their_own_vintage():
         COUNT,
     )
     assert exact["role"] == HELD_OUT
+    assert not exact["constituents_fitted"]
     assert exact["same_growth_other_kind"]
     otherwise = _actuals(frame, (one_cell,), {(one_cell.name, COUNT): 1.15})
     result = _run(
@@ -2500,7 +2550,8 @@ def test_a_sum_of_fitted_cells_is_evidence_when_compositions_differ():
     """Static aging grows each cell from the frame's own base count. When
     the published base composition differs, the sum of the fitted cells
     grows at another rate than the published sum: every cell fits, the
-    aggregate misses, and the miss must count."""
+    aggregate misses, and the miss must count. Both counts are held out and
+    marked."""
     frame, inputs, _ = _small_case()
     base = _cells(frame, ("age", "is_female"))
     published = base.copy()
@@ -2540,7 +2591,8 @@ def test_a_sum_of_fitted_cells_is_evidence_when_compositions_differ():
         frame, inputs, actuals, methods=(STATIC,), quantities=(OLD, OLD_WOMEN)
     )
     cell = _row(result, "static_aging", OLD_WOMEN.name, COUNT)
-    assert cell["role"] == TARGETED
+    assert cell["role"] == HELD_OUT
+    assert cell["constituents_fitted"]
     assert cell["growth_ratio"] == pytest.approx(1.0, abs=1e-3)
     women = float(base.loc[old_women, "count"].sum())
     men = float(base.loc[(base["age"] == 70) & ~base["is_female"], "count"].sum())
@@ -2556,9 +2608,12 @@ def test_a_sum_of_fitted_cells_is_evidence_when_compositions_differ():
     )
     assert abs(old["log_growth_error"]) > 0.03
     summary = result.summary().set_index(["method", "metric"])
-    assert summary.loc[("static_aging", COUNT), "n_held_out"] == 1
+    assert summary.loc[("static_aging", COUNT), "n_held_out"] == 2
+    assert summary.loc[("static_aging", COUNT), "n_constituents_fitted"] == 2
     assert summary.loc[("static_aging", COUNT), "mean_abs_log_growth_error"] == (
-        pytest.approx(abs(old["log_growth_error"]))
+        pytest.approx(
+            (abs(old["log_growth_error"]) + abs(cell["log_growth_error"])) / 2
+        )
     )
     assert "people_65_plus (constituent cells fitted)" in backcast_markdown(result)
 
@@ -2578,9 +2633,17 @@ def test_an_input_and_an_actual_of_one_series_must_grow_alike():
     everyone = _actuals(frame, (EVERYONE,), {(EVERYONE.name, COUNT): 1.10})
     with pytest.raises(BackcastInputError, match="population for people"):
         _run(frame, inputs, everyone, quantities=(EVERYONE,))
+    # A cell's count is never targeted, so a cell input and an actual of one
+    # series that grow apart are not refused: the row is evidence.
     cell = _actuals(frame, (OLD_WOMEN,), {(OLD_WOMEN.name, COUNT): 1.2})
-    with pytest.raises(BackcastInputError, match="cell"):
-        _run(frame, inputs, cell, methods=(STATIC,), quantities=(OLD_WOMEN,))
+    row = _row(
+        _run(frame, inputs, cell, methods=(STATIC,), quantities=(OLD_WOMEN,)),
+        "static_aging",
+        OLD_WOMEN.name,
+        COUNT,
+    )
+    assert row["role"] == HELD_OUT
+    assert row["log_growth_error"] == pytest.approx(math.log(1.1 / 1.2), abs=0.01)
     # Under another series identifier the same actuals are evidence.
     other = _actuals(frame, (RECIPIENTS,), growth, series="synthetic.other")
     row = _row(
@@ -2593,9 +2656,12 @@ def test_an_input_and_an_actual_of_one_series_must_grow_alike():
     assert row["growth_ratio"] == pytest.approx(1.1 / 1.25)
 
 
-def test_a_failed_targeted_row_leaves_every_summary_incomplete():
-    """A method that predicts zero on a row it targets has failed, even when
-    its held-out rows are right."""
+def test_a_failed_row_of_fitted_cells_leaves_every_summary_incomplete():
+    """A method that predicts zero on a count of a cell it fits has failed,
+    even when its other rows are right: the row is held out and marked, and
+    the mark never moves it out of a summary. (A targeted row cannot fail:
+    its prediction grows as its input, which grows as the positive
+    actual.)"""
     frame, inputs, _ = _small_case()
 
     def drop_young_women(base, base_year, target_year, projection_inputs):
@@ -2629,7 +2695,8 @@ def test_a_failed_targeted_row_leaves_every_summary_incomplete():
         frame, inputs, actuals, methods=(method,), quantities=(young_women, OLD)
     )
     failed = _row(result, "drops", young_women.name, COUNT)
-    assert failed["role"] == TARGETED
+    assert failed["role"] == HELD_OUT
+    assert failed["constituents_fitted"]
     assert math.isnan(failed["log_growth_error"])
     held = _row(result, "drops", OLD.name, COUNT)
     assert held["role"] == HELD_OUT
@@ -2637,12 +2704,13 @@ def test_a_failed_targeted_row_leaves_every_summary_incomplete():
     for summary in (result.summary(), result.common_summary()):
         row = summary.set_index(["method", "metric"]).loc[("drops", COUNT)]
         assert row["n_unscorable"] == 1
-        assert row["n_held_out"] == 1
+        assert row["n_held_out"] == 2
+        assert row["n_targeted"] == 0
         assert not bool(row["complete"])
         assert math.isnan(row["mean_abs_log_growth_error"])
     markdown = backcast_markdown(result)
     assert "## Unscorable rows" in markdown
-    assert "| drops | young_women | count | targeted |" in markdown
+    assert "| drops | young_women | count | held_out |" in markdown
 
 
 def test_projected_comparators_are_summarized_apart():
@@ -2699,8 +2767,9 @@ def test_projected_comparators_are_summarized_apart():
 
 def test_static_aging_fitted_to_target_levels_does_not_target_cell_growth():
     """With anchor="projection" static aging fits the target year's cell
-    levels, so a cell count's growth carries the frame's base-year gap and is
-    evidence, not a fit."""
+    levels, so a cell count's growth carries the frame's base-year gap: it
+    is evidence, and unmarked. Fitting cell growth (the default) leaves the
+    count held out too, marked as a count of fitted cells."""
     frame, inputs, _ = _small_case()
     actuals = _actuals(frame, (OLD_WOMEN,), {(OLD_WOMEN.name, COUNT): 1.1})
     # Published cells sit 10% above the frame's own counts in both years.
@@ -2722,11 +2791,13 @@ def test_static_aging_fitted_to_target_levels_does_not_target_cell_growth():
         frame, inputs, actuals, methods=(STATIC, levels), quantities=(OLD_WOMEN,)
     )
     fitted = _row(result, "static_aging", OLD_WOMEN.name, COUNT)
-    assert fitted["role"] == TARGETED
+    assert fitted["role"] == HELD_OUT
+    assert fitted["constituents_fitted"]
     assert abs(fitted["log_growth_error"]) < 0.01
     # Fitting target-year levels carries the 10% base gap into the growth.
     held = _row(result, "static_aging_levels", OLD_WOMEN.name, COUNT)
     assert held["role"] == HELD_OUT
+    assert not held["constituents_fitted"]
     assert held["log_growth_error"] == pytest.approx(math.log(1.1), abs=0.01)
 
 
@@ -3312,14 +3383,16 @@ def test_a_part_flag_needs_the_prediction_to_grow_as_the_total():
     assert not row["same_growth_part_of_total"]
 
 
-def test_a_cell_count_counts_the_persons_it_fitted():
+def test_a_cell_count_is_never_targeted():
     """Round eight's counterexample. Static aging fits each cell's count from
     the persons the cell holds, then uprates every mapped column: mapping
     ``age`` to an index that grows 1.5 moves the 20-year-old, whose cell
     stays flat, into the age-30 cell, whose count doubles. The age-30 count
     in the projected frame is then the 20-year-old's, which grows 1.0
-    against the cell's 2.0, and is held out with that error. Without the
-    index the same count is targeted, its error the fit's residual."""
+    against the cell's 2.0. The frames cannot show which persons a count
+    holds, so a cell count is held out either way, its error scored: 1.0
+    against 2.0 with the index, the fit's residual without it, marked as a
+    count of a fitted cell."""
     person = pd.DataFrame(
         {
             "person_id": np.arange(2, dtype="int64"),
@@ -3361,12 +3434,94 @@ def test_a_cell_count_counts_the_persons_it_fitted():
             "age_30",
             COUNT,
         )
+        assert row["role"] == HELD_OUT
         if indexed:
-            assert row["role"] == HELD_OUT
             assert row["predicted_growth"] == pytest.approx(1.0, rel=1e-3)
         else:
-            assert row["role"] == TARGETED
+            assert row["constituents_fitted"]
             assert row["predicted_growth"] == pytest.approx(2.0, rel=1e-3)
+
+
+@pytest.mark.parametrize("dtype", ["object", "boolean"])
+def test_a_missing_cell_value_outside_the_count_does_not_stop_the_run(dtype):
+    """Sol's round-nine case: a weighted person aged 70 has no value in a
+    second cell column the count does not filter on. The age-30 count, of
+    a cell a method fits at growth 2.0, is held out and marked, with the
+    method's exact prediction; the missing value raises nothing."""
+    female = pd.Series([False, False, pd.NA], dtype=dtype)
+    person = pd.DataFrame(
+        {
+            "person_id": np.arange(3, dtype="int64"),
+            "person_household_id": np.arange(3, dtype="int64"),
+            "age": [30, 30, 70],
+            "is_female": female,
+        }
+    )
+    household = pd.DataFrame({"household_id": np.arange(3, dtype="int64")})
+    frame = Frame(
+        {"person": person, "household": household},
+        SCHEMA,
+        {"household": Weights(values=np.ones(3), kind=WeightKind.CALIBRATED)},
+    )
+    counts = pd.DataFrame(
+        {
+            "age": [30, 70, 30, 70],
+            "is_female": [False, False, False, False],
+            "count": [2.0, 1.0, 4.0, 1.0],
+            "year": [BASE, BASE, TARGET, TARGET],
+        }
+    )
+    inputs = ProjectionInputs(
+        demographics=DemographicProjection(
+            counts=counts, cells=("age", "is_female"), source="synthetic"
+        ),
+        population={BASE: 3.0, TARGET: 5.0},
+        vintage=REALIZED,
+        demographics_series=SYNTHETIC,
+        population_series=SYNTHETIC,
+    )
+
+    def doubles_the_young(frame, base_year, target_year, inputs):  # noqa: ARG001
+        factor = np.where(frame.person["age"].to_numpy() == 30, 2.0, 1.0)
+        return _stamped(
+            frame,
+            {entity: frame.table(entity) for entity in frame.entities},
+            {
+                "household": Weights(
+                    values=frame.weights_for("household").values * factor,
+                    kind=WeightKind.CALIBRATED,
+                )
+            },
+            target_year,
+        )
+
+    method = ProjectionMethod(
+        name="doubles_the_young", project=doubles_the_young, reweights_to=None
+    )
+    age_30 = Quantity(
+        "age_30",
+        "synthetic",
+        "person",
+        (COUNT,),
+        filters=(Filter("age", values=(30,)),),
+        count_margin=("age", "is_female"),
+    )
+    row = _row(
+        _run(
+            frame,
+            inputs,
+            _actuals(frame, (age_30,), {("age_30", COUNT): 2.0}),
+            methods=(method,),
+            quantities=(age_30,),
+        ),
+        "doubles_the_young",
+        "age_30",
+        COUNT,
+    )
+    assert row["role"] == HELD_OUT
+    assert row["constituents_fitted"]
+    assert row["predicted_growth"] == pytest.approx(2.0)
+    assert row["log_growth_error"] == pytest.approx(0.0, abs=1e-12)
 
 
 @pytest.mark.parametrize("group_weight", [1.0, 2.0])
@@ -3718,6 +3873,42 @@ def test_a_cell_count_is_fitted_only_from_cells_it_selects():
         assert bool(row["constituents_fitted"]) is flagged, name
 
 
+class _ReverseSet(frozenset):
+    """A frozenset that iterates in reverse sorted order, so a check that
+    its items are stored sorted does not depend on the string-hash seed."""
+
+    def __iter__(self):
+        return iter(sorted(frozenset.__iter__(self), reverse=True))
+
+
+def test_a_reverse_set_iterates_unsorted():
+    assert tuple(_ReverseSet(("a", "c", "b"))) == ("c", "b", "a")
+
+
+class _NotIterable:
+    def __repr__(self):
+        raise RuntimeError("no repr")
+
+
+def test_a_collection_is_read_without_hiding_the_callers_error():
+    """Bytes-like values are refused like one string; an empty one would
+    read as no columns. An error raised inside an iterable while it is read
+    propagates as itself, not as a refusal of the declaration; a value whose
+    ``repr`` fails is still refused, named by its type."""
+    for given in (bytearray(b""), memoryview(b""), bytearray(b"ab")):
+        with pytest.raises(ValueError, match="not one string"):
+            Quantity("q", "synthetic", "person", (AMOUNT,), given)
+
+    def broken():
+        yield "benefit"
+        raise TypeError("the caller's own bug")
+
+    with pytest.raises(TypeError, match="the caller's own bug"):
+        Quantity("q", "synthetic", "person", (AMOUNT,), broken())
+    with pytest.raises(ValueError, match="is a sequence, not a _NotIterable"):
+        Quantity("q", "synthetic", "person", (AMOUNT,), _NotIterable())
+
+
 def test_method_declarations_are_checked_as_sets_and_types():
     """A method's own cells are a set: its cell projection may list them in
     another order, and a margin given as a frozenset is matched whatever its
@@ -3745,20 +3936,21 @@ def test_method_declarations_are_checked_as_sets_and_types():
     )
     assert dict(by_set.cells_projected) == {cells: True}
     # A set-valued margin key is named in sorted order, whatever its
-    # iteration order, and so is a set of cells or metrics.
+    # iteration order, and so is a set of cells or metrics. The sets here
+    # iterate in reverse order on every hash seed.
     three = ("receives_benefit", "age", "is_female")
     by_key = ProjectionMethod(
         name="three",
         project=lambda *a: a[0],
-        reweights_to=frozenset(three),
-        cell_series={frozenset(three): SYNTHETIC},
+        reweights_to=_ReverseSet(three),
+        cell_series={_ReverseSet(three): SYNTHETIC},
         cells_projected=True,
         cell_projection=_demographics(frame, {}, three),
     )
     assert tuple(by_key.cell_series) == (tuple(sorted(three)),)
     assert by_key.reweights_to == tuple(sorted(three))
     assert Quantity(
-        "set", "synthetic", "person", frozenset({COUNT, AMOUNT}), ("benefit",)
+        "set", "synthetic", "person", _ReverseSet({COUNT, AMOUNT}), ("benefit",)
     ).metrics == (AMOUNT, COUNT)
     for declared in (
         {"cell_series": SYNTHETIC},

@@ -44,6 +44,7 @@ from microcosm.calibrate.backcast import (
     BackcastInputError,
     Filter,
     Quantity,
+    _selected_cells,
 )
 from microcosm.calibrate.static_aging import SeriesProjection
 from microcosm.frame.materialize import put_frame_table
@@ -697,7 +698,7 @@ def test_methods_and_variants_are_named_and_checked():
     with pytest.raises(BackcastInputError, match="not key=value"):
         us.us_methods([], ["tight:max_weight_ratio"])
     # A repeat would keep the last value silently, and ``anchor`` decides
-    # whether cell counts are targeted.
+    # whether cell counts are marked as fitted.
     with pytest.raises(BackcastInputError, match="'anchor' more than once"):
         us.us_methods([], ['tight:anchor="frame",anchor="projection"'])
     with pytest.raises(BackcastInputError, match="not key=value"):
@@ -712,6 +713,10 @@ def test_methods_and_variants_are_named_and_checked():
         us.us_methods({"static_aging": False})
     with pytest.raises(BackcastInputError, match="variants .*is a sequence, not None"):
         us.us_methods([], None)
+    with pytest.raises(BackcastInputError, match="not a method name"):
+        us.us_methods(["static_aging", ""])
+    with pytest.raises(BackcastInputError, match="not a variant spec"):
+        us.us_methods([], [3])
 
 
 def test_an_engine_outturn_names_each_column_once():
@@ -729,6 +734,8 @@ def test_an_engine_outturn_names_each_column_once():
         ("social_security_retirement", "not one string"),
         # Empty bytes would read as no columns: every column that follows.
         (b"", "not one string"),
+        (bytearray(b""), "not one string"),
+        (memoryview(b""), "not one string"),
         ({"social_security_retirement": True}, "not a mapping"),
         (5, "is a sequence, not 5"),
         (
@@ -1701,3 +1708,18 @@ def test_quantities_the_base_frame_measures_at_zero_are_skipped(tmp_path):
     assert us._skip_reason(empty, quantity, actuals, years) == (
         "the base frame has no positive count, amount, average"
     )
+
+
+def test_every_us_count_of_cells_selects_several_census_cells():
+    """Every US quantity with a count margin sums several Census cells in
+    every year, so holding out a count of one fitted cell changes no US
+    row's role."""
+    demographics = us.census_demographics(
+        us.census_population(us.read_capture(us.CENSUS_CAPTURE))
+    )
+    counted = [q for q in us.US_QUANTITIES if q.count_margin]
+    assert counted
+    for quantity in counted:
+        for year in us.CENSUS_YEARS:
+            cells = _selected_cells(demographics, quantity, year)
+            assert len(cells) > 1, (quantity.name, year, cells)

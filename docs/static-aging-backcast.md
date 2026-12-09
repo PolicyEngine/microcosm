@@ -31,7 +31,7 @@ such as bounded raking or added margins, plug in the same way.
   published concept differs from the frame's.
 - **Counts and averages separately.** A method that reweights only to
   demographics leaves recipient growth to the amount factor. The factor
-  spreads that growth over every recipient, so the total is right and the
+  spreads that growth over every recipient, so when the total is right the
   split between count and average is wrong: where recipients grow faster
   than the demographic cells imply, the count's predicted growth is too low
   and the average's too high (PWBM 2020 p.8; Immervoll et al. 2005), and
@@ -55,15 +55,6 @@ such as bounded raking or added margins, plug in the same way.
   demographics_series=..., demographics_projected=...)`). A row is `targeted`
   when the method fits it by construction, and fits the series and kind the
   row scores:
-  - a person count that a single cell of the fitted projection decides (its
-    filters select exactly one cell of its `count_margin`, every person it
-    counts, in both frames, is in that cell, both frames count the same
-    person entity, and every weighted person, matched by identifier, keeps
-    their cell values from the base frame to the projected one), under a
-    method that reweights to cells from the same series. A method that also
-    moves persons between cells, such as an uprating factor on a cell
-    column, fits the count of one set of persons and predicts another's, so
-    the count is held out;
   - an unfiltered amount over exactly the columns one national total
     measures, on the entity whose weights preserve it, under a method that
     preserves that total, scored against that total's series. When other
@@ -84,11 +75,12 @@ such as bounded raking or added margins, plug in the same way.
     groups of different sizes and keep their group total. A method that
     keeps only the total's combined growth needs one multiplier across all
     the quantity's columns;
-  - the total person count under uniform growth, scored against the
-    population's series.
+  - the unfiltered count of persons (the person entity of both frames)
+    under a method that grows persons by the population, such as uniform
+    growth, scored against the population's series.
 
-  An average is never targeted: its count, of units with a positive
-  amount, is neither the population nor a cell.
+  No count of cells is targeted, and no average: an average's count, of
+  units with a positive amount, is not the population.
 
   The frames show a total's identity only approximately: weights that nest
   or scale to a relative 1e-9, amounts of both signs that cancel, a column
@@ -101,26 +93,31 @@ such as bounded raking or added margins, plug in the same way.
   and a prediction that matches never targets a row by itself. A
   structurally matched row whose input and actual are of one kind is
   checked before the prediction is: if they grow apart, the run is refused
-  (below). A single cell is not checked against its prediction: the checks
-  above make its count the count of the same persons in both frames, each
-  in the cell, and a cell fit's optimiser residual, which depends on the
-  optimiser's settings, is not evidence about the method. A fit that misses
-  shows its growth ratio under "Targeted rows".
+  (below). A targeted row therefore scores an error within rounding of
+  zero: its prediction grows as its input, which grows as its actual.
 
-  A count summed over several fitted cells is held out, with
-  `constituents_fitted` set on its row. Static aging fits each cell to the
-  frame's base count times the cell's published growth, so the sum grows by
-  the frame's base composition, while the published total grows by the
-  published one. The two can differ when the compositions do, and the sum's
-  error is evidence, though not independent of the fit: each summary counts
-  such rows in `n_constituents_fitted`.
+  A count of cells the method fits, one or several, is held out. When
+  every person it counts, in both frames, is in a selected cell and the
+  cells are of the actual's series and kind, its row is marked
+  `constituents_fitted`. Static aging fits each cell to the frame's base
+  count times the cell's published growth, so a sum of cells grows by the
+  frame's base composition, while the published total grows by the
+  published one, and the two differ when the compositions do. A count of
+  one cell grows as the cell's fit only if the method keeps each person,
+  their cell values and the weights the fit set, which the frames cannot
+  show: a method that also moves persons between cells, such as an
+  uprating factor on a cell column, fits the count of one set of persons
+  and predicts another's. Either way the error is evidence, though not
+  independent of the fit: each summary counts such rows in
+  `n_constituents_fitted`, and the mark never moves a row out of a
+  summary. Every US count of persons by age and sex sums many Census
+  cells; a test enumerates them.
 
   Part of a total's statistic is held out whatever its growth. Under a
   method that grows each column by the total, and aggregated where the
-  method keeps each column's growth, the part is predicted at the total's
-  growth, so a part whose prediction and actual both grow as the total
-  (within a relative 1e-9, same kind) scores an error of about zero by the
-  method's algebra. That is evidence if the total measures every column,
+  method keeps each column's growth, a part whose predicted growth and
+  actual growth are both the total's (within a relative 1e-9, same kind)
+  scores an error of about zero by the method's algebra. That is evidence if the total measures every column,
   and a fit if it measures that part alone and its statistic was not
   declared, so the row is flagged (`same_growth_part_of_total`, and a
   section of the Markdown) for the declaration to be checked. The role and
@@ -178,11 +175,12 @@ such as bounded raking or added margins, plug in the same way.
 - **Equal evidence.** Methods fit different rows, so their own summaries can
   cover different quantities. `common_summary()` scores every method on the
   rows all of them hold out.
-- **Failures count.** A method that predicts zero for a row has no growth
-  error there. Its summaries for that metric, including the common summary,
-  are then `complete: false`, with no mean or maximum, whether the failed row
-  is held out or targeted. The report lists each such row under "Unscorable
-  rows".
+- **Failures count.** A method whose predicted growth for a row is
+  nonpositive or invalid (zero, negative or not finite) has no growth error
+  there. Its summaries for that metric, including the common summary, are
+  then `complete: false`, with no mean or maximum. The report lists each
+  such row under "Unscorable rows". A targeted row cannot be one: its
+  prediction grows as its input, which grows as its positive actual.
 - **Vintage.** `realized` inputs (the target year's actual demographics and
   series) score the method alone. `forecast` inputs (projections made by the
   base year) score the method and the forecast together; every input is
@@ -273,8 +271,8 @@ Notes:
   calendar-year 2023 payments (1,379,268M) but not SSA's 2024 figure: it has
   1,454,424M for 2024, against 1,471,373M in Table 4.A3. Its 2023 to 2024
   growth is 1.0545 (1,454,424 / 1,379,268), against 1.0668 on the calendar
-  year (1,471,373 / 1,379,268), a gap of about 1.2% (inferred from those two
-  ratios). The SOI Social Security series that uprates the four columns is
+  year (1,471,373 / 1,379,268): annual growth rates 1.23 percentage points
+  apart (inferred from those two ratios). The SOI Social Security series that uprates the four columns is
   extended by it. `--series-from-engine` therefore refuses a base before 2024
   with a target from 2024 on when a frame column follows an engine Social
   Security total; pass `--series` with calendar-year totals.
@@ -374,10 +372,10 @@ any frame:
 - `with_age_cells(frame)` adds the SSA age cells the Census quantities and
   static aging read.
 - Cells, population and series totals measured on the later survey are
-  realized inputs from the same series as the actuals, so the rows they fit
-  are tagged `targeted`, as they should be. A count over several cells, such
-  as people 65 and over by sex, stays held out with `constituents_fitted`
-  set, since its growth also depends on the base composition. Social
+  realized inputs from the same series as the actuals, so the population
+  and amount rows they fit are tagged `targeted`, as they should be. A
+  count of cells, one or several, such as people 65 and over by sex, stays
+  held out with `constituents_fitted` set. Social
   Security by type, when every type column follows the one total, is held
   out under every method: the total measures the sum of the types, so each
   type is another statistic, whatever its growth. Uniform growth per
@@ -386,11 +384,9 @@ any frame:
   averages can. Uniform aggregate growth, which also grows every weight by
   population growth, predicts each at the total's growth times population
   growth.
-- A targeted row whose fit misses (a cell static aging could not reach
-  within its weight bounds) shows its growth ratio under "Targeted rows",
-  but does not make the summary incomplete. No quantity the gate plans to
-  score is a single cell, so none is targeted through the cells; a gate that
-  registers one needs a tolerance on targeted rows first.
+- A targeted row scores an error within rounding of zero, so the gate
+  needs no tolerance on targeted rows. A cell static aging could not reach
+  within its weight bounds shows in the held-out counts of its cells.
 
 The planned gate:
 

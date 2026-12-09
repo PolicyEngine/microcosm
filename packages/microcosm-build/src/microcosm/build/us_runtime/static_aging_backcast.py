@@ -2178,10 +2178,16 @@ def us_methods(
     # One string would read as its characters, and a mapping of flags as its
     # keys, its False values ignored.
     names = _read_collection(
-        names, "us_methods names (a sequence of strings)", BackcastInputError
+        names,
+        "us_methods names (a sequence of strings)",
+        BackcastInputError,
+        item="method name",
     )
     variants = _read_collection(
-        variants, "us_methods variants (a sequence of strings)", BackcastInputError
+        variants,
+        "us_methods variants (a sequence of strings)",
+        BackcastInputError,
+        item="variant spec",
     )
     methods = []
     for name in names:
@@ -2205,7 +2211,7 @@ def us_methods(
                 raise BackcastInputError(f"Variant option {option!r} is not key=value.")
             if key.strip() in given:
                 # A repeat would keep the last value silently; ``anchor``
-                # decides whether cell counts are targeted.
+                # decides whether cell counts are marked as fitted.
                 raise BackcastInputError(
                     f"Variant {spec!r} sets {key.strip()!r} more than once."
                 )

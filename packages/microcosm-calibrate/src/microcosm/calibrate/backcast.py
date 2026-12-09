@@ -46,10 +46,14 @@ Three rules shape the scorecard:
   the row scores: every actual and every input names its concept, and a
   method that fits one concept (a CBO population projection, SSA's
   calendar-year payments) predicts another (Census estimates, CBO's
-  fiscal-year outlays). Fitting cells is not fitting their sum: under static
-  aging each cell grows from the frame's own base count, so a count of
-  several cells grows with the frame's composition, not the published one.
-  Only a count of one fitted cell is targeted through the cells. A series
+  fiscal-year outlays). No count is targeted through the cells a method
+  fits. A count of several fitted cells grows with the frame's own base
+  composition, not the published one, since under static aging each cell
+  grows from the frame's base count. A count of one fitted cell grows as
+  the fit only if the method keeps each person, their cell values and the
+  weight records the fit set, which the frames cannot show. Either is held
+  out, and flagged (``constituents_fitted``) when the cells are of the
+  actual's kind, so its error is read as not independent of the fit. A series
   identifier names a table, which can hold several statistics, so each
   input total also declares its statistic: the columns whose sum it
   measures, by default every column that follows it. An amount is targeted
@@ -60,11 +64,7 @@ Three rules shape the scorecard:
   method's declaration, so such a row is targeted only when the method's
   own prediction also grows as its input (within a relative
   :data:`SAME_SERIES_GROWTH_RTOL`); the check reads the prediction and the
-  input, never the actual. A count of one cell is targeted only when it
-  counts persons, the same persons in the base and the projected frame,
-  each in that cell: a method that also moves persons between cells (an
-  uprating factor on a cell column) fits one count and predicts another.
-  Part of a total (one benefit type of several that follow the total) is
+  input, never the actual. Part of a total (one benefit type of several that follow the total) is
   another statistic and held out, whatever its growth: a role never
   depends on the outcome scored. When such a part is predicted to grow and
   grows as the total (within a relative :data:`SAME_SERIES_GROWTH_RTOL`)
@@ -73,7 +73,7 @@ Three rules shape the scorecard:
   total that measures that part alone, undeclared, so the row is flagged
   (``same_growth_part_of_total``) for the declaration to be checked. An
   average is never targeted: its count, of units with a positive amount,
-  is neither the population nor a cell.
+  is not the population.
   Targeted rows are left out of the summary. Only ``held_out`` rows count.
 * **A projection is not an outturn.** An actual says whether it is a
   published outturn or a projection of the year (a CBO baseline). Rows
@@ -239,36 +239,48 @@ class BackcastInputError(ValueError):
 # --------------------------------------------------------------------------
 
 
+def _shown(value: Any) -> str:
+    """``repr(value)``, or its type's name when its ``repr`` fails, so an
+    error names what was given without raising another."""
+    try:
+        return repr(value)
+    except Exception:  # noqa: BLE001 - any failure falls back to the type.
+        return f"a {type(value).__name__}"
+
+
 def _read_collection(
     value: Any,
     what: str,
     error: type[Exception] = ValueError,
     *,
     names: bool = True,
+    item: str = "column name",
 ) -> tuple[Any, ...]:
     """``value`` read once into a tuple, so a one-shot iterable is checked as
     what is stored.
 
-    A declaration that takes a collection refuses one string (which would
-    read as its characters), a mapping (which would read as its keys, its
-    values dropped) and anything not iterable. A set of strings is stored
-    sorted. With ``names``, every item is
-    a non-empty string named once: a collection of columns or cells is a
-    set, and a repeat would measure another statistic under the same names.
+    A declaration that takes a collection refuses one string or bytes-like
+    value (which would read as its characters or bytes), a mapping (which
+    would read as its keys, its values dropped) and anything not iterable.
+    A set of strings is stored sorted. With ``names``, every item is a
+    non-empty string (an ``item``) named once: a collection of columns or
+    cells is a set, and a repeat would measure another statistic under the
+    same names.
     """
-    if isinstance(value, (str, bytes)):
-        raise error(f"{what} is a sequence, not one string: {value!r}.")
+    if isinstance(value, (str, bytes, bytearray, memoryview)):
+        raise error(f"{what} is a sequence, not one string: {_shown(value)}.")
     if isinstance(value, Mapping):
         raise error(
             f"{what} is a sequence, not a mapping; a mapping would read as its "
-            f"keys: {dict(value)!r}."
+            f"keys: {_shown(value)}."
         )
-    if not isinstance(value, Iterable):
-        raise error(f"{what} is a sequence, not {value!r}.")
     try:
-        items = tuple(value)
+        iterator = iter(value)
     except TypeError as failure:
-        raise error(f"{what} is a sequence, not {value!r}.") from failure
+        raise error(f"{what} is a sequence, not {_shown(value)}.") from failure
+    # An error raised while reading the items is the iterable's own, and
+    # propagates as itself.
+    items = tuple(iterator)
     if isinstance(value, (set, frozenset)) and all(
         isinstance(item, str) for item in items
     ):
@@ -277,9 +289,7 @@ def _read_collection(
         items = tuple(sorted(items))
     if names:
         if not all(isinstance(item, str) and item for item in items):
-            raise error(
-                f"{what} holds a value that is not a column name: {list(items)}."
-            )
+            raise error(f"{what} holds a value that is not a {item}: {list(items)}.")
         repeated = sorted({item for item in items if items.count(item) > 1})
         if repeated:
             raise error(f"{what} names {repeated} more than once.")
@@ -719,7 +729,9 @@ def actuals_from_frame(
             f"The observed frame describes {declared}, not {year}."
         )
     actuals = []
-    for quantity in quantities:
+    for quantity in _read_collection(
+        quantities, "quantities", BackcastInputError, names=False
+    ):
         measured = measure_quantity(frame, quantity)
         actuals.append(
             Actual(
@@ -1035,13 +1047,9 @@ class ProjectionMethod:
             must name the target year under ``projection_year`` or
             ``static_aging_year``.
         reweights_to: Person cell columns the method fits weights to, as
-            joint cells. ``None`` means the inputs' demographic cells. A count
-            is targeted through them only when it is one fitted cell (see
-            :func:`backcast`): the sum of several fitted cells grows with the
-            frame's own base composition, not the published one. A method
-            that also changes a person's cell values (an uprating factor on
-            a cell column) fits one count and predicts another, so its cell
-            counts are held out.
+            joint cells. ``None`` means the inputs' demographic cells. No
+            count is targeted through them (see :func:`backcast`): a count of
+            fitted cells is held out and flagged ``constituents_fitted``.
         preserves_series_totals: True when the columns mapped to a total
             series together grow by exactly the series' growth, summed over
             their own entity's weights. An unfiltered amount over exactly the
@@ -1086,15 +1094,16 @@ class ProjectionMethod:
         fits_cell_growth: True when the method fits each cell's growth from
             the frame's own base count. False when it fits target-year levels
             (static aging's ``anchor="projection"``): a cell count's growth
-            then carries the frame's base-year gap, so it is not targeted.
+            then carries the frame's base-year gap, so a count of its cells
+            is not flagged.
         cells_projected: Whether the method's own cells hold projections for
             the target year, not outturns: one flag, or, with a margin
             mapping in ``cell_series``, a flag for each of its margins.
             Required when ``reweights_to`` names cells; the inputs'
             demographics carry their own (``projected_inputs``).
         cell_projection: The projection behind the method's own cells,
-            required when ``reweights_to`` names cells. A count is shown to be
-            one fitted cell from it.
+            required when ``reweights_to`` names cells. A count is shown to
+            be a count of fitted cells from it.
     """
 
     name: str
@@ -1257,7 +1266,7 @@ class ProjectionMethod:
             raise ValueError(
                 f"Method {self.name!r} reweights to its own cells "
                 f"{list(self.reweights_to)}; pass the projection behind them in "
-                "cell_projection, so a count can be shown to be one fitted cell."
+                "cell_projection, so a count of its cells can be marked as one."
             )
 
     def _margin(
@@ -1649,8 +1658,10 @@ class BackcastResult:
         """Mean absolute log growth error of each method's held-out rows
         scored against outturns.
 
-        A row with no growth error (the method predicted zero in either
-        year) is a failure, not a gap, whatever its role or comparator:
+        A row with no growth error (a predicted growth that is zero,
+        negative or not finite) is a failure, not a gap, whatever its role
+        or comparator (a targeted row cannot be one: its prediction grows as
+        its input, which grows as the positive actual):
         ``n_unscorable`` counts every such row of the method and metric,
         ``complete`` turns false and the mean and maximum are NaN, so a
         method is never ranked on fewer rows than it was asked to predict.
@@ -2042,10 +2053,7 @@ def _selected_cells(
 ) -> list[tuple[Any, ...]]:
     """The projection cells a count's filters select.
 
-    Every cell the filters pass counts, a zero one included: a count of
-    several cells grows with the frame's own base composition, not the
-    projection's, so only a count of one cell grows as that cell's fitted
-    growth.
+    Every cell the filters pass counts, a zero one included.
     """
     cells = projection.for_year(year)
     keep = np.ones(len(cells), dtype=bool)
@@ -2085,59 +2093,6 @@ def _only_cell_persons(
         counted = person.loc[keep, columns].drop_duplicates()
         if not all(tuple(row) in allowed for row in counted.itertuples(index=False)):
             return False
-    return True
-
-
-def _same_cell_persons(frames: Sequence[Frame], columns: Sequence[str]) -> bool:
-    """Whether every person weighted in any of ``frames`` is in every frame,
-    with the same values of ``columns``: then each cell holds the same
-    persons in the base frame and in the projected one.
-
-    A cell fit moves weights: it fits the count of the persons a cell holds.
-    A method that also moves persons between cells (an uprating factor on a
-    cell column, a frame built from other persons) leaves the projected
-    frame's cell holding other persons than the ones fitted, so its count is
-    another count. Persons are matched by the frames' person identifiers; a
-    person without weight in every frame counts in none and is not
-    compared. Values compare as the cell fit compares them, 30 with 30.0;
-    two missing values agree.
-    """
-    entity = frames[0].schema.person_entity
-    key = frames[0].schema.person_id_column
-    names = list(columns)
-    read = []
-    for frame in frames:
-        person = frame.person
-        if (
-            frame.schema.person_entity != entity
-            or key not in person.columns
-            or any(column not in person.columns for column in names)
-        ):
-            return False
-        ids = pd.Index(person[key].to_numpy())
-        if ids.hasnans or not ids.is_unique:
-            return False
-        weighted = frame.resolve_weights(entity).values > 0
-        read.append((ids, person, ids[weighted]))
-    counted = read[0][2]
-    for _, _, each in read[1:]:
-        counted = counted.union(each)
-    base_ids, base_person, _ = read[0]
-    base_rows = base_ids.get_indexer(counted)
-    if (base_rows < 0).any():
-        return False
-    for ids, person, _ in read[1:]:
-        rows = ids.get_indexer(counted)
-        if (rows < 0).any():
-            return False
-        for column in names:
-            old = base_person[column].to_numpy()[base_rows]
-            new = person[column].to_numpy()[rows]
-            same = np.asarray(old == new)
-            if same.shape != old.shape:
-                return False
-            if not (same.astype(bool) | (pd.isna(old) & pd.isna(new))).all():
-                return False
     return True
 
 
@@ -2185,10 +2140,8 @@ def _shows_fit(predicted_growth: float | None, input_growth: float) -> bool:
     the aggregated sum in every case, so the prediction itself is checked:
     the bound is on the aggregated prediction, whatever the nesting, member
     ratio or column multiplier. A row that fails it is held out and its
-    error scored. A single cell is not checked so: its count is shown to be
-    the count of the same persons in both frames, each in the cell, and a
-    cell fit's optimiser residual is not evidence about the method. The
-    comparison is between the method's prediction and the input, never the
+    error scored. No count is targeted through cells, so none is checked
+    against a cell's growth. The comparison is between the method's prediction and the input, never the
     actual: no role depends on the outcome scored.
     """
     return (
@@ -2214,8 +2167,8 @@ def _fits_input(
     relative :data:`SAME_SERIES_GROWTH_RTOL`).
 
     Called only once the row is shown to measure the input's statistic: the
-    same series, and the population, one fitted cell or exactly the columns
-    a total declares. The role then follows from the kinds alone. An input
+    same series, and the population or exactly the columns a total
+    declares. The role then follows from the kinds alone. An input
     of the actual's kind fits it, and the two must grow alike, or the run is
     refused: one of them is revised or mislabelled. Growth corroborates the
     identity; it never establishes one.
@@ -2251,8 +2204,9 @@ def _role(
     predicted: Mapping[str, float],
 ) -> tuple[str, bool, bool, bool]:
     """Whether ``method`` fits this row by construction, whether it fits the
-    row's constituent cells without fitting the row, whether the row, held
-    out, grows as an input of the other kind that it measures, and whether
+    row's constituent cells (from the actual's series and kind) without
+    fitting the row, whether the row, held out, grows as an input of the
+    other kind that it measures, and whether
     the row, held out as part of a total's statistic, is predicted to grow
     and grows as the total under a method that grows each column by it,
     aggregated where the method keeps each column's growth (each within a
@@ -2264,17 +2218,20 @@ def _role(
     input of the actual's own series and that the row measures the input's
     statistic; :func:`_fits_input` then decides by kind, using growth only
     to refuse an input and an actual that claim one statistic but grow
-    apart. A count is a count of persons, the person entity of both
-    frames. It is fitted when it is one cell of the projection the method
-    fits cell growth to, every person it counts, in both frames, is in that
-    cell, and every weighted person keeps their cell values from the base
-    frame to the projected one (:func:`_same_cell_persons`), so that the
-    count scored is the count fitted; or when it is the unfiltered person
-    count, the method grows persons by the population input and its
-    predicted growth is that input's (:func:`_shows_fit`). A count of
-    several fitted cells is held out, flagged as having fitted constituents
-    under the same checks: its growth carries the frame's own base
-    composition. An amount is fitted when it is the unfiltered sum of
+    apart. A count is fitted only when it counts persons (the person entity
+    of both frames), it is the unfiltered person count, the method grows
+    persons by the population input and its predicted growth is that
+    input's (:func:`_shows_fit`); a count of households or tax units is
+    never fitted. A count of cells the method fits
+    cell growth to, one or several, is never fitted: several grow with the
+    frame's own base composition, and one grows as the cell's fit only if
+    the method keeps each person, their cell values and the weight records
+    the fit set, which the frames cannot show. When every person it counts,
+    in both frames, is in a selected cell (:func:`_only_cell_persons`) and
+    the cells are of the actual's kind, it is held out and flagged as having
+    fitted constituents; a flag never moves a row out of a summary. A count
+    of one such cell of the other kind is flagged instead when it grows as
+    the cell's input. An amount is fitted when it is the unfiltered sum of
     exactly the columns a preserved total measures
     (:meth:`ProjectionInputs.statistic_columns`), aggregated to an entity on
     which the method keeps the sum's growth (:func:`_aggregation_preserves`),
@@ -2287,9 +2244,9 @@ def _role(
     :data:`SAME_SERIES_GROWTH_RTOL`, of the same kind) has an error of about
     zero by the method's algebra, so it is flagged: the total may measure
     that part alone, undeclared. An average is never fitted: its count is of
-    units with a positive amount, which neither the population nor a cell
-    is. ``actuals`` are the base- and target-year actuals, ``frames`` the
-    base and the projected frame.
+    units with a positive amount, which is not the population. ``actuals``
+    are the base- and target-year actuals, ``frames`` the base and the
+    projected frame.
     """
     base, target = actuals
     series, kind = target.series, target.kind
@@ -2331,36 +2288,27 @@ def _role(
         if projection is None:
             return False, False, alike
         cells = _selected_cells(projection, quantity, base.year)
-        if not (
-            _same_cell_persons(frames, projection.cells)
-            and _only_cell_persons(frames, projection, quantity, cells)
-        ):
-            # The method moved persons between cells, so the projected
-            # frame's cells hold other persons than the ones fitted; or the
-            # count selects no fitted cell, or also takes in persons outside
-            # the selected cells, whose weights the fit does not fix.
+        if not _only_cell_persons(frames, projection, quantity, cells):
+            # The count selects no fitted cell, or also takes in persons
+            # outside the selected cells, whose weights the fit does not fix.
             return False, False, alike
-        if len(cells) != 1:
-            # A sum of fitted cells grows with the frame's base composition.
-            return False, same_kind, alike
-        (cell,) = cells
-        cell_growth = _cell_growth(projection, cell, base.year, target.year)
-        fitted, cell_alike = _fits_input(
-            projected,
-            kind,
-            cell_growth,
-            _growth(base, target, COUNT),
-            series,
-            f"{method.name} cell {cell} for {quantity.name}",
-        )
-        # No prediction check here. The checks above make the count the
-        # count of one cell's persons, the same persons in both frames, so
-        # the count scored is the count fitted; and a cell fit's optimiser
-        # residual is not evidence about the method. A fit that misses shows
-        # its growth ratio under "Targeted rows".
-        # A population input of the other kind flags only a row the cell
-        # does not fit: a flagged row is always held out.
-        return fitted, False, cell_alike or (alike and not fitted)
+        # A count of fitted cells, one or several, is held out and flagged.
+        # Several grow with the frame's base composition. One grows as the
+        # cell's fit only if the method keeps each person, their cell values
+        # and the weight records the fit set, which the frames cannot show.
+        if not same_kind and len(cells) == 1:
+            # Fitted to the other kind: the error is evidence, flagged when
+            # the actual grows as the cell's input (an input mislabelled by
+            # kind looks the same).
+            (cell,) = cells
+            cell_alike = math.isclose(
+                _cell_growth(projection, cell, base.year, target.year),
+                _growth(base, target, COUNT),
+                rel_tol=SAME_SERIES_GROWTH_RTOL,
+                abs_tol=0.0,
+            )
+            return False, False, alike or cell_alike
+        return False, same_kind, alike
 
     def amount() -> tuple[bool, bool, bool]:
         names = {inputs.column_series.get(c) for c in quantity.amount_columns}
@@ -2381,11 +2329,11 @@ def _role(
         )
         statistic = inputs.statistic_columns(name)
         if set(quantity.amount_columns) != statistic:
-            # Part of the total's statistic: another statistic, held out. A
-            # method that grows each column by the total predicts the part
-            # at the total's growth, so a part whose actual grows so (within
-            # the tolerance) scores an error of about zero. That is evidence
-            # when the total measures
+            # Part of the total's statistic: another statistic, held out.
+            # When a method that grows each column by the total predicts
+            # the part to grow as the total, and the part's actual grows so
+            # too (within the tolerance), the error is about zero by the
+            # method's algebra. That is evidence when the total measures
             # every column, and a fit when it measures this part alone and
             # its statistic is undeclared; growth cannot say which, so the
             # row is flagged for the declaration to be checked.
@@ -2420,8 +2368,8 @@ def _role(
     if metric == AMOUNT:
         fitted, alike, part = amount()
         return (TARGETED if fitted else HELD_OUT), False, alike, part
-    # An average's count is of units with a positive amount, which neither
-    # the population nor a cell is, so no method fits an average.
+    # An average's count is of units with a positive amount, which is not
+    # the population, so no method fits an average.
     return HELD_OUT, False, False, False
 
 
@@ -2820,8 +2768,8 @@ def backcast_report(result: BackcastResult) -> dict[str, Any]:
                 "outturns only in the summary, rows against projections in the "
                 "projection summary; a row is targeted only when the method "
                 "fits the series and kind the actual reports, a count only "
-                "when it is the population or one fitted cell whose persons "
-                "keep their cells from the base frame to the projected one, "
+                "when it is the population (never through fitted cells: "
+                "constituents_fitted marks a count of them), "
                 "an amount only when it sums exactly the columns the total "
                 "measures (input_series.total_columns), on an entity where "
                 "the frames keep its growth, and an average never; never by "
@@ -2833,8 +2781,9 @@ def backcast_report(result: BackcastResult) -> dict[str, Any]:
                 "a held-out part of a total's statistic that is predicted to "
                 "grow and grows as the total (relative 1e-9), under a method "
                 "that grows each column by it, aggregated where the method "
-                "keeps each column's growth; any unscorable row makes the "
-                "method's summaries incomplete"
+                "keeps each column's growth; flags never move a row; any "
+                "unscorable row (a predicted growth that is zero, negative or "
+                "not finite) makes the method's summaries incomplete"
             ),
             "methods": dict(result.methods),
             "method_inputs": dict(result.method_inputs),
@@ -2919,18 +2868,17 @@ def backcast_markdown(result: BackcastResult) -> str:
         "from the same series. `growth ratio` above 1 means the method grew the "
         "quantity faster than it actually grew. A row is targeted, and excluded "
         "from the method's summary, when the method fits the series the row "
-        "scores; a count is targeted only when it is the population or one "
-        "fitted cell whose persons keep their cells from the base frame to the "
-        "projected one. A count of several fitted cells is held out and "
-        "marked: its constituent cells were fitted, its composition was not. "
+        "scores; a count is targeted only when it is the population. A count "
+        "of cells the method fitted, one or several, is held out and marked: "
+        "its error is not independent of the fit. "
         "An amount is targeted only when it sums exactly the columns its input "
         "total measures, on an entity where the frames keep its growth; the "
         "population count and an amount are targeted only when the method's "
         "predicted growth is also the input's (relative 1e-9). An average is "
         "never targeted. Part of a total is another statistic and held out, "
-        "whatever its growth. A method with any "
-        "unscorable row (a zero prediction), targeted or not, has incomplete "
-        "summaries.",
+        "whatever its growth. Marks and flags never move a row. A method with "
+        "any unscorable row (a predicted growth that is zero, negative or not "
+        "finite) has incomplete summaries.",
         "",
         "## Summary (held-out rows against outturns)",
         "",
@@ -3021,8 +2969,9 @@ def backcast_markdown(result: BackcastResult) -> str:
             "",
             "## Unscorable rows",
             "",
-            "A zero or missing prediction in either year. Each one makes its "
-            "method's summaries incomplete, whatever the row's role.",
+            "A predicted growth that is zero, negative or not finite (a zero or "
+            "missing prediction in either year). Each one makes its method's "
+            "summaries incomplete.",
             "",
             "| Method | Quantity | Metric | Role | Predicted base | Predicted |",
             "|---|---|---|---|---:|---:|",
