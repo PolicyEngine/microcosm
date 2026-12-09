@@ -603,7 +603,19 @@ def _employment_allowance_group_columns(ordered: pd.DataFrame) -> dict[str, np.n
     }
 
 
-def _validate_employment_allowance_columns(df: pd.DataFrame) -> None:
+def _validate_employment_allowance_columns(
+    df: pd.DataFrame, *, single_director_draw: Mapping | None = None
+) -> None:
+    """The EA flags follow ``ons_legal_status`` and ONS employment.
+
+    ``single_director_draw`` (tier 2 step T5b's record, ``draw`` exactly
+    ``"applied"``) lets ``firm_is_single_director_company`` be a drawn subset
+    of the rule, tied to the draw: the rule-on, flag-off rows number
+    ``switched_off_rows`` and their sorted ``firm_id``s, comma-joined, hash
+    (sha256) to ``switched_off_ids_sha256``. Without it the flag equals the
+    rule exactly.
+    """
+
     for column in UK_FIRM_EMPLOYMENT_ALLOWANCE_COLUMNS:
         if not pd.api.types.is_bool_dtype(df[column]):
             raise ValueError(f"UK firm {column} must be boolean.")
@@ -624,6 +636,35 @@ def _validate_employment_allowance_columns(df: pd.DataFrame) -> None:
             # With the take-up group the claim is drawn within the rule flag,
             # which the group keeps.
             actual = df[UK_FIRM_EA_RULE_CLAIMS_COLUMN].to_numpy(bool)
+        if (
+            column == "firm_is_single_director_company"
+            and single_director_draw is not None
+        ):
+            import hashlib
+
+            if (
+                not isinstance(single_director_draw, Mapping)
+                or single_director_draw.get("draw") != "applied"
+            ):
+                raise ValueError(
+                    "UK firm single_director_draw must be a record with draw 'applied'."
+                )
+            if np.any(actual & ~values):
+                raise ValueError(
+                    "UK firm firm_is_single_director_company is set outside the rule."
+                )
+            off = np.sort(df["firm_id"].to_numpy(np.int64)[values & ~actual])
+            digest = hashlib.sha256(
+                ",".join(str(int(i)) for i in off).encode("ascii")
+            ).hexdigest()
+            if int(off.size) != single_director_draw.get(
+                "switched_off_rows"
+            ) or digest != single_director_draw.get("switched_off_ids_sha256"):
+                raise ValueError(
+                    "UK firm firm_is_single_director_company does not match the "
+                    "single-director draw's record."
+                )
+            continue
         if not np.array_equal(actual, values):
             raise ValueError(
                 f"UK firm {column} does not follow ons_legal_status and firm_employees."
@@ -1255,6 +1296,7 @@ def to_policyengine_uk_firm_table(
     firms: pd.DataFrame,
     *,
     threshold_k: float,
+    single_director_draw: Mapping | None = None,
 ) -> pd.DataFrame:
     """The calibrated firm table in policyengine-uk names and pounds.
 
@@ -1289,7 +1331,8 @@ def to_policyengine_uk_firm_table(
       company defaults;
     - paybill only: ``firm_paybill`` is carried from the row unchanged.
 
-    The result passes ``validate_uk_firm_table``.
+    The result passes ``validate_uk_firm_table`` (given
+    ``single_director_draw``, T5b's draw record, when the build ran it).
     """
 
     _require(firms, UK_FIRM_EXPORT_SOURCE_COLUMNS, "UK firm population")
@@ -1336,11 +1379,13 @@ def to_policyengine_uk_firm_table(
             added.update(group.columns(ordered))
         layout = uk_firm_table_columns([group.name for group in groups])
         table = table.assign(**added)[list(layout)]
-    validate_uk_firm_table(table)
+    validate_uk_firm_table(table, single_director_draw=single_director_draw)
     return table
 
 
-def validate_uk_firm_table(df: pd.DataFrame) -> None:
+def validate_uk_firm_table(
+    df: pd.DataFrame, *, single_director_draw: Mapping | None = None
+) -> None:
     """Raise ``ValueError`` unless ``df`` meets the UK firm table contract.
 
     The contract: exactly one of ``UK_FIRM_TABLE_LAYOUTS`` (the base table
@@ -1355,7 +1400,9 @@ def validate_uk_firm_table(df: pd.DataFrame) -> None:
     ``firm_is_public_body`` and ``firm_is_charity`` as those codes give them;
     the paybill group a
     finite non-negative ``firm_paybill`` that is zero for a firm without
-    employees.
+    employees. ``single_director_draw`` (tier 2 step T5b's draw record) goes
+    only to the employment-allowance group's check; without it the
+    single-director flag must equal its rule exactly.
     """
 
     columns = tuple(df.columns)
@@ -1397,8 +1444,15 @@ def validate_uk_firm_table(df: pd.DataFrame) -> None:
     voluntary = df["firm_vat_voluntarily_registered"].to_numpy(bool)
     if np.any(voluntary & ~df["vat_registered"].to_numpy(bool)):
         raise ValueError("UK firm voluntary registration needs vat_registered.")
+    if single_director_draw is not None and "employment_allowance" not in groups:
+        raise ValueError(
+            "UK firm single_director_draw needs the employment_allowance group."
+        )
     for group in _ordered_groups(groups):
-        group.validate(df)
+        if group.validate is _validate_employment_allowance_columns:
+            group.validate(df, single_director_draw=single_director_draw)
+        else:
+            group.validate(df)
 
 
 __all__ = [

@@ -289,6 +289,18 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--pay-spread-lambda",
+        type=float,
+        default=None,
+        help=(
+            "rule F's scalar in [0, 1]: spread micro employers' pay on the held "
+            "ASHE 2025 section percentile curve and draw the single-director "
+            "flag at an assumed 0.9 (tier 2 step T5b; opt-in; base includes the "
+            "post hoc T5-ph; needs --pay-by-size-dir, --pay-distribution-dir, "
+            "the Employment Allowance flags and take-up)"
+        ),
+    )
+    parser.add_argument(
         "--abs-check-dir",
         type=Path,
         help=(
@@ -433,6 +445,7 @@ def main(argv: list[str] | None = None) -> int:
         public_headcount_by_industry_dir=args.public_headcount_by_industry_dir,
         pay_by_size_dir=args.pay_by_size_dir,
         pay_by_size_post_hoc=args.pay_by_size_post_hoc,
+        pay_spread_lambda=args.pay_spread_lambda,
     )
     receipt = built["receipt"]
     print(

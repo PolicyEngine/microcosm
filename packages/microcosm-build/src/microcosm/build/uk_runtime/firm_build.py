@@ -125,6 +125,14 @@ from microcosm.build.uk_runtime.firm_pay_distribution import (
     assign_uk_firm_pay_below_secondary_threshold,
     read_uk_firm_pay_distribution_source,
 )
+from microcosm.build.uk_runtime.firm_pay_spread import (
+    UK_FIRM_T5B_SINGLE_DIRECTOR_SHARE,
+    apply_uk_firm_pay_spread,
+    draw_uk_firm_single_director,
+    single_director_draw_for_export,
+    uk_firm_pay_spread_curves,
+    uk_firm_pay_spread_published_means,
+)
 from microcosm.build.uk_runtime.firm_paybill import (
     UK_FIRM_PAYBILL_METHOD,
     UK_FIRM_PAYBILL_STATUS,
@@ -360,6 +368,7 @@ def build_uk_firm_dataset(
     public_headcount_by_industry_dir: str | Path | None = None,
     pay_by_size_dir: str | Path | None = None,
     pay_by_size_post_hoc: bool = False,
+    pay_spread_lambda: float | None = None,
 ) -> dict[str, Any]:
     """Build the UK firm table and its receipt into ``output_dir``.
 
@@ -513,6 +522,19 @@ def build_uk_firm_dataset(
     ``pay_by_size_post_hoc`` (needs ``pay_by_size_dir``; T5-ph, post hoc,
     after the pre-registered T5's stop S3) reads the fixture with E4 as a
     report rather than a stop; the receipt and the record say so.
+    ``pay_spread_lambda`` (needs ``pay_by_size_dir``,
+    ``pay_distribution_dir``, ``employment_allowance`` and
+    ``employment_allowance_takeup_dir``; tier 2 step T5b,
+    ``firm_pay_spread.py``; opt-in; its base includes a post hoc step, T5-ph)
+    is rule F's scalar, finite and in [0, 1]. Right after T5's factors, each
+    micro row (not status 5-6; 1-9 employees) has its paybill spread around
+    its level by the held ASHE 2025 section percentile curve and a keyed
+    uniform, holding each pay-level group's micro paybill; right after the
+    Employment Allowance rule flags, each one-employee company keeps the
+    single-director flag with an assumed probability (0.9), by a keyed
+    uniform. The step's tool closes lambda on HMRC's Employment Allowance
+    cost, so that cost is in-sample from T5b on. The receipt's
+    ``uk_firm_pay_spread`` records both parts.
     Returns ``table`` (the
     validated policyengine-uk firm table), ``receipt`` (the dict written as
     JSON), ``result`` (the ``UKFirmGenerationResult``), ``table_path`` and
@@ -558,6 +580,28 @@ def build_uk_firm_dataset(
         raise ValueError("pay_by_size_dir needs paybill_dir.")
     if pay_by_size_post_hoc and pay_by_size_dir is None:
         raise ValueError("pay_by_size_post_hoc needs pay_by_size_dir.")
+    if pay_spread_lambda is not None:
+        for name, value in (
+            ("pay_by_size_dir", pay_by_size_dir),
+            ("pay_distribution_dir", pay_distribution_dir),
+            ("employment_allowance_takeup_dir", employment_allowance_takeup_dir),
+        ):
+            if value is None:
+                raise ValueError(f"pay_spread_lambda needs {name}.")
+        if not employment_allowance:
+            raise ValueError("pay_spread_lambda needs employment_allowance.")
+        if (
+            isinstance(pay_spread_lambda, bool)
+            or not isinstance(pay_spread_lambda, (int, float))
+            or not math.isfinite(float(pay_spread_lambda))
+            or not 0.0 <= float(pay_spread_lambda) <= 1.0
+        ):
+            raise ValueError("pay_spread_lambda must be finite and in [0, 1].")
+        if config.data_vintage != "2024-25":
+            raise ValueError(
+                "pay_spread_lambda is for tax year 2024-25; "
+                f"config.data_vintage is {config.data_vintage}."
+            )
     if bpe_section_tail != (bpe_coverage_dir is not None):
         raise ValueError("bpe_section_tail and bpe_coverage_dir go together.")
     if bpe_section_tail and bpe_turnover:
@@ -767,6 +811,18 @@ def build_uk_firm_dataset(
         firms, pay_by_size_record = apply_uk_firm_pay_by_size(
             firms, pay_rows, paybill_source, pay_by_size_source
         )
+    pay_spread_record = None
+    if pay_spread_lambda is not None:
+        spread_source = read_uk_firm_pay_distribution_source(pay_distribution_dir)
+        firms, pay_spread_record = apply_uk_firm_pay_spread(
+            firms,
+            pay_rows,
+            paybill_source,
+            uk_firm_pay_spread_curves(spread_source),
+            lam=float(pay_spread_lambda),
+            seed=result.config.seed,
+            published_means=uk_firm_pay_spread_published_means(pay_distribution_dir),
+        )
     pay_distribution_source = None
     if pay_distribution_dir is not None:
         pay_distribution_source = read_uk_firm_pay_distribution_source(
@@ -781,6 +837,14 @@ def build_uk_firm_dataset(
         )
     if employment_allowance:
         firms = assign_uk_firm_employment_allowance(firms)
+        if pay_spread_lambda is not None:
+            firms, single_director_record = draw_uk_firm_single_director(
+                firms, share=UK_FIRM_T5B_SINGLE_DIRECTOR_SHARE, seed=result.config.seed
+            )
+            pay_spread_record = {
+                **pay_spread_record,
+                "single_director": single_director_record,
+            }
     profit_source = None
     if profit_dir is not None:
         profit_source = read_uk_firm_profit_source(profit_dir)
@@ -847,6 +911,7 @@ def build_uk_firm_dataset(
             firms.assign(firm_sic_section=uk_firm_sic_sections(firms["sic_code"])),
             vat_shares,
         ).drop(columns="firm_sic_section")
+    single_director_draw = single_director_draw_for_export(pay_spread_record)
     takeup_source = None
     takeup = None
     if employment_allowance_takeup_dir is not None:
@@ -854,7 +919,9 @@ def build_uk_firm_dataset(
             employment_allowance_takeup_dir
         )
         rule_table = to_policyengine_uk_firm_table(
-            firms, threshold_k=float(result.config.vat_threshold)
+            firms,
+            threshold_k=float(result.config.vat_threshold),
+            single_director_draw=single_director_draw,
         )
         drawn, takeup_diagnostics = assign_uk_firm_employment_allowance_takeup(
             rule_table, takeup_source, seed=result.config.seed
@@ -883,15 +950,17 @@ def build_uk_firm_dataset(
             }
         )
     table = to_policyengine_uk_firm_table(
-        firms, threshold_k=float(result.config.vat_threshold)
+        firms,
+        threshold_k=float(result.config.vat_threshold),
+        single_director_draw=single_director_draw,
     )
-    validate_uk_firm_table(table)
+    validate_uk_firm_table(table, single_director_draw=single_director_draw)
 
     output.mkdir(parents=True, exist_ok=True)
     table_path = output / UK_FIRM_TABLE_FILE
     table.to_parquet(table_path, index=False, engine="pyarrow")
     written = pd.read_parquet(table_path, engine="pyarrow")
-    validate_uk_firm_table(written)
+    validate_uk_firm_table(written, single_director_draw=single_director_draw)
 
     fallback = uk_firm_attribute_fallback_counts(firms, attribute_source)
     validation = result.validation
@@ -1227,6 +1296,9 @@ def build_uk_firm_dataset(
             pay_by_size_source.file: pay_by_size_source.sha256
         }
         receipt["uk_firm_pay_by_size"] = pay_by_size_record
+    if pay_spread_record is not None:
+        receipt["config"]["pay_spread_lambda"] = float(pay_spread_lambda)
+        receipt["uk_firm_pay_spread"] = pay_spread_record
     if result.vat_registration_by_sector is not None:
         receipt["uk_firm_vat_registration_by_sector"] = dict(
             result.vat_registration_by_sector

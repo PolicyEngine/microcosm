@@ -465,8 +465,8 @@ failed, reports the band as window-unstable and adds a stricter condition: the
 pass lines must also hold under each single year's ratios. T5-ph passes (post
 hoc): on thinned builds of seeds 42-44, every condition holds and the rule
 doubles match policyengine-uk. The levy rises about 11% (£0.25bn), to 0.61 of
-its cash total, the Employment Allowance falls 2.4% (£0.14bn), and employer NIC
-after the allowance rises by the same amount; total paybill and employer NIC
+its cash total, the Employment Allowance falls 2.4-2.5% (£0.14bn), and employer
+NIC after the allowance rises by the same amount; total paybill and employer NIC
 before the allowance are unchanged to within 3.3e-9 relative (float32 storage),
 and every other tax total is unchanged. In the 50-249 employer band the
 Employment Allowance goes to no claimants: the few hundred firms that claimed
