@@ -502,13 +502,18 @@ def check_social_security_sums(
     :data:`SOCIAL_SECURITY_SUM_RELATIVE_TOLERANCE` and four machine epsilons
     of the coarsest floating column among them. A record whose members are
     all zero therefore needs a stored sum of exactly zero, and a non-finite
-    sum never matches. The sum and its members must sit on one entity, so
-    records pair one to one.
+    sum never matches. A record whose stored sum and members are finite but
+    whose magnitudes sum past float64's largest value (members of opposite
+    signs near it can still sum to a finite value) is refused too: the
+    tolerance of an infinite scale is infinite and would accept any stored
+    value. The sum and its members must sit on one entity, so records pair
+    one to one.
 
     Raises:
         ValueError: If a sum sits on another entity than a member, or any
-            record differs, naming the sum, the number of records that
-            differ and the first of them.
+            record's magnitudes sum past float64's range, or any record
+            differs, naming the sum, the number of such records and the
+            first of them.
     """
     for column in sums:
         entity = frame.column_entity(column)
@@ -529,12 +534,31 @@ def check_social_security_sums(
         tolerance = max(SOCIAL_SECURITY_SUM_RELATIVE_TOLERANCE, 4 * epsilon)
         stored = table[column].to_numpy(dtype=float)
         parts = [table[member].to_numpy(dtype=float) for member in members]
-        summed = np.sum(parts, axis=0)
-        scale = np.maximum(np.abs(stored), np.sum(np.abs(parts), axis=0))
+        # An overflow here is refused below, by name, so numpy need not warn.
+        with np.errstate(over="ignore"):
+            summed = np.sum(parts, axis=0)
+            scale = np.maximum(np.abs(stored), np.sum(np.abs(parts), axis=0))
+            gap = np.abs(stored - summed)
+        # Finite amounts whose magnitudes sum past float64's largest value give
+        # an infinite scale, and so an infinite tolerance that any stored value
+        # meets: refuse such a record rather than compare it.
+        unbounded = (
+            np.isfinite(stored) & np.isfinite(parts).all(axis=0) & ~np.isfinite(scale)
+        )
+        if unbounded.any():
+            first = int(np.flatnonzero(unbounded)[0])
+            raise ValueError(
+                f"The stored {column!r} cannot be checked against the sum of the "
+                f"types the base stores, {list(members)}: on "
+                f"{int(unbounded.sum())} of {unbounded.size} {entity} records the "
+                "magnitudes of the sum and its types add up past float64's "
+                "largest value, so no relative tolerance bounds their gap; the "
+                f"first is row {first} ({column} {float(stored[first])!r}, the "
+                f"types' sum {float(summed[first])!r}). Store amounts float64 can "
+                "sum, or pass social_security_factor='per_column'."
+            )
         differs = (
-            ~np.isfinite(stored)
-            | ~np.isfinite(summed)
-            | ~(np.abs(stored - summed) <= tolerance * scale)
+            ~np.isfinite(stored) | ~np.isfinite(summed) | ~(gap <= tolerance * scale)
         )
         if differs.any():
             first = int(np.flatnonzero(differs)[0])

@@ -2860,9 +2860,13 @@ def test_the_local_line_keeps_per_column_social_security_factors_by_default(
     assert "column_groups" not in receipts[0]
 
 
-def test_per_column_social_security_factors_reproduce_the_previous_build(
+def test_per_column_social_security_factors_stay_ungrouped_with_the_same_weights(
     tmp_path, monkeypatch
 ):
+    """``per_column`` passes no group: each Social Security column keeps a
+    factor of its own, the receipt lists their total among the shared
+    series, and the weights equal a pooled build's, whose factor lies
+    between the columns' own."""
     calls: list = []
     real_static_aging = annual.static_aging
 
@@ -3126,6 +3130,70 @@ def test_the_sum_check_allows_float_rounding_and_nothing_more():
         annual.check_social_security_sums(
             split, ("social_security_retirement",), ("social_security",)
         )
+
+
+#: Three of the types, for the sum check's range tests.
+_SUMMED_TYPES = (
+    "social_security_retirement",
+    "social_security_disability",
+    "social_security_survivors",
+)
+
+
+def _check_first_person_sum(types: tuple[float, ...], total: float) -> None:
+    """Check a stored sum of ``total`` against ``types`` on the first person
+    of the default households; every other person holds zeros."""
+    zeros = [0.0] * 6
+    frame = local_frame(default_households()).with_columns(
+        "person",
+        **{
+            column: np.array([value, *zeros])
+            for column, value in zip(_SUMMED_TYPES, types, strict=True)
+        },
+        social_security=np.array([total, *zeros]),
+    )
+    annual.check_social_security_sums(frame, _SUMMED_TYPES, ("social_security",))
+
+
+@pytest.mark.parametrize(
+    "types, total",
+    [
+        # verify-R1a-numbers on #1965: types of opposite signs near float64's
+        # limit cancel to a finite sum, 1e308 - 1e308 + 0 = 0 in any order,
+        # while their magnitudes sum to 2e308, past float64's largest value
+        # (about 1.8e308) [I]. The scale was infinite, so a stored 12,345,
+        # 12,345 from the types' sum, passed.
+        ((1e308, -1e308, 0.0), 12_345.0),
+        # Types of one sign whose sum itself overflows: 1e308 + 1e308 = 2e308
+        # [I]. The infinite sum already refused this record, as a difference;
+        # it now fails as a sum float64 cannot hold.
+        ((1e308, 1e308, 0.0), 1.7e308),
+    ],
+)
+def test_the_sum_check_refuses_magnitudes_past_float64s_range(types, total):
+    with pytest.raises(
+        ValueError,
+        match=r"stored 'social_security' cannot be checked against the sum of "
+        r"the types .*: on 1 of 7 person records the magnitudes .* add up past "
+        r"float64's largest value, so no relative tolerance bounds their gap; "
+        r"the first is row 0 ",
+    ):
+        _check_first_person_sum(types, total)
+
+
+@pytest.mark.parametrize(
+    "types, total",
+    [
+        # One sign: 2**1022 + 2**1021 + 2**1020 = 7 * 2**1020, about 7.9e307,
+        # exact in float64 and below its largest value [I].
+        ((2.0**1022, 2.0**1021, 2.0**1020), 7 * 2.0**1020),
+        # Opposite signs whose magnitudes sum to 1.5 * 2**1023, about 1.3e308,
+        # still finite: 2**1023 - 2**1022 + 0 = 2**1022 exactly [I].
+        ((2.0**1023, -(2.0**1022), 0.0), 2.0**1022),
+    ],
+)
+def test_the_sum_check_passes_a_large_but_finite_sum(types, total):
+    _check_first_person_sum(types, total)
 
 
 def test_ungrouped_shared_series_lists_totals_several_columns_follow():

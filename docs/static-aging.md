@@ -751,11 +751,27 @@ If only one year has weighted support, the operator raises an error: positive
 factors cannot create or remove support. When both weighted totals are normal
 float64 numbers, the factor is `g * B / A` computed from them directly. When
 a total underflowed, is subnormal or overflowed, the supported records'
-weights and values are each rescaled by a power of two, which is exact and
-leaves `B / A` unchanged, and the factor comes from the rescaled totals; if
-even those are not normal float64 numbers, the year raises, naming the column
-and the year. Both `frame_for` and the US dataset exporter apply factors in
-float64.
+weights are all rescaled by one power of two and their values by another, and
+the factor is `g` times the rescaled totals' ratio. The rescale is exact only
+while the rescaled weights and values stay normal float64 numbers: a weight or
+value about `2 ** 1022` times smaller than the largest lands in the subnormal
+range and rounds, by at most `2 ** -1075`. If the rescaled totals are not
+normal float64 numbers either, the year raises, naming the column and the
+year. When they are (at least `2 ** -1022`), that rounding moves each by at
+most about `3 * n * 2 ** -53` of its value for `n` supported records, so their
+ratio is `B / A` up to that and the sums' own rounding. Both `frame_for` and
+the US dataset exporter apply factors in float64.
+
+Two refusals are known; both fail closed. The rescale shifts every weight by
+one power of two and every value by another, so when the largest weight and
+the largest value sit on different records near float64's limits, every
+rescaled product can stay subnormal and the year raises although a factor
+exists: values `[1e-310, 1.0]` on weights `[1.0, 1e-310]`, then
+`[2.0, 2e-310]`, have true totals `2e-310` and `4e-310`, so the factor is
+`g * 0.5`, yet the year raises. And with normal totals the factor is
+evaluated as `(g * B) / A`, as it always was, so for `g` above 1 and `B`
+within a factor `g` of float64's largest value (about `1.8e308`), `g * B`
+overflows and the year raises, although `g * (B / A)` may be finite.
 
 ## Column groups
 
@@ -775,7 +791,8 @@ losses separately, as a single mixed-sign column does: each sign has its own
 `B`, `A` and factor, and each sign's sum grows by `g`.
 
 Each member's own total grows by `g` times its own weighted-total ratio over
-the group's (`A_m / B_m` over `A / B`), so a member the reweighting raised by
+the group's (`A_m / B_m` over `A / B`; no such ratio is defined when its
+base-year weighted total `B_m` is zero), so a member the reweighting raised by
 more than the group grows faster than the series, and one it raised by less
 grows more slowly. In a mixed-sign group this holds separately for each sign
 in which the member has base-year weighted support, with that sign's totals:
@@ -790,7 +807,8 @@ each takes the members' factor and adds nothing to the pooled totals. Static
 aging checks only that a borrower's values are finite; that the members'
 factor suits a borrower is the caller's claim. A borrower's own total grows
 by `g` times its own weighted-total ratio over the members' (`A_b / B_b` over
-`A / B`), as a member's does. A stored sum that holds exactly the members'
+`A / B`), as a member's does; no such ratio is defined when its base-year
+weighted total `B_b` is zero. A stored sum that holds exactly the members'
 sum, record by record, therefore grows by `g`. A sum that also holds parts no
 member stores takes a factor solved without them, so it misses `g`, up or
 down, unless its ratio happens to equal the members'. With a member
@@ -810,9 +828,14 @@ members' factor is the identity, not a solved factor, and no borrower may take
 it. The sign check reads raw values, so it can refuse a group whose second
 sign sits only on zero weights, but it never lends a factor. Either failure
 fails the year, naming the group and the year. A group's recorded totals are
-float64 sums: one too small for float64 records as its rounded value (possibly
-0) while the factor comes from the rescaled totals
-([income and losses](#income-and-losses)), and one too large fails the year.
+float64 sums, and each sign's total must be a normal float64 number in every
+year in which that sign has weighted support: one that overflows, or
+underflows to 0 or a subnormal, fails the year, naming the group and the year,
+since `g * B / A` recomputed from the record would divide by zero or lose
+digits. A sign without weighted support in a year records 0, its exact total.
+An ungrouped column has no recorded totals, so its factor survives such totals
+through the rescale in [income and losses](#income-and-losses), within the
+limits stated there.
 
 Every member and borrower must follow the group's one national total, a column
 may sit in one group only, a series has one group, and index columns cannot be

@@ -5562,11 +5562,16 @@ def test_member_values_on_zero_weights_give_no_factor_to_lend() -> None:
 
 
 @pytest.mark.parametrize("sign", [1.0, -1.0])
-def test_a_supported_total_that_underflows_keeps_its_factor(sign) -> None:
+def test_totals_that_underflow_give_a_column_its_factor_and_refuse_a_receipt(
+    sign,
+) -> None:
     """Sol review r1 of #1965: an amount of 1e-300 on weights 1e-100, then
     2e-100, under growth 1.1. Each weighted amount (1e-400) underflows to 0,
-    yet the record has support in both years: the factor is
-    1.1 * 1e-400 / 2e-400 = 0.55, not 1."""
+    yet the record has support in both years: a column's factor is
+    1.1 * 1e-400 / 2e-400 = 0.55, not 1 [I]. A group's receipt would record
+    those totals as 0 beside that factor, and ``g * B / A`` recomputed from
+    it would divide by zero (the r1 fix verifiers on #1965), so the group
+    raises, naming itself, its totals and the year, as it does on overflow."""
     from microcosm.calibrate.static_aging import (
         _component_factor,
         _factors,
@@ -5581,10 +5586,13 @@ def test_a_supported_total_that_underflows_keeps_its_factor(sign) -> None:
     assert _factors(aged, frame, 2024, 2025, _GROWING, {"a": "ss"})[
         "a"
     ] == pytest.approx(0.55, rel=1e-15)
-    group = _group_factor("g", ("a",), aged, frame, 2024, 2025, _GROWING, "ss")
-    assert group.factor == pytest.approx(0.55, rel=1e-15)
-    # The receipt keeps float64's totals, which round 1e-400 to 0.
-    assert (group.base_positive, group.base_negative) == (0.0, 0.0)
+    held = "positive" if sign > 0 else "negative"
+    with pytest.raises(
+        ValueError,
+        match=rf"Column group 'g''s weighted totals \['aged_{held}', "
+        rf"'base_{held}'\] underflow float64 in 2025: each has weighted support",
+    ):
+        _group_factor("g", ("a",), aged, frame, 2024, 2025, _GROWING, "ss")
     # Support in the base year alone has no positive factor, underflow or not.
     with pytest.raises(ValueError, match=r"Column 'a' .*zero weighted support in 2025"):
         _component_factor(
@@ -5612,10 +5620,17 @@ def test_totals_that_overflow_give_a_column_its_factor_and_refuse_a_receipt() ->
             _group_factor("g", ("a",), aged, frame, 2024, 2025, _GROWING, "ss")
 
 
-def test_totals_no_shift_brings_into_range_raise_naming_the_column_and_year() -> None:
-    """The weight peak sits on one record and the value peak on the other, so
-    every weighted amount is subnormal both before the shift (1e-310) and
-    after it (about 1.25e-311): no factor can be read, and none is lent."""
+def test_peaks_on_different_records_can_leave_the_shift_subnormal_and_raise() -> None:
+    """A known refusal that fails closed (docs/static-aging.md, income and
+    losses). The weight peak sits on one record and the value peak on the
+    other. The true totals are 1e-310 * 1 + 1 * 1e-310 = 2e-310 and
+    1e-310 * 2 + 1 * 2e-310 = 4e-310, so a factor exists, 1.1 * 0.5 = 0.55
+    [I]. But the one weight shift (2**-2, from the peak 2.0) and the one value
+    shift (2**-1, from the peak 1.0) leave every product subnormal: about
+    0.25 * 5e-311 = 1.25e-311 in the base year and 2.5e-311 in the year [I].
+    A larger shift would bring the totals into range, yet the year raises,
+    naming the column and the year, rather than read a factor from totals
+    that lost digits; none is lent."""
     from microcosm.calibrate.static_aging import _component_factor
 
     with pytest.raises(
@@ -5637,8 +5652,14 @@ def test_ordinary_factors_stay_the_plain_quotient_to_the_bit(seed) -> None:
     """With normal weighted totals the factor is ``growth * base / aged`` on
     the plain float64 sums, bit for bit, one sign at a time and per column:
     the support reading and the rescaling run only when a total is zero,
-    subnormal or infinite."""
-    from microcosm.calibrate.static_aging import _component_factor, _factors
+    subnormal or infinite. A one-member group takes that same factor to the
+    bit, and its receipt's range checks pass these normal totals and record
+    them unchanged."""
+    from microcosm.calibrate.static_aging import (
+        _component_factor,
+        _factors,
+        _group_factor,
+    )
     from microcosm.frame import SignedScale
 
     rng = np.random.default_rng(seed)
@@ -5671,6 +5692,12 @@ def test_ordinary_factors_stay_the_plain_quotient_to_the_bit(seed) -> None:
         positive=plain(signed[positive], base_w[positive], year_w[positive]),
         negative=plain(signed[negative], base_w[negative], year_w[negative]),
     )
+    for column, values in (("one_sign", amounts), ("mixed", signed)):
+        group = _group_factor("g", (column,), aged, frame, 2024, 2025, series, "ss")
+        assert group.factor == factors[column]
+        held = values > 0
+        assert group.base_positive == float((base_w[held] * values[held]).sum())
+        assert group.aged_positive == float((year_w[held] * values[held]).sum())
 
 
 @pytest.mark.parametrize(

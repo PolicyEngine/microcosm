@@ -1380,11 +1380,12 @@ class ColumnGroup:
             is the caller's claim. A borrower's own weighted total grows by
             the series' growth times its weighted-total ratio over the
             members' (``A_b / B_b`` over ``A / B``, as for a member in
-            :class:`ColumnGroupFactor`). A stored sum that holds exactly the
-            members' sum, record by record, therefore grows by the series'
-            growth. One that also holds parts no member stores takes a
-            factor solved without them, so it misses that growth, up or
-            down, unless its ratio happens to equal the members' (the US
+            :class:`ColumnGroupFactor`); no such ratio is defined when its
+            base-year weighted total ``B_b`` is zero. A stored sum that holds
+            exactly the members' sum, record by record, therefore grows by
+            the series' growth. One that also holds parts no member stores
+            takes a factor solved without them, so it misses that growth, up
+            or down, unless its ratio happens to equal the members' (the US
             annual builder checks its ``social_security`` sum before
             calibration). A group with borrowers must have members of one
             sign, so that its factor is one scale, and, if a borrower holds
@@ -1410,7 +1411,8 @@ class ColumnGroupFactor:
     the growth.
 
     A member's own total grows by the growth times its own weighted-total
-    ratio over the group's (``A_m / B_m`` over ``A / B``): a member whose
+    ratio over the group's (``A_m / B_m`` over ``A / B``; no such ratio is
+    defined when its base-year weighted total ``B_m`` is zero): a member whose
     weighted total the reweighting raised by more than the group's grows more
     than the series, and one it raised by less grows less. In a mixed-sign
     group this holds separately for each sign in which the member has
@@ -1421,8 +1423,12 @@ class ColumnGroupFactor:
     A sign whose values all sit on records weighted zero in both years has no
     weighted support and keeps factor 1; support in one year only raises.
     Support is read from the values and the weights, never from their
-    products, so totals that underflow to zero still give the factor, from
-    sums rescaled by powers of two.
+    products, which can underflow to zero although a record has support. A
+    total with weighted support that float64 cannot hold as a normal number
+    (it overflows, or underflows to zero or a subnormal) raises, naming the
+    group and the year: this record keeps the totals beside the factor, and
+    ``growth * B / A`` recomputed from a total float64 lost would divide by
+    zero or lose digits.
 
     Attributes:
         name: The group's name.
@@ -1434,9 +1440,8 @@ class ColumnGroupFactor:
             have both signs.
         base_positive, base_negative: The members' summed weighted positive
             amounts and losses under the base-year weights, as float64 sums:
-            a total too small for float64 records as its rounded value
-            (possibly 0.0) while the factor still comes from the rescaled
-            sums, and a total too large for float64 raises.
+            a normal float64 number for a sign with weighted support in that
+            year (otherwise the group raises), and 0 for a sign without it.
         aged_positive, aged_negative: The same under the year's weights,
             before the factor.
         borrowers: The columns that take the factor without counting toward
@@ -1820,9 +1825,13 @@ def static_aging(
             members have both signs while the group has borrowers, have no
             weighted support (no nonzero value on a record with a positive
             base-year or year weight) while a borrower holds values, hold
-            non-finite values, or have weighted totals that float64 cannot
-            hold even after rescaling. Each support and range error, for a
-            group or a single column, names it and the year.
+            non-finite values, or have a weighted total with weighted
+            support that float64 cannot hold as a normal number (it
+            overflows, or underflows to zero or a subnormal). Also in a year
+            whose weighted totals for a single column stay outside float64's
+            normal range even after rescaling by powers of two. Each support
+            and range error, for a group or a single column, names it and
+            the year.
     """
     if anchor not in ("frame", "projection"):
         raise ValueError(f"anchor must be 'frame' or 'projection', got {anchor!r}.")
@@ -3944,7 +3953,9 @@ def _group_factor(
     Whether the members can lend a factor is read from their values and
     weights, never from the weighted totals, which can be zero although a
     record holds a value (it sits on a zero weight) or underflow to zero
-    although the members have support."""
+    although the members have support. A total with weighted support that
+    is not a normal float64 number raises, naming the group and the year,
+    since the record keeps the totals beside the factor."""
     for column in borrowers:
         borrowed = base.table(base.column_entity(column))[column].to_numpy(dtype=float)
         if not np.isfinite(borrowed).all():
@@ -3975,6 +3986,29 @@ def _group_factor(
         raise ValueError(
             f"{label}'s weighted totals {overflowed} overflow float64 in {year}, "
             "so its receipt cannot record them."
+        )
+    # Underflow likewise: a total with weighted support (a value of its sign on
+    # a record with a positive weight in its year) that float64 holds only as
+    # zero or a subnormal has lost digits, and ``growth * B / A`` recomputed
+    # from the receipt would divide by zero or lose them. A total without
+    # support sums products that are exactly 0, so 0 is its true value.
+    supports = {
+        "base_positive": positive & (base_w > 0),
+        "base_negative": negative & (base_w > 0),
+        "aged_positive": positive & (aged_w > 0),
+        "aged_negative": negative & (aged_w > 0),
+    }
+    underflowed = sorted(
+        key
+        for key, total in totals.items()
+        if supports[key].any() and not _is_normal(total)
+    )
+    if underflowed:
+        raise ValueError(
+            f"{label}'s weighted totals {underflowed} underflow float64 in "
+            f"{year}: each has weighted support, but float64 holds it only as "
+            "zero or a subnormal number, so its receipt cannot record it beside "
+            "the factor."
         )
     # A member value supports the group when its record has a positive weight
     # in the base year or the year. Read from the values and weights, not from
@@ -4073,17 +4107,23 @@ def _component_factor(
     When both totals are finite normal floats (magnitude at least
     ``2**-1022``), the factor is that expression on those totals and nothing
     below runs, so these inputs, every ordinary one among them, get the plain
-    quotient to the bit. Otherwise a total is zero, subnormal or
-    infinite, and the totals no longer say whether the values have weighted
-    support. A year has weighted support when a record holds a nonzero value
-    and a positive weight in that year, read from the values and the weights
-    themselves. Without support in either year the factor is 1; with support
-    in one year only no positive factor exists, and it raises. With support
-    in both, the supported records' weights and values are each shifted by
-    one power of two (:func:`_shifted_totals`), which changes no ratio, and
-    the factor is ``growth`` times the shifted totals' ratio; if a shifted
-    total is still not a normal float, it raises. Every error names
-    ``label`` (or ``column``) and ``year``.
+    quotient to the bit. It is evaluated as ``(growth * base_total) /
+    aged_total``, as it always was, so ``growth * base_total`` overflows when
+    ``growth`` is above 1 and the base total lies within a factor ``growth``
+    of float64's largest value, and the factor then raises. Otherwise a total
+    is zero, subnormal or infinite, and the totals no longer say whether the
+    values have weighted support. A year has weighted support when a record
+    holds a nonzero value and a positive weight in that year, read from the
+    values and the weights themselves. Without support in either year the
+    factor is 1; with support in one year only no positive factor exists,
+    and it raises. With support in both, the supported records' weights are
+    shifted by one power of two and their values by another
+    (:func:`_shifted_totals`), which changes the totals' ratio only by the
+    rounding of weights and values shifted into float64's subnormal range,
+    and the factor is ``growth`` times the shifted totals' ratio. If a
+    shifted total is still not a normal float, it raises; that check also
+    bounds the subnormal rounding. Every error names ``label`` (or
+    ``column``) and ``year``.
     """
     what = label if label is not None else f"Column {column!r}"
     when = "" if year is None else f" in {year}"
@@ -4135,15 +4175,30 @@ def _shifted_totals(
 
     The weights of both years are shifted together so the largest lies in
     ``[0.5, 1)``, and the values so the largest magnitude does. Multiplying
-    by a power of two is exact while the result stays a normal float64, so
-    each shifted product is the true product times one power of two shared
-    by every record and both years, rounded once, and the two totals' ratio
-    is the true weighted totals' ratio up to the sums' rounding. Every
-    shifted product is below 1 in magnitude, so neither sum overflows; a
-    shifted product leaves the normal range only when it is smaller than
-    the largest weight times the largest value by a factor of about
-    ``2**1022``. Callers pass records with a nonzero value and a positive
-    weight in one of the years, so both peaks are positive.
+    by a power of two is exact while the result stays a normal float64. A
+    weight or value smaller than its peak by a factor of about ``2**1022``
+    or more is shifted into the subnormal range and rounds, by at most
+    ``2**-1075``. Each shifted product is otherwise the true product times
+    one power of two shared by every record and both years, rounded once.
+    Every shifted weight and value is below 1 in magnitude, so these
+    roundings (the weight's, the value's and a subnormal product's) move a
+    record's shifted product by at most about ``3 * 2**-1075``. The caller
+    refuses a shifted total below ``2**-1022``, so on the totals it keeps
+    they come to at most about ``3 * n * 2**-53`` of each total for ``n``
+    records, and the two totals' ratio is the true weighted totals' ratio
+    up to that and the sums' own rounding.
+
+    Every shifted product is below 1 in magnitude, so neither sum
+    overflows; a shifted product leaves the normal range only when it is
+    smaller than the largest weight times the largest value by a factor of
+    about ``2**1022``. When the largest weight and the largest value sit on
+    different records, every product can be that small although a larger
+    shift would bring the totals into range, and the caller then raises
+    although a factor exists: values ``[1e-310, 1]`` on weights
+    ``[1, 1e-310]``, then ``[2, 2e-310]``, have true totals ``2e-310`` and
+    ``4e-310``, but shifted base-year products of about ``1.25e-311``.
+    Callers pass records with a nonzero value and a positive weight in one
+    of the years, so both peaks are positive.
     """
     weight_peak = max(float(base_weights.max()), float(aged_weights.max()))
     value_peak = float(np.abs(values).max())
