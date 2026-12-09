@@ -172,7 +172,7 @@ SCORECARD_IDENTITY = {
     "microcosm_commit": "d" * 40,
 }
 
-#: :func:`scorecard`'s comparison as the certification block summarizes it.
+#: :func:`scorecard`'s comparison as certification summarizes it.
 SCORECARD_SUMMARY = {
     "decision": "owner_decides_flip",
     "no_threshold_applied": True,

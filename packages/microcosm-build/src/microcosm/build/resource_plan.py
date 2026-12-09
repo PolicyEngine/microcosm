@@ -18,8 +18,9 @@ costs and the plan they ran under:
 - ``qrf``: the QRF fit jobs and prediction workers, as the primary-QRF worker
   would start with them, and how each was found;
 - ``batch_size``: the command's batch or chunk option and its value;
-- ``post_export_workers``: certification's post-export worker plan, when the
-  run scores the written H5;
+- ``post_export_workers``: the pooled-stage planner's plan for post-export
+  scoring (:mod:`microcosm.build.pool_planner`, tracker task 2.6 · 2), when
+  the run scores the written H5;
 - ``sample``: the fraction of the households a run on a sample built on, and
   how many households that is when known (:class:`SampleSize`); a full-size
   run records none;
@@ -228,9 +229,10 @@ def resource_plan(
             figures are always this process's, as the QRF reads them.
         batch_size: The command's batch or chunk option, ``None`` for a
             command that has none.
-        post_export_workers: The post-export worker plan
-            (``PostExportWorkerPlan.record()``), for a run that scores the
-            written H5.
+        post_export_workers: The post-export scoring plan of the pooled-stage
+            planner (``PooledStagePlan.record()``, tracker task 2.6 · 2):
+            its workers, their caps, and where its figures came from, for a
+            run that scores the written H5.
         sample: The sample a run on part of its households built on; a
             full-size run records none.
         household_limit: The cap a smoke run put on the households it read;
