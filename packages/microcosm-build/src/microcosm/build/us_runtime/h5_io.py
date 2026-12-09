@@ -1358,7 +1358,11 @@ def _columns_of_the_whole_load(
     *,
     expected_sha256: str | None = None,
 ) -> Frame:
-    """The whole load, limited to the wanted columns afterwards."""
+    """The whole load, limited to the wanted columns afterwards.
+
+    The wanted columns are copied out of the whole load, so the frame holds
+    none of its arrays and they are freed when this returns.
+    """
 
     whole = load_legacy_calibrated_us_h5(path, expected_sha256=expected_sha256)
     tables = {}
@@ -1366,7 +1370,7 @@ def _columns_of_the_whole_load(
         table = whole.table(entity)
         loaded = _wanted_columns(table.columns, entity, columns, column_prefixes)
         tables[entity] = with_unloaded_columns(
-            table[loaded], set(table.columns) - set(loaded)
+            table[loaded].copy(), set(table.columns) - set(loaded)
         )
     return Frame.adopt(tables, US_SCHEMA, {"household": whole.weights_for("household")})
 
