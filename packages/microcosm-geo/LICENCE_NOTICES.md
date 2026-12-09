@@ -4,7 +4,7 @@ The packaged geography spines in `microcosm.geo.data` are derived solely from
 public-domain US federal data and UK Open Government Licence v3.0 statistical
 geographies.
 
-## United States (`us_block_spine_2020.npz`, `us_county_names.json`)
+## United States (`us_block_spine_2020.npz`, `us_county_names.json`, `ct_planning_region_tracts.json`, `ct_town_fmr_areas.json`)
 
 - **U.S. Census Bureau** — 2020 Census PL 94-171 Redistricting Data, 2020 Census
   Block Assignment Files (BAF) for congressional districts (119th Congress),
@@ -13,6 +13,14 @@ geographies.
   government are in the public domain under 17 U.S.C. § 105.
 - **Office of Management and Budget (OMB)** — Core Based Statistical Area (CBSA)
   delineations (public domain).
+- **U.S. Census Bureau** — the Connecticut county-subdivision to 2022
+  planning-region crosswalk, the 2020 Census Block Assignment File for
+  Connecticut county subdivisions, and 2020 Census PL 94-171 Redistricting
+  Data, which together give each 2020 Connecticut tract its 2022 planning
+  region (`ct_planning_region_tracts.json`; public domain).
+- **Derived from U.S. Census Bureau data** — 2022 planning-region plus
+  county-subdivision codes for 2020 Connecticut tracts and blocks
+  (`ct_town_fmr_areas.json`; public domain).
 
 ## United Kingdom (`uk_oa_spine_2021.npz`)
 
