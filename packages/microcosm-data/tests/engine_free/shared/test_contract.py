@@ -9,6 +9,7 @@ fails with each violation named.
 
 import copy
 import hashlib
+import inspect
 import json
 import re
 import shutil
@@ -43,6 +44,12 @@ from microcosm.diagnostics import (
 from test_support.microcosm_data.build_folders import (
     UK_NATIONAL_BUILD,
     to_build_folder_layout,
+)
+from test_support.microcosm_data.release_certification import (
+    RELEASE_CERTIFICATION_KIND,
+    US_EVIDENCE_FAILURE_OWNERS,
+    write_release_certification,
+    write_us_release_certification,
 )
 from test_support.paths import paths_for
 
@@ -170,13 +177,13 @@ UK_GATE_BATTERY_PRODUCER = "microcosm.build.gate_battery"
 #: The schema-4 report's attestation schema: no HMAC-SHA256 signature fields.
 UK_GATE_BATTERY_ATTESTATION_SCHEMA_VERSION = 7
 UK_GATE_BATTERY_POLICY_SHA256 = (
-    "428d83b4e0c6c67b23efeb7b26c5df974d1dfae49742d51f192c2dcccba5e090"
+    "ffeb1c0b532f91fa0dd8f2a7ef39231e6913c44a67620047e31489a1bd93ea20"
 )
 UK_GATE_BATTERY_GATES_MANIFEST_SHA256 = (
-    "ae360b0faaa5d79298286dfee6942791d596c716fff9208a5c3653183859165b"
+    "db0ebcf6d760669ef95c45ba99076684123e9151b8843bc9d0cdf4f8147e008c"
 )
 UK_GATE_BATTERY_SPEC_FINGERPRINT = (
-    "53132051d2c2a2c407790567c35bf214200f6c7bc10dfe566e90febe74750cc0"
+    "71fc7329c1e0abd8ddea9bf64725a33fea18d6cc4e5f470fa6c7a525f7aa7630"
 )
 UK_GATE_BATTERY_DEGENERATE_EVIDENCE_SHA256 = (
     "4a4f220300577477ea67ac07d5e7dfa8d857ea880281bdd5e21dc95c143d6b29"
@@ -2569,7 +2576,398 @@ def _rewrite_release_manifest(release_dir: Path, rewrite) -> None:
 
 
 def test_a_us_national_build_folder_release_validates(release_dir: Path) -> None:
-    validate_release_dir(_as_us_build_folder_release(release_dir))
+    national = _as_us_build_folder_release(release_dir)
+    write_us_release_certification(national)
+
+    assert _contract_failures(national) == []
+
+
+# --- The shared certification record of a US build (tracker task 7b · 6) ---
+#
+# Certification writes release_certification.json into each US national and
+# evidence build's folder, and the release manifest lists it. A build
+# certified before the record existed carries a 'certification' block in
+# both manifests instead, which the contract accepts until no such build
+# remains.
+
+OTHER_US_BUILD = "populace-us-2024-0000000-20260101"
+
+
+def _add_old_certification_block(directory: Path, manifest: str) -> None:
+    """Add the block the US builder wrote into each manifest before the
+    shared record replaced it."""
+    _rewrite_document(
+        directory / manifest,
+        lambda document: document.update(
+            certification={
+                "tier": "certified",
+                "code": {
+                    "repository": "PolicyEngine/microcosm",
+                    "git_commit": GIT_COMMIT,
+                    "git_dirty": False,
+                },
+                "build_commit": GIT_COMMIT,
+                "changed_since_build": [],
+                "build_record": {"build": RELEASE_ID, "sha256": "e" * 64},
+            }
+        ),
+    )
+
+
+def test_a_us_national_release_without_a_certification_is_refused(
+    release_dir: Path,
+) -> None:
+    national = _as_us_build_folder_release(release_dir)
+
+    failures = _contract_failures(national)
+
+    assert any(
+        failure.startswith("release_certification.json is missing")
+        for failure in failures
+    ), failures
+
+
+def test_a_us_build_certified_before_the_record_carries_the_block_in_both_manifests(
+    release_dir: Path,
+) -> None:
+    national = _as_us_build_folder_release(release_dir)
+
+    _add_old_certification_block(national, "build_manifest.json")
+    assert any(
+        failure.startswith("release_certification.json is missing")
+        for failure in _contract_failures(national)
+    )
+    _add_old_certification_block(national, "release_manifest.json")
+    assert _contract_failures(national) == []
+
+
+def _uk_part_of_a_record() -> dict:
+    return {
+        "candidate_name": "microcosm_uk_2024_25",
+        "parent_spine": {"sha256": "8" * 64},
+        "since_baseline": {},
+        "parts": {},
+        "spec": {},
+        "doctrine": {},
+        "diagnostics_sha256": "a" * 64,
+        "score_evaluation": {},
+        "exclusions_evaluated_on": "2026-12-07",
+    }
+
+
+def _certify_as_uk(record: dict) -> None:
+    record["country"] = "uk"
+    del record["us"]
+    record["uk"] = _uk_part_of_a_record()
+
+
+def _write_an_unlisted_check(directory: Path, record: dict) -> None:
+    (directory / "unlisted_check.json").write_text("{}")
+    record["checks"]["unlisted_check"] = {
+        "filename": "unlisted_check.json",
+        "sha256": _sha256(directory / "unlisted_check.json"),
+    }
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        (
+            lambda directory, record: record.update(build=OTHER_US_BUILD),
+            f"build {OTHER_US_BUILD!r} is not the build the manifests name",
+        ),
+        (
+            lambda directory, record: record.update(release=US_ANNUAL_RELEASE),
+            f"release {US_ANNUAL_RELEASE!r} is not the release under validation",
+        ),
+        (
+            lambda directory, record: _certify_as_uk(record),
+            "country 'uk' is not the release's country ('us')",
+        ),
+        (
+            lambda directory, record: record.update(
+                tier="evidence",
+                us={
+                    **record["us"],
+                    "evidence_failure_owners": US_EVIDENCE_FAILURE_OWNERS,
+                },
+            ),
+            f"tier 'evidence' is not the tier of {US_NATIONAL_RELEASE!r} ('certified')",
+        ),
+        (
+            lambda directory, record: record["dataset"].update(sha256="0" * 64),
+            "dataset.sha256 must equal the release manifest's national dataset",
+        ),
+        (
+            lambda directory, record: record["checks"]["us_source_coverage"].update(
+                sha256="0" * 64
+            ),
+            "does not match the certification's checks.us_source_coverage.sha256",
+        ),
+        (
+            lambda directory, record: record["checks"]["us_source_coverage"].update(
+                sha256="0" * 64
+            ),
+            "release_manifest.json lists 'us_source_coverage.json' with a sha256 "
+            "digest other than the one release_certification.json records",
+        ),
+        (
+            _write_an_unlisted_check,
+            "release_manifest.json must list 'unlisted_check.json'",
+        ),
+        (
+            lambda directory, record: record["checks"].update(
+                absent={"filename": "absent.json", "sha256": "1" * 64}
+            ),
+            "records checks.absent but the release directory is missing 'absent.json'",
+        ),
+        (
+            lambda directory, record: record["checks"].update(
+                source_coverage=record["checks"].pop("us_source_coverage")
+            ),
+            "checks.source_coverage names 'us_source_coverage.json', which "
+            "release_manifest.json lists under 'us_source_coverage'",
+        ),
+        (
+            lambda directory, record: record.update(certified=False),
+            "release_certification.json certified must be true",
+        ),
+        (
+            lambda directory, record: record.pop("us"),
+            "missing ['us']",
+        ),
+    ],
+    ids=[
+        "build",
+        "release",
+        "country",
+        "tier",
+        "dataset",
+        "check_file_bytes",
+        "check_listing",
+        "unlisted_check",
+        "missing_check_file",
+        "check_key",
+        "certified",
+        "fields",
+    ],
+)
+def test_a_us_record_must_describe_its_release(
+    release_dir: Path, change, expected: str
+) -> None:
+    national = _as_us_build_folder_release(release_dir)
+    write_us_release_certification(national, lambda record: change(national, record))
+
+    failures = _contract_failures(national)
+
+    assert any(expected in failure for failure in failures), failures
+
+
+def test_the_build_checks_record_every_override_the_certification_record_lists(
+    release_dir: Path,
+) -> None:
+    """Certification gives the build checks the overrides it records, and
+    upload, which runs those checks for a build whose certification's checks
+    refused it, records them with its own, so the build manifest's
+    build_checks list every override the build was given. The build checks
+    run the contract before they write their record, so a build manifest
+    without one is not compared."""
+    national = _as_us_build_folder_release(release_dir)
+    write_us_release_certification(
+        national, lambda record: record.update(overrides=["--allow-missing-staging"])
+    )
+    assert _contract_failures(national) == []
+
+    def record_the_build_checks(overrides: list[str]):
+        def update(manifest: dict) -> None:
+            manifest["build_checks"] = {
+                "schema_version": 1,
+                "build": manifest["build"],
+                "command": "microcosm-publish-release-build",
+                "overrides": overrides,
+            }
+
+        return update
+
+    _rewrite_document(national / "build_manifest.json", record_the_build_checks([]))
+    failures = _contract_failures(national)
+    assert len(failures) == 1, failures
+    assert (
+        "build_manifest.json build_checks.overrides lacks --allow-missing-staging, "
+        "which release_certification.json lists"
+    ) in failures[0]
+
+    _rewrite_document(
+        national / "build_manifest.json",
+        record_the_build_checks(
+            ["--allow-incomplete-reform-validation", "--allow-missing-staging"]
+        ),
+    )
+    assert _contract_failures(national) == []
+
+
+def test_a_us_record_must_name_each_check_report_the_release_lists(
+    release_dir: Path,
+) -> None:
+    """The release manifest lists each check report of the US check set that
+    the build wrote, and the record names every one, under the same artifact
+    key with the same file name; the listing check holds it to the same
+    SHA-256."""
+    national = _as_us_build_folder_release(release_dir)
+    write_us_release_certification(
+        national, lambda record: record["checks"].pop("us_source_coverage")
+    )
+
+    assert _contract_failures(national) == [
+        "release_certification.json checks must name 'us_source_coverage', the "
+        "check report release_manifest.json lists as 'us_source_coverage.json': "
+        "a US record names every check report of the US check set that the "
+        "release ships."
+    ]
+
+
+def _list_a_reform_validation(directory: Path) -> None:
+    """Ship reform validation, as a US build that ran it does: the file, and
+    the release manifest's entry for it under its artifact key."""
+    path = directory / "reform_validation.json"
+    path.write_text("{}")
+
+    def list_it(manifest: dict) -> None:
+        entry = dict(manifest["artifacts"]["us_source_coverage"])
+        entry.update(path=path.name, sha256=_sha256(path))
+        if "role" in entry:
+            entry["role"] = "reform_validation"
+        manifest["artifacts"]["reform_validation"] = entry
+
+    _rewrite_release_manifest(directory, list_it)
+
+
+def test_a_us_record_must_name_the_reform_validation_the_release_lists(
+    release_dir: Path,
+) -> None:
+    national = _as_us_build_folder_release(release_dir)
+    _list_a_reform_validation(national)
+    write_us_release_certification(
+        national, lambda record: record.update(reform_validation=None)
+    )
+
+    assert _contract_failures(national) == [
+        "release_certification.json reform_validation must name "
+        "'reform_validation.json', which release_manifest.json lists; got None."
+    ]
+
+
+def _list_a_comparison_scorecard(directory: Path) -> None:
+    """Ship the comparison's scorecard, as a US build that certification
+    scored against a build of the national release does (microcosm#1889):
+    the file, and the release manifest's entry for it under its artifact
+    key."""
+    path = directory / "us_certification_comparison.json"
+    path.write_text("{}")
+
+    def list_it(manifest: dict) -> None:
+        entry = dict(manifest["artifacts"]["us_source_coverage"])
+        entry.update(path=path.name, sha256=_sha256(path))
+        if "role" in entry:
+            entry["role"] = "us_certification_comparison"
+        manifest["artifacts"]["us_certification_comparison"] = entry
+
+    _rewrite_release_manifest(directory, list_it)
+
+
+def test_a_us_record_names_the_comparison_scorecard_the_release_lists(
+    release_dir: Path,
+) -> None:
+    """The record names the scorecard in its comparison, never in checks."""
+    national = _as_us_build_folder_release(release_dir)
+    _list_a_comparison_scorecard(national)
+    record = write_us_release_certification(national)
+
+    assert "us_certification_comparison" not in record["checks"]
+    assert _contract_failures(national) == []
+
+
+def test_a_us_record_must_name_the_comparison_scorecard_the_release_lists(
+    release_dir: Path,
+) -> None:
+    national = _as_us_build_folder_release(release_dir)
+    _list_a_comparison_scorecard(national)
+
+    def drop_the_comparison(record: dict) -> None:
+        record["checks"].pop("us_certification_comparison", None)
+        record.update(comparison=None)
+        record["us"].update(comparison_summary=None)
+
+    write_us_release_certification(national, drop_the_comparison)
+
+    assert _contract_failures(national) == [
+        "release_certification.json comparison.report must name "
+        "'us_certification_comparison.json', which release_manifest.json "
+        "lists; got None."
+    ]
+
+
+def test_a_us_record_must_name_the_dataset_file_the_release_ships(
+    release_dir: Path,
+) -> None:
+    """The record's dataset is the release manifest's national dataset: the
+    same file name as well as the same SHA-256."""
+    national = _as_us_build_folder_release(release_dir)
+    manifest = json.loads((national / "release_manifest.json").read_text())
+    dataset_key = manifest["default_datasets"]["national"]
+    shipped = manifest["artifacts"][dataset_key]["path"]
+    write_us_release_certification(
+        national, lambda record: record["dataset"].update(filename="other.h5")
+    )
+
+    assert _contract_failures(national) == [
+        f"release_certification.json dataset.filename must name {shipped!r}, the "
+        f"release manifest's national dataset ({dataset_key!r}); got 'other.h5'."
+    ]
+
+
+def test_the_release_manifest_must_list_the_us_record(release_dir: Path) -> None:
+    national = _as_us_build_folder_release(release_dir)
+    write_us_release_certification(national)
+    _rewrite_release_manifest(
+        national, lambda manifest: manifest["artifacts"].pop("release_certification")
+    )
+
+    assert _contract_failures(national) == [
+        "release_manifest.json must list 'release_certification.json' with its "
+        "sha256 digest; the certification is bound to the release by those "
+        "digests."
+    ]
+
+
+def test_the_record_requirement_can_be_lifted_for_a_published_parent(
+    release_dir: Path,
+) -> None:
+    """A compatibility recertification replays its parent's contract, and a
+    parent published before either format of certification carries neither.
+    A record that is present is still checked."""
+
+    assert "require_certification_record" in (
+        inspect.signature(validate_release_dir).parameters
+    )
+
+    def failures_without_the_requirement(directory: Path) -> list[str]:
+        try:
+            validate_release_dir(directory, require_certification_record=False)
+        except ReleaseContractError as refusal:
+            return list(refusal.failures)
+        return []
+
+    national = _as_us_build_folder_release(release_dir)
+    assert failures_without_the_requirement(national) == []
+
+    write_us_release_certification(
+        national, lambda record: record.update(build=OTHER_US_BUILD)
+    )
+    assert any(
+        "is not the build the manifests name" in failure
+        for failure in failures_without_the_requirement(national)
+    )
 
 
 def test_a_us_build_folder_release_must_declare_its_source_coverage(
@@ -5916,8 +6314,79 @@ def test_a_build_folder_evidence_release_validates(
     evidence = _as_us_build_folder_release(
         evidence_release_dir, release=US_EVIDENCE_RELEASE, build=EVIDENCE_RELEASE_ID
     )
+    write_us_release_certification(evidence)
 
-    validate_evidence_release_dir(evidence)
+    assert _contract_failures(evidence, evidence=True) == []
+
+
+def test_an_evidence_release_without_a_certification_is_refused(
+    evidence_release_dir: Path,
+) -> None:
+    evidence = _as_us_build_folder_release(
+        evidence_release_dir, release=US_EVIDENCE_RELEASE, build=EVIDENCE_RELEASE_ID
+    )
+
+    failures = _contract_failures(evidence, evidence=True)
+
+    assert any(
+        failure.startswith("release_certification.json is missing")
+        for failure in failures
+    ), failures
+
+
+def test_an_evidence_build_certified_before_the_record_carries_the_block_in_both_manifests(
+    evidence_release_dir: Path,
+) -> None:
+    evidence = _as_us_build_folder_release(
+        evidence_release_dir, release=US_EVIDENCE_RELEASE, build=EVIDENCE_RELEASE_ID
+    )
+
+    _add_old_certification_block(evidence, "release_manifest.json")
+    assert any(
+        failure.startswith("release_certification.json is missing")
+        for failure in _contract_failures(evidence, evidence=True)
+    )
+    _add_old_certification_block(evidence, "build_manifest.json")
+    assert _contract_failures(evidence, evidence=True) == []
+
+
+def test_an_evidence_record_sits_at_the_evidence_tier(
+    evidence_release_dir: Path,
+) -> None:
+    evidence = _as_us_build_folder_release(
+        evidence_release_dir, release=US_EVIDENCE_RELEASE, build=EVIDENCE_RELEASE_ID
+    )
+    write_us_release_certification(
+        evidence,
+        lambda record: record.update(
+            tier="certified", us={**record["us"], "evidence_failure_owners": None}
+        ),
+    )
+
+    failures = _contract_failures(evidence, evidence=True)
+
+    assert any(
+        f"tier 'certified' is not the tier of {US_EVIDENCE_RELEASE!r} ('evidence')"
+        in failure
+        for failure in failures
+    ), failures
+
+
+def test_an_evidence_release_takes_only_the_shared_record(
+    evidence_release_dir: Path,
+) -> None:
+    """A UK certification's kind is never an evidence build's record."""
+    evidence = _as_us_build_folder_release(
+        evidence_release_dir, release=US_EVIDENCE_RELEASE, build=EVIDENCE_RELEASE_ID
+    )
+    write_release_certification(evidence, {"kind": "uk_release_certification"})
+
+    failures = _contract_failures(evidence, evidence=True)
+
+    assert any(
+        f"kind must be {RELEASE_CERTIFICATION_KIND!r}" in failure
+        for failure in failures
+    ), failures
 
 
 def test_a_build_folder_evidence_build_cannot_declare_annual_years(
@@ -6375,6 +6844,200 @@ def test_national_release_id_requires_the_certification() -> None:
     assert "release_certification.json" not in required_release_files(
         "dev-757-rebind-proof"
     )
+
+
+# --- The shared certification record of a UK build (tracker task 7b · 6) ---
+
+
+def _uk_shared_record(directory: Path) -> dict:
+    """The shared record of the UK national fixture: the content of the
+    certification the fixture carries, in the shared record's fields."""
+
+    old = json.loads((directory / UK_RELEASE_CERTIFICATION_FILE).read_text())
+    release = json.loads((directory / "release_manifest.json").read_text())
+    return {
+        "schema_version": 1,
+        "kind": RELEASE_CERTIFICATION_KIND,
+        "country": "uk",
+        "release": UK_NATIONAL_RELEASE_ID,
+        "build": release["build"],
+        "tier": "certified",
+        "certified": True,
+        "dataset": {
+            "filename": old["candidate"]["filename"],
+            "sha256": old["candidate"]["sha256"],
+            "size_bytes": 1,
+        },
+        "code": {
+            "repository": "PolicyEngine/microcosm",
+            "git_commit": GIT_COMMIT,
+            "git_dirty": False,
+        },
+        "build_commit": GIT_COMMIT,
+        "changed_since_build": [],
+        "build_record": {"sha256": "e" * 64},
+        "checks": {
+            part: {"filename": filename, "sha256": old["parts"][part]["sha256"]}
+            for part, filename in UK_CERTIFICATION_PART_FILES.items()
+        },
+        "reform_validation": {
+            "filename": UK_CERTIFICATION_REFORM_VALIDATION_FILE,
+            "sha256": old["reform_validation"]["sha256"],
+        },
+        "comparison": {
+            "reference": old["reference"],
+            "report": {
+                "filename": UK_CERTIFICATION_SCORE_RECEIPT_FILE,
+                "sha256": old["score_receipt"]["sha256"],
+            },
+        },
+        "overrides": [],
+        "uk": {
+            "candidate_name": old["candidate"]["name"],
+            "parent_spine": old["parent_spine"],
+            "since_baseline": old["since_baseline"],
+            "parts": old["parts"],
+            "spec": old["spec"],
+            "doctrine": old["doctrine"],
+            "diagnostics_sha256": old["diagnostics_sha256"],
+            "score_evaluation": {"passed": True},
+            "exclusions_evaluated_on": old["exclusions_evaluated_on"],
+        },
+    }
+
+
+def _write_uk_shared_record(directory: Path, mutate=None) -> None:
+    record = _uk_shared_record(directory)
+    if mutate is not None:
+        mutate(record)
+    write_release_certification(directory, record)
+
+
+def test_a_uk_national_release_with_the_shared_record_validates(
+    tmp_path: Path,
+) -> None:
+    national = _write_uk_national_release_dir(tmp_path)
+    _write_uk_shared_record(national)
+
+    assert _contract_failures(national) == []
+
+
+def _fail_one_release_cut_gate(record: dict) -> None:
+    record["uk"]["parts"]["release_cut"]["statuses"] = {"passed": 15, "failed": 1}
+
+
+@pytest.mark.parametrize(
+    ("mutate", "expected"),
+    [
+        (_fail_one_release_cut_gate, "uk.parts.release_cut.statuses must be"),
+        (
+            _fail_one_release_cut_gate,
+            "does not certify a shippable candidate: certified must be true and "
+            "every part fully passed",
+        ),
+        (
+            lambda record: record["uk"]["parts"]["spine"].update(entry_ids=[]),
+            "uk.parts.spine.entry_ids must equal the declared spine scope",
+        ),
+        (
+            lambda record: record["uk"]["parts"].pop("spine"),
+            "uk.parts must be exactly",
+        ),
+        (
+            lambda record: record["uk"]["spec"].update(policy_sha256="e" * 64),
+            "uk.spec.policy_sha256 does not match the committed full-manifest pin",
+        ),
+        (
+            lambda record: record["uk"].update(diagnostics_sha256="f" * 64),
+            "uk.diagnostics_sha256 does not match the release's "
+            "calibration_diagnostics.json bytes",
+        ),
+        (
+            lambda record: record["uk"]["since_baseline"].update(
+                inputs_dropped=["not_a_baseline_input"]
+            ),
+            "uk.since_baseline must name a national baseline",
+        ),
+        (
+            lambda record: record["uk"]["parent_spine"].update(sha256="x"),
+            "uk.parent_spine.sha256 must be the sha256 hex digest",
+        ),
+        (
+            lambda record: record["comparison"]["reference"].update(selection="latest"),
+            "comparison.reference must be a build of",
+        ),
+        (
+            lambda record: record.update(comparison=None),
+            "comparison must name the national build this build was compared "
+            "with and its score receipt",
+        ),
+        (
+            lambda record: record["comparison"]["report"].update(filename="score.json"),
+            "comparison.report must name 'score_vs_reference.json'",
+        ),
+        (
+            lambda record: record["checks"].pop("spine"),
+            "checks must be exactly ['calibration_seam', 'release_cut', 'spine']",
+        ),
+        (
+            lambda record: record["checks"]["release_cut"].update(
+                filename="spine_gates.json"
+            ),
+            "checks.release_cut must name 'release_cut_gates.json'",
+        ),
+        (
+            lambda record: record["checks"]["spine"].update(sha256="0" * 64),
+            "checks.spine.sha256 must equal uk.parts.spine.sha256",
+        ),
+        (
+            lambda record: record["dataset"].update(sha256="0" * 64),
+            "dataset.sha256 must equal the release manifest's national dataset",
+        ),
+        (
+            lambda record: record.update(tier="evidence"),
+            "tier must be 'certified' for a UK build",
+        ),
+        (
+            lambda record: record.update(reform_validation=None),
+            "release_certification.json reform_validation must name "
+            "'reform_validation.json', the reform validation a UK build is "
+            "certified with; got None.",
+        ),
+        (
+            lambda record: record["reform_validation"].update(sha256="0" * 64),
+            "does not match the certification's reform_validation.sha256",
+        ),
+    ],
+    ids=[
+        "part_statuses",
+        "verdict",
+        "part_entry_ids",
+        "parts",
+        "spec",
+        "diagnostics",
+        "since_baseline",
+        "parent_spine",
+        "reference",
+        "no_comparison",
+        "score_receipt_name",
+        "check_names",
+        "check_file_name",
+        "check_digest",
+        "dataset",
+        "tier",
+        "no_reform_validation",
+        "reform_validation_digest",
+    ],
+)
+def test_a_uk_shared_record_gets_the_uk_content_checks(
+    tmp_path: Path, mutate, expected: str
+) -> None:
+    national = _write_uk_national_release_dir(tmp_path)
+    _write_uk_shared_record(national, mutate)
+
+    failures = _contract_failures(national)
+
+    assert any(expected in failure for failure in failures), failures
 
 
 def test_a_release_built_from_a_denied_pool_cannot_be_published(monkeypatch) -> None:

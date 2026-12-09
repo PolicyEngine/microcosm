@@ -384,7 +384,9 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # microcosm#1720's staged inputs move it again through the seed
             # protocol (weeks_unemployed and retirement_contributions).
             # microcosm#1883's two exact-k target-set inputs move it again.
-            "spec_sha256": "db0023b87034dbd419f35d6fe5ffae3de9aebcefcc4d1f9cd9fd17cce632f475",
+            # microcosm#1943's per-batch premium function in
+            # other_health_insurance moves it again through the seed protocol.
+            "spec_sha256": '26335fcbec25785caee857680d689822da73679c160f5b37dc0a790704d54a48',
         },
     }
 

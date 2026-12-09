@@ -366,6 +366,12 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # validating loader and 2010->2020 plan crosswalk. Assigns no
         # households and applies no population treatment.
         "cd_plan_registry.py",
+        # Certification's comparison with a national release build
+        # (microcosm#1889): chooses the build to compare with, downloads and
+        # checks its H5, checks the feed and crosswalk files, and summarizes
+        # the scorecard; reads no frame and applies no population treatment.
+        # Remains subject to the all-runtime source-identity scan.
+        "certification_comparison.py",
         # Reviewed Chronicle feed pin loader; no population treatment. Remains
         # subject to the all-runtime source-identity scan.
         "chronicle_feed.py",
@@ -388,6 +394,10 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # Reached by the stacked pool under --location-rule block_v1 and
         # scanned there like every other reached module.
         "block_location.py",
+        # The operator's worker setting that target compilation and the input
+        # runs share, parsed from the environment; reads no frame and treats
+        # no population.
+        "build_engine_workers.py",
         "cps_carried.py",
         # Parser for Census's CPS ASEC identified-county list (List 4); no
         # population treatment.
@@ -439,6 +449,10 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         "household_batches.py",
         "immigration.py",
         "input_mass.py",
+        # The units and worker plan of the release's population-wide input
+        # runs in the shared worker pool; reads no frame and treats no
+        # population.
+        "input_run_pool.py",
         # The national materializer's ledger filter rules (moved from the
         # release tool, microcosm#1728); reads spec metadata only, no frame.
         "ledger_filter_rules.py",
@@ -572,6 +586,10 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # operator (microcosm#1760): reads target specs and facts only, no
         # frame and no population.
         "target_nesting.py",
+        # Stores target compilation's household columns as float64 sparse
+        # rows; reads only the household IDs and the columns it is given, and
+        # treats no population.
+        "target_rows.py",
         # Names and loads the declared US target sets (us/spec/target_sets.yaml);
         # selects target specs only, reads no frame and treats no population.
         "target_sets.py",
