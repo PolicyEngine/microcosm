@@ -435,7 +435,7 @@ read the setting only when started as commands, not when imported.
 
 The release tool's step runs on import too, as it always has, so other commands
 that import it read the setting at that import. `build_us_exact_k_ladder_release.py`,
-`certify_us_national_build.py`, `score_us_fiscal_targets.py` and
+`certify_build.py` (on a US build), `score_us_fiscal_targets.py` and
 `score_us_release_head_to_head.py` import it before numpy loads. Code that
 imports it later, such as the release-gate preflight
 (`microcosm.build.us_runtime.release_gate_preflight`), applies it only to the
@@ -2119,7 +2119,7 @@ contents.
   (`preflight-base`, `preflight-release`) and certification on Modal.** They
   may run there under d3307 (see "The historical base plan"); publishing,
   the publisher's preflight included, stays outside it. No registered tool
-  runs `build_us_fiscal_refresh_release.py` or `certify_us_national_build.py`
+  runs `build_us_fiscal_refresh_release.py` or `certify_build.py`
   yet. Four pieces of work come first:
   - register the stages;
   - measure the build's wall time since the build/certify split;

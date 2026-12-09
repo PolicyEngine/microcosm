@@ -423,7 +423,7 @@ def test_the_commit_check_needs_the_sampler_and_the_release_s_receipt_flag(
     sampler = parser(["--base", "--fraction", "--seed", "--out"])
     release = parser(release_flags) + "def _certify_parser():\n    pass\n"
     complete = {
-        "tools/certify_us_national_build.py": "",
+        "tools/certify_build.py": "",
         "tools/dry_run_us_release_gates.py": "",
         "tools/build_us_fiscal_refresh_release.py": release
         + parser(["--sample-receipt"]),

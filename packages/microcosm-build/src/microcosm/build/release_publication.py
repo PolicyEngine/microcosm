@@ -125,6 +125,7 @@ from microcosm.data.release import (
     TAGGED_RELEASE_ADVICE,
     BuildFolderRelease,
     build_folder_identity,
+    complete_build_checks_at_upload,
     not_a_build_folder_release_reason,
     prepare_build_folder_release,
     publication_refusal,
@@ -648,11 +649,20 @@ def publish_release_build(
     parent_h5: Path | str | None = None,
     compatibility_wheels: tuple[Path | str, ...] = (),
     collector_wait_seconds: float = COLLECTOR_SUBMISSION_WAIT_SECONDS,
+    allow_incomplete_reform_validation: bool = False,
+    allow_missing_staging: bool = False,
 ) -> ReleasePublication:
     """Check a build and hand it to the emitter to publish into its folder.
 
     The build is checked first (:func:`prepare_build_folder_release`), so a
-    build that breaks its release contract is never handed over. Without a
+    build that breaks its release contract is never handed over. Before
+    that, a build whose certification record certifies it but whose build
+    manifest records no checks (a US certification its final checks refused
+    after scoring) gets those checks and their record
+    (:func:`~microcosm.data.release.complete_build_checks_at_upload`), with
+    ``allow_incomplete_reform_validation`` and ``allow_missing_staging`` as
+    their overrides, so the build manifest handed over lists every override
+    the build was given. Without a
     ``client``, a short-lived emitter is started and closed afterwards; its
     queue is the one builds on this machine share, so a change still pending
     when it closes is retried by the next emitter started here. It refuses
@@ -672,6 +682,12 @@ def publish_release_build(
         _refuse_recertification_as_current(release_dir)
     named_repository, _, _ = build_folder_identity(release_dir)
     _refuse_pointer_files(named_repository)
+    complete_build_checks_at_upload(
+        release_dir,
+        artifact_root=artifact_root,
+        allow_incomplete_reform_validation=allow_incomplete_reform_validation,
+        allow_missing_staging=allow_missing_staging,
+    )
     prepared = prepare_build_folder_release(
         release_dir,
         artifact_root=artifact_root,
@@ -913,7 +929,8 @@ def _parser() -> argparse.ArgumentParser:
             "out-of-sample reforms were skipped, or is missing from a US "
             "national or evidence calibration build. Refused for a build "
             "whose checks ran when it finished, which recorded its "
-            "overrides."
+            "overrides. For a US certification its final checks refused, "
+            "publication records the checks with the overrides given."
         ),
     )
     parser.add_argument(
@@ -923,8 +940,10 @@ def _parser() -> argparse.ArgumentParser:
             "Publish a build without a record of its own checks even if it "
             "recorded progress uploads, or its certification's, that never "
             "reached the staging repository. Refused for a build whose checks "
-            "ran when it finished. A build that declared --no-staging "
-            "publishes without the flag."
+            "ran when it finished. For a US certification its final checks "
+            "refused, publication records the checks with the overrides "
+            "given. A build that declared --no-staging publishes without the "
+            "flag."
         ),
     )
     return parser
@@ -944,7 +963,11 @@ def main(argv: list[str] | None = None) -> int:
     refused, which keeps its manifests) gets all of them here, and
     ``--allow-incomplete-reform-validation`` and ``--allow-missing-staging``
     lift the reform-validation and staging refusals for it; they are refused
-    for a build whose checks ran. A change is refused, too, while
+    for a build whose checks ran. For the US certification, publication
+    (not the preflight) then writes the record of those checks into its
+    build manifest, with every override certification and this command were
+    given, before it lists the files, and a retry after a failed hand-over
+    may be given the overrides that record lists. A change is refused, too, while
     ``HF_HUB_OFFLINE`` or ``TRANSFORMERS_OFFLINE`` is set or while the
     repository still has ``latest*.json`` pointer files. A change the
     emitter's write-access check refuses is handed nothing and exits 1 with
@@ -1061,6 +1084,8 @@ def _run(args: argparse.Namespace) -> int:
                 if args.wait_seconds is None
                 else args.wait_seconds
             ),
+            allow_incomplete_reform_validation=args.allow_incomplete_reform_validation,
+            allow_missing_staging=args.allow_missing_staging,
         )
     print(json.dumps(outcome.as_json(), indent=2))
     print(outcome.explanation(), file=sys.stderr)

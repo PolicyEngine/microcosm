@@ -1742,8 +1742,13 @@ def national_build_record(
     artifacts: Mapping[str, Mapping[str, object]],
     staging_delivery: Mapping[str, object] | None,
     graph: Mapping[str, object],
+    certification_path: Path,
 ) -> dict[str, object]:
-    """The seam-shaped ``build_record.json`` the release-cut certifier reads."""
+    """The seam-shaped ``build_record.json`` the release-cut certifier reads.
+
+    ``certification_path`` is where certification writes its record: the
+    build folder's ``build/`` (``national_build_folder``).
+    """
 
     from microcosm.build.logbook_adoption import role_pins_digest
     from microcosm.build.staging_v2 import validate_staging_delivery
@@ -1764,12 +1769,8 @@ def national_build_record(
         # covers eight of the declared gate entries. The release verdict is
         # the release-cut certification's, produced over this record.
         "certification": {
-            "expected_artifact": str(
-                Path(str(artifacts["staging_h5"]["path"])).with_suffix(
-                    ".release_certification.json"
-                )
-            ),
-            "producer": "tools/certify_uk_release_cut.py",
+            "expected_artifact": str(certification_path),
+            "producer": "tools/certify_build.py",
         },
         "artifacts": {k: dict(v) for k, v in artifacts.items()},
         "graph": dict(graph),

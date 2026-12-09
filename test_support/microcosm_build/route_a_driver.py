@@ -45,9 +45,10 @@ def run_driver_settings(
 
     That part only reads the settings and defines the functions. The rest
     fetches refs and may launch stages, so this never executes it. Every
-    required setting is a path under ``tmp_path`` unless ``overrides`` names it.
-    ``arguments`` are the driver's own, such as ``--sample``; ``environment``
-    adds variables to the driver's environment, beside its settings file.
+    required setting is a path under ``tmp_path``, and ``PYTHON`` is this
+    interpreter, unless ``overrides`` names it. ``arguments`` are the driver's
+    own, such as ``--sample``; ``environment`` adds variables to the driver's
+    environment, beside its settings file.
     """
 
     source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
@@ -56,7 +57,7 @@ def run_driver_settings(
     script = tmp_path / "input-settings-check.sh"
     script.write_text(prefix + commands, encoding="utf-8")
     settings = {key: str(tmp_path / key.lower()) for key in REQUIRED_SETTINGS}
-    settings.update(PYTHON=sys.executable, **overrides)
+    settings.update({"PYTHON": sys.executable, **overrides})
     settings_path = tmp_path / "route_a.env"
     settings_path.write_text(
         "\n".join(f"{key}={shlex.quote(value)}" for key, value in settings.items())

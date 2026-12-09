@@ -10,7 +10,7 @@
 # minutes, not hours. A build has no tier. --certify (or ROUTE_A_CERTIFY=1)
 # on the same RUN_ROOT then certifies that build at the tier
 # ROUTE_A_CERTIFY_TIER chooses (the release's post-export checks and its
-# manifests, tools/certify_us_national_build.py), runs the offline
+# manifests, tools/certify_build.py), runs the offline
 # preflights, and leaves publication to Max (microcosm#1585 item 11). A build
 # that failed its release gates is kept, and only
 # ROUTE_A_CERTIFY_TIER=evidence, with an owner for each failure, certifies
@@ -370,6 +370,87 @@ PY
 
 COMMIT_BLOCKERS=()
 COMMIT_NOTES=()
+# Adds a blocker unless check_registry_pins.py reads, in the file at the build
+# commit, one registry entry per pooled year pinning that year's digest and no
+# statement it recognizes as changing the registry (its docstring lists them).
+# It parses the registry, so a digest left in a comment, under another year or
+# outside the registry does not pass (round-1 review of #1559). It exits 3 for
+# a registry problem; other nonzero exits are the check failing (a syntax or
+# encoding error exits 4, a resource failure such as a parser stack overflow
+# exits 1), not the commit. git streams the blob's bytes straight to
+# the checker, because $(...) would drop a NUL byte, and each one's stderr goes
+# to its own file, so neither is read as a registry problem (review of #1953).
+check_registry_pins() {  # $1 = commit, $2 = file, $3 = registry, $4 = entry class, $5 = digest field, $6 = why the base needs the pin, then YEAR=SHA256...
+  local full=$1 rel=$2 registry=$3 entry=$4 field=$5 why=$6 nl=$'\n'
+  local file listed tmp out status git_rc rc problems problem rest git_errors errors added
+  shift 6
+  file=${rel##*/}
+  if ! tmp=$(mktemp -d "${TMPDIR:-/tmp}/route_a_pins.XXXXXX"); then
+    COMMIT_BLOCKERS+=("the check of $registry in $file at $full could not start: mktemp -d failed")
+    return
+  fi
+  # ls-tree prints nothing on stdout for an absent file and fails when git
+  # cannot read. Its stderr (a GIT_TRACE line, a warning) goes to its own file,
+  # so only stdout decides whether the file is there (review of #1953).
+  if ! listed=$(git -C "$MAIN" ls-tree "$full" -- "$rel" 2>"$tmp/list"); then
+    git_errors=$(cat "$tmp/list" 2>/dev/null)
+    rm -f "$tmp/list"; rmdir "$tmp" 2>/dev/null
+    [ -n "$git_errors" ] || git_errors="git ls-tree failed"
+    COMMIT_BLOCKERS+=("could not read $rel at $full: ${git_errors//"$nl"/ | }")
+    return
+  fi
+  if [ -z "$listed" ]; then
+    rm -f "$tmp/list"; rmdir "$tmp" 2>/dev/null
+    COMMIT_BLOCKERS+=("$file is absent at $full ($why)")
+    return
+  fi
+  out=$(git -C "$MAIN" show "$full:$rel" 2>"$tmp/git" |
+    "$PYTHON" -I "$SCRIPT_DIR/check_registry_pins.py" "$registry" "$entry" "$field" "$@" 2>"$tmp/check"
+    printf '\n%s %s' "${PIPESTATUS[0]}" "${PIPESTATUS[1]}")
+  status=${out##*"$nl"}
+  problems=${out%"$nl"*}
+  # The checker ends its output with a newline; drop it so a joined message
+  # does not end in " | ".
+  problems=${problems%"$nl"}
+  git_rc=${status% *}
+  rc=${status#* }
+  git_errors=$(cat "$tmp/git" 2>/dev/null)
+  errors=$(cat "$tmp/check" 2>/dev/null)
+  rm -f "$tmp/list" "$tmp/git" "$tmp/check"
+  rmdir "$tmp" 2>/dev/null
+  # A failed read gave the checker partial input, so its verdict says nothing.
+  # A checker that stopped before reading can make git fail on the closed pipe,
+  # so its own failure comes first.
+  if [ "$git_rc" != 0 ]; then
+    case $rc in
+      0|3|4) [ -n "$git_errors" ] || git_errors="git show exited $git_rc"
+             COMMIT_BLOCKERS+=("could not read $rel at $full: ${git_errors//"$nl"/ | }")
+             return ;;
+    esac
+  fi
+  case $rc in
+    0|3) [ -z "$errors" ] || \
+           COMMIT_NOTES+=("the check of $registry in $file at $full also wrote to stderr: ${errors//"$nl"/ | }") ;;
+  esac
+  case $rc in
+    0) COMMIT_NOTES+=("$registry in $file at $full pins income years ${*%%=*} as the driver does") ;;
+    3) added=0
+       rest=$problems
+       # Split without a here-string, whose temporary file can fail to open.
+       while [ -n "$rest" ]; do
+         problem=${rest%%"$nl"*}
+         case $rest in *"$nl"*) rest=${rest#*"$nl"} ;; *) rest= ;; esac
+         [ -n "$problem" ] || continue
+         COMMIT_BLOCKERS+=("$file at $full: $problem ($why)")
+         added=1
+       done
+       [ "$added" = 1 ] || \
+         COMMIT_BLOCKERS+=("the check of $registry in $file at $full failed (exit 3) with no problem lines") ;;
+    *) [ -z "$errors" ] || problems=${problems:+$problems$nl}$errors
+       [ -n "$problems" ] || problems="no output"
+       COMMIT_BLOCKERS+=("the check of $registry in $file at $full failed (exit $rc): ${problems//"$nl"/ | }") ;;
+  esac
+}
 check_commit() {  # $1 = build ref, $2 = preflight ref; fills COMMIT_BLOCKERS/COMMIT_NOTES
   local ref=$1 pref=$2 full branches tok missing=
   COMMIT_BLOCKERS=(); COMMIT_NOTES=()
@@ -415,15 +496,12 @@ check_commit() {  # $1 = build ref, $2 = preflight ref; fills COMMIT_BLOCKERS/CO
       "$PYTHON" -c 'import json, sys; print(json.load(sys.stdin).get("facts_sha256") or "")' 2>/dev/null)
     COMMIT_BLOCKERS+=("us/chronicle_feed.json at $full does not pin facts_sha256 $FEED_SHA (the release tool would refuse the feed); it pins ${pinned_feed:-no readable facts_sha256}: set FEED to that feed's file, FEED_SHA to its digest and FEED_BYTES to its size")
   fi
-  local s
-  for s in $ASEC_2025_SHA $ASEC_2024_SHA $ASEC_2023_SHA; do
-    git -C "$MAIN" show "$full:$ASEC_PIN_REL" 2>/dev/null | grep -q "$s" \
-      || COMMIT_BLOCKERS+=("asec_sources.py at $full lacks canonical ASEC pin $s (the base would refuse the CLI pin)")
-  done
-  for s in $ASEC_EDU_2023_SHA $ASEC_EDU_2024_SHA $ASEC_EDU_2025_SHA; do
-    git -C "$MAIN" show "$full:$EDU_PIN_REL" 2>/dev/null | grep -q "$s" \
-      || COMMIT_BLOCKERS+=("education_assistance_source.py at $full lacks the Census archive pin $s (the base would refuse that year's archive)")
-  done
+  check_registry_pins "$full" "$ASEC_PIN_REL" ASEC_SOURCE_ARTIFACTS AsecSourceArtifact sha256 \
+    "the base compares each CLI pin with this registry's entry for its year when there is one" \
+    "2025=$ASEC_2025_SHA" "2024=$ASEC_2024_SHA" "2023=$ASEC_2023_SHA"
+  check_registry_pins "$full" "$EDU_PIN_REL" ASEC_EDUCATION_ASSISTANCE_ARCHIVES AsecEducationArchive zip_sha256 \
+    "the base refuses an archive its registry does not pin" \
+    "2025=$ASEC_EDU_2025_SHA" "2024=$ASEC_EDU_2024_SHA" "2023=$ASEC_EDU_2023_SHA"
   local crosswalk
   if ! git -C "$MAIN" cat-file -e "$full:$CROSSWALK_REL" 2>/dev/null; then
     COMMIT_BLOCKERS+=("no packaged CD vintage crosswalk at $full ($CROSSWALK_REL)")
@@ -461,8 +539,8 @@ check_commit() {  # $1 = build ref, $2 = preflight ref; fills COMMIT_BLOCKERS/CO
   # refused before the build: check_flags.py refuses a source without
   # _certify_parser even when the tier passes no flag (review of #1681).
   # shellcheck disable=SC2086 # flags are a whitespace-separated option list
-  if ! git -C "$MAIN" cat-file -e "$full:tools/certify_us_national_build.py" 2>/dev/null; then
-    COMMIT_BLOCKERS+=("tools/certify_us_national_build.py is absent at $full, so its build could not be certified")
+  if ! git -C "$MAIN" cat-file -e "$full:tools/certify_build.py" 2>/dev/null; then
+    COMMIT_BLOCKERS+=("tools/certify_build.py is absent at $full, so its build could not be certified")
   elif git -C "$MAIN" show "$full:tools/build_us_fiscal_refresh_release.py" | \
       "$PYTHON" "$SCRIPT_DIR/check_flags.py" --in-function _certify_parser $CERTIFY_FLAGS; then
     COMMIT_NOTES+=("certification parser at $full declares every flag the driver passes ($ROUTE_A_CERTIFY_TIER tier)")
@@ -663,7 +741,7 @@ certify_command() {
     ;;
   *) fail "ROUTE_A_CERTIFY_TIER must be certified or evidence" ;;
   esac
-  CERTIFY_ARGV=("${launcher[@]}" "$W/.venv/bin/python" -B tools/certify_us_national_build.py
+  CERTIFY_ARGV=("${launcher[@]}" "$W/.venv/bin/python" -B tools/certify_build.py
     "$REL_OUT" ${staging[@]+"${staging[@]}"} ${tier[@]+"${tier[@]}"})
 }
 
@@ -1552,7 +1630,7 @@ json.dump({
         "publishable. A build has no tier. To check it first, rerun this "
         "driver with --probe; to certify it, rerun it with --certify on the "
         "same RUN_ROOT (ROUTE_A_CERTIFY_TIER chooses the tier), or run "
-        "tools/certify_us_national_build.py on build_dir."
+        "tools/certify_build.py on build_dir."
     ),
 }, open(out, "w"), indent=1)
 EOF
