@@ -52,7 +52,8 @@ The builder uses the frame-anchored demographic targets, SSA ages 80–84 pooled
 80 and 85+ pooled at 85, 300 calibration epochs, seed 0, and a maximum weight ratio
 of 5. `--aging-method raking` replaces the Adam calibration with bounded raking
 ([static aging](static-aging.md#weight-method)): the weights nearest the base
-weights that meet every cell to `--margin-tolerance`.
+weights that meet every target the year keeps to `--margin-tolerance` (on
+the ladder's pooling rung, the pooled cells' targets).
 
 - `--distance-form` picks what that distance sums over: `count` (default)
   sums it over households; `mean` sums it over persons, so each household
@@ -108,8 +109,10 @@ it is the weights' own CBO file, read a second time.
 
 `--vintage-cbo-csv` names the file each receipt compares the weights' growth
 with: CBO's January 2026 Social Security area projection
-(`ss_area_population_2026-01.csv`), the demographic vintage behind the CBO
-baseline whose totals the factors follow. Its bytes must hash to
+(`ss_area_population_2026-01.csv`), a comparison baseline pinned apart from
+the model. The receipts do not attest that the selected model's factor series
+were built from it: the model's parameter metadata can cite several vintages
+without saying which supplied a value. Its bytes must hash to
 `CBO_JANUARY_2026_SHA256` in `microcosm.build.us_annual_static_aging`
 (`9f0d8b90...3dfe0`, the bytes
 [PolicyEngine/chronicle#471](https://github.com/PolicyEngine/chronicle/pull/471)
@@ -120,7 +123,8 @@ anything. Under the CBO source, `--cbo-csv` serves for the comparison
 when its `--cbo-sha256` is that digest; the build then reads that file a
 second time, for the comparison, and checks those bytes in the same way.
 Without such a file, each receipt records the comparison as not made, with
-the reason.
+the reason. A default build (the SSA source, no `--vintage-cbo-csv`) gives no
+such file, so its receipts record the comparison as not made.
 
 The build records all settings in the manifest. Every projected year starts
 from the original frame; years are calculated and serialized individually to
@@ -191,8 +195,15 @@ It contains:
   - `composition` for the base and the projected weights: living-alone and
     married shares at 65+ and 85+ by sex, the share of persons 65+ who live
     with someone at least 20 years younger, mean household size and, with
-    `A_MARITL`, widowed and never-married counts at 60+ and 65+. The weights
-    target none of these. `marital_codes` records whether the base stores
+    `A_MARITL`, widowed and never-married counts at 60+ and 65+. Without
+    `--marital-margin` the weights target none of these. With it, the marital
+    cells' targets imply the married shares and the widowed and
+    never-married counts at 65+, and the 60+ counts except ages 60-64 (which
+    share the 55-64 band), as closely as the year's fit meets those cells
+    (raking to its tolerance, Adam approximately, a skipped cell not at
+    all), so those check the fit rather than an untargeted outcome. The
+    living-alone and multigenerational shares and mean household size stay
+    untargeted either way. `marital_codes` records whether the base stores
     `A_MARITL` and, if it does, its `coverage` (the weighted share of
     persons whose code the mapping maps), `unmapped_persons` and up to ten
     `unmapped_codes`. A marital statistic is null, with its reason in
@@ -210,8 +221,9 @@ It contains:
     take each cell's growth, not the file's level, so they grow at the
     file's rate only when the frame's age-sex mix matches the file's.
     `factor_demographics` is the comparison with CBO's January 2026 Social
-    Security area projection (`vintage` `cbo_2026_01`), the demographic
-    projection behind the CBO baseline whose totals the factors follow. It
+    Security area projection (`vintage` `cbo_2026_01`), the pinned
+    comparison baseline; it does not attest that the model's factors were
+    built from that projection. It
     always names the `required_sha256` and says whether it was `compared`;
     when it was, it gives the file's path, SHA-256, source, population in
     the year and growth since the base year, and when it was not, the

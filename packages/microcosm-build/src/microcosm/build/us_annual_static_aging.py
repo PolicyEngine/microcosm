@@ -202,13 +202,16 @@ _AGE_CELL_COLUMN = "_ssa_age_cell"
 _MARITAL_BAND_COLUMN = "_ssa_marital_band"
 _MARITAL_COLUMN = "_ssa_marital_status"
 #: CBO's January 2026 Social Security area population projection, the
-#: demographic vintage behind the CBO baseline the factor series come from:
+#: comparison baseline Microcosm pins apart from the model:
 #: ``ss_area_population_2026-01.csv`` in US-CBO/cbo-data (commit 284a9566,
-#: unchanged at c22d416f). Its label, as Chronicle's manifest names it, and
-#: the SHA-256 of its bytes. Each receipt compares the weights' growth with
-#: this file and no other. Chronicle PR PolicyEngine/chronicle#471 pins the
-#: same bytes (package cbo-ss-area-population-2026-01); once it merges, this
-#: constant moves to the Chronicle pin.
+#: unchanged at c22d416f). The receipts do not attest that the selected
+#: model's factor series were built from it: the model's parameter metadata
+#: can cite several vintages without saying which supplied a value. Its
+#: label, as Chronicle's manifest names it, and the SHA-256 of its bytes.
+#: Each receipt compares the weights' growth with this file and no other.
+#: Chronicle PR PolicyEngine/chronicle#471 pins the same bytes (package
+#: cbo-ss-area-population-2026-01); once it merges, this constant moves to
+#: the Chronicle pin.
 CBO_JANUARY_2026_VINTAGE = "cbo_2026_01"
 CBO_JANUARY_2026_SHA256 = (
     "9f0d8b9032e177f05d3b3dbf853e3fa34c3333098e31845276c45bc55b23dfe0"
@@ -930,7 +933,13 @@ def geography_share_drift(
 def composition_diagnostics(
     frame: Frame, household_weights: np.ndarray
 ) -> dict[str, Any]:
-    """Household composition the weights do not target, for each year's receipt.
+    """Household composition, for each year's receipt.
+
+    The weights target none of it unless the build adds the marital margin.
+    Its cells' targets then imply the marital statistics at 65 and over (the
+    married shares and the widowed and never-married counts) and, at 60 and
+    over, all but ages 60-64, which share the 55-64 band, as closely as the
+    year's fit meets those cells.
 
     Every share is over persons, each carrying their household's weight in
     ``household_weights``:
@@ -1246,14 +1255,14 @@ def _vintage_comparison(
             reason = (
                 f"the weights' CBO file (SHA-256 {cbo_sha256}) is not CBO's "
                 f"January 2026 Social Security area projection (SHA-256 "
-                f"{required}), the demographic vintage behind the factor "
-                "series, and no vintage_cbo_csv was given"
+                f"{required}), the pinned comparison baseline, and no "
+                "vintage_cbo_csv was given"
             )
         else:
             reason = (
                 "no vintage_cbo_csv was given, so the weights' growth is not "
                 "compared with CBO's January 2026 Social Security area "
-                "projection, the demographic vintage behind the factor series"
+                "projection, the pinned comparison baseline"
             )
         return _VintageComparison(required_sha256=required, reason=reason), None, None
     data = vintage.read_bytes()
@@ -1287,9 +1296,11 @@ def _vintage_record(
       for that cell, so the weights grow at the file's rate only when the
       frame's age-sex mix equals the file's.
     * ``factor_demographics``: the comparison with CBO's January 2026 Social
-      Security area population (``vintage`` ``cbo_2026_01``), the
-      demographic projection behind the CBO baseline the factors' totals
-      come from. ``compared`` says whether it was made; ``required_sha256``
+      Security area population (``vintage`` ``cbo_2026_01``), the baseline
+      Microcosm pins for this comparison. It does not attest that the
+      selected model's factor series were built from that projection: the
+      model's metadata does not say which vintage supplied its values (see
+      ``aggregate``). ``compared`` says whether it was made; ``required_sha256``
       is the digest the file must have (:data:`CBO_JANUARY_2026_SHA256`).
       When it was made the record names the file (``path`` and ``sha256``,
       checked on the bytes the comparison was parsed from), its ``source``,
@@ -1305,7 +1316,8 @@ def _vintage_record(
     demographics' growth (``None`` when the comparison is not made, with
     ``factor_demographics.reason`` saying why): the gap between the
     population the weights grow by and the one behind the totals the factors
-    follow. ``policyengine_us_growth_ratio`` compares the same growth with
+    follow, as far as the pinned baseline stands for that population.
+    ``policyengine_us_growth_ratio`` compares the same growth with
     PolicyEngine-US's series, and ``population_ratio`` the levels of the
     weights' file and that series. Each records a gap; none removes one.
     """
@@ -1391,7 +1403,9 @@ def build_annual_static_aging(
     ``aging_method`` picks static aging's weight step. ``"adam"`` (default)
     runs ``calibrate`` with ``epochs``, ``seed`` and ``max_weight_ratio``
     (default 5) exactly as before. ``"raking"`` finds the weights nearest the
-    base weights in KL distance that meet every cell to ``margin_tolerance``,
+    base weights in KL distance that meet every target the year keeps (on
+    the ladder's pooling rung, the pooled cells' targets) to
+    ``margin_tolerance``,
     and fails the build when no such weights exist; ``epochs`` and ``seed``
     must stay at their defaults. ``distance_form`` (``"count"`` by default,
     or ``"mean"``) is the distance's unit. ``raking_bounds="ladder"`` (the
@@ -1407,8 +1421,8 @@ def build_annual_static_aging(
     Trustees Report table (``ssa_csv``, the default) or CBO's Social Security
     area population (``cbo_csv``, with its ``cbo_sha256``, which only the CBO
     source takes). Each receipt compares the weights' growth since the base
-    year with CBO's January 2026 Social Security area projection, the
-    demographic vintage behind the factor series (:func:`_vintage_record`).
+    year with CBO's January 2026 Social Security area projection, the pinned
+    comparison baseline (:func:`_vintage_record`).
     That file is ``vintage_cbo_csv``, or, under the CBO source, ``cbo_csv``
     when ``cbo_sha256`` is the January 2026 digest. Its bytes must hash to
     :data:`CBO_JANUARY_2026_SHA256`, whatever ``cbo_sha256`` says: any other
@@ -2084,7 +2098,8 @@ def command_parser() -> argparse.ArgumentParser:
         default=ADAM,
         help=(
             "Static aging's weight step: adam (default, as before) or raking "
-            "(the weights nearest the base weights that meet every cell)."
+            "(the weights nearest the base weights that meet every target the "
+            "year keeps)."
         ),
     )
     parser.add_argument(
@@ -2128,8 +2143,8 @@ def command_parser() -> argparse.ArgumentParser:
         "--marital-margin",
         action="store_true",
         help=(
-            "Add SSA's marital-status split within each 15-and-over age band "
-            "and sex (needs A_MARITL in the base)."
+            "Add the selected demographic source's marital-status split within "
+            "each 15-and-over age band and sex (needs A_MARITL in the base)."
         ),
     )
     parser.add_argument(
@@ -2154,8 +2169,8 @@ def command_parser() -> argparse.ArgumentParser:
         "--vintage-cbo-csv",
         help=(
             "CBO's January 2026 Social Security area projection "
-            "(ss_area_population_2026-01.csv), the vintage behind the factor "
-            "series, which each receipt compares the weights' growth with. "
+            "(ss_area_population_2026-01.csv), the pinned baseline each "
+            "receipt compares the weights' growth with. "
             "Its SHA-256 must be the one Microcosm pins; any other file is "
             "refused. With --demographic-source cbo, --cbo-csv serves when it "
             "is that file. Without one, the receipts record the comparison as "
