@@ -39,7 +39,7 @@ are byte-identical to the serial run's.
 :func:`plan_input_run_workers` chooses how many workers a run starts and the
 memory cap each runs under, from the machine, the build process's memory
 footprint when the run starts and the operator's setting, until tracker task
-2.6 · 2's planner replaces it.
+2.6 · 5 moves it onto the pooled-stage planner.
 """
 
 from __future__ import annotations
@@ -50,12 +50,13 @@ from dataclasses import dataclass
 from typing import Any
 
 from microcosm.build import host_resources
+from microcosm.build.pool_planner import POST_EXPORT_SCORING
+from microcosm.build.stage_cost_model import batch_band
 from microcosm.build.us_runtime.build_engine_workers import (
     BUILD_ENGINE_WORKERS_VARIABLE,
     BuildEngineWorkersError,
     requested_build_engine_workers,
 )
-from microcosm.build.us_runtime.post_export_pool import worker_peak_bytes
 from microcosm.build.us_runtime.target_compilation_pool import WorkerFailure
 from microcosm.build.worker_pool import WorkerPoolSettings
 
@@ -332,7 +333,11 @@ def plan_input_run_workers(
         )
     except host_resources.HostResourcesError as error:
         raise BuildEngineWorkersError(str(error)) from None
-    per_worker = worker_peak_bytes(maximum_batch_size)
+    # Post-export scoring's interim figure for the batch band (the
+    # pooled-stage planner's stage table).
+    per_worker = POST_EXPORT_SCORING.interim_worker_peak_bytes[
+        batch_band(maximum_batch_size)
+    ]
     room = (
         None
         if footprint_bytes is None

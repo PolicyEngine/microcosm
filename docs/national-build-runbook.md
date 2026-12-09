@@ -748,9 +748,8 @@ release manifest, and runs the same basic simulation. For a BE build it
 downloads no dataset file. After the promotion lands,
 it checks that `microcosm.data.load`, run with no build named in a throwaway
 environment with the build's versions, returns the promoted build, for the
-releases the dataset registry names; for every other release, and for a BE
-build, which makes no simulation environment, it checks that
-`releases.json` names the build as current. `microcosm-publish-release-build <release directory> --promote`
+releases the dataset registry names (none is a BE release); for every other
+release it checks that `releases.json` names the build as current. `microcosm-publish-release-build <release directory> --promote`
 does the same, reading only the repository, release and build names from the
 directory.
 

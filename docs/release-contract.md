@@ -301,9 +301,8 @@ neither the release contract nor `publication_refusal`. It then hands the emitte
 Once the promotion has landed, `_check_promotion` checks that, for a release
 the registry names, `microcosm.data.load` with no build named, run in a
 throwaway environment with the build's versions, returns the promoted
-build; for any other release, and for a BE build, which makes no
-simulation environment, it checks that `releases.json` names the build as
-current. A failed check exits 1, says
+build; for any other release (the registry names no BE release) it checks
+that `releases.json` names the build as current. A failed check exits 1, says
 what to do (make the previous current build current again), and undoes
 nothing. Making an older build current again is the same promotion.
 
