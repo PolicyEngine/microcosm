@@ -61,10 +61,12 @@ UK_GATE_ONLY_RESOURCES: frozenset[str] = frozenset(
         "local_target_fit_reviewed_exclusions.json",
         # uk_input_mass_parity: per-reference input-mass columns.
         "input_mass_reviewed_exclusions.json",
-        # uk_local_area_support: both blocks; the reference generator keeps
-        # its own deferred areas and bound families since the gate-only
-        # area-support change (microcosm#1301).
+        # uk_local_area_support: both registers, the areas whose floor it
+        # passes over and the families bound despite the floor; the reference
+        # generator keeps its own deferred areas and bound families since the
+        # gate-only area-support change (microcosm#1301).
         "local_area_support_exclusions.json",
+        "local_area_support_bound_families.json",
     }
 )
 

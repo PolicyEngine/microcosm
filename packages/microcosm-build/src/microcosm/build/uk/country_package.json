@@ -468,6 +468,11 @@
       "schema_id": "legacy_json"
     },
     {
+      "path": "local_area_support_bound_families.json",
+      "kind": "legacy_json",
+      "schema_id": "legacy_json"
+    },
+    {
       "path": "uk_local_target_census.json",
       "kind": "legacy_json",
       "schema_id": "legacy_json"

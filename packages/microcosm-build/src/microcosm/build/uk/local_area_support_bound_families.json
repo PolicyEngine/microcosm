@@ -1,0 +1,13 @@
+{
+  "schema_version": 2,
+  "description": "Signed families that stay bound in the UK local solve although their areas miss the local-area support floor, keyed by family. Each entry is a complete approval receipt (schema-2 fields per #610), and the uk_local_area_support check holds every entry to its approval window whatever the release series. The families are constants of tools/generate_uk_local_target_references.py, tested to match this file. The areas whose floor the check passes over are in local_area_support_exclusions.json.",
+  "exclusions": {
+    "census_households": {
+      "reason": "The 1,011-cell ons.census.households family is the per-grain A15 denominator. Deferring E06000053 or E09000001 would open the 361-cell local-authority surface and move its factor; those areas remain support-floor-excluded for every other family.",
+      "approved_by": "juaristi22",
+      "adjudication": "microcosm#887 (review round 1, 2026-09-10); renewed on 2026-11-27 to 2027-02-27 by juaristi22 (microcosm#1736): with the two areas' support-floor exclusions",
+      "approved_on": "2026-11-27",
+      "expires_on": "2027-02-27"
+    }
+  }
+}

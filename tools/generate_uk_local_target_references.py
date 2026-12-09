@@ -74,7 +74,8 @@ UK_PACKAGE_ROOT = Path("packages/microcosm-build/src/microcosm/build/uk")
 # inside that register's local_authority/* exclusion keys.
 SUPPORT_FLOOR_DEFERRED_AREA_IDS: tuple[str, ...] = ("E06000053", "E09000001")
 # The families that bind in those areas despite the floor (microcosm#887),
-# lockstep-tested equal to the register's bound_despite_support_floor block.
+# lockstep-tested equal to the entries of
+# uk/local_area_support_bound_families.json.
 SUPPORT_FLOOR_BOUND_FAMILIES: frozenset[str] = frozenset({"census_households"})
 # The high-value homes area targets whose constituency level is deferred whole
 # (microcosm#1301); their region rows bind in target_references.json instead.

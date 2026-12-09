@@ -10,15 +10,15 @@ take those sign-offs:
 * ``uk_local_target_fit``: local target cells (``family/area_code/metric``),
   in ``local_target_fit_reviewed_exclusions.json`` (microcosm#1301).
   A checkout whose ``gates.json`` wires no such register cannot sign them;
-* ``uk_local_area_support``: areas below the support floor, in the
-  ``exclusions`` block of ``local_area_support_exclusions.json``.
+* ``uk_local_area_support``: areas below the support floor, in
+  ``local_area_support_exclusions.json``.
 
 Since the gate-only area-support change (microcosm#1301), the local reference
 generator keeps its own support-floor constants, lockstep-tested against the
-area-support register:
-``SUPPORT_FLOOR_BOUND_FAMILIES`` against the ``bound_despite_support_floor``
-block, and ``SUPPORT_FLOOR_DEFERRED_AREA_IDS`` against the exclusions of the
-areas whose cells it defers. So the tool never edits that block, and never
+area-support registers: ``SUPPORT_FLOOR_BOUND_FAMILIES`` against the bound
+families' register, ``local_area_support_bound_families.json``, and
+``SUPPORT_FLOOR_DEFERRED_AREA_IDS`` against the exclusions of the areas whose
+cells it defers. So the tool never edits the bound families, and never
 retires or renews those areas' exclusions: retiring one moves the generator,
 and so the solve, and a renewal keeps the entry's reviewed wording and lines,
 so a reviewer signs it by hand. Nor does it touch the degenerate register,
@@ -49,9 +49,10 @@ The receipt and the PR body give the assembly deadline: the earliest expiry
 among the measure exclusions build 1's solve ran under (as its run directory
 receipts them), the local line's degenerate-register entries and every
 gate-only entry build 2's gates hold to its window after the sign-off: those
-on the local line, every ``bound_despite_support_floor`` family whatever its
-line, and the local line's input-mass entries, which the tool reads but never
-drafts. Build 2's gate-clock range ends there, and starts at the latest of
+on the local line, every bound family
+(``local_area_support_bound_families.json``) whatever its release series, and
+the local line's input-mass entries, which the tool reads but never drafts.
+Build 2's gate-clock range ends there, and starts at the latest of
 build 1's clock and the approvals of the register entries named; build 2's
 solve-reuse guard (``rowwise_cli.check_solve_reuse_arguments``) refuses a
 gate clock outside the same range before the solve replay. A
@@ -183,9 +184,13 @@ DEGENERATE_REGISTER = UK_RESOURCES / "degenerate_reviewed_exclusions.json"
 #: entry out of its window at build 2's gate clock.
 INPUT_MASS_REGISTER = UK_RESOURCES / "input_mass_reviewed_exclusions.json"
 INPUT_MASS_GATE = "uk_input_mass_parity"
-#: The area-support register's block of bound families, which its gate
-#: window-checks whatever an entry's release lines.
+#: The source name of the bound families among the gate-clock entries
+#: (:func:`gate_clock_entries`).
 BOUND_DESPITE_BLOCK = "bound_despite_support_floor"
+#: The bound families' register: the area-support gate window-checks every
+#: entry whatever its release lines, and the tool only reads it, since its
+#: families are the local reference generator's constants.
+BOUND_FAMILIES_REGISTER = UK_RESOURCES / "local_area_support_bound_families.json"
 LOCAL_LINE = "local"
 NATIONAL_LINE = "national"
 #: The geography levels whose targets the local surface materializes
@@ -394,6 +399,21 @@ def _read_json(path: Path, label: str) -> Mapping[str, Any]:
     if not isinstance(payload, Mapping):
         raise InputError(f"{label} must be a JSON object: {path}")
     return payload
+
+
+def bound_families(repo_root: Path) -> Mapping[str, Any]:
+    """The bound families' entries at ``repo_root``, as their register holds
+    them (:data:`BOUND_FAMILIES_REGISTER`)."""
+
+    path = repo_root / BOUND_FAMILIES_REGISTER
+    if not path.is_file():
+        raise InputError(f"{BOUND_FAMILIES_REGISTER} is missing.")
+    entries = _read_json(path, BOUND_FAMILIES_REGISTER.name).get("exclusions")
+    if not isinstance(entries, Mapping):
+        raise InputError(
+            f"{BOUND_FAMILIES_REGISTER.name} must carry an 'exclusions' object."
+        )
+    return entries
 
 
 def _iso(value: str, label: str) -> date:
@@ -1222,6 +1242,7 @@ def draft_area_support(
     floors: Mapping[str, float | int],
     window: Window,
     reason: Callable[[str, tuple[str, ...]], str],
+    bound: Mapping[str, Any],
     deferred: frozenset[str] = frozenset(),
 ) -> tuple[RegisterDraft, list[str]]:
     """Sign every area below a floor; retire stale and unknown entries.
@@ -1231,9 +1252,10 @@ def draft_area_support(
     that build 2 would fail is held (``draft.held``) and the gate is
     unsignable until a reviewer acts on it.
 
-    Returns the draft and the ``bound_despite_support_floor`` entries out of
-    their window at the gate clock: the gate fails on them, and the tool never
-    edits that block, whose families are the generator's constants.
+    Returns the draft and the bound families (``bound``, the entries of
+    :data:`BOUND_FAMILIES_REGISTER`) out of their window at the gate clock:
+    the gate fails on them, and the tool never edits that register, whose
+    families are the generator's constants.
     """
 
     block = register[spec.block]
@@ -1280,12 +1302,11 @@ def draft_area_support(
             if key in roster
             else "unknown to the area roster"
         )
-    bound = coerce_reviewed_exclusions(
-        register.get("bound_despite_support_floor") or {},
-        label=f"{spec.resource} bound_despite_support_floor",
+    bound_records = coerce_reviewed_exclusions(
+        bound, label=BOUND_FAMILIES_REGISTER.name
     )
     blockers = sorted(
-        name for name, record in bound.items() if not _in_force(record, clock)
+        name for name, record in bound_records.items() if not _in_force(record, clock)
     )
     return draft, blockers
 
@@ -1432,9 +1453,10 @@ def gate_clock_entries(
     """Every gate-only entry build 2's calibrated gates hold to its window.
 
     By source: the entries on the local line of each register block in
-    ``blocks`` (by gate id); every ``bound_despite_support_floor`` entry,
-    whatever its line, since the area-support gate window-checks them all
-    (``None`` when that register is not wired); and the input-mass entries
+    ``blocks`` (by gate id); every bound family
+    (:data:`BOUND_FAMILIES_REGISTER`), whatever its release series, since
+    the area-support gate checks every one's window (``None`` when that
+    register is not wired); and the input-mass entries
     on the local line (:func:`input_mass_in_line`). With the local line's
     degenerate-register entries and the measure exclusions build 1's solve
     ran under, their latest approval and earliest expiry bound build 2's gate
@@ -2481,6 +2503,7 @@ def run_draft(args: argparse.Namespace) -> int:
         texts[spec.gate_id] = path.read_text(encoding="utf-8")
         register = json.loads(texts[spec.gate_id])
         if spec.kind == "area":
+            bound_despite = bound_families(repo_root)
             draft, blockers = draft_area_support(
                 spec,
                 evidence.area_support,
@@ -2490,17 +2513,17 @@ def run_draft(args: argparse.Namespace) -> int:
                 reason=lambda key, missed: area_reason(
                     key, missed, evidence, names=names, notes=notes
                 ),
+                bound=bound_despite,
                 deferred=deferred,
             )
-            bound_despite = register.get("bound_despite_support_floor") or {}
             problems = []
             if blockers:
                 problems.append(
-                    "bound_despite_support_floor entries are outside their window "
-                    f"at the gate clock ({', '.join(blockers)}); the tool never "
-                    "edits that block, whose families are the local reference "
-                    "generator's SUPPORT_FLOOR_BOUND_FAMILIES, so renew them by "
-                    "hand and draft again"
+                    f"{BOUND_FAMILIES_REGISTER.name} entries are outside their "
+                    f"window at the gate clock ({', '.join(blockers)}); the tool "
+                    "never edits that register, whose families are the local "
+                    "reference generator's SUPPORT_FLOOR_BOUND_FAMILIES, so "
+                    "renew them by hand and draft again"
                 )
             problems.extend(
                 f"{key} is held: {draft.notes[key]}" for key in sorted(draft.held)
@@ -2861,7 +2884,7 @@ def verify(
         records = _scoped(payload[spec.block], spec.resource)
         blocks[spec.gate_id] = payload[spec.block]
         if spec.kind == "area":
-            bound_despite = payload.get(BOUND_DESPITE_BLOCK) or {}
+            bound_despite = bound_families(repo_root)
         used = details.get("reviewed_exclusions") or {}
         for name in (
             "stale_exclusions",

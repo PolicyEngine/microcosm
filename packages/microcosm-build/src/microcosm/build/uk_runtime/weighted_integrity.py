@@ -124,15 +124,13 @@ from datetime import UTC, date, datetime
 from importlib.resources import files
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 import pandas as pd
 
 from microcosm.build.declared_registers import (
     DeclaredRegisterError,
-    ReviewWindow,
-    canonical_date,
     read_strict_json,
 )
 from microcosm.build.gates import (
@@ -142,6 +140,13 @@ from microcosm.build.gates import (
 from microcosm.build.input_mass import (
     input_mass_structural_columns,
     input_mass_totals,
+)
+from microcosm.build.reviewed_exclusions import (
+    ReviewedExclusion,
+    reviewed_exclusion_list,
+)
+from microcosm.build.reviewed_exclusions import (
+    coerce_reviewed_exclusions as _coerce_receipts,
 )
 from microcosm.build.uk_runtime.national_frame import (
     UK_EXPORTED_WEIGHT_COLUMNS,
@@ -171,6 +176,9 @@ __all__ = [
     "load_uk_local_area_support_exclusion_register",
     "load_uk_reference_scoped_exclusion_register",
     "load_uk_reviewed_exclusion_register",
+    "UK_LOCAL_AREA_SUPPORT_EXCLUSION_REGISTER_RESOURCE",
+    "UK_REFERENCE_SCOPED_KEY_SEPARATOR",
+    "UK_SUPPORT_FLOOR_BOUND_FAMILIES_RESOURCE",
     "uk_default_input_mass_reviewed_exclusions",
     "uk_input_mass_carriers",
     "uk_input_mass_parity_gate",
@@ -333,198 +341,46 @@ UK_INPUT_MASS_REFERENCE_REGISTRY = MappingProxyType(
     {UK_CURRENT_BUILD_REFERENCE.name: UK_CURRENT_BUILD_REFERENCE}
 )
 
-_REVIEWED_EXCLUSION_FIELDS = frozenset(
-    {"reason", "approved_by", "adjudication", "approved_on", "expires_on"}
-)
-#: An entry may name the release lines whose evidence earned it.
-_REVIEWED_EXCLUSION_OPTIONAL_FIELDS = frozenset({"release_lines"})
-
 
 @dataclass(frozen=True)
-class UKReviewedExclusion:
-    """One admitted exclusion and its complete approval receipt (#610).
+class UKReviewedExclusion(ReviewedExclusion):
+    """One admitted UK exclusion and its complete approval receipt (#610).
 
-    The schema is exclusion-generic: every register entry — whichever gate
-    it belongs to — records the reasoning, who approved it, the adjudication
-    it descends from, when it was approved, and when it expires. The whole
-    record is sealed into the policy digest, so editing an approver or
-    extending an expiry moves the pinned literal. The in-force window is
-    enforced at gate evaluation (never at load — the policy of record stays
-    loadable on its expiry date): an entry suppresses from ``approved_on``
-    through ``expires_on`` and outside that window the gate fails with an
-    explicit correct-or-renew message, so neither a typo'd future approval
-    nor a lapsed one can suppress anything silently.
+    The shared receipt of every committed check exception list
+    (:class:`microcosm.build.reviewed_exclusions.ReviewedExclusion`), whose
+    ``release_lines`` name UK release series (:data:`UK_RELEASE_LINES`).
+    Every register entry, whichever check reads it, records the reasoning,
+    who approved it, the decision it descends from, when it was approved and
+    when it expires. The whole record is sealed into the policy digest, so
+    editing an approver or extending an expiry moves the pinned literal. The
+    in-force window is enforced when the check runs (never at load: the
+    policy of record stays loadable on its expiry date): an entry passes
+    over a failure from ``approved_on`` through ``expires_on``, and outside
+    that window the check fails with an explicit correct-or-renew message,
+    so neither a mistyped future approval nor a lapsed one can pass over
+    anything silently. A scoped entry (``release_lines``) applies only on
+    those series; a register is shared by the national calibration step and
+    the K-clone local pool, whose record counts differ by a factor of K.
     """
 
-    reason: str
-    approved_by: str
-    adjudication: str
-    approved_on: str
-    expires_on: str
-    release_lines: tuple[str, ...] | None = None
-
-    def __post_init__(self) -> None:
-        if self.release_lines is not None:
-            lines = self.release_lines
-            if (
-                isinstance(lines, str)
-                or not isinstance(lines, tuple | list)
-                or not lines
-                or any(line not in UK_RELEASE_LINES for line in lines)
-                or len(set(lines)) != len(lines)
-            ):
-                raise ValueError(
-                    "UK reviewed exclusion release_lines must be a non-empty "
-                    f"list of distinct lines from {sorted(UK_RELEASE_LINES)}; "
-                    f"got {lines!r}."
-                )
-            object.__setattr__(self, "release_lines", tuple(sorted(lines)))
-        for name in ("reason", "approved_by", "adjudication"):
-            value = getattr(self, name)
-            if not isinstance(value, str) or not value.strip():
-                raise ValueError(
-                    f"UK reviewed exclusion {name} must be a non-empty string."
-                )
-            if value != value.strip():
-                raise ValueError(
-                    f"UK reviewed exclusion {name} must not carry surrounding "
-                    f"whitespace (the raw value is sealed into the policy "
-                    f"digest); got {value!r}."
-                )
-        parsed: dict[str, date] = {}
-        for name in ("approved_on", "expires_on"):
-            value = getattr(self, name)
-            # Only the canonical spelling counts (canonical_date): the receipt
-            # pins it because the raw string is sealed into the policy digest
-            # — two spellings of one date must not produce two digests.
-            parsed[name] = canonical_date(value)
-            if parsed[name] is None:
-                raise ValueError(
-                    f"UK reviewed exclusion {name} must be an ISO date "
-                    f"(YYYY-MM-DD), got {value!r}."
-                )
-        if parsed["expires_on"] <= parsed["approved_on"]:
-            raise ValueError(
-                "UK reviewed exclusion expires_on must be after approved_on; "
-                f"got approved_on={self.approved_on!r}, "
-                f"expires_on={self.expires_on!r}."
-            )
-
-    def window(self) -> ReviewWindow:
-        """The entry's review window (both days in force)."""
-
-        return ReviewWindow(
-            date.fromisoformat(self.approved_on), date.fromisoformat(self.expires_on)
-        )
-
-    def expired(self, now: date) -> bool:
-        """Honored through ``expires_on``; expired strictly after it."""
-
-        return self.window().expired(now)
-
-    def premature(self, now: date) -> bool:
-        """In force from ``approved_on``; premature strictly before it."""
-
-        return self.window().premature(now)
-
-    def applies_on(self, line: str | None) -> bool:
-        """Whether the entry is in scope on a release line.
-
-        An entry without ``release_lines`` applies on every line. A scoped
-        entry applies only where the context declares one of its lines, and
-        stands aside elsewhere, including where no line is declared: it then
-        neither suppresses a failure nor reads as stale, because that context's
-        evidence never earned it (a register is shared by the national seam and
-        the K-clone local pool, whose record counts differ by a factor of K).
-        Failing closed keeps a scoped entry from applying in a context that
-        forgot to declare its line.
-        """
-
-        if self.release_lines is None:
-            return True
-        return line is not None and line in self.release_lines
-
-    def policy_payload(self) -> dict[str, object]:
-        """The complete record, sealed into the policy digest."""
-
-        payload: dict[str, object] = {
-            "reason": self.reason,
-            "approved_by": self.approved_by,
-            "adjudication": self.adjudication,
-            "approved_on": self.approved_on,
-            "expires_on": self.expires_on,
-        }
-        # Unscoped records keep their pre-scope payload, and with it every
-        # policy digest already pinned.
-        if self.release_lines is not None:
-            payload["release_lines"] = list(self.release_lines)
-        return payload
+    allowed_release_lines: ClassVar[frozenset[str]] = UK_RELEASE_LINES
+    message_prefix: ClassVar[str] = "UK reviewed exclusion"
 
 
 def coerce_reviewed_exclusions(
     values: object, *, label: str
 ) -> dict[str, UKReviewedExclusion]:
-    """Validate a schema-2 exclusion mapping into typed records.
+    """Validate a UK exclusion mapping into typed receipts, sorted by key.
 
     Accepts ``None`` (no exclusions), already-typed records, or the raw
-    register entry mappings. Raw entries are fully validated here;
-    already-typed records pass through on ``isinstance`` because the frozen
-    dataclass validated their fields at construction — so a register cannot
-    bypass the discipline by construction order.
+    register entry mappings (the shared
+    :func:`microcosm.build.reviewed_exclusions.coerce_reviewed_exclusions`).
+    Raw entries are fully validated here; already-typed records pass through
+    because the frozen dataclass validated their fields at construction, so
+    a register cannot bypass the discipline by construction order.
     """
 
-    if values is None:
-        return {}
-    if not isinstance(values, Mapping):
-        raise TypeError(f"{label} reviewed exclusions must be a mapping.")
-    invalid_names = sorted(
-        repr(name)
-        for name in values
-        if not isinstance(name, str) or not name.strip() or name != name.strip()
-    )
-    if invalid_names:
-        raise ValueError(
-            f"{label} reviewed exclusions need non-empty, trimmed column names: "
-            f"{invalid_names}."
-        )
-    records: dict[str, UKReviewedExclusion] = {}
-    for name, entry in values.items():
-        if isinstance(entry, UKReviewedExclusion):
-            records[name] = entry
-            continue
-        if not isinstance(entry, Mapping):
-            raise TypeError(
-                f"{label} reviewed exclusion {name!r} must be an object with "
-                f"fields {sorted(_REVIEWED_EXCLUSION_FIELDS)} (schema 2); "
-                f"got {type(entry).__name__}."
-            )
-        if not _REVIEWED_EXCLUSION_FIELDS <= set(entry) or (
-            set(entry)
-            - _REVIEWED_EXCLUSION_FIELDS
-            - _REVIEWED_EXCLUSION_OPTIONAL_FIELDS
-        ):
-            raise ValueError(
-                f"{label} reviewed exclusion {name!r} fields must be exactly "
-                f"{sorted(_REVIEWED_EXCLUSION_FIELDS)}, optionally with "
-                f"{sorted(_REVIEWED_EXCLUSION_OPTIONAL_FIELDS)}; got "
-                f"{sorted(entry)}."
-            )
-        try:
-            records[name] = UKReviewedExclusion(
-                **{
-                    field_name: entry[field_name]
-                    for field_name in sorted(
-                        set(entry)
-                        & (
-                            _REVIEWED_EXCLUSION_FIELDS
-                            | _REVIEWED_EXCLUSION_OPTIONAL_FIELDS
-                        )
-                    )
-                }
-            )
-        except ValueError as exc:
-            raise ValueError(f"{label}: exclusion {name!r}: {exc}") from exc
-    return dict(sorted(records.items()))
+    return _coerce_receipts(values, label=label, receipt=UKReviewedExclusion)
 
 
 def coerce_input_mass_reference_registry(
@@ -682,41 +538,22 @@ def load_uk_reviewed_exclusion_register(
     """Load one committed reviewed-exclusion register (schema 2, #610).
 
     ``source`` overrides the committed default (``resource``, a JSON file
-    under ``microcosm.build.uk``). The register schema is
-    ``{"schema_version": 2, "description": ..., "exclusions": {column:
-    {reason, approved_by, adjudication, approved_on, expires_on}}}`` — every
-    entry is a complete approval receipt, re-validated by the gates so a
-    register cannot bypass the discipline by construction order. Expiry is
-    enforced at gate evaluation, never here.
+    under ``microcosm.build.uk``). Every UK check exception list has the
+    shared layout (:mod:`microcosm.build.reviewed_exclusions`, tracker task
+    7b · 10): ``{"schema_version": 2, "description": ..., "exclusions":
+    {key: {reason, approved_by, adjudication, approved_on, expires_on}}}``.
+    Every entry is a complete approval receipt, re-validated by the checks so
+    a register cannot bypass the discipline by construction order. Expiry is
+    enforced when a check runs, never here.
     """
 
     payload, label = _read_register_payload(source, resource=resource)
-    expected_fields = {"schema_version", "description", "exclusions"}
-    if set(payload) != expected_fields:
-        raise ValueError(
-            f"{label}: exclusion register fields must be exactly "
-            f"{sorted(expected_fields)}, got {sorted(payload)}."
-        )
-    if (
-        type(payload.get("schema_version")) is not int
-        or payload.get("schema_version") != 2
-    ):
-        raise ValueError(
-            f"{label}: exclusion register schema_version must be 2 (the #610 "
-            "approval-receipt schema), got "
-            f"{payload.get('schema_version')!r}."
-        )
-    description = payload.get("description")
-    if not isinstance(description, str) or not description.strip():
-        raise ValueError(
-            f"{label}: exclusion register description must be a non-empty string."
-        )
-    exclusions = payload.get("exclusions")
-    if not isinstance(exclusions, Mapping):
-        raise ValueError(
-            f"{label}: exclusion register must carry an 'exclusions' object."
-        )
-    return coerce_reviewed_exclusions(exclusions, label=label)
+    return reviewed_exclusion_list(payload, label=label, receipt=UKReviewedExclusion)
+
+
+#: Between the reference build and the column in a key of the input-mass
+#: exclusion register: ``<release>@<build>/<column>``.
+UK_REFERENCE_SCOPED_KEY_SEPARATOR = "/"
 
 
 def load_uk_reference_scoped_exclusion_register(
@@ -724,102 +561,78 @@ def load_uk_reference_scoped_exclusion_register(
     *,
     resource: str,
 ) -> dict[str, Mapping[str, UKReviewedExclusion]]:
-    """Load the schema-3 per-reference input-mass exclusion register."""
+    """Load the input-mass exclusion register, grouped by reference build.
 
-    payload, label = _read_register_payload(source, resource=resource)
-    expected_fields = {"schema_version", "description", "references"}
-    if set(payload) != expected_fields:
-        raise ValueError(
-            f"{label}: exclusion register fields must be exactly "
-            f"{sorted(expected_fields)}, got {sorted(payload)}."
-        )
-    if (
-        type(payload.get("schema_version")) is not int
-        or payload.get("schema_version") != 3
-    ):
-        raise ValueError(
-            f"{label}: exclusion register schema_version must be 3 "
-            "(the per-reference approval-receipt schema), got "
-            f"{payload.get('schema_version')!r}."
-        )
-    description = payload.get("description")
-    if not isinstance(description, str) or not description.strip():
-        raise ValueError(
-            f"{label}: exclusion register description must be a non-empty string."
-        )
-    references = payload.get("references")
-    if not isinstance(references, Mapping):
-        raise ValueError(
-            f"{label}: exclusion register must carry a 'references' object."
-        )
-    result: dict[str, Mapping[str, UKReviewedExclusion]] = {}
-    for reference, exclusions in references.items():
+    The register has the shared layout
+    (:func:`load_uk_reviewed_exclusion_register`); each key is
+    ``<release>@<build>/<column>``, the reference build the entry applies to
+    and the column it passes over. Returns each reference build's entries,
+    keyed by column, both sorted.
+    """
+
+    entries = load_uk_reviewed_exclusion_register(source, resource=resource)
+    label = resource if source is None else str(source)
+    grouped: dict[str, dict[str, UKReviewedExclusion]] = {}
+    for key, record in entries.items():
+        reference, separator, column = key.rpartition(UK_REFERENCE_SCOPED_KEY_SEPARATOR)
         if (
-            not isinstance(reference, str)
-            or not reference.strip()
+            not separator
+            or not reference
+            or not column
             or reference != reference.strip()
+            or column != column.strip()
         ):
             raise ValueError(
-                f"{label}: reference names must be non-empty trimmed strings; "
-                f"got {reference!r}."
+                f"{label}: exclusion {key!r} must be keyed "
+                "'<release>@<build>/<column>': the reference build it applies "
+                "to and the column it passes over."
             )
-        result[reference] = MappingProxyType(
-            coerce_reviewed_exclusions(
-                exclusions, label=f"{label} reference {reference!r}"
-            )
-        )
-    return dict(sorted(result.items()))
+        grouped.setdefault(reference, {})[column] = record
+    return {
+        reference: MappingProxyType(dict(sorted(columns.items())))
+        for reference, columns in sorted(grouped.items())
+    }
+
+
+#: The local-area support check's register of areas whose support floor it
+#: passes over (``exclusions``).
+UK_LOCAL_AREA_SUPPORT_EXCLUSION_REGISTER_RESOURCE = "local_area_support_exclusions.json"
+#: The signed families that stay bound in the local solve although their
+#: areas miss the support floor (``bound_despite_support_floor``), whose
+#: approvals the same check holds to their windows.
+UK_SUPPORT_FLOOR_BOUND_FAMILIES_RESOURCE = "local_area_support_bound_families.json"
 
 
 def load_uk_local_area_support_exclusion_register(
-    source: str | Path | None,
+    source: str | Path | None = None,
     *,
-    resource: str = "local_area_support_exclusions.json",
+    resource: str = UK_LOCAL_AREA_SUPPORT_EXCLUSION_REGISTER_RESOURCE,
+    bound_families_source: str | Path | None = None,
+    bound_families_resource: str = UK_SUPPORT_FLOOR_BOUND_FAMILIES_RESOURCE,
 ) -> dict[str, dict[str, UKReviewedExclusion]]:
-    """Load the schema-3 local-area support register and both approval blocks."""
+    """Load the local-area support check's two registers.
 
-    payload, label = _read_register_payload(source, resource=resource)
-    expected_fields = {
-        "schema_version",
-        "description",
-        "exclusions",
-        "bound_despite_support_floor",
+    Returns ``exclusions``, the areas whose support floor the check passes
+    over, keyed ``local_authority/<code>`` or ``constituency/<code>``
+    (``source`` or ``resource``), and ``bound_despite_support_floor``, the
+    signed families that stay bound despite the floor, keyed by family
+    (``bound_families_source`` or ``bound_families_resource``). Each is a
+    register in the shared layout (:func:`load_uk_reviewed_exclusion_register`).
+    """
+
+    return {
+        "exclusions": load_uk_reviewed_exclusion_register(source, resource=resource),
+        "bound_despite_support_floor": load_uk_reviewed_exclusion_register(
+            bound_families_source, resource=bound_families_resource
+        ),
     }
-    if set(payload) != expected_fields:
-        raise ValueError(
-            f"{label}: local-area support register fields must be exactly "
-            f"{sorted(expected_fields)}, got {sorted(payload)}."
-        )
-    if (
-        type(payload.get("schema_version")) is not int
-        or payload.get("schema_version") != 3
-    ):
-        raise ValueError(
-            f"{label}: local-area support register schema_version must be 3, "
-            f"got {payload.get('schema_version')!r}."
-        )
-    description = payload.get("description")
-    if not isinstance(description, str) or not description.strip():
-        raise ValueError(
-            f"{label}: local-area support register description must be a "
-            "non-empty string."
-        )
-    result: dict[str, dict[str, UKReviewedExclusion]] = {}
-    for block in ("exclusions", "bound_despite_support_floor"):
-        entries = payload.get(block)
-        if not isinstance(entries, Mapping):
-            raise ValueError(
-                f"{label}: local-area support register must carry a {block!r} object."
-            )
-        result[block] = coerce_reviewed_exclusions(entries, label=f"{label} {block!r}")
-    return result
 
 
 @functools.cache
 def uk_default_input_mass_reviewed_exclusions() -> Mapping[
     str, Mapping[str, UKReviewedExclusion]
 ]:
-    """Committed schema-3 per-reference input-mass exclusions."""
+    """Committed input-mass exclusions, by reference build, then column."""
 
     return MappingProxyType(
         load_uk_reference_scoped_exclusion_register(

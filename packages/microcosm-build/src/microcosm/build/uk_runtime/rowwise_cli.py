@@ -556,10 +556,10 @@ def gate_only_signoffs(
 
     Keyed by register (``solve_scope.UK_GATE_ONLY_RESOURCES``), then by
     entry: input-mass entries as ``<reference>/<column>`` over every
-    reference, area-support entries as ``<block>/<key>``. Each register is
-    read through the gates' own loader and line rule
-    (``battery_bindings._in_line``). The area-support gate window-checks its
-    ``bound_despite_support_floor`` approvals whatever the line, so all of
+    reference, as the register keys them. Each register is read through the
+    gates' own loader and line rule (``battery_bindings._in_line``). The
+    area-support gate window-checks the bound families' approvals
+    (``local_area_support_bound_families.json``) whatever the line, so all of
     them are here (microcosm#1301).
     """
 
@@ -571,7 +571,9 @@ def gate_only_signoffs(
     )
     from microcosm.build.uk_runtime.weighted_integrity import (
         UK_INPUT_MASS_EXCLUSION_REGISTER_RESOURCE,
+        UK_LOCAL_AREA_SUPPORT_EXCLUSION_REGISTER_RESOURCE,
         UK_LOCAL_TARGET_FIT_EXCLUSION_REGISTER_RESOURCE,
+        UK_SUPPORT_FLOOR_BOUND_FAMILIES_RESOURCE,
         UK_TARGET_FIT_EXCLUSION_REGISTER_RESOURCE,
         load_uk_local_area_support_exclusion_register,
         uk_default_input_mass_reviewed_exclusions,
@@ -599,13 +601,12 @@ def gate_only_signoffs(
             for reference, records in input_mass.items()
             for key, record in in_line(records, f"{reference}/").items()
         },
-        "local_area_support_exclusions.json": {
-            **in_line(area_support["exclusions"], "exclusions/"),
-            **{
-                f"bound_despite_support_floor/{key}": record
-                for key, record in area_support["bound_despite_support_floor"].items()
-            },
-        },
+        UK_LOCAL_AREA_SUPPORT_EXCLUSION_REGISTER_RESOURCE: in_line(
+            area_support["exclusions"]
+        ),
+        UK_SUPPORT_FLOOR_BOUND_FAMILIES_RESOURCE: dict(
+            area_support["bound_despite_support_floor"]
+        ),
     }
 
 
