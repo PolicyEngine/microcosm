@@ -2327,7 +2327,7 @@ def test_a_projected_input_never_fits_the_outturn():
     for bad in (None, 7, " ", f" {SYNTHETIC}"):
         with pytest.raises(BackcastInputError, match="non-empty string"):
             replace(inputs, series_ids={"benefit_total": bad})
-    with pytest.raises(BackcastInputError, match="non-string slot"):
+    with pytest.raises(BackcastInputError, match="slot that is not a string"):
         replace(inputs, vintage=MIXED, projected_inputs=frozenset({None}))
     with pytest.raises(BackcastInputError, match="set of input slots"):
         replace(inputs, vintage=MIXED, projected_inputs=None)
@@ -3016,7 +3016,7 @@ def test_a_targeted_row_predicts_its_input_growth():
     A method keeps every person weight and every benefit, so it keeps the
     total and each column exactly, but raises the first household's weight
     by 5e-10. Summed on household weights the benefit grows from 1,000 to
-    1,500: the weights nest to well within any rounding tolerance, and
+    1,500: the weights nest within the check's relative 1e-9, and
     cancellation turns the small weight change into a large change in the
     sum. No check of the frames bounds that, so a row is targeted only when
     the method's own prediction also matches its input's growth. This one
@@ -3094,9 +3094,11 @@ def test_a_column_the_method_adds_to_a_total_counts_as_its_member(follower_in_ba
     follow total T, whose statistic is ``a`` alone. A totals-only method
     moves 30% of ``a`` into ``b`` and grows the two together by T's 1.1, as
     it declares. When the base frame lacks ``b``, the members of T were read
-    from the base frame alone and ``a`` looked like the whole total; they
-    are now read from both frames, so ``a`` is part of T in either case and
-    its amount, which grows 0.77, is held out with that error."""
+    from the base frame alone and ``a`` looked like T's only member. Its
+    amount, which grows 0.77, is held out with that error: ``b`` is now read
+    from the projected frame as a member, and the prediction misses T's
+    growth besides. :func:`test_a_totals_members_are_read_from_both_frames`
+    checks the membership alone."""
     columns = {"a": [100.0, 200.0, 300.0, 400.0]}
     if follower_in_base:
         columns["b"] = [0.0] * 4
@@ -3151,6 +3153,298 @@ def test_a_column_the_method_adds_to_a_total_counts_as_its_member(follower_in_ba
     assert row["role"] == HELD_OUT
     assert row["predicted_growth"] == pytest.approx(0.77)
     assert row["log_growth_error"] == pytest.approx(math.log(0.7))
+
+
+@pytest.mark.parametrize("follower", ["created", "dropped"])
+def test_a_totals_members_are_read_from_both_frames(follower):
+    """Columns ``a`` and ``b`` follow total T, whose statistic is ``a`` alone,
+    and a totals-only method keeps only T's combined growth. It grows ``a``
+    by T's 1.1 and either creates ``b`` at zero (absent from the base frame)
+    or drops it (absent from the projected frame), so the prediction matches
+    T and the error is zero. ``b`` is still a member of T, read from
+    whichever frame holds it, so the method has not shown that it keeps
+    ``a``'s growth apart from ``b``'s, and the row is held out. Reading
+    members from one frame alone would target it in one of the two cases."""
+    columns = {"a": [100.0, 200.0, 300.0, 400.0]}
+    if follower == "dropped":
+        columns["b"] = [0.0] * 4
+    person = pd.DataFrame(
+        {
+            "person_id": np.arange(4, dtype="int64"),
+            "person_household_id": np.arange(4, dtype="int64"),
+            "age": [30, 30, 70, 70],
+            **columns,
+        }
+    )
+    household = pd.DataFrame({"household_id": np.arange(4, dtype="int64")})
+    frame = Frame(
+        {"person": person, "household": household},
+        SCHEMA,
+        {"household": Weights(values=np.ones(4), kind=WeightKind.CALIBRATED)},
+    )
+
+    def grows_a(frame, base_year, target_year, inputs):  # noqa: ARG001
+        person = frame.person.copy()
+        person["a"] = 1.1 * person["a"]
+        if follower == "created":
+            person["b"] = 0.0
+        else:
+            person = person.drop(columns="b")
+        return _stamped(
+            frame,
+            {"person": person, "household": frame.table("household")},
+            {"household": frame.weights_for("household")},
+            target_year,
+        )
+
+    inputs = _one_total_inputs(
+        _age_projection({30: 2.0, 70: 2.0}, {30: 2.0, 70: 2.0}),
+        {"a": "T", "b": "T"},
+        {"T": {BASE: 1_000.0, TARGET: 1_100.0}},
+        total_columns={"T": ["a"]},
+    )
+    method = ProjectionMethod(
+        name="grows_a", project=grows_a, preserves_series_totals=True
+    )
+    a_amount = Quantity("a_amount", "synthetic", "person", (AMOUNT,), ("a",))
+    row = _row(
+        _run(
+            frame,
+            inputs,
+            _actuals(frame, (a_amount,), {("a_amount", AMOUNT): 1.1}),
+            methods=(method,),
+            quantities=(a_amount,),
+        ),
+        "grows_a",
+        "a_amount",
+        AMOUNT,
+    )
+    assert row["role"] == HELD_OUT
+    assert row["log_growth_error"] == pytest.approx(0.0, abs=1e-12)
+
+
+def test_a_population_count_predicts_the_population_growth():
+    """A method that declares it grows persons by the population input, but
+    grows every weight by 1.10 where the input grows 1.04, holds the person
+    count out with its error, log(1.10 / 1.04). Uniform growth, which grows
+    weights by the input, has the row targeted."""
+    frame = _frame()
+    inputs = _inputs(
+        frame, _demographics(frame, {}), population_growth=1.04, benefit_growth=1.1
+    )
+
+    def grows_weights(frame, base_year, target_year, inputs):  # noqa: ARG001
+        return _stamped(
+            frame,
+            {entity: frame.table(entity) for entity in frame.entities},
+            {
+                "household": Weights(
+                    values=frame.weights_for("household").values * 1.10,
+                    kind=WeightKind.CALIBRATED,
+                )
+            },
+            target_year,
+        )
+
+    claims = ProjectionMethod(
+        name="claims_population",
+        project=grows_weights,
+        reweights_to=(),
+        targets_population=True,
+        scales_weights_uniformly=True,
+    )
+    people = Quantity("people", "synthetic", "person", (COUNT,))
+    result = _run(
+        frame,
+        inputs,
+        _actuals(frame, (people,), {("people", COUNT): 1.04}),
+        methods=(claims, uniform_growth()),
+        quantities=(people,),
+    )
+    missed = _row(result, "claims_population", "people", COUNT)
+    assert missed["role"] == HELD_OUT
+    assert missed["log_growth_error"] == pytest.approx(math.log(1.10 / 1.04))
+    assert _row(result, "uniform_per_capita", "people", COUNT)["role"] == TARGETED
+
+
+def test_a_part_flag_needs_the_prediction_to_grow_as_the_total():
+    """Columns ``c1`` and ``c2`` follow total T, which measures both. ``c1``
+    holds 2**53 and -(2**53 - 1), a person-weighted sum of 1. Uniform growth
+    per capita multiplies every value by T's 1.5, but the second value
+    rounds, so the part's prediction grows 2.0, not 1.5. Its actual grows as
+    T, so the row is held out with error log(2 / 1.5), and not flagged as a
+    part whose error is about zero by the method's algebra."""
+    person = pd.DataFrame(
+        {
+            "person_id": np.arange(2, dtype="int64"),
+            "person_household_id": np.arange(2, dtype="int64"),
+            "age": [30, 70],
+            "c1": [float(2**53), -float(2**53 - 1)],
+            "c2": [10.0, 20.0],
+        }
+    )
+    household = pd.DataFrame({"household_id": np.arange(2, dtype="int64")})
+    frame = Frame(
+        {"person": person, "household": household},
+        SCHEMA,
+        {"household": Weights(values=np.ones(2), kind=WeightKind.CALIBRATED)},
+    )
+    inputs = _one_total_inputs(
+        _age_projection({30: 1.0, 70: 1.0}, {30: 1.0, 70: 1.0}),
+        {"c1": "T", "c2": "T"},
+        {"T": {BASE: 31.0, TARGET: 46.5}},
+    )
+    part = Quantity("part", "synthetic", "person", (AMOUNT,), ("c1",))
+    row = _row(
+        _run(
+            frame,
+            inputs,
+            _actuals(frame, (part,), {("part", AMOUNT): 1.5}),
+            quantities=(part,),
+        ),
+        "uniform_per_capita",
+        "part",
+        AMOUNT,
+    )
+    assert row["role"] == HELD_OUT
+    assert row["predicted_growth"] == pytest.approx(2.0)
+    assert row["log_growth_error"] == pytest.approx(math.log(2.0 / 1.5))
+    assert not row["same_growth_part_of_total"]
+
+
+def test_a_cell_count_counts_the_persons_it_fitted():
+    """Round eight's counterexample. Static aging fits each cell's count from
+    the persons the cell holds, then uprates every mapped column: mapping
+    ``age`` to an index that grows 1.5 moves the 20-year-old, whose cell
+    stays flat, into the age-30 cell, whose count doubles. The age-30 count
+    in the projected frame is then the 20-year-old's, which grows 1.0
+    against the cell's 2.0, and is held out with that error. Without the
+    index the same count is targeted, its error the fit's residual."""
+    person = pd.DataFrame(
+        {
+            "person_id": np.arange(2, dtype="int64"),
+            "person_household_id": np.arange(2, dtype="int64"),
+            "age": [20.0, 30.0],
+        }
+    )
+    household = pd.DataFrame({"household_id": np.arange(2, dtype="int64")})
+    frame = Frame(
+        {"person": person, "household": household},
+        SCHEMA,
+        {"household": Weights(values=np.ones(2), kind=WeightKind.CALIBRATED)},
+    )
+    demographics = _age_projection({20.0: 1.0, 30.0: 1.0}, {20.0: 1.0, 30.0: 2.0})
+    age_30 = Quantity(
+        "age_30",
+        "synthetic",
+        "person",
+        (COUNT,),
+        filters=(Filter("age", values=(30.0,)),),
+        count_margin=("age",),
+    )
+    actuals = _actuals(frame, (age_30,), {("age_30", COUNT): 2.0})
+    method = static_aging_method(epochs=2000, max_weight_ratio=4.0)
+    for indexed in (True, False):
+        series = {"indices": {"idx": {BASE: 1.0, TARGET: 1.5}}} if indexed else {}
+        inputs = ProjectionInputs(
+            demographics=demographics,
+            population={BASE: 2.0, TARGET: 3.0},
+            series=SeriesProjection(**series),
+            column_series={"age": "idx"} if indexed else {},
+            vintage=REALIZED,
+            demographics_series=SYNTHETIC,
+            population_series="synthetic.population",
+        )
+        row = _row(
+            _run(frame, inputs, actuals, methods=(method,), quantities=(age_30,)),
+            "static_aging",
+            "age_30",
+            COUNT,
+        )
+        if indexed:
+            assert row["role"] == HELD_OUT
+            assert row["predicted_growth"] == pytest.approx(1.0, rel=1e-3)
+        else:
+            assert row["role"] == TARGETED
+            assert row["predicted_growth"] == pytest.approx(2.0, rel=1e-3)
+
+
+@pytest.mark.parametrize("group_weight", [1.0, 2.0])
+def test_a_count_of_persons_counts_the_person_entity_of_both_frames(group_weight):
+    """A method returns a frame whose persons are ``member`` rows grouped
+    into units it names ``person``: a ``person`` count there counts groups.
+    The cell count and the population count are held out, whether the
+    groups' weights make the prediction miss the cell's growth of 2 (weight
+    1: predicted 1) or match it (weight 2)."""
+    person = pd.DataFrame(
+        {
+            "person_id": np.arange(2, dtype="int64"),
+            "person_household_id": np.arange(2, dtype="int64"),
+            "age": [30.0, 30.0],
+        }
+    )
+    household = pd.DataFrame({"household_id": np.arange(2, dtype="int64")})
+    frame = Frame(
+        {"person": person, "household": household},
+        SCHEMA,
+        {"household": Weights(values=np.ones(2), kind=WeightKind.CALIBRATED)},
+    )
+    inputs = ProjectionInputs(
+        demographics=_age_projection({30.0: 2.0}, {30.0: 4.0}),
+        population={BASE: 2.0, TARGET: 4.0},
+        vintage=REALIZED,
+        demographics_series=SYNTHETIC,
+        population_series=SYNTHETIC,
+    )
+    grouped = EntitySchema(person_entity="member", group_entities=("person",))
+
+    def regroups(frame, base_year, target_year, inputs):  # noqa: ARG001
+        member = pd.DataFrame(
+            {
+                "member_id": np.arange(4, dtype="int64"),
+                "member_person_id": np.array([0, 0, 1, 1], dtype="int64"),
+                "age": [30.0] * 4,
+            }
+        )
+        groups = pd.DataFrame({"person_id": np.arange(2, dtype="int64")})
+        return Frame(
+            {"member": member, "person": groups},
+            grouped,
+            {
+                "person": Weights(
+                    values=np.full(2, group_weight), kind=WeightKind.CALIBRATED
+                )
+            },
+            metadata={"projection_year": target_year},
+        )
+
+    method = ProjectionMethod(
+        name="regroups",
+        project=regroups,
+        reweights_to=None,
+        targets_population=True,
+        scales_weights_uniformly=True,
+    )
+    everyone = Quantity(
+        "everyone", "synthetic", "person", (COUNT,), count_margin=("age",)
+    )
+    people = Quantity("people", "synthetic", "person", (COUNT,))
+    quantities = (everyone, people)
+    result = backcast(
+        frame,
+        base_year=BASE,
+        target_year=TARGET,
+        methods=(method,),
+        inputs=inputs,
+        quantities=quantities,
+        actuals=_actuals(
+            frame, quantities, {("everyone", COUNT): 2.0, ("people", COUNT): 2.0}
+        ),
+    )
+    for name in ("everyone", "people"):
+        row = _row(result, "regroups", name, COUNT)
+        assert row["role"] == HELD_OUT, name
+        assert row["predicted_growth"] == pytest.approx(group_weight), name
 
 
 def test_uniform_growth_needs_no_weights_the_quantity_does_not_read():
@@ -3316,11 +3610,15 @@ def test_a_column_summing_to_zero_fixes_no_growth():
 
 def test_a_mapping_is_never_read_as_a_collection_of_columns():
     """A mapping would read as its keys, its values dropped: {"benefit":
-    False} would declare ``benefit`` part of a statistic. Every declaration
-    taking a collection refuses one, as it refuses one string."""
+    False} would declare ``benefit`` part of a statistic. Each of the
+    harness's own declarations that takes a collection refuses one, as it
+    refuses one string. (A DemographicProjection reads its cells before the
+    harness sees them.)"""
     frame, inputs, _ = _small_case()
     with pytest.raises(BackcastInputError, match="not a mapping"):
         replace(inputs, total_columns={"benefit_total": {"benefit": False}})
+    with pytest.raises(BackcastInputError, match="not a mapping"):
+        replace(inputs, vintage=MIXED, projected_inputs={"benefit_total": False})
     for given in (
         {"metrics": {AMOUNT: True}, "amount_columns": ("benefit",)},
         {"metrics": (AMOUNT,), "amount_columns": {"benefit": 1.0}},
@@ -3446,6 +3744,22 @@ def test_method_declarations_are_checked_as_sets_and_types():
         cell_projection=_demographics(frame, {}, cells),
     )
     assert dict(by_set.cells_projected) == {cells: True}
+    # A set-valued margin key is named in sorted order, whatever its
+    # iteration order, and so is a set of cells or metrics.
+    three = ("receives_benefit", "age", "is_female")
+    by_key = ProjectionMethod(
+        name="three",
+        project=lambda *a: a[0],
+        reweights_to=frozenset(three),
+        cell_series={frozenset(three): SYNTHETIC},
+        cells_projected=True,
+        cell_projection=_demographics(frame, {}, three),
+    )
+    assert tuple(by_key.cell_series) == (tuple(sorted(three)),)
+    assert by_key.reweights_to == tuple(sorted(three))
+    assert Quantity(
+        "set", "synthetic", "person", frozenset({COUNT, AMOUNT}), ("benefit",)
+    ).metrics == (AMOUNT, COUNT)
     for declared in (
         {"cell_series": SYNTHETIC},
         {"cells_projected": True},

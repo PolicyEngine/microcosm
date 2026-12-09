@@ -110,6 +110,7 @@ from microcosm.calibrate.backcast import (
     ProjectionMethod,
     Quantity,
     Source,
+    _read_collection,
     backcast,
     backcast_markdown,
     backcast_report,
@@ -1872,8 +1873,9 @@ class EngineOutturn:
     SOI's Social Security total measures the four types, though the engine
     also uprates ``social_security`` by it. Empty means every column that
     follows the parameter, whichever those are on the frame, so no frame
-    falls short of it: the total always takes the series' identifier (CBO's
-    total OASDI payments are such a series).
+    falls short of it: the total always takes the series' identifier (SSA's
+    calendar-year OASDI payments, which ``calibration.gov.cbo.social_security``
+    holds through 2023, are such a series).
     """
 
     parameter: str
@@ -1884,19 +1886,11 @@ class EngineOutturn:
     columns: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        if isinstance(self.columns, (str, Mapping)):
-            raise ValueError(
-                f"EngineOutturn {self.parameter} columns is a sequence, not one "
-                "string or a mapping."
-            )
-        columns = tuple(self.columns)
-        if not all(isinstance(column, str) and column for column in columns):
-            raise ValueError(f"EngineOutturn {self.parameter} names a non-column.")
-        if len(set(columns)) != len(columns):
-            raise ValueError(
-                f"EngineOutturn {self.parameter} names a column more than once; "
-                "a series' statistic sums each column once."
-            )
+        # One string, bytes or a mapping would read as characters or keys, and
+        # empty bytes as the every-column declaration.
+        columns = _read_collection(
+            self.columns, f"EngineOutturn {self.parameter} columns"
+        )
         object.__setattr__(self, "columns", columns)
 
     def holds(self, base_year: int, target_year: int) -> bool:
@@ -2042,7 +2036,15 @@ def engine_outturn_identities(
             raise BackcastInputError(
                 f"ENGINE_OUTTURNS gives {parameter} two statistics of one series "
                 f"{series[0]!r} over {base_year} to {target_year}: "
-                f"{sorted(sorted(columns) for columns in statistics)}."
+                + "; ".join(
+                    sorted(
+                        str(sorted(columns))
+                        if columns
+                        else "every column that follows the parameter"
+                        for columns in statistics
+                    )
+                )
+                + "."
             )
         if len(series) > 1:
             raise BackcastInputError(
@@ -2173,11 +2175,14 @@ def us_methods(
             **STATIC_AGING_SETTINGS,
         ),
     }
-    for label, given in (("names", names), ("variants", variants)):
-        if isinstance(given, str):
-            raise BackcastInputError(
-                f"us_methods {label} is a sequence of strings, not one string."
-            )
+    # One string would read as its characters, and a mapping of flags as its
+    # keys, its False values ignored.
+    names = _read_collection(
+        names, "us_methods names (a sequence of strings)", BackcastInputError
+    )
+    variants = _read_collection(
+        variants, "us_methods variants (a sequence of strings)", BackcastInputError
+    )
     methods = []
     for name in names:
         if name not in builders:

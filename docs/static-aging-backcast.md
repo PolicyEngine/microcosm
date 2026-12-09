@@ -14,7 +14,7 @@ published actuals and a command line.
 |---|---|---|
 | `uniform_per_capita` | Every weight × total population growth; a column on a national total × (total growth ÷ population growth); a column on an index × the index ratio | policyengine-us `data/economic_assumptions.py`, `tools/per_capita_uprating.py` |
 | `uniform_aggregate` | As above, but a column on a total × the total's full growth | policyengine-us before per-capita uprating |
-| `static_aging` | Weights recalibrated to demographic cells, then one factor per column against the reweighted total | `microcosm.calibrate.static_aging`, with the annual builder's settings |
+| `static_aging` | Weights recalibrated to demographic cells, then one factor per column against the reweighted total (one for each sign in a column of both signs) | `microcosm.calibrate.static_aging`, with the annual builder's settings |
 | variants | Static aging with other settings or another margin set | `static_aging_method(name, **settings)`; on the command line `--static-aging-variant NAME:key=value,...` |
 
 A method is a `ProjectionMethod`: a name, a `project(frame, base_year,
@@ -33,9 +33,9 @@ such as bounded raking or added margins, plug in the same way.
   demographics leaves recipient growth to the amount factor. The factor
   spreads that growth over every recipient, so the total is right and the
   split between count and average is wrong: where recipients grow faster
-  than the demographic cells imply, the count is low and the average is high
-  (PWBM 2020 p.8; Immervoll et al. 2005), and where they grow slower, the
-  reverse. A
+  than the demographic cells imply, the count's predicted growth is too low
+  and the average's too high (PWBM 2020 p.8; Immervoll et al. 2005), and
+  where they grow slower, the reverse. A
   program quantity is scored as count, amount and average where its source
   publishes both a count and an amount; the table below lists each
   quantity's metrics.
@@ -56,9 +56,14 @@ such as bounded raking or added margins, plug in the same way.
   when the method fits it by construction, and fits the series and kind the
   row scores:
   - a person count that a single cell of the fitted projection decides (its
-    filters select exactly one cell of its `count_margin`, and every person
-    it counts, in both frames, is in that cell), under a method that
-    reweights to cells from the same series;
+    filters select exactly one cell of its `count_margin`, every person it
+    counts, in both frames, is in that cell, both frames count the same
+    person entity, and every weighted person, matched by identifier, keeps
+    their cell values from the base frame to the projected one), under a
+    method that reweights to cells from the same series. A method that also
+    moves persons between cells, such as an uprating factor on a cell
+    column, fits the count of one set of persons and predicts another's, so
+    the count is held out;
   - an unfiltered amount over exactly the columns one national total
     measures, on the entity whose weights preserve it, under a method that
     preserves that total, scored against that total's series. When other
@@ -68,7 +73,7 @@ such as bounded raking or added margins, plug in the same way.
     uprating and two by the engine's dataset overrides; it measures
     `employment_income_before_lsr` alone), the method must also grow each
     column by the total's growth, as uniform growth per capita and
-    static aging (one factor per column) do. Aggregated to another entity,
+    static aging (one factor per column, or one for each sign) do. Aggregated to another entity,
     a column keeps its growth when the weights fix the multiplier: a person
     amount summed to groups whose persons carry the group's weight, or a
     group amount broadcast to persons when, in both frames, each group's
@@ -82,33 +87,40 @@ such as bounded raking or added margins, plug in the same way.
   - the total person count under uniform growth, scored against the
     population's series.
 
-  The frames show the population's and a total's identities only
-  approximately: weights that nest or scale to a relative 1e-9, amounts of
-  both signs that cancel, a column the method creates, a column whose own
-  total is zero. No check of the frames bounds the aggregated sum in every
-  such case, so a population or amount row is targeted only when, further,
-  the method's own predicted growth for it is the input's growth (within a
-  relative 1e-9). Otherwise it is held out and its error scored. The check
-  compares the prediction with the input, never with the actual, and a
-  prediction that matches never targets a row by itself. A single cell
-  needs no such check: the count is exactly the cell's count in both
-  frames, and a cell fit's optimiser residual (5e-6 to 7e-5 relative under
-  static aging on the synthetic tests) is not evidence about the method.
+  An average is never targeted: its count, of units with a positive
+  amount, is neither the population nor a cell.
+
+  The frames show a total's identity only approximately: weights that nest
+  or scale to a relative 1e-9, amounts of both signs that cancel, a column
+  the method creates, a column whose own total is zero. The population's
+  rests on the method's `targets_population` declaration, which no frame
+  check reads. So a population or amount row is targeted only when,
+  further, the method's own predicted growth for it is the input's growth
+  (within a relative 1e-9). Otherwise it is held out and its error scored.
+  The check compares the prediction with the input, never with the actual,
+  and a prediction that matches never targets a row by itself. A
+  structurally matched row whose input and actual are of one kind is
+  checked before the prediction is: if they grow apart, the run is refused
+  (below). A single cell is not checked against its prediction: the checks
+  above make its count the count of the same persons in both frames, each
+  in the cell, and a cell fit's optimiser residual, which depends on the
+  optimiser's settings, is not evidence about the method. A fit that misses
+  shows its growth ratio under "Targeted rows".
 
   A count summed over several fitted cells is held out, with
   `constituents_fitted` set on its row. Static aging fits each cell to the
   frame's base count times the cell's published growth, so the sum grows by
   the frame's base composition, while the published total grows by the
-  published one. The two differ whenever the compositions do, and the sum's
+  published one. The two can differ when the compositions do, and the sum's
   error is evidence, though not independent of the fit: each summary counts
   such rows in `n_constituents_fitted`.
 
   Part of a total's statistic is held out whatever its growth. Under a
   method that grows each column by the total, and aggregated where the
   method keeps each column's growth, the part is predicted at the total's
-  growth, so a part whose actual grows as the total (within a
-  relative 1e-9, same kind) scores an error of about zero by the method's
-  algebra. That is evidence if the total measures every column,
+  growth, so a part whose prediction and actual both grow as the total
+  (within a relative 1e-9, same kind) scores an error of about zero by the
+  method's algebra. That is evidence if the total measures every column,
   and a fit if it measures that part alone and its statistic was not
   declared, so the row is flagged (`same_growth_part_of_total`, and a
   section of the Markdown) for the declaration to be checked. The role and
@@ -264,7 +276,8 @@ Notes:
   year (1,471,373 / 1,379,268), a gap of about 1.2% (inferred from those two
   ratios). The SOI Social Security series that uprates the four columns is
   extended by it. `--series-from-engine` therefore refuses a base before 2024
-  with a target from 2024 on; pass `--series` with calendar-year totals.
+  with a target from 2024 on when a frame column follows an engine Social
+  Security total; pass `--series` with calendar-year totals.
 - 2025 Social Security payments may include retroactive amounts under the
   Social Security Fairness Act
   ([H.R. 82](https://www.congress.gov/bill/118th-congress/house-bill/82),
@@ -340,7 +353,8 @@ uv run python tools/report_us_static_aging_backcast.py --base-h5 BASE.h5 --base-
   indices, like its totals, count as projections.
 - With no `--quantities`, every scorable quantity is scored, and the rest are
   listed in the report with the reason. Named quantities must all score.
-- The tool writes `backcast.json` (rows, both summaries, input series,
+- The tool writes `backcast.json` (rows, the three summaries `summary`,
+  `common_summary` and `projection_summary`, input series,
   actuals with provenance, base digest, captures) and `backcast.md`.
 
 The tests run the command line on a small synthetic base. A release H5 is a
@@ -422,8 +436,7 @@ different frame.
   (the engine's 2025 value is CBO's February 2026 baseline figure, which the
   parameter file cites to Table 3-1, row 11, of CBO's fiscal-year budget
   projections, not SSA's calendar-year payments), and the Census population
-  total (the engine grows weights by its own population). One year of growth
-  separates the methods only weakly (inferred).
+  total (the engine grows weights by its own population).
   Use a base whose CPS ASEC pool leaves out income year 2025; the 2025 file was
   pinned on 2026-09-27 (`docs/us-asec-source-pins.md`).
 - **2022 or 2023 to 2024 on a new base** needs these changes:
@@ -446,5 +459,4 @@ different frame.
   about $9 to $21 at the same slowdown (2.79 × 3.3 = 9.2 and 2.79 × 7.6 =
   21.2; inferred, since the slowdown was measured on materialize, not on
   staging). Those are standard prices, like the figures above; the runbook
-  lists staging at $8.38 non-preemptible at local wall time. The
-  engineering costs more than the compute.
+  lists staging at $8.38 non-preemptible at local wall time.

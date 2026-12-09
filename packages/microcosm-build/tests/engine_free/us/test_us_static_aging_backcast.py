@@ -702,11 +702,16 @@ def test_methods_and_variants_are_named_and_checked():
         us.us_methods([], ['tight:anchor="frame",anchor="projection"'])
     with pytest.raises(BackcastInputError, match="not key=value"):
         us.us_methods([], ["tight: =2"])
-    # One string would read as its characters.
-    with pytest.raises(BackcastInputError, match="names is a sequence of strings"):
+    # One string would read as its characters, and a mapping of flags as its
+    # keys, its False values ignored.
+    with pytest.raises(BackcastInputError, match="names .*not one string"):
         us.us_methods("static_aging")
-    with pytest.raises(BackcastInputError, match="variants is a sequence of strings"):
+    with pytest.raises(BackcastInputError, match="variants .*not one string"):
         us.us_methods([], "tight:max_weight_ratio=2")
+    with pytest.raises(BackcastInputError, match="names .*not a mapping"):
+        us.us_methods({"static_aging": False})
+    with pytest.raises(BackcastInputError, match="variants .*is a sequence, not None"):
+        us.us_methods([], None)
 
 
 def test_an_engine_outturn_names_each_column_once():
@@ -722,13 +727,16 @@ def test_an_engine_outturn_names_each_column_once():
     }
     for columns, message in (
         ("social_security_retirement", "not one string"),
-        ({"social_security_retirement": True}, "or a mapping"),
+        # Empty bytes would read as no columns: every column that follows.
+        (b"", "not one string"),
+        ({"social_security_retirement": True}, "not a mapping"),
+        (5, "is a sequence, not 5"),
         (
             ("social_security_retirement", "social_security_retirement"),
             "more than once",
         ),
-        (("social_security_retirement", ""), "non-column"),
-        (("social_security_retirement", 3), "non-column"),
+        (("social_security_retirement", ""), "not a column name"),
+        (("social_security_retirement", 3), "not a column name"),
     ):
         with pytest.raises(ValueError, match=message):
             us.EngineOutturn(**given, columns=columns)
@@ -1164,6 +1172,12 @@ def test_engine_identities_come_from_the_versioned_registry(monkeypatch, tmp_pat
     monkeypatch.setattr(us, "ENGINE_OUTTURNS", {ENGINE_VERSION: (*registry, permuted)})
     named = us.engine_outturn_identities(chosen, actuals, years)
     assert named.series_ids == {SS_PATH: us.SSA_PAYMENTS_SERIES}
+    # An entry with no columns means every column that follows the parameter,
+    # and the refusal says so rather than printing an empty list.
+    every = replace(entry, columns=())
+    monkeypatch.setattr(us, "ENGINE_OUTTURNS", {ENGINE_VERSION: (*registry, every)})
+    with pytest.raises(BackcastInputError, match="every column that follows"):
+        us.engine_outturn_identities(chosen, actuals, years)
 
 
 def test_soi_wages_name_the_one_column_they_measure():
