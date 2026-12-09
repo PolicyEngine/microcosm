@@ -3,10 +3,12 @@
 ``tools/build_us_puf_support_base.py --asec-sample-fraction F
 [--asec-sample-seed S]`` keeps, in each pooled ASEC year, a seeded random draw
 of whole households after the Census person columns are restored from the
-year's complete Census person file. The drawn households' weights are scaled
-so the year's weighted person count equals the whole file's. The run records
-the sample in its plan and its run config, and writes a sample receipt beside
-the base H5 that the national release reads.
+year's complete Census person file, and keeps whole, at their own weight,
+the households the release sampler's two rules keep on seven Census-reported
+amounts (tracker task 2.7 · 1's decision). The drawn households' weights are
+scaled so the year's weighted person count equals the whole file's. The run
+records the sample in its plan and its run config, and writes a sample
+receipt beside the base H5 that the national release reads.
 """
 
 from __future__ import annotations
@@ -24,9 +26,12 @@ import pytest
 
 from microcosm.build.us_runtime import asec_pool
 from microcosm.build.us_runtime.asec_household_sample import (
+    ASEC_HOUSEHOLD_SAMPLE_AMOUNT_COLUMNS,
+    ASEC_HOUSEHOLD_SAMPLE_CERTAINTY_THRESHOLD,
     ASEC_HOUSEHOLD_SAMPLE_RECEIPT_FILENAME,
     ASEC_HOUSEHOLD_SAMPLE_RECEIPT_KIND,
     ASEC_HOUSEHOLD_SAMPLE_RECEIPT_SCHEMA_VERSION,
+    ASEC_HOUSEHOLD_SAMPLE_SIZE_CERTAINTY_MULTIPLIER,
     AsecHouseholdSample,
     asec_household_sample_count,
 )
@@ -58,12 +63,35 @@ def _tool(file_name: str) -> ModuleType:
 # ---------------------------------------------------------------------------
 
 
-def _write_asec(path: Path, households: list[tuple[int, int, int]]) -> None:
+#: The raw Census-reported amounts the keep rules read, all 0 unless a
+#: fixture gives a household's head an amount.
+_CENSUS_AMOUNT_COLUMNS = (
+    "WSAL_VAL",
+    "SEMP_VAL",
+    "INT_VAL",
+    "DIV_VAL",
+    "CAP_VAL",
+    "RNT_VAL",
+    "FRSE_VAL",
+)
+
+
+def _write_asec(
+    path: Path,
+    households: list[tuple[int, int, int]],
+    *,
+    head_amounts: dict[int, dict[str, float]] | None = None,
+    without: tuple[str, ...] = (),
+) -> None:
     """A raw ASEC H5 of ``(H_SEQ, persons, HSUP_WGT)`` households.
 
     Each household's first person heads it and every other person is a
     child of the head, so the relationship recode reads them as one family.
+    ``head_amounts`` gives a household's head Census-reported amounts by raw
+    column; ``without`` leaves raw person columns out of the file.
     """
+
+    head_amounts = head_amounts or {}
 
     person_rows = []
     household_rows = []
@@ -93,9 +121,18 @@ def _write_asec(path: Path, households: list[tuple[int, int, int]]) -> None:
                     "SPM_ID": household_id,
                     "A_EXPRRP": 2 if line == 1 else 5,
                     "A_FNLWGT": household_weight,
+                    **{
+                        column: (
+                            float(head_amounts.get(household_id, {}).get(column, 0.0))
+                            if line == 1
+                            else 0.0
+                        )
+                        for column in _CENSUS_AMOUNT_COLUMNS
+                    },
                 }
             )
-    pd.DataFrame(person_rows).to_hdf(path, key="person", mode="w")
+    person_table = pd.DataFrame(person_rows).drop(columns=list(without))
+    person_table.to_hdf(path, key="person", mode="w")
     pd.DataFrame(household_rows).to_hdf(path, key="household", mode="a")
 
 
@@ -341,6 +378,189 @@ def test_a_draw_whose_households_weigh_nothing_is_refused(tmp_path: Path) -> Non
             assert "weigh" in str(error)
             refused += 1
     assert refused > 0
+
+
+# ---------------------------------------------------------------------------
+# Households kept whole whatever the draw (tracker task 2.7 · 1's decision)
+# ---------------------------------------------------------------------------
+
+
+def _person_weights(pooled) -> dict[int, float]:
+    """Each source household's pooled person weight, in one year's pool."""
+
+    first = pooled.person.groupby("source_household_id")[ASEC_PERSON_WEIGHT_COLUMN]
+    return {int(key): float(value) for key, value in first.first().items()}
+
+
+def _one_year(tmp_path: Path, households, **written) -> AsecSource:
+    path = tmp_path / "asec_2024.h5"
+    _write_asec(path, households, **written)
+    return AsecSource(year=2024, path=path)
+
+
+def test_the_keep_rules_are_the_release_samplers_on_seven_census_amounts() -> None:
+    """Anthony's decision (2.7 · 1, question 1, answer (b)): the release
+    sampler's two rules at its defaults, on Census-reported wages,
+    self-employment, interest, dividends, capital gains, rent and farm
+    income. Each amount is the raw ASEC column the base build later reads it
+    from (``cps_carried``)."""
+
+    assert ASEC_HOUSEHOLD_SAMPLE_AMOUNT_COLUMNS == {
+        "wages": "WSAL_VAL",
+        "self_employment": "SEMP_VAL",
+        "interest": "INT_VAL",
+        "dividends": "DIV_VAL",
+        "capital_gains": "CAP_VAL",
+        "rent": "RNT_VAL",
+        "farm": "FRSE_VAL",
+    }
+    assert ASEC_HOUSEHOLD_SAMPLE_CERTAINTY_THRESHOLD == 30.0
+    assert ASEC_HOUSEHOLD_SAMPLE_SIZE_CERTAINTY_MULTIPLIER == 2.0
+
+
+def test_every_carrier_of_a_rare_census_amount_is_kept_at_its_weight(
+    tmp_path: Path,
+) -> None:
+    """An amount whose carriers would give fewer than 30 drawn carriers has
+    every carrier kept, a loss as much as a gain."""
+
+    households = _year_households(501, 60)
+    farm = {505: 1_200.0, 530: -800.0, 551: 50.0}
+    source = _one_year(
+        tmp_path,
+        households,
+        head_amounts={
+            household: {"FRSE_VAL": value} for household, value in farm.items()
+        },
+    )
+    full_weights = _person_weights(pool_asec_sources([source], anchor_year=2024))
+
+    for seed in range(4):
+        sampled = pool_asec_sources(_sampled((source,), 0.25, seed), anchor_year=2024)
+        weights = _person_weights(sampled)
+        assert set(farm) <= set(weights), seed
+        for household in farm:
+            assert weights[household] == pytest.approx(
+                full_weights[household], rel=1e-12
+            )
+        # 3 kept, and min(57, max(2, floor(0.25 * 57))) drawn from the rest.
+        assert len(weights) == 3 + 14
+
+
+def test_every_household_holding_a_large_share_of_an_amount_is_kept(
+    tmp_path: Path,
+) -> None:
+    """Carriers holding at least twice the weighted amount one drawn carrier
+    stands for are kept, and the rule repeats on the rest: 577 and 640 on
+    the first pass, 520 only once they are set aside."""
+
+    households = _year_households(501, 200)
+    wages = {household: 30_000.0 for household, _persons, _weight in households}
+    wages.update({577: 40_000_000.0, 640: 25_000_000.0, 520: 600_000.0})
+    source = _one_year(
+        tmp_path,
+        households,
+        head_amounts={
+            household: {"WSAL_VAL": value} for household, value in wages.items()
+        },
+    )
+
+    sampled = pool_asec_sources(_sampled((source,), 0.25, seed=1), anchor_year=2024)
+
+    [year] = sampled.metadata["sources"]
+    assert "amounts" in year["sample"]
+    assert year["sample"]["amounts"]["wages"]["rare"] is False
+    assert year["sample"]["amounts"]["wages"]["size_certainty_households"] == 3
+    assert year["sample"]["certainty_households"] == 3
+    assert {520, 577, 640} <= set(_person_weights(sampled))
+    # None of the other 197 earners is kept whatever the draw: at 0.25 each
+    # seed draws 49 of them.
+    assert len(_person_weights(sampled)) == 3 + 49
+
+
+def test_only_the_drawn_households_carry_the_rest_of_the_years_weight(
+    tmp_path: Path,
+) -> None:
+    households = _year_households(501, 60)
+    source = _one_year(
+        tmp_path,
+        households,
+        head_amounts={505: {"CAP_VAL": 90_000.0}, 530: {"DIV_VAL": 4_000.0}},
+    )
+    full = pool_asec_sources([source], anchor_year=2024)
+    full_weights = _person_weights(full)
+
+    sampled = pool_asec_sources(_sampled((source,), 0.25, seed=4), anchor_year=2024)
+
+    weights = _person_weights(sampled)
+    assert {505, 530} <= set(weights)
+    drawn = sorted(set(weights) - {505, 530})
+    factors = {
+        household: weights[household] / full_weights[household] for household in drawn
+    }
+    factor = max(factors.values())
+    assert max(factors.values()) - min(factors.values()) <= 1e-12 * factor
+    assert factor > 1.0
+    assert weights[505] == pytest.approx(full_weights[505], rel=1e-12)
+    assert weights[530] == pytest.approx(full_weights[530], rel=1e-12)
+    by_year = sampled.person[ASEC_PERSON_WEIGHT_COLUMN].sum()
+    assert by_year == pytest.approx(
+        full.person[ASEC_PERSON_WEIGHT_COLUMN].sum(), rel=1e-12
+    )
+    [year] = sampled.metadata["sources"]
+    record = year["sample"]
+    assert record["weight_factor"] == pytest.approx(
+        (record["weighted_persons"] - record["certainty_weighted_persons"])
+        / record["drawn_weighted_persons"],
+        rel=1e-12,
+    )
+
+
+def test_a_sample_record_names_the_kept_households(tmp_path: Path) -> None:
+    households = _year_households(501, 60)
+    source = _one_year(
+        tmp_path,
+        households,
+        head_amounts={505: {"RNT_VAL": -2_000.0}, 551: {"RNT_VAL": 700.0}},
+    )
+
+    sampled = pool_asec_sources(_sampled((source,), 0.25, seed=0), anchor_year=2024)
+
+    [year] = sampled.metadata["sources"]
+    record = year["sample"]
+    assert {"certainty_households", "amounts"} <= set(record)
+    persons = {household: size for household, size, _weight in households}
+    assert record["certainty_households"] == 2
+    assert record["certainty_persons"] == persons[505] + persons[551]
+    assert record["eligible_households"] == 58
+    assert record["drawn_households"] == 14
+    assert record["drawn_persons"] + record["certainty_persons"] == len(sampled.person)
+    assert (
+        record["certainty_household_ids_sha256"]
+        == hashlib.sha256(b"[505,551]").hexdigest()
+    )
+    rent = record["amounts"]["rent"]
+    assert rent == {
+        "column": "RNT_VAL",
+        "carriers": 2,
+        "expected_drawn_carriers": 0.5,
+        "rare": True,
+        "size_certainty_households": 0,
+        "certainty_households": 2,
+    }
+    assert record["amounts"]["wages"]["carriers"] == 0
+    assert record["amounts"]["wages"]["certainty_households"] == 0
+
+
+def test_a_sampled_year_needs_its_census_amount_columns(tmp_path: Path) -> None:
+    """Without an amount's column the keep rules could not see its carriers,
+    so a sample refuses the file; a full build does not read them."""
+
+    source = _one_year(tmp_path, _year_households(501, 60), without=("CAP_VAL",))
+
+    with pytest.raises(ValueError, match="CAP_VAL"):
+        pool_asec_sources(_sampled((source,), 0.25), anchor_year=2024)
+    assert len(pool_asec_sources([source], anchor_year=2024).person) > 0
 
 
 # ---------------------------------------------------------------------------
@@ -612,6 +832,10 @@ def _sampled_summary(tmp_path: Path, output_bytes: bytes) -> dict[str, object]:
             "seed": 0,
             "households": 40,
             "persons": 100,
+            "certainty_households": 0,
+            "certainty_persons": 0,
+            "certainty_weighted_persons": 0.0,
+            "eligible_households": 40,
             "drawn_households": 2,
             "drawn_persons": 5,
             "weighted_persons": 1_000.0,
@@ -624,10 +848,14 @@ def _sampled_summary(tmp_path: Path, output_bytes: bytes) -> dict[str, object]:
             "seed": 0,
             "households": 60,
             "persons": 150,
+            "certainty_households": 1,
+            "certainty_persons": 2,
+            "certainty_weighted_persons": 50.0,
+            "eligible_households": 59,
             "drawn_households": 3,
             "drawn_persons": 7,
             "weighted_persons": 1_500.0,
-            "drawn_weighted_persons": 75.0,
+            "drawn_weighted_persons": 72.5,
             "weight_factor": 20.0,
             "drawn_household_ids_sha256": "2" * 64,
         },
@@ -697,8 +925,23 @@ def test_a_sampled_build_writes_its_receipt_beside_the_base_h5(
     assert receipt["design"]["fraction"] == 0.05
     assert receipt["design"]["seed"] == 0
     assert receipt["selection"]["households"] == 12
-    assert receipt["selection"]["source_households"] == 5
-    assert receipt["selection"]["persons"] == 12
+    assert receipt["selection"]["source_households"] == 6
+    assert receipt["selection"]["certainty_source_households"] == 1
+    assert receipt["selection"]["drawn_source_households"] == 5
+    assert receipt["selection"]["persons"] == 14
+    # The keep rules, as the release sampler declares its own.
+    design = receipt["design"]
+    assert design["certainty_threshold"] == 30.0
+    assert design["size_certainty_multiplier"] == 2.0
+    assert design["amounts"] == ASEC_HOUSEHOLD_SAMPLE_AMOUNT_COLUMNS
+    for rule in (
+        "certainty_rule",
+        "size_certainty_rule",
+        "noncertainty_count_rule",
+        "draw_rule",
+        "weight_rule",
+    ):
+        assert isinstance(design[rule], str) and design[rule], rule
     assert receipt["output"] == {
         "path": str(output_h5),
         "sha256": hashlib.sha256(b"sampled base").hexdigest(),
@@ -736,6 +979,7 @@ def test_a_sampled_build_writes_its_receipt_beside_the_base_h5(
         "sha256": "a" * 64,
     }
     assert receipt["strata"]["2024"]["drawn_households"] == 3
+    assert receipt["strata"]["2024"]["certainty_households"] == 1
     assert receipt["strata"]["2024"]["weight_factor"] == 20.0
     assert receipt["complete"] is True
     # Written from the build alone, so a resumed export writes the same bytes.

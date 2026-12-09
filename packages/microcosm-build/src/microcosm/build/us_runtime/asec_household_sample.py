@@ -77,6 +77,10 @@ ASEC_HOUSEHOLD_SAMPLE_RECEIPT_SCHEMA_VERSION = 1
 #: base H5 (``_base_sample_receipt_beside``), as for the release sampler's.
 ASEC_HOUSEHOLD_SAMPLE_RECEIPT_FILENAME = "sample_receipt.json"
 ASEC_HOUSEHOLD_SAMPLE_TOOL = "tools/build_us_puf_support_base.py"
+# Placeholders for the keep rules (tracker task 2.7 · 1's decision).
+ASEC_HOUSEHOLD_SAMPLE_AMOUNT_COLUMNS: dict[str, str] = {}
+ASEC_HOUSEHOLD_SAMPLE_CERTAINTY_THRESHOLD = 0.0
+ASEC_HOUSEHOLD_SAMPLE_SIZE_CERTAINTY_MULTIPLIER = 0.0
 
 UNIT_RULE = (
     "the draw's unit is the Census household (H_SEQ) of one pooled ASEC "
