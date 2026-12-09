@@ -471,8 +471,8 @@ and runs each of its five population-wide input runs in a pool sized when
 the run starts ([the same rule](../../docs/us-release-build-rule.md#input-runs-in-the-worker-pool));
 `MICROCOSM_BUILD_ENGINE_WORKERS` in `route_a.env` (a number of workers, or
 `serial`) overrides both, and the driver exports it. The stage's
-110 GiB RSS cap counts the workers too. The formula keeps the release
-process's footprint when compilation starts, the base target columns it
+110 GiB RSS cap counts the workers too. The pooled-stage planner keeps the
+release process's footprint when compilation starts, the base target columns it
 fills, 1 GiB for results waiting and the workers' caps within the memory
 budget, and for an input run the release process's footprint when the run
 starts, 1 GiB for the run's results and the workers' caps. The budget is

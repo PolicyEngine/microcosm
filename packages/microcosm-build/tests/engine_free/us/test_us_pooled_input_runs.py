@@ -38,7 +38,7 @@ import numpy as np
 import pytest
 
 import microcosm.build.us_runtime.other_health_insurance as other_health_insurance
-from microcosm.build import stage_cost_readings
+from microcosm.build import stage_cost_readings, worker_pool
 from microcosm.build.us_runtime.input_run_pool import (
     ACA_SOURCE_INPUT_RUN,
     DECEMBER_SSI_RUN,
@@ -87,11 +87,20 @@ def builder():
     return _load_builder_module()
 
 
+def _ample_free_memory() -> int:
+    return 1024 * 2**30
+
+
 @pytest.fixture(autouse=True)
 def _stand_ins(builder, monkeypatch):
     for name in (*ENVIRONMENT_OPTIONS, VARIABLE):
         monkeypatch.delenv(name, raising=False)
     install_stand_ins(builder, monkeypatch)
+    # The pooled-stage planner gives each pool one worker's planned peak, so
+    # the pool reads free memory to hold new units while it is low (tracker
+    # tasks 2.6 · 3 and 2.6 · 5); these tests read a fixed, ample figure, so
+    # they need no psutil and no hold starts.
+    monkeypatch.setattr(worker_pool, "_free_memory_bytes", _ample_free_memory)
     # The ACA run checks the frame for formula-owned columns against the
     # installed policyengine-us before any batch; the stand-ins read none.
     monkeypatch.setattr(builder, "_assert_no_formula_owned_columns", lambda frame: None)

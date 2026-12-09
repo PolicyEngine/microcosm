@@ -36,7 +36,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from microcosm.build import stage_cost_readings
+from microcosm.build import stage_cost_readings, worker_pool
 from microcosm.build.worker_pool import WorkerPoolReport, WorkerPoolSettings
 from test_support.microcosm_build.us_batched_target_materialization import (
     _AGGREGATE_PROBE_TARGETS,
@@ -68,10 +68,19 @@ def builder():
     return _load_builder_module()
 
 
+def _ample_free_memory() -> int:
+    return 1024 * 2**30
+
+
 @pytest.fixture(autouse=True)
 def _clean_fake_environment(monkeypatch):
     for name in (FAKE_OPTIONS, ENGINE_LOG, MEMORY_ONCE, VARIABLE):
         monkeypatch.delenv(name, raising=False)
+    # The pooled-stage planner gives each pool one worker's planned peak, so
+    # the pool reads free memory to hold new units while it is low (tracker
+    # tasks 2.6 · 3 and 2.6 · 5); these tests read a fixed, ample figure, so
+    # they need no psutil and no hold starts.
+    monkeypatch.setattr(worker_pool, "_free_memory_bytes", _ample_free_memory)
 
 
 def _pooling(builder, out: Path, setting: str, **overrides):

@@ -106,13 +106,15 @@ MEASURES: Final = ("footprint", "rss")
 #: Where a figure came from: the build's own figures when a stage ends
 #: (:mod:`microcosm.build.stage_resource_use`), the base's figures for a
 #: step's process (:mod:`microcosm.build.stage_profile`), the emitter's
-#: heartbeat readings of the process tree, or the stage's start and end
-#: events.
+#: heartbeat readings of the process tree, the stage's start and end
+#: events, or a worker pool's own report of the largest footprint it read
+#: from any worker (``peak_worker_memory_bytes``, tracker task 2.6 · 5).
 SOURCES: Final = (
     "stage_end_figures",
     "base_step_figures",
     "heartbeat_readings",
     "stage_events",
+    "pool_report",
 )
 FIGURE_NAMES: Final = (
     "tree_peak",
