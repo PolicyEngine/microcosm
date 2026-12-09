@@ -34,8 +34,11 @@ def test_an_unknown_key_raises_even_when_its_value_is_none(other):
     assert str(caught.value) == "Unknown US geography constraint 'made_up'."
 
 
-def test_a_known_key_whose_value_is_none_is_still_skipped():
-    assert resolve("us", {"state_code": None}).anchor == resolve("us", {}).anchor
+# state_code's own branch also ignores None; in_nyc's rejects it, so that case
+# passes only while the None skip covers known keys.
+@pytest.mark.parametrize("key", ["state_code", "in_nyc"])
+def test_a_known_key_whose_value_is_none_is_still_skipped(key):
+    assert resolve("us", {key: None}).anchor == resolve("us", {}).anchor
 
 
 @pytest.mark.parametrize(

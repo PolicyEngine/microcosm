@@ -18,6 +18,8 @@ def test_an_unknown_key_raises_even_when_its_value_is_none(other):
     assert str(caught.value) == "Unknown UK geography constraint 'made_up'."
 
 
+# Every UK branch reads its value through _as_text, which turns None into "",
+# so no UK key rejects None and this case cannot tell the skip from that.
 def test_a_known_key_whose_value_is_none_is_still_skipped():
     assert resolve("uk", {"region": None}).anchor == resolve("uk", {}).anchor
 
