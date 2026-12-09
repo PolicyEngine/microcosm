@@ -893,10 +893,10 @@ def test_materialize_binds_age_groups_and_census_state_totals(
         "load_ledger_consumer_artifact",
         lambda *_: SimpleNamespace(facts=facts),
     )
-    asked = {}
+    asked = []
 
     def compile_registry(*_args, **kwargs):
-        asked.update(kwargs)
+        asked.append(kwargs)
         return TargetRegistry([*fixtures._input_specs(), *age_specs], country="us")
 
     monkeypatch.setattr(
@@ -944,13 +944,23 @@ def test_materialize_binds_age_groups_and_census_state_totals(
         "_with_local_take_up",
         lambda frame, *, seed: (frame, {"seed": seed, "assigned_sha256": "stub"}),
     )
-    monkeypatch.setattr(module, "acs_local_ssi_medicaid_take_up_targets", lambda *_: {})
+    monkeypatch.setattr(
+        module, "acs_local_ssi_medicaid_take_up_targets", lambda *_, **_k: {}
+    )
     monkeypatch.setattr(
         module,
         "_with_local_ssi_medicaid_take_up",
         lambda frame, *, seed, **_k: (frame, {"seed": seed, "assigned_sha256": "stub"}),
     )
     monkeypatch.setattr(module, "_write_ssi_medicaid_take_up", lambda *_: "stub")
+    # microcosm#1720: likewise the ACA take-up stage.
+    monkeypatch.setattr(module, "acs_local_aca_take_up_targets", lambda *_, **_k: {})
+    monkeypatch.setattr(
+        module,
+        "_with_local_aca_take_up",
+        lambda frame, *, seed, **_k: (frame, {"seed": seed, "assigned_sha256": "stub"}),
+    )
+    monkeypatch.setattr(module, "_write_aca_take_up", lambda *_: "stub")
     household_states = np.asarray([6, 6, 1, 6])
 
     def materialize(_frame, specs, **_kwargs):
@@ -991,7 +1001,9 @@ def test_materialize_binds_age_groups_and_census_state_totals(
 
     module.do_materialize(args)
 
-    assert asked["state_age_band_targets"] is True
+    # The admin surface compiles the age groups. The one compile materialize
+    # hands both take-up stages leaves them out (microcosm#1720).
+    assert [kwargs["state_age_band_targets"] for kwargs in asked] == [True, False]
     specs = {spec.name: spec for spec in captured["specs"]}
     assert {spec.name for spec in age_specs} <= set(specs)
     expected = {}

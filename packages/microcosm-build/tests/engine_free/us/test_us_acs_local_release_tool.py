@@ -3425,7 +3425,7 @@ def test_materialize_reads_the_aca_counts_from_the_same_compile(
     monkeypatch.setattr(
         module,
         "state_admin_surface",
-        lambda *a, **k: SimpleNamespace(registry=[], ri_substitutions=[]),
+        lambda *a, **k: module.AdminSurface([], [], {}),
     )
     monkeypatch.setattr(module, "ladder_population", lambda *a, **k: {})
     monkeypatch.setattr(module, "require_one_label_per_geography", lambda *a, **k: None)
