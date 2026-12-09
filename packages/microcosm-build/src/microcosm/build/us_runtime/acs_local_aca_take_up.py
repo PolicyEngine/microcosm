@@ -232,7 +232,8 @@ _KNOWN_OPERATIONS = frozenset(
 #: aca_take_up_reference_* entries of acs_local_reviewed_fill_consumers.yaml),
 #: so this stage skips the steps that write them: the derivation, and the
 #: assignment and calibration of the unsubsidized flag. Any other change to
-#: the donor's stage is still refused.
+#: the stage's shape (its outputs, operation kinds, draws, anchor or draw
+#: stream) is still refused.
 _DONOR_ONLY_OUTPUTS = (
     "takes_up_unsubsidized_aca_marketplace",
     "aca_take_up_draw",
