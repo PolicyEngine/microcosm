@@ -1155,6 +1155,7 @@ def make_composed_fixture(root: Path) -> ComposedFixture:
                 {
                     "id": "toy_weight_ratio",
                     "gate": "weight_ratio",
+                    "group": "build",
                     "phase": "terminal",
                     "criticality": "release_blocking",
                     "parameters": {"maximum_max_to_median_ratio": 4.0},
