@@ -4414,11 +4414,14 @@ def _read_target_frame_checkpoint(
             "than the staged frame, although its identity matches: it was "
             "changed after it was written. Delete it to recompute the targets."
         )
-    target_frame = Frame(
-        {entity: base_frame.table(entity) for entity in base_frame.entities},
-        US_SCHEMA,
-        {"household": household_weights},
-        base_frame.strata,
+    # The target frame shares every column with base_frame, as on a miss,
+    # and carries the household weights and the strata, and no mass log or
+    # metadata.
+    target_frame = _frame_with_replaced_tables(
+        base_frame,
+        {},
+        weights={"household": household_weights},
+        strata=base_frame.strata,
     )
     registry, compilation = _compile_materialized_target_registry(
         (*target_frame.table("household").columns, *rows.names),
