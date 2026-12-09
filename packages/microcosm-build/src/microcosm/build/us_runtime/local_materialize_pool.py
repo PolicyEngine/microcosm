@@ -20,9 +20,10 @@ the worker loads the tool itself when it starts (:func:`local_release_tool`).
 
 :func:`plan_local_materialize_workers` chooses how many workers run and the
 limits each runs under, from the machine and the operator's
-``MICROCOSM_LOCAL_MATERIALIZE_WORKERS``, with the figures pooled post-export
-scoring plans with (:mod:`microcosm.build.us_runtime.post_export_pool`;
-Anthony, 5 December 2026), until task 2.6 · 2's planner replaces both.
+``MICROCOSM_LOCAL_MATERIALIZE_WORKERS``, with post-export scoring's interim
+figures (:data:`microcosm.build.pool_planner.POST_EXPORT_SCORING`; Anthony,
+5 December 2026); the pooled-stage planner (tracker task 2.6 · 2) does not
+plan this pool.
 """
 
 from __future__ import annotations
@@ -39,11 +40,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from microcosm.build import host_resources
-from microcosm.build.us_runtime.post_export_pool import (
-    PARENT_PEAK_BYTES,
-    UNITS_PER_WORKER,
-    worker_peak_bytes,
-)
+from microcosm.build.pool_planner import POST_EXPORT_SCORING
+from microcosm.build.stage_cost_model import batch_band
 from microcosm.build.worker_pool import WorkerPoolSettings
 
 if TYPE_CHECKING:
@@ -79,6 +77,22 @@ _GIB = 2**30
 #: chunks in the materialize process alone, with no chunk files.
 LOCAL_MATERIALIZE_WORKERS_VARIABLE = "MICROCOSM_LOCAL_MATERIALIZE_WORKERS"
 
+#: This process's planned peak while the workers run: post-export scoring's
+#: interim figure for the certifying process, 6 GiB.
+PARENT_PEAK_BYTES = POST_EXPORT_SCORING.interim_parent_peak_bytes
+
+#: Chunks a worker runs before a fresh worker takes its place: post-export
+#: scoring's two units.
+UNITS_PER_WORKER = POST_EXPORT_SCORING.max_units_per_worker
+
+
+def worker_peak_bytes(batch_size: int | None) -> int:
+    """One worker's planned peak for engine simulations of up to
+    ``batch_size`` households: post-export scoring's interim figure for the
+    cost model's batch band, 6 GiB up to 2,000 households and 8 GiB for more,
+    for a whole-file batch (``0``) and for a size not known (``None``)."""
+    return POST_EXPORT_SCORING.interim_worker_peak_bytes[batch_band(batch_size)]
+
 
 class LocalMaterializeWorkersError(ValueError):
     """``MICROCOSM_LOCAL_MATERIALIZE_WORKERS`` is not a setting, or the machine
@@ -109,7 +123,7 @@ class LocalMaterializeWorkerPlan:
         batch_size: The households of each engine simulation within a chunk
             (``--batch``), ``None`` when not known.
         worker_peak_bytes: One worker's planned peak for that batch size
-            (:func:`microcosm.build.us_runtime.post_export_pool.worker_peak_bytes`).
+            (:func:`worker_peak_bytes`).
     """
 
     serial: bool

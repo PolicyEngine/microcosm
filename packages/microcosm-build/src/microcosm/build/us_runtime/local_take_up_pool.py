@@ -45,16 +45,11 @@ import threading
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from microcosm.build.pool_planner import POST_EXPORT_SCORING
+from microcosm.build.stage_cost_model import batch_band
 from microcosm.build.us_runtime.local_materialize_pool import (
     LOCAL_MATERIALIZE_WORKERS_VARIABLE,
     local_release_tool,
-)
-from microcosm.build.us_runtime.post_export_pool import (
-    PARENT_PEAK_BYTES,
-    SMALL_BATCH_HOUSEHOLDS,
-    SMALL_BATCH_WORKER_PEAK_BYTES,
-    UNITS_PER_WORKER,
-    WORKER_PEAK_BYTES,
 )
 from microcosm.build.worker_pool import WorkerPoolSettings, process_memory_bytes
 
@@ -86,10 +81,11 @@ _GIB = 2**30
 # How many workers, and their limits
 # ---------------------------------------------------------------------------
 
-#: The largest engine run, in households, planned at
-#: :data:`~microcosm.build.us_runtime.post_export_pool.WORKER_PEAK_BYTES`: the
-#: release tool's default batch, at which post-export scoring measured a
-#: reform pass at 5.93 GiB.
+#: The largest engine run, in households, planned at post-export scoring's
+#: interim figure for batches of more than 2,000 households (8 GiB,
+#: :data:`microcosm.build.pool_planner.POST_EXPORT_SCORING`): the release
+#: tool's default batch, at which post-export scoring measured a reform pass
+#: at 5.93 GiB.
 LARGE_BATCH_HOUSEHOLDS = 5_000
 
 #: One worker's planned peak for an engine run of more than
@@ -102,15 +98,13 @@ LARGE_BATCH_WORKER_PEAK_BYTES = 16 * _GIB
 
 def take_up_worker_peak_bytes(batch_size: int | None) -> int:
     """One worker's planned peak for engine runs of up to ``batch_size``
-    households: 6 GiB up to 2,000, 8 GiB up to 5,000 (the figures pooled
-    post-export scoring and materialize's chunks plan with), and 16 GiB for
-    more, for one run of every household (``0``) and for a size not known
-    (``None``)."""
+    households: 6 GiB up to 2,000, 8 GiB up to 5,000 (post-export scoring's
+    interim figures for the cost model's two batch bands, which materialize's
+    chunks also plan with), and 16 GiB for more, for one run of every
+    household (``0``) and for a size not known (``None``)."""
 
-    if batch_size is not None and 0 < int(batch_size) <= SMALL_BATCH_HOUSEHOLDS:
-        return SMALL_BATCH_WORKER_PEAK_BYTES
     if batch_size is not None and 0 < int(batch_size) <= LARGE_BATCH_HOUSEHOLDS:
-        return WORKER_PEAK_BYTES
+        return POST_EXPORT_SCORING.interim_worker_peak_bytes[batch_band(batch_size)]
     return LARGE_BATCH_WORKER_PEAK_BYTES
 
 
@@ -280,7 +274,7 @@ def plan_local_take_up_workers(
     memory_budget = int(budget.memory_budget_bytes)
     per_worker = take_up_worker_peak_bytes(batch_size)
     parent_planned = (
-        PARENT_PEAK_BYTES
+        POST_EXPORT_SCORING.interim_parent_peak_bytes
         if parent_footprint_bytes is None
         else int(parent_footprint_bytes)
     )
@@ -319,7 +313,7 @@ def plan_local_take_up_workers(
         parent_footprint_bytes=parent_footprint_bytes,
         parent_planned_bytes=parent_planned,
         memory_cap_bytes=max(per_worker, room // workers),
-        max_units_per_worker=UNITS_PER_WORKER,
+        max_units_per_worker=POST_EXPORT_SCORING.max_units_per_worker,
         batch_size=batch_size,
         worker_peak_bytes=per_worker,
     )

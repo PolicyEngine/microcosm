@@ -439,8 +439,11 @@ EXPECTED_HASHES = {
     # does.
     # The QRF draw filling its grid from a forest trained on a single value, in
     # place of querying it, moves both again: the draws are byte-identical.
-    "seed_map": '9a4ed1aa8b7f189d82a8cea65978aad554ff6a99a81cfb7615c12cbb6c82a0c2',
-    "seed_protocol": '6c7e16ba134908de5d20797fddbb9fadf47938d852e4bc1b0addf1d7e15fb812',
+    # Calibration from stored target rows, a target_rows argument on solve's
+    # entries, moves both again: solve's attested bytes change; without the
+    # argument no solve changes, and no draw does.
+    "seed_map": 'ef6733bfef275d02ef179296ed2eca810ca7ef3b3b9cf0bdc8564d0bb1a4b5c0',
+    "seed_protocol": '3774b1e607fe1fefcfa00386db7e1ae5d67dc487fcc5848649051359c677ce22',
     "source_manifest": 'e37a05791d20a03a337f55a967da9ffbe85b283ee4da282b1f010f4c7f553b47',
     "take_up": "ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c",
     "tail": 'ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04',

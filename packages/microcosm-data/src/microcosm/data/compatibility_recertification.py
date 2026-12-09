@@ -1268,7 +1268,14 @@ def replay_parent_contract(
     with tempfile.TemporaryDirectory(prefix=".recertification-parent-") as staging:
         parent_dir = _reconstructed_parent(release_dir, parent, Path(staging))
         try:
-            contract.validate_release_dir(parent_dir, artifact_root=artifact_root)
+            # A parent published before either format of certification
+            # (tracker task 7b · 6) carries neither, and was accepted when it
+            # was uploaded; a record the parent carries is still checked.
+            contract.validate_release_dir(
+                parent_dir,
+                artifact_root=artifact_root,
+                require_certification_record=False,
+            )
             failures: list[str] = []
         except ReleaseContractError as exc:
             failures = list(exc.failures)
