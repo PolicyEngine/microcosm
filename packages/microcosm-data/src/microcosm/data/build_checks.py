@@ -1,7 +1,7 @@
 """The checks a build runs on its finished release directory.
 
 A build's last step calls :func:`complete_build_checks` once both manifests
-are written: US certification (``tools/certify_us_national_build.py``), the UK
+are written: US certification (``tools/certify_build.py``), the UK
 national and dense assemblers, the US annual assembler, the US local-area
 builder's package stage and the spec-driven assembler (BE's). It refuses a
 reform validation that skipped its out-of-sample reforms and progress uploads
@@ -23,13 +23,17 @@ manifests. Upload refuses its reform validation (a missing one too, for a US
 national or evidence calibration build) and its progress uploads, each unless
 given the same override, and runs the data checks itself; a compatibility
 recertification, which carries its published parent's files, is not refused
-for them.
+for them. For the US certification, upload then runs these checks and writes
+their record (:func:`microcosm.data.release.complete_build_checks_at_upload`),
+with the overrides certification was given (``earlier_overrides``) beside its
+own, so the build manifest it publishes lists every override the build was
+given.
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from pathlib import Path
 
 from microcosm.data import contract
@@ -262,6 +266,7 @@ def complete_build_checks(
     check_reform_validation_and_staging: bool = True,
     allow_incomplete_reform_validation: bool = False,
     allow_missing_staging: bool = False,
+    earlier_overrides: Collection[str] = (),
 ) -> list[str]:
     """Run a finished build's checks on its release directory, then record them.
 
@@ -279,9 +284,17 @@ def complete_build_checks(
        otherwise, with ``artifact_root`` where the artifacts not in the
        directory are.
     3. Record in ``build_manifest.json`` that they passed: the build, the
-       command (``command``, the script's path in the repository) and the
-       overrides it was given. The checksum ledger, where the directory has
-       one, gets the build manifest's new digest.
+       command (``command``, the script's path in the repository, or the
+       name of the installed command that runs them) and the overrides it
+       was given, with ``earlier_overrides``, in the order
+       :data:`ALLOW_INCOMPLETE_REFORM_VALIDATION`,
+       :data:`ALLOW_MISSING_STAGING`. The checksum ledger, where the
+       directory has one, gets the build manifest's new digest.
+
+    ``earlier_overrides`` are overrides an earlier step of the same build was
+    given: upload, which runs these checks for a US certification whose own
+    run of them refused the build, passes the ones the certification record
+    lists. They are recorded and lift no refusal here.
 
     Returns:
         The release contract's warnings, which never refuse a build.
@@ -289,7 +302,8 @@ def complete_build_checks(
     Raises:
         ReleaseContractError: If a check refuses the build; nothing is
             recorded then.
-        ValueError: If ``command`` is empty, or the build manifest names no
+        ValueError: If ``command`` is empty, ``earlier_overrides`` names an
+            override no build check takes, or the build manifest names no
             build for the record to name.
         OSError: If the build manifest or the checksum ledger cannot be
             read or written.
@@ -297,6 +311,12 @@ def complete_build_checks(
     release_dir = Path(release_dir)
     if not command:
         raise ValueError("complete_build_checks needs the command that runs them.")
+    unknown = [override for override in earlier_overrides if override not in _OVERRIDES]
+    if unknown:
+        raise ValueError(
+            f"earlier_overrides names {', '.join(map(str, unknown))}, which no "
+            f"build check takes; the overrides are {', '.join(_OVERRIDES)}."
+        )
     failures: list[str] = []
     if check_reform_validation_and_staging:
         if not allow_incomplete_reform_validation:
@@ -324,7 +344,7 @@ def complete_build_checks(
             (ALLOW_INCOMPLETE_REFORM_VALIDATION, allow_incomplete_reform_validation),
             (ALLOW_MISSING_STAGING, allow_missing_staging),
         )
-        if given
+        if given or override in earlier_overrides
     ]
     _record_build_checks(release_dir, command=command, overrides=overrides)
     return contract_warnings

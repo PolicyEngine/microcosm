@@ -99,8 +99,15 @@ def _run_acs_release(
 ) -> tuple[Callable[[], object], list]:
     module = _acs_release()
     ran: list[str] = []
+    # sample_fraction: the parser's default, a full-size run; the staging
+    # file has no summary, so no household cap.
     args = SimpleNamespace(
-        stages=list(stages), checkpoint_dir=tmp_path / "checkpoints", hh_chunk=40_000
+        stages=list(stages),
+        checkpoint_dir=tmp_path / "checkpoints",
+        hh_chunk=40_000,
+        sample_fraction=1.0,
+        staging_h5=tmp_path / "staging.h5",
+        staging_summary=None,
     )
     monkeypatch.setattr(module, "_parse_args", lambda argv: args)
     for stage in ACS_RELEASE_STAGES:
@@ -113,23 +120,31 @@ def _run_acs_release(
 
 
 def _run_puf_support_base_compatibility_path(
-    monkeypatch, tmp_path: Path
+    monkeypatch, tmp_path: Path, household_limit: int | None = None
 ) -> tuple[Callable[[], object], list]:
     module = _puf_support_base()
     ran: list[str] = []
-    args = SimpleNamespace(stage="all", checkpoint_dir=None, out=tmp_path / "base-out")
+    args = SimpleNamespace(
+        stage="all",
+        checkpoint_dir=None,
+        out=tmp_path / "base-out",
+        asec_max_households=household_limit,
+    )
     monkeypatch.setattr(module, "_parse_args", lambda argv: args)
     monkeypatch.setattr(module, "_run_all", lambda parsed: ran.append("all"))
     return (lambda: module.main([])), ran
 
 
 def _run_acs_staging_builder(
-    monkeypatch, tmp_path: Path
+    monkeypatch, tmp_path: Path, household_limit: int | None = None
 ) -> tuple[Callable[[], object], list]:
     module = _acs_staging_builder()
     ran: list[str] = []
     args = SimpleNamespace(
-        out_h5=tmp_path / "staging" / "staging.h5", summary=None, chunksize=100_000
+        out_h5=tmp_path / "staging" / "staging.h5",
+        summary=None,
+        chunksize=100_000,
+        max_households=household_limit,
     )
     monkeypatch.setattr(module, "_parse_args", lambda argv: args)
 
@@ -257,6 +272,27 @@ def test_each_program_sends_and_keeps_its_resource_plan(
     assert entry["stages"] == STAGES_RUN[pipeline]
     assert entry["telemetry_run_id"] == "plan-run.all"
     assert entry["plan"] == plan
+
+
+@pytest.mark.parametrize(
+    ("pipeline", "option"),
+    [
+        ("us_puf_support_base", "--asec-max-households"),
+        ("us_acs_multispine_staging", "--max-households"),
+    ],
+)
+def test_a_household_limited_run_records_its_limit_in_its_plan(
+    monkeypatch, tmp_path, fake_telemetry_emitters, pipeline: str, option: str
+) -> None:
+    """Tracker task 2.6 · 1: the per-stage cost model leaves out a smoke run
+    capped at a number of households, so the run's plan says it is one."""
+    run, _ran = PROGRAMS[pipeline](monkeypatch, tmp_path, household_limit=1_000)
+    monkeypatch.setenv(RUN_ID_VARIABLE, "limited-run.all")
+    run()
+    [emitter] = fake_telemetry_emitters
+    plan = emitter.start_options.get("resource_plan")
+    assert isinstance(plan, dict)
+    assert plan.get("household_limit") == {"option": option, "households": 1_000}
 
 
 def test_the_acs_local_release_keeps_each_invocation_s_plan_for_package(
@@ -401,7 +437,10 @@ def test_each_base_run_keeps_the_plan_of_the_steps_it_finished(
     module = _puf_support_base()
     checkpoints = tmp_path / "checkpoints"
     args = SimpleNamespace(
-        stage="all", checkpoint_dir=checkpoints, out=tmp_path / "base-out"
+        stage="all",
+        checkpoint_dir=checkpoints,
+        out=tmp_path / "base-out",
+        asec_max_households=None,
     )
     monkeypatch.setattr(module, "_parse_args", lambda argv: args)
     # A step finished before plans were recorded.
@@ -464,7 +503,9 @@ def test_a_new_base_build_replaces_the_earlier_build_s_entries(
     def parse(argv):
         checkpoints, finished, error = next(runs)
         current.update(checkpoints=checkpoints, finished=finished, error=error)
-        return SimpleNamespace(stage="all", checkpoint_dir=checkpoints, out=out)
+        return SimpleNamespace(
+            stage="all", checkpoint_dir=checkpoints, out=out, asec_max_households=None
+        )
 
     def dispatch(parsed, telemetry) -> None:
         if current["finished"] is not None:
@@ -636,7 +677,10 @@ def _arrange_staged_parent(
     module = _puf_support_base()
     children: list[tuple[str, dict[str, str]]] = []
     args = SimpleNamespace(
-        stage="all", checkpoint_dir=tmp_path / "checkpoints", out=tmp_path / "base-out"
+        stage="all",
+        checkpoint_dir=tmp_path / "checkpoints",
+        out=tmp_path / "base-out",
+        asec_max_households=None,
     )
     monkeypatch.setattr(module, "_parse_args", lambda argv: args)
 
@@ -740,6 +784,7 @@ def _arrange_named_stage(monkeypatch, tmp_path: Path) -> tuple[ModuleType, list[
         stage="source_construction",
         checkpoint_dir=tmp_path / "cp",
         out=tmp_path / "base-out",
+        asec_max_households=None,
     )
     monkeypatch.setattr(module, "_parse_args", lambda argv: args)
     monkeypatch.setattr(
@@ -831,8 +876,12 @@ def test_the_acs_staging_builder_records_its_phases_up_to_a_failure(
         location_seed=0,
         location_clones=1,
         block_ladder=None,
+        # microcosm#454: the ESI premium is enforced by default.
+        allow_esi_premium_gaps=False,
         # The parser's default: no default-valued donor column is allowed (#922).
         allow_default_donor_column=None,
+        # The parser's default: no household limit.
+        max_households=None,
     )
     base = SimpleNamespace(weights_for=lambda unit: SimpleNamespace(total=1.0))
     monkeypatch.setattr(module, "_parse_args", lambda argv: args)
@@ -854,6 +903,7 @@ def test_the_acs_staging_builder_records_its_phases_up_to_a_failure(
         "_require_ssi_disability_donor",
         "_require_donor_work_experience",
         "_require_dense_donor_coverage",
+        "_qualify_esi_premium_donor",
     ):
         monkeypatch.setattr(module, check, _passes)
     monkeypatch.setattr(module, "declared_acs_transfer_target_families", tuple)

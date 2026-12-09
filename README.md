@@ -80,7 +80,8 @@ starts, since the emitter uploads the bundle. Before it starts the emitter,
 the build reads its version from `microcosm-emitter version` and does not
 start one older than 0.17.0. That release includes
 `parent_build_manifest.json` and `reform_validation.json`, which a release
-publication hands over when the release has them (only some US releases do),
+publication hands over when the release has them (some US releases, the UK
+national release and BE builds do),
 in the build's `calibration-diagnostics` submission to the collector; 0.16.0
 leaves both out. 0.16.0 added collector provenance
 on a promotion or withdrawal, so the emitter submits the `releases.json` the
@@ -210,10 +211,13 @@ This writes `run_manifest.json`, `progress.json`, `events.ndjson`,
 The build stops once its H5 and its own gates' verdicts are written, at
 `<out>/build_record.json`, so it can be evaluated first; nothing it writes is
 publishable. To publish it, certify it with
-`tools/certify_us_national_build.py <out>`, which chooses its tier (certified,
-or `--evidence-release`), runs the release's post-export checks and writes the
-manifests
+`tools/certify_build.py <out>`, which chooses its tier (certified,
+or `--evidence-release`), runs the release's post-export checks, scores the
+build against the national release's current build (or a listed build named
+with `--reference-build`) and writes the manifests
 ([Build, then certify](docs/us-release-build-rule.md#build-then-certify)).
+The same command certifies a UK national build in the folder
+`tools/run_uk_cut.py` builds it in, then assembles its release folder.
 Nothing is published to `policyengine/populace-us`: the build is published
 only by the commands described in [Releasing & alerts](#releasing--alerts).
 
@@ -517,7 +521,11 @@ for what each mode contains and where the build records it. Its
 `--l2-basis chi_square` and `--mass-parametrization softmax` options (defaults:
 the historical `record` and `projection`) penalize distance from the design
 weights; see [penalized calibration toward the design weights](docs/calibration-l2-basis.md)
-for the algebra, the evidence and the measured frontier.
+for the algebra, the evidence and the measured frontier. The chain needs a
+donor release that carries `employer_sponsored_insurance_premiums`: its
+staging build transfers the column onto the ACS spine, and finalize grades it
+on the calibrated artifact with both ESI premium gates. See
+[ACS local releases](docs/us-esi-employer-premiums.md#acs-local-releases).
 
 National and ACS local-area builds now use the same typed calibration
 diagnostics writer, which publishes schema 9: the schema-8 document builders
@@ -888,7 +896,7 @@ with `microcosm.data.load("us", build="<build>")`.
 Evidence-tier builds (microcosm#506) are builds of their own release,
 `microcosm-us-2024-evidence`: the best available artifact when the release's
 validation checks failed. A build has no tier (microcosm#1585 item 11):
-`tools/certify_us_national_build.py <out> --evidence-release` certifies a
+`tools/certify_build.py <out> --evidence-release` certifies a
 finished build at the evidence tier, recording every failed check with an
 owner issue, from `--evidence-failure-owners` or the standing register
 (`us_runtime/data/evidence_failure_owners.json`), in the release manifest's

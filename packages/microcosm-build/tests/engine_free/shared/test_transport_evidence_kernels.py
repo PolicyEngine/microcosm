@@ -134,6 +134,9 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # their shape and nonzero count once the release no longer needs
         # their entries.
         "microcosm.calibrate.dropped_matrix",
+        # microcosm.calibrate.solve imports stored_rows, whose compiler
+        # calibrate calls for target rows stored before calibration.
+        "microcosm.calibrate.stored_rows",
         "microcosm.diagnostics.catalogs",
         # microcosm#1490: microcosm.fit exports its categorical classifier,
         # held-out scores and keyed donors, so a binding that imports the
@@ -201,6 +204,9 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         "microcosm.data.loader",
         "microcosm.data.registry",
         "microcosm.data.release",
+        # Tracker task 7b · 6: the contract checks the shared certification
+        # record with the module that composes it.
+        "microcosm.data.release_certification",
         "microcosm.data.releases_record",
         "microcosm.data.source_enrichment",
         "microcosm.data.stored_inputs",
@@ -639,7 +645,9 @@ class TestImplementationHashes:
         # us_runtime package imports, so the base held 198; microcosm#1135
         # deletes microcosm.build.staging, which the microcosm.build package
         # imported, and with it microcosm.build.staging_storage, which
-        # nothing else in the base imports, so the base now holds 196.
+        # nothing else in the base imports, so the base held 196;
+        # microcosm#1068 adds us_runtime.pension_source, which us_runtime
+        # imports, so the base now holds 197.
         # Modules the bindings later reach without the leaf are listed in
         # BINDING_MODULES_ADDED_AFTER_BASE.
         modules = set()
@@ -647,7 +655,7 @@ class TestImplementationHashes:
             _, digests = binding_identity.describe(binding, path=name)
             modules |= set(digests)
         assert len(modules) == (
-            196 + len(BINDING_MODULES_ADDED_AFTER_BASE) + len(LEAF_ADDED_MODULES)
+            197 + len(BINDING_MODULES_ADDED_AFTER_BASE) + len(LEAF_ADDED_MODULES)
         )
         assert BINDING_MODULES_ADDED_AFTER_BASE <= modules
         assert LEAF_ADDED_MODULES <= modules
