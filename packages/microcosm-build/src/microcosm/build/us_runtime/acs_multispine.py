@@ -37,6 +37,7 @@ from microcosm.build.us_runtime.acs_local_coverage_anchors import (
 from microcosm.build.us_runtime.acs_local_cps_predictors import (
     AcsLocalDonor,
     acs_cps_race_predictors,
+    require_acs_local_obbba_input_universes,
 )
 from microcosm.build.us_runtime.acs_local_esi_premiums import (
     acs_local_esi_premium_transfer_target_families,
@@ -273,7 +274,10 @@ def build_optional_acs_multispine(
     reads reference-week hours from the shared transfer and the exemption
     flags ``status_inputs`` writes, so it requires that step; ACS ``RAC1P``
     and ``HISP``, which the overtime and car-loan models read through the
-    release predictor crosswalk, are checked before any fit. The car-loan
+    release predictor crosswalk, are checked before any fit. So are native
+    wages, which all three steps read, and weeks worked, which the overtime
+    step reads: once the native mappings have landed, the same reads refuse
+    a blank inside either item's universe. The car-loan
     share of qualifying interest is computed on the ACS rows' own design
     weights, and the receipt records the donor release's own share beside it.
     Their receipts are ``provenance["acs_local_tips"]``,
@@ -427,6 +431,18 @@ def build_optional_acs_multispine(
         mapped_frame = status.frame
         status_inputs_receipt = _json_ready_mapping(status.receipt)
         del status
+    if (
+        tips_donor is not None
+        or overtime_donor is not None
+        or auto_loans_donor is not None
+    ):
+        # Local lane only (microcosm#1720): the tip, overtime and car-loan
+        # steps run after every fit and read native wages, and the overtime
+        # step weeks worked, which nothing from here on writes. The same reads
+        # now refuse a source those steps would refuse, before any fit runs.
+        require_acs_local_obbba_input_universes(
+            mapped_frame, weeks_worked=overtime_donor is not None
+        )
     modeled_hours = None
     if hours_under15_policy is not None:
         mapped_frame, modeled_hours = complete_acs_local_under15_hours(

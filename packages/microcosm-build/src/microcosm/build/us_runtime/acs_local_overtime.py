@@ -46,6 +46,10 @@ import pandas as pd
 
 from microcosm.build.us_runtime.acs_local_cps_predictors import (
     ACS_LOCAL_OBBBA_INPUTS_ISSUE,
+    ACS_WAGES,
+    ACS_WAGES_MINIMUM_AGE,
+    ACS_WEEKS_WORKED,
+    ACS_WEEKS_WORKED_MINIMUM_AGE,
     AcsLocalDonor,
     acs_cps_race_predictors,
     fill_missing_cells,
@@ -102,13 +106,12 @@ ACS_LOCAL_OVERTIME_FLAG_COLUMNS: tuple[str, ...] = (
     *FLSA_OVERTIME_OCCUPATION_CODES,
     "is_executive_administrative_professional",
 )
-_WAGES = "employment_income_before_lsr"
-_WEEKS = "weeks_worked"
+_WAGES = ACS_WAGES
+_WEEKS = ACS_WEEKS_WORKED
 _USUAL_HOURS = "weekly_hours_worked_before_lsr"
 _REFERENCE_HOURS = "hours_worked_last_week"
-#: ACS asks WAGP from age 15 and WKWN from 16.
-_WAGE_MINIMUM_AGE = 15
-_WEEKS_MINIMUM_AGE = 16
+_WAGE_MINIMUM_AGE = ACS_WAGES_MINIMUM_AGE
+_WEEKS_MINIMUM_AGE = ACS_WEEKS_WORKED_MINIMUM_AGE
 _REQUIRED_PERSON_COLUMNS: tuple[str, ...] = (
     "person_household_id",
     "age",

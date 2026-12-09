@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,12 +13,29 @@ import pytest
 
 from microcosm.build.gates import FitWeightRecord
 from microcosm.build.us_runtime import acs_multispine
-from microcosm.build.us_runtime.acs_local_cps_predictors import AcsLocalDonor
-from microcosm.build.us_runtime.acs_local_hours import ACS_UNDER15_ZERO_POLICY
+from microcosm.build.us_runtime.acs_local_cps_predictors import (
+    ACS_WAGES,
+    ACS_WEEKS_WORKED,
+    AcsLocalDonor,
+)
+from microcosm.build.us_runtime.acs_local_esi_premiums import (
+    acs_local_esi_premium_transfer_target_families,
+)
+from microcosm.build.us_runtime.acs_local_hours import (
+    ACS_UNDER15_ZERO_POLICY,
+    acs_local_hours_transfer_target_families,
+)
+from microcosm.build.us_runtime.acs_local_income import (
+    acs_local_income_transfer_target_families,
+)
+from microcosm.build.us_runtime.acs_local_weeks_deferrals import (
+    acs_local_weeks_deferrals_target_families,
+)
 from microcosm.build.us_runtime.acs_pums import AcsPumsSource
 from microcosm.build.us_runtime.acs_transfer import (
     AcsImputedInput,
     AcsTransferPattern,
+    declared_acs_transfer_target_families,
 )
 from microcosm.build.us_runtime.base_pool import spine_column
 from microcosm.build.us_runtime.puma_ladder import UsPumaLadder
@@ -1079,7 +1097,9 @@ def test__given_obbba_input_donors__then_each_runs_on_acs_rows_before_pooling(
     """microcosm#1720: the tip, overtime and car-loan steps run on the
     ACS-only frame, in that order, after every other ACS-only step and before
     pooling. ACS RAC1P and HISP are checked before the mapping and any fit,
-    and the car-loan step reads the donor release only for its receipt."""
+    the wages and weeks worked the steps read after the native mappings and
+    before any fit, and the car-loan step reads the donor release only for
+    its receipt."""
 
     events: list[tuple[Any, ...]] = []
     raw_acs = SimpleNamespace(table=lambda entity: pd.DataFrame({"entity": [entity]}))
@@ -1100,6 +1120,9 @@ def test__given_obbba_input_donors__then_each_runs_on_acs_rows_before_pooling(
     def fake_status(frame):
         events.append(("status", frame))
         return SimpleNamespace(frame=status_acs, native_inputs={}, receipt={})
+
+    def fake_universes(frame, *, weeks_worked):
+        events.append(("universes", frame, weeks_worked))
 
     def fake_transfer(recipient, donor, **kwargs):
         events.append(("transfer", recipient))
@@ -1136,6 +1159,9 @@ def test__given_obbba_input_donors__then_each_runs_on_acs_rows_before_pooling(
         lambda frame: SimpleNamespace(frame=mapped_acs, native_inputs={}),
     )
     monkeypatch.setattr(acs_multispine, "map_acs_local_status_inputs", fake_status)
+    monkeypatch.setattr(
+        acs_multispine, "require_acs_local_obbba_input_universes", fake_universes
+    )
     monkeypatch.setattr(acs_multispine, "transfer_acs_inputs", fake_transfer)
     monkeypatch.setattr(
         acs_multispine, "require_complete_us_wic_take_up", lambda person, *, what: None
@@ -1161,6 +1187,7 @@ def test__given_obbba_input_donors__then_each_runs_on_acs_rows_before_pooling(
         ("load",),
         ("race", "person"),
         ("status", mapped_acs),
+        ("universes", status_acs, True),
         ("transfer", status_acs),
         ("wic", transferred.frame),
         ("tips", "after_wic", {"path": "tips.file"}, 5),
@@ -1181,6 +1208,7 @@ def test__given_no_obbba_input_donors__then_no_obbba_step_runs(
 
     for name in (
         "acs_cps_race_predictors",
+        "require_acs_local_obbba_input_universes",
         "with_acs_local_tips",
         "with_acs_local_overtime",
         "with_acs_local_auto_loans",
@@ -1243,3 +1271,107 @@ def test__given_a_car_loan_donor__then_unreadable_race_fails_before_any_fit(
             AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip"),
             auto_loans_donor=_obbba_donor("loans"),
         )
+
+
+class _ReachedTheFirstFitError(Exception):
+    pass
+
+
+def _first_fit(*_args: object, **_kwargs: object) -> None:
+    raise _ReachedTheFirstFitError
+
+
+_OBBBA_DONOR_ARGUMENTS = {
+    "tips": "tips_donor",
+    "overtime": "overtime_donor",
+    "loans": "auto_loans_donor",
+}
+
+
+@pytest.mark.parametrize(
+    ("donor", "blank", "refusal"),
+    [
+        ("tips", ACS_WAGES, "aged 15+"),
+        ("overtime", ACS_WAGES, "aged 15+"),
+        ("loans", ACS_WAGES, "aged 15+"),
+        ("overtime", ACS_WEEKS_WORKED, "aged 16+"),
+        ("tips", ACS_WEEKS_WORKED, None),
+        ("loans", ACS_WEEKS_WORKED, None),
+    ],
+)
+def test__given_an_obbba_donor__then_a_blank_its_step_refuses_stops_before_any_fit(
+    monkeypatch, tmp_path, donor, blank, refusal
+) -> None:
+    """The steps run after every fit, but the wages and weeks worked they read
+    are read the same way once the native mappings have landed: a blank inside
+    the item's universe stops the build before the first transfer. Only the
+    overtime step reads weeks worked, so only its donor refuses that blank."""
+
+    person = pd.DataFrame(
+        {
+            "age": [10.0, 40.0],
+            ACS_WAGES: [np.nan, 1_000.0],
+            ACS_WEEKS_WORKED: [np.nan, 40.0],
+        }
+    )
+    person.loc[1, blank] = np.nan
+    mapped = SimpleNamespace(table=lambda entity: {"person": person}[entity])
+    monkeypatch.setattr(
+        acs_multispine,
+        "build_acs_pums_unit_frame",
+        lambda source, *, chunksize: (
+            SimpleNamespace(table=lambda entity: pd.DataFrame()),
+            {"spine": "acs_2024_1yr"},
+        ),
+    )
+    monkeypatch.setattr(acs_multispine, "acs_cps_race_predictors", lambda person: None)
+    monkeypatch.setattr(
+        acs_multispine,
+        "map_acs_native_inputs",
+        lambda frame: SimpleNamespace(frame=object(), native_inputs={}),
+    )
+    monkeypatch.setattr(
+        acs_multispine,
+        "map_acs_local_status_inputs",
+        lambda frame: SimpleNamespace(frame=mapped, native_inputs={}, receipt={}),
+    )
+    monkeypatch.setattr(acs_multispine, "transfer_acs_inputs", _first_fit)
+
+    expected = (
+        pytest.raises(
+            ValueError,
+            match=rf"1 ACS person\(s\) {re.escape(refusal)} have a blank {blank}",
+        )
+        if refusal is not None
+        else pytest.raises(_ReachedTheFirstFitError)
+    )
+    with expected:
+        acs_multispine.build_optional_acs_multispine(
+            cast(Frame, SimpleNamespace(table=lambda entity: pd.DataFrame())),
+            AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip"),
+            status_inputs=True,
+            **{_OBBBA_DONOR_ARGUMENTS[donor]: _obbba_donor(donor)},
+        )
+
+
+def test__given_every_acs_transfer_plan__then_none_fills_wages_or_weeks() -> None:
+    """The early reads give what the steps would see only while no transfer
+    fills these columns: a null-only transfer naming either would fill the
+    blanks the early reads refuse."""
+
+    plans = (
+        declared_acs_transfer_target_families(),
+        acs_local_hours_transfer_target_families(),
+        acs_local_income_transfer_target_families(),
+        acs_local_esi_premium_transfer_target_families(),
+        acs_local_weeks_deferrals_target_families(),
+    )
+    targets = {
+        target
+        for plan in plans
+        for families in plan.values()
+        for family_targets in families.values()
+        for target in family_targets
+    }
+    assert {"hours_worked_last_week", "weekly_hours_worked_before_lsr"} <= targets
+    assert targets.isdisjoint({ACS_WAGES, ACS_WEEKS_WORKED})

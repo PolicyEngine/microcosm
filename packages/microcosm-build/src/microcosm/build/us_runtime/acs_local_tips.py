@@ -42,6 +42,8 @@ import pandas as pd
 
 from microcosm.build.us_runtime.acs_local_cps_predictors import (
     ACS_LOCAL_OBBBA_INPUTS_ISSUE,
+    ACS_WAGES,
+    ACS_WAGES_MINIMUM_AGE,
     AcsLocalDonor,
     fill_missing_cells,
     json_ready,
@@ -81,9 +83,8 @@ ACS_LOCAL_TIPS_METHOD = "donor_impute_us_sipp_tips_on_acs_rows_missing_cells_onl
 #: ``("tip_income", "treasury_tipped_occupation_code")``.
 ACS_LOCAL_TIPS_COLUMNS: tuple[str, ...] = US_SIPP_TIPS_OUTPUT_COLUMNS
 _TIPS, _CODE = ACS_LOCAL_TIPS_COLUMNS
-_WAGES = "employment_income_before_lsr"
-#: ACS asks WAGP from age 15.
-_WAGE_MINIMUM_AGE = 15
+_WAGES = ACS_WAGES
+_WAGE_MINIMUM_AGE = ACS_WAGES_MINIMUM_AGE
 #: The CPS not-in-universe occupation code the crosswalk gives a blank OCCP.
 _OCCUPATION_NIU = -1
 #: The donor's own default, which the national build uses, whatever R1's

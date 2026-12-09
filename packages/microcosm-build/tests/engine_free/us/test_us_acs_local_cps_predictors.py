@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
+from typing import cast
 
 import numpy as np
 import pandas as pd
@@ -11,15 +13,21 @@ import pytest
 from microcosm.build.us_runtime.acs_local_cps_predictors import (
     ACS_LOCAL_OBBBA_INPUTS_ISSUE,
     ACS_RACE_SOURCE_COLUMNS,
+    ACS_WAGES,
+    ACS_WAGES_MINIMUM_AGE,
+    ACS_WEEKS_WORKED,
+    ACS_WEEKS_WORKED_MINIMUM_AGE,
     acs_cps_race_predictors,
     fill_missing_cells,
     json_ready,
+    require_acs_local_obbba_input_universes,
     universe_amount,
     weighted_share,
 )
 from microcosm.build.us_runtime.acs_release_predictors import (
     ACS_RAC1P_TO_CONSUMED_PRDTRACE,
 )
+from microcosm.frame import Frame
 
 
 def test_race_and_hispanic_origin_follow_the_release_crosswalk() -> None:
@@ -78,6 +86,59 @@ def test_a_universe_blank_reads_as_zero_and_a_blank_inside_it_is_refused() -> No
         universe_amount(person, "weeks", minimum_age=16)
     with pytest.raises(ValueError, match="requires every age"):
         universe_amount(person.assign(age=[np.nan, 1, 2, 3]), "wages", minimum_age=15)
+
+
+def _person_frame(person: pd.DataFrame) -> Frame:
+    return cast(Frame, SimpleNamespace(table=lambda entity: {"person": person}[entity]))
+
+
+def test_the_check_before_any_fit_makes_the_stages_wage_and_weeks_reads() -> None:
+    """Wages (WAGP, from 15) always; weeks worked (WKWN, from 16) only when
+    the overtime stage will run. A blank below the age is the universe."""
+
+    assert (ACS_WAGES, ACS_WAGES_MINIMUM_AGE) == ("employment_income_before_lsr", 15)
+    assert (ACS_WEEKS_WORKED, ACS_WEEKS_WORKED_MINIMUM_AGE) == ("weeks_worked", 16)
+    person = pd.DataFrame(
+        {
+            "age": [14.0, 15.0, 40.0],
+            ACS_WAGES: [np.nan, 0.0, 5_000.0],
+            ACS_WEEKS_WORKED: [np.nan, np.nan, 40.0],
+        }
+    )
+    for weeks_worked in (True, False):
+        require_acs_local_obbba_input_universes(
+            _person_frame(person), weeks_worked=weeks_worked
+        )
+
+    blank_wages = person.assign(**{ACS_WAGES: [np.nan, np.nan, 5_000.0]})
+    for weeks_worked in (True, False):
+        with pytest.raises(
+            ValueError,
+            match=r"1 ACS person\(s\) aged 15\+ have a blank employment_income_before_lsr",
+        ):
+            require_acs_local_obbba_input_universes(
+                _person_frame(blank_wages), weeks_worked=weeks_worked
+            )
+
+    blank_weeks = person.assign(**{ACS_WEEKS_WORKED: [np.nan, np.nan, np.nan]})
+    with pytest.raises(
+        ValueError, match=r"1 ACS person\(s\) aged 16\+ have a blank weeks_worked"
+    ):
+        require_acs_local_obbba_input_universes(
+            _person_frame(blank_weeks), weeks_worked=True
+        )
+    require_acs_local_obbba_input_universes(
+        _person_frame(blank_weeks), weeks_worked=False
+    )
+
+    without_weeks = person.drop(columns=ACS_WEEKS_WORKED)
+    with pytest.raises(ValueError, match="lack weeks_worked"):
+        require_acs_local_obbba_input_universes(
+            _person_frame(without_weeks), weeks_worked=True
+        )
+    require_acs_local_obbba_input_universes(
+        _person_frame(without_weeks), weeks_worked=False
+    )
 
 
 def test_only_missing_cells_are_filled_in_the_values_dtype() -> None:

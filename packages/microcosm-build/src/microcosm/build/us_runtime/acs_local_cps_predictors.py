@@ -17,6 +17,10 @@ The job codes come from
 :func:`~.acs_release_predictors.crosswalk_acs_occupation_and_work_experience`,
 which the native mapping has already run on the same rows. Race and Hispanic
 origin come from this module, with the crosswalk's own maps.
+
+The stages read native wages and weeks worked through :func:`universe_amount`.
+:func:`require_acs_local_obbba_input_universes` makes the same reads before
+any fit.
 """
 
 from __future__ import annotations
@@ -32,14 +36,20 @@ from microcosm.build.us_runtime.acs_release_predictors import (
     _ACS_HISP_TO_CONSUMED_PRDTHSP,
     ACS_RAC1P_TO_CONSUMED_PRDTRACE,
 )
+from microcosm.frame import Frame
 
 __all__ = [
     "ACS_LOCAL_OBBBA_INPUTS_ISSUE",
     "ACS_RACE_SOURCE_COLUMNS",
+    "ACS_WAGES",
+    "ACS_WAGES_MINIMUM_AGE",
+    "ACS_WEEKS_WORKED",
+    "ACS_WEEKS_WORKED_MINIMUM_AGE",
     "AcsLocalDonor",
     "acs_cps_race_predictors",
     "fill_missing_cells",
     "json_ready",
+    "require_acs_local_obbba_input_universes",
     "universe_amount",
     "weighted_share",
 ]
@@ -49,6 +59,13 @@ __all__ = [
 ACS_LOCAL_OBBBA_INPUTS_ISSUE = "microcosm#1720"
 #: ACS race (``RAC1P``) and Hispanic origin (``HISP``), asked of every person.
 ACS_RACE_SOURCE_COLUMNS: tuple[str, ...] = ("RAC1P", "HISP")
+#: The native wages (from ``WAGP``) and weeks worked (from ``WKWN``) the
+#: stages read, and the age from which the ACS asks each item. Below it, a
+#: blank is outside the item's universe and reads as 0.
+ACS_WAGES = "employment_income_before_lsr"
+ACS_WAGES_MINIMUM_AGE = 15
+ACS_WEEKS_WORKED = "weeks_worked"
+ACS_WEEKS_WORKED_MINIMUM_AGE = 16
 _RACE_MAPS: tuple[tuple[str, str, Mapping[int, int]], ...] = (
     ("RAC1P", "PRDTRACE", ACS_RAC1P_TO_CONSUMED_PRDTRACE),
     ("HISP", "PRDTHSP", _ACS_HISP_TO_CONSUMED_PRDTHSP),
@@ -139,6 +156,35 @@ def universe_amount(
             f"a blank {column}."
         )
     return values.fillna(0.0).to_numpy(dtype=np.float64), int(blank.sum())
+
+
+def require_acs_local_obbba_input_universes(
+    frame: Frame, *, weeks_worked: bool
+) -> None:
+    """Make the stages' reads of native wages and weeks worked before any fit.
+
+    The tip, overtime and car-loan stages read native wages, and the overtime
+    stage also weeks worked, through :func:`universe_amount`, which refuses a
+    blank inside the item's universe. They run after every ACS-only fit, and
+    no step after the native mappings writes either column. The multispine
+    makes the same reads once those mappings have landed. A source the stages
+    would refuse then stops before the first fit, not after the last.
+
+    Args:
+        frame: The ACS-only frame after its native mappings.
+        weeks_worked: Also read weeks worked, as the overtime stage does.
+
+    Raises:
+        ValueError: If a column the stages read or an age is missing, or a
+            blank sits inside its item's universe.
+    """
+
+    person = frame.table("person")
+    universe_amount(person, ACS_WAGES, minimum_age=ACS_WAGES_MINIMUM_AGE)
+    if weeks_worked:
+        universe_amount(
+            person, ACS_WEEKS_WORKED, minimum_age=ACS_WEEKS_WORKED_MINIMUM_AGE
+        )
 
 
 def fill_missing_cells(

@@ -45,6 +45,8 @@ import pandas as pd
 
 from microcosm.build.us_runtime.acs_local_cps_predictors import (
     ACS_LOCAL_OBBBA_INPUTS_ISSUE,
+    ACS_WAGES,
+    ACS_WAGES_MINIMUM_AGE,
     AcsLocalDonor,
     acs_cps_race_predictors,
     fill_missing_cells,
@@ -98,9 +100,8 @@ _SHARE_RULING = (
     "María's ruling of 2026-12-07: the ACS rows' own design weights, not the "
     "donor release's share, which the receipt records beside it"
 )
-_WAGES = "employment_income_before_lsr"
-#: ACS asks WAGP from age 15.
-_WAGE_MINIMUM_AGE = 15
+_WAGES = ACS_WAGES
+_WAGE_MINIMUM_AGE = ACS_WAGES_MINIMUM_AGE
 _REQUIRED_PERSON_COLUMNS: tuple[str, ...] = (
     "person_household_id",
     "age",
