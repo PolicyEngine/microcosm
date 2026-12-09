@@ -1,20 +1,28 @@
-"""The release-cut certifier command's Logbook pins (microcosm#823 E1).
+"""The UK release-cut certifier (microcosm#823 E1, tracker task 7b · 6).
 
-The certifier had never run end to end on a real candidate: its Logbook pin
-roles carried a digest without the byte size the pin digest requires, so
-every certification refused up front. The command is exercised here with
-its battery stubbed, on the pins alone, and on the inputs it binds before
-any gate reads them: the spine the calibration recorded as the candidate's
-parent, that spine's build sidecar, the one the build record's digest names,
-the sidecar's geography binding, and its recorded package pins and area
-definition, recomputed from the conditioned supports (microcosm#931); and on
-the candidate it loads, which must carry no geographic clone index.
+``microcosm.build.uk_runtime.release_cut_certifier`` certifies a calibrated
+UK national candidate from the inputs ``tools/certify_build.py`` derives from
+a UK build folder. The certifier had never run end to end on a real
+candidate: its Logbook pin roles carried a digest without the byte size the
+pin digest requires, so every certification refused up front. It is
+exercised here with its battery stubbed, on the pins alone and on the
+Logbook row each attempt writes; on the inputs it binds before any gate
+reads them: the spine the calibration recorded as the candidate's parent,
+that spine's build sidecar, the one the build record's digest names, the
+sidecar's geography binding, and its recorded package pins and area
+definition, recomputed from the conditioned supports (microcosm#931); on the
+commits the record names, from a clean checkout; on the candidate it loads,
+which must carry no geographic clone index; and on what it hands the
+record's composer.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import subprocess
+from dataclasses import dataclass, replace
+from dataclasses import fields as dataclass_fields
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,8 +31,13 @@ import pandas as pd
 import pytest
 
 from microcosm.build.logbook_adoption import role_pins_digest
+from microcosm.build.uk_runtime import release_cut_certifier as certifier
 from microcosm.build.uk_runtime import spine_build
 from microcosm.build.uk_runtime.geographic_clones import ladder_clone_index_column
+from microcosm.build.uk_runtime.release_cut_certifier import (
+    UKReleaseCutCertificationInputs,
+    certify_uk_release_cut,
+)
 from test_support.microcosm_build.uk_full_build_cli import (
     geography_first_sidecar_fields,
     release_spine_supports,
@@ -32,111 +45,225 @@ from test_support.microcosm_build.uk_full_build_cli import (
 from test_support.microcosm_build.uk_reform_validation import (
     complete_uk_reform_validation,
 )
-from tools import certify_uk_release_cut as certify
+
+#: The pipeline every certification attempt records its Logbook row under.
+_CERTIFICATION_PIPELINE = "uk-frs-release-certification"
+#: The paths the stand-in checkout's certifying commit changes.
+_CHANGED_SINCE_BUILD = ["README.md", "docs/notes.md"]
+_GIT_SETTINGS = (
+    "-c",
+    "user.name=Certifier Test",
+    "-c",
+    "user.email=certifier-test@example.invalid",
+    "-c",
+    "commit.gpgsign=false",
+    "-c",
+    "core.hooksPath=/dev/null",
+)
 
 
-def test_certifier_pins_carry_the_byte_sizes_the_logbook_digest_requires(
-    monkeypatch, tmp_path: Path, capsys
-) -> None:
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _git(checkout: Path, *argv: str) -> str:
+    return subprocess.run(
+        ["git", *_GIT_SETTINGS, "-C", str(checkout), *argv],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+@dataclass(frozen=True)
+class _Checkout:
+    path: Path
+    build_commit: str
+    certifying_commit: str
+
+
+def _checkout(directory: Path) -> _Checkout:
+    """A clean checkout of two commits: the build's, then the certifying
+    commit, which changes ``README.md`` and adds ``docs/notes.md``."""
+
+    directory.mkdir(parents=True)
+    _git(directory, "init", "-q")
+    (directory / "README.md").write_text("built\n")
+    _git(directory, "add", "README.md")
+    _git(directory, "commit", "-q", "-m", "Build")
+    build_commit = _git(directory, "rev-parse", "HEAD")
+    (directory / "README.md").write_text("certified\n")
+    (directory / "docs").mkdir()
+    (directory / "docs" / "notes.md").write_text("notes\n")
+    _git(directory, "add", "README.md", "docs/notes.md")
+    _git(directory, "commit", "-q", "-m", "Certify")
+    return _Checkout(
+        path=directory,
+        build_commit=build_commit,
+        certifying_commit=_git(directory, "rev-parse", "HEAD"),
+    )
+
+
+#: Each evidence input's stand-in file; the certifier refuses two inputs
+#: that are one file, so every one is its own.
+_STAND_IN_FILES = {
+    "spine_h5": "spine.h5",
+    "diagnostics_json": "calibration_diagnostics.json",
+    "build_record_json": "build_record.json",
+    "seam_gate_report": "terminal_gates.json",
+    "input_mass_reference": "input_mass_reference.json",
+    "reference_surface": "reference_surface.json",
+    "score_receipt": "score_vs_reference.json",
+    "reference_record": "reference.json",
+    "reform_validation": "reform_validation.json",
+}
+
+
+def _stand_in_inputs(
+    tmp_path: Path, checkout: _Checkout, **fields
+) -> UKReleaseCutCertificationInputs:
+    """Inputs over stand-in files, each ``{}``, certified from ``checkout``;
+    certification writes into ``tmp_path / "build"``, as in a build folder.
+    ``fields`` replaces any input."""
+
     candidate = tmp_path / "microcosm_uk_2024_25.h5"
     candidate.write_bytes(b"candidate bytes")
+    files = {}
+    for field, name in _STAND_IN_FILES.items():
+        files[field] = tmp_path / name
+        files[field].write_text("{}")
     ledger = tmp_path / "ledger"
     ledger.mkdir()
     (ledger / "consumer_facts.jsonl").write_text('{"fact": 1}\n' * 3)
-    candidate_sha = hashlib.sha256(candidate.read_bytes()).hexdigest()
-    # The parser refuses aliased paths, so every evidence file is its own.
-    placeholders = {}
-    for name in (
-        "spine.h5",
-        "calibration_diagnostics.json",
-        "build_record.json",
-        "terminal_gates.json",
-        "input_mass_reference.json",
-        "reference_surface.json",
-        "score_vs_reference.json",
-        "reference.json",
-        "reform_validation.json",
-    ):
-        placeholders[name] = tmp_path / name
-        placeholders[name].write_text("{}")
-    facts_sha = "1" * 64
+    build_files = tmp_path / "build"
+    inputs = UKReleaseCutCertificationInputs(
+        candidate_h5=candidate,
+        candidate_sha256=_sha(candidate),
+        candidate_name="microcosm_uk_2024_25",
+        spine_sha256=_sha(files["spine_h5"]),
+        ledger_facts=ledger,
+        ledger_facts_sha256="1" * 64,
+        ledger_manifest_sha256="2" * 64,
+        release_id="microcosm-uk-2024-25-national",
+        release_cut_gate_json=build_files / "release_cut_gates.json",
+        certification_json=build_files / "release_certification.json",
+        spine_supports={},
+        repository=checkout.path,
+        **files,
+    )
+    return replace(inputs, **fields)
+
+
+def _record_rows(monkeypatch) -> list[dict]:
+    """Stand in for the Logbook: each attempt's row arguments, in order."""
+
+    rows: list[dict] = []
+    monkeypatch.setattr(certifier, "resolve_predecessor", lambda digest: digest)
+    monkeypatch.setattr(
+        certifier, "record_terminal_attempt", lambda **row: rows.append(row)
+    )
+    return rows
+
+
+def test_certifier_pins_carry_the_byte_sizes_the_logbook_digest_requires(
+    monkeypatch, tmp_path: Path
+) -> None:
+    checkout = _checkout(tmp_path / "checkout")
+    inputs = _stand_in_inputs(tmp_path, checkout)
     captured: dict[str, object] = {}
 
-    def fake_run(args, state):
+    def fake_run(inputs, state, *, certifying_commit):
         captured["state"] = state
-        return {"shippable": True}
+        captured["certifying_commit"] = certifying_commit
+        return {"certified": True}
 
-    monkeypatch.setattr(certify, "_run", fake_run)
-    monkeypatch.setattr(certify, "resolve_predecessor", lambda digest: None)
-    monkeypatch.setattr(certify, "record_terminal_attempt", lambda **kwargs: None)
+    monkeypatch.setattr(certifier, "_run", fake_run)
+    _record_rows(monkeypatch)
 
-    assert (
-        certify.main(
-            [
-                "--candidate-h5",
-                str(candidate),
-                "--candidate-sha256",
-                candidate_sha,
-                "--candidate-name",
-                "microcosm_uk_2024_25",
-                "--spine-h5",
-                str(placeholders["spine.h5"]),
-                "--spine-sha256",
-                hashlib.sha256(placeholders["spine.h5"].read_bytes()).hexdigest(),
-                "--diagnostics-json",
-                str(placeholders["calibration_diagnostics.json"]),
-                "--build-record-json",
-                str(placeholders["build_record.json"]),
-                "--seam-gate-report",
-                str(placeholders["terminal_gates.json"]),
-                "--ledger-facts",
-                str(ledger),
-                "--ledger-facts-sha256",
-                facts_sha,
-                "--ledger-manifest-sha256",
-                "2" * 64,
-                "--input-mass-reference",
-                str(placeholders["input_mass_reference.json"]),
-                "--reference-surface",
-                str(placeholders["reference_surface.json"]),
-                "--score-receipt",
-                str(placeholders["score_vs_reference.json"]),
-                "--reform-validation-json",
-                str(placeholders["reform_validation.json"]),
-                "--reference-record",
-                str(placeholders["reference.json"]),
-                "--release-id",
-                "microcosm-uk-2024-25-national",
-                "--release-cut-gate-json",
-                str(tmp_path / "release_cut_gates.json"),
-                "--certification-json",
-                str(tmp_path / "release_certification.json"),
-            ]
-        )
-        == 0
-    )
+    assert certify_uk_release_cut(inputs) == {"certified": True}
 
     state = captured["state"]
     assert state.input_pins_digest == role_pins_digest(
         {
             "candidate_h5": {
-                "sha256": candidate_sha,
+                "sha256": inputs.candidate_sha256,
                 "size_bytes": len(b"candidate bytes"),
             },
             "ledger_facts": {
-                "sha256": facts_sha,
-                "size_bytes": (ledger / "consumer_facts.jsonl").stat().st_size,
+                "sha256": "1" * 64,
+                "size_bytes": (inputs.ledger_facts / "consumer_facts.jsonl")
+                .stat()
+                .st_size,
             },
             "spine_h5": {
-                "sha256": hashlib.sha256(
-                    placeholders["spine.h5"].read_bytes()
-                ).hexdigest(),
-                "size_bytes": placeholders["spine.h5"].stat().st_size,
+                "sha256": inputs.spine_sha256,
+                "size_bytes": inputs.spine_h5.stat().st_size,
             },
         }
     )
     assert state.build_id.startswith("uk-frs-release-certification-attempt-")
-    assert '"shippable": true' in capsys.readouterr().out
+    # The commit the record names as certifying is the checkout's.
+    assert captured["certifying_commit"] == checkout.certifying_commit
+
+
+def test_a_certified_attempt_records_its_logbook_row_beside_the_record(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """A certified attempt's row follows the build's own row, in the
+    ``logbook-spool/`` folder beside the record, as ``certified``."""
+    checkout = _checkout(tmp_path / "checkout")
+    inputs = _stand_in_inputs(tmp_path, checkout, logbook_prev_row_digest="3" * 64)
+    monkeypatch.setattr(
+        certifier, "_run", lambda inputs, state, *, certifying_commit: {}
+    )
+    rows = _record_rows(monkeypatch)
+
+    certify_uk_release_cut(inputs)
+
+    (row,) = rows
+    assert row["pipeline"] == _CERTIFICATION_PIPELINE
+    assert row["disposition"] == "certified"
+    assert row["spool_dir"] == tmp_path / "build" / "logbook-spool"
+    assert row["predecessor"] == "3" * 64
+    assert row["code_pin"] == checkout.certifying_commit
+    assert row["state"].artifact_location.endswith("release_certification.json")
+
+
+def test_a_refused_attempt_records_a_failed_row_and_an_error_report(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """A refused attempt still records its row, as ``failed``, with an
+    error report under ``logbook-receipts/`` beside the record, and the
+    refusal reaches the caller."""
+    checkout = _checkout(tmp_path / "checkout")
+    inputs = _stand_in_inputs(tmp_path, checkout)
+
+    def refused(inputs, state, *, certifying_commit):
+        raise SystemExit("error: refused for the test")
+
+    monkeypatch.setattr(certifier, "_run", refused)
+    rows = _record_rows(monkeypatch)
+
+    with pytest.raises(SystemExit, match="refused for the test"):
+        certify_uk_release_cut(inputs)
+
+    (row,) = rows
+    assert row["pipeline"] == _CERTIFICATION_PIPELINE
+    assert row["disposition"] == "failed"
+    assert row["spool_dir"] == tmp_path / "build" / "logbook-spool"
+    (report,) = (tmp_path / "build" / "logbook-receipts").rglob("error.json")
+    assert json.loads(report.read_text())["message"] == "error: refused for the test"
+    assert not inputs.certification_json.exists()
+
+
+def test_certifier_refuses_two_inputs_that_are_one_file(tmp_path: Path) -> None:
+    checkout = _checkout(tmp_path / "checkout")
+    inputs = _stand_in_inputs(tmp_path, checkout)
+    aliased = replace(inputs, reference_surface=inputs.reference_record)
+    with pytest.raises(
+        SystemExit, match="reference_surface is the same file as reference_record"
+    ):
+        certify_uk_release_cut(aliased)
 
 
 def test_certifier_refuses_a_spine_that_is_not_the_candidates_recorded_parent(
@@ -145,94 +272,34 @@ def test_certifier_refuses_a_spine_that_is_not_the_candidates_recorded_parent(
     """Review C1: the supplied spine pins fine on its own hash but is not the
     parent the build record and the certified diagnostics name; the certifier
     refuses before any gate reads its receipts."""
-    candidate = tmp_path / "microcosm_uk_2024_25.h5"
-    candidate.write_bytes(b"candidate bytes")
-    spine = tmp_path / "spine.h5"
-    spine.write_bytes(b"spine B bytes")
-    (tmp_path / "spine.build.json").write_text('{"stages": ["frs_spine"]}')
+    checkout = _checkout(tmp_path / "checkout")
+    inputs = _stand_in_inputs(tmp_path, checkout)
+    inputs.spine_h5.write_bytes(b"spine B bytes")
+    inputs.spine_h5.with_suffix(".build.json").write_text('{"stages": ["frs_spine"]}')
     parent_a = "3" * 64
-    diagnostics = tmp_path / "calibration_diagnostics.json"
-    diagnostics.write_text(
+    inputs.diagnostics_json.write_text(
         json.dumps({"build": {"input_posture": {"sha256": parent_a}}, "targets": []})
     )
-    build_record = tmp_path / "build_record.json"
-    build_record.write_text(
+    inputs.build_record_json.write_text(
         json.dumps(
             {
                 "artifacts": {
-                    "diagnostics_json": {
-                        "sha256": hashlib.sha256(diagnostics.read_bytes()).hexdigest()
-                    }
+                    "diagnostics_json": {"sha256": _sha(inputs.diagnostics_json)}
                 },
                 "input_posture": {"sha256": parent_a},
                 "source_pins": {"input_h5": {"sha256": parent_a}},
             }
         )
     )
-    ledger = tmp_path / "ledger"
-    ledger.mkdir()
-    (ledger / "consumer_facts.jsonl").write_text('{"fact": 1}\n')
-    for name in (
-        "terminal_gates.json",
-        "input_mass_reference.json",
-        "reference_surface.json",
-        "score.json",
-        "reference.json",
-    ):
-        (tmp_path / name).write_text("{}")
-    monkeypatch.setattr(certify, "resolve_predecessor", lambda digest: None)
-    monkeypatch.setattr(certify, "record_terminal_attempt", lambda **kwargs: None)
+    _record_rows(monkeypatch)
 
     with pytest.raises(SystemExit, match="not the candidate's recorded parent"):
-        certify.main(
-            [
-                "--candidate-h5",
-                str(candidate),
-                "--candidate-sha256",
-                hashlib.sha256(candidate.read_bytes()).hexdigest(),
-                "--candidate-name",
-                "microcosm_uk_2024_25",
-                "--spine-h5",
-                str(spine),
-                "--spine-sha256",
-                hashlib.sha256(spine.read_bytes()).hexdigest(),
-                "--diagnostics-json",
-                str(diagnostics),
-                "--build-record-json",
-                str(build_record),
-                "--seam-gate-report",
-                str(tmp_path / "terminal_gates.json"),
-                "--ledger-facts",
-                str(ledger),
-                "--ledger-facts-sha256",
-                "1" * 64,
-                "--ledger-manifest-sha256",
-                "2" * 64,
-                "--input-mass-reference",
-                str(tmp_path / "input_mass_reference.json"),
-                "--reference-surface",
-                str(tmp_path / "reference_surface.json"),
-                "--score-receipt",
-                str(tmp_path / "score.json"),
-                "--reform-validation-json",
-                str(tmp_path / "reform_validation.json"),
-                "--reference-record",
-                str(tmp_path / "reference.json"),
-                "--release-id",
-                "microcosm-uk-2024-25-national",
-                "--release-cut-gate-json",
-                str(tmp_path / "release_cut_gates.json"),
-                "--certification-json",
-                str(tmp_path / "release_certification.json"),
-            ]
-        )
+        certify_uk_release_cut(replace(inputs, spine_sha256=_sha(inputs.spine_h5)))
 
 
 def test_certifier_refuses_a_reference_surface_of_another_build(tmp_path: Path):
     """The export-surface and coverage gates compare with the build the score
     and the input-mass gate compare with (microcosm#1095)."""
-
-    import argparse
 
     record = tmp_path / "reference.json"
     record.write_text(
@@ -262,15 +329,15 @@ def test_certifier_refuses_a_reference_surface_of_another_build(tmp_path: Path):
             )
         )
 
-    args = argparse.Namespace(reference_record=record, reference_surface=surface)
+    inputs = SimpleNamespace(reference_record=record, reference_surface=surface)
     write_surface("build-b", "2" * 64)
     with pytest.raises(SystemExit, match="not the cut's reference"):
-        certify._reference_surface(args)
+        certifier._reference_surface(inputs)
     write_surface("build-a", "2" * 64)
     with pytest.raises(SystemExit, match="not the cut's reference"):
-        certify._reference_surface(args)
+        certifier._reference_surface(inputs)
     write_surface("build-a", "1" * 64)
-    assert certify._reference_surface(args).label == (
+    assert certifier._reference_surface(inputs).label == (
         "microcosm-uk-2024-25-national@build-a"
     )
 
@@ -278,8 +345,6 @@ def test_certifier_refuses_a_reference_surface_of_another_build(tmp_path: Path):
 def test_certifier_refuses_a_reference_record_of_the_dense_line(tmp_path: Path):
     """The certifier compares a national cut with the national line's current
     build (the review of microcosm#1574)."""
-
-    import argparse
 
     record = tmp_path / "reference.json"
     record.write_text(
@@ -291,15 +356,15 @@ def test_certifier_refuses_a_reference_record_of_the_dense_line(tmp_path: Path):
             }
         )
     )
-    args = argparse.Namespace(
+    inputs = SimpleNamespace(
         reference_record=record,
         reference_surface=tmp_path / "reference_surface.json",
         input_mass_reference=tmp_path / "input_mass_reference.json",
     )
     with pytest.raises(SystemExit, match="national line's current build"):
-        certify._reference_surface(args)
+        certifier._reference_surface(inputs)
     with pytest.raises(SystemExit, match="national line's current build"):
-        certify._input_mass_reference(args)
+        certifier._input_mass_reference(inputs)
 
 
 class _PastTheBoundInputsError(Exception):
@@ -315,8 +380,11 @@ def _certify_bound_inputs(
     edit=None,
     supports=None,
     ledger_read=None,
+    build_commit="checkout",
+    dirty=False,
+    overrides=None,
     reform_validation=None,
-) -> None:
+) -> dict[str, object]:
     """Run the certifier on stand-in inputs whose spine is the candidate's
     recorded parent, its build record recording ``recorded_sidecar`` as the
     spine sidecar's digest (``None`` records none); a run past the inputs is
@@ -327,18 +395,27 @@ def _certify_bound_inputs(
     clone, the geography-first roster's stages, the geography block the toy
     conditioned supports compose, which stand as sources.yaml's
     (``release_spine_supports``), and the package's pins for its stages. The
-    certifier is handed those supports, or the flags ``supports`` gives.
-    ``sidecar_fields`` replaces any of the sidecar's fields, and ``edit``
-    changes the sidecar in place before it is written. The reform
+    certifier is handed those supports, or the ones ``supports`` gives, by
+    system. ``sidecar_fields`` replaces any of the sidecar's fields, and
+    ``edit`` changes the sidecar in place before it is written. The reform
     validation scores every configured reform on the candidate, unless
     ``reform_validation`` changes it in place before it is written.
+
+    The certifier runs from a clean stand-in checkout of two commits
+    (``dirty`` changes a tracked file); the diagnostics name its first as
+    the commit that built the build, or ``build_commit`` when it is not
+    ``"checkout"`` (``None`` names none). ``overrides``, when given, are the
+    overrides of the build checks the certification was given.
     """
-    candidate = tmp_path / "microcosm_uk_2024_25.h5"
-    candidate.write_bytes(b"candidate bytes")
-    spine = tmp_path / "spine.h5"
-    spine.write_bytes(b"spine bytes")
-    sidecar = tmp_path / "spine.build.json"
+    checkout = _checkout(tmp_path / "checkout")
+    inputs = _stand_in_inputs(tmp_path, checkout)
+    inputs.spine_h5.write_bytes(b"spine bytes")
+    sidecar = inputs.spine_h5.with_suffix(".build.json")
     flags, block = release_spine_supports(monkeypatch, tmp_path / "supports")
+    registered = {
+        system: Path(flags[flags.index(flag) + 1])
+        for system, flag in spine_build.SPINE_SUPPORT_FLAGS.items()
+    }
     stages = geography_first_sidecar_fields("frs_spine")["stages"]
     written = {
         "stages": stages,
@@ -350,17 +427,14 @@ def _certify_bound_inputs(
     if edit is not None:
         edit(written)
     sidecar.write_text(json.dumps(written))
-    parent = hashlib.sha256(spine.read_bytes()).hexdigest()
-    diagnostics = tmp_path / "calibration_diagnostics.json"
-    diagnostics.write_text(
-        json.dumps({"build": {"input_posture": {"sha256": parent}}, "targets": []})
-    )
+    parent = _sha(inputs.spine_h5)
+    build = {"input_posture": {"sha256": parent}}
+    built_at = checkout.build_commit if build_commit == "checkout" else build_commit
+    if built_at is not None:
+        build["code_pin"] = built_at
+    inputs.diagnostics_json.write_text(json.dumps({"build": build, "targets": []}))
     record = {
-        "artifacts": {
-            "diagnostics_json": {
-                "sha256": hashlib.sha256(diagnostics.read_bytes()).hexdigest()
-            }
-        },
+        "artifacts": {"diagnostics_json": {"sha256": _sha(inputs.diagnostics_json)}},
         "input_posture": {"sha256": parent},
         "source_pins": {"input_h5": {"sha256": parent}},
     }
@@ -368,78 +442,30 @@ def _certify_bound_inputs(
         record["spine_provenance"] = {
             "sidecar": {"sha256": recorded_sidecar(sidecar.read_bytes())}
         }
-    build_record = tmp_path / "build_record.json"
-    build_record.write_text(json.dumps(record))
-    ledger = tmp_path / "ledger"
-    ledger.mkdir()
-    (ledger / "consumer_facts.jsonl").write_text('{"fact": 1}\n')
-    for name in (
-        "terminal_gates.json",
-        "input_mass_reference.json",
-        "reference_surface.json",
-        "score.json",
-        "reference.json",
-    ):
-        (tmp_path / name).write_text("{}")
-    validation = complete_uk_reform_validation(
-        dataset_sha256=hashlib.sha256(candidate.read_bytes()).hexdigest()
-    )
+    inputs.build_record_json.write_text(json.dumps(record))
+    validation = complete_uk_reform_validation(dataset_sha256=inputs.candidate_sha256)
     if reform_validation is not None:
         reform_validation(validation)
-    (tmp_path / "reform_validation.json").write_text(json.dumps(validation))
-    monkeypatch.setattr(certify, "resolve_predecessor", lambda digest: None)
-    monkeypatch.setattr(certify, "record_terminal_attempt", lambda **kwargs: None)
+    inputs.reform_validation.write_text(json.dumps(validation))
+    if dirty:
+        (checkout.path / "README.md").write_text("edited after the commit\n")
+    _record_rows(monkeypatch)
 
     def past_the_inputs(*args, **kwargs):
         raise _PastTheBoundInputsError
 
     monkeypatch.setattr(
-        certify,
+        certifier,
         "load_ledger_consumer_artifact",
         past_the_inputs if ledger_read is None else ledger_read,
     )
-    certify.main(
-        [
-            "--candidate-h5",
-            str(candidate),
-            "--candidate-sha256",
-            hashlib.sha256(candidate.read_bytes()).hexdigest(),
-            "--candidate-name",
-            "microcosm_uk_2024_25",
-            "--spine-h5",
-            str(spine),
-            "--spine-sha256",
-            parent,
-            "--diagnostics-json",
-            str(diagnostics),
-            "--build-record-json",
-            str(build_record),
-            "--seam-gate-report",
-            str(tmp_path / "terminal_gates.json"),
-            "--ledger-facts",
-            str(ledger),
-            "--ledger-facts-sha256",
-            "1" * 64,
-            "--ledger-manifest-sha256",
-            "2" * 64,
-            "--input-mass-reference",
-            str(tmp_path / "input_mass_reference.json"),
-            "--reference-surface",
-            str(tmp_path / "reference_surface.json"),
-            "--score-receipt",
-            str(tmp_path / "score.json"),
-            "--reform-validation-json",
-            str(tmp_path / "reform_validation.json"),
-            "--reference-record",
-            str(tmp_path / "reference.json"),
-            "--release-id",
-            "microcosm-uk-2024-25-national",
-            "--release-cut-gate-json",
-            str(tmp_path / "release_cut_gates.json"),
-            "--certification-json",
-            str(tmp_path / "release_certification.json"),
-            *(flags if supports is None else supports),
-        ]
+    return certify_uk_release_cut(
+        replace(
+            inputs,
+            spine_sha256=parent,
+            spine_supports=registered if supports is None else supports,
+            **({} if overrides is None else {"overrides": overrides}),
+        )
     )
 
 
@@ -526,7 +552,7 @@ def test_certifier_refuses_an_incomplete_reform_validation_before_any_gate(
         )
     assert "reform validation" in str(refused.value)
     assert named in str(refused.value)
-    assert not (tmp_path / "release_cut_gates.json").exists()
+    assert not (tmp_path / "build" / "release_cut_gates.json").exists()
 
 
 def test_certifier_refuses_an_empty_reform_validation_before_any_gate(
@@ -542,7 +568,78 @@ def test_certifier_refuses_an_empty_reform_validation_before_any_gate(
             recorded_sidecar=lambda written: hashlib.sha256(written).hexdigest(),
             reform_validation=remove,
         )
-    assert not (tmp_path / "release_cut_gates.json").exists()
+    assert not (tmp_path / "build" / "release_cut_gates.json").exists()
+
+
+def test_certifier_refuses_a_dirty_checkout_before_any_gate(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """The record names the commit that certified the build, so a checkout
+    with uncommitted changes to tracked files is refused before the Ledger
+    read, naming the changed file."""
+    with pytest.raises(SystemExit) as refused:
+        _certify_bound_inputs(
+            tmp_path,
+            monkeypatch,
+            recorded_sidecar=lambda written: hashlib.sha256(written).hexdigest(),
+            dirty=True,
+        )
+    message = str(refused.value)
+    assert message.startswith(
+        "error: refusing to certify a build from a dirty checkout"
+    )
+    assert "README.md" in message
+    assert not (tmp_path / "build" / "release_cut_gates.json").exists()
+
+
+@pytest.mark.parametrize("build_commit", [None, "not-a-commit"])
+def test_certifier_refuses_a_build_that_records_no_commit(
+    monkeypatch, tmp_path: Path, build_commit
+) -> None:
+    """The record names the commit that built the build, the diagnostics'
+    ``build.code_pin``; a build that records none is refused before the
+    Ledger read."""
+    with pytest.raises(SystemExit) as refused:
+        _certify_bound_inputs(
+            tmp_path,
+            monkeypatch,
+            recorded_sidecar=lambda written: hashlib.sha256(written).hexdigest(),
+            build_commit=build_commit,
+        )
+    assert str(refused.value).startswith(
+        "error: the build records no commit (diagnostics.build.code_pin is "
+    )
+
+
+def test_the_paths_changed_since_the_build_come_from_the_checkout(
+    tmp_path: Path,
+) -> None:
+    """The record lists the paths changed between the build's commit and the
+    certifying one, none when they are one commit, and the certifier refuses
+    a build commit the checkout does not have."""
+    checkout = _checkout(tmp_path / "checkout")
+    assert (
+        certifier._changed_since_build(
+            checkout.path,
+            build_commit=checkout.build_commit,
+            certifying_commit=checkout.certifying_commit,
+        )
+        == _CHANGED_SINCE_BUILD
+    )
+    assert (
+        certifier._changed_since_build(
+            checkout.path,
+            build_commit=checkout.certifying_commit,
+            certifying_commit=checkout.certifying_commit,
+        )
+        == []
+    )
+    with pytest.raises(SystemExit, match="which this checkout does not have"):
+        certifier._changed_since_build(
+            checkout.path,
+            build_commit="f" * 40,
+            certifying_commit=checkout.certifying_commit,
+        )
 
 
 _GEOGRAPHY_LEAD = (
@@ -583,7 +680,7 @@ def test_certifier_refuses_a_spine_binding_before_any_gate(
             sidecar_fields=sidecar_fields,
         )
     assert str(refused.value) == _GEOGRAPHY_LEAD + refusal
-    assert not (tmp_path / "release_cut_gates.json").exists()
+    assert not (tmp_path / "build" / "release_cut_gates.json").exists()
 
 
 _PACKAGE_LEAD = (
@@ -662,7 +759,7 @@ def test_certifier_refuses_a_spine_built_from_another_package(
         )
     assert str(refused.value) == _PACKAGE_LEAD + "; ".join(failures) + "."
     assert "0" * 16 not in str(refused.value)
-    assert not (tmp_path / "release_cut_gates.json").exists()
+    assert not (tmp_path / "build" / "release_cut_gates.json").exists()
 
 
 def test_certifier_requires_the_registered_conditioned_supports(
@@ -677,7 +774,7 @@ def test_certifier_requires_the_registered_conditioned_supports(
             tmp_path,
             monkeypatch,
             recorded_sidecar=lambda written: hashlib.sha256(written).hexdigest(),
-            supports=[],
+            supports={},
         )
     assert str(refused.value) == (
         "error: the certifier requires --spine-support-ew, "
@@ -686,29 +783,25 @@ def test_certifier_requires_the_registered_conditioned_supports(
         "recomputes the spine's area definition (microcosm#931)."
     )
     # The harness writes the registered toys under its own directory's
-    # supports; the Northern Ireland flag names another file.
+    # supports; the Northern Ireland support is another file.
     other = tmp_path / "other.npz"
     other.write_bytes(b"not the registered support")
     run = tmp_path / "off-register"
     run.mkdir()
-    flags = [
-        argument
-        for system, flag in spine_build.SPINE_SUPPORT_FLAGS.items()
-        for argument in (
-            flag,
-            str(
-                other
-                if flag == "--spine-support-ni"
-                else run / "supports" / f"{system}.npz"
-            ),
+    supports = {
+        system: (
+            other
+            if flag == "--spine-support-ni"
+            else run / "supports" / f"{system}.npz"
         )
-    ]
+        for system, flag in spine_build.SPINE_SUPPORT_FLAGS.items()
+    }
     with pytest.raises(SystemExit) as refused:
         _certify_bound_inputs(
             run,
             monkeypatch,
             recorded_sidecar=lambda written: hashlib.sha256(written).hexdigest(),
-            supports=flags,
+            supports=supports,
         )
     assert str(refused.value) == (
         "error: --spine-support-ni is not the conditioned support sources.yaml "
@@ -736,7 +829,7 @@ def test_certifier_refuses_a_candidate_that_carries_a_clone_index(entity) -> Non
     what the national line drops, so the certifier refuses a candidate that
     kept one itself, naming the column and no value (microcosm#931)."""
     with pytest.raises(SystemExit) as refused:
-        certify._refuse_clone_indexed_candidate(_candidate_with(entity))
+        certifier._refuse_clone_indexed_candidate(_candidate_with(entity))
     assert str(refused.value) == (
         "error: a national release carries no geographic clone index "
         f"(microcosm#931); the candidate carries {ladder_clone_index_column(entity)}."
@@ -746,7 +839,7 @@ def test_certifier_refuses_a_candidate_that_carries_a_clone_index(entity) -> Non
 def test_certifier_takes_a_candidate_without_a_clone_index() -> None:
     """A national candidate as the national line writes it carries no clone
     index, and passes (microcosm#931)."""
-    assert certify._refuse_clone_indexed_candidate(_candidate_with()) is None
+    assert certifier._refuse_clone_indexed_candidate(_candidate_with()) is None
 
 
 class _PastTheFrameLoadError(Exception):
@@ -775,12 +868,12 @@ def _past_the_ledger(monkeypatch, candidate) -> object:
         ("narrow_uk_registry_by_support_floor", lambda reg, *a, **k: reg),
         ("load_uk_national_frame", lambda path: (candidate, {})),
     ):
-        monkeypatch.setattr(certify, name, stand_in)
+        monkeypatch.setattr(certifier, name, stand_in)
 
     def past_the_frame_load(*args, **kwargs):
         raise _PastTheFrameLoadError
 
-    monkeypatch.setattr(certify, "uk_solve_year_frame", past_the_frame_load)
+    monkeypatch.setattr(certifier, "uk_solve_year_frame", past_the_frame_load)
     return lambda *args, **kwargs: SimpleNamespace(
         fact_schema_versions={}, facts_sha256="1" * 64, facts=()
     )
@@ -815,3 +908,74 @@ def test_certifier_refuses_a_clone_indexed_candidate_where_it_loads_it(
             recorded_sidecar=lambda written: hashlib.sha256(written).hexdigest(),
             ledger_read=_past_the_ledger(monkeypatch, _candidate_with()),
         )
+
+
+def test_certifier_hands_the_composer_the_commits_and_the_build_record_digest(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """Past the battery, the certifier hands the record's composer the
+    certifying commit from a clean checkout, the commit the diagnostics say
+    built the build, the paths changed between the two, the build record
+    file's digest and the overrides of the build checks it was given, then
+    returns a summary of the record it wrote."""
+    assert "overrides" in {
+        field.name for field in dataclass_fields(UKReleaseCutCertificationInputs)
+    }
+    ledger_read = _past_the_ledger(monkeypatch, _candidate_with())
+    for name, stand_in in (
+        ("uk_solve_year_frame", lambda frame, **k: frame),
+        ("PolicyEngineUKCoverageEngine", lambda: object()),
+        ("_reference_surface", lambda inputs: object()),
+        ("_input_mass_reference", lambda inputs: {}),
+        ("uk_release_parity_evidence", lambda *a, **k: object()),
+        ("rehydrate_uk_fit_weight_records", lambda sidecar: None),
+        (
+            "run_uk_release_cut_battery",
+            lambda *a, **k: {"gates": {"uk_target_fit": {"status": "passed"}}},
+        ),
+    ):
+        monkeypatch.setattr(certifier, name, stand_in)
+    composed: dict[str, object] = {}
+
+    def compose(**arguments):
+        composed.update(arguments)
+        arguments["certification_path"].parent.mkdir(parents=True, exist_ok=True)
+        arguments["certification_path"].write_text('{"composed": true}\n')
+        return {
+            "release": arguments["release_id"],
+            "build": "uk-frs-calibration-attempt-20261201T090000Z-0a1b2c3d",
+            "certified": True,
+            "uk": {"parts": {"spine": {"statuses": {"passed": 3}}}},
+        }
+
+    monkeypatch.setattr(certifier, "compose_uk_release_certification", compose)
+
+    summary = _certify_bound_inputs(
+        tmp_path,
+        monkeypatch,
+        recorded_sidecar=lambda written: hashlib.sha256(written).hexdigest(),
+        ledger_read=ledger_read,
+        overrides=("--allow-missing-staging",),
+    )
+
+    checkout = tmp_path / "checkout"
+    build_commit = _git(checkout, "rev-parse", "HEAD~1")
+    assert composed["code"] == {
+        "repository": "PolicyEngine/microcosm",
+        "git_commit": _git(checkout, "rev-parse", "HEAD"),
+        "git_dirty": False,
+    }
+    assert composed["build_commit"] == build_commit
+    assert composed["changed_since_build"] == _CHANGED_SINCE_BUILD
+    assert composed["build_record_sha256"] == _sha(tmp_path / "build_record.json")
+    assert composed["overrides"] == ("--allow-missing-staging",)
+    certification = tmp_path / "build" / "release_certification.json"
+    assert summary == {
+        "certification_json": str(certification),
+        "certification_sha256": _sha(certification),
+        "release_cut_gate_json": str(tmp_path / "build" / "release_cut_gates.json"),
+        "release": "microcosm-uk-2024-25-national",
+        "build": "uk-frs-calibration-attempt-20261201T090000Z-0a1b2c3d",
+        "certified": True,
+        "parts": {"spine": {"passed": 3}},
+    }
