@@ -831,10 +831,12 @@ def _normalize_us_constraints(
             text = _as_text(raw)
             if not text or text == "00000":
                 continue
-            if len(text) == 7 and _is_ascii_digits(text):
+            # Zero is the spine's missing-value marker, so a zero place code is
+            # refused rather than matched; "00000" above is an omission.
+            if len(text) == 7 and _is_ascii_digits(text) and int(text[2:]):
                 add(key, ("state_fips", int(text[:2])))
                 add(key, ("place_fips", int(text[2:])))
-            elif len(text) <= 5 and _is_ascii_digits(text):
+            elif len(text) <= 5 and _is_ascii_digits(text) and int(text):
                 add(key, ("place_fips", int(text)))
             else:
                 raise GeographyConflictError(
@@ -844,7 +846,7 @@ def _normalize_us_constraints(
             text = _as_text(raw)
             if not text or text == "00000":
                 continue
-            if len(text) <= 5 and _is_ascii_digits(text):
+            if len(text) <= 5 and _is_ascii_digits(text) and int(text):
                 add(key, ("cbsa_code", int(text)))
             else:
                 raise GeographyConflictError(
@@ -921,9 +923,9 @@ def _normalize_us_constraints(
             text = _as_text(raw)
             if not text or text == "00000":
                 continue
-            if len(text) == 7 and _is_ascii_digits(text):
+            if len(text) == 7 and _is_ascii_digits(text) and int(text):
                 add(key, ("puma", int(text)))
-            elif len(text) <= 5 and _is_ascii_digits(text):
+            elif len(text) <= 5 and _is_ascii_digits(text) and int(text):
                 add(key, ("puma5", int(text)))
             else:
                 raise GeographyConflictError(f"Invalid puma={raw!r}.", fields=(key,))
@@ -1647,6 +1649,14 @@ class USGeographyResolver:
         under any other key it raises. A custom ``county_resolver`` receives
         ``county`` and ``county_str`` values as given, empty and ``"UNKNOWN"``
         included, and skips the input by returning ``None``.
+
+        A few codes also mean omitted, as exact strings unless noted:
+        ``"00000"`` under ``place_fips``, ``cbsa_code`` and ``puma``;
+        ``"0000000"`` under ``school_district``; zero, in any digit spelling,
+        under ``congressional_district_geoid``; and a zero ``state_fips``
+        given with an Armed Forces postal code. Any other zero ``place_fips``
+        (the place part of a seven-digit place GEOID included), ``cbsa_code``
+        or ``puma`` raises, because zero is the spine's missing-value marker.
         """
         effective_county_resolver = county_resolver or self._county_resolver
         aliases_applied: dict[str, str] = {}
