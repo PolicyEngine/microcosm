@@ -927,6 +927,11 @@ def condition_v(
         except ValueError as error:
             raise ValueError(f"S4: condition V not evaluable at {y}: {error}") from None
         new, take = apply_rule(table, phi, sources, seed)
+        missing = t_inputs_missing(take_ref, take)  # B9: S5, as stage 0's own run
+        if missing:
+            raise ValueError(
+                f"S5: condition V not evaluable at {y}: T-line inputs missing: {missing}"
+            )
         runs[y] = {
             "rho": vector,
             "T": t_lines(
@@ -1159,7 +1164,16 @@ def stage0_unexpected(
             items.append(f"seed {seed}: floor-binding rows' |delta NIC| above £0.01bn")
         c = s["construction"]
         if not c["holds"]:
-            items.append(f"seed {seed}: a stage 0 construction identity misses: {c}")
+            misses = [
+                name
+                for name, value in c.items()
+                if name != "holds"
+                and (
+                    value is False
+                    or (not isinstance(value, bool) and abs(value) > TIGHT)
+                )
+            ]
+            items.append(f"seed {seed}: stage 0 construction identities miss: {misses}")
         if "V" in s:
             for y, run in s["V"]["vectors"].items():
                 failed = [
@@ -1175,6 +1189,38 @@ def stage0_unexpected(
     if len(set(t.values())) > 1:
         items.append(f"seeds disagree on the T lines: {t}")
     return items
+
+
+def stage0_outcome(seeds: dict[str, Any], post_hoc: bool) -> tuple[bool, bool | None]:
+    """``(passes, V holds)`` at stage 0: T1-T3 on every seed, and on the
+    post-hoc path V on every seed too (exit 0 if passes, else 3)."""
+
+    passes = all(s["T"]["passes"] for s in seeds.values())
+    if not post_hoc:
+        return passes, None
+    v_holds = all(s["V"]["holds"] for s in seeds.values())
+    return passes and v_holds, v_holds
+
+
+def builds_outcome(post_hoc: bool, t_passed: bool, v_holds: Any) -> tuple[bool, str]:
+    """``(passed, status)`` after every P holds; a sealed V that is not
+    exactly True fails T5-ph."""
+
+    if not post_hoc:
+        return t_passed, (
+            "T5 passes, P11 pending" if t_passed else "T5 fails a class T line"
+        )
+    passed = t_passed and v_holds is True
+    return passed, (
+        "T5-ph passes (post hoc), P11 pending"
+        if passed
+        else "T5-ph fails (post hoc): a class T line or condition V"
+    )
+
+
+def not_run_status(post_hoc: bool) -> str:
+    name = "T5-ph not run (post hoc)" if post_hoc else "not run"
+    return f"{name}: an R or P condition fails or a stop fired"
 
 
 def notes_stem(source: UKFirmPayBySizeSource) -> str:
@@ -1212,11 +1258,7 @@ def run_expect(args: argparse.Namespace) -> int:
         _per_row_frame(s).to_parquet(path, index=False)
         per_row[seed] = {"file": path.name, "sha256": sha256_file(path)}
     source = sources["pay_by_size"]
-    passes = all(s["T"]["passes"] for s in seeds.values())
-    v_holds = None
-    if source.post_hoc is not None:
-        v_holds = all(s["V"]["holds"] for s in seeds.values())
-        passes = passes and v_holds
+    passes, v_holds = stage0_outcome(seeds, source.post_hoc is not None)
     out = {
         "kind": "t5_stage0_expected",
         "variant": source.post_hoc,
@@ -2344,7 +2386,7 @@ def run_builds(args: argparse.Namespace) -> int:
 
     def stop(message: str) -> int:
         out["stops"].append(message)
-        out["status"] = "not run: an R or P condition fails or a stop fired"
+        out["status"] = not_run_status(args.post_hoc_t5ph)
         out["exit"] = 2
         strip_figures(out)
         print(_write(out_dir, out))
@@ -2476,7 +2518,7 @@ def run_builds(args: argparse.Namespace) -> int:
                     out["stops"].append(
                         f"seed {seed}: {labels.get(name, 'not run')} ({name})"
                     )
-        out["status"] = "not run: an R or P condition fails or a stop fired"
+        out["status"] = not_run_status(args.post_hoc_t5ph)
         out["exit"] = 2
         strip_figures(out)
         print(_write(out_dir, out))
@@ -2553,23 +2595,25 @@ def run_builds(args: argparse.Namespace) -> int:
         values = {seed: t[line]["passes"] for seed, t in out["T"].items()}
         if len(set(values.values())) > 1:
             out["unexpected"].append(f"seeds disagree on {line}: {values}")
-    passed = all(passes.values())
     v_holds = expected.get("V holds on every seed")
     if args.post_hoc_t5ph:
         out["variant"] = POST_HOC
-        out["V (sealed at stage 0)"] = v_holds
         out["window_unstable"] = list(source.window_unstable)
-        if v_holds is not True:
-            passed = False
-        out["status"] = (
-            "T5-ph passes (post hoc), P11 pending"
-            if passed
-            else "T5-ph fails (post hoc): a class T line or condition V"
-        )
-    else:
-        out["status"] = (
-            "T5 passes, P11 pending" if passed else "T5 fails a class T line"
-        )
+        # PH-N3: the sealed top-level V must agree with its seeds.
+        per_seed = [
+            expected["seeds"][str(seed)].get("V", {}).get("holds")
+            for seed in args.seeds
+        ]
+        consistent = isinstance(v_holds, bool) and all(x is v_holds for x in per_seed)
+        if not consistent:
+            out["unexpected"].append(
+                "the sealed V disagrees with its seeds; V not True"
+            )
+            v_holds = None
+        out["V (sealed at stage 0)"] = v_holds
+    passed, out["status"] = builds_outcome(
+        args.post_hoc_t5ph, all(passes.values()), v_holds
+    )
     if set(args.seeds) != set(SEEDS):
         out["status"] += f" (seeds {sorted(args.seeds)}, not the pre-registered 42-44)"
     out["exit"] = 0 if passed else 3

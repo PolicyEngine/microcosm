@@ -1956,3 +1956,101 @@ def test_n2_n7_p6_has_the_guard_and_p9_ties_by_key(flag_builds) -> None:
     key = next(iter(moved["components"]["levy"]))
     moved["components"]["levy"][key] = moved["components"]["levy"][key] * (1 + 1e-6)
     assert report.p9(taxes, moved)["detail"] == [f"components.levy.{key}"]
+
+
+# --- T5-ph review fixes B10 and PH-N4 (Opus, standing in for Fable, OS117-) ---
+
+
+def test_b10a_t1_under_each_vector_is_measured_against_that_vector(
+    flag_builds, tmp_path
+) -> None:
+    unstable = _write_fixture(tmp_path / "u", rows=_fixture_rows(**UNSTABLE))
+    report, table, sources, seed, take_ref, tax_ref = _v_inputs(flag_builds, unstable)
+    source = sources["pay_by_size"]
+    v = report.condition_v(table, sources, seed, take_ref, tax_ref)
+    window_d = report.cut_ratios(table, source, "A")["D"]
+    differs = False
+    for run in v["vectors"].values():
+        alt = dataclasses.replace(source, rho=run["rho"])
+        assert (
+            run["T"]["T1 D on cut A"]["ref"] == report.cut_ratios(table, alt, "A")["D"]
+        )
+        differs |= run["T"]["T1 D on cut A"]["ref"] != window_d
+    assert differs
+
+
+def test_b10b_a_refused_vector_is_s4_not_evaluable(
+    flag_builds, tmp_path, monkeypatch
+) -> None:
+    unstable = _write_fixture(tmp_path / "u", rows=_fixture_rows(**UNSTABLE))
+    report, table, sources, seed, take_ref, tax_ref = _v_inputs(flag_builds, unstable)
+    real = report.uk_firm_pay_by_size_factors
+    calls = {"n": 0}
+
+    def factors(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise ValueError("S4: UK firm pay by size rho is not positive.")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(report, "uk_firm_pay_by_size_factors", factors)
+    with pytest.raises(ValueError, match="^S4: condition V not evaluable at 2012"):
+        report.condition_v(table, sources, seed, take_ref, tax_ref)
+
+
+def test_b10c_a_missing_t_input_is_s5_not_evaluable(
+    flag_builds, tmp_path, monkeypatch
+) -> None:
+    unstable = _write_fixture(tmp_path / "u", rows=_fixture_rows(**UNSTABLE))
+    report, table, sources, seed, take_ref, tax_ref = _v_inputs(flag_builds, unstable)
+    monkeypatch.setattr(report, "t_inputs_missing", lambda *a: ["band 1-9"])
+    with pytest.raises(
+        ValueError, match="^S5: condition V not evaluable at 2011 soc10"
+    ):
+        report.condition_v(table, sources, seed, take_ref, tax_ref)
+
+
+def _seeds(t: list[bool], v: list[bool] | None):
+    out = {}
+    for i, passes in enumerate(t):
+        out[str(42 + i)] = {"T": {"passes": passes}}
+        if v is not None:
+            out[str(42 + i)]["V"] = {"holds": v[i]}
+    return out
+
+
+@pytest.mark.parametrize(
+    ("t", "v", "post_hoc", "expected"),
+    [
+        ([True, True, True], None, False, (True, None)),
+        ([True, False, True], None, False, (False, None)),
+        ([True, True, True], [True, True, True], True, (True, True)),
+        ([True, True, True], [True, False, True], True, (False, False)),
+        ([True, False, True], [True, True, True], True, (False, True)),
+    ],
+)
+def test_ph_n4_stage0_outcome(t, v, post_hoc, expected) -> None:
+    assert _report_tool().stage0_outcome(_seeds(t, v), post_hoc) == expected
+
+
+@pytest.mark.parametrize(
+    ("post_hoc", "t_passed", "v_holds", "passed", "status"),
+    [
+        (False, True, None, True, "T5 passes, P11 pending"),
+        (False, False, None, False, "T5 fails a class T line"),
+        (True, True, True, True, "T5-ph passes (post hoc), P11 pending"),
+        (True, True, False, False, "T5-ph fails (post hoc)"),
+        (True, True, None, False, "T5-ph fails (post hoc)"),
+        (True, False, True, False, "T5-ph fails (post hoc)"),
+    ],
+)
+def test_ph_n4_builds_outcome(post_hoc, t_passed, v_holds, passed, status) -> None:
+    got_passed, got_status = _report_tool().builds_outcome(post_hoc, t_passed, v_holds)
+    assert got_passed is passed
+    assert got_status.startswith(status)
+
+
+def test_ph_n1_not_run_status_is_labelled() -> None:
+    report = _report_tool()
+    assert report.not_run_status(True).startswith("T5-ph not run (post hoc): ")
+    assert report.not_run_status(False).startswith("not run: ")
