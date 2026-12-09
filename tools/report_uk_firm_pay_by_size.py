@@ -308,6 +308,22 @@ TAKEUP_MAY_DIFFER = (
     "rule_claimants_ineligible_weighted_total",
     "held_out",
 )
+#: PA5 / OS104 (B5): of ``rule_claimants_ineligible_weighted`` only the £100k
+#: proxy entry reads pay; every other sub-key must be identical.
+TAKEUP_INELIGIBLE_MAY_DIFFER = ("proxy_nic_over_limit",)
+#: B6: the doubles' outputs that read paybill, the below-threshold paybill or
+#: claims (``firm_tax_doubles._labour``); every other output must be identical
+#: row by row, which covers CT, VAT, business rates and their reliefs.
+DOUBLES_MAY_DIFFER = (
+    "firm_paybill_after_minimum_wage",
+    "firm_class_1_earnings_above_secondary_threshold",
+    "firm_employer_ni_before_allowance",
+    "firm_prior_year_secondary_class_1_liabilities",
+    "employment_allowance_eligible",
+    "employment_allowance",
+    "firm_employer_ni",
+    "apprenticeship_levy",
+)
 SOLVE_SECTIONS = ("calibration", "target_diagnostics", "validation", "validation_basis")
 
 # Section 11 ranges ("†": fixture-dependent, deliberately wide).
@@ -1400,7 +1416,7 @@ def _compare_records(
             bad.append(path)
     elif isinstance(mine, int | float) and isinstance(theirs, int | float):
         if not _close(float(mine), float(theirs), TIGHT):
-            bad.append(f"{path}: {mine} vs {theirs}")
+            bad.append(f"{path}: differs")
     elif mine != theirs:
         bad.append(path)
 
@@ -1588,9 +1604,16 @@ def p7(r_receipt: dict, s_receipt: dict, step: pd.DataFrame) -> dict[str, Any]:
         bad.append("uk_firm_pay_distribution (a non-paybill field)")
     for path in _leaf_diffs(r_receipt[TAKEUP], s_receipt[TAKEUP]):
         parts = path.strip("/").split("/")
-        if parts[0] not in TAKEUP_MAY_DIFFER or (
-            parts[0] == "bands"
-            and (len(parts) < 3 or parts[2] not in TAKEUP_BAND_MAY_DIFFER)
+        if (
+            parts[0] not in TAKEUP_MAY_DIFFER
+            or (
+                parts[0] == "bands"
+                and (len(parts) < 3 or parts[2] not in TAKEUP_BAND_MAY_DIFFER)
+            )
+            or (
+                parts[0] == "rule_claimants_ineligible_weighted"
+                and (len(parts) < 2 or parts[1] not in TAKEUP_INELIGIBLE_MAY_DIFFER)
+            )
         ):
             bad.append(f"{TAKEUP}{path}")
     return {"holds": not bad, "detail": bad}
@@ -1620,13 +1643,17 @@ def p8(
     ):
         u_ok &= bool(np.array_equal(d_ref[name][u], d_step[name][u]))
     detail["U paybill, NIC before and after EA, levy identical (S9)"] = u_ok
-    for name in (
-        "corporation_tax",
-        "firm_vat",
-        "firm_business_rates",
-        "bank_surcharge",
-    ):
-        detail[f"{name} identical"] = bool(np.array_equal(d_ref[name], d_step[name]))
+    if set(d_ref) != set(d_step) or not set(DOUBLES_MAY_DIFFER) <= set(d_ref):
+        detail["doubles outputs: same names"] = False
+    moved = sorted(
+        name
+        for name in d_ref
+        if name not in DOUBLES_MAY_DIFFER
+        and not np.array_equal(d_ref[name], d_step.get(name))
+    )
+    detail["every doubles output but the 8 pay outputs identical"] = not moved
+    if moved:
+        detail["doubles outputs that moved"] = moved
     total = s_ref["all"]["nic before EA"]
     delta = s_step["all"]["nic before EA"] - total
     detail["delta NIC before EA equals stage 0's (1e-9 of the total)"] = abs(
@@ -1649,7 +1676,7 @@ def p8(
     d_levy = s_step["all"]["levy"] - s_ref["all"]["levy"]
     detail["|delta levy| <= 0.005 x sum w |delta paybill|"] = abs(d_levy) <= bound
     return {
-        "holds": all(detail.values()),
+        "holds": all(v for v in detail.values() if isinstance(v, bool)),
         "u_holds": u_ok,
         "detail": detail,
         "delta NIC before EA / total": abs(delta) / total,
@@ -1875,11 +1902,44 @@ def _f(x: Any) -> str:
     return str(x)
 
 
-def strip_figures(out: dict) -> None:
-    """After a failed R or P condition no figure is printed (OS73 item 5)."""
+WITHHELD = "(figure withheld: a P condition failed)"
 
-    for key in ("figures", "T", "ranges", "taxes", "records", "public Q artefacts"):
+
+def _withhold(value: Any) -> Any:
+    """Every float in a P entry replaced (bools, ints and names are kept)."""
+
+    if isinstance(value, dict):
+        return {k: _withhold(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_withhold(v) for v in value]
+    if isinstance(value, float | np.floating):
+        return WITHHELD
+    return value
+
+
+def strip_figures(out: dict) -> None:
+    """After a failed R or P condition no figure is printed (OS73 item 5; B3).
+
+    Drops every figure block, the coverage and the source values; resets the
+    unexpected list to stage 0's sealed list; and drops the measured figures
+    held in P entries (every float), so only pass/fail detail, counts and
+    names remain.
+    """
+
+    for key in (
+        "figures",
+        "T",
+        "ranges",
+        "taxes",
+        "records",
+        "public Q artefacts",
+        "coverage",
+        "source",
+    ):
         out.pop(key, None)
+    out["unexpected"] = list(out.get("stage 0 unexpected", []))
+    for seed, entries in out.get("P", {}).items():
+        out["P"][seed] = _withhold(entries)
 
 
 def render(out: dict) -> str:
@@ -2053,6 +2113,7 @@ def run_builds(args: argparse.Namespace) -> int:
         return 2
     expected_sha = sha256_file(expected_path)
     expected = json.loads(expected_path.read_text())
+    out["stage 0 unexpected"] = list(expected.get("unexpected", []))
     expected_meta = {"sha256": expected_sha, "time": expected["written"]}
     provenance_path = args.builds / "report" / "provenance.json"
     if args.report_only:
@@ -2140,20 +2201,7 @@ def run_builds(args: argparse.Namespace) -> int:
             "rows": rows,
         }
 
-    out["unexpected"] = list(expected.get("unexpected", []))
-    out["taxes"], out["records"], out["figures"], out["T"], out["ranges"] = (
-        {},
-        {},
-        {},
-        {},
-        [],
-    )
-    out["public Q artefacts"], out["coverage"] = {}, {}
-    out["source"] = {
-        "rho": dict(source.rho),
-        "E1-E4": _jsonable(dict(source.checks)),
-        "E5-E7": uk_firm_pay_by_size_reports(source),
-    }
+    # Phase 1 (B3): every P condition for every seed, before any figure.
     for seed, run in loaded.items():
         p = out["P"][seed]
         ref, step = run["ref"], run["step"]
@@ -2194,6 +2242,42 @@ def run_builds(args: argparse.Namespace) -> int:
             return stop(f"seed {seed}: S9 (U's paybill, NIC or levy changed)")
         p["P9"] = p9(tax_ref, t4a["taxes"][str(seed)]["step"])
         p["P10"] = p10(args.pay_by_size_dir, source)
+        run.update(
+            exp=exp,
+            d_step=d_step,
+            s_ref=s_ref,
+            s_step=s_step,
+            tax_ref=tax_ref,
+            tax_step=tax_step,
+            t=t,
+        )
+
+    all_hold = all(v["holds"] for p in out["P"].values() for v in p.values())
+    if not all_hold:
+        out["status"] = "not run: an R or P condition fails or a stop fired"
+        out["exit"] = 2
+        strip_figures(out)
+        print(_write(out_dir, out))
+        return 2
+
+    # Phase 2: every P holds on every seed; now the figures.
+    out["unexpected"] = list(out["stage 0 unexpected"])
+    out["taxes"], out["records"], out["figures"], out["T"], out["ranges"] = (
+        {},
+        {},
+        {},
+        {},
+        [],
+    )
+    out["public Q artefacts"], out["coverage"] = {}, {}
+    out["source"] = {
+        "rho": dict(source.rho),
+        "E1-E4": _jsonable(dict(source.checks)),
+        "E5-E7": uk_firm_pay_by_size_reports(source),
+    }
+    for seed, run in loaded.items():
+        ref, step, s_receipt = run["ref"], run["step"], run["s_receipt"]
+        r_receipt, exp, t = run["r_receipt"], run["exp"], run["t"]
         guard_ref = float(
             r_receipt["uk_firm_headcount"]["paybill_vs_bpe_employees_x_ashe_mean"]
         )
@@ -2202,10 +2286,10 @@ def run_builds(args: argparse.Namespace) -> int:
             step,
             s_receipt,
             source,
-            tax_ref,
-            tax_step,
-            s_ref,
-            s_step,
+            run["tax_ref"],
+            run["tax_step"],
+            run["s_ref"],
+            run["s_step"],
             run["loci"],
             exp,
             guard_ref,
@@ -2215,8 +2299,8 @@ def run_builds(args: argparse.Namespace) -> int:
         out["T"][seed] = t
         out["ranges"] += rows_out
         out["records"][seed] = s_receipt[KEY]
-        out["taxes"][seed] = {"ref": tax_ref, "step": tax_step}
-        out["public Q artefacts"][seed] = public_q_artefacts(step, d_step)
+        out["taxes"][seed] = {"ref": run["tax_ref"], "step": run["tax_step"]}
+        out["public Q artefacts"][seed] = public_q_artefacts(step, run["d_step"])
         v = coverage.coverage_values(step)
         out["coverage"][seed] = {
             "four_way_split": coverage.four_way_split(v),
@@ -2229,13 +2313,6 @@ def run_builds(args: argparse.Namespace) -> int:
             if r["outside_twice"]
         ]
 
-    all_hold = all(v["holds"] for p in out["P"].values() for v in p.values())
-    if not all_hold:
-        out["status"] = "not run: an R or P condition fails or a stop fired"
-        out["exit"] = 2
-        strip_figures(out)
-        print(_write(out_dir, out))
-        return 2
     passes = {seed: t["passes"] for seed, t in out["T"].items()}
     lines = [name for name in next(iter(out["T"].values())) if name != "passes"]
     for line in lines:

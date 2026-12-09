@@ -273,7 +273,9 @@ def _sst(parts: list[bytes]) -> list[str]:
         flags = cur.raw(1)[0]
         runs = struct.unpack("<H", cur.raw(2))[0] if flags & 0x08 else 0
         ext = struct.unpack("<I", cur.raw(4))[0] if flags & 0x04 else 0
-        cur._ensure()
+        # No _ensure() here: if the header ends a record, the characters
+        # resume in the next CONTINUE after its own flag byte, which chars()
+        # reads (MS-XLS; xlrd does the same).
         strings.append(cur.chars(cch, bool(flags & 1)))
         if runs or ext:
             cur.raw(4 * runs + ext)

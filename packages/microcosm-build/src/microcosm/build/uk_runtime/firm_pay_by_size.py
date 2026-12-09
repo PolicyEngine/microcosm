@@ -56,7 +56,10 @@ import pandas as pd
 
 from microcosm.build.uk_runtime.firm_headcount import uk_firm_employee_size_bands
 from microcosm.build.uk_runtime.firm_paybill import UKFirmPaybillSource
-from microcosm.build.uk_runtime.firm_table import uk_firm_sic_sections
+from microcosm.build.uk_runtime.firm_table import (
+    UK_FIRM_SIC_SECTIONS,
+    uk_firm_sic_sections,
+)
 
 UK_FIRM_PAY_BY_SIZE_FILE = "ashe_weekly_pay_by_employer_size.csv"
 UK_FIRM_PAY_BY_SIZE_SOURCE_COLUMNS = ("statistic", "band", "period", "value", "marker")
@@ -331,7 +334,9 @@ def read_uk_firm_pay_by_size_source(path: str | Path) -> UKFirmPayBySizeSource:
             continue
         number = _number(value, where)
         if stat == UK_FIRM_PAY_BY_SIZE_SHARE:
-            if not 0 <= number <= 100:
+            # A band's share must lie in [0, 100]; the All share is judged by
+            # E2 alone ([99, 101]), as the extraction tool judges it.
+            if band != "all" and not 0 <= number <= 100:
                 raise ValueError(
                     f"S2: UK firm pay by size {where} is outside [0, 100]."
                 )
@@ -381,11 +386,19 @@ def read_uk_firm_pay_by_size_source(path: str | Path) -> UKFirmPayBySizeSource:
 
 
 def _employees_and_sections(frame: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
-    """Employees and SIC sections, as ``firm_paybill`` reads them."""
+    """Employees and SIC sections, exactly as ``firm_paybill`` reads them.
+
+    A copy of ``firm_paybill._employees_and_sections`` (kept private there);
+    a test checks the groups it gives against ``uk_firm_paybill_mean_pay``.
+    """
 
     if {"firm_employees", "firm_sic_section"} <= set(frame.columns):
         employees = frame["firm_employees"].to_numpy()
         sections = frame["firm_sic_section"].astype(str).to_numpy(object)
+        if not np.isin(sections, UK_FIRM_SIC_SECTIONS).all():
+            raise ValueError(
+                "UK firm firm_sic_section must be SICSection member names."
+            )
     elif {"employment", "sic_code"} <= set(frame.columns):
         employees = frame["employment"].to_numpy()
         sections = uk_firm_sic_sections(frame["sic_code"])

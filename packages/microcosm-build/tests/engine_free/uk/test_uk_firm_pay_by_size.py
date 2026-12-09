@@ -859,8 +859,120 @@ def _bof(kind: int) -> bytes:
     return _rec(0x0809, struct.pack("<HHHHII", 0x0600, kind, 0, 0, 0, 0))
 
 
-def _biff(sheets: dict[str, dict[tuple[int, int], str | float]], extra=b"") -> bytes:
-    """A BIFF8 Workbook stream: globals (BOUNDSHEETs, SST) then each sheet."""
+def _sst_parts(strings: list[str], limit: int | None) -> list[bytes]:
+    """The SST record body, split into CONTINUE bodies of at most ``limit``
+    bytes. A string split inside its characters resumes with a flag byte,
+    alternating compressed (latin-1) and UTF-16 so both are exercised."""
+
+    head = struct.pack("<II", len(strings), len(strings))
+    if limit is None:
+        body = head
+        for s in strings:
+            body += struct.pack("<HB", len(s), 1) + s.encode("utf-16-le")
+        return [body]
+    parts = [bytearray(head)]
+    for s in strings:
+        high = 0 if all(ord(ch) < 256 for ch in s) else 1
+        if len(parts[-1]) + 3 > limit:
+            parts.append(bytearray())
+        parts[-1] += struct.pack("<HB", len(s), high)
+        rest = s
+        while rest:
+            width = 2 if high else 1
+            take = min(len(rest), (limit - len(parts[-1])) // width)
+            if take == 0:
+                high = 1 if high == 0 or not all(ord(c) < 256 for c in rest) else 0
+                parts.append(bytearray([high]))
+                continue
+            chunk, rest = rest[:take], rest[take:]
+            parts[-1] += chunk.encode("utf-16-le" if high else "latin-1")
+    return [bytes(p) for p in parts]
+
+
+def _rk_encode(value: float) -> int:
+    """An RK value that decodes to ``value`` exactly (asserted)."""
+
+    if value == int(value) and abs(value) < 2**29:
+        return (int(value) << 2) | 0x02
+    hundred = round(value * 100)
+    if hundred / 100 == value and abs(hundred) < 2**29:
+        return (hundred << 2) | 0x03
+    bits = struct.unpack("<Q", struct.pack("<d", value))[0]
+    assert bits & ((1 << 34) - 1) == 0, value
+    return (bits >> 32) & 0xFFFFFFFC
+
+
+def _rk_round(value: float) -> float:
+    """``value`` with its low 34 bits dropped (representable as a float RK)."""
+
+    if value == int(value) and abs(value) < 2**29:
+        return value
+    bits = struct.unpack("<Q", struct.pack("<d", value))[0]
+    return struct.unpack("<d", struct.pack("<Q", bits & ~((1 << 34) - 1)))[0]
+
+
+def _numeric_records(row_cells: list[tuple[int, int, float]], numbers: str) -> bytes:
+    out = b""
+    if numbers == "mulrk":
+        k = 0
+        while k < len(row_cells):
+            run = [row_cells[k]]
+            while k + len(run) < len(row_cells) and (
+                row_cells[k + len(run)][1] == run[-1][1] + 1
+            ):
+                run.append(row_cells[k + len(run)])
+            if len(run) == 1:
+                r, c, v = run[0]
+                out += _rec(0x027E, struct.pack("<HHHI", r, c, 0, _rk_encode(v)))
+            else:
+                body = struct.pack("<HH", run[0][0], run[0][1])
+                for _, _, v in run:
+                    body += struct.pack("<HI", 0, _rk_encode(v))
+                out += _rec(0x00BD, body + struct.pack("<H", run[-1][1]))
+            k += len(run)
+        return out
+    for r, c, v in row_cells:
+        if numbers == "number":
+            out += _rec(0x0203, struct.pack("<HHHd", r, c, 0, float(v)))
+        elif numbers == "rk":
+            out += _rec(0x027E, struct.pack("<HHHI", r, c, 0, _rk_encode(v)))
+        elif numbers == "formula":
+            body = struct.pack("<HHHd", r, c, 0, float(v)) + struct.pack(
+                "<HIH", 0, 0, 0
+            )
+            out += _rec(0x0006, body)
+        else:
+            raise AssertionError(numbers)
+    return out
+
+
+def _text_records(r: int, c: int, v: str, texts: str, index: dict[str, int]) -> bytes:
+    if texts in ("sst", "sst_continue"):
+        return _rec(0x00FD, struct.pack("<HHHI", r, c, 0, index[v]))
+    if texts == "label":
+        raw = v.encode("utf-16-le")
+        return _rec(0x0204, struct.pack("<HHHHB", r, c, 0, len(v), 1) + raw)
+    if texts == "formula":
+        result = b"\0" * 6 + b"\xff\xff"  # a string result: STRING follows
+        body = struct.pack("<HHH", r, c, 0) + result + struct.pack("<HIH", 0, 0, 0)
+        raw = v.encode("utf-16-le")
+        return _rec(0x0006, body) + _rec(0x0207, struct.pack("<HB", len(v), 1) + raw)
+    raise AssertionError(texts)
+
+
+def _biff(
+    sheets: dict[str, dict[tuple[int, int], str | float]],
+    extra=b"",
+    numbers: str = "number",
+    texts: str = "sst",
+    sheet_extra: bytes = b"",
+) -> bytes:
+    """A BIFF8 Workbook stream: globals (BOUNDSHEETs, SST) then each sheet.
+
+    ``numbers``: NUMBER, RK, MULRK or FORMULA (numeric result) records;
+    ``texts``: LABELSST, LABELSST with the SST split across CONTINUE records,
+    LABEL, or FORMULA with a STRING record.
+    """
 
     strings: list[str] = []
     index: dict[str, int] = {}
@@ -869,10 +981,8 @@ def _biff(sheets: dict[str, dict[tuple[int, int], str | float]], extra=b"") -> b
             if isinstance(v, str) and v not in index:
                 index[v] = len(strings)
                 strings.append(v)
-    sst = struct.pack("<II", len(strings), len(strings))
-    for s in strings:
-        raw = s.encode("utf-16-le")
-        sst += struct.pack("<HB", len(s), 1) + raw
+    parts = _sst_parts(strings, 37 if texts == "sst_continue" else None)
+    sst = _rec(0x00FC, parts[0]) + b"".join(_rec(0x003C, p) for p in parts[1:])
     pad = _rec(0x1234, b"\0" * 4200)  # keeps the stream out of the mini stream
 
     def boundsheets(offsets: list[int]) -> bytes:
@@ -883,15 +993,21 @@ def _biff(sheets: dict[str, dict[tuple[int, int], str | float]], extra=b"") -> b
         return out
 
     head_len = len(_bof(5)) + len(boundsheets([0] * len(sheets)))
-    globals_tail = extra + _rec(0x00FC, sst) + pad + _rec(0x000A, b"")
+    globals_tail = extra + sst + pad + _rec(0x000A, b"")
     bodies = []
     for cells in sheets.values():
-        body = _bof(0x10)
-        for (r, c), v in sorted(cells.items()):
-            if isinstance(v, str):
-                body += _rec(0x00FD, struct.pack("<HHHI", r, c, 0, index[v]))
-            else:
-                body += _rec(0x0203, struct.pack("<HHHd", r, c, 0, float(v)))
+        body = _bof(0x10) + sheet_extra
+        for r in sorted({r for r, _ in cells}):
+            row = sorted((c, v) for (rr, c), v in cells.items() if rr == r)
+            pending: list[tuple[int, int, float]] = []
+            for c, v in row:
+                if isinstance(v, str):
+                    body += _numeric_records(pending, numbers)
+                    pending = []
+                    body += _text_records(r, c, v, texts, index)
+                else:
+                    pending.append((r, c, float(v)))
+            body += _numeric_records(pending, numbers)
         bodies.append(body + _rec(0x000A, b""))
     offsets, pos = [], head_len + len(globals_tail)
     for body in bodies:
@@ -1016,7 +1132,7 @@ def _table_b(
     return cells
 
 
-def _sheets(table_b=None, names=SHEETS) -> list:
+def _sheets(table_b=None, names=SHEETS, **encoding) -> list:
     tool = _tool()
     cells = {
         names[0]: {(0, 0): "Guide to time series", (3, 0): "Coverage text"},
@@ -1025,7 +1141,7 @@ def _sheets(table_b=None, names=SHEETS) -> list:
         },
         names[2]: _table_b() if table_b is None else table_b,
     }
-    data = _ole(_biff(dict(zip(names, cells.values(), strict=True))))
+    data = _ole(_biff(dict(zip(names, cells.values(), strict=True)), **encoding))
     return tool.read_xls(data)
 
 
@@ -1311,3 +1427,270 @@ def test_r8_the_tool_imports_only_the_standard_library() -> None:
 def test_dataclass_is_frozen() -> None:
     with pytest.raises(dataclasses.FrozenInstanceError):
         _source().rho = {}  # type: ignore[misc]
+
+
+# --- pre-build review fixes (B1, B2, B3, B4, B8; Opus, standing in for Fable) ---
+
+
+@pytest.mark.parametrize("value", ["100.4", "99.2"])
+def test_b1_the_all_share_reads_inside_e2(tmp_path, value) -> None:
+    rows = _fixture_rows(all_share=value)
+    source = read_uk_firm_pay_by_size_source(_write_fixture(tmp_path / "f", rows=rows))
+    assert source.all_share == float(value)
+    assert source.checks["E2"]["holds"]
+
+
+def test_b1_the_all_share_outside_e2_stops(tmp_path) -> None:
+    rows = _fixture_rows(all_share="101.5")
+    with pytest.raises(ValueError, match="S2.*E2"):
+        read_uk_firm_pay_by_size_source(_write_fixture(tmp_path / "f", rows=rows))
+
+
+def test_b1_a_band_share_outside_0_100_stops(tmp_path) -> None:
+    rows = _edit(_fixture_rows(), "jobs_share_percent", "20_49", "2015", "100.5")
+    with pytest.raises(ValueError, match=r"S2.*\[0, 100\]"):
+        read_uk_firm_pay_by_size_source(_write_fixture(tmp_path / "f", rows=rows))
+
+
+def _rk_cells(cells: dict) -> dict:
+    return {k: _rk_round(v) if not isinstance(v, str) else v for k, v in cells.items()}
+
+
+#: A share and annual-change values that RK stores as integer x 100.
+RK_SHARE = {**SHARE, "20_49": 12.25, "50_99": 7.75}
+
+
+def _encoded(numbers="number", texts="sst", extra_cells=None) -> list:
+    tool = _tool()
+    table = _rk_cells(_table_b(share=RK_SHARE))
+    table.update(extra_cells or {})
+    cells = {
+        SHEETS[0]: {(0, 0): "Guide to time series", (3, 0): "Coverage text \u00a3"},
+        SHEETS[1]: {
+            (0, 1): "Full-timea,b employees' pay by employer size bandc, United Kingdom"
+        },
+        SHEETS[2]: table,
+    }
+    return tool.read_xls(_ole(_biff(cells, numbers=numbers, texts=texts)))
+
+
+def _comparable(result: dict) -> dict:
+    return {
+        "layout": dataclasses.asdict(result["layout"]),
+        "values": result["values"],
+        "checks": result["checks"],
+        "memos": result["memos"],
+    }
+
+
+@pytest.mark.parametrize(
+    ("numbers", "texts"),
+    [
+        ("rk", "sst"),
+        ("mulrk", "sst"),
+        ("formula", "sst"),
+        ("number", "label"),
+        ("number", "formula"),
+        ("number", "sst_continue"),
+        ("mulrk", "sst_continue"),
+    ],
+)
+def test_b2_every_decoder_gives_the_number_only_result(numbers, texts) -> None:
+    tool = _tool()
+    plain = _encoded()
+    other = _encoded(numbers, texts)
+    for a, b in zip(plain, other, strict=True):
+        assert a.name == b.name
+        assert a.cells == b.cells
+    assert _comparable(tool.extract(other)) == _comparable(tool.extract(plain))
+
+
+def test_b2_the_sst_really_spans_continue_records() -> None:
+    strings = [c for c in _table_b().values() if isinstance(c, str)]
+    parts = _sst_parts(list(dict.fromkeys(strings)), 37)
+    assert len(parts) > 5
+    # At least one string resumes in each width after a split.
+    assert {p[0] for p in parts[1:] if p} >= {0, 1}
+
+
+def test_b2_rk_flavours_decode() -> None:
+    tool = _tool()
+    assert tool._rk(_rk_encode(2003.0)) == 2003.0
+    assert tool._rk(_rk_encode(12.25)) == 12.25
+    assert tool._rk(_rk_encode(-7.0)) == -7.0
+    v = _rk_round(512.3456)
+    assert tool._rk(_rk_encode(v)) == v
+    assert tool._rk((1225 << 2) | 0x03) == 12.25  # integer x 100
+    assert tool._rk(((-1225) & 0x3FFFFFFF) << 2 | 0x03) == -12.25
+
+
+def test_b2_formula_bool_and_error_results_leave_no_cell() -> None:
+    tool = _tool()
+
+    def formula(r, c, kind, value):
+        result = bytes([kind, 0, value, 0, 0, 0, 0xFF, 0xFF])
+        body = struct.pack("<HHH", r, c, 0) + result + struct.pack("<HIH", 0, 0, 0)
+        return _rec(0x0006, body)
+
+    extra = formula(60, 1, 1, 1) + formula(60, 2, 2, 0x07)
+    cells = {SHEETS[0]: {(0, 0): "Guide"}, SHEETS[1]: {}, SHEETS[2]: {(0, 0): "x"}}
+    sheets = tool.read_xls(_ole(_biff(cells, sheet_extra=extra)))
+    assert (60, 1) not in sheets[2].cells and (60, 2) not in sheets[2].cells
+
+
+def _report_tool():
+    name = "report_uk_firm_pay_by_size"
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(
+        name, PATHS.repository / "tools" / f"{name}.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _floats(value) -> list:
+    if isinstance(value, dict):
+        return [f for v in value.values() for f in _floats(v)]
+    if isinstance(value, list | tuple):
+        return [f for v in value for f in _floats(v)]
+    return [value] if isinstance(value, float) else []
+
+
+def test_b3_a_failed_p_condition_prints_no_figure() -> None:
+    report = _report_tool()
+    out = {
+        "R7": {"holds": True},
+        "stage 0 unexpected": ["stage 0: a sealed item"],
+        "unexpected": ["seed 42: figure = 1.234 outside twice"],
+        "P": {
+            42: {
+                "P6": {
+                    "holds": False,
+                    "detail": {"group C": {"ref": 1.5, "step": 1.6, "holds": False}},
+                },
+                "P8": {
+                    "holds": True,
+                    "u_holds": True,
+                    "detail": {"x identical": True, "rows": 3},
+                    "delta NIC before EA / total": 3e-9,
+                },
+            }
+        },
+        "figures": {42: {"a": 1.0}},
+        "T": {42: {}},
+        "ranges": [{"value": 1.0}],
+        "taxes": {42: {}},
+        "records": {42: {}},
+        "public Q artefacts": {42: {}},
+        "coverage": {42: {"x": 2.0}},
+        "source": {"rho": {"below_20": 0.8}},
+    }
+    report.strip_figures(out)
+    for key in ("figures", "T", "ranges", "taxes", "records", "coverage", "source"):
+        assert key not in out
+    assert out["unexpected"] == ["stage 0: a sealed item"]
+    assert _floats(out) == []
+    assert out["P"][42]["P8"]["detail"] == {"x identical": True, "rows": 3}
+    text = report.render(out)
+    assert "1.5" not in text and "1.234" not in text and "3e-09" not in text
+
+
+def test_b3_record_comparison_names_paths_only() -> None:
+    report = _report_tool()
+    bad: list[str] = []
+    report._compare_records({"a": 1.25}, {"a": 1.5}, "rec", bad)
+    assert bad == ["rec/a: differs"]
+
+
+def test_b3_figures_follow_every_p_condition() -> None:
+    """Phase 1 (every P, every seed) precedes phase 2 (figures)."""
+
+    text = inspect.getsource(_report_tool().run_builds)
+    phase1, phase2 = text.index("Phase 1"), text.index("Phase 2")
+    assert phase1 < text.index("all_hold = all(") < phase2
+    for figure in ("seed_figures(", "coverage.coverage_values(", "unexpected_items("):
+        assert text.index(figure) > phase2
+
+
+def test_b4_stage_0_on_the_ref_table_equals_the_flag_on_build(flag_builds) -> None:
+    """P5's premise (B4): the rule applied to the written ``ref`` table, as
+    stage 0 applies it, gives the flag-on build row for row."""
+
+    report = _report_tool()
+    off, on, source = flag_builds
+    ref, step = off["table"], on["table"]
+    sources = {
+        "pay_by_size": source,
+        "paybill": firm_build.read_uk_firm_paybill_source(RECIPE["paybill_dir"]),
+        "pay_distribution": firm_build.read_uk_firm_pay_distribution_source(
+            RECIPE["pay_distribution_dir"]
+        ),
+        "takeup": firm_build.read_uk_firm_employment_allowance_takeup(
+            RECIPE["employment_allowance_takeup_dir"]
+        ),
+    }
+    repro = report.reproduce(ref, off["receipt"], sources)
+    assert repro["holds"], repro
+    phi, record = uk_firm_pay_by_size_factors(ref, ref, sources["paybill"], source)
+    pay = ref["firm_paybill"].to_numpy(np.float64)
+    np.testing.assert_array_equal(
+        np.where(phi == 1.0, pay, pay * phi), step["firm_paybill"].to_numpy()
+    )
+    bad: list[str] = []
+    report._compare_records(
+        report._jsonable(record), report._jsonable(on["receipt"][KEY]), KEY, bad
+    )
+    assert bad == []
+    expected, take = report.apply_rule(ref, phi, sources, int(off["receipt"]["seed"]))
+    for column in (
+        "firm_paybill",
+        "firm_mean_pay",
+        "firm_paybill_below_secondary_threshold",
+    ):
+        np.testing.assert_allclose(
+            expected[column].to_numpy(np.float64),
+            step[column].to_numpy(np.float64),
+            rtol=1e-12,
+            atol=0,
+        )
+    np.testing.assert_array_equal(
+        expected["firm_claims_employment_allowance"].to_numpy(bool),
+        step["firm_claims_employment_allowance"].to_numpy(bool),
+    )
+    bad = []
+    report._compare_records(
+        report._jsonable(take),
+        report._jsonable(on["receipt"]["uk_firm_employment_allowance_takeup"]),
+        "take-up",
+        bad,
+    )
+    assert bad == []
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_b8_groups_equal_the_paybill_mean_pay_levels(seed) -> None:
+    from microcosm.build.uk_runtime.firm_paybill import uk_firm_paybill_mean_pay
+
+    frame = _random(seed)
+    groups = _groups(frame)
+    mean = uk_firm_paybill_mean_pay(frame, PAYBILL)
+    level = {**PAYBILL.section_mean, "all_employees": PAYBILL.all_employees_mean}
+    np.testing.assert_array_equal(np.array([level[g] for g in groups]), mean)
+    sections = frame["firm_sic_section"].to_numpy()
+    published = np.isin(sections, list(PAYBILL.section_mean))
+    np.testing.assert_array_equal(groups[published], sections[published])
+    assert set(groups[~published]) <= {"all_employees"}
+
+
+def test_b8_a_non_member_section_is_refused_like_firm_paybill() -> None:
+    from microcosm.build.uk_runtime.firm_paybill import uk_firm_paybill_mean_pay
+
+    frame = _frame().assign(firm_sic_section="Z")
+    with pytest.raises(ValueError, match="SICSection member names"):
+        uk_firm_paybill_mean_pay(frame, PAYBILL)
+    with pytest.raises(ValueError, match="SICSection member names"):
+        _groups(frame)
