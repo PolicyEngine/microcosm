@@ -174,8 +174,9 @@ rows, with their source, in `added_rows.json`):
   targets, `5d9b9a958936`). No `census_pep.v2025` fact compiles by default:
   `state_age_band_targets=True` binds the 765 age groups, adds no other
   target and changes none (28,152 to 28,917 in the ACS local release's
-  compile), and the ACS local release reads the 51 all-ages rows as state
-  totals;
+  compile; 28,048 to 28,813 since microcosm#1720, which drops the stale SOI
+  premium tax credit rows from it), and the ACS local release reads the 51
+  all-ages rows as state totals;
 - the parity resources change in the feed digest, and the feed carries one
   new family (`census_pep.v2025`, 94 feed families). The generator
   declares it an `off_by_default` reviewed exclusion, so the manifest counts

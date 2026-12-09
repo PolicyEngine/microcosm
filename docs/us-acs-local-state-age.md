@@ -36,13 +36,15 @@ Census counts directly, and the 12-to-17 and 18-to-24 groups split at 18.
 one `census_population` target per age-group fact and none for the all-ages
 rows. Without the flag, the default, the compile drops every Vintage 2025
 age-group fact before it builds targets, so every other build keeps its
-targets. On the pinned feed (8 December 2026):
+targets. On the pinned feed (measured again on 9 December 2026):
 
 - the national release's compile gives 28,048 targets (`129b1df58dee`) and
   its `national_state` surface 6,146 (`5d9b9a958936`), which are main's pins
   for the feed without the Vintage 2025 rows;
-- the ACS local release's compile gives 28,152 targets without the flag and
-  28,917 with it: the 765 age groups (51 x 15) join, and no other target and
+- the ACS local release's compile gives the same 28,048 targets without the
+  flag (since microcosm#1720 it lets the CMS ACA rows supersede the stale SOI
+  premium tax credit rows, as the national compile does; 28,152 before) and
+  28,813 with it: the 765 age groups (51 x 15) join, and no other target and
   no order changes.
 
 `test_us_target_sets.py` holds both with the pinned feed. Only the ACS local
@@ -115,21 +117,25 @@ In `--soi-mode state`, the default, on the pinned feed:
 |---|---:|---:|
 | `usda_snap` | 102 | 102 |
 | `cms_medicaid` | 51 | 51 |
-| `irs_soi` | 4,431 | 4,431 |
+| `irs_soi` | 4,329 | 4,329 |
 | `census_population` age groups | 0 | 765 |
-| **Admin specs** | **4,584** | **5,349** |
+| **Admin specs** | **4,482** | **5,247** |
 | Population marginals (51 states, 436 districts) | 487 | 487 |
-| **Targets** | **5,071** | **5,836** |
+| **Targets** | **4,969** | **5,734** |
 
 The age family changes the population marginals' levels, not their number.
 Nationally the 765 groups sum to 340,003,797, the 51 state totals, and the
 under-18 groups sum to 72,548,879.
 
-The other modes gain the same 765 targets. Their compiled surfaces go from 255
-to 1,020 (`totals`) and from 25,463 to 26,228 (`full` and `state_cd`, which
+The other modes gain the same 765 targets. Their compiled surfaces go from 153
+to 918 (`totals`) and from 25,361 to 26,126 (`full` and `state_cd`, which
 give the same rows); `state_county` has the compiled surface of `state`.
 `test_us_target_sets.py` pins the count and the registry version of each,
 and that each starts with the surface without the family, row for row.
+
+These counts follow microcosm#1720, which takes the 102 stale state SOI
+premium tax credit rows out of every local mode (`state` had 5,349 compiled
+targets with the family and 5,836 in all before it).
 
 ## Loss weights
 
@@ -149,17 +155,17 @@ Under `concept_budget`, the default, counts and amounts each carry half of the
 loss, and a count row's part of its half grows with the square root of its
 value. So the age groups take their weight from the other count rows, and
 from no amount row. On the default surface (`--soi-mode state`, pinned
-feed), by family, level and basis:
+feed, 9 December 2026), by family, level and basis:
 
 | Rows | Targets | Share of the loss without `age` | With `age` |
 |---|---:|---:|---:|
-| State age groups | 765 | — | 11.2% |
-| State population totals | 51 | 4.1% | 3.2% |
+| State age groups | 765 | — | 11.3% |
+| State population totals | 51 | 4.2% | 3.2% |
 | District population totals | 436 | 1.6% | 1.2% |
-| `irs_soi` state counts | 2,190 | 41.4% | 32.1% |
-| `cms_medicaid` state enrollment | 51 | 1.9% | 1.4% |
+| `irs_soi` state counts | 2,139 | 41.3% | 32.0% |
+| `cms_medicaid` state enrollment | 51 | 1.9% | 1.5% |
 | `usda_snap` state counts | 51 | 1.0% | 0.8% |
-| `irs_soi` state amounts | 2,241 | 49.6% | 49.6% |
+| `irs_soi` state amounts | 2,190 | 49.6% | 49.6% |
 | `usda_snap` state amounts | 51 | 0.4% | 0.4% |
 
 The compiled rows are the pinned feed's. The 487 population totals come from

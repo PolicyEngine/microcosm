@@ -84,24 +84,30 @@ PINNED_HELD_OUT = {
     "soi_state_charitable_rows_with_no_us_total_of_their_file": 102,
 }
 #: The local surfaces of ``--families snap,medicaid,soi``, the families before
-#: microcosm#1528.
+#: microcosm#1528. Measured again when the ACS local compile stopped keeping
+#: the stale SOI premium tax credit rows (microcosm#1720; 4,584, 255 and
+#: 25,463 before): the CMS 2024 ACA rows supersede the 102 state rows, as in
+#: the national build, and the local families have no cms_aca yet
+#: (microcosm#1994), so ``totals`` keeps no SOI row.
 PINNED_LOCAL = {
-    "state": (4_584, "87e120627519"),
-    "totals": (255, "90e0995f7349"),
-    "full": (25_463, "f13dbab3dba0"),
-    "state_cd": (25_463, "f13dbab3dba0"),
-    "state_county": (4_584, "87e120627519"),
+    "state": (4_482, "ae41a53d3d68"),
+    "totals": (153, "b36bca3f10f8"),
+    "full": (25_361, "980d84cc391c"),
+    "state_cd": (25_361, "980d84cc391c"),
+    "state_county": (4_482, "ae41a53d3d68"),
 }
 #: The Census Vintage 2025 state age groups: fifteen in each state and DC.
 STATE_AGE_GROUPS = 765
 #: The local surfaces of ``--families snap,medicaid,soi,age``, the default
 #: since microcosm#1528: each mode's surface above, then the age groups.
+#: Measured again after microcosm#1720, which takes the 102 state SOI premium
+#: tax credit rows out of each surface above (5,349, 1,020 and 26,228 before).
 PINNED_LOCAL_WITH_AGE = {
-    "state": (5_349, "3efe9ba5827f"),
-    "totals": (1_020, "7cb7546b6f3f"),
-    "full": (26_228, "a31aabd9d9c5"),
-    "state_cd": (26_228, "a31aabd9d9c5"),
-    "state_county": (5_349, "3efe9ba5827f"),
+    "state": (5_247, "411494cb221c"),
+    "totals": (918, "dfdfec16f1cc"),
+    "full": (26_126, "404fd7443099"),
+    "state_cd": (26_126, "404fd7443099"),
+    "state_county": (5_247, "411494cb221c"),
 }
 #: The compiled targets of the local families that each local mode leaves out
 #: because of their level, on the pinned feed: (family, level) -> targets.
@@ -111,8 +117,10 @@ PINNED_LOCAL_WITH_AGE = {
 _COUNTRY_ROWS_LEFT_OUT = {
     ("cms_medicaid", "country"): 3,
     # 387 before the rule of one target for each cell (two equal national
-    # rows of Table 1.2 stop binding).
-    ("irs_soi", "country"): 385,
+    # rows of Table 1.2 stop binding), 385 before the CMS ACA rows supersede
+    # the two US SOI premium tax credit rows in the local compile too
+    # (microcosm#1720).
+    ("irs_soi", "country"): 383,
     ("usda_snap", "country"): 2,
 }
 _STATE_ROWS_LEFT_OUT = {
@@ -163,16 +171,18 @@ PINNED_NATIONAL_STATE_CENSUS = {
 }
 #: The ``state`` mode with the PUMA ladder's 487 state and district totals
 #: (--geographies state,cd). Without the age clause it is microcosm#1728's
-#: 4,867, and 5,071 since the feed re-pin to Chronicle 13294b93 (204 Historic
-#: Table 2 state rows more). With the clause, the default since
-#: microcosm#1528, the 765 age groups join and the 487 population rows take
-#: the Vintage 2025 levels: 5,836 targets. That registry's version is not
-#: pinned: it has not been measured on the pinned ladder.
+#: 4,867, 5,071 since the feed re-pin to Chronicle 13294b93 (204 Historic
+#: Table 2 state rows more), and 4,969 since the CMS ACA rows supersede the
+#: 102 state SOI premium tax credit rows (microcosm#1720). With the clause,
+#: the default since microcosm#1528, the 765 age groups join and the 487
+#: population rows take the Vintage 2025 levels: 5,734 targets (5,836 before
+#: microcosm#1720). That registry's version is not pinned: it has not been
+#: measured on the pinned ladder.
 PINNED_LADDER_SHA256 = (
     "39a2ab2abeab07a88362af7ab2940e0e1d50a297c919e4bbc6fb65bab51147d8"
 )
-PINNED_LOCAL_WITH_POPULATION = (5_071, "8f515ec0b209")
-PINNED_LOCAL_DEFAULT_WITH_POPULATION_TARGETS = 5_836
+PINNED_LOCAL_WITH_POPULATION = (4_969, "33fd4adc0f92")
+PINNED_LOCAL_DEFAULT_WITH_POPULATION_TARGETS = 5_734
 
 
 def _load_tool(name: str):
@@ -907,10 +917,11 @@ def test_pinned_feed_local_state_mode_with_ladder_population(
 ) -> None:
     """Runs when ``MICROCOSM_US_PUMA_LADDER_ARTIFACT`` names the pinned ladder.
 
-    Without the age clause the registry is the pinned 5,071, row for row
-    (microcosm#1728's 4,867 before the re-pin to Chronicle 13294b93). With
-    it, the default since microcosm#1528, the 765 age groups join
-    and the 487 population rows name the Vintage 2025 estimates."""
+    Without the age clause the registry is the pinned 4,969, row for row
+    (microcosm#1728's 4,867 before the re-pin to Chronicle 13294b93, and
+    5,071 before microcosm#1720). With it, the default since microcosm#1528,
+    the 765 age groups join and the 487 population rows name the Vintage
+    2025 estimates."""
 
     ladder = os.environ.get("MICROCOSM_US_PUMA_LADDER_ARTIFACT", "")
     if not ladder or not Path(ladder).exists():
