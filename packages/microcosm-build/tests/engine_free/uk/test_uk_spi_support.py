@@ -1702,9 +1702,9 @@ def test_a_clone_indexed_table_without_its_source_columns_is_refused(
 
 
 # Pooled survey years (microcosm#1765). A household table that pools several
-# FRS years carries more than one source_year: the share copies every year at
-# the one-year share of the pool's mean year size, and each year's copies
-# carry the SPI share of their own year's base mass.
+# FRS years carries more than one source_year: the share copies each year at
+# its own share of the declared count, and each year's copies carry the SPI
+# share of their own year's base mass.
 
 _POOLED_YEARS = (2022, 2023, 2024)
 _POOLED_YEAR_WEIGHT_FACTORS = (1.0, 1.7, 2.3)
@@ -1737,7 +1737,7 @@ def _pooled_tables(
     return person, benunit, household
 
 
-def test_a_pooled_table_draws_the_one_year_share_of_its_mean_year() -> None:
+def test_each_pooled_year_draws_its_own_share_of_the_declared_count() -> None:
     sizes = (900, 600, 500)
     person, benunit, household = _pooled_tables(sizes)
     result = create_uk_spi_support_tables(
@@ -1747,19 +1747,19 @@ def test_a_pooled_table_draws_the_one_year_share_of_its_mean_year() -> None:
         expected_spi_households=200,
     )
 
-    # 200 copies a year over 2,000 sources in three years: a share of 0.3,
-    # the one-year share of a year of 2,000 / 3 households.
+    # 200 copies a year: each year draws at 200 over its own source
+    # households, whatever its size, and the probability recorded is the
+    # years' mean over the 2,000 sources, 600 / 2,000.
     assert result.spi_source_years == 3
     assert result.expected_spi_households == 600.0
     assert result.spi_source_households == 2_000
     assert result.spi_inclusion_probability == 0.3
-    # One share for every year, so each year's copies follow its own sample.
     year_of = household.set_index("household_id")["source_year"]
     copied = year_of.loc[list(result.spi_household_ids)]
     for year, size in zip(_POOLED_YEARS, sizes, strict=True):
         count = int(copied.eq(year).sum())
-        assert abs(count - 0.3 * size) <= size * binomial_share_tolerance(
-            target=0.3, rows=size, sigma=4.0
+        assert abs(count - 200) <= size * binomial_share_tolerance(
+            target=200 / size, rows=size, sigma=4.0
         )
 
     # Without the column, or with one year in it, the table is one year.
@@ -1777,8 +1777,9 @@ def test_a_pooled_table_draws_the_one_year_share_of_its_mean_year() -> None:
         assert single.expected_spi_households == 200.0
         assert single.spi_inclusion_probability == 0.1
 
-    # The rule at any year count, size and declared count:
-    # min(1, declared x Y / N).
+    # The rule at any year count, size and declared count: each year's
+    # households are those its own probability, min(1, declared / N_y),
+    # draws, and the probability recorded is sum_y min(N_y, declared) / N.
     rng = np.random.default_rng(5)
     for _ in range(25):
         n_years = int(rng.integers(1, 4))
@@ -1793,9 +1794,20 @@ def test_a_pooled_table_draws_the_one_year_share_of_its_mean_year() -> None:
         )
         assert drawn.spi_source_years == n_years
         assert drawn.expected_spi_households == declared * n_years
-        assert drawn.spi_inclusion_probability == min(
-            1.0, declared * n_years / sum(drawn_sizes)
+        assert drawn.spi_inclusion_probability == pytest.approx(
+            sum(min(size, declared) for size in drawn_sizes) / sum(drawn_sizes),
+            rel=1e-12,
         )
+        drawn_ids: list[int] = []
+        for year, size in zip(_POOLED_YEARS, drawn_sizes, strict=False):
+            ids = household.loc[
+                household["source_year"].eq(year), "household_id"
+            ].to_numpy()
+            chosen = spi_support.spi_share_inclusion(
+                ids, inclusion_probability=min(1.0, declared / size), seed=42
+            )
+            drawn_ids += ids[chosen].tolist()
+        assert set(drawn.spi_household_ids) == set(drawn_ids)
 
 
 @pytest.mark.parametrize("n_clones", [None, 2])

@@ -1287,9 +1287,9 @@ def test_an_expected_count_at_the_source_count_copies_every_household() -> None:
 
 
 def test_the_stage_scales_the_declared_count_by_the_pooled_survey_years() -> None:
-    # Three survey years over 400 sources: 3 x 10,000 x 0.01 = 300 expected
-    # copies, a share of 3/4, the one-year share of a year of 400 / 3
-    # households (microcosm#1765).
+    # Three survey years over 400 sources: 10,000 x 0.01 = 100 expected copies
+    # a year, each year at 100 over its own sources, 300 in all and a share of
+    # 3/4 on average (microcosm#1765).
     frame = _share_frame(source_years=(2022, 2023, 2024))
     out, evidence = _share_stage(frame)
 

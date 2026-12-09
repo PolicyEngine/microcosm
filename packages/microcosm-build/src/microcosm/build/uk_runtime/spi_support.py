@@ -55,12 +55,11 @@ SPI_SUPPORT_ID_REMAPPING = (
     "id + 1 x the field's radix (10**11)"
 )
 #: The SPI share's numerator: the channel copies each household with
-#: probability min(1, this x the rung's sample fraction x the survey years the
-#: households pool / the distinct source households entering the stage), so it
-#: holds about this many copies a survey year at full scale (microcosm#931).
-#: A one-year table pools one year; a table that pools several FRS years
-#: copies its households at the share a one-year table of the pool's mean
-#: size would (microcosm#1765).
+#: probability min(1, this x the rung's sample fraction / the distinct source
+#: households entering the stage from its survey year), so it holds about this
+#: many copies a survey year at full scale (microcosm#931). A table that pools
+#: several FRS years copies each year at its own share, so every year holds
+#: about this many copies whatever its sample size (microcosm#1765).
 DEFAULT_SPI_SUPPORT_HOUSEHOLDS = 10_000
 #: The salt the share's inclusion uniforms are keyed under, with the stage's
 #: declared seed, on each household's own id (microcosm#931).
@@ -290,7 +289,9 @@ class UKSPISupportResult:
     #: at. Copying every household draws at one and counts nothing; named
     #: copies (the tests-only replace path) record none of the three. The
     #: expected count is the declared count times the survey years the
-    #: households pool, which ``spi_source_years`` records (microcosm#1765).
+    #: households pool, which ``spi_source_years`` records; each year draws at
+    #: its own probability, and the probability recorded is their mean over
+    #: the source households (microcosm#1765).
     expected_spi_households: float | None = None
     spi_source_households: int | None = None
     spi_inclusion_probability: float | None = None
@@ -328,18 +329,22 @@ def create_uk_spi_support_tables(
     that lineage stable prevents long local-geography support summaries from
     counting the SPI copy as additional independent FRS support.
 
-    The copies are a keyed Bernoulli share (microcosm#931): with ``pi = min(1,
-    expected_spi_households x Y / N)``, where ``N`` counts the distinct
-    ``source_household_id`` values of the incoming households (their true
-    sources, so geographic clones count once) and ``Y`` the distinct
-    ``source_year`` values (one without the column), each household is copied
-    when ``pi`` is one or its uniform, keyed on its own ``household_id`` under
-    ``seed`` and :data:`SPI_SUPPORT_INCLUSION_SALT`, falls below ``pi``
-    (:func:`spi_share_inclusion`). The copy count is binomial around
-    ``expected_spi_households x Y`` per clone, and the copies keep frame
-    order. A table that pools several FRS years is copied at the share a
-    one-year table of the pool's mean year size would be, one share for every
-    year, so each year's copies follow its own sample (microcosm#1765).
+    The copies are a keyed Bernoulli share (microcosm#931): with ``pi_y =
+    min(1, expected_spi_households / N_y)``, where ``N_y`` counts the distinct
+    ``source_household_id`` values of the incoming households of survey year
+    ``y`` (their true sources, so geographic clones count once; one year
+    without a ``source_year`` column), each household is copied when its
+    year's ``pi_y`` is one or its uniform, keyed on its own ``household_id``
+    under ``seed`` and :data:`SPI_SUPPORT_INCLUSION_SALT`, falls below it
+    (:func:`spi_share_inclusion`). The copy count is about
+    ``expected_spi_households`` per year and clone, and the copies keep frame
+    order. A table that pools several FRS years so holds about as many copies
+    of each year, whatever the year's sample size. Each year's copies carry
+    the SPI share of their own year's base mass
+    (:func:`_allocate_spi_prior_mass`), so where the years hold equal shares
+    of the mass, as the pool scales them, a copy weighs about the same in
+    every year (microcosm#1765). The probability recorded is the years' mean
+    over the source households, ``sum_y N_y x pi_y / N``.
     ``None`` copies every household; ``selected_household_ids`` names them
     instead (the tests-only replace path).
 
@@ -378,13 +383,28 @@ def create_uk_spi_support_tables(
         selected_household_ids = tuple(household_frame["household_id"].tolist())
         inclusion_probability = 1.0
     else:
-        source_years = _source_year_count(household_frame)
-        expected = _expected_spi_households(expected_spi_households) * source_years
-        source_households = _distinct_source_households(household_frame)
-        inclusion_probability = min(1.0, expected / source_households)
+        per_year = _expected_spi_households(expected_spi_households)
+        year_sources = _source_households_by_year(household_frame)
+        source_years = len(year_sources)
+        expected = per_year * source_years
+        source_households = sum(year_sources.values())
+        # Each survey year draws at its own share of the declared count
+        # (microcosm#1765).
+        year_probabilities = {
+            year: min(1.0, per_year / sources) for year, sources in year_sources.items()
+        }
+        if source_years == 1:
+            (inclusion_probability,) = year_probabilities.values()
+        else:
+            # Their mean over the source households, sum_y min(N_y, E) / N,
+            # summed as copy counts so no division is multiplied back.
+            inclusion_probability = (
+                sum(min(float(sources), per_year) for sources in year_sources.values())
+                / source_households
+            )
         selected_household_ids = _sample_spi_household_ids(
             household_frame,
-            inclusion_probability=inclusion_probability,
+            year_probabilities=year_probabilities,
             seed=seed,
         )
     selected_household_set = set(selected_household_ids)
@@ -846,11 +866,14 @@ def spi_share_gate_maximum(
     """The SPI share gate's maximum: ``min(n, ceil(n x (pi + band(pi, n))))``.
 
     ``n`` is the household rows entering the stage and ``pi`` the share's
-    inclusion probability. ``rule`` is ``{"rule": "binomial_share_band",
-    "sigma": s}``: the band is the repo's binomial band at ``s`` standard
-    errors (:func:`~microcosm.build.stochastic_assignment.
-    binomial_share_tolerance`), so a share drawn at ``pi`` passes unless its
-    count lies more than ``s`` standard errors above ``n x pi`` (microcosm#931).
+    inclusion probability: on a table that pools survey years, the years'
+    mean, where the count's variance is at most the binomial one at that
+    mean, so the band still holds (microcosm#1765). ``rule`` is
+    ``{"rule": "binomial_share_band", "sigma": s}``: the band is the repo's
+    binomial band at ``s`` standard errors (:func:`~microcosm.build.
+    stochastic_assignment.binomial_share_tolerance`), so a share drawn at
+    ``pi`` passes unless its count lies more than ``s`` standard errors above
+    ``n x pi`` (microcosm#931).
     """
 
     if (
@@ -1045,28 +1068,47 @@ def _source_years(household: pd.DataFrame) -> pd.Series | None:
     return years
 
 
-def _source_year_count(household: pd.DataFrame) -> int:
-    """The survey years the households pool: one without the column."""
+def _source_households_by_year(household: pd.DataFrame) -> dict[object, int]:
+    """Each survey year's distinct source households, in year order: one
+    entry, keyed None, on a table without the ``source_year`` column
+    (microcosm#1765)."""
 
+    _distinct_source_households(household)
     years = _source_years(household)
-    return 1 if years is None else max(1, int(years.nunique()))
+    if years is None:
+        return {None: _distinct_source_households(household)}
+    return {
+        year: _distinct_source_households(household.loc[years.eq(year)])
+        for year in sorted(years.unique().tolist())
+    }
 
 
 def _sample_spi_household_ids(
     household: pd.DataFrame,
     *,
-    inclusion_probability: float,
+    year_probabilities: Mapping[object, float],
     seed: int,
 ) -> tuple[Any, ...]:
-    """The households the share copies, in frame order."""
+    """The households the share copies, in frame order: each survey year's
+    at its own probability (:func:`_source_households_by_year`'s keys, None
+    for a table without the column, microcosm#1765)."""
 
     if not isinstance(seed, int):
         raise ValueError("seed must be an integer.")
-    selected = spi_share_inclusion(
-        household["household_id"].to_numpy(),
-        inclusion_probability=inclusion_probability,
-        seed=seed,
-    )
+    household_ids = household["household_id"].to_numpy()
+    years = _source_years(household)
+    selected = np.zeros(len(household), dtype=bool)
+    for year, probability in year_probabilities.items():
+        rows = (
+            np.ones(len(household), dtype=bool)
+            if year is None
+            else years.eq(year).to_numpy(dtype=bool)
+        )
+        selected[rows] = spi_share_inclusion(
+            household_ids[rows],
+            inclusion_probability=probability,
+            seed=seed,
+        )
     return tuple(household.loc[selected, "household_id"].tolist())
 
 
