@@ -462,6 +462,88 @@ def test_a_damping_sum_that_overflows_is_refused_before_the_solve(scale) -> None
             distance_scale=None if scale is None else np.array([scale]),
         )
     assert type(caught.value) is RakingError
+    assert "at the starting weights" in str(caught.value)
+
+
+@pytest.mark.parametrize("scale", [None, 1.0])
+def test_a_damping_sum_that_overflows_at_a_later_iterate_is_refused(scale) -> None:
+    """r3 verifier: ``X = [[1e150]]``, ``d = 1``, ``T = 1e160``.
+
+    The start's damping, ``1e300``, is finite, so the start's check passes.
+    The margin needs the ratio ``1e10``, at which the damping would be
+    ``1e310``: an iterate on the way overflows it. That margin's step was
+    then zero, the line search found no descent, and the solve ended in the
+    linear program's verdict on a numeric failure. The damping is now
+    checked at every iterate, and the solve raises a plain ``RakingError``
+    naming the margin and the iterate.
+    """
+    entry, target = 1e150, 1e160
+    assert math.isfinite(entry * entry) and not math.isfinite(entry * target)
+    with pytest.raises(
+        RakingError,
+        match=r"damping.*not finite in float64 for cell at the weights after "
+        r"iteration [1-9]",
+    ) as caught:
+        bounded_raking(
+            np.array([[entry]]),
+            np.array([target]),
+            np.array([1.0]),
+            names=["cell"],
+            distance_scale=None if scale is None else np.array([scale]),
+        )
+    assert type(caught.value) is RakingError
+
+
+def test_the_damping_check_names_each_margin_and_the_iterate() -> None:
+    """The check itself, on a damping vector: finite margins pass, and each
+    non-finite one is named with the iterate the damping was formed at."""
+    raking_module._check_damping(np.array([1.0, 1e308]), ["a", "b"], scaled=False)
+    for iterate, where in (
+        (0, "at the starting weights"),
+        (3, "at the weights after iteration 3"),
+    ):
+        with pytest.raises(
+            RakingError, match=rf"not finite in float64 for b {where}, so no step"
+        ):
+            raking_module._check_damping(
+                np.array([1.0, np.inf]), ["a", "b"], scaled=False, iterate=iterate
+            )
+    with pytest.raises(
+        RakingError,
+        match=r"scaled rows x / c and weights c d r\), is not finite in float64 "
+        r"for a; b at the starting weights",
+    ):
+        raking_module._check_damping(
+            np.array([np.nan, np.inf]), ["a", "b"], scaled=True
+        )
+
+
+@pytest.mark.parametrize(
+    "met, missed, bounds",
+    [
+        # 5e-10 above the start, within the 1e-9 tolerance, but the needed
+        # ratio 1 + 5e-10 is above U = 1 by more than the check's 1e-12
+        # slack. 1 + 1e-8 misses the start by more than the tolerance.
+        (1.0 + 5e-10, 1.0 + 1e-8, {"upper": 1.0}),
+        (1.0 - 5e-10, 1.0 - 1e-8, {"lower": 1.0, "upper": 2.0}),
+    ],
+)
+def test_a_start_within_tolerance_is_returned_whatever_its_bound_at_1(
+    met, missed, bounds
+) -> None:
+    """r3 verifier: the needed-ratio check ran before the met-start return,
+    with a slack (1e-12) tighter than the tolerance (1e-9), so a bound at 1
+    refused a start that already met the margin (``X = [[1]]``, ``d = 1``,
+    ``T = 1 + 5e-10``, ``U = 1``). The start is now returned unchanged
+    first; a start that misses by more than the tolerance is still refused
+    by the needed-ratio check."""
+    matrix, base = np.array([[1.0]]), np.ones(1)
+    result = bounded_raking(matrix, np.array([met]), base, **bounds)
+    assert result.weights.tolist() == [1.0]
+    assert result.iterations == 0
+    assert 0.0 < result.max_relative_error <= 1e-9
+    with pytest.raises(RakingInfeasibleError, match="needs ratio"):
+        bounded_raking(matrix, np.array([missed]), base, **bounds)
 
 
 def test_a_scale_that_loses_precision_is_caught_on_the_original_matrix() -> None:

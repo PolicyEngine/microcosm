@@ -80,12 +80,18 @@ standard library, so importing the builder does not load
 marital split: `ssa` (default, `--ssa-csv`) or `cbo`, CBO's Social Security
 area population projection (`--cbo-csv` with `--cbo-sha256`; its `single`
 status is never married). `--cbo-csv` is only the weights' file under the
-CBO source; with the SSA source it is refused. The build checks the CBO
-file's SHA-256 at the start and the end, like SSA's. For the weights it
-reads each of the SSA and CBO files once at the start, checks the digest of
-those bytes and parses the same bytes, never the path again, so a file
-swapped after the check (and restored before the end) cannot reach the
-weights.
+CBO source; with the SSA source it is refused. One file feeds the weights
+(the age and sex cells and, with `--marital-margin`, the marital split):
+`--ssa-csv` under the SSA source, `--cbo-csv` under the CBO source. Under
+the CBO source `--ssa-csv` is still required: the build checks its SHA-256
+at the start and the end and records it (`inputs.ssa`), but never parses
+it. The build checks the CBO file's SHA-256 at the start and the end, like
+SSA's. For the weights it reads the weights' file once at the start,
+checks the digest of those bytes and parses the same bytes, never the path
+again, so a file swapped after the check (and restored before the end)
+cannot reach the weights. The comparison file below is read separately,
+for the receipts' comparison only, and never feeds the weights, even when
+it is the weights' own CBO file, read a second time.
 
 `--vintage-cbo-csv` names the file each receipt compares the weights' growth
 with: CBO's January 2026 Social Security area projection
@@ -152,8 +158,9 @@ It contains:
   - `skipped_cells`: every cell no record with positive weight holds,
     demographic or marital, under either method, each with its share of the
     projected population, the reason and the value the solver targets it at
-    (`solver_target`); a marital row also names its age-sex group and the
-    cells that carry the group's target
+    (`solver_target`, at pooling step 0: a year the ladder keeps at a pooled
+    step targets the pooled cells instead); a marital row also names its
+    age-sex group and the cells that carry the group's target
     ([receipts](static-aging.md#receipts)).
   - `zero_source_cells`: cells a positive-weight person holds that the
     population file counts zero in both the base year and the year; each

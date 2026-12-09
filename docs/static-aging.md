@@ -102,10 +102,14 @@ truncate `40.5` to 40 or wrap a huge value into a plausible one.
   the number of rows missing. Every count the reader sums (`M Tot` and
   `F Tot`; or the eight marital columns, `M Sin` to `F Div`) must be a
   finite, non-negative number on every row, ages below the first marital
-  band included, checked before any sum: the sum would skip a blank count,
-  shrinking its cell, and a negative count could cancel another row's in a
-  pooled cell. The first blank, non-numeric, non-finite or negative count is
-  refused, naming its (`Year`, `Age`, column) and value.
+  band included, checked before any cast or sum: the sum would skip a blank
+  count, shrinking its cell, and a negative count could cancel another
+  row's in a pooled cell. The first blank, non-numeric, non-finite (`inf`,
+  or `1e400`, which overflows float64) or negative count is refused, naming
+  its (`Year`, `Age`, column) and value, and so is a column pandas reads as
+  Booleans, which a float cast would turn into 1 and 0. pandas reads `NA`,
+  `null` and its other missing-value markers as blank, so they are reported
+  as blank counts.
 - CBO (`cbo_population_projection`, `cbo_marital_projection`): every year
   and numeric age label must be a whole number written in digits (`15`, or
   `15.0`), and the open top label digits and `+`. A float parse would read
@@ -114,11 +118,16 @@ truncate `40.5` to 40 or wrap a huge value into a plausible one.
   bad row (counted from 1 after the header). Years must run from 1900 to
   2300; there must be exactly one open top label `N+` (`N` at most 150)
   and no numeric age at or above `N`; sex and marital codes must be CBO's;
-  each (year, age, sex, marital) key may appear once; counts must be finite
-  and non-negative. The panel must be complete: every year holds every age from
-  0 to the open top age, for both sexes and all four marital codes. A
-  missing row is refused, naming the first missing (year, age, sex,
-  marital) and the number of rows missing.
+  and each (year, age, sex, marital) key may appear once. The panel must be
+  complete: every year holds every age from 0 to the open top age, for both
+  sexes and all four marital codes. A missing row is refused, naming the
+  first missing (year, age, sex, marital) and the number of rows missing.
+  Then every `number_of_people` is checked on its row, before any cast or
+  sum, as SSA's counts are: the first blank (`NA` and `null` included),
+  non-numeric (`12x`, which a float cast refused without naming its row),
+  non-finite or negative count is refused, naming its (year, age, sex,
+  marital) and value, and so is a column of Booleans (which a float cast
+  read as 1 and 0).
 - `DemographicProjection` refuses years that are not whole numbers from 1900
   to 2300 (`2025.5` is refused, never truncated to 2025).
 
@@ -147,8 +156,9 @@ Raking leaves every such cell out, or refuses the year when
 `anchor="projection"` gives one a positive target. Adam leaves out a cell no
 record holds and targets a cell that only zero-weight records hold at 0,
 except a demographic cell under `anchor="projection"`, which it targets at
-its projected count and cannot meet, since those records keep their zero
-weights. Under either method every unsupported cell is listed in the
+its projected count. Adam cannot meet that count when it is positive, since
+those records keep their zero weights; a zero count it meets. Under either
+method every unsupported cell is listed in the
 year's `skipped_cells` (see [Receipts](#receipts)), and an unsupported
 demographic cell appears in `demographic_fit` with a zero base.
 
@@ -194,19 +204,30 @@ The solver does not trust its own arithmetic for the answer:
 
 - A start that already meets every cell within the tolerance, checked on
   the original matrix with every ratio 1 inside the bounds, is returned
-  unchanged, with no iteration, before any scaled problem is formed: no
-  `distance_scale` can refuse a start that needs no step.
+  unchanged, with no iteration. The arguments are checked first (shapes,
+  finite values, the bounds themselves), but of the feasibility checks only
+  the one that every cell has a supporting record runs before this return:
+  the check that each cell alone needs an average ratio inside the bounds
+  (which allows a relative `1e-12`, tighter than the tolerance) runs after
+  it, and so does any scaled problem. Neither
+  a `distance_scale` nor a bound at 1 can refuse a start that needs no
+  step: with `X = [[1]]`, `d = 1`, `T = 1 + 5e-10` and `U = 1`, the start
+  comes back.
 - It refuses, with a `RakingError` naming the records, a `distance_scale`
   whose scaled rows `x / c`, their squares (which its damping sums) or
   scaled starting weights `c d` are not finite in float64, that makes a
   `c d` zero, or that turns a positive entry of `x / c` into zero. Static
   aging's mean form uses scales of at least 1.
 - Each cell's damping sums its records' squared entries times their
-  starting weights, which can overflow though each square is finite
-  (`x = 1e154`, `d = 2`). Such a cell's multiplier could not move, and the
-  solve would stall and end in an error naming the wrong cause (on this
-  case, an infeasibility the margin does not have); it is refused before
-  the first step with a `RakingError` naming the cells, with or without a
+  current weights `d r`, which can overflow though each square is finite:
+  at the start (`x = 1e154`, `d = 2`), or at a later iterate whose ratios
+  have grown (`x = 1e150`, `d = 1`, `T = 1e160`: the start's damping is
+  `1e300`, but the ratio the cell needs, `1e10`, takes it past float64's
+  largest value). Such a cell's multiplier could not move, and the solve
+  would stall and end in an error naming the wrong cause (on the first
+  case, an infeasibility the margin does not have). The damping is checked
+  each time a step is formed from it, and a non-finite one is refused with
+  a `RakingError` naming the cells and the iterate, with or without a
   scale.
 - It stops on any non-finite iterate, and its tolerance tests are written so
   that a `NaN` error never counts as within tolerance.
@@ -307,7 +328,11 @@ Under either method, each year reports:
   demographic row. Raking's rows all have `solver_target` `None`. An Adam
   row has `None` for a cell no record holds; for a cell only zero-weight
   records hold it has 0, or, for a demographic cell under
-  `anchor="projection"`, the projected count, which Adam leaves unmet.
+  `anchor="projection"`, the projected count, which Adam leaves unmet when
+  it is positive. A demographic row's `solver_target` describes pooling
+  step 0, the unpooled cells: a year the raking ladder keeps at a pooled
+  step targets its pooled cells instead (`bounds.pooled`), and a skipped
+  cell pooled into one adds a zero target to it.
 - `zero_source_cells`: the supported cells the projection counts zero in
   both years, under `anchor="frame"` (see [Anchoring](#anchoring)).
 - Under the ladder, `bounds`.
@@ -345,7 +370,10 @@ rescaling itself overflows, as for a target more than about `2 ** 1023`
 times the base weights' sum; or the bound is not finite in float64 even
 after the rescaling. `unavailable_bounds` gives the reason for each `None`
 bound, keyed by its field name; it is a read-only mapping, written to the
-receipt as a plain object. A bound never refuses a year. The receipt's `person_distance`
+receipt as a plain object. Because it is read-only, `dataclasses.asdict`
+raises `TypeError` on a `PersonDistance` or a `YearProjection` holding one
+(it deep-copies the mapping); `PersonDistance.to_dict()` gives the plain
+form. A bound never refuses a year. The receipt's `person_distance`
 holds `kl_distance`, `chi_square_distance`, `kl_lower_bound`,
 `chi_square_lower_bound`, `bound_tolerance` and `unavailable_bounds`.
 
@@ -388,7 +416,14 @@ than scaling the group into infinite or zero targets: a cell's target per
 base person overflows when its base-year weighted count is tiny (as with
 subnormal frame weights), and a group's unscaled cell targets, each finite,
 can still sum past float64's largest value when a tiny base-year
-projection count gives a cell a huge growth.
+projection count gives a cell a huge growth. It also raises, naming the
+year, the group and the cell, when a supported cell with a positive share
+of a positive group target gets a target of 0 or below float64's smallest
+normal value (about `2.2e-308`), as a subnormal group target gives: Adam
+would target the cell at 0 and raking refuse it as a zero target, neither
+naming why. A group whose target is 0 gives its cells zero targets, and a
+cell with a zero share a zero target (CBO counts nobody aged 15 to 24
+widowed); neither is refused here.
 
 `anchor="projection"` would impose the projection's split on the frame's
 level, which is only right once the frame's own split is calibrated. Both

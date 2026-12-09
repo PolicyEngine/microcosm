@@ -93,20 +93,41 @@ the group's supported cells. Every person in a parent group must fall in a
 demographic cell and a nested cell, so the two sets never conflict. A parent
 group whose target, or whose cells' targets before that scaling, are not
 finite in float64 raises, naming the year and the group, rather than
-scaling to zero or infinite targets.
+scaling to zero or infinite targets. So does a supported cell with a
+positive share of a positive group target whose scaled target is 0 or
+below float64's smallest normal value (a subnormal group target, say),
+naming the year, the group and the cell. A group whose target is 0 gives
+its cells zero targets, and a cell whose share is 0 a zero target.
 
-The SSA and CBO readers check every row's years and ages on the parsed
-values, before any integer cast or sum, and refuse repeated keys and
-missing rows. CBO's year and age labels must be whole numbers written in
-digits (its open top age's label digits and ``+``), since a float parse
-reads ``"15.00000000000000001"``, ``"1e1"`` or ``"-0"`` as a whole number.
+The population readers check every row before they sum rows into cells, so
+a malformed file raises instead of changing a cell's count unnoticed:
+
+* The SSA readers (:func:`ssa_population_projection`,
+  :func:`ssa_marital_projection`) check each row's ``Year`` and ``Age`` on
+  the parsed values, before any integer cast: whole numbers, years from
+  1900 to 2300 and ages from 0 to 150, each (Year, Age) once, and every
+  year holding the same ages (:func:`_checked_ssa_keys`).
+* The CBO readers (:func:`cbo_population_projection`,
+  :func:`cbo_marital_projection`) check each row's labels as written: a
+  year or numeric age must be a whole number written in digits, and the
+  open top age its digits and ``+``, since a float parse reads
+  ``"15.00000000000000001"``, ``"1e1"`` or ``"-0"`` as a whole number. Years
+  run from 1900 to 2300; there is one open top age, no older than 150, and
+  no numeric age at or above it; sex and marital codes are CBO's; each
+  (year, age, sex, marital) appears once; and the panel is complete
+  (:func:`_read_cbo_ss_area`).
+* Then every reader checks, on every row and before any cast or sum, each
+  count it sums (SSA's ``M Tot`` and ``F Tot``, or its eight marital
+  columns, ages below the first band included; CBO's ``number_of_people``),
+  and refuses a blank count (pandas reads ``NA`` and ``null`` as blank),
+  a non-numeric one, a Boolean column, a count that is not finite in
+  float64 or a negative one, naming the first bad row's key and its value
+  (:func:`_checked_counts`): a sum would skip a blank count and let a
+  negative one cancel another row's.
+
 Each reader takes a path or an open binary buffer of the file's bytes (with
 ``label`` naming the file), so a caller can parse the bytes it checked
-against a pinned digest. They also refuse, before any sum, a count that is blank,
-non-numeric, not finite or negative in any column they sum (SSA's ``M Tot``
-and ``F Tot`` or its eight marital columns, CBO's ``number_of_people``): a
-sum would skip a blank count and let a negative one cancel another row's.
-So a malformed file raises instead of changing a cell's count unnoticed.
+against a pinned digest.
 """
 
 from __future__ import annotations
@@ -655,6 +676,12 @@ class PersonDistance:
             ``"chi_square_lower_bound"``). Held as a read-only copy of the
             mapping given, so the frozen record holds no mutable state;
             :meth:`to_dict` writes it as a plain ``dict``.
+
+    ``dataclasses.asdict`` cannot convert a ``PersonDistance``, or a
+    :class:`YearProjection` holding one: it deep-copies
+    :attr:`unavailable_bounds`, and a read-only mapping cannot be copied, so
+    it raises ``TypeError``. Use :meth:`to_dict`. Pickling and
+    ``copy.deepcopy`` of the record itself work.
     """
 
     kl_distance: float
@@ -729,8 +756,12 @@ class YearProjection:
             cell out: raking leaves out every such cell, and Adam a cell no
             record holds; Adam targets a cell only zero-weight records hold
             at 0, or, for a demographic cell under ``anchor="projection"``,
-            at its projected count, which it cannot meet because those
-            records keep their zero weights), ``margin``
+            at its projected count, which it cannot meet when it is
+            positive, because those records keep their zero weights; a
+            demographic row's value is the target at pooling step 0, the
+            unpooled cells, and a year the raking ladder keeps at a pooled
+            step targets its pooled cells instead, to which a skipped cell
+            adds a zero target), ``margin``
             (``"demographic"``, or ``"nested[i]"`` for the ``i``-th
             :class:`NestedMargin`) and ``cell`` (its label). A nested row
             also names its ``parent`` group, its ``parent_share`` of that
@@ -1916,6 +1947,8 @@ _CHI_SQUARE = "chi-square"
 _EPSILON = float(np.finfo(np.float64).eps)
 #: The smallest positive float64 (subnormal): the spacing of the subnormals.
 _SMALLEST = math.ulp(0.0)
+#: The smallest normal positive float64; below it a value loses precision.
+_TINY = float(np.finfo(np.float64).tiny)
 
 
 def _dual_bound(
@@ -2278,6 +2311,16 @@ class _NestedPart:
         cell only zero-weight records hold). Under ``anchor="projection"``
         that changes the projection's split within the group, which the
         listing records.
+
+        Raises:
+            ValueError: Naming the year and the parent groups, when a group's
+                target or its cells' targets before scaling are not finite,
+                or a group has a positive target but no supported cell with a
+                positive projected count; and naming the year, the group and
+                the cell, when a supported
+                cell with a positive share of a positive group target gets a
+                target of 0 or below float64's smallest normal value. A
+                group target of 0, or a share of 0, gives a zero target.
         """
         projection = self.margin.projection
         cells = projection.for_year(year)
@@ -2380,7 +2423,33 @@ class _NestedPart:
             out=np.zeros_like(raw),
             where=parent_raw[self.cell_parent] > 0,
         )
-        values = parent_total[self.cell_parent] * share
+        group_target = parent_total[self.cell_parent]
+        values = group_target * share
+        # A positive group target times a supported cell's positive share can
+        # round to 0, or to a subnormal value, when the group's target is
+        # itself tiny (subnormal, say) or the share is. Adam would then target
+        # the cell at 0 and raking refuse it as a zero target, neither naming
+        # why. A group whose target is 0, or a cell whose share is 0 (CBO's
+        # widowed 15 to 24, say), gives a zero target and is not refused.
+        lost = np.flatnonzero(
+            self.supported & (share > 0.0) & (group_target > 0.0) & ~(values >= _TINY)
+        )
+        if lost.size:
+            named = "; ".join(
+                f"{self.labels[i]} in parent group "
+                f"{self.parent_labels[self.cell_parent[i]]} (group target "
+                f"{group_target[i]:.6g}, share {share[i]:.6g}, target "
+                f"{values[i]:.6g})"
+                for i in lost[:10]
+            )
+            raise ValueError(
+                f"{year}: {self.name} cells with a positive share of a positive "
+                "parent group target get targets of 0 or below float64's "
+                f"smallest normal value ({_TINY:.6g}): {named}. Each cell's "
+                "target is its group's target times its share of the group, "
+                "and a tiny group target or share rounds it away. Check the "
+                "projection's counts for the group, or pool the cells."
+            )
         result = []
         emitted = np.zeros(len(self.labels), dtype=bool)
         for index, (label, counts) in enumerate(
@@ -2784,24 +2853,30 @@ def _checked_ssa_keys(table: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
     return years, ages
 
 
-def _checked_ssa_counts(
+def _checked_counts(
     table: pd.DataFrame,
     columns: Sequence[str],
-    years: pd.Series,
-    ages: pd.Series,
+    name: str,
+    row_key: Callable[[int, str], str],
 ) -> dict[str, pd.Series]:
-    """The SSA population file's count ``columns`` as float64, checked per row.
+    """A population file's count ``columns`` as float64, checked per row.
 
     A reader sums these counts into cells, and the sum would hide a bad row:
     ``groupby().sum()`` skips a blank (``NaN``) count, shrinking its cell, a
     negative count can cancel another row's within a pooled cell, and
     :class:`DemographicProjection` checks only the summed counts. So every row
-    of every column must hold a finite, non-negative number before any sum,
-    rows the reader then leaves out (ages below the first marital band)
-    included. A Boolean column is refused too, since it would read as 1 and
-    0. The first bad count, in row order and then ``columns`` order, is named
-    by its (Year, Age, column) and value. ``years`` and ``ages`` are the rows'
-    checked keys (:func:`_checked_ssa_keys`).
+    of every column must hold a finite, non-negative number before any cast
+    or sum, rows the reader then leaves out (ages below the first marital
+    band) included. A count is refused when it is blank (pandas also reads
+    ``NA``, ``null`` and its other missing-value markers as blank, so they are
+    reported as blank counts), non-numeric (``"12x"``), not finite (``"inf"``,
+    or ``"1e400"``, which overflows float64) or negative; a Boolean column is
+    refused too, since a float cast reads ``True`` and ``False`` as 1 and 0.
+
+    The first bad count, in row order and then ``columns`` order, is named by
+    its value and ``row_key(row, column)``, the row's key (and the column,
+    for a file with more than one count column), with ``name`` naming the
+    file. ``row`` is the position in ``table``.
     """
     counts: dict[str, pd.Series] = {}
     bad = np.zeros((len(table), len(columns)), dtype=bool)
@@ -2820,12 +2895,33 @@ def _checked_ssa_counts(
         value = table[column].iloc[row]
         shown = "a blank count" if pd.isna(value) else f"count {str(value)!r}"
         raise ValueError(
-            f"SSA population file has {shown} for (Year, Age, column) "
-            f"({int(years.iloc[row])}, {int(ages.iloc[row])}, {column!r}); every "
-            "count a reader sums must be a finite, non-negative number on every "
-            "row, checked before any sum."
+            f"{name} has {shown} for {row_key(row, column)}; every count a "
+            "reader sums must be a finite, non-negative number on every row, "
+            "checked before any sum."
         )
     return counts
+
+
+def _checked_ssa_counts(
+    table: pd.DataFrame,
+    columns: Sequence[str],
+    years: pd.Series,
+    ages: pd.Series,
+) -> dict[str, pd.Series]:
+    """The SSA population file's count ``columns``, checked by
+    :func:`_checked_counts`, a bad count named by its (Year, Age, column).
+
+    ``years`` and ``ages`` are the rows' checked keys
+    (:func:`_checked_ssa_keys`).
+    """
+
+    def row_key(row: int, column: str) -> str:
+        return (
+            f"(Year, Age, column) ({int(years.iloc[row])}, "
+            f"{int(ages.iloc[row])}, {column!r})"
+        )
+
+    return _checked_counts(table, columns, "SSA population file", row_key)
 
 
 #: CBO's SS-area marital codes, mapped to :data:`MARITAL_STATUSES`.
@@ -2889,7 +2985,10 @@ def _read_cbo_ss_area(path: str | Path | IO[bytes]) -> tuple[pd.DataFrame, int]:
     into a negative one (and the marital reader would drop it from every
     band). The panel must be complete: every year holds every age from 0 to
     the open top age, for both sexes and all four marital codes, so a missing
-    row cannot shrink a cell's count unnoticed.
+    row cannot shrink a cell's count unnoticed. Every ``number_of_people`` is
+    then checked on its row before any cast or sum (:func:`_checked_counts`):
+    a blank, non-numeric, Boolean, non-finite or negative count raises,
+    naming the first bad row's (year, age, sex, marital) key and its value.
     """
     name = "CBO SS-area population file"
     table = pd.read_csv(
@@ -2987,11 +3086,21 @@ def _read_cbo_ss_area(path: str | Path | IO[bytes]) -> tuple[pd.DataFrame, int]:
             f"from 0 to {open_age - 1} and '{open_age}+' for both sexes and all "
             f"four marital codes ({total - len(keys)} of {total} rows missing)."
         )
-    counts = table["number_of_people"].astype(float)
-    if not np.isfinite(counts).all() or (counts < 0).any():
-        raise ValueError(
-            "CBO SS-area population file has negative or non-finite counts."
+
+    # Checked per row before any cast or sum: a cast would read a Boolean
+    # column as 1 and 0, and fail on "12x" without naming its row.
+    def row_key(row: int, column: str) -> str:  # noqa: ARG001 - one column
+        key = (
+            int(years.iloc[row]),
+            label(int(ages.iloc[row])),
+            table["sex"].iloc[row],
+            table["marital"].iloc[row],
         )
+        return f"(year, age, sex, marital) {key}"
+
+    counts = _checked_counts(table, ("number_of_people",), name, row_key)[
+        "number_of_people"
+    ]
     long = pd.DataFrame(
         {
             YEAR: years,

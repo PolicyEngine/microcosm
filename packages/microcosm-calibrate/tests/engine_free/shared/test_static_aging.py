@@ -1435,6 +1435,58 @@ def test_ssa_readers_name_the_first_bad_count_they_sum(tmp_path, reader, first):
         reader(path)
 
 
+@pytest.mark.parametrize(
+    "value, shown",
+    [
+        # Past float64's largest value: pandas keeps the text or reads it as
+        # inf, and either is refused.
+        ("1e400", r"count '(?:1e400|inf)'"),
+        # pandas reads NA and null (among its missing-value markers) as
+        # missing, so the reader reports them as blank counts.
+        ("NA", "a blank count"),
+        ("null", "a blank count"),
+    ],
+)
+@pytest.mark.parametrize(
+    "reader, column",
+    [(ssa_population_projection, "F Tot"), (ssa_marital_projection, "F Mar")],
+)
+def test_ssa_readers_refuse_an_overflowing_or_missing_count(
+    tmp_path, reader, column, value, shown
+) -> None:
+    path = tmp_path / "SSPopJul_TR2024.csv"
+    table = _ssa_marital_csv(path)
+    _with_count(table, {(2025, 60, column): value}).to_csv(path, index=False)
+    with pytest.raises(
+        ValueError,
+        match="SSA population file has "
+        + shown
+        + re.escape(
+            f" for (Year, Age, column) (2025, 60, '{column}'); every count a "
+            "reader sums must be a finite, non-negative number"
+        ),
+    ):
+        reader(path)
+
+
+@pytest.mark.parametrize(
+    "reader, column",
+    [(ssa_population_projection, "M Tot"), (ssa_marital_projection, "F Wid")],
+)
+def test_ssa_readers_refuse_an_all_boolean_count_column(
+    tmp_path, reader, column
+) -> None:
+    """pandas reads a column of True and False as Booleans, which a float
+    cast would turn into counts of 1 and 0."""
+    path = tmp_path / "SSPopJul_TR2024.csv"
+    table = _ssa_marital_csv(path)
+    table.assign(**{column: table["Age"] % 2 == 0}).to_csv(path, index=False)
+    with pytest.raises(
+        ValueError, match=_bad_count_message("count 'True'", 2024, 0, column)
+    ):
+        reader(path)
+
+
 # Distance form, bounds ladder and per-year receipts (microcosm#1950).
 
 
@@ -2297,6 +2349,10 @@ def test_person_distance_holds_its_unavailable_bounds_read_only() -> None:
         with pytest.raises(TypeError):
             copied.unavailable_bounds["kl_lower_bound"] = "changed"
     assert PersonDistance(0.0, 0.0, 0.0, 0.0, 1e-9).unavailable_bounds == {}
+    # As its docstring says: dataclasses.asdict deep-copies the read-only
+    # mapping, which cannot be copied; to_dict gives the plain form.
+    with pytest.raises(TypeError):
+        dataclasses.asdict(distance)
 
 
 def _without_old_women(frame: Frame) -> Frame:
@@ -2417,12 +2473,13 @@ def test_projection_anchor_raking_refuses_a_cell_only_zero_weight_records_hold(
     "method, anchor",
     [(RAKING, "frame"), (ADAM, "frame"), (ADAM, "projection")],
 )
-def test_frame_anchor_skips_a_cell_only_zero_weight_records_hold(
+def test_a_cell_only_zero_weight_records_hold_is_listed_by_raking_and_adam(
     method, anchor
 ) -> None:
-    """Listed under either method: raking leaves the cell out; Adam targets
-    it at 0 under the frame anchor, and at its projected count, which it
-    cannot meet, under the projection anchor (raking refuses that case)."""
+    """Listed under either method: raking leaves the cell out (frame
+    anchor); Adam targets it at 0 under the frame anchor, and at its
+    projected count, positive here, which it cannot meet, under the
+    projection anchor (raking refuses that case)."""
     frame, projection = _old_women_at_zero_weight()
     options = {"epochs": 20} if method == ADAM else {"max_weight_ratio": None}
     year = static_aging(
@@ -2729,6 +2786,117 @@ def test_a_parent_groups_target_per_base_person_that_overflows_is_refused(
         )
 
 
+#: Women 65 to 74, and their widowed cell, in the marital margin's labels.
+_WOMEN_65 = {"age_group": 65, "is_female": True}
+_WIDOWED_65 = {**_WOMEN_65, "marital_status": "widowed"}
+
+
+def _projected_in_2025(
+    cell: dict, count: float
+) -> tuple[Frame, DemographicProjection, NestedMargin]:
+    """The banded fixture with marital status, with ``cell`` (a demographic
+    or a marital cell) projected at ``count`` in 2025."""
+    frame, projection = _banded()
+    frame = _with_marital(frame)
+    margin = _marital_margin(frame)
+    if "marital_status" in cell:
+        margin = NestedMargin(
+            projection=_source_counts(margin.projection, cell, {2025: count}),
+            within=margin.within,
+        )
+    else:
+        projection = _source_counts(projection, cell, {2025: count})
+    return frame, projection, margin
+
+
+@pytest.mark.parametrize(
+    "cell, lost",
+    [
+        # A subnormal group target: every cell's share of it is subnormal.
+        (_WOMEN_65, r"marital_status=\w+"),
+        # A subnormal count for one cell: its share, and so its target.
+        (_WIDOWED_65, "marital_status=widowed"),
+    ],
+)
+@pytest.mark.parametrize("method", [ADAM, RAKING])
+def test_a_nested_target_rounded_below_float64s_normal_values_is_refused(
+    method, cell, lost
+) -> None:
+    """r3 verifier: under ``anchor="projection"`` a group target of about
+    1e-310 (or one cell's count of 1e-310) times a supported cell's positive
+    share rounds to a subnormal target or to 0. Adam targeted the cell there
+    silently and raking refused a zero target without naming why. Now the
+    year raises, naming the year, the parent group and the cell."""
+    frame, projection, margin = _projected_in_2025(cell, 1e-310)
+    with pytest.raises(
+        ValueError,
+        match=r"^2025: nested\[0\] cells with a positive share of a positive "
+        r"parent group target get targets of 0 or below float64's smallest "
+        r"normal value \(2\.22507e-308\): age_group=65,is_female=True,"
+        rf"{lost} in parent group age_group=65,is_female=True \(group target ",
+    ):
+        static_aging(
+            frame,
+            base_year=BASE_YEAR,
+            years=(2025,),
+            demographics=projection,
+            nested=(margin,),
+            method=method,
+            anchor="projection",
+        )
+
+
+@pytest.mark.parametrize(
+    "cell, zero",
+    [
+        # A group the projection counts empty: every cell's target is 0.
+        (_WOMEN_65, "population[age_group=65,is_female=True]"),
+        # A cell it counts 0 in a group it does not (as CBO counts nobody
+        # aged 15 to 24 widowed): that cell's share and target are 0.
+        (_WIDOWED_65, "population[age_group=65,is_female=True,marital_status=widowed]"),
+    ],
+)
+@pytest.mark.parametrize("method", [ADAM, RAKING])
+def test_a_zero_group_target_or_share_gives_zero_nested_targets(
+    method, cell, zero
+) -> None:
+    """A zero target is no rounding: the refusal above leaves it alone. Adam
+    targets the cells at 0; raking refuses a zero target on supported
+    records, as it always has, naming the target."""
+    frame, projection, margin = _projected_in_2025(cell, 0.0)
+    common = {
+        "base_year": BASE_YEAR,
+        "years": (2025,),
+        "demographics": projection,
+        "nested": (margin,),
+        "method": method,
+        "anchor": "projection",
+    }
+    if method == RAKING:
+        with pytest.raises(
+            RakingInfeasibleError,
+            match=r"cannot meet a zero target on supported records: " + re.escape(zero),
+        ):
+            static_aging(frame, max_weight_ratio=None, **common)
+        return
+    year = static_aging(frame, epochs=20, **common).year(2025)
+    (nested,) = year.nested_fit
+    group = nested[nested["age_group"].eq(65) & nested["is_female"]]
+    assert np.isfinite(nested["target"]).all()
+    targets = group.set_index("marital_status")["target"]
+    group_target = year.demographic_fit.set_index(["age_group", "is_female"]).loc[
+        (65, True), "target"
+    ]
+    if "marital_status" in cell:
+        # The other cells carry the whole group's target.
+        assert group_target > 0.0
+        assert targets["widowed"] == 0.0
+        assert targets.drop("widowed").sum() == pytest.approx(group_target, rel=1e-12)
+    else:
+        assert group_target == 0.0
+        assert (targets == 0.0).all()
+
+
 @pytest.mark.parametrize("method", [ADAM, RAKING])
 def test_frame_anchor_refuses_a_growth_that_overflows(method) -> None:
     """A subnormal base-year source count overflows the growth to infinity.
@@ -2789,8 +2957,9 @@ def test_frame_anchor_refuses_a_nested_growth_that_overflows(method) -> None:
     # the checks below alone passed on that code too. What the fix changed
     # here is the arithmetic: the old code divided by 1e-310 and multiplied
     # the infinite growth by the cell's zero base count unguarded, and numpy
-    # warned of the overflow and the NaN from static_aging itself. Those
-    # warnings are errors here, so this half fails on the old code.
+    # warned of the overflow and the NaN. Every RuntimeWarning is an error
+    # here, whichever module numpy attributes it to, so this half fails on
+    # the old code even if that arithmetic moves to another module.
     frame, projection = _married_old_women("no_record")
     margin = _split_margin(frame, projection, {"married": 0.6, "widowed": 0.4})
     unheld = NestedMargin(
@@ -2799,12 +2968,7 @@ def test_frame_anchor_refuses_a_nested_growth_that_overflows(method) -> None:
     )
     options = {"epochs": 20} if method == ADAM else {"max_weight_ratio": None}
     with warnings.catch_warnings():
-        warnings.filterwarnings(
-            "error",
-            message="(overflow|invalid value) encountered",
-            category=RuntimeWarning,
-            module=r"microcosm\.calibrate\.static_aging",
-        )
+        warnings.simplefilter("error", RuntimeWarning)
         year = static_aging(
             frame, demographics=projection, nested=(unheld,), **common, **options
         ).year(2025)
@@ -3109,7 +3273,11 @@ def test_cbo_marital_projection_maps_single_to_never_married(tmp_path) -> None:
             r"ages \['old'\] that are not whole numbers written in digits; the "
             r"first is on data row 1\.",
         ),
-        (lambda t: t.assign(number_of_people=-1.0), "negative or non-finite"),
+        (
+            lambda t: t.assign(number_of_people=-1.0),
+            r"count '-1\.0' for \(year, age, sex, marital\) "
+            r"\(2024, '0', 'female', 'single'\)",
+        ),
         # A repeated row would add its persons to the cell twice. Row 10 is
         # 2024, age 1, female, married.
         (
@@ -3253,6 +3421,102 @@ def test_cbo_reader_accepts_whole_number_keys_written_as_decimals(tmp_path) -> N
         age=table["age"].replace("15", "15.0"),
     ).to_csv(path, index=False)
     pd.testing.assert_frame_equal(cbo_population_projection(path).counts, expected)
+
+
+def _with_cbo_count(table: pd.DataFrame, cells: dict) -> pd.DataFrame:
+    """``table`` with each ``(year, age, sex, marital)`` row's count set to
+    its value. The column becomes objects first, so text or a blank can sit
+    among the numbers the CSV then writes."""
+    table = table.copy()
+    table["number_of_people"] = table["number_of_people"].astype(object)
+    for (year, age, sex, marital), value in cells.items():
+        rows = (
+            table["year"].eq(year)
+            & table["age"].eq(age)
+            & table["sex"].eq(sex)
+            & table["marital"].eq(marital)
+        )
+        assert rows.sum() == 1
+        table.loc[rows, "number_of_people"] = value
+    return table
+
+
+def _cbo_count_message(shown: str, key: tuple) -> str:
+    """The refusal's pattern: ``shown`` is a pattern, ``key`` literal."""
+    return (
+        "CBO SS-area population file has "
+        + shown
+        + re.escape(
+            f" for (year, age, sex, marital) {key}; every count a reader sums "
+            "must be a finite, non-negative number"
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "value, shown",
+    [
+        # A float cast refused it with pandas' own error, naming no row.
+        ("12x", r"count '12x'"),
+        # A sum would skip a blank, shrinking its cell. pandas reads NA and
+        # null (among its missing-value markers) as blank too.
+        ("", "a blank count"),
+        ("NA", "a blank count"),
+        ("null", "a blank count"),
+        ("inf", r"count 'inf'"),
+        # Past float64's largest value: pandas keeps the text or reads it as
+        # inf, and either is refused.
+        ("1e400", r"count '(?:1e400|inf)'"),
+        # A sum would let it cancel another row's count in a pooled cell.
+        (-5, r"count '-5\.0'"),
+    ],
+)
+@pytest.mark.parametrize("reader", [cbo_population_projection, cbo_marital_projection])
+def test_cbo_readers_refuse_a_bad_count_naming_its_row(
+    tmp_path, reader, value, shown
+) -> None:
+    path = tmp_path / "ss_area_population_2026-01.csv"
+    table = _cbo_csv(path)
+    # The valid fixture loads, every count of the ages the reader keeps.
+    result = reader(path)
+    marital = reader is cbo_marital_projection
+    projection = result.projection if marital else result
+    lowest = MARITAL_AGE_BANDS[0] if marital else 0
+    kept = table["year"].eq(2025) & table["age"].str.rstrip("+").astype(int).ge(lowest)
+    assert projection.total(2025) == pytest.approx(
+        table.loc[kept, "number_of_people"].sum()
+    )
+    key = (2025, "40", "male", "married")
+    _with_cbo_count(table, {key: value}).to_csv(path, index=False)
+    with pytest.raises(ValueError, match=_cbo_count_message(shown, key)):
+        reader(path)
+
+
+@pytest.mark.parametrize("reader", [cbo_population_projection, cbo_marital_projection])
+def test_cbo_readers_refuse_an_all_boolean_count_column(tmp_path, reader) -> None:
+    """pandas reads a column of True and False as Booleans, which the old
+    float cast read as counts of 1 and 0 without failing."""
+    path = tmp_path / "ss_area_population_2026-01.csv"
+    table = _cbo_csv(path)
+    table.assign(number_of_people=table.index % 2 == 0).to_csv(path, index=False)
+    first = (2024, "0", "female", "single")
+    with pytest.raises(ValueError, match=_cbo_count_message("count 'True'", first)):
+        reader(path)
+
+
+@pytest.mark.parametrize("reader", [cbo_population_projection, cbo_marital_projection])
+def test_cbo_readers_name_the_first_bad_count(tmp_path, reader) -> None:
+    """2024's rows come before 2025's, so its negative count is named first."""
+    path = tmp_path / "ss_area_population_2026-01.csv"
+    table = _cbo_csv(path)
+    bad = {
+        (2025, "40", "male", "married"): "12x",
+        (2024, "99", "female", "divorced"): -1,
+    }
+    _with_cbo_count(table, bad).to_csv(path, index=False)
+    first = (2024, "99", "female", "divorced")
+    with pytest.raises(ValueError, match=_cbo_count_message("count '-1'", first)):
+        reader(path)
 
 
 @pytest.mark.parametrize(

@@ -46,18 +46,22 @@ names the margins, and the bounds are never loosened.
 
 Starting weights that already meet every margin to the tolerance, summed over
 the original matrix, are returned unchanged (every ratio 1, inside any
-bounds) before any scaled problem is formed, so a ``distance_scale`` the
-solver could not use never refuses a start that needs no step.
+bounds). The arguments are checked first (shapes, finite values, the bounds
+themselves), but of the feasibility checks only the one that every margin
+has a supporting record runs before this return: the needed-ratio check,
+whose ``1e-12`` slack is tighter than the tolerance, and the scaled problem
+come after, so neither a bound at 1 nor a ``distance_scale`` the solver
+could not use refuses a start that needs no step.
 
 The solver never trusts its own arithmetic for the answer. A scale that the
 scaled rows, their squares or the starting weights cannot hold in float64 is
 refused before the solve, and so is a margin whose Levenberg-Marquardt
-damping (the sum of its rows' squares times the starting weights) is not
-finite, though each square is. An iterate with a non-finite value stops the
-solve, and a ``NaN`` error never counts as within tolerance. Before
-returning, it recomputes every margin from the original matrix and the
-weights it returns, and every ratio from the original starting weights, and
-raises if any margin or bound is missed.
+damping (the sum of its rows' squares times the current weights) is not
+finite, though each square is, at the start or at any later iterate. An
+iterate with a non-finite value stops the solve, and a ``NaN`` error never
+counts as within tolerance. Before returning, it recomputes every margin
+from the original matrix and the weights it returns, and every ratio from
+the original starting weights, and raises if any margin or bound is missed.
 """
 
 from __future__ import annotations
@@ -376,34 +380,47 @@ def _check_scaled(
 
 
 def _check_damping(
-    damping: np.ndarray, names: Sequence[str] | None, *, scaled: bool
+    damping: np.ndarray,
+    names: Sequence[str] | None,
+    *,
+    scaled: bool,
+    iterate: int = 0,
 ) -> None:
     """Refuse margins whose Levenberg-Marquardt damping is not finite.
 
     Each Newton system is damped by ``mu`` times each margin's
     ``sum_h x_hk ** 2 d_h r_h`` (over the scaled rows and starting weights
-    when ``distance_scale`` is set); ``damping`` is that sum at the start,
-    where every ratio ``r_h`` is 1. The sum can overflow though each square
-    is finite (``x = 1e154`` and ``d = 2`` give ``2e308``). The margin's
-    component of every step is then zero or ``NaN``, the line search finds
-    no descent, and the solve would end in an error that hides the cause
-    (on that example, a false ``RakingInfeasibleError``).
+    when ``distance_scale`` is set); ``damping`` is that sum at the iterate
+    a step is about to be formed from: the start (``iterate`` 0, where every
+    ratio ``r_h`` is 1) or the weights after iteration ``iterate``. The sum
+    can overflow though each square is finite: at the start (``x = 1e154``
+    and ``d = 2`` give ``2e308``), or at a later iterate whose ratios have
+    grown (``x = 1e150``, ``d = 1``: the start's ``1e300`` is finite, but the
+    ratio ``1e10`` a target of ``1e160`` needs takes it to ``1e310``). The
+    margin's component of every step is then zero or ``NaN``, the line search
+    finds no descent, and the solve would end in an error that hides the
+    cause, its linear program's verdict on a numeric failure (on the first
+    example, a false ``RakingInfeasibleError``).
 
     Raises:
-        RakingError: Naming the margins (by name or position).
+        RakingError: Naming the margins (by name or position) and the
+            iterate.
     """
     bad = np.flatnonzero(~np.isfinite(damping))
     if bad.size:
         rows = (
-            "scaled rows x / c and starting weights c d"
-            if scaled
-            else "rows and starting weights"
+            "scaled rows x / c and weights c d r" if scaled else "rows and weights d r"
+        )
+        where = (
+            "at the starting weights"
+            if iterate == 0
+            else f"at the weights after iteration {iterate}"
         )
         shown = [_label(names, j) for j in bad]
         raise RakingError(
             "The Levenberg-Marquardt damping, each margin's sum of squared row "
-            f"entries times starting weights (over the {rows}), is not finite "
-            f"in float64 for {_listed(shown)}, so no step could move their "
+            f"entries times weights (over the {rows}), is not finite in float64 "
+            f"for {_listed(shown)} {where}, so no step could move their "
             "multipliers. Rescale the matrix or the starting weights."
         )
 
@@ -558,21 +575,24 @@ def bounded_raking(
         ``tolerance``, checked over the original matrix, with every ratio to
         a positive starting weight inside ``[lower, upper]``. When the
         starting weights already meet every margin so, they are returned
-        unchanged with no iteration, before ``distance_scale`` is applied or
-        checked.
+        unchanged with no iteration, after the argument checks and, of the
+        feasibility checks, only the supporting-record one: before the
+        needed-ratio check and before ``distance_scale`` is applied to the
+        matrix or its float64 limits checked.
 
     Raises:
         RakingError: If ``distance_scale`` makes a scaled row ``x / c``, its
             square ``(x / c) ** 2`` (which the damping sums) or a scaled
             starting weight ``c * d`` non-finite, a positive entry of
             ``x / c`` zero, or ``c * d`` zero; or if a margin's damping, the
-            sum of its rows' squares times the starting weights (scaled or
-            not), is not finite.
+            sum of its rows' squares times the current weights (scaled or
+            not), is not finite at the start or at any later iterate.
         RakingInfeasibleError: If no weights within the bounds meet the
             margins: a margin has no supporting record, a margin alone needs
-            a ratio outside the bounds, or (after the solver stops) a linear
-            program finds the margins jointly infeasible. Also if a returned
-            weight's ratio to its starting weight leaves the bounds.
+            a ratio outside the bounds (checked only when the start misses a
+            margin), or (after the solver stops) a linear program finds the
+            margins jointly infeasible. Also if a returned weight's ratio to
+            its starting weight leaves the bounds.
         RakingConvergenceError: If the margins are not proven infeasible but
             the solver stopped first: at ``max_iterations``, when the line
             search stalls, when an iterate turns non-finite, or when the
@@ -623,28 +643,14 @@ def bounded_raking(
             "These margins have no record with a positive starting weight, so "
             f"no weights can meet them: {_listed(unsupported)}."
         )
-    needed = targets / support
-    slack = 1e-12
-    outside = [
-        f"{_label(names, j)} needs ratio {needed[j]:.6g}"
-        for j in np.flatnonzero(
-            (needed < lower * (1.0 - slack)) | (needed > upper * (1.0 + slack))
-        )
-    ]
-    if outside:
-        raise RakingInfeasibleError(
-            f"No weights with ratios in [{lower:g}, {upper:g}] meet these margins, "
-            "each of which alone needs its records' average ratio outside the "
-            f"bounds: {_listed(outside)}. Widen the bounds or pool the cells; "
-            "raking never loosens them."
-        )
-
     # A start that already meets every margin, summed over the original
-    # matrix, needs no step. Return it before the scaled problem is formed,
-    # whose float64 limits would otherwise refuse a scale the solve never
-    # uses. Every ratio is 1, which _check_bounds keeps inside [L, U]. On an
-    # unscaled call this is the result the solver would return: the same
-    # weights, sums and checks, with no iteration.
+    # matrix, needs no step. Return it before the needed-ratio check, whose
+    # 1e-12 slack is tighter than the tolerance (a bound at 1 would refuse a
+    # margin the start meets within tolerance), and before the scaled problem
+    # is formed, whose float64 limits would otherwise refuse a scale the
+    # solve never uses. Every ratio is 1, which _check_bounds keeps inside
+    # [L, U]. On an unscaled call this is the result the solver would return:
+    # the same weights, sums and checks, with no iteration.
     weights = np.zeros(n)
     weights[active] = base_active
     estimates = csr.T @ weights
@@ -662,6 +668,22 @@ def bounded_raking(
             lower=lower,
             upper=upper,
             tolerance=tolerance,
+        )
+
+    needed = targets / support
+    slack = 1e-12
+    outside = [
+        f"{_label(names, j)} needs ratio {needed[j]:.6g}"
+        for j in np.flatnonzero(
+            (needed < lower * (1.0 - slack)) | (needed > upper * (1.0 + slack))
+        )
+    ]
+    if outside:
+        raise RakingInfeasibleError(
+            f"No weights with ratios in [{lower:g}, {upper:g}] meet these margins, "
+            "each of which alone needs its records' average ratio outside the "
+            f"bounds: {_listed(outside)}. Widen the bounds or pool the cells; "
+            "raking never loosens them."
         )
 
     starting = base_active
@@ -691,24 +713,26 @@ def bounded_raking(
     broken = _non_finite(margin_estimates=estimates)
     if broken is not None:
         stop = f"the starting weights gave non-finite {broken}"
-    elif not (error <= tolerance):
-        # The first step's damping, checked before any step is tried.
-        _check_damping(
-            dual.squared_transpose @ (base_active * ratio),
-            names,
-            scaled=distance_scale is not None,
-        )
     # A NaN error is never within tolerance: every test reads
     # ``not (error <= tolerance)``, never ``error > tolerance``.
     while stop is None and not (error <= tolerance) and iterations < max_iterations:
         iterations += 1
+        # The damping at the current iterate, checked before any step is
+        # formed from it: at the start (iteration 1) and at every later
+        # iterate, whose grown ratios can overflow it though the start's
+        # did not.
+        damping = dual.squared_transpose @ (base_active * ratio)
+        _check_damping(
+            damping,
+            names,
+            scaled=distance_scale is not None,
+            iterate=iterations - 1,
+        )
         gradient = estimates - targets
         hessian = (
             dual.transpose @ matrix_active.multiply((base_active * curvature)[:, None])
         ).toarray()
-        scale = np.maximum(
-            dual.squared_transpose @ (base_active * ratio), np.finfo(float).tiny
-        )
+        scale = np.maximum(damping, np.finfo(float).tiny)
         accepted = False
         while mu <= _MU_MAX:
             system = hessian + np.diag(mu * scale)
