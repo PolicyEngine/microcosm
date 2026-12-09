@@ -41,7 +41,10 @@ chain and every other draw are unchanged.
 - **The ACA anchor** (ruled 25 Nov 2026, "Yes, with thinning"). The stage
   writes the ACA manifest stage's own anchor column,
   ``reported_has_subsidized_marketplace_health_coverage_at_interview`` (read
-  from the manifest's ``reported_true_anchor``), on the ACS rows: True where
+  from the ``reported_true_anchor`` of the manifest's assignment of
+  ``takes_up_aca_if_eligible``; the unsubsidized assignment's anchor, new
+  with policyengine-us 2.180.7 in microcosm#1985, is not staged), on the
+  ACS rows: True where
   ``HINS2 == 1`` and HIMRKS is 1, allocated values included; False on every
   other ACS row. Donor rows are not written: the donor reads no subsidized
   item (``NOW_MRKS`` is unread), and the national tool reads the absent
@@ -153,15 +156,20 @@ _NOT_USED: Mapping[str, str] = {
 #: The US manifest stage whose own anchor column the stage writes.
 _ACA_STAGE = "aca_marketplace_inputs"
 _ANCHOR_PARAMETER = "reported_true_anchor"
+#: The output of the assignment whose anchor the stage writes: subsidized
+#: take-up. From policyengine-us 2.180.7 the manifest stage also assigns
+#: unsubsidized take-up on its own anchor (microcosm#1985), which no ACS
+#: item stages (HIMRKS code 2 is read by no rule).
+_ANCHOR_OUTPUT = "takes_up_aca_if_eligible"
 
 
 @cache
 def acs_local_aca_reported_true_anchor() -> str:
-    """The ACA manifest stage's own anchor column, from the US manifest.
+    """The ACA manifest stage's subsidized take-up anchor, from the US manifest.
 
     Raises:
-        ValueError: If the manifest has no ACA stage or not exactly one
-            anchor column.
+        ValueError: If the manifest has no ACA stage, or not exactly one
+            assignment of ``takes_up_aca_if_eligible`` with an anchor column.
     """
 
     stage = (
@@ -174,17 +182,29 @@ def acs_local_aca_reported_true_anchor() -> str:
             f"The US source manifest declares no {_ACA_STAGE!r} stage "
             f"({ACS_LOCAL_COVERAGE_ANCHORS_ISSUE})."
         )
-    anchors = {
+    return _aca_take_up_anchor(stage)
+
+
+def _aca_take_up_anchor(stage: Any) -> str:
+    """The anchor of the stage's one assignment of ``takes_up_aca_if_eligible``.
+
+    Only that assignment's anchor counts: the stage's other anchors (the
+    unsubsidized one) belong to steps this lane does not stage.
+    """
+
+    anchors = [
         str(operation.parameters[_ANCHOR_PARAMETER])
         for operation in stage.operations
         if _ANCHOR_PARAMETER in operation.parameters
-    }
+        and operation.parameters.get("output") == _ANCHOR_OUTPUT
+    ]
     if len(anchors) != 1:
         raise ValueError(
-            f"The {_ACA_STAGE!r} stage must declare one {_ANCHOR_PARAMETER}, "
-            f"got {sorted(anchors)} ({ACS_LOCAL_COVERAGE_ANCHORS_ISSUE})."
+            f"The {_ACA_STAGE!r} stage must declare one {_ANCHOR_PARAMETER} "
+            f"for {_ANCHOR_OUTPUT}, got {sorted(anchors)} "
+            f"({ACS_LOCAL_COVERAGE_ANCHORS_ISSUE})."
         )
-    return anchors.pop()
+    return anchors[0]
 
 
 def _flags(values: pd.Series, column: str) -> np.ndarray:

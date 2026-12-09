@@ -3093,7 +3093,10 @@ def _with_prepass_pending_defaults(view, system) -> dict[str, int]:
     gave them before their stage existed (for ACA take-up, ``True`` and a
     ratio of ``1.0``), and the stage fills them before materialize's engine
     pass, whose fill refuses a null there. Returns the cells read so, by
-    column.
+    column. From policyengine-us 2.180.7 Medicaid's adult-group
+    child-coverage test reads takes_up_aca_if_eligible, so both pre-passes
+    see these ACS cells at True before the ACA stage assigns them
+    (microcosm#1985).
     """
 
     read: dict[str, int] = {}
@@ -7134,7 +7137,19 @@ def finalize_reviewed_limitations(
                 "reads the employer coverage staging writes from ACS HINS1 "
                 "and the direct-purchase flags it bounds with HINS2 (reviewed "
                 "limitation acs_local_staged_inputs), and the targets bind "
-                "the pre-calibration frame."
+                "the pre-calibration frame. From policyengine-us 2.180.7 "
+                "(microcosm#1985) the stage's unsubsidized take-up and "
+                "Option E1 price-response steps run on the donor only; ACS "
+                "tax units keep takes_up_unsubsidized_aca_marketplace at the "
+                "engine default and aca_take_up_draw at -1.0 (no price "
+                "response), both registered fills. Medicaid's adult-group "
+                "child-coverage test reads takes_up_aca_if_eligible from "
+                "2.180.7, so the SSI and Medicaid pre-pass and this stage's "
+                "own pre-pass both read the ACS cells at True before the "
+                "stage assigns them, while the final pass reads the assigned "
+                "flag; a parent whose child's only listed coverage is "
+                "Marketplace enrollment can count as adult-group eligible in "
+                "the pre-pass but not in the final pass (unmeasured)."
             ),
             "treatment": (
                 "Graded by acs_local_aca_take_up_signal at materialize, "

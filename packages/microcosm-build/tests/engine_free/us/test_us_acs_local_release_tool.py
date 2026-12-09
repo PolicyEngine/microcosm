@@ -984,7 +984,7 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
         f"{len(register_entries)} entries",
         f"policyengine-us {_REVIEWED_ENGINE}",
         "spm_unit.spm_unit_energy_subsidy (liheap)",
-        "household.household_vehicles_owned (general_assistance)",
+        "household.household_vehicles_owned (general_assistance, snap)",
     ):
         assert fragment in register["reason"], fragment
     assert "acs_local_reviewed_fill_consumers" in register["treatment"]
@@ -7887,12 +7887,14 @@ def test_do_finalize_grades_the_registered_fills_of_both_engine_passes(
         "mixed"
     )
     # Group-quarters residents who pay for shelter lose SNAP's shelter
-    # deduction at 0 rent (microcosm#1071 review); weeks unemployed, the
-    # earlier example here, left the register when staging began to draw them
-    # (microcosm#1720).
+    # deduction at 0 rent (microcosm#1071 review), but from policyengine-us
+    # 2.180.7 SNAP counts county general relief and Illinois AABD, whose
+    # shelter allowance reads the rent, so SNAP is mixed (microcosm#1985);
+    # weeks unemployed, the earlier example here, left the register when
+    # staging began to draw them (microcosm#1720).
     known = detail["known_bias"]["person.pre_subsidy_rent"]
     assert (known["snap"], known["medicaid"], known["aca_ptc"]) == (
-        "understates",
+        "mixed",
         "understates",
         "mixed",
     )
@@ -8030,8 +8032,11 @@ def test_package_ships_the_register_and_records_its_digest(tmp_path, monkeypatch
     assert record["sha256"] == reviewed_fill_register_sha256(document)
     assert record["entries"] == len(document["entries"])
     assert record["reviewed_against"] == {"policyengine_us": _REVIEWED_ENGINE}
+    # From policyengine-us 2.180.7 SNAP counts county general relief, so the
+    # owned count reaches SNAP through general assistance too (microcosm#1985).
     assert record["known_bias"]["household.household_vehicles_owned"] == [
-        "general_assistance"
+        "general_assistance",
+        "snap",
     ]
     gate = json.loads((release_dir / "gate_summary.json").read_text())["gates"][
         "acs_local_reviewed_fill_consumers"
@@ -8041,7 +8046,10 @@ def test_package_ships_the_register_and_records_its_digest(tmp_path, monkeypatch
     assert gate["artifact_sha256"] == result["root_artifact"]["sha256"]
     assert gate["detail"]["register_sha256"] == record["sha256"]
     assert gate["detail"]["known_bias"] == {
-        "household.household_vehicles_owned": {"general_assistance": "overstates"}
+        "household.household_vehicles_owned": {
+            "general_assistance": "overstates",
+            "snap": "understates",
+        }
     }
 
 
