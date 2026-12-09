@@ -290,7 +290,9 @@ def _calibration_hash(kernel: KernelBase, *modules: object) -> str:
 
     Every solve kernel computes through the frame it rebuilds on
     national_frame's schema, the targets' hierarchy and monetary checks in
-    microcosm.calibrate and the canonical encoding of its artifacts. The size
+    microcosm.calibrate, the compiler ``calibrate`` calls for target rows
+    stored before calibration (microcosm.calibrate.stored_rows) and the
+    canonical encoding of its artifacts. The size
     search and refit add what :func:`_size_solve_modules` names, which the
     dense solve and the other kernels sharing this hash do not compute
     through (microcosm#931). test_uk_graph derives each kernel's set.
@@ -298,6 +300,7 @@ def _calibration_hash(kernel: KernelBase, *modules: object) -> str:
 
     import microcosm.calibrate.hierarchy as calibrate_hierarchy
     import microcosm.calibrate.monetary_binding as monetary_binding
+    import microcosm.calibrate.stored_rows as calibrate_stored_rows
     from microcosm.frame import table_copies as frame_table_copies
 
     from . import national_frame
@@ -320,6 +323,7 @@ def _calibration_hash(kernel: KernelBase, *modules: object) -> str:
                     national_frame,
                     calibrate_hierarchy,
                     monetary_binding,
+                    calibrate_stored_rows,
                     canonical_json,
                     *modules,
                     dependencies=kernel.capabilities.dependencies,

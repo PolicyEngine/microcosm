@@ -384,6 +384,8 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # microcosm#1883's two exact-k target-set inputs move it again.
             # microcosm#1943's per-batch premium function in
             # other_health_insurance moves it again through the seed protocol.
+            # Calibration from stored target rows (target_rows on the
+            # calibrate kernel's entries) moves it again.
             # microcosm#1893's lock move to scikit-learn 1.9.1 moves it again
             # through the seed protocol: each QRF seed site's rng_version names
             # the installed scikit-learn.

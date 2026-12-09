@@ -447,6 +447,9 @@ EXPECTED_HASHES = {
     # than its cap, by which rows the leaf keeps (zillow/quantile-forest#181).
     # The QRF draw filling its grid from a forest trained on a single value, in
     # place of querying it, moves both again: the draws are byte-identical.
+    # Calibration from stored target rows, a target_rows argument on solve's
+    # entries, moves both again: solve's attested bytes change; without the
+    # argument no solve changes, and no draw does.
     "seed_map": "b616ea7f1292559723dd6fd85592395cd7a0a8a608889c7d6fac1a84f8bdf8aa",
     "seed_protocol": "6bab686b5746d231e2b497f5b92e3ab951a154b4cb94a430536954bff55ff97e",
     "source_manifest": "e37a05791d20a03a337f55a967da9ffbe85b283ee4da282b1f010f4c7f553b47",

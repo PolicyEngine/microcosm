@@ -55,7 +55,7 @@ Agent sessions on Max's build Mac read `HF_TOKEN` with
    reckoner changes listed in
    `packages/microcosm-build/src/microcosm/build/uk/hmrc_ready_reckoner_reforms.json`,
    each simulated on the candidate in the pinned policyengine-uk, written to
-   `national/reform_validation.json` beside HMRC's figures for 2026-27; run
+   `build/reform_validation.json` beside HMRC's figures for 2026-27; run
    again only when that file is missing, incomplete, scored on another
    candidate or for another release. It loads the national file once, into
    one current-law simulation, and scores each reform, one after another, on
@@ -63,17 +63,19 @@ Agent sessions on Max's build Mac read `HF_TOKEN` with
    dropped. policyengine-uk keeps a copy of the file's arrays in a
    current-law simulation, so while a reform is scored the step holds three
    copies of them, one more than scoring
-8. certify (before any check runs, the certifier checks the spine's geography
-   binding, recomputes its area definition from the three conditioned
-   supports the spine read, holds its recorded resource and stage artifact
-   pins to the checkout's package, and refuses a reform validation that is
-   missing, incomplete or for another candidate or release)
+8. certify: `tools/certify_build.py` on the build folder certifies the build
+   and then assembles the release directory, which carries
+   `reform_validation.json` for publication to hand to the collector for the
+   dashboard (before any check runs, the certifier checks the spine's
+   geography binding, recomputes its area definition from the three
+   conditioned supports the spine read, holds its recorded resource and
+   stage artifact pins to the checkout's package, and refuses a reform
+   validation that is missing, incomplete or for another candidate or
+   release)
 9. stage-1 comparison, against the reference (`--previous-h5` names another
    file)
-10. assemble (the release carries `reform_validation.json`, which publication
-    hands to the collector for the dashboard)
-11. publish preflight
-12. publish (with `--publish`)
+10. publish preflight
+11. publish (with `--publish`)
 
 The national step refuses to build until the degenerate-surface register's
 reviewed exclusion of `household.atomic_area_basis` applies on the national
@@ -90,12 +92,30 @@ Nothing is overwritten:
   deletes a spine's sidecars when it starts, including a gate-blocked
   attempt's report, so a retry needs `--retry-spine`, which moves the
   whole attempt to `spine.failed-<time>` first.
-- An unfinished national run is moved aside only with `--retry-national`.
+- An unfinished national run (`artifacts/`, `build/` and `build_record.json`)
+  is moved aside, into `national.failed-<time>/`, only with `--retry-national`.
 - A score receipt, a reform validation, a certification or a stage-1
   comparison that is redone keeps the earlier one as
-  `<name>.superseded-<time>`. A certification is redone when the reform
-  validation it checked has been redone since.
-- An existing release directory is never re-assembled.
+  `<name>.superseded-<time>`.
+- An existing release directory is never re-assembled. If
+  `--re-resolve-reference` moves the reference, or the reform validation is
+  redone, after the release directory was assembled, the certify step stops:
+  move the release directory, `assemble_summary.json` and the calibration
+  weights aside, then run again.
+  `tools/certify_build.py` also refuses calibration weights left in
+  `artifacts/` before it certifies anything.
+- The certify step certifies and assembles in one command. If the assembly
+  refuses a build that certification passed, the next run repeats the whole
+  UK certification, which adds another certification row to the Logbook and
+  keeps the earlier record as `<name>.superseded-<time>`.
+- A build folder made at an earlier commit is never resumed, because the
+  runner names each build's folder after the checkout's commit.
+  `tools/certify_build.py` refuses a folder in the layout from before it
+  (the dataset and its reports in `national/`). Upload still accepts the
+  record the old UK certifier wrote at schema 4 (microcosm#1875), so such a
+  build can be certified with the tools of a commit from #1875 until
+  `tools/certify_build.py` replaced them; a build whose record is older must
+  be built again.
 
 Other subcommands:
 
@@ -112,8 +132,10 @@ derive from licensed data:
 | `inputs/` | shared verified inputs |
 | `cuts/<label>-<sha9>/reference/` | the build the cut compares with: its dataset, its record (`reference.json`) and the evidence the gates read from it |
 | `cuts/<label>-<sha9>/spine/` | the spine |
-| `cuts/<label>-<sha9>/national/` | the calibration run |
-| `cuts/<label>-<sha9>/release/` | the assembled release |
+| `cuts/<label>-<sha9>/build_record.json` | the national calibration's build record |
+| `cuts/<label>-<sha9>/artifacts/` | the national dataset, and the calibration weights the assembly writes beside it |
+| `cuts/<label>-<sha9>/build/` | every other file the national calibration writes, and the certification's outputs |
+| `cuts/<label>-<sha9>/releases/microcosm-uk-2024-25-national/` | the assembled release |
 | `cuts/<label>-<sha9>/logs/` | one log per step |
 | `cuts/<label>-<sha9>/cut_receipt.json` | commit, engine, input pins, step timings, build |
 
@@ -282,7 +304,7 @@ national line, as `releases.json` in `policyengine/populace-uk-private` names
 it (microcosm#1095). Until then every cut compared with the enhanced FRS.
 
 The `reference` step resolves that build once per cut. It refuses a build
-that is withdrawn or whose `release_certification.json` is not shippable,
+that is withdrawn or whose `release_certification.json` does not certify it,
 certifies another release or names another file. It reads the certification
 by those fields only and ignores any signature fields, so builds published
 while certifications still carried a signature remain usable as references.
@@ -359,14 +381,15 @@ No step signs anything or needs a key. The check reports
 `release_certification.json` are tied to the build by SHA-256 digests:
 
 - the certification records each part report's SHA-256
-  (`parts.<name>.sha256`), the score receipt's (`score_receipt.sha256`) and
-  the reform validation's (`reform_validation.sha256`);
+  (`checks.<name>.sha256`), the score receipt's
+  (`comparison.report.sha256`) and the reform validation's
+  (`reform_validation.sha256`), by file name, with no path;
 - the release manifest lists `release_certification.json`, the three part
   reports, `score_vs_reference.json` and `reform_validation.json` with their
   SHA-256 digests, and the
   release contract refuses a national release whose manifest omits one;
 - at upload the release contract compares each listed local file's bytes
-  with its digest, and the certification's `candidate.sha256` with the
+  with its digest, and the certification's `dataset.sha256` with the
   SHA-256 the release manifest records for its national dataset
   (`default_datasets.national`).
 
@@ -374,9 +397,11 @@ So anyone can resume a build that someone else started.
 
 Builds published while reports and certifications still carried an
 HMAC-SHA256 signature keep it, and stay usable as references. A build
-finished then but not yet uploaded must be built again. Upload accepts only
-national certifications of schema 4, and the certifier writes one only from
-check reports of attestation schema 7. A dense release's check report must
+finished then but not yet uploaded must be built again. The certifier writes
+the record every certified national build carries, of kind
+`microcosm_release_certification`, only from check reports of attestation
+schema 7; upload still accepts a national certification of the earlier kind,
+`uk_release_certification`, at schema 4 only. A dense release's check report must
 itself be of attestation schema 7. Neither schema carries a signature.
 
 The digests show that the files are the ones the build wrote and the

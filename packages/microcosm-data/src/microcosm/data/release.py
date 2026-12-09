@@ -23,7 +23,12 @@ for either, unless given the same override, and gets the data checks too. A
 US national or evidence calibration build without that record is refused for
 a missing reform validation too, as certification refuses it. A
 compatibility recertification, which carries its published parent's files,
-is not refused for them. Nothing here
+is not refused for them. For a build whose certification record
+(``release_certification.json``) certifies it but whose build manifest
+records no checks (a US certification its final checks refused),
+:func:`complete_build_checks_at_upload` runs those checks before the files
+are listed and records them, with every override certification and upload
+were given, so the published build manifest lists them all. Nothing here
 writes to the Hub. No command publishes a release that
 ``publishes_to_build_folder`` does not name: the June 2023 UK release and
 ``populace-uk-<year>-<tier>-k<N>`` releases take no new builds, and a new
@@ -54,6 +59,7 @@ from pathlib import Path
 from microcosm.data.build_checks import (
     ALLOW_INCOMPLETE_REFORM_VALIDATION,
     ALLOW_MISSING_STAGING,
+    complete_build_checks,
     recorded_build_checks,
     reform_validation_failure,
     staging_failure,
@@ -74,6 +80,10 @@ from microcosm.data.contract import (
     validate_evidence_release_dir,
     validate_release_dir,
 )
+from microcosm.data.release_certification import (
+    RELEASE_CERTIFICATION_FILENAME,
+    RELEASE_CERTIFICATION_KIND,
+)
 
 __all__ = [
     "BUILD_FOLDER_PUBLICATION_COMMAND",
@@ -82,6 +92,7 @@ __all__ = [
     "TAGGED_RELEASE_ADVICE",
     "UNREGISTERED_UK_LOCAL_RELEASE_ADVICE",
     "build_folder_identity",
+    "complete_build_checks_at_upload",
     "prepare_build_folder_release",
     "missing_on_hub",
     "not_a_build_folder_release_reason",
@@ -416,7 +427,10 @@ def publication_refusal(
     calibration and is not. Each override lifts one of those refusals, so
     such a build publishes without being certified or scored again; for a
     build whose checks upload does not run, an override would lift nothing
-    and is refused.
+    and is refused. A record of the build checks that an earlier run of
+    upload wrote (:func:`complete_build_checks_at_upload`, before a hand-over
+    that then failed) lists the overrides that run was given, so a retry may
+    be given them again.
 
     Raises:
         ValueError: If the record of the build's own checks is malformed.
@@ -437,7 +451,19 @@ def publication_refusal(
         if given
     ]
     checked_by = None
-    if recorded_build_checks(release_dir) is not None:
+    build_checks = recorded_build_checks(release_dir)
+    if build_checks is not None and (
+        build_checks["command"] == BUILD_FOLDER_PUBLICATION_COMMAND
+    ):
+        overrides = [
+            option for option in overrides if option not in build_checks["overrides"]
+        ]
+        checked_by = (
+            f"an earlier run of {BUILD_FOLDER_PUBLICATION_COMMAND} ran this "
+            "build's checks and recorded the overrides it was given "
+            "(build_checks in build_manifest.json)"
+        )
+    elif build_checks is not None:
         checked_by = (
             "this build's own checks ran when it finished and recorded their "
             "overrides (build_checks in build_manifest.json)"
@@ -465,10 +491,7 @@ def publication_refusal(
         # validation.
         failures.append(
             reform_validation_failure(
-                release_dir,
-                required=Path(release_dir).name
-                in (US_NATIONAL_RELEASE_ID, US_EVIDENCE_RELEASE_ID)
-                and _calibration_release(Path(release_dir)),
+                release_dir, required=_reform_validation_required(release_dir)
             )
         )
     if not allow_missing_staging:
@@ -477,6 +500,114 @@ def publication_refusal(
     if failure is None:
         return None
     return f"refusing to publish: {failure}"
+
+
+def _reform_validation_required(release_dir: Path) -> bool:
+    """Whether a build must carry ``reform_validation.json``: a calibration
+    build of the US national or evidence release, as US certification
+    requires. A source enrichment published into the national release
+    carries its parent's calibration and never runs a reform validation."""
+
+    return Path(release_dir).name in (
+        US_NATIONAL_RELEASE_ID,
+        US_EVIDENCE_RELEASE_ID,
+    ) and _calibration_release(Path(release_dir))
+
+
+def _certification_record_overrides(release_dir: Path, build: str) -> list[str] | None:
+    """The overrides the build's own certification record lists, or None.
+
+    None unless ``release_certification.json`` reads as a record of the
+    shared kind that names ``build``: an older build has none or one of an
+    older kind, and an annual build carries its base build's. Overrides
+    that are not a list of strings count as none here; the release contract
+    refuses such a record.
+    """
+
+    path = release_dir / RELEASE_CERTIFICATION_FILENAME
+    if not path.is_file():
+        return None
+    try:
+        record = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    if (
+        not isinstance(record, Mapping)
+        or record.get("kind") != RELEASE_CERTIFICATION_KIND
+        or record.get("build") != build
+    ):
+        return None
+    overrides = record.get("overrides")
+    if not isinstance(overrides, list) or not all(
+        isinstance(override, str) for override in overrides
+    ):
+        return []
+    return list(overrides)
+
+
+def complete_build_checks_at_upload(
+    release_dir: Path | str,
+    *,
+    artifact_root: Path | str | None = None,
+    allow_incomplete_reform_validation: bool = False,
+    allow_missing_staging: bool = False,
+) -> bool:
+    """Run and record the build checks a certification left to upload.
+
+    US certification writes ``release_certification.json`` before its final
+    build checks run. When they refuse the scored build, both manifests stay
+    without the record of those checks, and upload publishes the build once
+    the fault is fixed or an override given. For a build whose own
+    certification record names it and whose build manifest records no
+    checks, this runs the build checks
+    (:func:`~microcosm.data.build_checks.complete_build_checks`) as
+    certification ran them: the evidence contract for a build of the
+    evidence release, a required reform validation for a US national or
+    evidence calibration build, and each override given here. Their record
+    names ``microcosm-publish-release-build`` as the command and lists the
+    overrides given here with those the certification record lists, so the
+    build manifest that upload publishes lists every override the build was
+    given. Upload calls it before it lists the build's files, whose SHA-256
+    values then include the changed build manifest; the preflight does not.
+
+    Returns:
+        True if it recorded the checks; False for any other build, which it
+        leaves as it is: one certified before the record existed, one that
+        carries another build's record (an annual build carries its base
+        build's), and one whose checks already ran and recorded themselves.
+
+    Raises:
+        ReleaseContractError: If a check refuses the build; nothing is
+            recorded then.
+        ValueError: If the directory is not a build-folder release, or the
+            record of the build checks is malformed.
+    """
+
+    release_dir = Path(release_dir)
+    if not (release_dir / RELEASE_CERTIFICATION_FILENAME).is_file():
+        return False
+    _, release, build = build_folder_identity(release_dir)
+    certification_overrides = _certification_record_overrides(release_dir, build)
+    if (
+        certification_overrides is None
+        or recorded_build_checks(release_dir) is not None
+    ):
+        return False
+    complete_build_checks(
+        release_dir,
+        command=BUILD_FOLDER_PUBLICATION_COMMAND,
+        artifact_root=artifact_root,
+        evidence_release=release == US_EVIDENCE_RELEASE_ID,
+        require_reform_validation=_reform_validation_required(release_dir),
+        allow_incomplete_reform_validation=allow_incomplete_reform_validation,
+        allow_missing_staging=allow_missing_staging,
+        earlier_overrides=[
+            override
+            for override in certification_overrides
+            if override in (ALLOW_INCOMPLETE_REFORM_VALIDATION, ALLOW_MISSING_STAGING)
+        ],
+    )
+    return True
 
 
 def missing_on_hub(error: BaseException) -> bool:

@@ -61,7 +61,7 @@ US_COMPARISON_RELEASE_ID = US_NATIONAL_RELEASE_ID
 #: ``<stem>.json`` and ``<stem>.md``.
 US_CERTIFICATION_COMPARISON_STEM = "us_certification_comparison"
 #: The scorecard certification copies into the release directory; the release
-#: manifest declares it, and both manifests' certification block names it.
+#: manifest declares it, and the certification record's ``comparison`` names it.
 US_CERTIFICATION_COMPARISON_FILE = f"{US_CERTIFICATION_COMPARISON_STEM}.json"
 #: Where, under the build's ``--out``, the scorecard is kept between runs.
 US_CERTIFICATION_COMPARISON_DIRECTORY = "certification_comparison"
@@ -97,7 +97,8 @@ class USComparisonBuild:
             )
 
     def record(self) -> dict[str, Any]:
-        """The build as the certification block records it."""
+        """The build as the certification record's ``comparison.reference``
+        records it."""
 
         return {
             "release": self.release,
@@ -329,8 +330,8 @@ def reusable_scorecard(
 
 
 def comparison_summary(payload: Mapping[str, Any]) -> dict[str, Any]:
-    """The scorecard's verdict-free comparison, as the certification block
-    records it: each build's weighted loss on the registry and how many
+    """The scorecard's verdict-free comparison, as certification summarizes
+    it: each build's weighted loss on the registry and how many
     targets each fits more closely. The incumbent is the comparison build,
     the candidate the build being certified."""
 

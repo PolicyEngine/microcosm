@@ -54,6 +54,8 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # values in place of the full target-set hash) move it again.
     # microcosm#1943's per-batch premium function in other_health_insurance,
     # for the input runs' worker pool, moves it again through the seed protocol.
+    # Calibration from stored target rows (the target_rows argument of
+    # microcosm.calibrate.solve's entries) moves it again.
     # microcosm#1893's lock move to scikit-learn 1.9.1 moves it again through
     # the seed protocol: each QRF seed site's rng_version names the installed
     # scikit-learn.
