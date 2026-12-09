@@ -1933,7 +1933,9 @@ def test_target_registry_is_identical_across_artifact_record_counts() -> None:
     # (disabled for ACS local, which excludes cms_aca); both are independent
     # of artifact scale. county_facts are the rows of the pinned county facts
     # file, which only a county run passes (microcosm#1760); they are the same
-    # at every scale.
+    # at every scale. population_ladder is the PUMA ladder's populations,
+    # which a local run passes (microcosm#1760, decision 4); the ladder is the
+    # same at every scale too.
     assert set(inspect.signature(compile_us_fiscal_target_registry).parameters) == {
         "facts",
         "target_period",
@@ -1943,6 +1945,7 @@ def test_target_registry_is_identical_across_artifact_record_counts() -> None:
         "student_loan_targets",
         "supersede_stale_soi_ptc_with_cms_aca",
         "county_facts",
+        "population_ladder",
     }
 
 

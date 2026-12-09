@@ -4,7 +4,7 @@ This implements microcosm#922 item 1: an optional county rung on the US
 ACS local release line. County logic lives in
 `tools/us_acs_local_county_surface.py`; the release driver and district helper
 only call its hooks. The production surface (`--geographies state,cd,county
---soi-mode state_county`) trains on ladder population, public IRS SOI county
+--soi-mode state_county`) trains on county population, public IRS SOI county
 shares and ACS county households, scores four held-out ACS county families,
 gives every county a reliability grade, and moves a few same-PUMA households
 into any county the staging frame leaves empty.
@@ -19,15 +19,18 @@ SOI shares and the county households are compiled targets. A `state_county`
 run passes the county facts to the target compile, which makes those rows
 in its one call over the SOI levels, before the mode selects its targets.
 The compile divides a state row before aging, so the county values moved in
-the last bits. The tool gives the county rows their matrix rows after the
-engine pass, and the county population pass still runs in the tool. See
+the last bits. Since decision 4 of microcosm#1760 the county population rows
+are compiled targets too: the run passes the PUMA ladder to the compile,
+and each county row is the ladder's share of its state's Census total. The
+tool gives the county rows their matrix rows after the engine pass. See
 [US target nesting](us-target-nesting.md), "The county tier in the one
-call".
+call" and "The population tier in the one call".
 
 ## Plan and invariants
 
-- Population measures are household size times county membership. County
-  ladder populations are normalized within each state to its state target.
+- Population measures are household size times county membership. The
+  ladder's county populations give only shares: the compile divides each
+  state's Census PEP total by them.
 - County SOI targets use within-state county fact shares of an already
   materialized state concept. County measures split that state's stored sparse
   row, so they require no additional rules-engine columns.
@@ -70,13 +73,15 @@ The county column is configurable with `--county-column`; its default is
 `county_fips`. Household codes must be integer five-digit county FIPS and must
 agree with each household's `state_fips`.
 
-The population measure is `household_size * 1[county]`. County targets aggregate
-the ladder's `county_overlap_population` by `county_overlap_county`, then scale
-each state's counties to that state's PUMA population total: each county takes
-its overlap population times the state total over the sum of its state's
-overlap populations (the shared cross-grain operator's rule, microcosm#1760).
-Census PEP county facts are useful future evidence, but do not replace these
-default ladder targets.
+The population measure is `household_size * 1[county]`. The tool sums the
+ladder's `county_overlap_population` by `county_overlap_county` and passes
+those county populations to the compile. The compile scales each state's
+counties to that state's Census PEP Vintage 2024 total, the sum of its age
+rows: each county takes its ladder population times the state total over the
+sum of its state's ladder populations (the shared cross-grain operator's
+rule; decision 4 of microcosm#1760). A state whose factor is outside a shift
+of +0.25 and -0.20 around one refuses the compile. Census PEP county facts
+are useful future evidence, but do not replace the ladder's shares.
 
 County SOI shares use the same measure and source period as an unsliced,
 all-return state parent:
@@ -112,9 +117,8 @@ pinned county facts no state is outside it.
 Full runs also require the ladder to declare all 3,144 county-equivalents;
 matching omissions from both ladder and SOI cannot pass as a complete release.
 The counties of each block are those of the ACS households table
-(B11001_001E) of the county facts. The compile does not read the ladder, so
-the tool refuses, before the engine pass, a run whose ladder counties are not
-these counties.
+(B11001_001E) of the county facts. The compile refuses a run whose ladder
+counties are not these counties.
 An ACS county family can later provide child targets with the same state-parent
 metadata and reuse the row splitting, roles, and diagnostics interfaces. That
 extension must declare its own measure semantics and complete county inventory.
@@ -403,7 +407,7 @@ The inspected Chronicle publisher inputs have two concrete issues:
   (`DECLARED_SOI_COMBINED_CELLS`), for the SOI families only. The cell's
   share is Maui's published value over the state's published county sum, and
   its households are those in either county. Kalawao keeps its own
-  population row (from the ladder, like every county's) and ACS rows. The SOI receipt records the merge under
+  population row (its ladder share, like every county's) and ACS rows. The SOI receipt records the merge under
   `combined_cells`, and each Maui row carries `cross_grain_members`
   `15005,15009`. Any other county missing from SOI, a declared cell whose
   host is missing too, or a declaration across states is refused.

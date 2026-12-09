@@ -78,6 +78,62 @@
         "adjusted_gross_income"
       ],
       "reason": "The broad state row that exists on the state surface (all returns, no AGI class, no filing status) is the control. County SOI facts supply shares, never a second state level. Return count and adjusted gross income must have a state row in every state. The bound is the district bridge's: the state row and the county file differ by a gap that every state shares (the aging of an amount), which the median across states takes out, and a state whose factor is outside the bound around that median is one where the two publications disagree, so its county rows are unbound and its state row stays. On the pinned county facts the factors are within 0.998 to 1.052 of the median (adjusted gross income) and 0.9997 to 1.0005 (return count), so no leg is unbound (microcosm#1760, decision 6, ruled 27 Nov 2026)."
+    },
+    {
+      "bridge_id": "pep_state_total_vs_ladder_districts",
+      "issue_row": 8,
+      "family": "census_population",
+      "concept": "census_population.resident_population",
+      "higher": {
+        "source": "pep_state_total",
+        "grain": "state"
+      },
+      "lower": {
+        "source": "puma_ladder",
+        "grain": "congressional_district"
+      },
+      "pair_on": [
+        "quantity"
+      ],
+      "max_factor_shift": 0.25,
+      "min_factor_shift": -0.2,
+      "shift_around": "one",
+      "out_of_bound": "refuse",
+      "closure_rtol": 1e-09,
+      "year_relation": {
+        "higher_period": "2024",
+        "lower_period": "2020",
+        "lower_gives": "shares"
+      },
+      "reason": "Decision 4 of microcosm#1760: the current Census estimate holds the state level, and the PUMA ladder gives the shares below it. The state row is the sum of the state's Census PEP Vintage 2024 age rows (calendar year 2024), the rows that the national build binds; the compile makes it only for a run that passes the ladder. The lower rows are the ladder's populations of the 119th Congress districts (2020 Census counts). The two sides are of two years, so year_relation declares them: the 2024 row holds the level and the 2020 rows give only shares, and the compile refuses a state row or a ladder of another year. Each district takes its ladder population times its state's 2024 total over its state's 2020 ladder total. Every district of a state takes the same factor, so aging the shares first and reconciling them after gives the same values. The factor is a state's population growth from April 2020 to July 2024: 0.983 (New York) to 1.088 (Idaho), median 1.019, on the pinned feed and ladder. A factor more than 25% above one or 20% below one means a wrong ladder or a wrong state row, so the pass refuses it."
+    },
+    {
+      "bridge_id": "pep_state_total_vs_ladder_counties",
+      "issue_row": 8,
+      "family": "census_population",
+      "concept": "census_population.resident_population",
+      "higher": {
+        "source": "pep_state_total",
+        "grain": "state"
+      },
+      "lower": {
+        "source": "puma_ladder",
+        "grain": "county"
+      },
+      "pair_on": [
+        "quantity"
+      ],
+      "max_factor_shift": 0.25,
+      "min_factor_shift": -0.2,
+      "shift_around": "one",
+      "out_of_bound": "refuse",
+      "closure_rtol": 1e-09,
+      "year_relation": {
+        "higher_period": "2024",
+        "lower_period": "2020",
+        "lower_gives": "shares"
+      },
+      "reason": "The county rows of decision 4 of microcosm#1760, under the same state row as the district rows (pep_state_total_vs_ladder_districts). The lower rows are the ladder's county populations on the run's county boundaries, summed by county: the (PUMA, county) overlaps, or for county_fips_2023 the tract overlaps regrouped by 2023 county-equivalent. Only a run that passes county populations has them. With county facts, the counties must be those of the facts' ACS households table (members.county), and the compile refuses others. Each county takes its ladder population times its state's 2024 total over its state's 2020 ladder total, the factor of the state's districts, with the same bound."
     }
   ],
   "derived_controls": [
@@ -292,16 +348,7 @@
       ]
     }
   ],
-  "same_measurement": [
-    {
-      "id": "ladder_population_state_vs_county",
-      "issue_row": 8,
-      "family": "census_population",
-      "higher_grain": "state",
-      "lower_grain": "county",
-      "reason": "The state total from the 2020 PUMA ladder. The county rows are the ladder's (PUMA, county) population overlaps, summed by county. The shared operator divides the state total among them: each county takes its overlap population times the state total over the sum of its state's overlap populations, with no rounding, so the counties sum to the state total within the closure tolerance. One source at two levels has one measurement, so nothing else is declared."
-    }
-  ],
+  "same_measurement": [],
   "partitions": [
     {
       "partition_id": "historic_table_2_state_agi_bands",
@@ -447,7 +494,7 @@
     },
     "county": {
       "source": "county_facts_acs_households",
-      "description": "Every county of the state in the ACS households table (B11001_001E) of the county facts that a county run passes to the compile: each of its county-equivalents once (the loader drops Puerto Rico). A county absent from a block is refused unless combined_cells declares it with its host present: then one child row covers both counties. The local tool refuses a run whose ladder counties are not these counties, before the engine pass (microcosm#1760).",
+      "description": "Every county of the state in the ACS households table (B11001_001E) of the county facts that a county run passes to the compile: each of its county-equivalents once (the loader drops Puerto Rico). A county absent from a block is refused unless combined_cells declares it with its host present: then one child row covers both counties. The compile refuses ladder county populations whose counties are not these counties (pep_state_total_vs_ladder_counties, microcosm#1760).",
       "combined": [
         {
           "bridge_id": "state_soi_vs_county_file",
@@ -472,7 +519,7 @@
   },
   "known_gaps": [
     {
-      "id": "state_age_rows_and_state_totals",
+      "id": "state_age_rows_and_national_age_rows",
       "family": "census_population",
       "levels": [
         "state"
@@ -481,7 +528,7 @@
       "roles": [
         "population_age"
       ],
-      "reason": "The national build fits Census age bands for each state. The local build fits state totals from the 2020 ladder and no age row. No rule ties the age rows of a state to its total, or to the national age rows.",
+      "reason": "The national build fits the Census PEP age rows of each state and of the country, and no rule ties a state's age rows to the national row of the same band. A run that passes the PUMA ladder also compiles each state's total, the sum of the state's age rows (pep_state_total_vs_ladder_districts), so a state's total cannot disagree with its age rows. The local build fits the totals and no age row.",
       "issues": [
         "microcosm#1528",
         "microcosm#1526",

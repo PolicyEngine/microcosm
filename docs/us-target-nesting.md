@@ -30,10 +30,12 @@ Chronicle 13294b93 (30 Nov 2026) the ruled changes of the targets apply.
   their state row (see "Rows 1 to 3 in the one call" below). A county run
   passes the county facts to the compile, and the same call then makes the
   county SOI rows and the ACS households rows (see "The county tier in the
-  one call" below).
-- **Not in the code yet.** The county population pass in the same call (it
-  still runs in the local tool), and decisions 4 and 7. See "Not done yet"
-  below.
+  one call" below). Decision 4 is in the code too: a run that passes the
+  PUMA ladder gets its population rows from the same call. Each state's row
+  is the sum of its Census PEP age rows, and the ladder gives only the
+  shares of its districts and counties (see "The population tier in the one
+  call" below).
+- **Not in the code yet.** Decision 7. See "Not done yet" below.
 
 ## One operator, one declaration
 
@@ -65,10 +67,10 @@ receipt); no build acts on it.
 
 | Thing | What it is | In the US declaration |
 |---|---|---|
-| Measurement | Two targets with the same measurement at two levels are one quantity. Nothing else is declared | `same_measurement`: the ladder population of a state and of its counties |
-| Bridge | Two targets with different measurements that measure one quantity. A bridge names its sides by id, or by a selector that makes one bridge for each pair of targets | `bridge_selectors`: Historic Table 2 state rows over district-file rows; state SOI rows over county-file rows |
+| Measurement | Two targets with the same measurement at two levels are one quantity. Nothing else is declared | `same_measurement`: none. Its one entry, the ladder population of a state and of its counties, became the county population bridge (decision 4) |
+| Bridge | Two targets with different measurements that measure one quantity. A bridge names its sides by id, or by a selector that makes one bridge for each pair of targets | `bridge_selectors`: Historic Table 2 state rows over district-file rows; state SOI rows over county-file rows; the Census PEP state totals over the ladder's district populations, and over its county populations |
 | Derived control | A control that no source publishes as one row. Two kinds: the `sum` of the lower rows, and `scaled`, a value times the lower rows' share of their own source's total | `derived_controls`: a state's households are the sum of its county estimates (`sum_of_lower_rows`); the national level of the state rows of twenty-four SOI quantities (`scaled`), two of them through a concept bridge and two through a universe bridge |
-| Bound | The limits on the factor of a bridge, around one or around the median factor across the legs, and the action out of bound: `refuse` the pass or `unbind` the leg | Both selectors: +0.25 and -0.20 around the median, `unbind` |
+| Bound | The limits on the factor of a bridge, around one or around the median factor across the legs, and the action out of bound: `refuse` the pass or `unbind` the leg | The two SOI selectors: +0.25 and -0.20 around the median, `unbind`. The two population selectors: the same shift around one, `refuse` |
 | Members | The members that each leg must hold. A member can stand for two geographies | `members`: the districts of the current plan; the counties of the ACS households table of the county facts, with one combined cell |
 | Not reconciled | A pair of levels that is not scaled, with a reason | `relations` (ten `subset` pairs) and `local_routes` (three families with rows that have no higher control) |
 
@@ -95,8 +97,9 @@ Three passes run in the compile, in one call of the operator, so every
 build has them: the national-to-state pass (see "National to state" below),
 the partition of the state AGI bands and the district pass. Two county
 passes join the same call when a county run passes the county facts: the
-county SOI pass and the ACS households pass. The county population pass
-runs in the local tool.
+county SOI pass and the ACS households pass. The population passes join it
+when a run passes the PUMA ladder: the district population pass, and the
+county population pass when the run passes county populations too.
 
 | Row of the issue | Declared pass | Function | The control | The rows |
 |---|---|---|---|---|
@@ -105,16 +108,15 @@ runs in the local tool.
 | 5 | `historic_table_2_state_vs_district_file` | `target_nesting.nest_soi_levels`, in the compile | The Historic Table 2 state row | District-file rows of the state |
 | 6 | `state_soi_vs_county_file` | `target_nesting.nest_soi_levels`, in the compile, when a run passes the county facts | The broad state SOI row that exists, after it took its national control | County facts of the state. One declared combined cell covers a county with no IRS row |
 | 7 | `acs_households_state_is_the_county_sum` | `target_nesting.nest_soi_levels`, in the compile, when a run passes the county facts | The sum of the county estimates. It is a new state target | The county estimates |
-| 8 | `ladder_population_state_vs_county` | `us_acs_local_county_surface.with_county_populations` | The state total of the 2020 PUMA ladder | The ladder's county overlaps, summed by county |
+| 8 | `pep_state_total_vs_ladder_districts`, `pep_state_total_vs_ladder_counties` | `target_nesting.nest_soi_levels`, in the compile, when a run passes the ladder | The sum of the state's Census PEP Vintage 2024 age rows. It is a new state target | The ladder's district populations; the ladder's county overlaps, summed by county |
 
-The county population function of the tool keeps its name and signature.
-It calls the adapter, and the adapter calls one function, `run_pass`, which
-builds the rule from the declaration and runs the row-level pass.
+The county population function of the tool keeps its name and signature. It
+now gives the compile the ladder's own county counts and runs no pass. Each
+pass calls one function, `run_pass`, which builds the rule from the
+declaration and runs the row-level pass.
 
-Every pass divides a control by the operator's own rule. The national
-pass, the band partition, the district pass and the two county passes run
-in one call, in the compile before aging; the county population pass runs
-at a later stage of the local tool.
+Every pass divides a control by the operator's own rule, and every pass
+runs in one call, in the compile before aging.
 
 ### What the operator checks
 
@@ -154,8 +156,17 @@ These are US rules, with US texts.
     refused.
   - The surface is checked again after the pass: each district block must add
     up to a bound state parent (`closure_rtol`).
-- **County population.** The operator refuses a county with no state and a
-  state with no positive county population.
+- **Population.** The Census PEP age rows of a state cover every age once,
+  from zero with no upper bound, in one period: the period that the
+  population bridges declare for the state rows (`year_relation`). The
+  ladder's districts are the districts of the current plan, and its states
+  are the states of the age rows. With the county facts, its counties are
+  the counties of the ACS households table (see "County households"). A
+  compile with the ladder has a crosswalk. A state code with no Census name
+  is refused. The operator refuses a state with no positive ladder
+  population and a factor outside the declared shift. The surface is
+  checked again at the end of the compile: each block must add up to its
+  state row (`closure_rtol`).
 - **County SOI.** Each fact is an all-return fact of a tax year, finite and
   not negative, with the unit of its parent. Return count and adjusted gross
   income need a state parent in every state. A block needs a positive sum.
@@ -166,9 +177,11 @@ These are US rules, with US texts.
 - **County households.** The counties are those of the ACS households table
   (B11001_001E) of the county facts. Each state needs a Census name and a
   positive sum. The rows are counts at the build period, so the compile
-  needs that period. The local tool refuses a run whose ladder counties are
-  not these counties, before the engine pass, with the text of the code
-  before ("Incomplete ACS county inventory for B11001_001E").
+  needs that period. The compile refuses a run whose ladder counties are
+  not these counties, with the text of the code before ("Incomplete ACS
+  county inventory for B11001_001E"). The local tool made that check before
+  the engine pass; since decision 4 the population tier makes it at target
+  compile.
 
 ### One target for each calibration cell
 
@@ -804,12 +817,12 @@ targets of the mode are the targets of `state`.
 **The counties.** The counties of a leg are those of the ACS households
 table (B11001_001E) of the county facts: each of its 3,144
 county-equivalents once (the loader drops Puerto Rico). Before, they were
-the counties of the ladder's county column. That column depends on a flag (`--county-column`: the 2020 counties
-or the 2023 county-equivalents), and the compile does not read the ladder.
-So the local tool checks, before the engine pass, that the ladder's counties
-are the compiled counties, and refuses a run whose counties differ, with the
-text of the code before. The households pass of the code before refused
-such a run too.
+the counties of the ladder's county column. That column depends on a flag
+(`--county-column`: the 2020 counties or the 2023 county-equivalents). The
+run passes the ladder's county populations on that column to the compile,
+and the population tier refuses a run whose counties are not the county
+facts' counties, with the text of the code before. The households pass of
+the code before refused such a run too.
 
 **Periods.** A county SOI row takes its state row's period keys and ages by
 its state row's aging factor, as a district row does
@@ -821,9 +834,9 @@ period, so the compile needs the build period to make it.
 county row its matrix row. The matrix row of a county SOI row is its parent's
 stored row, restricted to the county's households. A households row counts
 the households of its state or county. The hold-out records of the county
-rows take `county_population` and `state_population` from the ladder, as
-before. The county population pass still runs in the tool (decision 4 moves
-it into the call).
+rows take `county_population` and `state_population` from the compiled
+population rows: a county's population is its ladder share of its state's
+Census total (see "The population tier in the one call").
 
 **What moved.** On the pinned inputs `state_county` selects 14,218 targets:
 the 4,737 targets of `state`, then 6,286 county SOI rows and 3,195 ACS
@@ -842,6 +855,63 @@ the aged state row. Their metadata moves:
 
 The block totals (`target_sum`) of the county SOI receipt are read before
 aging. The other modes read no county facts, so none of their targets moves.
+
+## The population tier in the one call
+
+Decision 4 of microcosm#1760: the current Census estimate holds the state
+level, and the ladder gives only the shares below it. Before, a local run
+took each state's population from the 2020 PUMA ladder, and the national
+build bound the Census PEP age rows of the same state, so the two products
+bound two different state populations.
+
+A local run passes the ladder to the compile
+(`compile_us_fiscal_target_registry(..., population_ladder=...)`): the
+populations of the current plan's districts, those of the counties when the
+run has the county geography, the ladder's count year and its sha256. The
+national build passes no ladder, and none of its targets moves. With the
+ladder, the one call adds these rows:
+
+- **The state row** (`pop_state_SS`): the sum of the state's Census PEP
+  Vintage 2024 age rows. It is a new state target (`new_state_target`), and
+  every local mode selects it in place of the ladder's state total.
+- **The district rows** (`pop_cd_SSDD`, by
+  `pep_state_total_vs_ladder_districts`): the state row times each
+  district's share of the state's ladder districts.
+- **The county rows** (`pop_county_SSCCC`, by
+  `pep_state_total_vs_ladder_counties`): the same with the ladder's
+  counties, when the run passes them.
+
+The two bridges declare their years (`year_relation`): the state rows are
+of 2024, and the ladder's counts of 2020 give only shares. A factor is the
+state row over the sum of the ladder's rows of the state. The bound is a
+shift of +0.25 and -0.20 around one, and a state outside it refuses the
+compile: a factor that far from one means that the two sources no longer
+count one population. On the pinned feed and ladder the Census states hold
+340,110,988 people and the ladder 331,449,281. The factors of the 51 states
+are from 0.9835 (New York) to 1.0884 (Idaho), with a median of 1.0192, for
+the districts and for the counties of both county columns: the ladder's
+districts and counties of a state hold the same people.
+
+The rows are children, so they move no row that the call makes without the
+ladder. A property test holds this, with the sums and the shares, on
+generated registries (`test_us_national_soi_nesting.py`). On the pinned
+inputs the county rows are those of the code before, to the last bits, when
+that code divides the same Census state totals
+(`test_us_target_nesting_county.py`).
+
+Each mode selects the population rows of the run's geographies, with one
+declared clause for each level (`population_state`, `population_cd` and
+`population_county` in `us/spec/target_sets.yaml`). The `built` clauses of
+the population rows are gone, so no mode builds rows of its own. The local
+tool takes the rows and their values from the compile, and makes each row's
+matrix row from the households, as before. The ladder's levels are held to
+the declared clauses and to the levels of the two bridges when the
+construction file loads
+(`local_target_construction.require_declared_population_levels`).
+
+No count moves. The values of the population rows of a local run move, and
+so do the registry and role digests of every local mode. Which age bands a
+local build binds stays with microcosm#1531: that is selection.
 
 ## Metadata keys and receipts
 
@@ -986,9 +1056,11 @@ feed), `MICROCOSM_US_PUMA_LADDER_ARTIFACT` (the pinned PUMA ladder) and
 `MICROCOSM_US_CHRONICLE_COUNTY_FACTS` (the pinned county facts file of
 `us/chronicle_county_facts.json`, 922 MB). Without them the three tests skip.
 
-On those inputs the three county passes give the rows of the code before,
-with the same values to the last bits (the operator's own rule replaced the
-allocators at the feed re-pin):
+On those inputs the county passes give the rows of the code before, with
+the same values to the last bits (the operator's own rule replaced the
+allocators at the feed re-pin). The county population rows are the
+population tier's: the code before gives the same rows when it divides the
+same Census state totals.
 
 | Pass | Rows |
 |---|---|
@@ -1086,16 +1158,15 @@ holds those four modules too (243 to 247 modules). An edit of one of them makes
 the gate battery compute again on the next UK run, as an edit of the US compile
 already does. Its outputs do not change.
 `test_the_batterys_binding_identity_adds_only_the_leaf_and_its_imports` lists
-the four.
+the four. Since decision 4 the US adapter makes the population rows with the
+shared ladder population specs (`ladder_population_targets`) of the declared
+US ladder (`us_runtime.local_target_construction`, which imports the shared
+hold-out declarations of `target_holdouts`), so the closure holds those
+three modules too, and the same test lists them. No UK value moves.
 
 ## Not done yet
 
-- the county population pass in the one call: it still runs in the local
-  tool. The county SOI and households passes run in the call when a county
-  run passes the county facts (see "The county tier in the one call");
 - a source row that a district file gives twice: the crosswalk adds it into
   its district before any check sees it, for every district measure;
-- the ladder under the state estimate (decision 4), which the same PR
-  adds to the one call;
 - the district mortgage interest rows: which variable column A19300 binds;
 - the ACS district rows (decision 7), in their own PR (microcosm#1731).

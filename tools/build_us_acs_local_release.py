@@ -765,7 +765,9 @@ def soi_surface_predicate(soi_mode: str):
     )
 
 
-def _compiled_fiscal_registry(feed: str | Path, *, crosswalk=None, county_facts=None):
+def _compiled_fiscal_registry(
+    feed: str | Path, *, crosswalk=None, county_facts=None, population_ladder=None
+):
     """The production compile path and its reviewed substitution records.
 
     feed -> ``compile_us_fiscal_target_registry(age_targets=True)`` ->
@@ -775,6 +777,9 @@ def _compiled_fiscal_registry(feed: str | Path, *, crosswalk=None, county_facts=
     :func:`state_admin_surface` passes the one whose sha256 its receipt
     records. ``county_facts`` are the rows of the pinned county facts, which
     a county run passes: the compile then makes the county rows too.
+    ``population_ladder`` is the ladder's populations
+    (:func:`population_ladder_input`): the compile then makes the population
+    rows (microcosm#1760, decision 4).
     """
 
     from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
@@ -804,6 +809,7 @@ def _compiled_fiscal_registry(feed: str | Path, *, crosswalk=None, county_facts=
         # state ACA fiscal controls (d3800 applies to the national build).
         supersede_stale_soi_ptc_with_cms_aca=False,
         county_facts=county_facts,
+        population_ladder=population_ladder,
     )
     return apply_us_medicaid_enrollment_substitutions(registry)
 
@@ -832,6 +838,12 @@ class AdminSurface:
     ``county_facts`` are the county facts that the compile read, and
     ``county_receipts`` the compile's receipts of its county rows (``soi``
     and ``households``), for a mode that selects county rows.
+    ``population_specs`` are the population rows that the mode selects for
+    the run's geographies, apart from ``registry``: no engine materializes
+    them, and the run builds their matrix rows from household sizes
+    (:func:`population_targets`). ``populations`` are the values of every
+    compiled population row, by ``--geographies`` level and code
+    (:func:`compiled_populations`): the run's other steps read them.
     """
 
     def __init__(
@@ -843,6 +855,8 @@ class AdminSurface:
         compiled_registry=None,
         county_facts=None,
         county_receipts: dict | None = None,
+        population_specs=(),
+        populations: dict | None = None,
     ) -> None:
         self.registry = registry
         self.ri_substitutions = ri_substitutions
@@ -851,12 +865,22 @@ class AdminSurface:
         self.compiled_registry = compiled_registry
         self.county_facts = county_facts
         self.county_receipts = dict(county_receipts or {})
+        self.population_specs = tuple(population_specs)
+        self.populations = dict(populations or {})
 
 
 #: The compiled clauses of a local mode that ``--families`` turns on by id.
 #: A mode's other compiled clauses are always on: the county rows of
-#: ``state_county`` (microcosm#1760).
+#: ``state_county`` (microcosm#1760), and the population clauses of the
+#: run's geographies.
 FAMILY_CLAUSES = ("snap", "medicaid", "soi")
+#: The population clause of each ``--geographies`` level: a run with the
+#: ladder turns on the clauses of its geographies (microcosm#1760).
+POPULATION_CLAUSES = {
+    "state": "population_state",
+    "cd": "population_cd",
+    "county": "population_county",
+}
 
 
 def state_admin_surface(
@@ -864,6 +888,8 @@ def state_admin_surface(
     families: list[str],
     soi_mode: str = DEFAULT_SOI_MODE,
     county_facts=None,
+    population_ladder=None,
+    geographies=(),
 ) -> AdminSurface:
     """Select the admin surface from the production compile path.
 
@@ -886,7 +912,15 @@ def state_admin_surface(
     which a mode that selects county rows needs and no other mode takes: the
     compile then makes the county rows in its one call, and the mode selects
     them (microcosm#1760). ``families`` turns on the clauses of
-    :data:`FAMILY_CLAUSES`; a mode's other clauses are always on.
+    :data:`FAMILY_CLAUSES`; a mode's other clauses are always on, but for
+    the population clauses.
+
+    ``population_ladder`` is the ladder's populations
+    (:func:`population_ladder_input`), with which the compile makes each
+    state's Census total and the ladder's district and county rows as its
+    shares (decision 4 of microcosm#1760). The mode then selects the
+    population clauses of ``geographies`` (:data:`POPULATION_CLAUSES`), and
+    the surface keeps those rows apart (``population_specs``).
     """
 
     # Refuse an unknown mode, and a mode without the inputs that it needs,
@@ -906,10 +940,25 @@ def state_admin_surface(
     from microcosm.calibrate.target_sets import select_target_set
 
     declaration = us_target_set_declaration(LOCAL_PRODUCT, soi_mode)
+    population_clauses = (
+        set()
+        if population_ladder is None
+        else {POPULATION_CLAUSES[geography] for geography in geographies}
+    )
+    undeclared = sorted(population_clauses - set(declaration.clause_ids))
+    if undeclared:
+        raise ValueError(
+            f"--soi-mode {soi_mode} declares no population clause {undeclared} "
+            "for the run's geographies."
+        )
     clause_ids = [
         clause_id
         for clause_id in declaration.clause_ids
-        if clause_id in families or clause_id not in FAMILY_CLAUSES
+        if (clause_id in families or clause_id not in FAMILY_CLAUSES)
+        and (
+            clause_id not in POPULATION_CLAUSES.values()
+            or clause_id in population_clauses
+        )
     ]
     _state_level, county_level = target_nesting.us_pass_grains(
         target_nesting.COUNTY_SOI
@@ -943,6 +992,7 @@ def state_admin_surface(
             feed,
             crosswalk=crosswalk,
             county_facts=None if county_facts is None else county_facts.rows,
+            population_ladder=population_ladder,
         )
         district_surface = target_nesting.last_pass_receipt(
             receipts, target_nesting.DISTRICT_SOI
@@ -957,6 +1007,8 @@ def state_admin_surface(
         }
 
     selection = select_target_set(declaration, registry.specs, clause_ids=clause_ids)
+    population_specs = [spec for spec in selection.specs if _is_population_total(spec)]
+    selected = [spec for spec in selection.specs if not _is_population_total(spec)]
     soi_receipt: dict = {"soi_mode": soi_mode}
     soi_specs = [spec for spec in selection.specs if spec.family == "irs_soi"]
     _state_level, district_level = target_nesting.us_pass_grains(
@@ -978,7 +1030,7 @@ def state_admin_surface(
     elif "soi" in selection.clause_counts:
         soi_receipt["counts"] = {"total": selection.clause_counts["soi"]}
     return AdminSurface(
-        TargetRegistry(list(selection.specs), country="us"),
+        TargetRegistry(selected, country="us"),
         ri_substitutions,
         soi_receipt,
         [
@@ -988,6 +1040,22 @@ def state_admin_surface(
         compiled_registry=registry,
         county_facts=county_facts,
         county_receipts=county_receipts if county_facts is not None else None,
+        population_specs=population_specs,
+        populations=compiled_populations(registry.specs),
+    )
+
+
+def _is_population_total(spec) -> bool:
+    """A population row of the compile's population tier (microcosm#1760)."""
+
+    from microcosm.build.us_runtime.target_nesting import (
+        POPULATION_FAMILY,
+        POPULATION_TOTAL_ROLE,
+    )
+
+    return (
+        spec.family == POPULATION_FAMILY
+        and spec.metadata.get("target_role") == POPULATION_TOTAL_ROLE
     )
 
 
@@ -2065,6 +2133,15 @@ PERSON_STRUCT = [
 def ladder_population(
     ladder_path: Path, geographies: list[str], *, county_column: str = "county_fips"
 ):
+    """The ladder's own populations by geography: 2020 Census counts.
+
+    A state is the sum of its PUMAs, a district the sum of its PUMA overlaps
+    on the 119th plan, and a county (for ``county`` in ``geographies``) the
+    sum of its overlaps on ``county_column``. They are the shares of the
+    compile's population tier (:func:`population_ladder_input`); the run's
+    population targets are the compiled rows (:func:`compiled_populations`).
+    """
+
     from microcosm.build.us_runtime.puma_ladder import load_us_puma_ladder
 
     ladder = load_us_puma_ladder(ladder_path)
@@ -2085,6 +2162,75 @@ def ladder_population(
     return county_surface.with_county_populations(
         ladder, populations, geographies, county_column=county_column
     )
+
+
+def ladder_count_period(ladder_path: Path) -> str:
+    """The year of the ladder's counts: that of its Census layers (``2020``)."""
+
+    from microcosm.build.us_runtime.puma_ladder import load_us_puma_ladder
+
+    vintages = {
+        str(vintage)
+        for vintage in load_us_puma_ladder(ladder_path).layer_vintages.values()
+        if str(vintage).endswith("_census")
+    }
+    if len(vintages) != 1:
+        raise ValueError(
+            f"The ladder {ladder_path} names Census layers of {sorted(vintages)}; "
+            "its counts are of one Census year."
+        )
+    return next(iter(vintages)).removesuffix("_census")
+
+
+def population_ladder_input(
+    ladder_path: Path, geographies: list[str], *, county_column: str = "county_fips"
+):
+    """The compile's ladder input: the district populations, and the county ones.
+
+    The compile divides each state's Census total by them (decision 4 of
+    microcosm#1760). A run with ``county`` in ``geographies`` passes its
+    county populations on ``county_column``.
+    """
+
+    from microcosm.build.us_runtime.target_nesting import LadderPopulations
+
+    populations = ladder_population(
+        ladder_path, sorted(set(geographies) | {"cd"}), county_column=county_column
+    )
+    return LadderPopulations(
+        districts=populations["cd"],
+        counties=populations.get("county"),
+        period=ladder_count_period(ladder_path),
+        sha256=_sha256(ladder_path),
+    )
+
+
+#: The ``--geographies`` name of each population level, and the metadata key
+#: of its code.
+_POPULATION_GEOGRAPHIES = {
+    "state": ("state", "state_fips"),
+    "congressional_district": ("cd", "congressional_district_geoid"),
+    "county": ("county", "county_fips"),
+}
+
+
+def compiled_populations(specs) -> dict[str, dict[int, float]]:
+    """The compiled population rows' values, by ``--geographies`` level and code.
+
+    These are the run's population targets and the populations that its
+    other steps read: the hold-out baselines, the county support check and
+    the county validation design.
+    """
+
+    populations: dict[str, dict[int, float]] = {}
+    for spec in specs:
+        if not _is_population_total(spec):
+            continue
+        geography, key = _POPULATION_GEOGRAPHIES[spec.metadata["geography_level"]]
+        populations.setdefault(geography, {})[int(spec.metadata[key])] = float(
+            spec.value
+        )
+    return populations
 
 
 def household_sizes(frame) -> np.ndarray:
@@ -2177,40 +2323,41 @@ def population_target_specs(names, values):
     )
 
 
-def ladder_population_target_specs(ladder_populations, geographies):
-    """Every population target the ladder declares, before a household is read.
+def selected_population_specs(population_specs, records, dropped):
+    """The compiled population specs of the run's population rows, in their order.
 
-    :func:`population_targets` later drops a ladder cell no staged household
-    supports, so its targets are a subset of these with the same labels.
+    ``records`` are the run's population rows (:func:`population_targets`)
+    and ``dropped`` the cells that no household supports. Every population
+    spec that the mode selects is one of the two.
     """
 
-    cells = [
-        (cd_surface.population_target_name(geography, code), float(population))
-        for geography in geographies
-        for code, population in sorted(ladder_populations[geography].items())
-    ]
-    return population_target_specs(
-        [name for name, _population in cells],
-        [population for _name, population in cells],
-    )
+    by_name = {spec.name: spec for spec in population_specs}
+    names = [record["name"] for record in records]
+    unselected = sorted(set(names) - set(by_name))
+    unbuilt = sorted(set(by_name) - set(names) - set(dropped))
+    if unselected or unbuilt:
+        raise ValueError(
+            "The run's population rows are not the population specs that the "
+            f"mode selects: rows with no spec {unselected[:5]}, specs with no "
+            f"row {unbuilt[:5]}."
+        )
+    return tuple(by_name[name] for name in names)
 
 
-def require_one_label_per_geography(admin_registry, ladder_populations, geographies):
+def require_one_label_per_geography(admin_registry, population_specs):
     """Refuse admin and population targets that label one geography two ways.
 
     The two first share a registry in the lean checkpoint, after the engine
     pass over every staged household; assembling them here moves the
     registry's geography-label refusal (microcosm#1335) to the start of the
-    materialize stage.
+    materialize stage. ``population_specs`` are the compiled population rows
+    that the run selects (``AdminSurface.population_specs``).
     """
 
     from microcosm.calibrate import TargetRegistry
 
     return TargetRegistry(
-        (
-            *admin_registry.specs,
-            *ladder_population_target_specs(ladder_populations, geographies),
-        ),
+        (*admin_registry.specs, *population_specs),
         country="us",
     )
 
@@ -3252,9 +3399,21 @@ def do_materialize(args) -> None:
         if args.soi_mode == SOI_MODE_STATE_COUNTY
         else None
     )
+    # microcosm#1760, decision 4: the compile makes the population rows, each
+    # state's Census total with the ladder's district and county shares.
+    population_ladder = population_ladder_input(
+        args.ladder,
+        geographies,
+        county_column=getattr(args, "county_column", "county_fips"),
+    )
     try:
         surface = state_admin_surface(
-            args.feed, families, soi_mode=args.soi_mode, county_facts=county_facts
+            args.feed,
+            families,
+            soi_mode=args.soi_mode,
+            county_facts=county_facts,
+            population_ladder=population_ladder,
+            geographies=geographies,
         )
     except ValueError as error:
         if county_facts is None:
@@ -3265,13 +3424,9 @@ def do_materialize(args) -> None:
         f"admin specs: {len(registry)} ({families}, soi_mode={args.soi_mode}); "
         f"RI substitution records={len(surface.ri_substitutions)}"
     )
-    populations = ladder_population(
-        args.ladder,
-        sorted(set(geographies) | {"cd"}),
-        county_column=getattr(args, "county_column", "county_fips"),
-    )
+    populations = surface.populations
     county_surface.prepare_run(args, geographies, populations, surface=surface)
-    require_one_label_per_geography(registry, populations, geographies)
+    require_one_label_per_geography(registry, surface.population_specs)
     summary_path = _staging_summary_path(args)
     if not summary_path.exists():
         raise SystemExit(
@@ -3407,9 +3562,8 @@ def do_materialize(args) -> None:
                 "--allow-partial-geography only for capped smokes."
             )
         log("WARNING " + message + " Continuing (--allow-partial-geography).")
-    pop_specs = population_target_specs(
-        [record["name"] for record in pop_roles],
-        [record["value"] for record in pop_roles],
+    pop_specs = selected_population_specs(
+        surface.population_specs, pop_roles, pop_dropped
     )
     log(f"population measures: {len(pop_specs)} ({geographies})")
     roles = admin_roles + pop_roles

@@ -42,11 +42,14 @@ from microcosm.build.cross_grain import PARTITION_KINDS, CrossGrainBridgeSelecto
 
 US_CROSS_GRAIN_DECLARATIONS_RESOURCE = "cross_grain_declarations.json"
 
-#: The four passes of the local build, by their declared id.
+#: The passes below the state level, by their declared id.
 DISTRICT_SOI = "historic_table_2_state_vs_district_file"
 COUNTY_SOI = "state_soi_vs_county_file"
 COUNTY_ACS_HOUSEHOLDS = "acs_households_state_is_the_county_sum"
-COUNTY_POPULATION = "ladder_population_state_vs_county"
+#: The population tier (decision 4 of microcosm#1760): the Census state total
+#: over the PUMA ladder's district and county shares.
+DISTRICT_POPULATION = "pep_state_total_vs_ladder_districts"
+COUNTY_POPULATION = "pep_state_total_vs_ladder_counties"
 #: The pass of the compile, which every build runs: the state rows of a
 #: quantity under the newer national control (microcosm#1243).
 NATIONAL_SOI = "newer_national_soi_control_vs_historic_table_2_states"
@@ -58,6 +61,10 @@ STATE_AGI_BANDS = "historic_table_2_state_agi_bands"
 US_PARTITIONS = (STATE_AGI_BANDS,)
 
 _RELATION_KINDS = ("subset", "independent")
+#: What the lower side of a bridge across two years gives: its shares of the
+#: higher side, which holds the level (``year_relation``).
+_LOWER_GIVES = ("shares",)
+_YEAR_RELATION_KEYS = frozenset({"higher_period", "lower_period", "lower_gives"})
 _LOCAL_ROUTE_KINDS = ("no_higher_control",)
 #: The derivations that the adapter can run for a derived control.
 US_DERIVATIONS = ("sum_of_lower_rows", "scaled")
@@ -170,6 +177,7 @@ def _validate(payload: Mapping[str, Any]) -> None:
                 f"US cross-grain bridge selector {selector['bridge_id']!r} must "
                 "name what its sides are paired on, and give a reason."
             )
+        _validate_year_relation(selector)
         unread = sorted(
             set(selector.get("paired_values") or {}) - set(selector["pair_on"])
         )
@@ -277,6 +285,35 @@ def _validate(payload: Mapping[str, Any]) -> None:
                 f"US cross-grain known gap {entry.get('id')!r} must name a "
                 "family, its levels, a reason and an issue."
             )
+
+
+def _validate_year_relation(selector: Mapping[str, Any]) -> None:
+    """Check a selector's declared relation between the years of its sides.
+
+    A bridge whose two sides are of two years declares them
+    (``year_relation``): the period of the higher side, which holds the
+    level, the period of the lower side, and what the lower side gives
+    (``shares``). The adapter reads it and refuses rows of other periods.
+    """
+
+    relation = selector.get("year_relation")
+    if relation is None:
+        return
+    if (
+        not isinstance(relation, Mapping)
+        or set(relation) != _YEAR_RELATION_KEYS
+        or any(
+            not str(relation[key]).strip() for key in ("higher_period", "lower_period")
+        )
+        or relation["lower_gives"] not in _LOWER_GIVES
+        or str(relation["higher_period"]) == str(relation["lower_period"])
+    ):
+        raise ValueError(
+            f"US cross-grain bridge selector {selector['bridge_id']!r} declares a "
+            "malformed year_relation: it needs the keys "
+            f"{sorted(_YEAR_RELATION_KEYS)}, two different periods, and "
+            f"lower_gives one of {_LOWER_GIVES}."
+        )
 
 
 def _validate_pair_bridges(pass_id: str, pair: Mapping[str, Any]) -> None:
@@ -527,6 +564,55 @@ def us_county_soi_nesting() -> CountySoiNesting:
 
 
 @dataclass(frozen=True)
+class PopulationNesting:
+    """The declared choices of the population tier (decision 4 of microcosm#1760).
+
+    ``higher_period`` is the period of the Census state rows, which hold the
+    level, and ``lower_period`` the year of the ladder, whose district and
+    county populations give only shares (``year_relation`` of the two
+    selectors, which must agree). ``closure_rtol`` is how far a block's sum may
+    sit from its state row at the end of the compile, relative to the row.
+    """
+
+    higher_period: str
+    lower_period: str
+    closure_rtol: float
+
+
+@functools.lru_cache(maxsize=1)
+def us_population_nesting() -> PopulationNesting:
+    entries = [
+        _selector_entry(DISTRICT_POPULATION),
+        _selector_entry(COUNTY_POPULATION),
+    ]
+    relations = {
+        (
+            str(entry["year_relation"]["higher_period"]),
+            str(entry["year_relation"]["lower_period"]),
+        )
+        for entry in entries
+        if "year_relation" in entry
+    }
+    tolerances = {float(entry["closure_rtol"]) for entry in entries}
+    if (
+        len(relations) != 1
+        or len(tolerances) != 1
+        or any("year_relation" not in entry for entry in entries)
+    ):
+        raise ValueError(
+            f"The population selectors {DISTRICT_POPULATION!r} and "
+            f"{COUNTY_POPULATION!r} must each declare a year_relation, and the "
+            "two must agree on it and on closure_rtol: they divide one state row."
+        )
+    ((higher_period, lower_period),) = relations
+    return PopulationNesting(
+        higher_period=higher_period,
+        lower_period=lower_period,
+        closure_rtol=next(iter(tolerances)),
+    )
+
+
+@dataclass(frozen=True)
 class NationalSoiPair:
     """One quantity that two tables give at national level.
 
@@ -680,7 +766,7 @@ def us_cross_grain_coverage_violations(
       parts cannot be compared with it.
 
     What the check does not read: a row with no ``level_key`` in its
-    metadata. The rows that a pass makes (the ladder population, the county
+    metadata. The rows that a pass makes (the population tier, the county
     households) are such rows, and their pass declares them.
 
     Returns the violations. The caller decides what one means: this function

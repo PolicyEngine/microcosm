@@ -2171,12 +2171,16 @@ def test_materialize_refuses_a_pre_1020_staging_before_hashing_it(
         module,
         "state_admin_surface",
         lambda *a, **k: SimpleNamespace(
-            registry=[], ri_substitutions=[], compiled_registry=[]
+            registry=[],
+            ri_substitutions=[],
+            compiled_registry=[],
+            population_specs=(),
+            populations={},
         ),
     )
-    # microcosm#1335: the stage reads the ladder and checks geography labels
-    # before the staging summary.
-    monkeypatch.setattr(module, "ladder_population", lambda *a, **k: {})
+    # microcosm#1335, #1760: the stage reads the ladder for the compile and
+    # checks geography labels before the staging summary.
+    monkeypatch.setattr(module, "population_ladder_input", lambda *a, **k: None)
     monkeypatch.setattr(module, "require_one_label_per_geography", lambda *a, **k: None)
     touched = []
     monkeypatch.setattr(module, "_sha256", lambda path: touched.append(path))
@@ -2548,12 +2552,16 @@ def test_materialize_refuses_a_pre_ssi_disability_staging_before_hashing_it(
         module,
         "state_admin_surface",
         lambda *a, **k: SimpleNamespace(
-            registry=[], ri_substitutions=[], compiled_registry=[]
+            registry=[],
+            ri_substitutions=[],
+            compiled_registry=[],
+            population_specs=(),
+            populations={},
         ),
     )
-    # microcosm#1335: the stage reads the ladder and checks geography labels
-    # before the staging summary.
-    monkeypatch.setattr(module, "ladder_population", lambda *a, **k: {})
+    # microcosm#1335, #1760: the stage reads the ladder for the compile and
+    # checks geography labels before the staging summary.
+    monkeypatch.setattr(module, "population_ladder_input", lambda *a, **k: None)
     monkeypatch.setattr(module, "require_one_label_per_geography", lambda *a, **k: None)
     touched = []
     monkeypatch.setattr(module, "_sha256", lambda path: touched.append(path))
@@ -2768,12 +2776,16 @@ def test_materialize_refuses_a_pre_anchor_staging_before_hashing_it(
         module,
         "state_admin_surface",
         lambda *a, **k: SimpleNamespace(
-            registry=[], ri_substitutions=[], compiled_registry=[]
+            registry=[],
+            ri_substitutions=[],
+            compiled_registry=[],
+            population_specs=(),
+            populations={},
         ),
     )
-    # microcosm#1335: the stage reads the ladder and checks geography labels
-    # before the staging summary.
-    monkeypatch.setattr(module, "ladder_population", lambda *a, **k: {})
+    # microcosm#1335, #1760: the stage reads the ladder for the compile and
+    # checks geography labels before the staging summary.
+    monkeypatch.setattr(module, "population_ladder_input", lambda *a, **k: None)
     monkeypatch.setattr(module, "require_one_label_per_geography", lambda *a, **k: None)
     touched = []
     monkeypatch.setattr(module, "_sha256", lambda path: touched.append(path))
@@ -2986,12 +2998,16 @@ def test_materialize_resolves_the_take_up_counts_before_hashing_the_staging_h5(
         module,
         "state_admin_surface",
         lambda *a, **k: SimpleNamespace(
-            registry=[], ri_substitutions=[], compiled_registry=[]
+            registry=[],
+            ri_substitutions=[],
+            compiled_registry=[],
+            population_specs=(),
+            populations={},
         ),
     )
-    # microcosm#1335: the stage reads the ladder and checks geography labels
-    # before the staging summary.
-    monkeypatch.setattr(module, "ladder_population", lambda *a, **k: {})
+    # microcosm#1335, #1760: the stage reads the ladder for the compile and
+    # checks geography labels before the staging summary.
+    monkeypatch.setattr(module, "population_ladder_input", lambda *a, **k: None)
     monkeypatch.setattr(module, "require_one_label_per_geography", lambda *a, **k: None)
     touched = []
     monkeypatch.setattr(module, "_sha256", lambda path: touched.append(path))
@@ -3297,12 +3313,16 @@ def test_materialize_refuses_a_pre_1021_staging_before_hashing_it(
         module,
         "state_admin_surface",
         lambda *a, **k: SimpleNamespace(
-            registry=[], ri_substitutions=[], compiled_registry=[]
+            registry=[],
+            ri_substitutions=[],
+            compiled_registry=[],
+            population_specs=(),
+            populations={},
         ),
     )
-    # microcosm#1335: the stage reads the ladder and checks geography labels
-    # before the staging summary.
-    monkeypatch.setattr(module, "ladder_population", lambda *a, **k: {})
+    # microcosm#1335, #1760: the stage reads the ladder for the compile and
+    # checks geography labels before the staging summary.
+    monkeypatch.setattr(module, "population_ladder_input", lambda *a, **k: None)
     monkeypatch.setattr(module, "require_one_label_per_geography", lambda *a, **k: None)
     touched = []
     monkeypatch.setattr(module, "_sha256", lambda path: touched.append(path))

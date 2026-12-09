@@ -8,9 +8,10 @@ not see a change of key order; the stage writes ``target_registry.json`` and
 the run identity. These tests pin those bytes.
 
 For each non-county ``--soi-mode``, the test follows the target part of
-``do_materialize``: the admin surface, the ladder populations, the role
-records, the district pro-rata populations (``state_cd``), the ladder
-population rows, and the district and county hold-outs. The household frame
+``do_materialize``: the admin surface with the population rows that the
+compile makes from the ladder, the role records, the district pro-rata
+populations (``state_cd``), the population rows' matrix, and the district
+and county hold-outs. The household frame
 and the engine pass are not needed for that: a release keeps every compiled
 target (a lost one stops the run) and every ladder cell (a cell with no
 household stops the run without ``--allow-partial-geography``). So the test
@@ -62,6 +63,14 @@ count moves and the receipts keep their bytes. The taxable-interest slices
 move in the last bits (5.6e-16 at most), and the metadata of the
 capital-gains, taxable-interest and state AGI band rows moves. ``totals``
 keeps its bytes.
+The registry and role digests of every mode were measured again when the
+population rows joined the compile (decision 4 of microcosm#1760): each
+state's population row is the sum of its Census PEP Vintage 2024 age rows,
+in place of the ladder's 2020 state total, and each district row is the
+ladder's share of it. The rows carry the compile's metadata (the state, the
+role, the periods and the operator's keys), and the district pro-rata
+populations of ``state_cd`` are the compiled ones. No count moves, and the
+receipts and the population matrix keep their bytes.
 
 The pins run only
 when ``MICROCOSM_US_CHRONICLE_FACTS`` names the pinned feed and
@@ -105,10 +114,10 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "full": {
         "targets": 26_211,
         "target_registry_sha256": (
-            "12fdab56732e1303fd9acc64222ddd5499394d3ca28893163b7706d410f97f57"
+            "f7e32f37e9d439885c65b2874313f7843383b90a4a803b264dea5358afb9c545"
         ),
         "target_roles_sha256": (
-            "f5a6ab7c7cf066cb00d7bfb3f3a2002fd58be41962108cc182a1db59aaa43b66"
+            "7e223b801cac729b3f9964677213cfd23cb6ebacdb51d42ecf2d0e048dd9dd3f"
         ),
         "receipts_sha256": (
             "3b7621a3c723179cde27b7ade06605bc4f1ef48d87c1d9a1a8f2f01a3a1c212f"
@@ -120,10 +129,10 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "state": {
         "targets": 5_224,
         "target_registry_sha256": (
-            "c5962d9f17f5b8f00aafafdb98d485b6b1573e3b140615cf9b6ec5899715121b"
+            "4515559a593293fc485fcfaaef79bd132468f72d22399181467855611285a658"
         ),
         "target_roles_sha256": (
-            "4198753d26d7bf0a6a908bd704302b05f5e5e8a5fd2f164f00942e78a07e6467"
+            "68e38e9bc5f720f32c5bc90cb21379a3dc0811b138357831d4968005a4e5459c"
         ),
         "receipts_sha256": (
             "a1c8c71060bf351db0079a354b0da8126c942b671b3da6e8d543cea6dc662606"
@@ -135,10 +144,10 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "state_cd": {
         "targets": 26_211,
         "target_registry_sha256": (
-            "12fdab56732e1303fd9acc64222ddd5499394d3ca28893163b7706d410f97f57"
+            "f7e32f37e9d439885c65b2874313f7843383b90a4a803b264dea5358afb9c545"
         ),
         "target_roles_sha256": (
-            "2d230e59a74c297bab8b5d9e42d953e3b6208c98deb2cfa296048e7845f6d9af"
+            "08b65f659683fab3ceec7e868e8ae5e79d96be1d9ab8ebfc3fbf4e5634b12dbb"
         ),
         "receipts_sha256": (
             "b0f2fbaaeb022e3b9cee84243602115fba87118e425ef06eb505f82da74532f5"
@@ -150,10 +159,10 @@ PINNED_BYTES: dict[str, dict[str, object]] = {
     "totals": {
         "targets": 742,
         "target_registry_sha256": (
-            "e1091dab4a47436a5aa9786b08d3049780aa196db150f793e7514541f1e88744"
+            "eabd5cf89d85e64f1fc0f6dd9a6202fe6315541fbd6e2c09547a010da0184280"
         ),
         "target_roles_sha256": (
-            "174df31cd23334298bd3843d7a80db2c004f88c66a0e181042be67c5c5d1a549"
+            "1312cf4ccab1ff6ebffabdaad8be2cdbfc1172c79cd68c3e735f586df16f0355"
         ),
         "receipts_sha256": (
             "7195a0a24ce81a4f63d680781d9fbdc2b3f4a50c9d2b3fe1e16e9f4eff66e3e9"
@@ -224,14 +233,20 @@ def materialize_target_part(local_tool, feed: str, ladder: Path, soi_mode: str):
         county_holdout_salt=county_surface.COUNTY_HOLDOUT_SALT,
     )
     holdout_fraction = local_tool._cd_holdout_fraction(args)
-    surface = local_tool.state_admin_surface(feed, list(FAMILIES), soi_mode=soi_mode)
-    registry = surface.registry
-    populations = local_tool.ladder_population(
-        ladder,
-        sorted(set(GEOGRAPHIES) | {"cd"}),
-        county_column="county_fips",
+    # The compile makes the population rows from the ladder (microcosm#1760,
+    # decision 4), and the run reads their values from the surface.
+    surface = local_tool.state_admin_surface(
+        feed,
+        list(FAMILIES),
+        soi_mode=soi_mode,
+        population_ladder=local_tool.population_ladder_input(
+            ladder, list(GEOGRAPHIES), county_column="county_fips"
+        ),
+        geographies=list(GEOGRAPHIES),
     )
-    local_tool.require_one_label_per_geography(registry, populations, list(GEOGRAPHIES))
+    registry = surface.registry
+    populations = surface.populations
+    local_tool.require_one_label_per_geography(registry, surface.population_specs)
     compiled_specs = list(registry.specs)
     admin_roles = [county_surface.target_record(spec) for spec in compiled_specs]
     if soi_mode == local_tool.SOI_MODE_STATE_CD:
@@ -246,9 +261,8 @@ def materialize_target_part(local_tool, feed: str, ladder: Path, soi_mode: str):
         county_column="county_fips",
     )
     assert pop_dropped == []
-    pop_specs = local_tool.population_target_specs(
-        [record["name"] for record in pop_roles],
-        [record["value"] for record in pop_roles],
+    pop_specs = local_tool.selected_population_specs(
+        surface.population_specs, pop_roles, pop_dropped
     )
     roles = admin_roles + pop_roles
     holdout = cd_surface.assign_target_roles(roles, fraction=holdout_fraction)

@@ -18,7 +18,8 @@ level_rule:
   - county
   conflict: refuse
   rationale: A compiled US target names its level in the Ledger's metadata (ledger_geography_level). A
-    row that a tool builds from the PUMA ladder or the county facts names it in its local metadata (geography_level).
+    row that the compile makes from an optional input (the PUMA ladder or the county facts) names it in its
+    local metadata (geography_level).
     The compile refuses a target at any other level, a target with no level and a target whose two keys
     disagree (us_runtime.target_sets.require_declared_us_target_levels, at the end of compile_us_fiscal_target_registry),
     so a new level in a feed stops a build before it spends any compute. The target-loss rows read the
@@ -58,7 +59,7 @@ products:
   modes:
   - id: state
     description: State SNAP, state Medicaid enrollment and the IRS SOI state rows outside the congressional-district
-      file, with population totals from the PUMA ladder.
+      file, with each state's Census population total and its PUMA ladder shares.
     compiled:
     - id: snap
       families:
@@ -108,17 +109,41 @@ products:
       rationale: The SOI state rows of every target role, AGI bands included, outside the congressional-district
         file (--families soi). This is the default mode; docs/us-acs-local-soi-target-surface.md has its
         history.
-    built:
-    - id: population
-      family: census_population
-      option: --geographies
+    - id: population_state
+      families:
+      - census_population
       levels:
-        state: state
-        cd: congressional_district
-        county: county
-      source: US Census Bureau 2020 PUMA population ladder (--ladder)
-      rationale: One population total for each state, 119th-Congress district and county that --geographies
-        names (default state,cd).
+      - state
+      left_out_levels:
+      - level: country
+        rationale: The national Census PEP age rows. A local mode keeps the rows of one state each, and
+          the national build calibrates to the country rows.
+      metadata:
+        target_role:
+          equals: population_total
+      rationale: Each state's population total, which the compile makes from the ladder input (--ladder)
+        as the sum of the state's Census PEP Vintage 2024 age rows (decision 4 of microcosm#1760), so a local
+        state total is the national build's. On when --geographies names state.
+    - id: population_cd
+      families:
+      - census_population
+      levels:
+      - congressional_district
+      metadata:
+        target_role:
+          equals: population_total
+      rationale: Each 119th-Congress district's population, the 2020 PUMA ladder's share of its state's
+        total (target_nesting.nest_soi_levels, microcosm#1760). On when --geographies names cd.
+    - id: population_county
+      families:
+      - census_population
+      levels:
+      - county
+      metadata:
+        target_role:
+          equals: population_total
+      rationale: Each county's population, the 2020 PUMA ladder's share of its state's total on the run's
+        county column (target_nesting.nest_soi_levels, microcosm#1760). On when --geographies names county.
   - id: totals
     description: As state, but the SOI rows are every state-bearing row whose target role is not soi_fiscal_distribution,
       at state and district level.
@@ -169,17 +194,41 @@ products:
       rationale: 'An explicit opt-in: the jetsam-safe Option B of the Build L runbook. Every SOI fact
         without a named role has the role soi_fiscal_distribution, so this mode drops the AGI bands and
         the all-income state and district rows.'
-    built:
-    - id: population
-      family: census_population
-      option: --geographies
+    - id: population_state
+      families:
+      - census_population
       levels:
-        state: state
-        cd: congressional_district
-        county: county
-      source: US Census Bureau 2020 PUMA population ladder (--ladder)
-      rationale: One population total for each state, 119th-Congress district and county that --geographies
-        names (default state,cd).
+      - state
+      left_out_levels:
+      - level: country
+        rationale: The national Census PEP age rows. A local mode keeps the rows of one state each, and
+          the national build calibrates to the country rows.
+      metadata:
+        target_role:
+          equals: population_total
+      rationale: Each state's population total, which the compile makes from the ladder input (--ladder)
+        as the sum of the state's Census PEP Vintage 2024 age rows (decision 4 of microcosm#1760), so a local
+        state total is the national build's. On when --geographies names state.
+    - id: population_cd
+      families:
+      - census_population
+      levels:
+      - congressional_district
+      metadata:
+        target_role:
+          equals: population_total
+      rationale: Each 119th-Congress district's population, the 2020 PUMA ladder's share of its state's
+        total (target_nesting.nest_soi_levels, microcosm#1760). On when --geographies names cd.
+    - id: population_county
+      families:
+      - census_population
+      levels:
+      - county
+      metadata:
+        target_role:
+          equals: population_total
+      rationale: Each county's population, the 2020 PUMA ladder's share of its state's total on the run's
+        county column (target_nesting.nest_soi_levels, microcosm#1760). On when --geographies names county.
   - id: full
     description: As state, but the SOI rows are every state-bearing row at state and district level, the
       congressional-district file included. Its district rows are the compile's, nested in the Historic
@@ -230,17 +279,41 @@ products:
         on one 128 GB machine (microcosm#1728). The compile nests each district row in its Historic Table
         2 state row before any mode selects (target_nesting.nest_soi_levels, microcosm#1760), so this mode
         selects the reconciled rows.
-    built:
-    - id: population
-      family: census_population
-      option: --geographies
+    - id: population_state
+      families:
+      - census_population
       levels:
-        state: state
-        cd: congressional_district
-        county: county
-      source: US Census Bureau 2020 PUMA population ladder (--ladder)
-      rationale: One population total for each state, 119th-Congress district and county that --geographies
-        names (default state,cd).
+      - state
+      left_out_levels:
+      - level: country
+        rationale: The national Census PEP age rows. A local mode keeps the rows of one state each, and
+          the national build calibrates to the country rows.
+      metadata:
+        target_role:
+          equals: population_total
+      rationale: Each state's population total, which the compile makes from the ladder input (--ladder)
+        as the sum of the state's Census PEP Vintage 2024 age rows (decision 4 of microcosm#1760), so a local
+        state total is the national build's. On when --geographies names state.
+    - id: population_cd
+      families:
+      - census_population
+      levels:
+      - congressional_district
+      metadata:
+        target_role:
+          equals: population_total
+      rationale: Each 119th-Congress district's population, the 2020 PUMA ladder's share of its state's
+        total (target_nesting.nest_soi_levels, microcosm#1760). On when --geographies names cd.
+    - id: population_county
+      families:
+      - census_population
+      levels:
+      - county
+      metadata:
+        target_role:
+          equals: population_total
+      rationale: Each county's population, the 2020 PUMA ladder's share of its state's total on the run's
+        county column (target_nesting.nest_soi_levels, microcosm#1760). On when --geographies names county.
   - id: state_cd
     description: As state, plus the congressional-district file's district rows as within-state shares
       of the Historic Table 2 state level, with one vintage for each state concept, as the compile nested
@@ -291,17 +364,41 @@ products:
         row before any mode selects (target_nesting.nest_soi_levels, microcosm#1760), so the district rows
         are shares of the state mode's SOI rows. --cd-holdout-fraction holds a block of district rows out
         of the solve.
-    built:
-    - id: population
-      family: census_population
-      option: --geographies
+    - id: population_state
+      families:
+      - census_population
       levels:
-        state: state
-        cd: congressional_district
-        county: county
-      source: US Census Bureau 2020 PUMA population ladder (--ladder)
-      rationale: One population total for each state, 119th-Congress district and county that --geographies
-        names (default state,cd).
+      - state
+      left_out_levels:
+      - level: country
+        rationale: The national Census PEP age rows. A local mode keeps the rows of one state each, and
+          the national build calibrates to the country rows.
+      metadata:
+        target_role:
+          equals: population_total
+      rationale: Each state's population total, which the compile makes from the ladder input (--ladder)
+        as the sum of the state's Census PEP Vintage 2024 age rows (decision 4 of microcosm#1760), so a local
+        state total is the national build's. On when --geographies names state.
+    - id: population_cd
+      families:
+      - census_population
+      levels:
+      - congressional_district
+      metadata:
+        target_role:
+          equals: population_total
+      rationale: Each 119th-Congress district's population, the 2020 PUMA ladder's share of its state's
+        total (target_nesting.nest_soi_levels, microcosm#1760). On when --geographies names cd.
+    - id: population_county
+      families:
+      - census_population
+      levels:
+      - county
+      metadata:
+        target_role:
+          equals: population_total
+      rationale: Each county's population, the 2020 PUMA ladder's share of its state's total on the run's
+        county column (target_nesting.nest_soi_levels, microcosm#1760). On when --geographies names county.
   - id: state_county
     description: 'As state, plus the county rows that the compile makes from the pinned county facts (--county-facts),
       which only this mode passes: SOI shares of each state row and ACS households. The tool builds the
@@ -379,14 +476,38 @@ products:
       rationale: Each state's ACS households row (the sum of its counties' ACS 5-year estimates) and its
         county rows, which the compile makes from the pinned county facts (target_nesting.nest_soi_levels,
         microcosm#1760). Always on; --families does not name it.
-    built:
-    - id: population
-      family: census_population
-      option: --geographies
+    - id: population_state
+      families:
+      - census_population
       levels:
-        state: state
-        cd: congressional_district
-        county: county
-      source: US Census Bureau 2020 PUMA population ladder (--ladder)
-      rationale: One population total for each state, 119th-Congress district and county that --geographies
-        names (the County Files runbook uses state,cd,county).
+      - state
+      left_out_levels:
+      - level: country
+        rationale: The national Census PEP age rows. A local mode keeps the rows of one state each, and
+          the national build calibrates to the country rows.
+      metadata:
+        target_role:
+          equals: population_total
+      rationale: Each state's population total, which the compile makes from the ladder input (--ladder)
+        as the sum of the state's Census PEP Vintage 2024 age rows (decision 4 of microcosm#1760), so a local
+        state total is the national build's. On when --geographies names state.
+    - id: population_cd
+      families:
+      - census_population
+      levels:
+      - congressional_district
+      metadata:
+        target_role:
+          equals: population_total
+      rationale: Each 119th-Congress district's population, the 2020 PUMA ladder's share of its state's
+        total (target_nesting.nest_soi_levels, microcosm#1760). On when --geographies names cd.
+    - id: population_county
+      families:
+      - census_population
+      levels:
+      - county
+      metadata:
+        target_role:
+          equals: population_total
+      rationale: Each county's population, the 2020 PUMA ladder's share of its state's total on the run's
+        county column (target_nesting.nest_soi_levels, microcosm#1760). On when --geographies names county.

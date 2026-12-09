@@ -54,11 +54,15 @@ Each mode states three things:
    clauses on by id (`snap`, `medicaid`, `soi`). The two county clauses of
    `state_county` (`county_soi` and `acs_households`) are always on. They
    select the county rows that the compile makes from the county facts,
-   which only this mode passes (microcosm#1760).
-2. **Built rows.** The rows a tool makes outside the compile: the population
-   totals from the PUMA ladder (`--geographies`). The selector does not make
-   them. The declaration names their family and levels, so that it states
-   the whole target set.
+   which only this mode passes (microcosm#1760). The three population
+   clauses of each local mode (`population_state`, `population_cd` and
+   `population_county`) select the population rows that the compile makes
+   from the PUMA ladder (decision 4 of microcosm#1760). `--geographies`
+   turns on the clause of each level that it names.
+2. **Built rows.** The rows a tool makes outside the compile. The selector
+   does not make them, and the declaration names their family and levels so
+   that it states the whole target set. No US mode has built rows since the
+   compile makes the population rows (microcosm#1760).
 3. **Rationale.** Each clause and built entry says why the product keeps
    those rows, as the UK membership files
    (`uk/target_reference_membership.json`,
@@ -76,8 +80,8 @@ level_rule:
 ```
 
 - The level is the first of the two keys that has a value. A compiled target
-  names its level in `ledger_geography_level`. A row that a tool builds from
-  the PUMA ladder or the county facts names it in `geography_level`.
+  names its level in `ledger_geography_level`. A row that the compile makes
+  from the PUMA ladder or the county facts names it in `geography_level`.
 - The rule is closed: a compiled target has one of the four levels. A target
   at another level, a target with no level, and a target whose two keys
   disagree are refused.
@@ -128,7 +132,7 @@ same feed with the SOI rows of tax year 2022 (the re-pin of 7 December
 |---|---|---:|---|---:|---:|---:|
 | `national` | `full` | 27,385 | `cb3e4f39156e` | 27,653 | 28,099 | 31,748 |
 | `national` | `national_state` | 6,398 | `05a49010dfa4` | 6,347 | 6,197 | 6,102 |
-| `local` | `state` | 4,737 compiled + 487 population = **5,224** | `c8306bbabe8d` (compiled), `567361a8f309` (with population) | 5,122 | 5,071 | 4,380 + 487 = 4,867 |
+| `local` | `state` | 4,737 compiled + 487 population = **5,224** | `c8306bbabe8d` (without population), `476d012a5fef` (with population) | 5,122 | 5,071 | 4,380 + 487 = 4,867 |
 | `local` | `totals` | 255 compiled | `f22a85a75c13` | 255 | 255 | 255 |
 | `local` | `full` | 25,724 compiled | `0812d5616e6b` | 25,941 | 25,463 | 29,977 |
 | `local` | `state_cd` | 25,724 compiled | `0812d5616e6b` | 25,941 | 25,463 | 26,425 |
@@ -228,8 +232,19 @@ local modes keep their SOI premium tax credit rows (the local tool turns the
 step off, because it selects no `cms_aca` row), so no local count or version
 moves.
 
-The 487 population rows are 51 state and 436 district totals from the
-ladder with SHA256 `39a2ab2a…` (`--geographies state,cd`).
+Then the population rows joined the one call (decision 4 of microcosm#1760;
+[US target nesting](us-target-nesting.md), "The population tier in the one
+call"). A local run passes the PUMA ladder to the compile, and each mode
+selects the compile's population rows of the run's geographies. A state's
+row is the sum of its Census PEP Vintage 2024 age rows, where it was the
+ladder's 2020 total, so the local and the national products bind one state
+population. No count moves. The version of local `state` with its
+population rows goes from `567361a8f309` to `476d012a5fef`. No version
+without population rows moves.
+
+The 487 population rows are the compile's: 51 state totals, each the sum of
+the state's Census PEP age rows, and 436 district rows, the shares of those
+totals of the ladder with SHA256 `39a2ab2a…` (`--geographies state,cd`).
 `packages/microcosm-build/tests/engine_free/us/test_us_target_sets.py` pins
 all of these. The pinned-feed tests run when `MICROCOSM_US_CHRONICLE_FACTS`
 names the feed. The population test also needs
@@ -246,7 +261,7 @@ builds use `state`. Their state rows, by family:
 | `irs_soi` | 4,482 | 4,584 |
 | `usda_snap` | 102 | 102 |
 | `cms_medicaid` | 132 | 51 (enrollment only) |
-| `census_population` | 918 (51 states × 18 age bands) | 51 (ladder totals, built) |
+| `census_population` | 918 (51 states × 18 age bands) | 51 (the sums of those age rows) |
 | `cms_aca` | 153 | — |
 | `ssa` | 102 | — |
 | `state_income_tax` | 44 | — |
@@ -436,14 +451,14 @@ has at least `name`, `value`, `family` and `geography_level`. The role pass
 adds `holdout_unit` and `role`, and the training target set holds the
 training rows only.
 
-The level of a built population row comes from this file
-(`ladder_population.levels[].level`), not from the compile, so the level
-check of the compile does not read it. `us_ladder_population` holds each
-ladder level to the declared target sets when the file loads, which is when
-the local tool starts (`require_declared_built_levels`): the level is a value
-of the level rule, and each local mode that declares built rows of the
-ladder's family declares that geography at that level. It reads the two
-packaged declarations only, never a build's rows.
+The compile writes the level of a state or district population row from
+this file (`ladder_population.levels[].level`). `us_ladder_population` holds
+each ladder level to three declarations when the file loads
+(`require_declared_population_levels`): the level is a value of the level
+rule, each local mode keeps it in a population clause, and it is the level
+at which the population bridges divide that geography's rows
+(`us/cross_grain_declarations.json`). It reads the packaged declarations
+only, never a build's rows.
 
 ### Refusals
 
@@ -470,14 +485,13 @@ argument draws with the declared value. `test_us_target_holdouts.py` and
 `test_us_ladder_population.py` compare each refusal's text with the replaced
 code and pin the three differences.
 
-One part of the local surface is still tool code: the county rung
-(`tools/us_acs_local_county_surface.py`) makes the county population totals
-from the ladder. The district SOI shares of `state_cd`, and the county SOI
-shares and ACS households rows of `state_county`, moved into the compile,
-which nests them in one call before any mode selects
-(`target_nesting.nest_soi_levels`, microcosm#1760). The population totals
-are to join the same call (decision 4 of microcosm#1760), and the district
-rows of microcosm#1731 after them.
+The district SOI shares of `state_cd`, the county SOI shares and ACS
+households rows of `state_county`, and the population rows of every local
+mode moved into the compile, which nests them in one call before any mode
+selects (`target_nesting.nest_soi_levels`, microcosm#1760). The county rung
+(`tools/us_acs_local_county_surface.py`) only sums the ladder's county
+overlaps for the compile. The district rows of microcosm#1731 are to join
+the same call.
 
 ## The compile registers
 

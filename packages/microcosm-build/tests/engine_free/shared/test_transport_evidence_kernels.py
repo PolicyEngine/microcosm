@@ -232,6 +232,14 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # and the concept a row measures from us_runtime.ledger_filter_rules,
         # where they moved from tools/us_acs_local_cd_surface.py.
         "microcosm.build.us_runtime.ledger_filter_rules",
+        # microcosm#1760, decision 4: the population tier of
+        # us_runtime.target_nesting makes its rows with the shared ladder
+        # population specs (ladder_population_targets) of the declared US
+        # ladder population (us_runtime.local_target_construction, which
+        # imports the shared hold-out declarations of target_holdouts).
+        "microcosm.build.ladder_population_targets",
+        "microcosm.build.target_holdouts",
+        "microcosm.build.us_runtime.local_target_construction",
     ]
 )
 BATTERY = "toy.gates.terminal"

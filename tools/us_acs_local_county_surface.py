@@ -191,16 +191,16 @@ def ladder_county_overlaps(ladder, county_column=COUNTY_COLUMN):
 def with_county_populations(
     ladder, populations, geographies, *, county_column=COUNTY_COLUMN
 ):
-    """Aggregate ladder overlaps, then reconcile counties to state levels."""
+    """Add the ladder's county populations: its overlaps summed by county.
+
+    The counties are those of ``county_column`` (:func:`ladder_county_overlaps`).
+    These are the ladder's own 2020 counts. The compile divides each state's
+    Census total by them, with the shared cross-grain operator (decision 4 of
+    microcosm#1760, ``target_nesting.LadderPopulations``).
+    """
     if "county" not in geographies:
         return populations
     result = {key: dict(value) for key, value in populations.items()}
-    if "state" not in result:
-        states = np.asarray(ladder.puma) // 100_000
-        result["state"] = {
-            int(state): float(np.asarray(ladder.puma_population)[states == state].sum())
-            for state in np.unique(states)
-        }
     if county_column == COUNTY_COLUMN_2023:
         _pumas, overlap_counties, overlap_values = ladder_county_overlaps(
             ladder, county_column
@@ -216,12 +216,10 @@ def with_county_populations(
         or (values < 0).any()
     ):
         raise ValueError("County overlap populations must be finite and nonnegative.")
-    # The shared cross-grain operator divides each state's total among its
-    # counties (microcosm#1760): each county takes its overlap population
-    # times the state total over the sum of its state's overlap populations.
-    result["county"] = _target_nesting().county_population_rows(
-        result["state"], counties, values
-    )
+    result["county"] = {
+        int(code): sum_of_lower_rows(values[counties == code])
+        for code in np.unique(counties)
+    }
     return result
 
 
@@ -2328,41 +2326,10 @@ def engine_and_county_specs(specs):
     return engine, county
 
 
-def compiled_county_codes(specs):
-    """The counties of the compiled county rows: those of the households rows.
-
-    The compile's county tier takes its counties from the county facts' ACS
-    households table, and makes one households row for each of them.
-    """
-
-    return {
-        int(spec.metadata["county_fips"])
-        for spec in specs
-        if spec.family == ACS_HOUSEHOLDS_FAMILY
-        and spec.metadata.get("geography_level") == "county"
-    }
-
-
-def require_county_boundaries(compiled, ladder):
-    """Refuse a ladder whose counties are not the compiled county rows'.
-
-    ``compiled`` are the counties of the compiled county rows (the county
-    facts' ACS households table), ``ladder`` those of the ladder's county
-    column. The text is the one of the ACS inventory check that this replaces.
-    """
-
-    compiled = {int(code) for code in compiled}
-    ladder = {int(code) for code in ladder}
-    missing, extra = sorted(ladder - compiled), sorted(compiled - ladder)
-    if missing or extra:
-        raise ValueError(
-            f"Incomplete ACS county inventory for {ACS_HOUSEHOLDS_MEASURE}: "
-            f"missing={[f'{code:05d}' for code in missing][:20]} "
-            f"({len(missing)}), unexpected="
-            f"{[f'{code:05d}' for code in extra][:20]} ({len(extra)}). "
-            "County facts, ladder and county column must use matching "
-            "boundaries."
-        )
+#: Refuse a ladder whose counties are not those of the county facts. The
+#: compile runs it in its population tier (microcosm#1760), before any
+#: household is read.
+require_county_boundaries = _target_nesting().require_county_boundaries
 
 
 def prepare_run(args, geographies, populations, *, surface=None):
@@ -2396,13 +2363,10 @@ def prepare_run(args, geographies, populations, *, surface=None):
                 "The compile read no county facts; a state_county run loads them "
                 "before the compile (load_run_county_facts).",
             )
-        # The compiled county rows are the county facts' counties. The ladder,
-        # the county column and the facts must use the same boundaries: refuse
-        # a mismatch here, before the engine pass.
+        # The compile refused ladder counties that are not the county facts'
+        # (its population tier, microcosm#1760), so the compiled county
+        # populations are the facts' counties.
         try:
-            require_county_boundaries(
-                compiled_county_codes(surface.registry.specs), populations["county"]
-            )
             surface.county_validation_design = county_validation_design(
                 facts.rows, populations["county"]
             )

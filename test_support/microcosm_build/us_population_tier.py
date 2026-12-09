@@ -1,0 +1,134 @@
+"""The population tier of the one call, on small inputs (microcosm#1760, decision 4).
+
+The compile makes the population rows when a run passes the PUMA ladder: each
+state's total is the sum of its Census PEP age rows, and the ladder's
+district and county populations are its shares
+(``target_nesting.nest_soi_levels`` with ``population_ladder``). These
+helpers give the call what it reads: the age rows of each state, a
+congressional-district crosswalk whose current plan is the ladder's
+districts, and the ladder's populations.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Iterable, Mapping, Sequence
+
+import pandas as pd
+
+from microcosm.build.us_runtime import target_nesting
+from microcosm.calibrate import TargetSpec
+
+#: The year of the Census PEP rows and of the ladder's counts, as the
+#: population bridges declare them (``year_relation``).
+PEP_PERIOD = "2024"
+LADDER_PERIOD = "2020"
+
+
+def pep_age_rows(
+    state: int,
+    values: Sequence[float],
+    *,
+    ages: Sequence[float] | None = None,
+    period: str = PEP_PERIOD,
+) -> list[TargetSpec]:
+    """The Census PEP age rows of a state, whose sum is its population total.
+
+    ``ages`` are the band edges, from zero with no upper bound: one band for
+    each value. By default the values divide the ages evenly up to 85.
+    """
+
+    if ages is None:
+        step = 85.0 / max(len(values) - 1, 1)
+        ages = [*(step * index for index in range(len(values))), math.inf]
+    if len(ages) != len(values) + 1:
+        raise ValueError("One age band for each value.")
+    rows = []
+    for lower, upper, value in zip(ages[:-1], ages[1:], values, strict=True):
+        name = f"pep_{state:02d}_{lower:g}"
+        rows.append(
+            TargetSpec(
+                name=name,
+                entity="person",
+                value=float(value),
+                measure=name,
+                period=2024,
+                source="fixture",
+                family=target_nesting.POPULATION_FAMILY,
+                metadata={
+                    "ledger_geography_level": "state",
+                    "ledger_measure_concept": target_nesting.PEP_POPULATION_CONCEPT,
+                    "target_role": target_nesting.POPULATION_AGE_ROLE,
+                    "state_fips": f"{state:02d}",
+                    "age_lower_bound": str(lower),
+                    "age_upper_bound": str(upper),
+                    "source_period": period,
+                },
+            )
+        )
+    return rows
+
+
+def crosswalk(districts: Iterable[int]) -> pd.DataFrame:
+    """A crosswalk whose current plan is ``districts``, each its own source seat."""
+
+    codes = [f"{int(code):04d}" for code in sorted(districts)]
+    return pd.DataFrame(
+        {
+            "source_geography_id": [f"5001700US{code}" for code in codes],
+            "target_geography_id": [f"5001900US{code}" for code in codes],
+        }
+    )
+
+
+def population_tier(
+    states: Mapping[int, float],
+    *,
+    districts: Mapping[int, float] | None = None,
+    counties: Mapping[int, float] | None = None,
+    specs: Sequence[TargetSpec] = (),
+    ladder_period: str = LADDER_PERIOD,
+) -> target_nesting.SoiLevels:
+    """The one call with each state's total and the ladder's populations.
+
+    Each state of ``states`` has one age row with its total. ``districts``
+    are the ladder's districts (the state FIPS times 100 plus the district
+    number); by default each state has one district that holds its total.
+    ``counties`` are the ladder's counties, or ``None`` for a run with no
+    county geography. ``specs`` are other compiled targets.
+    """
+
+    if districts is None:
+        districts = {state * 100 + 1: total for state, total in states.items()}
+    ages = [
+        row for state, total in states.items() for row in pep_age_rows(state, [total])
+    ]
+    return target_nesting.nest_soi_levels(
+        [*specs, *ages],
+        crosswalk=crosswalk(districts),
+        population_ladder=target_nesting.LadderPopulations(
+            districts=dict(districts),
+            counties=None if counties is None else dict(counties),
+            period=ladder_period,
+        ),
+    )
+
+
+def population_rows(
+    states: Mapping[int, float],
+    **ladder,
+) -> dict[tuple[str, int], TargetSpec]:
+    """The population rows of :func:`population_tier`, by level and code."""
+
+    keys = {
+        "state": "state_fips",
+        "congressional_district": "congressional_district_geoid",
+        "county": "county_fips",
+    }
+    rows = {}
+    for spec in population_tier(states, **ladder).added:
+        if spec.metadata.get("target_role") != target_nesting.POPULATION_TOTAL_ROLE:
+            continue
+        level = spec.metadata["geography_level"]
+        rows[(level, int(spec.metadata[keys[level]]))] = spec
+    return rows

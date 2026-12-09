@@ -45,6 +45,7 @@ from microcosm.build.us_runtime.congressional_district_vintage import (
 from microcosm.build.us_runtime.cross_grain_declarations import (
     COUNTY_ACS_HOUSEHOLDS,
     COUNTY_SOI,
+    DISTRICT_POPULATION,
     DISTRICT_SOI,
     STATE_AGI_BANDS,
     NationalSoiNesting,
@@ -417,6 +418,7 @@ def compile_us_fiscal_target_registry(
     student_loan_targets: bool = False,
     supersede_stale_soi_ptc_with_cms_aca: bool = True,
     county_facts: Iterable[Mapping[str, Any]] | None = None,
+    population_ladder: object | None = None,
 ) -> TargetRegistry:
     """Resolve US fiscal targets from an external Ledger fact feed.
 
@@ -453,6 +455,13 @@ def compile_us_fiscal_target_registry(
             (:func:`target_nesting.nest_soi_levels`). A county row is a
             child, so every target that the compile makes without them has
             the same value with them (microcosm#1760, ruling 5).
+        population_ladder: The PUMA ladder's district and county populations
+            (:class:`target_nesting.LadderPopulations`), which a local run
+            passes. The one call then adds the population tier (decision 4
+            of microcosm#1760): each state's total, the sum of its Census PEP
+            age rows, and the ladder's district and county rows as shares of
+            it. These rows are children too, and a national build passes no
+            ladder.
     """
     materialized_facts = _without_source_column_concept_exclusions(tuple(facts))
     # The crosswalk puts the district facts on the current plan, and names the
@@ -521,6 +530,7 @@ def compile_us_fiscal_target_registry(
         crosswalk=crosswalk,
         county_facts=county_facts,
         target_period=target_period,
+        population_ladder=population_ladder,
     )
     registry = apply_ledger_target_profile(
         registry,
@@ -562,8 +572,9 @@ def compile_us_fiscal_target_registry(
     specs = one_target_per_ledger_cell(registry.specs, prefer=_dropped_by_solve_filters)
     # A nested district or county block still adds up to its state row after
     # every pass that ran after the nesting (the AGI bands, the restamps and
-    # aging).
+    # aging), and so does a block of the population tier.
     _require_soi_blocks_close(specs)
+    _require_population_blocks_close(specs)
     return TargetRegistry(specs, country=registry.country)
 
 
@@ -597,6 +608,25 @@ def _require_soi_blocks_close(specs: Sequence[TargetSpec]) -> None:
                 f"state row at the end of the compile, e.g. {unreconciled[:2]}. A "
                 f"pass after the nesting moved a state row and not its {what} rows."
             )
+
+
+def _require_population_blocks_close(specs: Sequence[TargetSpec]) -> None:
+    """Refuse a population block that does not add up to its state total."""
+
+    from microcosm.build.us_runtime import target_nesting
+    from microcosm.build.us_runtime.cross_grain_declarations import (
+        us_population_nesting,
+    )
+
+    report = target_nesting.population_block_closure(
+        specs, rtol=us_population_nesting().closure_rtol
+    )
+    unreconciled = [block for block in report if not block["ok"]]
+    if unreconciled:
+        raise ValueError(
+            f"{len(unreconciled)} population block(s) do not add up to their "
+            f"state total at the end of the compile, e.g. {unreconciled[:2]}."
+        )
 
 
 def _dropped_by_solve_filters(spec: TargetSpec) -> tuple[bool]:
@@ -2249,6 +2279,7 @@ def _nest_soi_levels(
     crosswalk: object | None,
     county_facts: Iterable[Mapping[str, Any]] | None = None,
     target_period: int | str | None = None,
+    population_ladder: object | None = None,
 ) -> TargetRegistry:
     """Reconcile the IRS SOI country, state and district rows in one call.
 
@@ -2298,6 +2329,12 @@ def _nest_soi_levels(
     households row is the sum of its counties. The county rows are new
     targets at the end of the registry, the SOI rows and then the households
     rows. A county SOI row takes its parent's period, as a district row does.
+
+    **State to district and county: population** (decision 4 of
+    microcosm#1760), only with ``population_ladder``. Each state's total is
+    the sum of its Census PEP age rows, a new target, and the ladder's
+    district and county populations are its shares. These rows come after
+    the county rows.
 
     One call of the shared operator does every tier, top down
     (:func:`target_nesting.nest_soi_levels`). First the pass plans each pair
@@ -2418,6 +2455,7 @@ def _nest_soi_levels(
         state_partitions=partitions,
         county_facts=county_facts,
         target_period=target_period,
+        population_ladder=population_ladder,
     )
     nested = list(levels.specs)
     for index in band_gone:
@@ -2481,6 +2519,8 @@ def _nest_soi_levels(
     if levels.county is not None:
         target_nesting.record_pass_receipt(COUNTY_SOI, levels.county)
         target_nesting.record_pass_receipt(COUNTY_ACS_HOUSEHOLDS, levels.households)
+    if levels.population is not None:
+        target_nesting.record_pass_receipt(DISTRICT_POPULATION, levels.population)
     _state_level, district_level = us_pass_grains(DISTRICT_SOI)
     _state_level, county_level = us_pass_grains(COUNTY_SOI)
     kept = target_nesting.members_take_parent_periods(

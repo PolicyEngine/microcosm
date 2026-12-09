@@ -12,8 +12,8 @@ control at a higher level. The arithmetic and the checks are not here:
 - ``us/cross_grain_declarations.json`` declares the passes, under the key
   names of the UK file: the bridge between Historic Table 2 and the district
   file, the bridge between the state rows and the county file, the derived
-  control of the county households, and the ladder population, which is one
-  source at two levels.
+  control of the county households, and the bridges between each state's
+  Census total and the PUMA ladder's district and county populations.
 
 What is here is the US side of each pass: which specs or facts are the
 control and the lower rows, which rows a reviewed register keeps off the
@@ -61,6 +61,7 @@ from microcosm.build.us_runtime.cross_grain_declarations import (
     COUNTY_ACS_HOUSEHOLDS,
     COUNTY_POPULATION,
     COUNTY_SOI,
+    DISTRICT_POPULATION,
     DISTRICT_SOI,
     NATIONAL_SOI,
     load_us_cross_grain_declarations,
@@ -69,6 +70,7 @@ from microcosm.build.us_runtime.cross_grain_declarations import (
     us_derivation,
     us_district_soi_nesting,
     us_pass_grains,
+    us_population_nesting,
 )
 
 #: The file a materialize stage writes the operator's receipts to.
@@ -502,7 +504,9 @@ class SoiLevels:
     receipt of the district surface, and ``operator`` the operator's receipt
     of the one call. With county facts, ``added`` has the rows that the
     county tier made, the SOI county rows and then the households rows, and
-    ``county`` and ``households`` are their receipts.
+    ``county`` and ``households`` are their receipts. With the ladder's
+    populations, ``added`` then has the population rows (each state's total,
+    then its district and county rows), and ``population`` is their receipt.
     """
 
     specs: tuple
@@ -514,6 +518,7 @@ class SoiLevels:
     added: tuple = ()
     county: dict[str, Any] | None = None
     households: dict[str, Any] | None = None
+    population: dict[str, Any] | None = None
 
     @property
     def kept(self) -> list:
@@ -537,6 +542,7 @@ def nest_soi_levels(
     target_period: int | str | None = None,
     county_factor_band: float | None = None,
     combined_cells: Mapping[int, int] | None = None,
+    population_ladder: LadderPopulations | None = None,
 ) -> SoiLevels:
     """Reconcile the IRS SOI rows of every level in one call of the operator.
 
@@ -588,6 +594,16 @@ def nest_soi_levels(
       estimates, which its county rows then divide. These rows are new
       specs (``added``). A county row is a child: it never moves a row that
       the call makes without the county facts.
+    - **State to district and county: population** (``DISTRICT_POPULATION``
+      and ``COUNTY_POPULATION``), only with ``population_ladder``, the PUMA
+      ladder's populations that a local run passes (decision 4). Each
+      state's total is new: the sum of its Census PEP age rows. The ladder's
+      district populations, and its county populations where the run passes
+      them, divide it. The ladder is of 2020 and the state rows of 2024, as
+      the selectors declare (``year_relation``), so the ladder gives only
+      shares. These rows are new specs too, after the county rows. A
+      population row never moves a row that the call makes without the
+      ladder.
 
     A row that is not an IRS SOI row at state or district level passes as it
     is. A district row that is not of the district file is refused, outside
@@ -625,6 +641,10 @@ def nest_soi_levels(
             the declared band.
         combined_cells: Absent county -> host county; the default is the
             declared cells.
+        population_ladder: The ladder's district and county populations, or
+            ``None`` for no population tier. It needs the crosswalk, whose
+            current plan must have the ladder's districts, and with county
+            facts the ladder's counties must be theirs.
 
     Raises:
         ValueError: If a district row of a state with districts is not of
@@ -1057,6 +1077,29 @@ def nest_soi_levels(
             combined_cells=combined_cells,
         )
 
+    # State to district and county, population, with the ladder.
+    population_tier = None
+    if population_ladder is not None:
+        if crosswalk is None:
+            raise ValueError(
+                "The population tier needs the congressional-district crosswalk: "
+                "it names the districts of the current plan, which must be the "
+                "ladder's."
+            )
+        population_tier = _plan_population_tier(
+            specs,
+            population_ladder,
+            add_row=add_row,
+            legs=legs,
+            expected=expected,
+            bound=bound,
+            bridges=bridges,
+            plan_districts=target_districts,
+            county_universe=(
+                None if county_tier is None else frozenset(county_tier.household_values)
+            ),
+        )
+
     # Rows of one state that divide a state row. The states whose members are
     # the same concepts share one partition of the operator.
     district_parents = {parent for _key, parent, _children, _positions in blocks}
@@ -1350,13 +1393,18 @@ def nest_soi_levels(
             )
 
     added: list = []
-    county_receipt = households_receipt = None
+    county_receipt = households_receipt = population_receipt = None
     if county_tier is not None:
         county_specs, county_receipt = _county_soi_specs(specs, county_tier, outcomes)
         household_specs, households_receipt = _county_household_specs(
             county_tier, outcomes
         )
         added = [*county_specs, *household_specs]
+    if population_tier is not None:
+        population_specs, population_receipt = _population_specs(
+            population_tier, outcomes
+        )
+        added.extend(population_specs)
 
     kept_cd_file_state = []
     for index in cd_file_state:
@@ -1424,6 +1472,7 @@ def nest_soi_levels(
         added=tuple(added),
         county=county_receipt,
         households=households_receipt,
+        population=population_receipt,
     )
 
 
@@ -1931,59 +1980,549 @@ def acs_households_parent_name(state):
 
 
 # ---------------------------------------------------------------------------
-# State to county: resident population (issue row 8)
+# State to district and county: resident population (issue row 8)
 # ---------------------------------------------------------------------------
 
-#: The quantity of the ladder population. The ladder is one source at two
-#: levels, so its state row and its county rows have one measurement.
-POPULATION_TARGET = "census_population.resident_population"
+#: The family and the role of the population tier's rows.
+POPULATION_FAMILY = "census_population"
+POPULATION_TOTAL_ROLE = "population_total"
+#: The role and the concept of the Census PEP age rows whose sum is a
+#: state's total.
+POPULATION_AGE_ROLE = "population_age"
+PEP_POPULATION_CONCEPT = "census_pep.resident_population"
+#: The sources and the quantity of the population tier, as the declared
+#: selectors name them.
+PEP_STATE_TOTAL = "pep_state_total"
+PUMA_LADDER = "puma_ladder"
+POPULATION_QUANTITY = "resident_population"
 
 
-def county_population_rows(
-    state_populations: Mapping[int, float],
-    overlap_counties: np.ndarray,
-    overlap_values: np.ndarray,
-) -> dict[int, float]:
-    """County populations from ladder overlaps, reconciled to state levels.
+@dataclass(frozen=True)
+class LadderPopulations:
+    """The PUMA ladder's populations: the shares of the population tier.
 
-    Sums the ladder's overlap populations by county. The operator then
-    divides each state's total among its counties. A state with no county, a
-    county with no state, and a state whose counties sum to zero are refused
-    by the operator.
+    ``districts`` maps each district of the current plan (the state FIPS
+    times 100 plus the district number, 0 for a state at large: 601 for
+    California's first) to its ladder population, the sum of its PUMA
+    overlaps. ``counties`` maps each county (five-digit FIPS) to its ladder
+    population on the run's county boundaries, or is ``None`` for a run with
+    no county geography. ``period`` is the year of the ladder's counts, which
+    the declared year relation names. ``sha256`` names the ladder in the
+    receipt.
     """
 
-    state_level, county_level = us_pass_grains(COUNTY_POPULATION)
-    raw = {
-        int(code): controls.sum_of_lower_rows(overlap_values[overlap_counties == code])
-        for code in np.unique(overlap_counties)
+    districts: Mapping[int, float]
+    period: str
+    counties: Mapping[int, float] | None = None
+    sha256: str | None = None
+
+
+@dataclass(frozen=True)
+class PepStateTotal:
+    """A state's Census PEP total: the sum of its age rows."""
+
+    total: float
+    age_rows: int
+    period: Any
+    source_period: str
+
+
+def pep_state_totals(specs: Sequence) -> dict[int, PepStateTotal]:
+    """Each state's Census PEP total, the sum of its age rows, by state FIPS.
+
+    The age rows of a state (family ``census_population``, role
+    ``population_age``, concept ``census_pep.resident_population``) must
+    cover every age once, from zero with no upper bound, and be of one
+    period.
+
+    Raises:
+        ValueError: If a state's age rows leave a gap, overlap, or are of two
+            periods, or if a row is not a finite count at or above zero.
+    """
+
+    rows_of_state: dict[int, list] = defaultdict(list)
+    for spec in specs:
+        metadata = spec.metadata
+        if (
+            spec.family == POPULATION_FAMILY
+            and metadata.get("target_role") == POPULATION_AGE_ROLE
+            and metadata.get("ledger_geography_level") == "state"
+            and metadata.get("ledger_measure_concept") == PEP_POPULATION_CONCEPT
+        ):
+            rows_of_state[int(metadata["state_fips"])].append(spec)
+    totals: dict[int, PepStateTotal] = {}
+    for state, rows in sorted(rows_of_state.items()):
+        bands = sorted(
+            (
+                float(row.metadata["age_lower_bound"]),
+                float(row.metadata["age_upper_bound"]),
+            )
+            for row in rows
+        )
+        if (
+            bands[0][0] != 0.0
+            or bands[-1][1] != math.inf
+            or any(
+                low[1] != high[0] for low, high in zip(bands, bands[1:], strict=False)
+            )
+        ):
+            raise ValueError(
+                f"The Census PEP age rows of state {state:02d} do not cover every "
+                f"age once ({bands}); the state total is their sum."
+            )
+        values = [float(row.value) for row in rows]
+        if any(not math.isfinite(value) or value < 0.0 for value in values):
+            raise ValueError(
+                f"A Census PEP age row of state {state:02d} is not a finite count "
+                "at or above zero."
+            )
+        periods = {row.period for row in rows}
+        source_periods = {str(row.metadata.get("source_period")) for row in rows}
+        if len(periods) != 1 or len(source_periods) != 1:
+            raise ValueError(
+                f"The Census PEP age rows of state {state:02d} are of two periods "
+                f"({sorted(map(str, periods))}, {sorted(source_periods)})."
+            )
+        totals[state] = PepStateTotal(
+            total=controls.sum_of_lower_rows(values),
+            age_rows=len(rows),
+            period=next(iter(periods)),
+            source_period=next(iter(source_periods)),
+        )
+    return totals
+
+
+def require_county_boundaries(compiled: Iterable[int], ladder: Iterable[int]) -> None:
+    """Refuse ladder counties that are not the counties of the county facts.
+
+    ``compiled`` are the counties of the county facts' ACS households table,
+    ``ladder`` those of the ladder's county populations on the run's county
+    column.
+    """
+
+    compiled = {int(code) for code in compiled}
+    ladder = {int(code) for code in ladder}
+    missing, extra = sorted(ladder - compiled), sorted(compiled - ladder)
+    if missing or extra:
+        raise ValueError(
+            f"Incomplete ACS county inventory for {ACS_HOUSEHOLDS_MEASURE}: "
+            f"missing={[f'{code:05d}' for code in missing][:20]} "
+            f"({len(missing)}), unexpected="
+            f"{[f'{code:05d}' for code in extra][:20]} ({len(extra)}). "
+            "County facts, ladder and county column must use matching "
+            "boundaries."
+        )
+
+
+@dataclass(frozen=True)
+class _PopulationBlock:
+    """One state's population rows: its total and the positions of its rows."""
+
+    state: int
+    total: PepStateTotal
+    districts: tuple[int, ...]
+    district_positions: tuple[int, ...]
+    counties: tuple[int, ...]
+    county_positions: tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class _PopulationTier:
+    """What the population tier added to the rows of the one call."""
+
+    blocks: tuple[_PopulationBlock, ...]
+    ladder: LadderPopulations
+    selectors: tuple[CrossGrainBridgeSelector, ...]
+
+
+def _ladder_values(values: Mapping[int, float], *, what: str) -> dict[int, float]:
+    out = {int(code): float(value) for code, value in values.items()}
+    bad = sorted(
+        code for code, value in out.items() if not math.isfinite(value) or value < 0.0
+    )
+    if bad:
+        raise ValueError(
+            f"The ladder's {what} populations must be finite and at or above "
+            f"zero; {bad[:5]} are not."
+        )
+    return out
+
+
+def _plan_population_tier(
+    specs: Sequence,
+    ladder: LadderPopulations,
+    *,
+    add_row: Callable[[int | None, SurfaceRow], int],
+    legs: dict[str, str],
+    expected: dict[str, dict[str, frozenset[str]]],
+    bound: list[str],
+    bridges: list[CrossGrainBridge],
+    plan_districts: Mapping[str, Iterable[str]],
+    county_universe: Iterable[int] | None,
+) -> _PopulationTier:
+    """Add the population rows to the rows of the one call (decision 4).
+
+    Each state's row is new: the sum of its Census PEP age rows
+    (:func:`pep_state_totals`). The ladder's district populations are its
+    lower rows through the declared selector
+    ``pep_state_total_vs_ladder_districts``, and the ladder's county
+    populations, where the run passes them, through
+    ``pep_state_total_vs_ladder_counties``. The two selectors declare the
+    year of each side (``year_relation``): the state rows hold the level and
+    the ladder gives only shares, so a state row or a ladder of another year
+    is refused. The ladder's districts must be the districts of the current
+    plan (``plan_districts``, from the crosswalk). With county facts
+    (``county_universe``), the ladder's counties must be their counties.
+    """
+
+    nesting = us_population_nesting()
+    if str(ladder.period) != nesting.lower_period:
+        raise ValueError(
+            f"The ladder's counts are of {ladder.period!r}; the population tier "
+            f"declares ladder shares of {nesting.lower_period!r} (year_relation "
+            f"of {DISTRICT_POPULATION!r})."
+        )
+    totals = pep_state_totals(specs)
+    if not totals:
+        raise ValueError(
+            "The population tier needs each state's Census PEP age rows "
+            f"({PEP_POPULATION_CONCEPT}, role {POPULATION_AGE_ROLE!r}); the "
+            "compiled targets hold none."
+        )
+    periods = sorted({total.source_period for total in totals.values()})
+    if periods != [nesting.higher_period]:
+        raise ValueError(
+            f"The Census PEP state rows are of {periods}; the population tier "
+            f"declares state rows of {nesting.higher_period!r} (year_relation of "
+            f"{DISTRICT_POPULATION!r})."
+        )
+    state_level, district_level = us_pass_grains(DISTRICT_POPULATION)
+    county_state_level, county_level = us_pass_grains(COUNTY_POPULATION)
+    if county_state_level != state_level:
+        raise ValueError(
+            f"The population selectors divide rows of {state_level!r} and "
+            f"{county_state_level!r}; one state row has one level."
+        )
+
+    districts = _ladder_values(ladder.districts, what="district")
+    plan = {int(code) for codes in plan_districts.values() for code in codes}
+    if set(districts) != plan:
+        raise ValueError(
+            "The ladder's districts are not the districts of the current plan: "
+            f"missing {sorted(plan - set(districts))[:5]}, extra "
+            f"{sorted(set(districts) - plan)[:5]}."
+        )
+    counties = (
+        None
+        if ladder.counties is None
+        else _ladder_values(ladder.counties, what="county")
+    )
+    if counties is not None and county_universe is not None:
+        require_county_boundaries(county_universe, counties)
+    states = set(totals)
+    ladder_states = {code // 100 for code in districts} | {
+        code // 1000 for code in (counties or ())
     }
-    rows: list[SurfaceRow] = []
-    legs: dict[str, str] = {}
-    for state, target in sorted(state_populations.items()):
-        if not math.isfinite(target) or target <= 0:
-            raise ValueError(f"State {state} has no positive county/state population.")
-        rows.append(
-            SurfaceRow(
-                state_level,
-                geography_id(state_level, f"{int(state):02d}"),
-                POPULATION_TARGET,
-                float(target),
+    if ladder_states != states:
+        raise ValueError(
+            "The ladder and the Census PEP age rows name different states: "
+            f"ladder only {sorted(ladder_states - states)}, PEP only "
+            f"{sorted(states - ladder_states)}."
+        )
+
+    higher_id = f"{PEP_STATE_TOTAL}|{POPULATION_QUANTITY}"
+    district_id = f"{PUMA_LADDER}|{district_level}|{POPULATION_QUANTITY}"
+    county_id = f"{PUMA_LADDER}|{county_level}|{POPULATION_QUANTITY}"
+    targets: dict[str, dict[str, str]] = {
+        higher_id: {
+            "source": PEP_STATE_TOTAL,
+            "grain": state_level,
+            "quantity": POPULATION_QUANTITY,
+        },
+        district_id: {
+            "source": PUMA_LADDER,
+            "grain": district_level,
+            "quantity": POPULATION_QUANTITY,
+        },
+    }
+    selectors = [us_bridge_selector(DISTRICT_POPULATION)]
+    if counties is not None:
+        targets[county_id] = {
+            "source": PUMA_LADDER,
+            "grain": county_level,
+            "quantity": POPULATION_QUANTITY,
+        }
+        selectors.append(us_bridge_selector(COUNTY_POPULATION))
+
+    def lower_rows(
+        state_area: str,
+        codes: Sequence[int],
+        values: Mapping[int, float],
+        grain: str,
+        lower_id: str,
+    ) -> tuple[int, ...]:
+        """Add a state's lower rows of one level; return their positions."""
+
+        areas = [
+            geography_id(grain, f"{code:0{_CODE_DIGITS[grain]}d}") for code in codes
+        ]
+        positions = []
+        for code, area in zip(codes, areas, strict=True):
+            legs[area] = state_area
+            positions.append(
+                add_row(None, SurfaceRow(grain, area, lower_id, values[code]))
+            )
+        expected.setdefault(lower_id, {})[state_area] = frozenset(areas)
+        return tuple(positions)
+
+    blocks: list[_PopulationBlock] = []
+    for state, total in sorted(totals.items()):
+        state_area = geography_id(state_level, f"{state:02d}")
+        add_row(None, SurfaceRow(state_level, state_area, higher_id, total.total))
+        state_districts = sorted(code for code in districts if code // 100 == state)
+        state_counties = sorted(
+            code for code in (counties or ()) if code // 1000 == state
+        )
+        blocks.append(
+            _PopulationBlock(
+                state=state,
+                total=total,
+                districts=tuple(state_districts),
+                district_positions=lower_rows(
+                    state_area, state_districts, districts, district_level, district_id
+                ),
+                counties=tuple(state_counties),
+                county_positions=(
+                    lower_rows(
+                        state_area, state_counties, counties, county_level, county_id
+                    )
+                    if counties is not None
+                    else ()
+                ),
             )
         )
-    codes = sorted(raw)
-    for code in codes:
-        area = geography_id(county_level, f"{code:05d}")
-        legs[area] = geography_id(state_level, f"{code // 1000:02d}")
-        rows.append(SurfaceRow(county_level, area, POPULATION_TARGET, raw[code]))
-    outcomes, _receipt = run_pass(
-        COUNTY_POPULATION, rows, bound_higher_targets=[POPULATION_TARGET], legs=legs
+    made, unpaired = expand_bridge_selectors(selectors, targets)
+    for selector in selectors:
+        refuse_unpaired(selector.bridge_id, unpaired)
+    bridges.extend(made)
+    bound.append(higher_id)
+    return _PopulationTier(
+        blocks=tuple(blocks), ladder=ladder, selectors=tuple(selectors)
     )
-    counties: dict[int, float] = {}
-    for code, outcome in zip(codes, outcomes[len(rows) - len(codes) :], strict=True):
+
+
+#: Digits of a geography code in the population tier's areas and names.
+_CODE_DIGITS = {"state": 2, "congressional_district": 4, "county": 5}
+
+
+def _population_specs(
+    tier: _PopulationTier, outcomes: Sequence[controls.RowOutcome]
+) -> tuple[list, dict[str, Any]]:
+    """The population rows: each state's new total, then its district and county rows.
+
+    The state and district specs are the shared ladder population specs of
+    the declared US levels (``us/local_target_construction.json``), and the
+    county specs carry the county hierarchy (:func:`county_hierarchy`). Each
+    district and county row records its ladder population and its factor
+    (``cross_grain_*``).
+    """
+
+    from microcosm.build.ladder_population_targets import population_target_specs
+    from microcosm.build.us_runtime.local_target_construction import (
+        us_ladder_population,
+        us_population_labels,
+    )
+    from microcosm.calibrate import TargetSpec
+
+    declaration = us_ladder_population()
+    nesting = us_population_nesting()
+    _state_level, county_level = us_pass_grains(COUNTY_POPULATION)
+
+    def outcome_of(position: int, name: str, parent: str) -> controls.RowOutcome:
+        outcome = outcomes[position]
         if outcome.status != controls.RECONCILED:
-            raise ValueError(f"County {code:05d} population has no state parent.")
-        counties[code] = outcome.value
-    return counties
+            raise ValueError(
+                f"The operator did not reconcile {name} under {parent} "
+                f"({outcome.status})."
+            )
+        return outcome
+
+    def share_keys(value_before: float, outcome, parent: str) -> dict[str, str]:
+        return {
+            "target_role": POPULATION_TOTAL_ROLE,
+            "source_period": nesting.higher_period,
+            "share_source_period": nesting.lower_period,
+            **cross_grain_metadata(
+                value_before=value_before,
+                factor=outcome.factor,
+                control=outcome.control,
+                parent=parent,
+            ),
+        }
+
+    specs: list = []
+    receipts: list[dict[str, Any]] = []
+    for block in tier.blocks:
+        state = f"{block.state:02d}"
+        names = [declaration.target_name("state", block.state)] + [
+            declaration.target_name("cd", code) for code in block.districts
+        ]
+        district_values = [
+            outcome_of(position, name, names[0]).value
+            for position, name in zip(block.district_positions, names[1:], strict=True)
+        ]
+        shared = population_target_specs(
+            names,
+            [block.total.total, *district_values],
+            declaration,
+            period=block.total.period,
+            labels=us_population_labels(),
+        )
+        parent = shared[0]
+        specs.append(
+            replace(
+                parent,
+                source=(
+                    "US Census Bureau Vintage 2024 population estimates (PEP), "
+                    "state: the sum of its age rows"
+                ),
+                metadata={
+                    **dict(parent.metadata),
+                    "state_fips": state,
+                    "target_role": POPULATION_TOTAL_ROLE,
+                    "source_period": block.total.source_period,
+                    "pep_age_rows": str(block.total.age_rows),
+                    "new_state_target": "true",
+                },
+            )
+        )
+        for code, spec, position in zip(
+            block.districts, shared[1:], block.district_positions, strict=True
+        ):
+            outcome = outcomes[position]
+            specs.append(
+                replace(
+                    spec,
+                    source=(
+                        "US Census Bureau 2020 PUMA ladder district share of the "
+                        "state's Vintage 2024 population estimate"
+                    ),
+                    metadata={
+                        **dict(spec.metadata),
+                        "state_fips": state,
+                        "congressional_district_geoid": f"{code:04d}",
+                        **share_keys(tier.ladder.districts[code], outcome, parent.name),
+                    },
+                )
+            )
+        county_sum = None
+        for code, position in zip(block.counties, block.county_positions, strict=True):
+            name = f"{declaration.name_prefix}county_{code:05d}"
+            outcome = outcome_of(position, name, parent.name)
+            county = f"{code:05d}"
+            specs.append(
+                TargetSpec(
+                    name=name,
+                    measure=name,
+                    entity=declaration.entity,
+                    value=outcome.value,
+                    period=block.total.period,
+                    source=(
+                        "US Census Bureau 2020 PUMA ladder county share of the "
+                        "state's Vintage 2024 population estimate"
+                    ),
+                    family=POPULATION_FAMILY,
+                    metadata={
+                        "geography_level": county_level,
+                        "county_fips": county,
+                        "state_fips": state,
+                        **share_keys(tier.ladder.counties[code], outcome, parent.name),
+                    },
+                    hierarchy=county_hierarchy(name, county),
+                )
+            )
+        if block.counties:
+            county_sum = controls.sum_of_lower_rows(
+                outcomes[position].value for position in block.county_positions
+            )
+        factor = outcomes[block.district_positions[0]].factor
+        receipts.append(
+            {
+                "state_fips": state,
+                "state_target": parent.name,
+                "state_total": block.total.total,
+                "age_rows": block.total.age_rows,
+                "districts": len(block.districts),
+                "district_sum": controls.sum_of_lower_rows(district_values),
+                "counties": len(block.counties),
+                "county_sum": county_sum,
+                "factor": factor,
+            }
+        )
+    receipt = {
+        "family": POPULATION_FAMILY,
+        "bridges": [
+            bridge_receipt(selector.bridge_id, selector) for selector in tier.selectors
+        ],
+        "year_relation": {
+            "state_rows": nesting.higher_period,
+            "ladder": nesting.lower_period,
+        },
+        "ladder_sha256": tier.ladder.sha256,
+        "new_state_targets": len(tier.blocks),
+        "district_targets": sum(len(block.districts) for block in tier.blocks),
+        "county_targets": sum(len(block.counties) for block in tier.blocks),
+        "factor": _factor_summary([row["factor"] for row in receipts]),
+        "note": (
+            "Decision 4 of microcosm#1760: each state's total is the sum of its "
+            "Census PEP Vintage 2024 age rows, and its district and county rows "
+            "are the 2020 PUMA ladder's populations times the state's total over "
+            "the state's ladder total."
+        ),
+        "blocks": receipts,
+    }
+    return specs, receipt
+
+
+def population_block_closure(specs: Sequence, *, rtol: float) -> list[dict]:
+    """Every (state total, district or county rows) block of the population tier.
+
+    A block is the population rows of one level that name one parent
+    (``cross_grain_parent``). Returns one entry per block with the parent
+    value, the sum of its rows and ``ok`` (relative difference within
+    ``rtol``).
+    """
+
+    by_name = {spec.name: spec for spec in specs}
+    blocks: dict[tuple[str, str], list] = defaultdict(list)
+    for spec in specs:
+        metadata = spec.metadata
+        parent = metadata.get(PARENT_KEY)
+        if (
+            parent is not None
+            and spec.family == POPULATION_FAMILY
+            and metadata.get("target_role") == POPULATION_TOTAL_ROLE
+        ):
+            blocks[(parent, str(metadata.get("geography_level")))].append(spec)
+    report = []
+    for (parent_name, level), children in sorted(blocks.items()):
+        parent = by_name.get(parent_name)
+        child_sum = controls.sum_of_lower_rows(spec.value for spec in children)
+        parent_value = None if parent is None else float(parent.value)
+        scale = max(abs(parent_value or 0.0), 1.0)
+        report.append(
+            {
+                "parent": parent_name,
+                "level": level,
+                "parent_bound": parent is not None,
+                "parent_value": parent_value,
+                "lower_sum": child_sum,
+                "lower_rows": len(children),
+                "ok": parent is not None
+                and abs(child_sum - parent_value) <= rtol * scale,
+            }
+        )
+    return report
 
 
 # ---------------------------------------------------------------------------

@@ -44,7 +44,7 @@ from microcosm.build.us_runtime.cross_grain_declarations import (
     us_national_soi_nesting,
 )
 from microcosm.calibrate import TargetRegistry, TargetSpec
-from test_support.microcosm_build import us_county_tier
+from test_support.microcosm_build import us_county_tier, us_population_tier
 from test_support.microcosm_build.us_fiscal_targets import soi_record_set_spec_id
 
 MEASURE = "taxable_pension_income_amount"
@@ -780,7 +780,10 @@ def test_one_call_gives_what_the_tiers_give_top_down() -> None:
 
     @settings(max_examples=150, deadline=None)
     @given(
-        control=values,
+        # The national control is within a factor of two of the file's own
+        # total: a lower leg that is 1e-9 of its control is refused by the
+        # operator, whatever the level.
+        ratio=st.floats(min_value=0.5, max_value=2.0),
         own=values,
         state_values=st.lists(values, **three),
         with_districts=st.lists(st.booleans(), **three),
@@ -789,7 +792,8 @@ def test_one_call_gives_what_the_tiers_give_top_down() -> None:
         # state's factor is outside the band around the median.
         gaps=st.lists(st.floats(min_value=0.95, max_value=1.05), **three),
     )
-    def check(control, own, state_values, with_districts, shares, gaps):
+    def check(ratio, own, state_values, with_districts, shares, gaps):
+        control = own * ratio
         specs = [
             _spec("control", control, record_set=CONTROL, level="country", period=2023),
             _spec("own", own, record_set=OWN_US, level="country"),
@@ -849,7 +853,9 @@ def test_the_county_facts_move_no_row_that_the_call_makes_without_them() -> None
 
     @settings(max_examples=100, deadline=None)
     @given(
-        control=values,
+        # The national control is within a factor of two of the file's own
+        # total, as in the property above.
+        ratio=st.floats(min_value=0.5, max_value=2.0),
         own=values,
         state_values=st.lists(st.lists(values, **three), **three),
         with_districts=st.lists(st.booleans(), **three),
@@ -862,7 +868,8 @@ def test_the_county_facts_move_no_row_that_the_call_makes_without_them() -> None
         gaps=st.lists(st.floats(min_value=0.95, max_value=1.05), **three),
         households=st.lists(st.floats(min_value=1.0, max_value=1e6), min_size=12),
     )
-    def check(control, own, state_values, with_districts, counties, gaps, households):
+    def check(ratio, own, state_values, with_districts, counties, gaps, households):
+        control = own * ratio
         specs = [
             _spec("control", control, record_set=CONTROL, level="country", period=2023),
             _spec("own", own, record_set=OWN_US, level="country"),
@@ -957,6 +964,237 @@ def test_the_county_facts_move_no_row_that_the_call_makes_without_them() -> None
                 )
 
     check()
+
+
+def _ladder(totals: dict[str, float], **changes) -> target_nesting.LadderPopulations:
+    """Ladder districts of ``DISTRICT_CODES`` that share each state's total."""
+
+    districts = {}
+    for state, total in totals.items():
+        codes = [int(code) for code in DISTRICT_CODES if code[:2] == state]
+        districts.update({code: total / len(codes) for code in codes})
+    return target_nesting.LadderPopulations(
+        **{"districts": districts, "period": "2020", **changes}
+    )
+
+
+def test_the_ladder_moves_no_row_that_the_call_makes_without_it() -> None:
+    """Property of the one call (decision 4 of microcosm#1760): the ladder
+    adds a population tier below the state level. So every row that the
+    call makes without it is the same row, byte for byte and in the same
+    place, with it, and the population rows come after it. Each state's
+    population row is the sum of its Census PEP age rows. Each district and
+    county row is its state's total times its ladder population over the
+    ladder populations of its state's rows of that level, so each block adds
+    up to its state's total. The expected values follow this rule, not the
+    code's branches."""
+
+    pytest.importorskip("hypothesis")
+    from hypothesis import given, settings
+    from hypothesis import strategies as st
+
+    codes = tuple(STATE_VALUES)
+    three = {"min_size": 3, "max_size": 3}
+    counts = st.floats(min_value=1.0, max_value=4e7)
+
+    @settings(max_examples=100, deadline=None)
+    @given(
+        with_districts=st.lists(st.booleans(), **three),
+        ages=st.lists(st.lists(counts, **three), **three),
+        shares=st.lists(st.floats(min_value=0.05, max_value=0.95), **three),
+        counties=st.one_of(
+            st.none(),
+            st.lists(
+                st.lists(
+                    st.floats(min_value=0.05, max_value=1.0), min_size=1, max_size=4
+                ),
+                **three,
+            ),
+        ),
+        # A state's ladder rows of a level sum to its total within 15%, so
+        # no factor is outside the band that the population bridges declare.
+        gaps=st.lists(st.floats(min_value=0.85, max_value=1.15), **three),
+    )
+    def check(with_districts, ages, shares, counties, gaps):
+        specs = _registry()
+        districts, county_values = {}, None if counties is None else {}
+        for index, (code, on, values, share, gap) in enumerate(
+            zip(codes, with_districts, ages, shares, gaps, strict=True)
+        ):
+            if on:
+                value = STATE_VALUES[code]
+                specs += _block(code, value * 0.4, value * 0.6)
+            specs += us_population_tier.pep_age_rows(int(code), values)
+            total = math.fsum(values)
+            first, second = (int(d) for d in DISTRICT_CODES if d[:2] == code)
+            districts[first] = total * share / gap
+            districts[second] = total * (1 - share) / gap
+            if counties is not None:
+                weights = counties[index]
+                for number, weight in enumerate(weights):
+                    county_values[int(code) * 1000 + 2 * number + 1] = (
+                        total * weight / math.fsum(weights) / gap
+                    )
+        ladder = target_nesting.LadderPopulations(
+            districts=districts, counties=county_values, period="2020"
+        )
+
+        def nest(**population):
+            return fiscal_targets._nest_soi_levels(
+                TargetRegistry(specs, country="us"),
+                (),
+                crosswalk=CROSSWALK,
+                **population,
+            ).specs
+
+        alone = nest()
+        together = nest(population_ladder=ladder)
+        assert [spec.to_dict() for spec in together[: len(alone)]] == [
+            spec.to_dict() for spec in alone
+        ]
+        added = together[len(alone) :]
+        assert {spec.family for spec in added} == {target_nesting.POPULATION_FAMILY}
+        assert len(added) == len(codes) + len(districts) + len(county_values or {})
+        level_of = {"congressional_district": ("congressional_district_geoid", 100)}
+        level_of["county"] = ("county_fips", 1000)
+        lower = {"congressional_district": districts, "county": county_values}
+        state_rows = {}
+        for spec in added:
+            metadata = spec.metadata
+            assert metadata["target_role"] == target_nesting.POPULATION_TOTAL_ROLE
+            assert metadata["source_period"] == "2024"
+            if metadata["geography_level"] == "state":
+                state = metadata["state_fips"]
+                assert spec.value == pytest.approx(
+                    math.fsum(ages[codes.index(state)]), rel=1e-12
+                )
+                state_rows[spec.name] = spec
+                continue
+            parent = state_rows[metadata[PARENT_KEY]]
+            key, scale = level_of[metadata["geography_level"]]
+            code = int(metadata[key])
+            values = lower[metadata["geography_level"]]
+            block = [
+                value
+                for other, value in values.items()
+                if other // scale == code // scale
+            ]
+            assert metadata["state_fips"] == parent.metadata["state_fips"]
+            assert spec.value == pytest.approx(
+                parent.value * values[code] / math.fsum(block), rel=1e-12
+            )
+        assert len(state_rows) == len(codes)
+        report = target_nesting.population_block_closure(together, rtol=1e-9)
+        assert len(report) == len(codes) * (1 if counties is None else 2)
+        assert all(block["ok"] for block in report)
+
+    check()
+
+
+@pytest.mark.parametrize(
+    ("ladder", "pep_period", "crosswalk", "refusal"),
+    [
+        pytest.param(
+            {"period": "2010"},
+            "2024",
+            CROSSWALK,
+            "ladder's counts are of '2010'",
+            id="ladder-of-another-year",
+        ),
+        pytest.param(
+            {},
+            "2023",
+            CROSSWALK,
+            "PEP state rows are of",
+            id="state-rows-of-another-year",
+        ),
+        pytest.param(
+            {"districts": {101: 10.0, 102: 10.0}},
+            "2024",
+            CROSSWALK,
+            "not the districts of the current plan",
+            id="districts-off-the-plan",
+        ),
+        pytest.param(
+            {"counties": {1001: 1000.0, 6001: 1000.0, 36001: 1000.0, 57001: 10.0}},
+            "2024",
+            CROSSWALK,
+            "name different states",
+            id="a-ladder-state-with-no-census-rows",
+        ),
+        pytest.param(
+            {
+                "districts": {
+                    101: 500.0,
+                    102: 500.0,
+                    611: 0.0,
+                    612: 0.0,
+                    3601: 500.0,
+                    3602: 500.0,
+                }
+            },
+            "2024",
+            CROSSWALK,
+            "vanishing lower-leg total",
+            id="a-state-with-no-ladder-population",
+        ),
+        pytest.param(
+            {},
+            "2024",
+            None,
+            "needs the congressional-district crosswalk",
+            id="no-crosswalk",
+        ),
+    ],
+)
+def test_a_ladder_that_cannot_share_the_state_total_is_refused(
+    ladder, pep_period, crosswalk, refusal
+) -> None:
+    """Review cases of the population tier (microcosm#1760, decision 4): the
+    declared year relation, the plan's districts and the crosswalk that
+    names them."""
+
+    totals = {code: 1000.0 for code in STATE_VALUES}
+    specs = [
+        *_registry(),
+        *(
+            row
+            for code in STATE_VALUES
+            for row in us_population_tier.pep_age_rows(
+                int(code), [300.0, 500.0, 200.0], period=pep_period
+            )
+        ),
+    ]
+    with pytest.raises(ValueError, match=refusal):
+        fiscal_targets._nest_soi_levels(
+            TargetRegistry(specs, country="us"),
+            (),
+            crosswalk=crosswalk,
+            population_ladder=_ladder(totals, **ladder),
+        )
+
+
+def test_a_ladder_far_from_the_state_total_is_refused() -> None:
+    """The population bridges refuse a factor outside their declared band:
+    a ladder that is not a share of the state's total is the wrong ladder."""
+
+    specs = [
+        *_registry(),
+        *(
+            row
+            for code in STATE_VALUES
+            for row in us_population_tier.pep_age_rows(int(code), [300.0, 500.0, 200.0])
+        ),
+    ]
+    totals = {code: 1000.0 for code in STATE_VALUES}
+    totals["06"] = 500.0
+    with pytest.raises(ValueError, match="by 2.0 .* outside its declared shift"):
+        fiscal_targets._nest_soi_levels(
+            TargetRegistry(specs, country="us"),
+            (),
+            crosswalk=CROSSWALK,
+            population_ladder=_ladder(totals),
+        )
 
 
 def _second_pair(states: dict[str, float]) -> list[TargetSpec]:

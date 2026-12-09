@@ -140,7 +140,10 @@ def _fact(county, measure, value):
     }
 
 
-def test_ladder_county_population_is_scaled_to_each_state() -> None:
+def test_ladder_county_population_is_the_sum_of_its_overlaps() -> None:
+    """The ladder's own counts: the compile divides each state's Census
+    total by them (decision 4 of microcosm#1760)."""
+
     county = _county()
     ladder = SimpleNamespace(
         puma=np.asarray([100001, 100002, 600001]),
@@ -150,12 +153,11 @@ def test_ladder_county_population_is_scaled_to_each_state() -> None:
     )
     source = {"state": {1: 120.0, 6: 80.0}}
     populations = county.with_county_populations(ladder, source, ["state", "county"])
-    assert populations["county"] == {1001: 72.0, 1003: 48.0, 6001: 80.0}
+    assert populations["county"] == {1001: 30.0, 1003: 20.0, 6001: 40.0}
     assert populations["state"] == source["state"]
     assert "county" not in source
-    # County-only runs still use PUMA state totals for their normalization.
     only_counties = county.with_county_populations(ladder, {}, ["county"])
-    assert sum(v for k, v in only_counties["county"].items() if k // 1000 == 1) == 100.0
+    assert only_counties == {"county": populations["county"]}
 
 
 def _split_connecticut_tracts():
@@ -203,7 +205,6 @@ def test_county_fips_2023_takes_planning_regions_from_tract_overlaps() -> None:
         ladder, {}, ["county"], county_column="county_fips_2023"
     )
     assert populations["county"] == {1001: 50.0, region_a: 30.0, region_b: 20.0}
-    assert populations["state"] == legacy_populations["state"]
     pumas, counties, values = county.ladder_county_overlaps(ladder, "county_fips_2023")
     # Every PUMA keeps its population; Alabama keeps its 2020 overlap.
     for puma, total in zip(ladder.puma, ladder.puma_population, strict=True):
@@ -960,8 +961,27 @@ def _materialize_county_fixture(
         ]
     )
     parents = [_state_spec(), _state_spec("adjusted_gross_income", 1000.0)]
+    # The compile's population rows (microcosm#1760, decision 4): the state
+    # total, and the county rows that share it.
+    populations = {
+        "state": {1: 200.0},
+        "county": {1001: 80.0, 1003: 120.0},
+        "cd": {101: 200.0},
+    }
+    population_specs = module.population_target_specs(
+        ["pop_state_01", "pop_county_01001", "pop_county_01003"],
+        [200.0, 80.0, 120.0],
+    )
 
-    def fake_admin_surface(_feed, _families, *, soi_mode, county_facts=None):
+    def fake_admin_surface(
+        _feed,
+        _families,
+        *,
+        soi_mode,
+        county_facts=None,
+        population_ladder=None,
+        geographies=(),
+    ):
         """The compile's county tier on the two state parents (microcosm#1760)."""
 
         assert soi_mode == county.SOI_MODE and county_facts is not None
@@ -975,15 +995,12 @@ def _materialize_county_fixture(
             compiled_registry=TargetRegistry(specs, country="us"),
             county_facts=county_facts,
             county_receipts={"soi": soi.receipt, "households": acs.receipt},
+            population_specs=population_specs,
+            populations=populations,
         )
 
-    populations = {
-        "state": {1: 200.0},
-        "county": {1001: 80.0, 1003: 120.0},
-        "cd": {101: 200.0},
-    }
     monkeypatch.setattr(module, "state_admin_surface", fake_admin_surface)
-    monkeypatch.setattr(module, "ladder_population", lambda *_a, **_k: populations)
+    monkeypatch.setattr(module, "population_ladder_input", lambda *_a, **_k: None)
     monkeypatch.setattr(module, "_load_staging_frame", lambda *_a, **_k: frame)
     # A reduced-size run reads the staging H5 in two parts: the columns the
     # steps before the draw read, then the drawn households' rows. This

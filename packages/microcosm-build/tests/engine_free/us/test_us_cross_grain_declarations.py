@@ -51,6 +51,7 @@ PASSES = (
     declarations.DISTRICT_SOI,
     declarations.COUNTY_SOI,
     declarations.COUNTY_ACS_HOUSEHOLDS,
+    declarations.DISTRICT_POPULATION,
     declarations.COUNTY_POPULATION,
 )
 
@@ -176,6 +177,7 @@ def test_each_pass_is_declared_once_with_its_issue_row() -> None:
         declarations.DISTRICT_SOI: 5,
         declarations.COUNTY_SOI: 6,
         declarations.COUNTY_ACS_HOUSEHOLDS: 7,
+        declarations.DISTRICT_POPULATION: 8,
         declarations.COUNTY_POPULATION: 8,
         declarations.NATIONAL_SOI: None,
     }
@@ -188,6 +190,7 @@ def test_each_pass_is_declared_once_with_its_issue_row() -> None:
         declarations.DISTRICT_SOI: ("state", "congressional_district"),
         declarations.COUNTY_SOI: ("state", "county"),
         declarations.COUNTY_ACS_HOUSEHOLDS: ("state", "county"),
+        declarations.DISTRICT_POPULATION: ("state", "congressional_district"),
         declarations.COUNTY_POPULATION: ("state", "county"),
     }
     with pytest.raises(ValueError, match="Unknown US cross-grain pass"):
@@ -294,8 +297,20 @@ def test_a_selector_is_the_operators_selector() -> None:
         county.shift_around,
         county.out_of_bound,
     ) == (0.25, -0.2, "median", "unbind")
+    # The population bridges pair a state's Census total with the ladder's
+    # rows of one quantity, and refuse a factor far from one: the ladder
+    # gives shares of the state total (microcosm#1760, decision 4).
+    for pass_id in (declarations.DISTRICT_POPULATION, declarations.COUNTY_POPULATION):
+        population = declarations.us_bridge_selector(pass_id)
+        assert population.pair_on == ("quantity",)
+        assert (
+            population.max_factor_shift,
+            population.min_factor_shift,
+            population.shift_around,
+            population.out_of_bound,
+        ) == (0.25, -0.2, "one", "refuse")
     with pytest.raises(ValueError, match="Unknown US cross-grain bridge selector"):
-        declarations.us_bridge_selector(declarations.COUNTY_POPULATION)
+        declarations.us_bridge_selector(declarations.COUNTY_ACS_HOUSEHOLDS)
 
 
 def test_the_typed_views_read_the_declaration() -> None:
@@ -333,12 +348,13 @@ def test_every_soi_quantity_at_two_levels_is_a_pair_of_the_national_pass() -> No
     the real estate taxes deduction were known gaps: two national rows of two
     tax years, or state rows with no US total of their own file. They are
     pairs of the national-to-state pass now, and the hold-out of the national
-    solve went with the last of them. The one gap left is the state population.
+    solve went with the last of them. The one gap left is the state age rows
+    under the national age rows of the same band.
     """
 
     declared = declarations.load_us_cross_grain_declarations()
     assert [gap["id"] for gap in declared["known_gaps"]] == [
-        "state_age_rows_and_state_totals"
+        "state_age_rows_and_national_age_rows"
     ]
     paired = {
         pair.lower_measure for pair in declarations.us_national_soi_nesting().pairs
@@ -465,14 +481,26 @@ def test_the_national_pass_declares_each_pair_one_time_with_its_concept() -> Non
             "unknown derivation",
         ),
         (
-            lambda d: d["same_measurement"][0].update(higher_grain="county"),
+            lambda d: d["bridge_selectors"][-1]["higher"].update(grain="county"),
             "a control grain above its lower grain",
         ),
         (
-            lambda d: d["same_measurement"][0].update(
-                id=d["derived_controls"][0]["bridge_id"]
+            lambda d: d["bridge_selectors"][-1].update(
+                bridge_id=d["derived_controls"][0]["bridge_id"]
             ),
             "pass ids repeat",
+        ),
+        (
+            lambda d: d["bridge_selectors"][-1]["year_relation"].update(
+                lower_gives="levels"
+            ),
+            "malformed year_relation",
+        ),
+        (
+            lambda d: d["bridge_selectors"][-1]["year_relation"].update(
+                lower_period="2024"
+            ),
+            "malformed year_relation",
         ),
         (
             lambda d: d["bridge_selectors"][0]["paired_values"].update(

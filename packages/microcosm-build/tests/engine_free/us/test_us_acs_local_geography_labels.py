@@ -194,10 +194,11 @@ def test_materialize_refuses_a_geography_label_conflict_before_the_engine_pass(
 ) -> None:
     """A feed that names a state another way is refused at the stage's start.
 
-    The admin targets and the ladder's population targets first share a
-    registry in the lean checkpoint, after the engine pass over every staged
-    household. The materialize stage checks their labels together before it
-    reads the staging frame.
+    The admin targets and the population targets, which the compile makes
+    from the ladder (microcosm#1760, decision 4), first share a registry in
+    the lean checkpoint, after the engine pass over every staged household.
+    The materialize stage checks the labels of the rows it selects together
+    before it reads the staging frame.
     """
 
     module = _load_tool_module()
@@ -205,21 +206,25 @@ def test_materialize_refuses_a_geography_label_conflict_before_the_engine_pass(
         [_ledger_state_spec("usda_snap.me.households", "23", "State of Maine")],
         country="us",
     )
+    population_specs = module.population_target_specs(
+        ["pop_state_23", "pop_cd_2301", "pop_cd_2302"],
+        [1_400_000.0, 700_000.0, 700_000.0],
+    )
     monkeypatch.setattr(
         module,
         "state_admin_surface",
-        lambda feed, families, soi_mode, county_facts=None: module.AdminSurface(
-            admin_registry, (), {"soi_mode": soi_mode}
+        lambda feed, families, soi_mode, **_k: module.AdminSurface(
+            admin_registry,
+            (),
+            {"soi_mode": soi_mode},
+            population_specs=population_specs,
+            populations={
+                "state": {23: 1_400_000.0},
+                "cd": {2301: 700_000.0, 2302: 700_000.0},
+            },
         ),
     )
-    monkeypatch.setattr(
-        module,
-        "ladder_population",
-        lambda ladder_path, geographies, county_column="county_fips": {
-            "state": {23: 1_400_000.0},
-            "cd": {2301: 700_000.0, 2302: 700_000.0},
-        },
-    )
+    monkeypatch.setattr(module, "population_ladder_input", lambda *_a, **_k: None)
 
     def engine_pass_started(*_args, **_kwargs):
         raise AssertionError(

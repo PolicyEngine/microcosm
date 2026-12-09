@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 
+from microcosm.build.us_runtime import target_nesting
 from microcosm.build.us_runtime.target_sets import (
     CONGRESSIONAL_DISTRICT_PREDICATE,
     LOCAL_PRODUCT,
@@ -33,6 +34,7 @@ from microcosm.calibrate.target_sets import (
     target_set_census,
     undeclared_cells,
 )
+from test_support.microcosm_build import us_population_tier
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -175,11 +177,14 @@ PINNED_NATIONAL_STATE_CENSUS = {
 #: 5,122 since the filer count's 51 state rows (7 December 2026), and 5,224
 #: since the move to tax year 2023 (102 state rows of the split
 #: taxable-interest band). Its version moved when rows 1 to 3 joined the one
-#: call (``cb4444c1688e`` before).
+#: call (``cb4444c1688e`` before), and again when the compile made the
+#: population rows from the ladder (``567361a8f309`` before): each state's
+#: total is the sum of its Census PEP age rows and each district row its
+#: ladder share (decision 4 of microcosm#1760). No count moves.
 PINNED_LADDER_SHA256 = (
     "39a2ab2abeab07a88362af7ab2940e0e1d50a297c919e4bbc6fb65bab51147d8"
 )
-PINNED_LOCAL_DEFAULT_WITH_POPULATION = (5_224, "567361a8f309")
+PINNED_LOCAL_DEFAULT_WITH_POPULATION = (5_224, "476d012a5fef")
 
 
 def _load_tool(name: str):
@@ -255,16 +260,17 @@ def test_every_local_mode_declares_the_families_option_clauses(
     assert args.families == "snap,medicaid,soi"
     assert tuple(args.families.split(",")) == local_tool.FAMILY_CLAUSES
     assert args.geographies == "state,cd"
+    population = tuple(local_tool.POPULATION_CLAUSES.values())
     for mode in local_tool.SOI_MODES:
         declaration = us_target_set_declaration(LOCAL_PRODUCT, mode)
         assert declaration.clause_ids[:3] == local_tool.FAMILY_CLAUSES, mode
-        # The county mode's county clauses are always on (microcosm#1760).
-        assert declaration.clause_ids[3:] == (
-            ("county_soi", "acs_households") if mode == "state_county" else ()
-        ), mode
-        population = declaration.built_rows("population")
-        assert population.option == "--geographies"
-        assert set(args.geographies.split(",")) <= set(population.levels), mode
+        # The county mode's county clauses are always on (microcosm#1760),
+        # and --geographies turns on the population clause of each level that
+        # it names (decision 4). No mode builds rows of its own.
+        county = ("county_soi", "acs_households") if mode == "state_county" else ()
+        assert declaration.clause_ids[3:] == (*county, *population), mode
+        assert declaration.built == (), mode
+    assert set(args.geographies.split(",")) <= set(local_tool.POPULATION_CLAUSES)
 
 
 def test_the_declared_names_are_the_ones_the_code_uses(local_tool) -> None:
@@ -293,7 +299,22 @@ def test_the_declared_names_are_the_ones_the_code_uses(local_tool) -> None:
         local_tool.county_surface.ACS_HOUSEHOLDS_FAMILY
     }
     assert county.clause("county_soi").levels == {"county"}
-    assert [built.built_id for built in county.built] == ["population"]
+    # The compile makes the population rows that each mode selects, one
+    # clause for each level (microcosm#1760, decision 4).
+    for clause_id, level in (
+        ("population_state", "state"),
+        ("population_cd", "congressional_district"),
+        ("population_county", "county"),
+    ):
+        clause = county.clause(clause_id)
+        assert clause.families == {target_nesting.POPULATION_FAMILY}
+        assert clause.levels == {level}
+        (role,) = clause.metadata
+        assert (role.key, role.kind, role.value) == (
+            "target_role",
+            "equals",
+            target_nesting.POPULATION_TOTAL_ROLE,
+        )
     for product in declarations.products.values():
         for declaration in product.modes.values():
             for clause in declaration.compiled:
@@ -306,24 +327,33 @@ def test_the_declared_names_are_the_ones_the_code_uses(local_tool) -> None:
                 assert set(built.levels.values()) <= US_LEVELS
 
 
-def test_ladder_population_rows_have_the_declared_family_and_levels(
-    local_tool,
-) -> None:
-    built = us_target_set_declaration(LOCAL_PRODUCT, "state").built_rows("population")
+def test_each_population_clause_selects_the_compiled_rows_of_its_level() -> None:
+    """The compile's population rows (microcosm#1760, decision 4) are of the
+    declared levels, and the clause of each level selects that level's rows
+    and no age row."""
+
+    declaration = us_target_set_declaration(LOCAL_PRODUCT, "state")
     level_rule = us_target_set_declarations().level_rule
-    populations = {"state": {6: 39_000_000.0}, "cd": {601: 760_000.0}}
-
-    specs = local_tool.ladder_population_target_specs(populations, ["state", "cd"])
-    county = local_tool.county_surface.population_spec(
-        "pop_county_06001", 1_600_000.0, period=local_tool.PERIOD
+    levels = us_population_tier.population_tier(
+        {6: 39_000_000.0},
+        districts={601: 760_000.0, 602: 38_240_000.0},
+        counties={6001: 1_600_000.0, 6003: 37_400_000.0},
     )
-
-    census = target_set_census((*specs, county), level_rule)
+    census = target_set_census(levels.added, level_rule)
     assert census == {
-        (built.family, built.levels["state"]): 1,
-        (built.family, built.levels["cd"]): 1,
-        (built.family, built.levels["county"]): 1,
+        (target_nesting.POPULATION_FAMILY, "state"): 1,
+        (target_nesting.POPULATION_FAMILY, "congressional_district"): 2,
+        (target_nesting.POPULATION_FAMILY, "county"): 2,
     }
+    specs = [*levels.specs, *levels.added]
+    for clause_id, level in (
+        ("population_state", "state"),
+        ("population_cd", "congressional_district"),
+        ("population_county", "county"),
+    ):
+        selected = select_target_set(declaration, specs, clause_ids=[clause_id]).specs
+        assert {spec.metadata["geography_level"] for spec in selected} == {level}
+        assert len(selected) == census[(target_nesting.POPULATION_FAMILY, level)]
 
 
 def _target_geography_level_before_the_declared_rule(spec) -> str:
@@ -743,14 +773,17 @@ def test_pinned_feed_local_default_with_ladder_population_is_pinned(
     feed, _registry = pinned_compile
     geographies = ["state", "cd"]
 
+    # The compile makes the population rows from the ladder (microcosm#1760,
+    # decision 4); the mode selects those of the run's geographies.
     surface = local_tool.state_admin_surface(
-        feed, ["snap", "medicaid", "soi"], soi_mode="state"
-    )
-    populations = local_tool.ladder_population(
-        Path(ladder), sorted(set(geographies) | {"cd"})
+        feed,
+        ["snap", "medicaid", "soi"],
+        soi_mode="state",
+        population_ladder=local_tool.population_ladder_input(Path(ladder), geographies),
+        geographies=geographies,
     )
     joint = local_tool.require_one_label_per_geography(
-        surface.registry, populations, geographies
+        surface.registry, surface.population_specs
     )
 
     assert (len(joint.specs), joint.version) == PINNED_LOCAL_DEFAULT_WITH_POPULATION

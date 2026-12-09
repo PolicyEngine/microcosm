@@ -60,7 +60,9 @@ def test_each_row_of_the_issue_has_one_entry() -> None:
     # one call over the SOI levels. Row 4 retired with the feed re-pin: the
     # district file has no state rows of its own there, and row 5 nests its
     # district rows on every surface that binds them. Rows 5 to 8 run on the
-    # shared operator.
+    # shared operator, in the same call. Row 8 is two bridge selectors since
+    # decision 4: each state's Census total over the ladder's district rows,
+    # and over its county rows.
     pairs = {
         pair["issue_row"]: "pairs"
         for entry in declared["derived_controls"]
@@ -76,7 +78,7 @@ def test_each_row_of_the_issue_has_one_entry() -> None:
         5: "bridge_selectors",
         6: "bridge_selectors",
         7: "derived_controls",
-        8: "same_measurement",
+        8: "bridge_selectors",
     }
 
 

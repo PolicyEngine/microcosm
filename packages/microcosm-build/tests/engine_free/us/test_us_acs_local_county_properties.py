@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import importlib.util
 import math
+from collections import defaultdict
 from functools import lru_cache
 from types import SimpleNamespace
 
@@ -14,6 +15,7 @@ import pytest
 from scipy import sparse
 
 from test_support.microcosm_build import us_county_tier as tier
+from test_support.microcosm_build import us_population_tier
 from test_support.paths import paths_for
 
 hypothesis = pytest.importorskip("hypothesis")
@@ -80,13 +82,29 @@ def _county_layouts(draw):
 
 
 @_SETTINGS
-@given(_county_layouts())
+@given(_county_layouts(), st.lists(st.floats(0.85, 1.15), min_size=4, max_size=4))
 def test_county_population_rows_partition_households_and_reconcile_to_states(
-    layout,
+    layout, factors
 ) -> None:
-    ladder, states, codes, sizes = layout
+    """The tool's ladder county counts, through the compile, to the rows'
+    matrix. The compile divides each state's Census total by its counties'
+    ladder counts (decision 4 of microcosm#1760); here each state total is
+    its counties' ladder sum times a factor inside the declared band."""
+
+    ladder, _states, codes, sizes = layout
     county = _fixtures()._county()
-    populations = county.with_county_populations(ladder, {"state": states}, ["county"])
+    raw = county.with_county_populations(ladder, {}, ["county"])["county"]
+    blocks = defaultdict(list)
+    for code, value in raw.items():
+        blocks[code // 1000].append(value)
+    states = {
+        state: math.fsum(block) * factor
+        for (state, block), factor in zip(
+            sorted(blocks.items()), factors[: len(blocks)], strict=True
+        )
+    }
+    rows = us_population_tier.population_rows(states, counties=raw)
+    populations = {"county": {code: rows[("county", code)].value for code in raw}}
     records, matrix, dropped = county.population_rows(
         pd.DataFrame({"county_fips": codes, "state_fips": codes // 1000}),
         sizes,

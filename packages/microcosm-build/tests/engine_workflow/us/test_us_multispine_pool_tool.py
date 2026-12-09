@@ -399,8 +399,12 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # declarations, and the district record set and source plan
             # (microcosm#1760). The county rows' move into the compile moves it
             # again: in the target sets, two compiled clauses of the county mode
-            # replace its two built county entries (microcosm#1760).
-            "spec_sha256": '2457aa8fcfd9c542033f7de718f3b94478c2da6ff9ce3468b33eb51f6ea62af5',
+            # replace its two built county entries (microcosm#1760). The
+            # population rows' move into the compile moves it again: three
+            # compiled clauses of each local mode replace its built population
+            # entry, and the ladder population's source text changes
+            # (microcosm#1760, decision 4).
+            "spec_sha256": '12f4ea0fa201cfd27c7f0fca13a268ef398fa85ce1542fc6ae5c6c3e04243491',
         },
     }
 
