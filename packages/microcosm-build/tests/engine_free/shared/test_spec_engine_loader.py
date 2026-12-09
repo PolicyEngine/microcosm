@@ -56,9 +56,8 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # for the input runs' worker pool, moves it again through the seed protocol.
     # Calibration from stored target rows (the target_rows argument of
     # microcosm.calibrate.solve's entries) moves it again.
-    # microcosm#1911's zcta and school_district arrays in geography_ladder move it.
     assert first.spec_sha256 == (
-        'f824e72942748dcd9ced0f81a31c96ead47196a1548621a3c449c0f0144c4516'
+        '38be41a0238a85a943fdfaf59c76363334387754362c08bc9d7483ee87b53945'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")
