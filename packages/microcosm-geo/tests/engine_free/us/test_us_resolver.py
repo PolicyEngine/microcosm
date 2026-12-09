@@ -386,3 +386,91 @@ def test_us_materializes_all_declared_derived_flags():
 
     orleans = resolve("us", {"county_fips": "22071"})
     assert orleans.attributes["in_la"] is False
+
+
+def _fields(constraints) -> tuple[str, ...]:
+    with pytest.raises(GeographyConflictError) as caught:
+        resolve("us", constraints)
+    return caught.value.fields
+
+
+@pytest.mark.parametrize(
+    ("bad", "fields"),
+    [
+        # Unknown or malformed codes name the one input.
+        ({"state_code": "ZZ"}, ("state_code",)),
+        ({"state_fips": 0}, ("state_fips",)),
+        ({"county": "NOWHERE_COUNTY_ZZ"}, ("county",)),
+        ({"county_fips": "99999"}, ("county_fips",)),
+        ({"block_geoid": "100010401003015"}, ("block_geoid",)),
+        ({"block_geoid": "12345"}, ("block_geoid",)),
+        ({"zip_code": "00000"}, ("zip_code",)),
+        ({"zip_code": "¹0001"}, ("zip_code",)),
+        ({"in_nyc": 2}, ("in_nyc",)),
+        ({"unknown_geo_field": "foo"}, ("unknown_geo_field",)),
+        ({"three_digit_zip_code": "840"}, ("three_digit_zip_code",)),
+        # Two incompatible inputs name both, under the caller's own keys.
+        ({"state_code": "CA", "zip_code": "10001"}, ("state_code", "zip_code")),
+        (
+            {"state_name": "Texas", "county_fips": "53033"},
+            ("county_fips", "state_name"),
+        ),
+        ({"state_code": "NY", "place_fips": "0651000"}, ("place_fips", "state_code")),
+        ({"state_code": "TX", "in_nyc": True}, ("in_nyc", "state_code")),
+        (
+            {"block_geoid": "240317012011000", "state_code": "VA"},
+            ("block_geoid", "state_code"),
+        ),
+        (
+            {"county_str": "Alameda County, CA", "zip_code": "10001"},
+            ("county_str", "zip_code"),
+        ),
+        (
+            {"zip_code": "32899", "three_digit_zip_code": "327"},
+            ("three_digit_zip_code", "zip_code"),
+        ),
+        # Armed Forces and outlying-territory passthroughs.
+        ({"state_code": "AE", "state_fips": 36}, ("state_code", "state_fips")),
+        ({"state_code": "AE", "zip_code": "10001"}, ("state_code", "zip_code")),
+        (
+            {"state_code": "AA", "state_code_str": "AP"},
+            ("state_code", "state_code_str"),
+        ),
+        ({"state_code": "GU", "zip_code": "10001"}, ("state_code", "zip_code")),
+        ({"state_code": "GU", "in_nyc": True}, ("in_nyc", "state_code")),
+        ({"county_fips": "78010", "zip_code": "00802"}, ("county_fips", "zip_code")),
+        (
+            {"state_code": "GU", "three_digit_zip_code": "008"},
+            ("state_code", "three_digit_zip_code"),
+        ),
+    ],
+)
+def test_us_conflicts_name_the_inputs_in_conflict(bad, fields):
+    assert _fields(bad) == fields
+
+
+def test_us_three_way_empty_intersection_names_all_three_inputs():
+    # Jefferson County AL, ZCTA 35022 and district AL-06 meet pairwise, but no
+    # populated block lies in all three.
+    triple = {
+        "county_fips": "01073",
+        "zcta": "35022",
+        "congressional_district_geoid": 106,
+    }
+    for left, right in (
+        ("county_fips", "zcta"),
+        ("county_fips", "congressional_district_geoid"),
+        ("zcta", "congressional_district_geoid"),
+    ):
+        resolve("us", {left: triple[left], right: triple[right]})
+    assert _fields(triple) == ("congressional_district_geoid", "county_fips", "zcta")
+
+
+def test_us_fields_leave_the_message_unchanged():
+    with pytest.raises(GeographyConflictError) as caught:
+        resolve("us", {"state_code": "CA", "zip_code": "10001"})
+    assert str(caught.value) == (
+        "Incompatible or unknown geographic inputs {'state_code': 'CA', "
+        "'zip_code': '10001'}: No populated block_geoid matches constraints: "
+        "[state_fips=6, zip_code=10001]."
+    )

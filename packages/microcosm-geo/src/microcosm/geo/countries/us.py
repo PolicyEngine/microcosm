@@ -23,6 +23,7 @@ from microcosm.geo.spine import (
     GeographyConflictError,
     GeographySpine,
     ResolvedGeography,
+    _caller_fields,
     file_sha256,
 )
 
@@ -545,14 +546,18 @@ def _parse_bool_flag(var_name: str, raw: Any) -> bool:
     if isinstance(raw, (int, np.integer)):
         if int(raw) in (0, 1):
             return bool(int(raw))
-        raise GeographyConflictError(f"Invalid boolean {var_name}={raw!r}.")
+        raise GeographyConflictError(
+            f"Invalid boolean {var_name}={raw!r}.", fields=(var_name,)
+        )
     if isinstance(raw, (str, bytes)):
         text = (raw.decode("utf-8") if isinstance(raw, bytes) else raw).strip().lower()
         if text in ("true", "1", "yes", "t"):
             return True
         if text in ("false", "0", "no", "f"):
             return False
-    raise GeographyConflictError(f"Invalid boolean {var_name}={raw!r}.")
+    raise GeographyConflictError(
+        f"Invalid boolean {var_name}={raw!r}.", fields=(var_name,)
+    )
 
 
 @lru_cache(maxsize=4)
@@ -613,7 +618,7 @@ def _normalize_state_fips(var_name: str, raw: Any) -> int | None:
         val = int(raw)
         if val in STATE_FIPS_TO_CODE:
             return val
-        raise GeographyConflictError(f"Unknown {var_name}={raw!r}.")
+        raise GeographyConflictError(f"Unknown {var_name}={raw!r}.", fields=(var_name,))
     text = _as_text(raw)
     if not text:
         return None
@@ -622,7 +627,7 @@ def _normalize_state_fips(var_name: str, raw: Any) -> int | None:
         val = int(upper)
         if val in STATE_FIPS_TO_CODE:
             return val
-        raise GeographyConflictError(f"Unknown {var_name}={raw!r}.")
+        raise GeographyConflictError(f"Unknown {var_name}={raw!r}.", fields=(var_name,))
     if upper in STATE_CODE_TO_FIPS:
         return STATE_CODE_TO_FIPS[upper]
     if upper in STATE_FULL_NAME_TO_FIPS:
@@ -633,7 +638,7 @@ def _normalize_state_fips(var_name: str, raw: Any) -> int | None:
             return STATE_CODE_TO_FIPS[val_upper]
         if val_upper in STATE_FULL_NAME_TO_FIPS:
             return STATE_FULL_NAME_TO_FIPS[val_upper]
-    raise GeographyConflictError(f"Unknown {var_name}={raw!r}.")
+    raise GeographyConflictError(f"Unknown {var_name}={raw!r}.", fields=(var_name,))
 
 
 def _normalize_county_fips(
@@ -648,7 +653,9 @@ def _normalize_county_fips(
     fips: str | None = None
     if var_name == "county_fips":
         if isinstance(raw, bool):
-            raise GeographyConflictError(f"Invalid county_fips={raw!r}.")
+            raise GeographyConflictError(
+                f"Invalid county_fips={raw!r}.", fields=(var_name,)
+            )
         if isinstance(raw, (int, np.integer)):
             fips = f"{int(raw):05d}"
         else:
@@ -659,7 +666,8 @@ def _normalize_county_fips(
                 fips = text.zfill(5)
             else:
                 raise GeographyConflictError(
-                    f"Invalid county_fips={raw!r}: expected 5-digit FIPS string."
+                    f"Invalid county_fips={raw!r}: expected 5-digit FIPS string.",
+                    fields=(var_name,),
                 )
     else:
         if county_resolver is not None:
@@ -680,7 +688,9 @@ def _normalize_county_fips(
                         val_upper
                     )
                 if fips is None:
-                    raise GeographyConflictError(f"Unknown {var_name}={raw!r}.")
+                    raise GeographyConflictError(
+                        f"Unknown {var_name}={raw!r}.", fields=(var_name,)
+                    )
     if fips is None:
         return None
     return fips
@@ -691,7 +701,13 @@ def _normalize_us_constraints(
     *,
     county_resolver: Callable[[str, Any], str | None] | None = None,
     aliases_applied: dict[str, str] | None = None,
+    sources: dict[str, list[str]] | None = None,
 ) -> tuple[tuple[str, Any], ...]:
+    """Return the canonical constraint items, sorted by the caller's keys.
+
+    When ``sources`` is given, it maps each canonical key to the caller's input
+    fields that produced it.
+    """
     has_military_state = any(
         _normalize_military_state_code(constraints.get(k)) is not None
         for k in ("state_name", "state_code", "state_code_str")
@@ -725,6 +741,12 @@ def _normalize_us_constraints(
                 if any(z3i in z3s for z3s in MILITARY_POSTAL_ZIP3.values()):
                     has_military_state = True
     items: list[tuple[str, Any]] = []
+
+    def add(key: str, item: tuple[str, Any]) -> None:
+        items.append(item)
+        if sources is not None:
+            sources.setdefault(item[0], []).append(key)
+
     for key in sorted(constraints):
         raw = constraints[key]
         if raw is None:
@@ -735,18 +757,20 @@ def _normalize_us_constraints(
                 continue
             if not (len(text) == 15 and _is_ascii_digits(text)):
                 raise GeographyConflictError(
-                    f"Invalid block_geoid={raw!r}: expected 15-digit 2020 Census block GEOID."
+                    f"Invalid block_geoid={raw!r}: expected 15-digit 2020 Census block GEOID.",
+                    fields=(key,),
                 )
-            items.append(("block_geoid", text))
+            add(key, ("block_geoid", text))
         elif key == "tract_geoid":
             text = _as_text(raw)
             if not text:
                 continue
             if not (len(text) == 11 and _is_ascii_digits(text)):
                 raise GeographyConflictError(
-                    f"Invalid tract_geoid={raw!r}: expected 11-digit Census tract GEOID."
+                    f"Invalid tract_geoid={raw!r}: expected 11-digit Census tract GEOID.",
+                    fields=(key,),
                 )
-            items.append(("tract_geoid", int(text)))
+            add(key, ("tract_geoid", int(text)))
         elif key in ("state_fips", "state_name", "state_code", "state_code_str"):
             if key == "state_fips" and has_military_state:
                 if (
@@ -762,11 +786,11 @@ def _normalize_us_constraints(
             if key != "state_fips":
                 mil_code = _normalize_military_state_code(raw)
                 if mil_code is not None:
-                    items.append(("military_state_code", mil_code))
+                    add(key, ("military_state_code", mil_code))
                     continue
             sf = _normalize_state_fips(key, raw)
             if sf is not None:
-                items.append(("state_fips", sf))
+                add(key, ("state_fips", sf))
         elif key in ("county_fips", "county", "county_str"):
             cf = _normalize_county_fips(
                 key,
@@ -776,28 +800,32 @@ def _normalize_us_constraints(
             )
             if cf is not None:
                 if cf in CT_PLANNING_REGION_TO_LEGACY_COUNTY_FIPS:
-                    items.append(("ct_planning_region", cf))
+                    add(key, ("ct_planning_region", cf))
                 else:
-                    items.append(("county_fips", cf))
+                    add(key, ("county_fips", cf))
         elif key == "place_fips":
             text = _as_text(raw)
             if not text or text == "00000":
                 continue
             if len(text) == 7 and _is_ascii_digits(text):
-                items.append(("state_fips", int(text[:2])))
-                items.append(("place_fips", int(text[2:])))
+                add(key, ("state_fips", int(text[:2])))
+                add(key, ("place_fips", int(text[2:])))
             elif len(text) <= 5 and _is_ascii_digits(text):
-                items.append(("place_fips", int(text)))
+                add(key, ("place_fips", int(text)))
             else:
-                raise GeographyConflictError(f"Invalid place_fips={raw!r}.")
+                raise GeographyConflictError(
+                    f"Invalid place_fips={raw!r}.", fields=(key,)
+                )
         elif key == "cbsa_code":
             text = _as_text(raw)
             if not text or text == "00000":
                 continue
             if len(text) <= 5 and _is_ascii_digits(text):
-                items.append(("cbsa_code", int(text)))
+                add(key, ("cbsa_code", int(text)))
             else:
-                raise GeographyConflictError(f"Invalid cbsa_code={raw!r}.")
+                raise GeographyConflictError(
+                    f"Invalid cbsa_code={raw!r}.", fields=(key,)
+                )
         elif key in ("zcta", "zip_code"):
             text = _as_text(raw)
             if not text or text.upper() == "UNKNOWN":
@@ -814,10 +842,12 @@ def _normalize_us_constraints(
             if len(text) <= 5 and _is_ascii_digits(text):
                 zcta_int = int(text)
                 if zcta_int == 0:
-                    raise GeographyConflictError(f"Unknown {key}={raw!r}.")
-                items.append(("zcta" if key == "zcta" else "zip_code", zcta_int))
+                    raise GeographyConflictError(
+                        f"Unknown {key}={raw!r}.", fields=(key,)
+                    )
+                add(key, ("zcta" if key == "zcta" else "zip_code", zcta_int))
             else:
-                raise GeographyConflictError(f"Invalid {key}={raw!r}.")
+                raise GeographyConflictError(f"Invalid {key}={raw!r}.", fields=(key,))
         elif key == "three_digit_zip_code":
             text = _as_text(raw)
             if not text or text.upper() == "UNKNOWN":
@@ -826,70 +856,78 @@ def _normalize_us_constraints(
                 zip3_int = int(text)
                 if zip3_int == 0:
                     raise GeographyConflictError(
-                        f"Unknown three_digit_zip_code={raw!r}."
+                        f"Unknown three_digit_zip_code={raw!r}.", fields=(key,)
                     )
-                items.append(("three_digit_zip_code", zip3_int))
+                add(key, ("three_digit_zip_code", zip3_int))
             else:
-                raise GeographyConflictError(f"Invalid three_digit_zip_code={raw!r}.")
+                raise GeographyConflictError(
+                    f"Invalid three_digit_zip_code={raw!r}.", fields=(key,)
+                )
         elif key == "congressional_district_geoid":
             if isinstance(raw, bool):
                 raise GeographyConflictError(
-                    f"Invalid congressional_district_geoid={raw!r}."
+                    f"Invalid congressional_district_geoid={raw!r}.", fields=(key,)
                 )
             text = _as_text(raw)
             if not text:
                 continue
             if not _is_ascii_digits(text):
                 raise GeographyConflictError(
-                    f"Invalid congressional_district_geoid={raw!r}."
+                    f"Invalid congressional_district_geoid={raw!r}.", fields=(key,)
                 )
             val = int(text)
             if val == 0:
                 continue
-            items.append(("congressional_district_geoid", val))
+            add(key, ("congressional_district_geoid", val))
         elif key in ("sldu", "sldl"):
             text = _as_text(raw)
             if not text:
                 continue
             if len(text) != 3:
                 raise GeographyConflictError(
-                    f"Invalid {key}={raw!r}: expected 3-character district code."
+                    f"Invalid {key}={raw!r}: expected 3-character district code.",
+                    fields=(key,),
                 )
-            items.append((key, text))
+            add(key, (key, text))
         elif key == "puma":
             text = _as_text(raw)
             if not text or text == "00000":
                 continue
             if len(text) == 7 and _is_ascii_digits(text):
-                items.append(("puma", int(text)))
+                add(key, ("puma", int(text)))
             elif len(text) <= 5 and _is_ascii_digits(text):
-                items.append(("puma5", int(text)))
+                add(key, ("puma5", int(text)))
             else:
-                raise GeographyConflictError(f"Invalid puma={raw!r}.")
+                raise GeographyConflictError(f"Invalid puma={raw!r}.", fields=(key,))
         elif key == "school_district":
             text = _as_text(raw)
             if not text or text == "0000000":
                 continue
             if len(text) == 7 and _is_ascii_digits(text):
-                items.append(("school_district", int(text)))
+                add(key, ("school_district", int(text)))
             else:
                 raise GeographyConflictError(
-                    f"Invalid school_district={raw!r}: expected 7-digit NCES LEAID."
+                    f"Invalid school_district={raw!r}: expected 7-digit NCES LEAID.",
+                    fields=(key,),
                 )
         elif key in PLACE_FLAG_CONDITIONS:
-            items.append((f"place_flag:{key}", _parse_bool_flag(key, raw)))
+            add(key, (f"place_flag:{key}", _parse_bool_flag(key, raw)))
         elif key in COUNTY_FLAG_CONDITIONS:
-            items.append((f"county_flag:{key}", _parse_bool_flag(key, raw)))
+            add(key, (f"county_flag:{key}", _parse_bool_flag(key, raw)))
         elif key in STATE_FLAG_CONDITIONS:
-            items.append((f"state_flag:{key}", _parse_bool_flag(key, raw)))
+            add(key, (f"state_flag:{key}", _parse_bool_flag(key, raw)))
         else:
-            raise GeographyConflictError(f"Unknown US geography constraint {key!r}.")
+            raise GeographyConflictError(
+                f"Unknown US geography constraint {key!r}.", fields=(key,)
+            )
     return tuple(items)
 
 
 def _resolve_military_postal(
     canonical: tuple[tuple[str, Any], ...],
     raw_constraints: Mapping[str, Any],
+    *,
+    sources: Mapping[str, Sequence[str]],
 ) -> ResolvedGeography | None:
     mil_codes = {str(v) for k, v in canonical if k == "military_state_code"}
     zip_values = {int(v) for k, v in canonical if k == "zip_code"}
@@ -905,6 +943,16 @@ def _resolve_military_postal(
     }
     if not mil_codes and not mil_zip_codes and not mil_zip3_codes:
         return None
+    # The canonical keys whose values make this an Armed Forces address.
+    military_keys = [
+        key
+        for key, codes in (
+            ("military_state_code", mil_codes),
+            ("zip_code", mil_zip_codes),
+            ("three_digit_zip_code", mil_zip3_codes),
+        )
+        if codes
+    ]
 
     for key, val in canonical:
         if key in ("military_state_code", "zip_code", "three_digit_zip_code"):
@@ -912,26 +960,31 @@ def _resolve_military_postal(
         if key.startswith(("place_flag:", "county_flag:", "state_flag:")):
             if val is True:
                 raise GeographyConflictError(
-                    f"Conflicting Armed Forces postal constraints: {dict(raw_constraints)}."
+                    f"Conflicting Armed Forces postal constraints: {dict(raw_constraints)}.",
+                    fields=_caller_fields(sources, [key, *military_keys]),
                 )
             continue
         raise GeographyConflictError(
             f"Unsupported or conflicting constraint {key}={val!r} for Armed Forces "
-            f"postal geography in {dict(raw_constraints)}."
+            f"postal geography in {dict(raw_constraints)}.",
+            fields=_caller_fields(sources, [key, *military_keys]),
         )
 
     all_codes = mil_codes | mil_zip_codes | mil_zip3_codes
     if len(all_codes) > 1:
         raise GeographyConflictError(
-            f"Conflicting geographic constraints: {dict(raw_constraints)}."
+            f"Conflicting geographic constraints: {dict(raw_constraints)}.",
+            fields=_caller_fields(sources, military_keys),
         )
     if len(zip_values) > 1:
         raise GeographyConflictError(
-            f"Conflicting zip_code constraints: {dict(raw_constraints)}."
+            f"Conflicting zip_code constraints: {dict(raw_constraints)}.",
+            fields=_caller_fields(sources, ["zip_code"]),
         )
     if len(zip3_values) > 1:
         raise GeographyConflictError(
-            f"Conflicting three_digit_zip_code constraints: {dict(raw_constraints)}."
+            f"Conflicting three_digit_zip_code constraints: {dict(raw_constraints)}.",
+            fields=_caller_fields(sources, ["three_digit_zip_code"]),
         )
 
     code = next(iter(all_codes))
@@ -942,7 +995,8 @@ def _resolve_military_postal(
         if _military_state_for_zip(zip_int) != code:
             raise GeographyConflictError(
                 f"zip_code={zip_int:05d} does not belong to Armed Forces code "
-                f"{code} in {dict(raw_constraints)}."
+                f"{code} in {dict(raw_constraints)}.",
+                fields=_caller_fields(sources, ["zip_code", *military_keys]),
             )
         zip_str = f"{zip_int:05d}"
         zip3_str = zip_str[:3]
@@ -951,12 +1005,16 @@ def _resolve_military_postal(
         if zip3_int not in MILITARY_POSTAL_ZIP3.get(code, frozenset()):
             raise GeographyConflictError(
                 f"three_digit_zip_code={zip3_int:03d} does not belong to Armed Forces "
-                f"code {code} in {dict(raw_constraints)}."
+                f"code {code} in {dict(raw_constraints)}.",
+                fields=_caller_fields(
+                    sources, ["three_digit_zip_code", *military_keys]
+                ),
             )
         if zip_str and int(zip3_str) != zip3_int:
             raise GeographyConflictError(
                 f"Conflicting zip_code={zip_str!r} and three_digit_zip_code={zip3_int:03d} "
-                f"in {dict(raw_constraints)}."
+                f"in {dict(raw_constraints)}.",
+                fields=_caller_fields(sources, ["three_digit_zip_code", "zip_code"]),
             )
         zip3_str = f"{zip3_int:03d}"
 
@@ -982,6 +1040,8 @@ def _resolve_military_postal(
 def _resolve_outlying_territory(
     canonical: tuple[tuple[str, Any], ...],
     raw_constraints: Mapping[str, Any],
+    *,
+    sources: Mapping[str, Sequence[str]],
 ) -> ResolvedGeography | None:
     state_values = {v for k, v in canonical if k == "state_fips"}
     county_values = {v for k, v in canonical if k == "county_fips"}
@@ -1009,6 +1069,28 @@ def _resolve_outlying_territory(
         and not territory_zip3_states
     ):
         return None
+    # The canonical keys whose values place this in an outlying territory, and
+    # the ones that name a state (or a county, ZIP or ZIP prefix that implies one).
+    territory_keys = [
+        key
+        for key, states in (
+            ("state_fips", territory_states),
+            ("county_fips", territory_county_states),
+            ("zip_code", territory_zip_states),
+            ("three_digit_zip_code", territory_zip3_states),
+        )
+        if states
+    ]
+    state_keys = [
+        key
+        for key, states in (
+            ("state_fips", state_values),
+            ("county_fips", county_values),
+            ("zip_code", territory_zip_states),
+            ("three_digit_zip_code", territory_zip3_states),
+        )
+        if states
+    ]
 
     # Outlying territories (AS, GU, MP, VI) are outside the 50+DC+PR 2020 block
     # spine; allow state, county, postal ZIP/3-digit ZIP, and False flags, and
@@ -1019,12 +1101,14 @@ def _resolve_outlying_territory(
         if key.startswith(("place_flag:", "county_flag:", "state_flag:")):
             if val is True:
                 raise GeographyConflictError(
-                    f"Conflicting outlying territory constraints: {dict(raw_constraints)}."
+                    f"Conflicting outlying territory constraints: {dict(raw_constraints)}.",
+                    fields=_caller_fields(sources, [key, *territory_keys]),
                 )
             continue
         raise GeographyConflictError(
             f"Unsupported or conflicting constraint {key}={val!r} for outlying "
-            f"territory in {dict(raw_constraints)}."
+            f"territory in {dict(raw_constraints)}.",
+            fields=_caller_fields(sources, [key, *territory_keys]),
         )
 
     all_states = (
@@ -1035,24 +1119,29 @@ def _resolve_outlying_territory(
     )
     if len(all_states) > 1:
         raise GeographyConflictError(
-            f"Conflicting geographic constraints: {dict(raw_constraints)}."
+            f"Conflicting geographic constraints: {dict(raw_constraints)}.",
+            fields=_caller_fields(sources, state_keys),
         )
     if len(county_values) > 1:
         raise GeographyConflictError(
-            f"Conflicting county constraints: {dict(raw_constraints)}."
+            f"Conflicting county constraints: {dict(raw_constraints)}.",
+            fields=_caller_fields(sources, ["county_fips"]),
         )
     if len(zip_values) > 1:
         raise GeographyConflictError(
-            f"Conflicting zip_code constraints: {dict(raw_constraints)}."
+            f"Conflicting zip_code constraints: {dict(raw_constraints)}.",
+            fields=_caller_fields(sources, ["zip_code"]),
         )
     if len(zip3_values) > 1:
         raise GeographyConflictError(
-            f"Conflicting three_digit_zip_code constraints: {dict(raw_constraints)}."
+            f"Conflicting three_digit_zip_code constraints: {dict(raw_constraints)}.",
+            fields=_caller_fields(sources, ["three_digit_zip_code"]),
         )
     for cf in county_values:
         if cf not in OUTLYING_TERRITORY_COUNTY_FIPS:
             raise GeographyConflictError(
-                f"Unknown territory county_fips={cf!r} in {dict(raw_constraints)}."
+                f"Unknown territory county_fips={cf!r} in {dict(raw_constraints)}.",
+                fields=_caller_fields(sources, ["county_fips"]),
             )
     state_fips = next(iter(all_states))
     county_fips = next(iter(county_values), "")
@@ -1063,13 +1152,15 @@ def _resolve_outlying_territory(
         if _territory_state_for_zip(zip_int) != state_fips:
             raise GeographyConflictError(
                 f"zip_code={zip_int:05d} does not belong to outlying territory "
-                f"{STATE_FIPS_TO_CODE[state_fips]} in {dict(raw_constraints)}."
+                f"{STATE_FIPS_TO_CODE[state_fips]} in {dict(raw_constraints)}.",
+                fields=_caller_fields(sources, ["zip_code", *state_keys]),
             )
         allowed_counties = _territory_counties_for_zip(zip_int) or frozenset()
         if county_fips and allowed_counties and county_fips not in allowed_counties:
             raise GeographyConflictError(
                 f"zip_code={zip_int:05d} conflicts with county_fips={county_fips!r} "
-                f"in {dict(raw_constraints)}."
+                f"in {dict(raw_constraints)}.",
+                fields=_caller_fields(sources, ["county_fips", "zip_code"]),
             )
         if not county_fips and len(allowed_counties) == 1:
             county_fips = next(iter(allowed_counties))
@@ -1080,12 +1171,14 @@ def _resolve_outlying_territory(
         if zip3_int not in OUTLYING_TERRITORY_ZIP3.get(state_fips, frozenset()):
             raise GeographyConflictError(
                 f"three_digit_zip_code={zip3_int:03d} does not belong to outlying "
-                f"territory {STATE_FIPS_TO_CODE[state_fips]} in {dict(raw_constraints)}."
+                f"territory {STATE_FIPS_TO_CODE[state_fips]} in {dict(raw_constraints)}.",
+                fields=_caller_fields(sources, ["three_digit_zip_code", *state_keys]),
             )
         if zip_str and int(zip3_str) != zip3_int:
             raise GeographyConflictError(
                 f"Conflicting zip_code={zip_str!r} and three_digit_zip_code={zip3_int:03d} "
-                f"in {dict(raw_constraints)}."
+                f"in {dict(raw_constraints)}.",
+                fields=_caller_fields(sources, ["three_digit_zip_code", "zip_code"]),
             )
         zip3_str = f"{zip3_int:03d}"
     attrs: dict[str, Any] = {
@@ -1328,7 +1421,8 @@ def _resolve_us_canonical_cached(
                 if zv // 100 != z3v:
                     raise GeographyConflictError(
                         f"Conflicting zip_code={zv:05d} and "
-                        f"three_digit_zip_code={z3v:03d}."
+                        f"three_digit_zip_code={z3v:03d}.",
+                        fields=("three_digit_zip_code", "zip_code"),
                     )
     skip_proxy_zip3 = bool(
         zip_vals
@@ -1341,13 +1435,15 @@ def _resolve_us_canonical_cached(
     if block_vals:
         if len(set(block_vals)) > 1:
             raise GeographyConflictError(
-                f"Conflicting block_geoid values: {sorted(set(block_vals))}."
+                f"Conflicting block_geoid values: {sorted(set(block_vals))}.",
+                fields=("block_geoid",),
             )
         block_str = block_vals[0]
         idx = spine.find_anchor_index(block_str)
         if idx is None:
             raise GeographyConflictError(
-                f"Unknown 2020 Census block_geoid={block_str}."
+                f"Unknown 2020 Census block_geoid={block_str}.",
+                fields=("block_geoid",),
             )
         for key, val in canonical:
             if key == "block_geoid":
@@ -1363,10 +1459,16 @@ def _resolve_us_canonical_cached(
                 unpop_zcta_jurisdictions=unpop_zcta_jurisdictions,
             ):
                 raise GeographyConflictError(
-                    f"block_geoid={block_str} conflicts with {key}={val!r}."
+                    f"block_geoid={block_str} conflicts with {key}={val!r}.",
+                    fields=("block_geoid", key),
                 )
         return idx, block_str
 
+    applied = [
+        (k, v)
+        for k, v in canonical
+        if not (skip_proxy_zip3 and k == "three_digit_zip_code")
+    ]
     predicates = [
         _predicate_for_us(
             k,
@@ -1374,9 +1476,9 @@ def _resolve_us_canonical_cached(
             known_zctas=known_zctas,
             unpop_zcta_jurisdictions=unpop_zcta_jurisdictions,
         )
-        for k, v in canonical
-        if not (skip_proxy_zip3 and k == "three_digit_zip_code")
+        for k, v in applied
     ]
+    predicate_keys = [k for k, _ in applied]
     formatted = ", ".join(f"{k}={v!r}" for k, v in canonical)
 
     has_exact_zip_or_zcta = any(
@@ -1393,15 +1495,16 @@ def _resolve_us_canonical_cached(
         )
         for k, v in canonical
     )
-    has_prefix_constraint = False
+    # The canonical keys of constraints that only fix a 3-digit ZIP prefix.
+    prefix_keys: list[str] = []
     for key, val in canonical:
         if (
             key == "three_digit_zip_code"
             and not skip_proxy_zip3
             and not has_exact_zip_or_zcta
         ):
-            has_prefix_constraint = True
-            break
+            prefix_keys.append(key)
+            continue
         if key == "zip_code":
             zip_int = int(val)
             if (known_zctas is not None and zip_int in known_zctas) or (
@@ -1410,29 +1513,32 @@ def _resolve_us_canonical_cached(
             ):
                 continue
             if 1 <= zip_int <= _MAX_USPS_ZIP_INT:
-                has_prefix_constraint = True
-                break
+                prefix_keys.append(key)
 
-    if not has_prefix_constraint:
-        return spine.resolve_mask(predicates, error_context=f"[{formatted}]")
+    if not prefix_keys:
+        return spine.resolve_mask(
+            predicates, error_context=f"[{formatted}]", fields=predicate_keys
+        )
 
     mask = spine.populated_mask.copy()
     if not mask.any():
         raise GeographyConflictError(
             f"No populated {spine.anchor_name} matches constraints: [{formatted}]."
         )
-    for pred in predicates:
+    for position, pred in enumerate(predicates):
         mask &= pred(spine)
         if not mask.any():
             raise GeographyConflictError(
-                f"No populated {spine.anchor_name} matches constraints: [{formatted}]."
+                f"No populated {spine.anchor_name} matches constraints: [{formatted}].",
+                fields=tuple(dict.fromkeys(predicate_keys[: position + 1])),
             )
     states_in_mask = np.unique(spine.int_columns["state_fips"][mask])
     if len(states_in_mask) > 1:
         raise GeographyConflictError(
             f"Ambiguous 3-digit ZIP prefix constraints [{formatted}] span multiple "
             "states; supply state_code, county_fips, or a state-disambiguating "
-            "constraint."
+            "constraint.",
+            fields=tuple(prefix_keys),
         )
     best_idx = int(np.argmax(mask))
     return best_idx, spine.format_anchor_at(best_idx)
@@ -1507,10 +1613,12 @@ class USGeographyResolver:
         """Resolve any compatible subset of US geographic inputs to one block."""
         effective_county_resolver = county_resolver or self._county_resolver
         aliases_applied: dict[str, str] = {}
+        sources: dict[str, list[str]] = {}
         canonical = _normalize_us_constraints(
             constraints,
             county_resolver=effective_county_resolver,
             aliases_applied=aliases_applied,
+            sources=sources,
         )
         supplied_keys = self._clean_supplied_fields(canonical)
         if not canonical:
@@ -1532,8 +1640,8 @@ class USGeographyResolver:
             )
 
         passthrough = _resolve_military_postal(
-            canonical, constraints
-        ) or _resolve_outlying_territory(canonical, constraints)
+            canonical, constraints, sources=sources
+        ) or _resolve_outlying_territory(canonical, constraints, sources=sources)
         if passthrough is not None:
             spine = self.load_spine()
             inferred = tuple(
@@ -1556,7 +1664,8 @@ class USGeographyResolver:
             idx, block_str = _resolve_us_canonical_cached(canonical, self._spine_path)
         except GeographyConflictError as exc:
             raise GeographyConflictError(
-                f"Incompatible or unknown geographic inputs {dict(constraints)}: {exc}"
+                f"Incompatible or unknown geographic inputs {dict(constraints)}: {exc}",
+                fields=_caller_fields(sources, exc.fields),
             ) from exc
 
         spine = self.load_spine()

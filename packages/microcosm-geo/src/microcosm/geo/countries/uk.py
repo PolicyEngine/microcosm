@@ -26,6 +26,7 @@ from microcosm.geo.spine import (
     GeographyConflictError,
     GeographySpine,
     ResolvedGeography,
+    _caller_fields,
     load_flat_spine_npz,
 )
 
@@ -281,7 +282,7 @@ def _lookup_vocab_value(
                     if aliases_applied is not None:
                         aliases_applied["local_authority"] = f"{val_key}->{successor}"
                     return column, successor
-    raise GeographyConflictError(f"Unknown {column}={raw!r}.")
+    raise GeographyConflictError(f"Unknown {column}={raw!r}.", fields=(column,))
 
 
 def _normalize_uk_constraints(
@@ -289,8 +290,20 @@ def _normalize_uk_constraints(
     constraints: Mapping[str, Any],
     *,
     aliases_applied: dict[str, str] | None = None,
+    sources: dict[str, list[str]] | None = None,
 ) -> tuple[tuple[str, str], ...]:
+    """Return the canonical constraint items, sorted by the caller's keys.
+
+    When ``sources`` is given, it maps each canonical key to the caller's input
+    fields that produced it.
+    """
     items: list[tuple[str, str]] = []
+
+    def add(key: str, item: tuple[str, str]) -> None:
+        items.append(item)
+        if sources is not None:
+            sources.setdefault(item[0], []).append(key)
+
     for key in sorted(constraints):
         raw = constraints[key]
         if raw is None:
@@ -300,23 +313,23 @@ def _normalize_uk_constraints(
             text = _as_text(raw).upper()
             if not text or text == "UNKNOWN":
                 continue
-            items.append(("oa_code", text))
+            add(key, ("oa_code", text))
         elif col == "region":
             text = _as_text(raw)
             if not text or text.upper() == "UNKNOWN":
                 continue
             norm = canonicalize_uk_region_name(text)
             if norm is None:
-                raise GeographyConflictError(f"Unknown region={raw!r}.")
-            items.append(("region", norm))
+                raise GeographyConflictError(f"Unknown region={raw!r}.", fields=(key,))
+            add(key, ("region", norm))
         elif col == "country":
             text = _as_text(raw)
             if not text or text.upper() == "UNKNOWN":
                 continue
             norm = COUNTRY_ALIASES.get(_canonical_enum_key(text))
             if norm is None:
-                raise GeographyConflictError(f"Unknown country={raw!r}.")
-            items.append(("country", norm))
+                raise GeographyConflictError(f"Unknown country={raw!r}.", fields=(key,))
+            add(key, ("country", norm))
         elif col in ("local_authority", "brma"):
             text = _as_text(raw)
             if not text or text.upper() == "UNKNOWN":
@@ -324,7 +337,7 @@ def _normalize_uk_constraints(
             target_col, canonical_val = _lookup_vocab_value(
                 spine, col, raw, aliases_applied=aliases_applied
             )
-            items.append((target_col, canonical_val))
+            add(key, (target_col, canonical_val))
         elif col == "local_authority_code":
             text = _as_text(raw).upper()
             if not text or text == "UNKNOWN":
@@ -336,11 +349,11 @@ def _normalize_uk_constraints(
                 else {}
             )
             if text in lad_vocab:
-                items.append(("local_authority_code", text))
+                add(key, ("local_authority_code", text))
             elif text in legacy_lad_vocab:
-                items.append(("legacy_local_authority_code", text))
+                add(key, ("legacy_local_authority_code", text))
             else:
-                items.append(("local_authority_code", text))
+                add(key, ("local_authority_code", text))
         elif col in (
             "lsoa_code",
             "msoa_code",
@@ -354,9 +367,11 @@ def _normalize_uk_constraints(
             text = _as_text(raw).upper()
             if not text or text == "UNKNOWN":
                 continue
-            items.append((col, text))
+            add(key, (col, text))
         else:
-            raise GeographyConflictError(f"Unknown UK geography constraint {key!r}.")
+            raise GeographyConflictError(
+                f"Unknown UK geography constraint {key!r}.", fields=(key,)
+            )
     return tuple(items)
 
 
@@ -420,12 +435,15 @@ def _resolve_uk_canonical_cached(
     if oa_vals:
         if len(set(oa_vals)) > 1:
             raise GeographyConflictError(
-                f"Conflicting oa_code values: {sorted(set(oa_vals))}."
+                f"Conflicting oa_code values: {sorted(set(oa_vals))}.",
+                fields=("oa_code",),
             )
         oa_str = oa_vals[0]
         idx = spine.find_anchor_index(oa_str)
         if idx is None:
-            raise GeographyConflictError(f"Unknown UK oa_code={oa_str!r}.")
+            raise GeographyConflictError(
+                f"Unknown UK oa_code={oa_str!r}.", fields=("oa_code",)
+            )
         for key, val in canonical:
             if key == "oa_code":
                 continue
@@ -433,7 +451,8 @@ def _resolve_uk_canonical_cached(
                 continue
             if not spine.row_matches(idx, key, val):
                 raise GeographyConflictError(
-                    f"oa_code={oa_str} conflicts with {key}={val!r}."
+                    f"oa_code={oa_str} conflicts with {key}={val!r}.",
+                    fields=("oa_code", key),
                 )
         return idx, oa_str
 
@@ -441,8 +460,11 @@ def _resolve_uk_canonical_cached(
         (lambda s, c=k, v=v: s.column_mask(c, v)) for k, v in canonical
     ]
     formatted = ", ".join(f"{k}={v!r}" for k, v in canonical)
+    keys = [k for k, _ in canonical]
     try:
-        return spine.resolve_mask(primary_predicates, error_context=f"[{formatted}]")
+        return spine.resolve_mask(
+            primary_predicates, error_context=f"[{formatted}]", fields=keys
+        )
     except GeographyConflictError:
         if not any(k == "brma" and v in brma_to_extra_rows for k, v in canonical):
             raise
@@ -462,7 +484,7 @@ def _resolve_uk_canonical_cached(
         return lambda s, c=col, v=val: s.column_mask(c, v)
 
     predicates = [_make_pred(k, v) for k, v in canonical]
-    return spine.resolve_mask(predicates, error_context=f"[{formatted}]")
+    return spine.resolve_mask(predicates, error_context=f"[{formatted}]", fields=keys)
 
 
 class UKGeographyResolver:
@@ -487,8 +509,9 @@ class UKGeographyResolver:
         """Resolve any compatible subset of UK geographic inputs to one OA."""
         spine = self.load_spine()
         aliases_applied: dict[str, str] = {}
+        sources: dict[str, list[str]] = {}
         canonical = _normalize_uk_constraints(
-            spine, constraints, aliases_applied=aliases_applied
+            spine, constraints, aliases_applied=aliases_applied, sources=sources
         )
         supplied_keys = tuple(
             sorted(
@@ -525,7 +548,8 @@ class UKGeographyResolver:
             idx, oa_str = _resolve_uk_canonical_cached(canonical, self._spine_path)
         except GeographyConflictError as exc:
             raise GeographyConflictError(
-                f"Incompatible or unknown UK geographic inputs {dict(constraints)}: {exc}"
+                f"Incompatible or unknown UK geographic inputs {dict(constraints)}: {exc}",
+                fields=_caller_fields(sources, exc.fields),
             ) from exc
 
         attrs = _materialize_uk_row(spine, idx, oa_str)

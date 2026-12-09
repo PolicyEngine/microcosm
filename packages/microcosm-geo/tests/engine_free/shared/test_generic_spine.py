@@ -116,3 +116,67 @@ def test_geography_conflict_error_keeps_fields_through_pickle():
     restored = pickle.loads(pickle.dumps(err))
     assert restored.fields == ("region", "brma")
     assert str(restored) == "conflict"
+
+
+def _toy_spine(tmp_path: Path):
+    npz_path = tmp_path / "toy_fields_spine.npz"
+    write_flat_spine_npz(
+        npz_path,
+        anchors=["E00000001", "E00000002", "S00000001"],
+        columns={
+            "region": ["LONDON", "LONDON", "SCOTLAND"],
+            "la_code": ["E09000001", "E09000033", "S12000036"],
+        },
+        anchor_name="oa_code",
+        country="uk",
+    )
+    return load_flat_spine_npz(npz_path)
+
+
+def _equals(column: str, value: str):
+    return lambda s: s.column_mask(column, value)
+
+
+def test_resolve_mask_names_the_fields_applied_until_the_mask_empties(tmp_path: Path):
+    spine = _toy_spine(tmp_path)
+    region = _equals("region", "SCOTLAND")
+    la_code = _equals("la_code", "E09000001")
+    with pytest.raises(GeographyConflictError) as caught:
+        spine.resolve_mask(
+            [region, la_code, region], fields=["region", "la_code", "region"]
+        )
+    assert caught.value.fields == ("region", "la_code")
+    assert str(caught.value) == "No populated oa_code matches constraints."
+
+    # Without names the error still raises, naming nothing.
+    with pytest.raises(GeographyConflictError) as caught:
+        spine.resolve_mask([region, la_code])
+    assert caught.value.fields == ()
+
+    # Repeated names collapse; the first predicate alone can empty the mask.
+    with pytest.raises(GeographyConflictError) as caught:
+        spine.resolve_mask(
+            [_equals("la_code", "W06000015"), region],
+            fields=["la_code", "region"],
+        )
+    assert caught.value.fields == ("la_code",)
+
+    with pytest.raises(ValueError, match="fields names 1 inputs for 2 predicates"):
+        spine.resolve_mask([region, la_code], fields=["region"])
+
+
+def test_a_spine_with_no_populated_rows_names_no_fields():
+    from microcosm.geo.spine import GeographySpine
+
+    empty_spine = GeographySpine(
+        mode="flat_str",
+        anchor_name="oa_code",
+        anchors=np.array(["E00000001"], dtype="U9"),
+        populated_mask=np.array([False], dtype=bool),
+        int_columns={},
+        cat_columns={},
+        metadata={},
+    )
+    with pytest.raises(GeographyConflictError) as caught:
+        empty_spine.resolve_mask([lambda s: np.ones(1, dtype=bool)], fields=["region"])
+    assert caught.value.fields == ()

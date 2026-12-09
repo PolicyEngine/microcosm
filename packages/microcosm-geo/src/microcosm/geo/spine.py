@@ -47,6 +47,18 @@ class GeographyConflictError(ValueError):
         self.fields: tuple[str, ...] = tuple(fields)
 
 
+def _caller_fields(
+    sources: Mapping[str, Sequence[str]], keys: Sequence[str]
+) -> tuple[str, ...]:
+    """Return the sorted caller input fields that produced canonical ``keys``.
+
+    ``sources`` maps each canonical constraint key a resolver built to the
+    caller's input fields that produced it. A key the caller did not supply
+    contributes nothing.
+    """
+    return tuple(sorted({name for key in keys for name in sources.get(key, ())}))
+
+
 @dataclass(frozen=True)
 class ResolvedGeography:
     """Canonical result of resolving coarse or exact geographic constraints."""
@@ -243,21 +255,35 @@ class GeographySpine:
         predicates: Sequence[Callable[[GeographySpine], np.ndarray]],
         *,
         error_context: str = "",
+        fields: Sequence[str] = (),
     ) -> tuple[int, str]:
-        """Intersect predicates over populated rows and return ``(idx, min_anchor)``."""
+        """Intersect predicates over populated rows and return ``(idx, min_anchor)``.
+
+        ``fields`` optionally names the input field behind each predicate, in
+        the same order. When the intersection becomes empty, the error's
+        ``fields`` are the names of every predicate applied up to and including
+        the one that emptied it, without repeats: together those inputs match
+        no populated anchor. A spine with no populated rows names none.
+        """
+        if fields and len(fields) != len(predicates):
+            raise ValueError(
+                f"fields names {len(fields)} inputs for {len(predicates)} predicates."
+            )
         mask = self.populated_mask.copy()
         if not mask.any():
             msg = f"No populated {self.anchor_name} matches constraints" + (
                 f": {error_context}." if error_context else "."
             )
             raise GeographyConflictError(msg)
-        for pred in predicates:
+        for position, pred in enumerate(predicates):
             mask &= pred(self)
             if not mask.any():
                 msg = f"No populated {self.anchor_name} matches constraints" + (
                     f": {error_context}." if error_context else "."
                 )
-                raise GeographyConflictError(msg)
+                raise GeographyConflictError(
+                    msg, fields=tuple(dict.fromkeys(fields[: position + 1]))
+                )
         best_idx = int(np.argmax(mask))
         return best_idx, self.format_anchor_at(best_idx)
 

@@ -248,3 +248,63 @@ def test_uk_region_alias_parity():
     ):
         res = resolve("uk", {"region": alias})
         assert res.attributes["region"] == expected
+
+
+def _fields(constraints) -> tuple[str, ...]:
+    with pytest.raises(GeographyConflictError) as caught:
+        resolve("uk", constraints)
+    return caught.value.fields
+
+
+@pytest.mark.parametrize(
+    ("bad", "fields"),
+    [
+        # Unknown codes and keys name the one input.
+        ({"region": "ATLANTIS"}, ("region",)),
+        ({"country": "MARS"}, ("country",)),
+        ({"local_authority": "NOWHERE"}, ("local_authority",)),
+        ({"brma": "NOWHERE"}, ("brma",)),
+        ({"oa_code": "E99999999"}, ("oa_code",)),
+        ({"local_authority_code": "E99999999"}, ("local_authority_code",)),
+        ({"postcode": "AL2 1BB"}, ("postcode",)),
+        # Two incompatible inputs name both, under the caller's own keys.
+        (
+            {"country": "SCOTLAND", "local_authority": "WESTMINSTER"},
+            ("country", "local_authority"),
+        ),
+        ({"region": "LONDON", "brma": "MAIDSTONE"}, ("brma", "region")),
+        ({"la_code_oa": "E09000033", "region": "WALES"}, ("la_code_oa", "region")),
+        ({"oa_code": "N20000795", "brma": "CENTRAL_LONDON"}, ("brma", "oa_code")),
+    ],
+)
+def test_uk_conflicts_name_the_inputs_in_conflict(bad, fields):
+    assert _fields(bad) == fields
+
+
+def test_uk_an_abolished_authority_is_named_under_the_callers_key():
+    westminster_oa = resolve("uk", {"local_authority": "WESTMINSTER"}).anchor
+    assert _fields({"local_authority": "CARLISLE", "oa_code": westminster_oa}) == (
+        "local_authority",
+        "oa_code",
+    )
+    assert _fields({"local_authority_code": "E07000028", "region": "LONDON"}) == (
+        "local_authority_code",
+        "region",
+    )
+
+
+def test_uk_three_way_empty_intersection_names_all_three_inputs():
+    # South Gloucestershire, the constituency E14001394 and the Bath BRMA meet
+    # pairwise, but no Output Area lies in all three.
+    triple = {
+        "local_authority_code": "E06000025",
+        "constituency_code": "E14001394",
+        "brma": "BATH",
+    }
+    for left, right in (
+        ("local_authority_code", "constituency_code"),
+        ("local_authority_code", "brma"),
+        ("constituency_code", "brma"),
+    ):
+        resolve("uk", {left: triple[left], right: triple[right]})
+    assert _fields(triple) == ("brma", "constituency_code", "local_authority_code")
