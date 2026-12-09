@@ -9,9 +9,11 @@ fixture or the workbook: every source here is synthetic.
 from __future__ import annotations
 
 import copy
+import hashlib
 import importlib.util
 import inspect
 import io
+import json
 import math
 import sys
 import zipfile
@@ -468,7 +470,9 @@ SYNTHETIC_TABLE_1 = {
 }
 
 
-def _write_source(directory: Path, table_2=None, table_1=None, rows=None) -> Path:
+def _write_source(
+    directory: Path, table_2=None, table_1=None, rows=None, header=None
+) -> Path:
     table_2 = {**SYNTHETIC_TABLE_2, **(table_2 or {})}
     table_1 = {**SYNTHETIC_TABLE_1, **(table_1 or {})}
     if rows is None:
@@ -477,7 +481,7 @@ def _write_source(directory: Path, table_2=None, table_1=None, rows=None) -> Pat
             for (t, c), s in UK_FIRM_PUBLIC_INDUSTRY_SERIES.items()
         ]
     directory.mkdir(parents=True, exist_ok=True)
-    lines = ["table,column,series_id,period,headcount_thousand"]
+    lines = [header or "table,column,series_id,period,headcount_thousand"]
     lines += [",".join(str(v) for v in row) for row in rows]
     (directory / UK_FIRM_PUBLIC_INDUSTRY_FILE).write_text("\n".join(lines) + "\n")
     return directory
@@ -514,6 +518,7 @@ def _rows_with(**change):
     ("kwargs", "match"),
     [
         ({"rows": _rows_with()[:-1]}, "14 expected"),
+        ({"header": "table,column,series,period,headcount_thousand"}, "columns"),
         ({"rows": list(reversed(_rows_with()))}, "14 expected"),
         ({"rows": _rows_with(edits=[(0, 2, "G7XX")])}, "series"),
         ({"rows": _rows_with(edits=[(4, 3, "Dec 2024")])}, "period"),
@@ -1264,3 +1269,201 @@ def test_r8_the_industry_path_imports_only_the_standard_library() -> None:
         for a in n.names
     }
     assert top <= set(sys.stdlib_module_names) | {"__future__"}, top
+
+
+# --- Pre-build review fixes (Opus, standing in for Fable, 9 Dec) -------------------
+
+REPORT_TOOL = (
+    PATHS.repository / "tools" / "report_uk_firm_public_headcount_by_industry.py"
+)
+
+
+@cache
+def _report():
+    name = "report_uk_firm_public_headcount_by_industry"
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(name, REPORT_TOOL)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _synthetic_workbook(path: Path, extra_note: str | None = None) -> Path:
+    t2 = _table_2()
+    if extra_note:
+        t2.append([extra_note])
+    return _write_xlsx(
+        path,
+        {
+            "Index": [["Public sector employment, UK: March 2025"], ["Released"]],
+            "Reclassification notes": [["Major reclassifications"], ["FE colleges"]],
+            "Table 1": _table_1(),
+            "Table 2": t2,
+        },
+    )
+
+
+def test_fix1_extraction_exits_2_on_any_error(tmp_path, monkeypatch, capsys) -> None:
+    tool = _tool()
+    bad = tmp_path / "not_a_zip.xlsx"
+    bad.write_bytes(b"not a zip")
+    monkeypatch.setattr(tool, "check_workbook", lambda xlsx: xlsx.read_bytes())
+    out = tmp_path / "out"
+    code = tool.industry_main(
+        [
+            "--industry",
+            "--xlsx",
+            str(bad),
+            "--out",
+            str(out),
+            "--access-date",
+            "2026-12-08",
+        ]
+    )
+    assert code == 2
+    assert "STOP S2" in capsys.readouterr().err
+    assert not out.exists() or not any(out.iterdir())
+
+
+def test_fix3_notes_filter_is_exact(tmp_path, monkeypatch) -> None:
+    tool = _tool()
+    path = _synthetic_workbook(tmp_path / "w.xlsx", extra_note="34. not a note")
+    monkeypatch.setattr(tool, "check_workbook", lambda xlsx: xlsx.read_bytes())
+    extracted = tool.extract_industry(path)
+    assert set(extracted["table_2_notes"]) == {"3", "7"}
+    assert "34" not in extracted["table_2_notes"]
+
+
+def test_fix3_end_to_end_on_a_synthetic_workbook(tmp_path, monkeypatch) -> None:
+    tool = _tool()
+    path = _synthetic_workbook(tmp_path / "w.xlsx")
+    monkeypatch.setattr(tool, "check_workbook", lambda xlsx: xlsx.read_bytes())
+    out = tmp_path / "fx"
+    code = tool.industry_main(
+        [
+            "--industry",
+            "--xlsx",
+            str(path),
+            "--out",
+            str(out),
+            "--access-date",
+            "2026-12-08",
+        ]
+    )
+    assert code == 0
+    source = read_uk_firm_public_industry_source(out)
+    assert source.table_2["education"] == 2500.0
+    provenance = json.loads(
+        (out / (UK_FIRM_PUBLIC_INDUSTRY_FILE + ".provenance.json")).read_text()
+    )
+    assert provenance["files"][UK_FIRM_PUBLIC_INDUSTRY_FILE]["rows"] == 14
+    assert (
+        provenance["source"]["sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
+    )
+
+
+@pytest.mark.parametrize("mode", ["builds", "expect"])
+def test_fix2_report_tool_exits_2_on_any_error(
+    tmp_path, monkeypatch, capsys, mode
+) -> None:
+    report = _report()
+
+    def boom(args):
+        raise KeyError("x")
+
+    monkeypatch.setattr(report, f"run_{mode}", boom)
+    if mode == "builds":
+        argv = ["--builds", str(tmp_path), "--t3-results", str(tmp_path / "r.json")]
+    else:
+        argv = ["--expect", "--out", str(tmp_path / "out")]
+    assert report.main(argv) == 2
+    err = capsys.readouterr().err
+    assert f"stop (error): KeyError at {mode}" in err
+    assert not (tmp_path / "out" / "expected.json").exists()
+
+
+def test_fix4a_the_rti_pin_is_checked(tmp_path, monkeypatch) -> None:
+    report = _report()
+    rti = tmp_path / "rti"
+    rti.mkdir()
+    for f in report.RTI_DIR.iterdir():
+        (rti / f.name).write_bytes(f.read_bytes())
+    target = rti / "paye_rti_section.csv"
+    data = bytearray(target.read_bytes())
+    data[-2] = ord("9") if data[-2] != ord("9") else ord("8")
+    target.write_bytes(bytes(data))
+    monkeypatch.setattr(report, "RTI_DIR", rti)
+    with pytest.raises(ValueError, match="S5: RTI fixture differs"):
+        report.read_sources(_write_source(tmp_path / "src"))
+
+
+def test_fix4b_a_missing_t_line_input_is_a_stop() -> None:
+    report = _report()
+    f = {
+        "NNDR gross / NNDR3 gross": None,
+        "NNDR gross / NNDR3 gross, ref": 1.029,
+        "focus": {
+            b: {"P": {"employees_over_rti": 1.2}, "Q": {"public_employees": 1e5}}
+            for b in ("ref", "step")
+        },
+    }
+    assert report.t_line_inputs_missing(f) == ["NNDR gross / NNDR3 gross"]
+    f["NNDR gross / NNDR3 gross"] = 1.029
+    assert report.t_line_inputs_missing(f) == []
+    f["focus"]["step"]["Q"]["public_employees"] = float("nan")
+    assert report.t_line_inputs_missing(f) == ["step Q public_employees"]
+
+
+def test_fix5_a_p_failure_prints_no_figures() -> None:
+    report = _report()
+    out = {
+        "commit": "c",
+        "status": "not run",
+        "R7": {"holds": True},
+        "stops": [],
+        "P": {42: {"P7": {"holds": False, "detail": ["uk_firm_paybill_anchor"]}}},
+        "T": {42: {"passes": True}},
+        "figures": {42: {"x": 1}},
+        "ranges": [{"in_range": True}],
+        "records": {42: {}},
+        "taxes": {42: {}},
+        "unexpected": ["a figure-based item"],
+        "p5_unexpected": ["seed 42: NIC gap"],
+    }
+    report.strip_figures(out, {"unexpected": ["stage 0 item"]})
+    text = report.render(out)
+    for heading in ("## Class T", "## Ranges", "## Figures", "## The record"):
+        assert heading not in text
+    assert "uk_firm_paybill_anchor" in text
+    assert "stage 0 item" in text and "seed 42: NIC gap" in text
+    assert "a figure-based item" not in text
+
+
+def test_recommendation_a_p10_reads_keys_and_ties_class_targets(tmp_path) -> None:
+    report = _report()
+    directory = _write_source(tmp_path / "p10")
+    csv = directory / UK_FIRM_PUBLIC_INDUSTRY_FILE
+    targets = {"O": 1.0, "P": 2.0, "Q": 3.0, "other": 4.0}
+    provenance = {
+        "source": {
+            "sha256": report.WORKBOOK_SHA256,
+            "size_bytes": report.WORKBOOK_BYTES,
+        },
+        "files": {
+            UK_FIRM_PUBLIC_INDUSTRY_FILE: {
+                "sha256": hashlib.sha256(csv.read_bytes()).hexdigest()
+            }
+        },
+        "class_targets": targets,
+    }
+    path = directory / (UK_FIRM_PUBLIC_INDUSTRY_FILE + ".provenance.json")
+    path.write_text(json.dumps(provenance))
+    assert report.p10(directory, {"class_targets": targets})["holds"]
+    assert not report.p10(directory, {"class_targets": {**targets, "O": 1.5}})["holds"]
+    # A sha named only as text elsewhere does not count.
+    provenance["source"] = {"note": report.WORKBOOK_SHA256, "size_bytes": 1}
+    path.write_text(json.dumps(provenance))
+    assert not report.p10(directory)["holds"]

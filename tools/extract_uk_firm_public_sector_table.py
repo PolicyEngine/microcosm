@@ -749,7 +749,9 @@ def extract_industry(xlsx: Path) -> dict[str, Any]:
         "failed": failed,
         "targets": industry_targets(table_2, table_1) if not failed else None,
         "table_2_notes": {
-            k: v for k, v in _notes(sheets[TABLE_2_SHEET]).items() if k in "34567"
+            k: v
+            for k, v in _notes(sheets[TABLE_2_SHEET]).items()
+            if k in {"3", "4", "5", "6", "7"}
         },
         "reclassification_notes": _all_text(sheets[RECLASSIFICATION_SHEET]),
     }
@@ -836,6 +838,9 @@ def industry_main(argv: Sequence[str] | None = None) -> int:
         extracted = extract_industry(xlsx)
     except ValueError as error:
         print(f"STOP S2: {error}", file=sys.stderr)
+        return 2
+    except Exception as error:  # noqa: BLE001 - exits are 0 or 2 only
+        print(f"STOP S2 (error): {type(error).__name__}: {error}", file=sys.stderr)
         return 2
     checks = extracted["checks"]
     print(

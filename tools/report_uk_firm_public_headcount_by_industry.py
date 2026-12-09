@@ -432,6 +432,8 @@ def read_sources(industry_dir: Path) -> dict[str, Any]:
             f"S2: no T4a fixture at {csv} (the extraction runs after the pre-build "
             "review, section 13)"
         )
+    if sha256_file(RTI_DIR / "paye_rti_section.csv") != RTI_SHA256:
+        raise ValueError("S5: RTI fixture differs from its pin")
     public = read_uk_firm_public_sector_source(PUBLIC_DIR)
     industry = read_uk_firm_public_industry_source(industry_dir, public)
     return {
@@ -464,8 +466,13 @@ def _dir_sha(folder: Path) -> dict[str, str]:
     return {p.name: sha256_file(p) for p in sorted(folder.iterdir()) if p.is_file()}
 
 
-def p10(industry_dir: Path) -> dict[str, Any]:
-    """The fixture names the workbook; its CSV equals its provenance; Table 1."""
+def p10(industry_dir: Path, step_record: dict | None = None) -> dict[str, Any]:
+    """The fixture names the workbook; its CSV equals its provenance; Table 1.
+
+    Read by key. With ``step_record``, the provenance's class targets (the
+    extraction tool's own standard-library arithmetic) must equal the step
+    record's exactly: an independent tie on the mapping.
+    """
 
     csv = industry_dir / UK_FIRM_PUBLIC_INDUSTRY_FILE
     prov_path = industry_dir / f"{UK_FIRM_PUBLIC_INDUSTRY_FILE}.provenance.json"
@@ -473,11 +480,16 @@ def p10(industry_dir: Path) -> dict[str, Any]:
     if not prov_path.is_file():
         return {"holds": False, "detail": "no provenance file"}
     prov = json.loads(prov_path.read_text())
-    text = json.dumps(prov)
-    detail["workbook sha256 named"] = WORKBOOK_SHA256 in text
-    detail["workbook size named"] = str(WORKBOOK_BYTES) in text
+    source = prov.get("source", {})
+    detail["workbook sha256 named"] = source.get("sha256") == WORKBOOK_SHA256
+    detail["workbook size named"] = source.get("size_bytes") == WORKBOOK_BYTES
     csv_sha = sha256_file(csv)
-    detail["csv sha256 equals provenance"] = csv_sha in text
+    named = prov.get("files", {}).get(UK_FIRM_PUBLIC_INDUSTRY_FILE, {}).get("sha256")
+    detail["csv sha256 equals provenance"] = named == csv_sha
+    if step_record is not None:
+        detail["class targets equal the step record"] = prov.get(
+            "class_targets"
+        ) == step_record.get("class_targets")
     detail["table 1 fixture pins"] = {
         k: sha256_file(PUBLIC_DIR / k) == v for k, v in TABLE1_PINS.items()
     }
@@ -486,6 +498,7 @@ def p10(industry_dir: Path) -> dict[str, Any]:
         and detail["workbook size named"]
         and detail["csv sha256 equals provenance"]
         and all(detail["table 1 fixture pins"].values())
+        and detail.get("class targets equal the step record", True)
     )
     return {"holds": holds, "detail": detail}
 
@@ -894,6 +907,15 @@ def stage0_seed(
     }
 
 
+def _provenance_e1(industry_dir: Path) -> Any:
+    """E1 as the extraction tool recorded it (the module reader has no E1)."""
+
+    path = industry_dir / f"{UK_FIRM_PUBLIC_INDUSTRY_FILE}.provenance.json"
+    if not path.is_file():
+        return None
+    return json.loads(path.read_text()).get("checks", {}).get("E1")
+
+
 def run_expect(args: argparse.Namespace) -> int:
     clean, dirty, commit = clean_tree()
     if not clean:
@@ -925,6 +947,9 @@ def run_expect(args: argparse.Namespace) -> int:
         except ValueError as error:
             print(f"stop: seed {seed}: {error}")
             return 2
+    provenance_e1 = _provenance_e1(args.industry_dir)
+    for s in seeds.values():
+        s["E1-E7"] = {"E1": provenance_e1, **s["E1-E7"]}
     passes = all(s["T"]["passes"] for s in seeds.values())
     out = {
         "kind": "t4a_stage0_expected",
@@ -1723,6 +1748,45 @@ def seed_figures(
     return f
 
 
+def t_line_inputs_missing(f: dict) -> list[str]:
+    """The T-line inputs that are absent or not finite (a stop, not a fail)."""
+
+    inputs = {
+        "NNDR gross / NNDR3 gross": f.get("NNDR gross / NNDR3 gross"),
+        "NNDR gross / NNDR3 gross, ref": f.get("NNDR gross / NNDR3 gross, ref"),
+    }
+    for build in ("ref", "step"):
+        focus = f.get("focus", {}).get(build, {})
+        inputs[f"{build} P employees_over_rti"] = focus.get("P", {}).get(
+            "employees_over_rti"
+        )
+        inputs[f"{build} Q public_employees"] = focus.get("Q", {}).get(
+            "public_employees"
+        )
+    return [
+        name
+        for name, value in inputs.items()
+        if not isinstance(value, int | float)
+        or isinstance(value, bool)
+        or not math.isfinite(value)
+    ]
+
+
+def strip_figures(out: dict, expected: dict | None) -> dict:
+    """``out`` without figures, for a stop: only the conditions that stop.
+
+    Drops the T lines, figures, ranges, records and taxes, and resets the
+    unexpected items to stage 0's list plus P5's own NIC and levy gap lines.
+    """
+
+    for key in ("T", "figures", "ranges", "records", "taxes"):
+        out.pop(key, None)
+    out["unexpected"] = list((expected or {}).get("unexpected", [])) + list(
+        out.get("p5_unexpected", [])
+    )
+    return out
+
+
 def t_lines(f: dict) -> dict[str, Any]:
     out = t1_t2(f["focus"]["ref"], f["focus"]["step"])
     v = f["NNDR gross / NNDR3 gross"]
@@ -1978,6 +2042,9 @@ def render(out: dict) -> str:
             f"```\n{json.dumps(_jsonable(out['P11']), indent=1, default=str)[:8000]}\n```"
         )
     if "T" not in out:
+        if "unexpected" in out:
+            lines += ["", "## Unexpected", ""]
+            lines += [f"- {u}" for u in out["unexpected"]] or ["- none"]
         return "\n".join(lines) + "\n"
     lines += ["", "## Class T", "", "| seed | line | ref | step | margin | passes |"]
     lines.append("|---|---|---|---|---|---|")
@@ -2129,6 +2196,7 @@ def run_builds(args: argparse.Namespace) -> int:
         out["stops"].append(message)
         out["status"] = "not run: an R or P condition fails or a stop fired"
         out["exit"] = 2
+        strip_figures(out, expected)
         print(_write(out_dir, out))
         return 2
 
@@ -2204,7 +2272,9 @@ def run_builds(args: argparse.Namespace) -> int:
         p5_out = p5(
             seed, ref, step, s_receipt, expected, (expected_sha, recorded_sha), tax_step
         )
-        out["unexpected"] += p5_out.pop("unexpected")
+        p5_lines = p5_out.pop("unexpected")
+        out["unexpected"] += p5_lines
+        out.setdefault("p5_unexpected", []).extend(p5_lines)
         p["P5"] = p5_out
         if not p["P5"]["detail"].get("ons_employment equals stage 0 on every row"):
             return stop(f"seed {seed}: S8 (P5 row-level headcount tie)")
@@ -2212,7 +2282,7 @@ def run_builds(args: argparse.Namespace) -> int:
         p["P7"] = p7(r_receipt, s_receipt)
         p["P8"] = p8(ref_fig, step_fig, tax_ref, tax_step)
         p["P9"] = p9(tax_ref, t3["taxes"][str(seed)]["step"])
-        p["P10"] = p10(args.industry_dir)
+        p["P10"] = p10(args.industry_dir, s_receipt[KEY])
         f = seed_figures(
             seed,
             ref,
@@ -2226,6 +2296,9 @@ def run_builds(args: argparse.Namespace) -> int:
             run["loci"],
             exp,
         )
+        missing = t_line_inputs_missing(f)
+        if missing:
+            return stop(f"seed {seed}: a T-line input is missing: {missing}")
         t = t_lines(f)
         rows = range_rows(seed, f, exp)
         out["figures"][seed] = f
@@ -2249,6 +2322,7 @@ def run_builds(args: argparse.Namespace) -> int:
     if not all_hold:
         out["status"] = "not run: an R or P condition fails or a stop fired"
         out["exit"] = 2
+        strip_figures(out, expected)
         print(_write(out_dir, out))
         return 2
     passes = {seed: t["passes"] for seed, t in out["T"].items()}
@@ -2262,6 +2336,8 @@ def run_builds(args: argparse.Namespace) -> int:
             out["unexpected"].append(f"seeds disagree on {line}: {values}")
     passed = all(passes.values())
     out["status"] = "T4a passes, P11 pending" if passed else "T4a fails a class T line"
+    if set(args.seeds) != set(SEEDS):
+        out["status"] += f" (seeds {sorted(args.seeds)}, not the pre-registered 42-44)"
     out["exit"] = 0 if passed else 3
 
     if args.peuk_check:
@@ -2310,13 +2386,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--report-only", action="store_true")
     parser.add_argument("--peuk-check", action="store_true")
     args = parser.parse_args(argv)
-    if args.expect:
-        if args.out is None:
-            parser.error("--expect needs --out")
-        return run_expect(args)
-    if args.builds is None or args.t3_results is None:
+    if args.expect and args.out is None:
+        parser.error("--expect needs --out")
+    if not args.expect and (args.builds is None or args.t3_results is None):
         parser.error("the build mode needs --builds and --t3-results")
-    return run_builds(args)
+    mode = "expect" if args.expect else "builds"
+    try:
+        return run_expect(args) if args.expect else run_builds(args)
+    except Exception as error:  # noqa: BLE001 - exits are 0, 2 or 3 only
+        print(
+            f"stop (error): {type(error).__name__} at {mode}: {error}",
+            file=sys.stderr,
+        )
+        return 2
 
 
 if __name__ == "__main__":
