@@ -175,7 +175,7 @@ def plan_input_run_workers(
     total_memory_bytes: int | None = None,
     usable_cores: int | None = None,
     model: StageCostModel | None = None,
-    sample_fraction: float = 1.0,  # Interface stub (review round 2).
+    sample_fraction: float = 1.0,
 ) -> PooledStagePlan:
     """Plan one input run's pool workers and limits for this machine, when
     the run starts, with the pooled-stage planner
@@ -208,8 +208,10 @@ def plan_input_run_workers(
     batch (the release tool passes the batch plan's largest batch, not
     ``--maximum-microsim-batch-size``). ``environment`` supplies the three
     settings. ``model`` is the stage cost model, the packaged one when
-    ``None``. ``total_memory_bytes`` and ``usable_cores`` replace the
-    machine's readings, for tests.
+    ``None``, read at ``sample_fraction``, the build's sample fraction (1.0
+    for a full-size build), before its full-size entry.
+    ``total_memory_bytes`` and ``usable_cores`` replace the machine's
+    readings, for tests.
 
     Raises:
         PoolPlanError: For a value that is not a setting, a budget the
@@ -234,6 +236,7 @@ def plan_input_run_workers(
         total_memory_bytes=total_memory_bytes,
         usable_cores=usable_cores,
         maximum_batch_size=maximum_batch_size,
+        sample_fraction=sample_fraction,
         model=model,
         units=batches,
     )

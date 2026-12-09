@@ -5472,8 +5472,15 @@ def _build_engine_pooling_settings(
 
 
 def _planning_sample_fraction(sample: Mapping[str, object] | None) -> float:
-    """Interface stub (review round 2)."""
-    return 1.0
+    """The sample fraction the pooled-stage planner reads the stage cost
+    model at for this build's pools: a sample build's receipt fraction, or
+    1.0 for a full-size build and for a receipt of the whole base, as the
+    build's resource plan records it (:func:`_release_resource_plan`), so a
+    plan reads the entries the stage cost model's reader fills from builds
+    like it (review round 2 of tracker task 2.6 · 5)."""
+    if sample is None or float(sample["fraction"]) >= 1:
+        return 1.0
+    return float(sample["fraction"])
 
 
 def _input_run_batch_file_label(run: str) -> str:
@@ -5489,10 +5496,10 @@ class _InputRunPooling:
     With a request, each run's pool is planned by the pooled-stage planner
     from ``environment`` (``MICROCOSM_BUILD_ENGINE_WORKERS``,
     ``MICROCOSM_MEMORY_BUDGET``, ``MICROCOSM_MAX_CORES``), ``model`` (the
-    stage cost model, the packaged one when ``None``) and this process's
-    footprint when the run starts; the run prints the plan, hands it to
-    ``report`` (or nowhere, when ``None``) with
-    the record's name, and keeps the plan and its pool's report in
+    stage cost model, the packaged one when ``None``, read at the build's
+    ``sample_fraction``) and this process's footprint when the run starts;
+    the run prints the plan, hands it to ``report`` (or nowhere, when
+    ``None``) with the record's name, and keeps the plan and its pool's report in
     ``records`` under that name: the run's name, with ``_after_calibration``
     added for :meth:`after_calibration`'s reruns. Its batch files go in a
     directory of its own inside ``batch_parent``.
@@ -5522,7 +5529,7 @@ class _InputRunPooling:
         sample_fraction: float = 1.0,
     ) -> None:
         self.model = _build_engine_pooling_settings(environment, model)
-        self.sample_fraction = 1.0  # Interface stub (review round 2).
+        self.sample_fraction = float(sample_fraction)
         self.batch_parent = Path(batch_parent)
         self.environment = environment
         self.worker_setup = worker_setup
@@ -5546,12 +5553,16 @@ class _InputRunPooling:
             records=self.records,
             record_suffix=_AFTER_CALIBRATION,
             model=self.model,
+            sample_fraction=self.sample_fraction,
         )
 
 
-def _input_run_pooling(release_root: Path, *, telemetry) -> _InputRunPooling:
+def _input_run_pooling(
+    release_root: Path, *, telemetry, sample_fraction: float = 1.0
+) -> _InputRunPooling:
     """The release build's request to run its input runs in the pool, with
-    the batch files under the build's ``--out`` (``release_root``). Each
+    the batch files under the build's ``--out`` (``release_root``), planned
+    at the build's ``sample_fraction`` (:func:`_planning_sample_fraction`). Each
     run's plan reaches ``telemetry`` at the run's stage
     (:data:`_INPUT_RUN_TELEMETRY_STAGES`) as its details, and a pooled run's
     plan and pool report again once its pool has closed (the run's stage is
@@ -5584,6 +5595,7 @@ def _input_run_pooling(release_root: Path, *, telemetry) -> _InputRunPooling:
         Path(release_root) / US_INPUT_RUN_BATCH_DIRECTORY,
         environment=os.environ,
         report=report,
+        sample_fraction=sample_fraction,
     )
 
 
@@ -5607,6 +5619,7 @@ def _plan_input_run(
             total_memory_bytes=input_run_workers.total_memory_bytes,
             usable_cores=input_run_workers.usable_cores,
             model=input_run_workers.model,
+            sample_fraction=input_run_workers.sample_fraction,
         )
     except PoolPlanError as error:
         raise SystemExit(str(error)) from None
@@ -11307,9 +11320,9 @@ class _TargetCompilationPooling:
     request, the pooled-stage planner plans compilation's pool when it
     starts, from ``environment`` (``MICROCOSM_BUILD_ENGINE_WORKERS``,
     ``MICROCOSM_MEMORY_BUDGET``, ``MICROCOSM_MAX_CORES``), ``model`` (the
-    stage cost model, the packaged one when ``None``) and this process's
-    footprint then; compilation prints the plan, hands ``{"plan": ...}`` to
-    ``report`` (or nowhere, when ``None``) before any unit runs, and, when
+    stage cost model, the packaged one when ``None``, read at the build's
+    ``sample_fraction``) and this process's footprint then; compilation
+    prints the plan, hands ``{"plan": ...}`` to ``report`` (or nowhere, when ``None``) before any unit runs, and, when
     the pool ran, ``{"plan", "units", "pool"}`` once it has closed; and it
     writes its batch files in a directory of its own inside
     ``batch_parent``.
@@ -11337,7 +11350,7 @@ class _TargetCompilationPooling:
         sample_fraction: float = 1.0,
     ) -> None:
         self.model = _build_engine_pooling_settings(environment, model)
-        self.sample_fraction = 1.0  # Interface stub (review round 2).
+        self.sample_fraction = float(sample_fraction)
         self.batch_parent = Path(batch_parent)
         self.environment = environment
         self.worker_setup = worker_setup
@@ -11347,10 +11360,11 @@ class _TargetCompilationPooling:
 
 
 def _target_compilation_pooling(
-    release_root: Path, *, telemetry, stage: str
+    release_root: Path, *, telemetry, stage: str, sample_fraction: float = 1.0
 ) -> _TargetCompilationPooling:
     """The release build's request to compile in the pool, with its batch
-    files under the build's ``--out`` (``release_root``). The plan's record
+    files under the build's ``--out`` (``release_root``), planned at the
+    build's ``sample_fraction`` (:func:`_planning_sample_fraction`). The plan's record
     reaches ``telemetry``'s ``stage`` as its details, and, when the pool ran,
     the plan, the units and the pool's report again once the pool has closed
     (the stage is still the current one, so that is progress within it, from
@@ -11384,6 +11398,7 @@ def _target_compilation_pooling(
         Path(release_root) / US_TARGET_COMPILATION_BATCH_DIRECTORY,
         environment=os.environ,
         report=report,
+        sample_fraction=sample_fraction,
     )
 
 
@@ -11407,6 +11422,7 @@ def _plan_target_compilation(
             total_memory_bytes=pooling.total_memory_bytes,
             usable_cores=pooling.usable_cores,
             model=pooling.model,
+            sample_fraction=pooling.sample_fraction,
         )
     except PoolPlanError as error:
         raise SystemExit(str(error)) from None
@@ -21452,13 +21468,23 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # run creates nothing under --out, and it stops before target compilation
     # and the reruns, so its input runs get no request and run in this
     # process, as before.
+    # A sample build plans these pools from its fraction's cost model entries.
+    pooling_sample_fraction = _planning_sample_fraction(args.sample)
     target_compilation_pooling = _target_compilation_pooling(
-        release_root, telemetry=telemetry, stage="target_compilation"
+        release_root,
+        telemetry=telemetry,
+        stage="target_compilation",
+        sample_fraction=pooling_sample_fraction,
     )
     export_audit_pooling = _target_compilation_pooling(
-        release_root, telemetry=telemetry, stage="post_export_audit"
+        release_root,
+        telemetry=telemetry,
+        stage="post_export_audit",
+        sample_fraction=pooling_sample_fraction,
     )
-    input_run_pooling = _input_run_pooling(release_root, telemetry=telemetry)
+    input_run_pooling = _input_run_pooling(
+        release_root, telemetry=telemetry, sample_fraction=pooling_sample_fraction
+    )
     first_input_run_request = None if dry_run is not None else input_run_pooling
     if telemetry is not None:
         telemetry.stage(
