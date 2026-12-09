@@ -95,6 +95,12 @@ such as bounded raking or added margins, plug in the same way.
   check reads. So a population or amount row is targeted only when,
   further, the method's own predicted growth for it is the input's growth
   (log growths within 1e-9). Otherwise it is held out and its error scored.
+  Each such comparison reads floats, so it passes only when the computed
+  difference plus a bound on its rounding (2e-11 for two log growths, which
+  allows for the rounding of up to eight levels and of their logs; about
+  1.1e-12 for each log of a ratio of weights or values) is within 1e-9: a
+  pass holds in exact arithmetic. The flags below are raised whenever the
+  difference could be within 1e-9.
   The check compares the prediction with the input, never with the actual,
   and a prediction that matches never targets a row by itself. A
   structurally matched row whose input and actual are of one kind is
@@ -114,7 +120,8 @@ such as bounded raking or added margins, plug in the same way.
   product's rounding error added back by `math.fma`; products too small or
   too large for that are summed exactly as integers), so values of both
   signs that cancel keep their precision. A column must hold values a float
-  holds exactly (floats, booleans, integers up to 2**53 in magnitude); one
+  holds exactly (floats, booleans, and integers a float holds: every one up
+  to 2**53 in magnitude and some past it); one
   that does not is refused. Rounding once moves a level by at most one part
   in 2**53 of it, except an amount below a float's normal range: one that
   rounding moves by more than 1e-12 of it (`MEASUREMENT_RTOL`) is not
@@ -227,9 +234,10 @@ type or series that changes between the two years, a frame for the wrong
 year, inputs that do not cover both years, leave a total's series unnamed
 or map a column to a total or index that grows by a factor that is not a
 finite positive number in a float's normal range (uniform growth refuses
-such a population growth, and weights and amounts it would scale past a
-float's range or below its normal range; static aging, which does not read the
-population, runs), an input and an actual of one statistic and kind that
+such a population growth, weights it would scale past a float's range or
+below its normal range, amounts it would scale past its range or round below
+its normal range, and a column to scale with a value a float does not hold
+exactly; static aging, which does not read the population, runs), an input and an actual of one statistic and kind that
 grow apart, a series value, population or actual value that is not a real
 number a float holds to one part in 2**53 (a decimal 3e-324, which a float
 holds only as 5e-324, say), a series value that is not finite, a column of
@@ -358,7 +366,10 @@ uv run python tools/report_us_static_aging_backcast.py --base-h5 BASE.h5 --base-
   and `"population"` for the population. The file is read strictly: a
   repeated key at any level, an identifier that is not a non-empty string
   with no surrounding spaces, a year that is not four ASCII digits, or a
-  `series_ids` entry for no total is refused. In this example the four
+  `series_ids` entry for no total is refused. Numbers are read as the
+  decimals the file writes: one a float rounds below its normal range
+  (3e-324 and 7e-324 would both read as 5e-324) or holds only past its range
+  is refused by name and year. In this example the four
   types follow the payments total, which therefore measures their sum (no
   `total_columns` needed), so `ssa_oasdi_benefit_payments` is its
   statistic:

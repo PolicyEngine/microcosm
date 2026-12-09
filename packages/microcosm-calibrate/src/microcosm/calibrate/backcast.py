@@ -101,8 +101,10 @@ or method output for the wrong year, inputs that do not cover both years or
 leave a total's concept undeclared, a total or index mapped to a column
 whose growth between the two years is not a finite positive factor in a
 float's normal range (such a population growth is refused by uniform
-growth, the one built-in method that applies it, as are weights and
-amounts it would scale past a float's range or below its normal range), a
+growth, the one built-in method that applies it, as are weights it would
+scale past a float's range or below its normal range, amounts it would
+scale past its range or round below its normal range, and a column to scale
+with a value a float does not hold exactly), a
 series value,
 population or actual value that is not a real number a float holds to one
 part in 2**53, a series value that is not finite, a column value a float
@@ -227,8 +229,34 @@ POPULATION_INPUT = "population"
 #: growths, ``log(target) - log(base)`` from the levels, differ by at most
 #: this, about a relative 1e-9 in the growth factor. Growth is compared, and
 #: scored, as a difference of logs, so a factor too small or too large for a
-#: float keeps its precision.
+#: float keeps its precision. The logs are read from floats, so a fit or an
+#: identity passes only when the computed difference, plus a bound on its
+#: rounding (:data:`_GROWTH_ERROR`, or :data:`_LOG_ERROR` per log of a
+#: ratio), is within it, and so holds in exact arithmetic; a flag asking a
+#: reader to check provenance is raised whenever the difference could be
+#: within it.
 SAME_SERIES_GROWTH_RTOL = 1e-9
+
+#: A bound on how far a log of a ratio of two floats, ``log(a) - log(b)``,
+#: can lie from the exact log of their ratio. A log of a positive finite
+#: float is below 745 in magnitude, where a unit in the last place is
+#: 2**-43; each log is taken to be within four such units (generously: a
+#: correctly rounded log is within half of one), and their difference,
+#: below 2**11, rounds by at most another 2**-43 or so. Ten units of
+#: 2**-43 is about 1.14e-12.
+_LOG_ERROR = 10 * 2.0**-43
+
+#: A bound on how far the difference of two log growths the harness
+#: compares can lie from the difference of the exact growths. A growth is
+#: of two levels, an average's of four (its amount's and its count's): at
+#: most eight levels, each within a relative 1e-12 of the value it stands
+#: for (an input or an actual within one part in 2**53 of the number given,
+#: a measured level within :data:`MEASUREMENT_RTOL` of its exact sum, or
+#: not read), so each log within 1.000001e-12: 8.000008e-12. The eight logs
+#: are within four units of 2**-43 each and the seven differences round by
+#: at most 2**-41 each: 60 units of 2**-43, 6.82e-12. The sum, 1.49e-11, is
+#: rounded up.
+_GROWTH_ERROR = 2e-11
 
 #: Frame metadata keys that say which year a frame describes. The harness
 #: sets ``projection_year``; static aging's ``frame_for`` sets
@@ -395,13 +423,29 @@ class Filter:
 
     def mask(self, values: np.ndarray) -> np.ndarray:
         values = np.asarray(values)
+        missing = int(np.count_nonzero(pd.isna(values)))
+        if missing:
+            # NaN, None, NA or NaT passes no bound and matches no allowed
+            # value: refused here, for every caller, rather than dropped.
+            raise BackcastInputError(
+                f"Filter on {self.column!r} has {missing} missing values in its "
+                "column; a filter would silently drop them."
+            )
         keep = np.ones(len(values), dtype=bool)
         if self.values is not None:
             keep &= _isin_exactly(values, self.values)
-        if self.low is not None:
-            keep &= _compare_exactly(values, self.low, at_least=True)
-        if self.high is not None:
-            keep &= _compare_exactly(values, self.high, at_least=False)
+        try:
+            if self.low is not None:
+                keep &= _compare_exactly(values, self.low, at_least=True)
+            if self.high is not None:
+                keep &= _compare_exactly(values, self.high, at_least=False)
+        except TypeError as error:
+            # A string or a date in the column: refused by name, as the
+            # harness refuses other inputs it cannot read.
+            raise BackcastInputError(
+                f"Filter on {self.column!r} cannot compare a value of its column "
+                f"with its bounds: {error}"
+            ) from error
         return keep
 
     def describe(self) -> str:
@@ -439,7 +483,10 @@ def _isin_exactly(values: np.ndarray, allowed: tuple[Any, ...]) -> np.ndarray:
         numeric = np.array([_exact(value) in wanted for value in values], dtype=bool)
         return kept | numeric
     if values.dtype.kind == "f":
-        # A float column matches only numbers a float holds exactly.
+        # A float column matches only numbers a float holds exactly, compared
+        # as float64: a narrower column would round the allowed values.
+        if values.dtype.itemsize < 8:
+            values = values.astype(np.float64)
         held = []
         for value in allowed:
             exact = None if isinstance(value, str) else _exact(value)
@@ -473,7 +520,11 @@ def _compare_exactly(values: np.ndarray, bound: float, *, at_least: bool) -> np.
     edge in its own type instead (every unit, or none, when the edge lies
     outside the type's range). An object column is compared value by value,
     a number by its exact value (NumPy would round a boxed integer to a
-    float first)."""
+    float first). A float column narrower than a float is compared as
+    float64: NumPy would round the bound to the column's type, so a bound of
+    1 + 2**-40 would keep a float32 1.0."""
+    if values.dtype.kind == "f" and values.dtype.itemsize < 8:
+        values = values.astype(np.float64)
     if values.dtype.kind == "O":
         edge = Fraction(bound)
         kept = []
@@ -601,6 +652,10 @@ MEASUREMENT_RTOL = 1e-12
 #: the products are summed exactly as integers instead (:func:`_weighted_sum`).
 _EXACT_PRODUCT_FLOOR = 2.0**-968
 
+#: The least normal float, exactly. A value at least this large rounds to a
+#: float within one part in 2**53 of it; one below it may round by more.
+_MIN_NORMAL = Fraction(sys.float_info.min)
+
 #: Every finite float times 2**1074 is an integer.
 _FLOAT_SCALE_BITS = 1074
 
@@ -646,13 +701,27 @@ def _exact(value: Any) -> Fraction | None:
     return None
 
 
-def _float_values(values: np.ndarray, column: str) -> np.ndarray:
+def _is_integer(value: Any) -> bool:
+    """A Python or NumPy integer: not a boolean, and not a NumPy duration,
+    which NumPy stores as an integer count of its unit's ticks (a duration of
+    2023 years would otherwise pass for the year 2023)."""
+    return isinstance(value, (int, np.integer)) and not isinstance(
+        value, (bool, np.bool_, np.timedelta64)
+    )
+
+
+def _float_values(
+    values: np.ndarray,
+    column: str,
+    purpose: str = "the amount would sum the rounded value",
+) -> np.ndarray:
     """A column's values as floats, refused by name when one is not a finite
     real number or a float does not hold it exactly: an integer past 2**53,
     say, would be summed as the float nearest it, and two such values that
     cancel would lose what remains. A column of dates, durations, strings or
     complex numbers is refused whole; each value of an object column must be
-    a real number whose exact value the float equals."""
+    a real number whose exact value the float equals. ``purpose`` ends the
+    refusal of a value a float rounds: what would use the rounded value."""
     values = np.asarray(values)
     kind = values.dtype.kind
     if kind not in "biufO":
@@ -691,9 +760,21 @@ def _float_values(values: np.ndarray, column: str) -> np.ndarray:
         if exact != Fraction(converted):
             raise BackcastInputError(
                 f"Column {column!r} holds {_shown(each)}, which a float holds "
-                f"only as {converted!r}; the amount would sum the rounded value."
+                f"only as {converted!r}; {purpose}."
             )
     return floats
+
+
+def _column_values(column: pd.Series) -> np.ndarray:
+    """A column's values as an array, without pandas converting them first.
+    A column NumPy stores is returned as stored. A column of another pandas
+    type (sparse, nullable, categorical, Arrow) is returned as an object
+    array of its values, which the checks read one by one: converted whole,
+    it may be rounded first (a sparse uint64 column whose fill value is a
+    Python integer converts to floats, rounding values past 2**53)."""
+    if isinstance(column.dtype, np.dtype):
+        return column.to_numpy()
+    return np.asarray(column.array, dtype=object)
 
 
 def _group_positions(frame: Frame, group: str) -> np.ndarray:
@@ -724,13 +805,15 @@ def _entity_terms(
         ) from error
     person = frame.schema.person_entity
     if owner == entity:
-        values = _float_values(frame.table(entity)[column].to_numpy(), column)
+        values = _float_values(_column_values(frame.table(entity)[column]), column)
         rows = np.arange(len(values))
     elif entity == person:
-        values = _float_values(frame.broadcast(column, to=person).to_numpy(), column)
+        # Broadcast here, not by the frame, which converts the column whole.
+        group_values = _column_values(frame.table(owner)[column])
+        values = _float_values(group_values[_group_positions(frame, owner)], column)
         rows = np.arange(len(values))
     elif owner == person:
-        values = _float_values(frame.person[column].to_numpy(), column)
+        values = _float_values(_column_values(frame.person[column]), column)
         rows = _group_positions(frame, entity)
     else:
         raise BackcastInputError(
@@ -755,8 +838,9 @@ def _weighted_sum(weights: np.ndarray, values: np.ndarray) -> tuple[float, bool]
     """``sum(weights * values)`` rounded once, and whether rounding kept a
     finite sum within :data:`MEASUREMENT_RTOL` of the exact sum. A sum past
     a float's range rounds to infinity and is flagged True: the flag records
-    the rounding of a finite amount, and callers refuse an infinite one as
-    not finite.
+    the rounding of a finite amount. Callers refuse an infinite base or
+    observed amount as not finite, and score an infinite prediction as an
+    unscorable held-out row.
 
     Each product's own rounding error is computed exactly
     (``math.fma(w, v, -w * v)``) and summed with the products
@@ -838,7 +922,7 @@ def _measure(
                 f"which is missing for {int(column.isna().sum())} rows; a filter "
                 "would silently drop them."
             )
-        keep &= condition.mask(column.to_numpy())
+        keep &= condition.mask(_column_values(column))
     if not quantity.amount_columns:
         return {COUNT: _exact_sum(weights[keep])}, frozenset()
     terms = [
@@ -864,7 +948,8 @@ def measure_quantity(frame: Frame, quantity: Quantity) -> dict[str, float]:
     (infinite past a float's range), so values of both signs that cancel
     keep their precision; a unit counts as a recipient when the exact sum of
     its values is positive. A column must hold values a float holds exactly
-    (floats, booleans, integers up to 2**53 in magnitude); one that does not
+    (floats, booleans, and integers a float holds: every one up to 2**53 in
+    magnitude and some past it); one that does not
     is refused. Rounding once moves a level by at most one part in 2**53 of
     it, except an amount below a float's normal range: one that rounding
     moves by more than :data:`MEASUREMENT_RTOL` of it is not measured at
@@ -953,10 +1038,11 @@ def _is_number(value: Any) -> bool:
     imaginary part it would drop, and not a finite value a float holds only
     past its range (an integer, decimal or fraction too large) or rounded
     below its normal range, where rounding is not relative: decimals 3e-324
-    and 7e-324 both read as 5e-324 and would grow by 1, not 7/3. A value
-    below the normal range passes only when the float holds it exactly. A
-    level read this way rounds at most once, by one part in 2**53, and
-    enters only as a log. NaN and infinity given as such pass here, for the
+    and 7e-324 both read as 5e-324 and would grow by 1, not 7/3. Decided on
+    the exact value: every value in the normal range passes, and one below
+    it only when its float is within one part in 2**53 of it (one the float
+    holds exactly, say). A level read this way rounds at most once, by one
+    part in 2**53, and enters only as a log. NaN and infinity given as such pass here, for the
     checks that name them."""
     if not isinstance(value, (numbers.Real, Decimal)) or isinstance(
         value, (bool, np.bool_)
@@ -966,12 +1052,24 @@ def _is_number(value: Any) -> bool:
         converted = float(value)
     except (OverflowError, TypeError, ValueError):
         return False
-    if math.isfinite(converted) and abs(converted) >= sys.float_info.min:
-        return True
     exact = _exact(value)
     if exact is None:
+        # NaN and infinity pass, for the checks that name them. Any other
+        # value whose exact value is unknown is refused: a NumPy duration,
+        # whose float is its count of ticks with the unit dropped, or a real
+        # type the harness does not know, whose float may round it below
+        # the normal range unseen.
+        return not math.isfinite(converted)
+    if not math.isfinite(converted):
+        return False
+    if abs(exact) >= _MIN_NORMAL:
         return True
-    return math.isfinite(converted) and Fraction(converted) == exact
+    # Below the least normal float rounding is not relative, so the value
+    # passes only when its float is within one part in 2**53 of it: one the
+    # float holds exactly, or one just below the least normal float that
+    # rounds up to it by less. Reading the float alone would also pass the
+    # midpoint 2**-1022 - 2**-1075, which rounds up by 1 / (2**53 - 1).
+    return abs(Fraction(converted) - exact) * 2**53 <= abs(exact)
 
 
 def _is_identifier(value: Any) -> bool:
@@ -1039,7 +1137,7 @@ class Actual:
                 f"{ACTUAL_KINDS}."
             )
         object.__setattr__(self, "kind", str.__str__(self.kind))
-        if isinstance(self.year, bool) or not isinstance(self.year, (int, np.integer)):
+        if not _is_integer(self.year):
             raise BackcastInputError(
                 f"Actual for {self.quantity!r} has a non-integer year "
                 f"{_shown(self.year)}."
@@ -1061,7 +1159,14 @@ class Actual:
                 f"Actual for {self.quantity!r} {self.year} has a value that is not "
                 f"a real number a float can hold {_NOT_A_NUMBER}."
             )
-        values = {str(metric): float(value) for metric, value in self.values.items()}
+        if not all(isinstance(metric, str) for metric in self.values):
+            raise BackcastInputError(
+                f"Actual for {self.quantity!r} has a metric name that is not a string."
+            )
+        # A string subclass is read as its characters, not its own __str__.
+        values = {
+            str.__str__(metric): float(value) for metric, value in self.values.items()
+        }
         unknown = sorted(set(values) - set(METRICS))
         if unknown:
             raise BackcastInputError(
@@ -1079,10 +1184,14 @@ class Actual:
                     f"Actual for {self.quantity!r} {self.year} has a non-positive count."
                 )
             values[AVERAGE] = values[AMOUNT] / values[COUNT]
-            # A positive amount per count that underflows to zero or below a
-            # float's full precision would score a rounded growth, or none.
+            # An amount per count that underflows to zero or below a float's
+            # full precision would score a rounded growth, or none. Decided on
+            # the exact quotient: one just below the least normal float can
+            # round up to it.
             if not math.isfinite(values[AVERAGE]) or (
-                values[AMOUNT] > 0 and values[AVERAGE] < sys.float_info.min
+                values[AMOUNT] != 0
+                and abs(Fraction(values[AMOUNT]) / Fraction(values[COUNT]))
+                < _MIN_NORMAL
             ):
                 raise BackcastInputError(
                     f"Actual for {self.quantity!r} {self.year} has an amount per "
@@ -1160,7 +1269,7 @@ def actuals_from_frame(
     frame cannot measure at full precision (:func:`measure_quantity`) is
     refused.
     """
-    if isinstance(year, bool) or not isinstance(year, (int, np.integer)):
+    if not _is_integer(year):
         raise BackcastInputError(
             f"The observed year must be an integer: {_shown(year)}."
         )
@@ -1322,10 +1431,7 @@ class ProjectionInputs:
                 "holds only past its range or rounded below its normal range: "
                 f"{', '.join(bad)}."
             )
-        if any(
-            isinstance(year, bool) or not isinstance(year, (int, np.integer))
-            for year in self.population
-        ):
+        if any(not _is_integer(year) for year in self.population):
             raise BackcastInputError(
                 "Population years must be integers: "
                 f"{', '.join(_shown(year) for year in self.population)}."
@@ -1942,10 +2048,16 @@ def uniform_growth(
                 scaled = current.values * growth
                 total = float(scaled.sum())
             positive = current.values > 0
+            # A weight scaled below the least normal float is refused; one at
+            # it is refused when its exact product is below it and rounded up.
+            low = np.flatnonzero(positive & (scaled <= sys.float_info.min))
             if not (
                 np.isfinite(scaled).all()
                 and math.isfinite(total)
-                and (scaled[positive] >= sys.float_info.min).all()
+                and all(
+                    Fraction(float(current.values[i])) * Fraction(growth) >= _MIN_NORMAL
+                    for i in low
+                )
             ):
                 raise BackcastInputError(
                     f"Uniform growth would scale the {entity} weights by the "
@@ -1981,25 +2093,40 @@ def uniform_growth(
                     "positive factor a float holds in full."
                 )
             entity = aged.column_entity(column)
-            # A value scaled past a float's range, or rounded below its
-            # normal range, where rounding is not relative, would carry the
-            # scaling's own rounding into the method's prediction; refused
-            # as weights are. A value the scaling leaves exact passes.
-            given = np.asarray(tables[entity][column], dtype=float)
+            factors[column] = ratio
+            if ratio == 1.0:
+                # A factor of 1 leaves the column as stored, its type and
+                # every value: read as floats, an integer past 2**53 would
+                # round, and a filter on the column would select other units.
+                continue
+            # Scaling reads the column as floats, so a value a float does not
+            # hold exactly (an integer past 2**53, say) is refused by name, as
+            # is one that is not finite. A value scaled past a float's range,
+            # or rounded below its normal range, where rounding is not
+            # relative, would carry the scaling's own rounding into the
+            # method's prediction; refused as weights are. A value the
+            # scaling leaves exact passes, and one at the least normal float
+            # passes when its exact product is not below it.
+            given = _float_values(
+                _column_values(tables[entity][column]),
+                column,
+                "uniform growth would scale the rounded value",
+            )
             with np.errstate(over="ignore", under="ignore", invalid="ignore"):
                 moved = given * ratio
-            below = np.flatnonzero((given != 0) & (np.abs(moved) < sys.float_info.min))
-            if (np.isfinite(given) & ~np.isfinite(moved)).any() or any(
-                Fraction(float(moved[i])) != Fraction(float(given[i])) * Fraction(ratio)
-                for i in below
+            low = np.flatnonzero((given != 0) & (np.abs(moved) <= sys.float_info.min))
+            if (~np.isfinite(moved)).any() or any(
+                abs(Fraction(float(given[i])) * Fraction(ratio)) < _MIN_NORMAL
+                and Fraction(float(moved[i]))
+                != Fraction(float(given[i])) * Fraction(ratio)
+                for i in low
             ):
                 raise BackcastInputError(
                     f"Uniform growth would scale column {column!r} by {ratio!r} "
                     f"from series {series_name!r}, taking a value past a "
                     "float's range or rounding one below its normal range."
                 )
-            tables[entity][column] = apply_scale(tables[entity][column], ratio)
-            factors[column] = ratio
+            tables[entity][column] = apply_scale(given, ratio)
         return MethodOutput(
             frame=_rebuilt(aged, tables, target_year),
             diagnostics={"population_growth": growth, "factors": factors},
@@ -2347,7 +2474,7 @@ def _year_value(value: Any, key: str = "year") -> int | None:
     """
     if value is None:
         return None
-    if isinstance(value, (int, np.integer)) and not isinstance(value, bool):
+    if _is_integer(value):
         return int(value)
     if isinstance(value, str):
         match = _YEAR_TEXT.fullmatch(value.strip())
@@ -2414,20 +2541,29 @@ def _weights_nest(frame: Frame, group: str) -> bool:
     return bool(np.allclose(group_weights, person_weights, rtol=1e-9, atol=0.0))
 
 
-def _within_tolerance(logs: np.ndarray) -> bool:
+def _within_tolerance(logs: np.ndarray, error: float = _LOG_ERROR) -> bool:
     """Whether logs (of growths or factors) are finite and lie within
-    :data:`SAME_SERIES_GROWTH_RTOL` of each other: the greatest less the
-    least, so their order never matters."""
+    :data:`SAME_SERIES_GROWTH_RTOL` of each other in exact arithmetic: the
+    greatest less the least, so their order never matters, plus twice
+    ``error``, a bound on each log's rounding (:data:`_LOG_ERROR` for a log
+    of a ratio of two floats), is at most the tolerance."""
     logs = np.asarray(logs, dtype=float)
     if not np.isfinite(logs).all():
         return False
-    return logs.size == 0 or float(logs.max() - logs.min()) <= SAME_SERIES_GROWTH_RTOL
+    return (
+        logs.size == 0
+        or float(logs.max() - logs.min()) + 2 * error <= SAME_SERIES_GROWTH_RTOL
+    )
 
 
-def _member_weight_logs(frame: Frame, group: str) -> np.ndarray | None:
+def _member_weight_logs(frame: Frame, group: str) -> tuple[np.ndarray, float] | None:
     """The logs of each ``group`` row's summed person weights over its own
-    weight, when they are one ratio (:func:`_within_tolerance`), or ``None``
-    when groups differ.
+    weight, and a bound on each log's rounding, when they are one ratio
+    (:func:`_within_tolerance`), or ``None`` when groups differ. A group's
+    weights are non-negative and added in ascending order, so its sum is
+    within a relative (k - 1) * 2**-53 or so of the exact sum for a group of
+    k persons, whatever the order of the person rows; the bound adds
+    k * 2**-52, for the largest group, to :data:`_LOG_ERROR`.
 
     When there is one ratio k, a group column broadcast to persons sums to k
     times its group-weighted total. Ratios are read as differences of logs
@@ -2442,24 +2578,33 @@ def _member_weight_logs(frame: Frame, group: str) -> np.ndarray | None:
     order = np.argsort(ids, kind="stable")
     positions = order[np.searchsorted(ids[order], membership)]
     person_weights = frame.resolve_weights(schema.person_entity).values
-    sums = np.bincount(positions, weights=person_weights, minlength=len(ids))
+    # Each group's weights are added in ascending order, so its sum, and the
+    # role that sum decides, depend on the group's weights and not on the
+    # order of the person rows.
+    canonical = np.lexsort((person_weights, positions))
+    sums = np.bincount(
+        positions[canonical], weights=person_weights[canonical], minlength=len(ids)
+    )
+    sizes = np.bincount(positions, minlength=len(ids))
+    error = _LOG_ERROR + float(sizes.max(initial=0)) * 2.0**-52
     group_weights = frame.resolve_weights(group).values
     empty = (group_weights == 0) & (sums == 0)
     if (group_weights[~empty] <= 0).any() or not (~empty).any():
         return None
     with np.errstate(divide="ignore"):
         logs = np.log(sums[~empty]) - np.log(group_weights[~empty])
-    return logs if _within_tolerance(logs) else None
+    return (logs, error) if _within_tolerance(logs, error) else None
 
 
 def _aggregation_logs(
     frames: Sequence[Frame], quantity: Quantity, column: str
-) -> np.ndarray | None:
+) -> tuple[np.ndarray, float] | None:
     """The logs of the one factor k by which ``column``'s total on the
     quantity's entity is k times its total on its own entity, the same in
-    every frame, from the weights alone, or ``None`` when the weights fix
-    none. Every log, from every frame, lies within
-    :data:`SAME_SERIES_GROWTH_RTOL` of every other (:func:`_within_tolerance`).
+    every frame, from the weights alone, and a bound on each log's rounding,
+    or ``None`` when the weights fix none. Every log, from every frame, lies
+    within :data:`SAME_SERIES_GROWTH_RTOL` of every other
+    (:func:`_within_tolerance`).
 
     A column on the quantity's own entity has k = 1. A person column summed
     to a group has k = 1 when, in every frame, each person carries their
@@ -2477,18 +2622,19 @@ def _aggregation_logs(
     (owner,) = owners
     person = frames[0].schema.person_entity
     if owner == quantity.entity:
-        return np.zeros(1)
+        return np.zeros(1), 0.0
     try:
         if owner == person and all(
             _weights_nest(each, quantity.entity) for each in frames
         ):
-            return np.zeros(1)
+            return np.zeros(1), 0.0
         if quantity.entity == person and owner != person:
-            logs = [_member_weight_logs(each, owner) for each in frames]
-            if all(each is not None for each in logs):
-                joined = np.concatenate(logs)
-                if _within_tolerance(joined):
-                    return joined
+            found = [_member_weight_logs(each, owner) for each in frames]
+            if all(each is not None for each in found):
+                joined = np.concatenate([logs for logs, _ in found])
+                error = max(error for _, error in found)
+                if _within_tolerance(joined, error):
+                    return joined, error
     except ValueError:
         # Weights the frame cannot derive for an entity the quantity does
         # not read (person weights that differ within a household, say) fix
@@ -2566,8 +2712,8 @@ def _scales_uniformly(frames: Sequence[Frame], column: str) -> bool:
             return False
         if (
             _one_factor_logs(
-                _float_values(base.table(owner)[column].to_numpy(), column),
-                _float_values(each.table(owner)[column].to_numpy(), column),
+                _float_values(_column_values(base.table(owner)[column]), column),
+                _float_values(_column_values(each.table(owner)[column]), column),
             )
             is None
         ):
@@ -2620,7 +2766,10 @@ def _aggregation_preserves(
         return True
     if unfixed:
         return False
-    return _within_tolerance(np.concatenate(multipliers))
+    return _within_tolerance(
+        np.concatenate([logs for logs, _ in multipliers]),
+        max(error for _, error in multipliers),
+    )
 
 
 def _selected_cells(
@@ -2633,7 +2782,7 @@ def _selected_cells(
     cells = projection.for_year(year)
     keep = np.ones(len(cells), dtype=bool)
     for condition in quantity.filters:
-        keep &= condition.mask(cells[condition.column].to_numpy())
+        keep &= condition.mask(_column_values(cells[condition.column]))
     columns = list(projection.cells)
     return [tuple(row) for row in cells.loc[keep, columns].itertuples(index=False)]
 
@@ -2664,7 +2813,7 @@ def _only_cell_persons(
             return False
         keep = frame.resolve_weights(frame.schema.person_entity).values > 0
         for condition in quantity.filters:
-            keep &= condition.mask(person[condition.column].to_numpy())
+            keep &= condition.mask(_column_values(person[condition.column]))
         counted = person.loc[keep, columns].drop_duplicates()
         if not all(tuple(row) in allowed for row in counted.itertuples(index=False)):
             return False
@@ -2704,14 +2853,20 @@ def _log_growth(base: float, target: float) -> float:
     return math.nan
 
 
-def _same_growth(first: float, second: float) -> bool:
-    """Whether two log growths agree within :data:`SAME_SERIES_GROWTH_RTOL`;
-    never when either is NaN."""
-    return (
-        math.isfinite(first)
-        and math.isfinite(second)
-        and abs(first - second) <= SAME_SERIES_GROWTH_RTOL
-    )
+def _same_growth(first: float, second: float, *, possibly: bool = False) -> bool:
+    """Whether two log growths agree within :data:`SAME_SERIES_GROWTH_RTOL`
+    in exact arithmetic; never when either is NaN. Each is read from floats,
+    so their difference may be off by up to :data:`_GROWTH_ERROR`. A fit or
+    an identity passes only when the difference is within the tolerance less
+    that bound; with ``possibly``, for a flag that asks a reader to check
+    provenance, it passes whenever the difference could be within the
+    tolerance, up to that bound past it."""
+    if not (math.isfinite(first) and math.isfinite(second)):
+        return False
+    gap = abs(first - second)
+    if possibly:
+        return gap <= SAME_SERIES_GROWTH_RTOL + _GROWTH_ERROR
+    return gap <= SAME_SERIES_GROWTH_RTOL - _GROWTH_ERROR
 
 
 def _growth_factor(log_growth: float) -> float:
@@ -2751,11 +2906,14 @@ def _log_gap(first: float, second: float) -> str:
     """Two log growths, their difference and the tolerance, as text."""
     return (
         f"log growths {first:.9g} and {second:.9g}, {abs(first - second):.3g} "
-        f"apart against a tolerance of {SAME_SERIES_GROWTH_RTOL:g}"
+        f"apart against a tolerance of {SAME_SERIES_GROWTH_RTOL:g}, less "
+        f"{_GROWTH_ERROR:g} for rounding"
     )
 
 
-def _shows_fit(predicted_growth: float | None, input_growth: float) -> bool:
+def _shows_fit(
+    predicted_growth: float | None, input_growth: float, *, possibly: bool = False
+) -> bool:
     """Whether the method's own prediction grows as the input it is declared
     to fit: their log growths agree within :data:`SAME_SERIES_GROWTH_RTOL`.
 
@@ -2777,7 +2935,9 @@ def _shows_fit(predicted_growth: float | None, input_growth: float) -> bool:
     the frame cannot measure a level at full precision; NaN never matches,
     as it never scores.
     """
-    return predicted_growth is not None and _same_growth(predicted_growth, input_growth)
+    return predicted_growth is not None and _same_growth(
+        predicted_growth, input_growth, possibly=possibly
+    )
 
 
 def _fits_input(
@@ -2807,7 +2967,7 @@ def _fits_input(
     flagged rows' provenance.
     """
     if projected != (kind == PROJECTION):
-        return False, _same_growth(input_growth, actual_growth)
+        return False, _same_growth(input_growth, actual_growth, possibly=True)
     _require_same_growth(input_growth, actual_growth, series, what)
     return True, False
 
@@ -2950,6 +3110,7 @@ def _role(
             cell_alike = _same_growth(
                 _cell_growth(projection, cell, base.year, target.year),
                 _growth(base, target, COUNT),
+                possibly=True,
             )
             return False, False, alike or cell_alike
         return False, same_kind, alike
@@ -2988,8 +3149,10 @@ def _role(
                 set(quantity.amount_columns) < statistic
                 and method.preserves_each_column
                 and projected == (kind == PROJECTION)
-                and _shows_fit(predicted.get(AMOUNT), total_growth)
-                and _same_growth(total_growth, _growth(base, target, AMOUNT))
+                and _shows_fit(predicted.get(AMOUNT), total_growth, possibly=True)
+                and _same_growth(
+                    total_growth, _growth(base, target, AMOUNT), possibly=True
+                )
             )
             return False, False, part
         if statistic != series_members.get(name) and not method.preserves_each_column:
@@ -3053,8 +3216,9 @@ def _full_factor(factor: float) -> bool:
     test: below that range a float holds a factor with fewer bits, so it may
     have rounded by more than a score can read, and a method applying it
     would carry that rounding into every level it scales; a factor there
-    that happens to be exact (2**-1023, say) is refused all the same."""
-    return math.isfinite(factor) and factor >= sys.float_info.min
+    that happens to be exact (2**-1023, say) is refused all the same, as is
+    the least normal float itself, to which a factor just below it rounds."""
+    return math.isfinite(factor) and factor > sys.float_info.min
 
 
 def _check_quantities(
@@ -3165,16 +3329,15 @@ def backcast(
             miss a year or map a column to a total or index whose growth
             between the years is not a finite positive factor in a float's
             normal range (uniform growth refuses such a population growth,
-            and weights and amounts it would scale past a float's range or
-            below its normal range), a filter bound a float does not hold
-            exactly, an input and an actual of one statistic and kind that grow apart, a
+            weights it would scale past a float's range or below its normal
+            range, amounts it would scale past its range or round below its
+            normal range, and a column to scale with a value a float does not
+            hold exactly), a filter column value a bound cannot be compared
+            with, an input and an actual of one statistic and kind that grow apart, a
             quantity column the frame lacks, or a filter column with missing
             values.
     """
-    if any(
-        isinstance(year, bool) or not isinstance(year, (int, np.integer))
-        for year in (base_year, target_year)
-    ):
+    if any(not _is_integer(year) for year in (base_year, target_year)):
         raise BackcastInputError(
             f"Base and target years must be integers: {_shown(base_year)}, {_shown(target_year)}."
         )

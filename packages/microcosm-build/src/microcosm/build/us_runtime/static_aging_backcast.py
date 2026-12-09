@@ -69,6 +69,7 @@ import re
 import sys
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from decimal import Decimal
 from importlib.resources import files
 from numbers import Integral
 from pathlib import Path
@@ -111,7 +112,10 @@ from microcosm.calibrate.backcast import (
     ProjectionMethod,
     Quantity,
     Source,
+    _column_values,
     _factor_text,
+    _float_values,
+    _is_number,
     _log_gap,
     _log_growth,
     _read_collection,
@@ -1554,7 +1558,13 @@ def read_us_base_frame(path: str | Path, base_year: int) -> Frame:
         }
     if "household_weight" not in tables["household"]:
         raise BackcastInputError(f"{path} stores no household_weight.")
-    weights = tables["household"].pop("household_weight").to_numpy(dtype=float)
+    # Read as the harness reads a column: a weight a float does not hold
+    # exactly, or one that is not finite, is refused by name.
+    weights = _float_values(
+        _column_values(tables["household"].pop("household_weight")),
+        "household_weight",
+        "the weights would carry the rounded value",
+    )
     stray = sorted(
         f"{entity}.{column}"
         for entity, table in tables.items()
@@ -1581,7 +1591,7 @@ def _year_map(values: Any, what: str) -> dict[int, float]:
     for year, value in values.items():
         if not re.fullmatch(r"[0-9]{4}", str(year)):
             raise BackcastInputError(f"{what} has a non-year key {year!r}.")
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
+        if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
             raise BackcastInputError(f"{what} {year} is not a number: {value!r}.")
         try:
             number = float(value)
@@ -1590,7 +1600,16 @@ def _year_map(values: Any, what: str) -> dict[int, float]:
                 f"{what} {year} is an integer too large for a float."
             ) from error
         if not math.isfinite(number):
+            if isinstance(value, Decimal) and value.is_finite():
+                raise BackcastInputError(
+                    f"{what} {year} is {value}, past a float's range."
+                )
             raise BackcastInputError(f"{what} {year} is not finite.")
+        if not _is_number(value):
+            raise BackcastInputError(
+                f"{what} {year} is {value}, which a float rounds below its normal "
+                f"range (to {number!r}), where rounding is not relative."
+            )
         result[int(year)] = number
     return result
 
@@ -1672,9 +1691,15 @@ def read_series(path: str | Path) -> SeriesInputs:
     The file is read strictly: a repeated key at any level, an identifier
     that is not a non-empty string (JSON ``null`` included), or a
     ``series_ids`` entry for no total is refused, so a malformed identity
-    cannot turn a fitted row into held-out evidence.
+    cannot turn a fitted row into held-out evidence. Numbers are read as
+    the decimals the file writes, then as floats: below a float's normal
+    range rounding is not relative (3e-324 and 7e-324 would both read as
+    5e-324 and grow by 1, not 7/3), so a value there is refused unless the
+    float holds it exactly, as is a value past a float's range.
     """
-    payload = json.loads(Path(path).read_text(), object_pairs_hook=_unique_object)
+    payload = json.loads(
+        Path(path).read_text(), object_pairs_hook=_unique_object, parse_float=Decimal
+    )
     if not isinstance(payload, dict):
         raise BackcastInputError(f"Series file {path} is not a JSON object.")
     if "forecast_series" in payload:

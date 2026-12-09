@@ -1205,11 +1205,13 @@ def test_a_group_total_broadcast_to_persons_is_fitted_when_group_sizes_agree(
         (per_person, per_household),
         {("per_person", AMOUNT): 1.1, ("per_household", AMOUNT): 1.1},
     )
-    logs = _member_weight_logs(frame, "household")
+    found = _member_weight_logs(frame, "household")
     if fitted:
+        logs, error = found
         assert logs == pytest.approx(np.full(len(sizes), math.log(sizes[0])), abs=1e-12)
+        assert error < 1e-11
     else:
-        assert logs is None
+        assert found is None
     result = _run(
         frame,
         inputs,
@@ -2465,11 +2467,13 @@ def test_log_growth_reads_levels_of_one_sign():
 
 
 def test_a_prediction_matches_its_input_only_within_the_tolerance():
-    """Log growths match within the tolerance; NaN, from a level that is not
-    finite and positive, never matches, and no prediction is no match."""
+    """Log growths match within the tolerance, less a bound on their
+    rounding, so a difference of exactly 1e-9 does not; NaN, from a level
+    that is not finite and positive, never matches, and no prediction is no
+    match."""
     assert _shows_fit(0.04, 0.04)
     assert _shows_fit(0.0, 0.9e-9)
-    assert _shows_fit(0.0, SAME_SERIES_GROWTH_RTOL)
+    assert not _shows_fit(0.0, SAME_SERIES_GROWTH_RTOL)
     assert not _shows_fit(0.0, 1.1e-9)
     assert not _shows_fit(math.nan, math.nan)
     assert not _shows_fit(math.nan, 0.04)
@@ -3332,6 +3336,464 @@ def test_filter_bounds_compare_exactly_and_uniform_amounts_stay_normal():
         _one_person(1.0, benefit=2.0**-1060), BASE, TARGET, exact
     )
     assert output.frame.person["benefit"].tolist() == [2.0**-1070]
+
+
+def test_scaled_columns_and_narrow_float_filters_are_read_exactly():
+    """The round-15 review's first two leads. Uniform growth read a column
+    it scales as floats, so an int64 column holding 2**53 + 1 became 2**53
+    even at a growth factor of 1, and a filter on the column then kept
+    another set of units. A factor of 1 now leaves the column as stored;
+    under any other factor the column is refused by name, and a scaled
+    column with a NaN is refused as one, not with a bare ``ValueError``.
+    NumPy compared a float32 column with a float bound in float32, so a
+    bound of 1 + 2**-40 rounded to 1 and kept a unit of 1.0; a narrower
+    float column is compared as float64, for bounds and allowed values."""
+    _, inputs, _ = _small_case()
+    flat, doubled = (
+        replace(
+            inputs,
+            series=SeriesProjection(
+                totals={"benefit_total": {BASE: 1.0, TARGET: factor}}
+            ),
+        )
+        for factor in (1.0, 2.0)
+    )
+    late = _one_person(1.0, benefit=2**53 + 1)
+    assert late.person["benefit"].dtype == np.int64
+    column = late.person["benefit"].to_numpy()
+    assert Filter("benefit", high=2.0**53).mask(column).tolist() == [False]
+    kept = uniform_growth(per_capita=False).project(late, BASE, TARGET, flat)
+    assert kept.frame.person["benefit"].dtype == np.int64
+    assert kept.frame.person["benefit"].tolist() == [2**53 + 1]
+    assert Filter("benefit", high=2.0**53).mask(
+        kept.frame.person["benefit"].to_numpy()
+    ).tolist() == [False]
+    with pytest.raises(
+        BackcastInputError,
+        match=r"Column 'benefit' holds 9007199254740993, which a float holds only "
+        r"as 9007199254740992\.0; uniform growth would scale the rounded value",
+    ):
+        uniform_growth(per_capita=False).project(late, BASE, TARGET, doubled)
+    with pytest.raises(BackcastInputError, match="Column 'benefit' has non-finite"):
+        uniform_growth(per_capita=False).project(
+            _one_person(1.0, benefit=math.nan), BASE, TARGET, doubled
+        )
+    output = uniform_growth(per_capita=False).project(
+        _one_person(1.0, benefit=2**53), BASE, TARGET, doubled
+    )
+    assert output.frame.person["benefit"].tolist() == [2.0**54]
+    for narrow in (np.float32, np.float16):
+        one = np.array([1.0], dtype=narrow)
+        assert Filter("x", low=1 + 2.0**-40).mask(one).tolist() == [False]
+        assert Filter("x", high=1 - 2.0**-40).mask(one).tolist() == [False]
+        assert Filter("x", values=(1 + 2.0**-40,)).mask(one).tolist() == [False]
+        assert Filter("x", low=1.0, high=1.0).mask(one).tolist() == [True]
+        assert Filter("x", values=(1,)).mask(one).tolist() == [True]
+
+
+def test_durations_and_unknown_real_types_are_not_read_as_numbers():
+    """The round-15 verify pass. NumPy's timedelta64 is an integer type whose
+    float is its count of ticks, so a duration passed the number check as an
+    actual, a population or a series level with its unit dropped, and passed
+    the year checks: actuals of 6000 ns and 6600 ps were targeted as growing
+    by 1.1. A real type whose exact value the harness cannot read (here a
+    decimal wrapper registered as a real number) passed below the normal
+    range, where its float may round it: 3e-324 and 7e-324 read as 5e-324.
+    Both are refused; NaN and infinity still pass to the checks that name
+    them."""
+    import numbers
+    from decimal import Decimal
+
+    td = np.timedelta64
+    _, inputs, _ = _small_case()
+    with pytest.raises(BackcastInputError, match="not a real number"):
+        _people_actuals(PEOPLE, COUNT, (td(6000, "ns"), td(6600, "ps")))
+    from microcosm.calibrate.backcast import _is_integer, _is_number
+
+    for value in (td(5, "ns"), td(5, "ps"), td(5, "Y"), td(5, "M"), td(5)):
+        assert not _is_number(value), value
+        assert not _is_integer(value), value
+
+    class Wrapped:
+        def __init__(self, text):
+            self.value = Decimal(text)
+
+        def __float__(self):
+            return float(self.value)
+
+    numbers.Real.register(Wrapped)
+    for text in ("3e-324", "7e-324", "1e-400", "0.5"):
+        assert not _is_number(Wrapped(text)), text
+    assert all(_is_number(each) for each in (math.nan, math.inf, Decimal("NaN")))
+    assert _is_integer(np.int64(2023)) and _is_integer(2023)
+    assert not any(_is_integer(each) for each in (True, np.bool_(True), 2023.0))
+    with pytest.raises(BackcastInputError, match="Population totals must be"):
+        replace(inputs, population={BASE: td(100, "ns"), TARGET: td(110, "ns")})
+    with pytest.raises(BackcastInputError, match="Population years must be integers"):
+        replace(inputs, population={td(BASE, "Y"): 1.0, TARGET: 1.0})
+    with pytest.raises(BackcastInputError, match="year"):
+        Actual(
+            OLD.name,
+            td(BASE, "Y"),
+            "calendar_year",
+            {COUNT: 1.0},
+            SOURCE,
+            series=SYNTHETIC,
+            kind=OUTTURN,
+        )
+
+
+def test_member_order_metric_names_and_unreadable_filter_columns():
+    """The round-15 verify pass. A group's summed person weights were added
+    in row order, so whether a group column broadcast to persons was
+    targeted could change with the order of person rows (a household of
+    persons weighted 0.1, 0.2 and 0.3 sums to 0.6000000000000001 in that
+    order and to 0.6 in reverse); each group's weights are now added in
+    ascending order, so every order gives the same logs. An actual's metric
+    named by a string subclass was filed under its own ``__str__``. A
+    filter whose column holds a string or a date raised a bare
+    ``TypeError``; it is refused by name. A missing value was refused only
+    where a quantity is measured; the filter itself now refuses it, so the
+    cell selection and the cell-coverage check, which read filter columns
+    without that check, refuse it too (pandas 3 reads an ``Int64`` NA as a
+    float NaN, which passes no bound and so was dropped)."""
+    from microcosm.calibrate.backcast import _member_weight_logs
+
+    assert 0.1 + 0.2 + 0.3 != 0.3 + 0.2 + 0.1
+    persons = [(0, 1.0), (1, 0.1), (1, 0.2), (1, 0.3)]
+
+    def member_frame(order):
+        rows = [persons[i] for i in order]
+        n = len(rows)
+        person = pd.DataFrame(
+            {
+                "person_id": np.arange(n, dtype="int64"),
+                "person_household_id": np.array([h for h, _ in rows], dtype="int64"),
+                "age": [30] * n,
+                "is_female": [False] * n,
+                "receives_benefit": [False] * n,
+                "benefit": [0.0] * n,
+            }
+        )
+        household = pd.DataFrame({"household_id": np.arange(2, dtype="int64")})
+        return Frame(
+            {"person": person, "household": household},
+            SCHEMA,
+            {
+                "household": Weights(
+                    values=np.array([1.0, 0.6]), kind=WeightKind.CALIBRATED
+                ),
+                "person": Weights(
+                    values=np.array([w for _, w in rows]), kind=WeightKind.CALIBRATED
+                ),
+            },
+        )
+
+    found = [
+        _member_weight_logs(member_frame(order), "household")
+        for order in ((0, 1, 2, 3), (0, 3, 2, 1), (3, 2, 0, 1))
+    ]
+    assert all(each is not None for each in found)
+    logs = [each[0] for each in found]
+    assert all(np.array_equal(each, logs[0]) for each in logs)
+
+    class Relabelled(str):
+        def __str__(self):
+            return AMOUNT
+
+    actual = Actual(
+        OLD.name,
+        BASE,
+        "calendar_year",
+        {Relabelled(COUNT): 1.0},
+        SOURCE,
+        series=SYNTHETIC,
+        kind=OUTTURN,
+    )
+    assert set(actual.values) == {COUNT}
+    with pytest.raises(BackcastInputError, match="metric name that is not a string"):
+        Actual(
+            OLD.name,
+            BASE,
+            "calendar_year",
+            {1: 1.0},
+            SOURCE,
+            series=SYNTHETIC,
+            kind=OUTTURN,
+        )
+    for column in (
+        np.array(["a", 1.0], dtype=object),
+        np.array(["a", "b"]),
+        np.array(["2023-01-01"], dtype="datetime64[D]"),
+    ):
+        with pytest.raises(BackcastInputError, match="Filter on 'c' cannot compare"):
+            Filter("c", low=0.0).mask(column)
+    for column in (
+        pd.array([1, None], dtype="Int64").to_numpy(),
+        np.asarray(pd.array([1, None], dtype="Int64"), dtype=object),
+        np.array([1.0, np.nan]),
+        np.array([1, None], dtype=object),
+        np.array(["2023-01-01", "NaT"], dtype="datetime64[D]"),
+    ):
+        for condition in (Filter("c", low=0.0), Filter("c", values=(1,))):
+            with pytest.raises(BackcastInputError, match="Filter on 'c' has 1 missing"):
+                condition.mask(column)
+    assert Filter("c", low=0.0).mask(np.array([1.0, -1.0])).tolist() == [True, False]
+
+
+def test_values_rounded_up_to_the_least_normal_float_are_refused():
+    """The round-15 review: a value just below the least normal float,
+    2**-1022, can round up to it, by a relative 1 / (2**53 - 1), more than
+    one part in 2**53; the checks read the rounded float and passed it. They
+    now decide on the exact value: an input or actual, an actual's amount
+    per count, and a weight or amount uniform growth scales, each exactly
+    2**-1022 - 2**-1075 and rounded to 2**-1022, are refused. An input or
+    actual passes when its float is within one part in 2**53 of it: 2**-1022,
+    a value just above it, and the decimal 2.2250738585072013e-308, just
+    below it, which rounds up by about 4e-17 of itself. The verify pass's
+    mutation lens: uniform growth checks every value it scales, not the
+    first; a complex column is refused by its type (a long double column,
+    where it is wider than a float, is read value by value: see
+    ``test_a_long_double_column_is_read_exactly``)."""
+    import sys
+    from decimal import Decimal
+
+    least = Fraction(sys.float_info.min)
+    midpoint = least - Fraction(1, 2**1075)
+    assert float(midpoint) == sys.float_info.min
+    with pytest.raises(BackcastInputError, match="not a real number"):
+        _people_actuals(PEOPLE, COUNT, (midpoint, 1.0))
+    amount = (2**53 - 1) * 2.0**-1022
+    assert amount / 2.0**53 == sys.float_info.min
+    with pytest.raises(BackcastInputError, match="amount per count"):
+        Actual(
+            OLD.name,
+            BASE,
+            "calendar_year",
+            {COUNT: 2.0**53, AMOUNT: amount},
+            SOURCE,
+            series=SYNTHETIC,
+            kind=OUTTURN,
+        )
+    _, inputs, _ = _small_case()
+    shrink = replace(
+        inputs,
+        series=SeriesProjection(
+            totals={"benefit_total": {BASE: 1.0, TARGET: 2.0**-53}}
+        ),
+    )
+    with pytest.raises(BackcastInputError, match="rounding one below its normal"):
+        uniform_growth(per_capita=False).project(
+            _one_person(1.0, benefit=amount), BASE, TARGET, shrink
+        )
+    output = uniform_growth(per_capita=False).project(
+        _one_person(1.0, benefit=2.0**-969), BASE, TARGET, shrink
+    )
+    assert output.frame.person["benefit"].tolist() == [sys.float_info.min]
+    fewer = replace(inputs, population={BASE: 2.0**53, TARGET: 1.0})
+    with pytest.raises(BackcastInputError, match="scale the household weights"):
+        uniform_growth(per_capita=False).project(
+            _one_person(amount, benefit=1.0), BASE, TARGET, fewer
+        )
+    from microcosm.calibrate.backcast import _is_number
+
+    assert _is_number(least) and _is_number(sys.float_info.min)
+    assert _is_number(least + Fraction(1, 2**1076))
+    assert _is_number(least - Fraction(1, 2**1080))
+    assert _is_number(Decimal("2.2250738585072013e-308"))
+    assert float(Decimal("2.2250738585072013e-308")) == sys.float_info.min
+    assert not _is_number(midpoint) and not _is_number(-midpoint)
+    two = Frame(
+        {
+            "person": pd.DataFrame(
+                {
+                    "person_id": np.arange(2, dtype="int64"),
+                    "person_household_id": np.arange(2, dtype="int64"),
+                    "age": [30, 30],
+                    "is_female": [False, False],
+                    "receives_benefit": [False, False],
+                    "benefit": [1.0, 1e-300],
+                }
+            ),
+            "household": pd.DataFrame({"household_id": np.arange(2, dtype="int64")}),
+        },
+        SCHEMA,
+        {"household": Weights(values=np.ones(2), kind=WeightKind.CALIBRATED)},
+    )
+    tenth = replace(
+        inputs,
+        series=SeriesProjection(totals={"benefit_total": {BASE: 1.0, TARGET: 1e-10}}),
+    )
+    with pytest.raises(BackcastInputError, match="rounding one below its normal"):
+        uniform_growth(per_capita=False).project(two, BASE, TARGET, tenth)
+    from microcosm.calibrate.backcast import _float_values
+
+    with pytest.raises(BackcastInputError, match="its values are complex128"):
+        _float_values(np.array([1 + 0j]), "benefit")
+
+
+@pytest.mark.skipif(
+    np.finfo(np.longdouble).nmant <= 52,
+    reason="a long double is a float on this platform",
+)
+def test_a_long_double_column_is_read_exactly():
+    """The round-15 verify pass's mutation lens: where a long double is wider
+    than a float (x86-64 Linux, where CI runs), a column of them is read
+    value by value, so 1 + 2**-60, which a float holds only as 1.0, is
+    refused rather than summed as 1.0."""
+    from microcosm.calibrate.backcast import _float_values
+
+    wide = np.array([1.0, 1.0], dtype=np.longdouble)
+    wide[1] += np.longdouble(2.0) ** -60
+    assert wide[1] != wide[0]
+    with pytest.raises(BackcastInputError, match="which a float holds only as 1.0"):
+        _float_values(wide, "benefit")
+    assert _float_values(wide[:1], "benefit").tolist() == [1.0]
+
+
+@pytest.mark.parametrize("branch", ["population", "amount"])
+def test_growth_gaps_at_the_tolerance_hold_in_exact_arithmetic(branch):
+    """The round-15 review's case: from 1e100, a level of 1.000000001e100
+    is 9.99989e-10 in computed logs from flat growth, within 1e-9, though
+    the exact log of the two floats' ratio is 1.00000008e-9, past it. A
+    prediction that far from its input was targeted, and an actual that far
+    from its input of one kind was not refused. A comparison now passes
+    only when the computed difference plus a bound on its rounding is within
+    the tolerance; a flag is raised when the difference could be within
+    it."""
+    from decimal import Decimal, localcontext
+
+    edge = 1.000000001e100
+    with localcontext() as context:
+        context.prec = 40
+        exact = (Decimal(edge) / Decimal(1e100)).ln()
+    assert exact > Decimal(SAME_SERIES_GROWTH_RTOL)
+    assert math.log(edge) - math.log(1e100) <= SAME_SERIES_GROWTH_RTOL
+    frame, inputs, actuals, method, quantity, metric = _branch_case(
+        branch, 1e100, (edge, 1e100, 1e100)
+    )
+    run = {"methods": (method,), "quantities": (quantity,)}
+    row = _row(_run(frame, inputs, actuals, **run), "fits", quantity.name, metric)
+    assert row["role"] == HELD_OUT
+    frame, inputs, actuals, method, quantity, _ = _branch_case(
+        branch, 1e100, (1e100, 1e100, edge)
+    )
+    run = {"methods": (method,), "quantities": (quantity,)}
+    with pytest.raises(BackcastInputError, match="grows by"):
+        _run(frame, inputs, actuals, **run)
+    from microcosm.calibrate.backcast import (
+        _GROWTH_ERROR,
+        _LOG_ERROR,
+        _same_growth,
+        _within_tolerance,
+    )
+
+    rtol = SAME_SERIES_GROWTH_RTOL
+    assert not _same_growth(0.0, rtol)
+    assert _same_growth(0.0, rtol - _GROWTH_ERROR)
+    assert _same_growth(0.0, rtol + _GROWTH_ERROR, possibly=True)
+    assert not _same_growth(0.0, rtol + 2 * _GROWTH_ERROR, possibly=True)
+    assert not _same_growth(math.nan, 0.0, possibly=True)
+    assert not _within_tolerance(np.array([0.0, rtol]))
+    assert _within_tolerance(np.array([0.0, rtol - 3 * _LOG_ERROR]))
+    assert not _within_tolerance(np.array([0.0, 0.5e-9]), error=0.3e-9)
+
+
+def test_columns_of_pandas_own_types_are_read_value_by_value():
+    """The round-15 verify pass's measurement lens: pandas converts a sparse
+    uint64 column whose fill value is a Python integer to floats as a whole,
+    so 2**53 + 1 was rounded before the exact check saw it: the amount was
+    measured, and a filter at 2**53 kept the unit. A column of a type pandas
+    defines (sparse, nullable, categorical, Arrow) is now read as an object
+    array of its values, each checked exactly."""
+    late = pd.Series(pd.arrays.SparseArray(np.array([2**53 + 1, 0, 1], dtype="uint64")))
+    person = pd.DataFrame(
+        {
+            "person_id": np.arange(3, dtype="int64"),
+            "person_household_id": np.arange(3, dtype="int64"),
+            "age": [30, 30, 30],
+            "is_female": [False] * 3,
+            "receives_benefit": [False] * 3,
+            "benefit": late,
+        }
+    )
+    frame = Frame(
+        {
+            "person": person,
+            "household": pd.DataFrame({"household_id": np.arange(3, dtype="int64")}),
+        },
+        SCHEMA,
+        {
+            "household": Weights(
+                values=np.array([1.0, 2.0, 4.0]), kind=WeightKind.CALIBRATED
+            )
+        },
+    )
+    with pytest.raises(
+        BackcastInputError, match="Column 'benefit' holds 9007199254740993"
+    ):
+        measure_quantity(frame, BENEFITS)
+    from microcosm.calibrate.backcast import _column_values
+
+    values = _column_values(late)
+    assert values.tolist() == [2**53 + 1, 0, 1]
+    assert Filter("benefit", high=2.0**53).mask(values).tolist() == [False, True, True]
+    nullable = pd.Series(pd.array([2**53 + 1, None], dtype="UInt64"))
+    assert _column_values(nullable).tolist()[0] == 2**53 + 1
+    assert _column_values(pd.Series([1.5, 2.5])).dtype == np.float64
+
+
+def test_bounds_allowed_values_and_kinds_are_read_as_given():
+    """The round-15 verify pass's mutation lens: edits no test caught. A
+    NumPy boolean bound, and an ``np.int64`` bound a float does not hold
+    (2**53 + 1, which NumPy finds equal to its float), are refused; a bound
+    is kept as its float; an allowed 3.5 matches no integer; an object
+    column's infinite values pass a bound as numbers; a list is read as an
+    array; and an actual's kind is read as a plain string, so a string
+    subclass equal to every string is filed as the kind it holds, and another
+    object equal to ``"outturn"`` is refused by name."""
+    for bound in (np.True_, np.int64(2**53 + 1)):
+        with pytest.raises(
+            ValueError, match="not a finite number a float holds exactly"
+        ):
+            Filter("c", low=bound)
+    assert type(Filter("c", low=Fraction(1, 2)).low) is float
+    assert type(Filter("c", high=np.int64(3)).high) is float
+    integers = np.array([3, 7], dtype="int64")
+    assert Filter("c", values=(3.5,)).mask(integers).tolist() == [False, False]
+    infinite = np.array([math.inf, -math.inf], dtype=object)
+    assert Filter("c", low=1.0).mask(infinite).tolist() == [True, False]
+    assert Filter("c", high=1.0).mask(infinite).tolist() == [False, True]
+    assert Filter("c", low=1.0).mask([0, 2]).tolist() == [False, True]
+
+    class AnyString(str):
+        def __eq__(self, other):
+            return isinstance(other, str)
+
+        __hash__ = str.__hash__
+
+    class EqualsOutturn:
+        def __eq__(self, other):
+            return other == OUTTURN
+
+        def __hash__(self):
+            return hash(OUTTURN)
+
+    def actual(kind):
+        return Actual(
+            OLD.name,
+            BASE,
+            "calendar_year",
+            {COUNT: 1.0},
+            SOURCE,
+            series=SYNTHETIC,
+            kind=kind,
+        )
+
+    kept = actual(AnyString(OUTTURN))
+    assert type(kept.kind) is str and kept.kind == OUTTURN
+    with pytest.raises(BackcastInputError, match="has kind"):
+        actual(EqualsOutturn())
 
 
 def test_a_filtered_amount_sums_only_the_rows_the_filter_keeps():

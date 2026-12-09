@@ -389,7 +389,12 @@ BASE, TARGET = 2023, 2024
 
 
 def _write_base(
-    path: Path, *, year: int = BASE, extra_weight: bool = False, snap: float = 4_000.0
+    path: Path,
+    *,
+    year: int = BASE,
+    extra_weight: bool = False,
+    snap: float = 4_000.0,
+    weights: np.ndarray | None = None,
 ) -> None:
     """A small US base: one person per unit. Ages mix CPS coding (80, 85) with
     single years inside the pooled cells (82, 90), which only the age cells
@@ -424,7 +429,9 @@ def _write_base(
     tables = {"person": person}
     for entity in ("household", "tax_unit", "spm_unit", "family", "marital_unit"):
         tables[entity] = pd.DataFrame({f"{entity}_id": ids})
-    tables["household"]["household_weight"] = rng.uniform(1e6, 3e6, n)
+    tables["household"]["household_weight"] = (
+        rng.uniform(1e6, 3e6, n) if weights is None else weights
+    )
     tables["spm_unit"]["snap"] = np.where(rng.random(n) < 0.15, snap, 0.0)
     if extra_weight:
         tables["person"]["person_weight"] = 1.0
@@ -775,6 +782,59 @@ def test_series_files_need_a_source_year_keys_and_series_ids(tmp_path):
     )
     with pytest.raises(BackcastInputError, match="2023 is an integer too large"):
         us.read_series(path)
+
+
+def test_series_files_read_numbers_as_written(tmp_path):
+    """The round-15 review's third lead. The reader parsed JSON numbers as
+    floats, so totals of 3e-324 and 7e-324 both read as 5e-324 and grew by
+    1, not 7/3, before the harness's number check saw them. They are read
+    as decimals: one a float rounds below its normal range, or holds only
+    past its range, is refused by name and year; a normal value reads as
+    the float JSON gave before."""
+    path = tmp_path / "series.json"
+
+    def read(levels: str):
+        path.write_text(
+            '{"source": "x", "totals": {"a": {' + levels + "}}, "
+            '"series_ids": {"a": "s"}}'
+        )
+        return us.read_series(path)
+
+    with pytest.raises(
+        BackcastInputError,
+        match=r"total 'a' 2023 is 3E-324, which a float rounds below its normal "
+        r"range \(to 5e-324\)",
+    ):
+        read('"2023": 3e-324, "2024": 7e-324')
+    with pytest.raises(
+        BackcastInputError, match=r"total 'a' 2023 is 1E\+400, past a float's range"
+    ):
+        read('"2023": 1e400, "2024": 1.0')
+    with pytest.raises(BackcastInputError, match="total 'a' 2024 is not finite"):
+        read('"2023": 1.0, "2024": NaN')
+    levels = dict(
+        read('"2023": 0.1, "2024": 1.379268e12, "2025": 7').series.totals["a"]
+    )
+    assert levels == {2023: 0.1, 2024: 1.379268e12, 2025: 7.0}
+    assert {type(level) for level in levels.values()} == {float}
+
+
+def test_a_base_weight_a_float_does_not_hold_is_refused(tmp_path):
+    """The round-15 verify pass: the base loader read household weights as
+    floats, so an int64 weight of 2**53 + 1 counted as 2**53, where the
+    harness refuses such a value in any column it measures. It is refused
+    by name; a weight a float holds is read as before."""
+    weights = np.full(120, 1_000_000, dtype="int64")
+    weights[0] = 2**53 + 1
+    _write_base(tmp_path / "late.h5", weights=weights)
+    with pytest.raises(
+        BackcastInputError, match=r"Column 'household_weight' holds 9007199254740993"
+    ):
+        us.read_us_base_frame(tmp_path / "late.h5", BASE)
+    weights[0] = 2**53
+    _write_base(tmp_path / "held.h5", weights=weights)
+    frame = us.read_us_base_frame(tmp_path / "held.h5", BASE)
+    assert frame.weights_for("household").values[0] == 2.0**53
 
 
 def test_series_files_name_their_projected_inputs_by_slot(tmp_path):
