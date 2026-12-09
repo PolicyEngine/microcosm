@@ -1,6 +1,6 @@
 {
   "country": "ca",
-  "fingerprint": "6b7924fde2131ef1ba3f567f5cca37d7fc01dfc4ca27edcc55ed25c53e50c97f",
+  "fingerprint": "25c57e6b333b9ca5c9840cc0700c91ec747bcfa78114ded45f422ee41b24a6b1",
   "gate_ids": [
     "weight_effective_sample_size",
     "weight_max_to_median_ratio",
@@ -14,7 +14,7 @@
     "country_package.json": "3854ccd1d3d0112bc745055aa126c1acd6fa0df17be055d8f972d78d2542493f",
     "gates.json": "54deab75e54d1a8f1a1e07abcf1e010b2f45bd15e1a220d90b4c2a3aaeafa471",
     "geography_spine.json": "d1b891f4d86c285722bb5d4ae4ab4f290c260043cf1e587548fba8f966747140",
-    "mass_references.json": "27a837ef139d4c4150ca1bb96feaf87bd0415226f4eb0289f66ec3499b246d91",
+    "mass_references.json": "73297274d2a6bc58c57b7f1826c9a24a2872f92db51e735fbbda8f1e937e6331",
     "source_stages.json": "999ca63258acd73ab90c9e516f93984dd0caa33f71c7b5c074e58ba6d85aa485",
     "spec/bundle.yaml": "d2513b1e04ac2ce44580dbf372095efc9bf1473f5f96d03af248ea310a74d46d",
     "spec/catalogs.yaml": "c97dd4b3f22b501c500f53d59f2d54a95c98098caa417995ebaf3af34b9b3699",

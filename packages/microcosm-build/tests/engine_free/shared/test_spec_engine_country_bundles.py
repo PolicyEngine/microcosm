@@ -473,8 +473,13 @@ def test_am_smoke_build_refuses_without_harvests_and_stage_bindings() -> None:
         country_stage_plan(spec, {})
 
 
-def test_ca_smoke_build_refuses_without_a_pinned_donor_and_stage_bindings() -> None:
-    """Compile succeeds, but the TRANSPORT package has no runnable CA stage map."""
+def test_ca_stage_plan_refuses_without_stage_bindings() -> None:
+    """Compile succeeds, and the stage plan refuses without CA stage bindings.
+
+    This proves the bindings are missing, not that the donor pin is enforced:
+    ``country_stage_plan`` does not read the donor coordinates. PR 2 tests
+    donor-pin enforcement when it binds the executable loader.
+    """
 
     spec = load_country_spec("ca")
     compiled = compile_spec(spec.resolved_spec)

@@ -57,7 +57,7 @@
         },
         "target_label": "Population of the 10 provinces, July 1 2022 (StatCan)"
       },
-      "notes": "Value-free in PR 1. Parked until a Chronicle CA feed is pinned (PR 2), when it gains its aggregate fact key and becomes active; the run-time compile refuses any status other than active, so PR 2 must activate it before a run. No level is carried here."
+      "notes": "Value-free in PR 1. Parked until a Chronicle CA feed is pinned (PR 2). The row carries an explicit requires_ status because the target compiler refuses only a nonempty status other than active and would compile a row with none. No level is carried here."
     }
   ]
 }
