@@ -2134,17 +2134,46 @@ def test_refuses_a_non_positive_actual():
 PEOPLE = Quantity(name="people", family="synthetic", entity="person", metrics=(COUNT,))
 
 
+def _one_person(weight: float, metadata: dict | None = None) -> Frame:
+    person = pd.DataFrame(
+        {
+            "person_id": np.array([0], dtype="int64"),
+            "person_household_id": np.array([0], dtype="int64"),
+            "age": [30],
+            "is_female": [False],
+            "receives_benefit": [False],
+            "benefit": [0.0],
+        }
+    )
+    household = pd.DataFrame({"household_id": np.array([0], dtype="int64")})
+    return Frame(
+        {"person": person, "household": household},
+        SCHEMA,
+        {"household": Weights(values=np.array([weight]), kind=WeightKind.CALIBRATED)},
+        metadata=metadata,
+    )
+
+
 @pytest.mark.parametrize(
     ("base", "target"), [(1e200, 1e-200), (1e-200, 1e200)], ids=["under", "over"]
 )
 def test_refuses_an_actual_whose_growth_is_not_a_finite_positive_number(base, target):
     """Positive actuals can grow by a factor that underflows to zero or
-    overflows. Neither can be scored. With a population input that grows
-    the same way, uniform growth would target the count and predict the same
-    growth, and the row would be targeted and unscorable; the run is refused
-    before any method runs."""
-    frame, inputs, _ = _small_case()
+    overflows; neither can be scored. The round-10 review's case: one
+    person weighted 1e200 in the base year and 1e-200 in the target year,
+    a population input and actuals that grow the same way, and a method
+    that targets the population and returns the target frame. Before the
+    refusal the row was targeted with no growth error, which the targeted-row
+    check in ``_run`` catches; now the run is refused before any method
+    runs."""
+    _, inputs, _ = _small_case()
     inputs = replace(inputs, population={BASE: base, TARGET: target})
+    later = _one_person(target, {"projection_year": TARGET})
+    method = ProjectionMethod(
+        name="returns_the_target",
+        project=lambda *_: later,
+        targets_population=True,
+    )
     actuals = ActualSet(
         Actual(
             PEOPLE.name,
@@ -2158,7 +2187,13 @@ def test_refuses_an_actual_whose_growth_is_not_a_finite_positive_number(base, ta
         for year, value in ((BASE, base), (TARGET, target))
     )
     with pytest.raises(BackcastInputError, match="not a finite positive number"):
-        _run(frame, inputs, actuals, quantities=(PEOPLE,))
+        _run(
+            _one_person(base),
+            inputs,
+            actuals,
+            methods=(method,),
+            quantities=(PEOPLE,),
+        )
 
 
 def test_a_prediction_matches_its_input_only_when_both_grow_positively():
