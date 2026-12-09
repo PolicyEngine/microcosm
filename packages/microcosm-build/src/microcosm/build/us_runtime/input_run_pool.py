@@ -39,7 +39,7 @@ are byte-identical to the serial run's.
 :func:`plan_input_run_workers` chooses how many workers a run starts and the
 memory cap each runs under, from the machine, the build process's memory
 footprint when the run starts and the operator's setting, until tracker task
-2.6 · 2's planner replaces it.
+2.6 · 5 moves it onto the pooled-stage planner.
 """
 
 from __future__ import annotations

@@ -435,7 +435,7 @@ read the setting only when started as commands, not when imported.
 
 The release tool's step runs on import too, as it always has, so other commands
 that import it read the setting at that import. `build_us_exact_k_ladder_release.py`,
-`certify_us_national_build.py`, `score_us_fiscal_targets.py` and
+`certify_build.py` (on a US build), `score_us_fiscal_targets.py` and
 `score_us_release_head_to_head.py` import it before numpy loads. Code that
 imports it later, such as the release-gate preflight
 (`microcosm.build.us_runtime.release_gate_preflight`), applies it only to the
@@ -564,9 +564,10 @@ lists, which do not include these two.
   from 0 to 1 (`0.75` when unset, decision 1.1 · 2) or an amount such as
   `24GiB`. A bare number above 1, and a budget above total memory, are refused.
   The pooled-stage planner (`microcosm.build.pool_planner`, tracker task
-  2.6 · 2) sizes the post-export scoring pool within it, and the formulas of
-  the target compilation pool (`plan_target_compilation_workers`) and the
-  input runs' pools (`plan_input_run_workers`) size those pools within it.
+  2.6 · 2) sizes the post-export scoring pool within it. The target
+  compilation pool (`plan_target_compilation_workers`) and the input runs'
+  pools (`plan_input_run_workers`) are sized within it by their own formulas
+  until task 2.6 · 5 moves them onto the planner.
 - `--max-cores N`: the most threads any library may use, and the most cores the
   pooled-stage planner and the target compilation and input-run pools'
   formulas plan for (N − 1 workers at most, and at least one; a count set in
@@ -2118,7 +2119,7 @@ contents.
   (`preflight-base`, `preflight-release`) and certification on Modal.** They
   may run there under d3307 (see "The historical base plan"); publishing,
   the publisher's preflight included, stays outside it. No registered tool
-  runs `build_us_fiscal_refresh_release.py` or `certify_us_national_build.py`
+  runs `build_us_fiscal_refresh_release.py` or `certify_build.py`
   yet. Four pieces of work come first:
   - register the stages;
   - measure the build's wall time since the build/certify split;

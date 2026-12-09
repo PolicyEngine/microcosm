@@ -25,7 +25,8 @@ the pool runs the unit again in a fresh worker.
 :func:`plan_target_compilation_workers` chooses how many workers start and
 the limits each runs under, from the machine, the build process's memory and
 the operator's ``MICROCOSM_BUILD_ENGINE_WORKERS`` (Anthony's decisions
-of 5 December 2026, until tracker task 2.6 · 2's planner replaces them).
+of 5 December 2026, until tracker task 2.6 · 5 moves them onto the
+pooled-stage planner).
 
 The worker entry points (:func:`start_release_tool_worker`,
 :func:`run_release_tool_unit`) load the release tool in the worker and build

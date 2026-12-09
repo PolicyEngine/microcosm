@@ -617,7 +617,7 @@ def test_checkpoint_round_trip_keeps_the_batching_receipt(
     }
     path = tmp_path / "target_frame_checkpoint.h5"
 
-    target_frame, _, compilation = builder._load_or_materialize_target_frame(
+    target_frame, _, _, compilation = builder._load_or_materialize_target_frame(
         frame,
         _TARGETS,
         target_frame_checkpoint_path=path,
@@ -630,7 +630,7 @@ def test_checkpoint_round_trip_keeps_the_batching_receipt(
     assert receipt["batches"] == 3
     engines_after_miss = len(ledger.constructions)
 
-    reloaded, _, reloaded_compilation = builder._load_or_materialize_target_frame(
+    reloaded, _, _, reloaded_compilation = builder._load_or_materialize_target_frame(
         frame,
         _TARGETS,
         target_frame_checkpoint_path=path,
@@ -657,6 +657,77 @@ def test_checkpoint_round_trip_keeps_the_batching_receipt(
         target_frame.table("household"),
         check_dtype=False,
     )
+
+
+def test_target_cache_miss_and_hit_give_rows_calibration_compiles_like_columns(
+    monkeypatch, tmp_path
+) -> None:
+    """The rows ``_load_or_materialize_target_frame`` returns, built batch by
+    batch on a miss and from the loaded columns on a hit, compile in the
+    calibration kernel to the matrix it compiles from the target frame's
+    columns: the same targets skipped for NaN or infinite values, and the
+    measure no miss row holds (an input column) read from the frame."""
+
+    from microcosm.calibrate import (
+        build_constraint_matrix,
+        build_constraint_matrix_from_rows,
+    )
+
+    builder = _load_builder_module()
+    frame = _nested_frame()
+    _install_fake_engine(builder, monkeypatch, reform_specs=_REFORMS)
+    monkeypatch.setattr(
+        builder,
+        "_base_simulation_household_columns",
+        _with_non_finite_values(builder._base_simulation_household_columns),
+    )
+    identity = {
+        "kind": "fixture",
+        "materializer_version": builder.TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION,
+    }
+    path = tmp_path / "target_frame_checkpoint.h5"
+
+    loads = [
+        builder._load_or_materialize_target_frame(
+            frame,
+            _TARGETS,
+            target_frame_checkpoint_path=path,
+            target_frame_checkpoint_identity=identity,
+            target_frame_checkpoint_build_commit=commit,
+            maximum_microsim_batch_size=2,
+        )
+        for commit in ("a" * 40, "b" * 40)
+    ]
+
+    (_, miss_rows, _, miss), (_, hit_rows, hit_registry, hit) = loads
+    assert miss["target_frame_checkpoint"]["status"] == "miss_written"
+    assert hit["target_frame_checkpoint"]["status"] == "hit"
+    assert "household_input" not in miss_rows
+    assert hit_rows.names == tuple(
+        dict.fromkeys(spec.measure for spec in hit_registry.specs)
+    )
+    for target_frame, target_rows, registry, _ in loads:
+        targets = registry.to_target_set()
+        from_rows = build_constraint_matrix_from_rows(
+            target_frame, targets, builder._stored_target_rows(target_rows)
+        )
+        from_columns = build_constraint_matrix(target_frame, targets)
+        assert from_rows.names == from_columns.names
+        assert [(skip.target.name, skip.reason) for skip in from_rows.skipped] == [
+            (skip.target.name, skip.reason) for skip in from_columns.skipped
+        ]
+        assert {skip.target.name for skip in from_rows.skipped} == {
+            "agi_amount",
+            "ny_snap",
+            "ctc_amount",
+        }
+        assert from_rows.matrix.data.tobytes() == from_columns.matrix.data.tobytes()
+        np.testing.assert_array_equal(
+            from_rows.matrix.indices, from_columns.matrix.indices
+        )
+        np.testing.assert_array_equal(
+            from_rows.matrix.indptr, from_columns.matrix.indptr
+        )
 
 
 def test_population_aggregate_scan_follows_helpers_and_cross_record_markers(
