@@ -401,6 +401,21 @@ def test_r5_determinism_order_subsets_and_no_random_numbers(monkeypatch) -> None
     c, _ = _factors(shuffled, 0.7, seed=11)
     by_id = pd.Series(a, index=frame["firm_id"])
     np.testing.assert_allclose(c, by_id[shuffled["firm_id"]].to_numpy(), rtol=1e-12)
+    # B1: the record, extreme-row ids included, does not depend on row order
+    _, rec_a = _factors(frame, 0.7, seed=11)
+    _, rec_c = _factors(shuffled, 0.7, seed=11)
+    for field in (
+        "m_min_firm_id",
+        "m_max_firm_id",
+        "factor_min_firm_id",
+        "factor_max_firm_id",
+    ):
+        assert rec_a[field] == rec_c[field], field
+    bad: list[str] = []
+    _tool()._compare_records(
+        _tool()._jsonable(rec_a), _tool()._jsonable(rec_c), "record", bad
+    )
+    assert not bad, bad
     # the uniforms are keyed: adding rows changes c_g but not q
     micro = uk_firm_pay_spread_micro_mask(
         frame["ons_legal_status"], frame["firm_employees"]
@@ -731,8 +746,12 @@ def test_s10_the_record_carries_the_tie(flag_builds) -> None:
 def test_s10_the_build_and_its_parquet_validate_with_the_record(flag_builds) -> None:
     _, on = flag_builds
     validate_uk_firm_table(on["table"], single_director_draw=_draw(on))
+    # N4: the path the tool and any later caller take, the receipt on disk
+    receipt = json.loads(Path(on["receipt_path"]).read_text())
+    from_disk = single_director_draw_for_export(receipt[KEY])
+    assert from_disk == _draw(on)
     written = pd.read_parquet(on["table_path"])
-    validate_uk_firm_table(written, single_director_draw=_draw(on))
+    validate_uk_firm_table(written, single_director_draw=from_disk)
 
 
 def test_s10_the_default_path_still_demands_equality(flag_builds) -> None:
@@ -873,6 +892,36 @@ def test_r6_stage0_on_the_flag_off_table_equals_the_build(flag_builds) -> None:
             np.testing.assert_array_equal(
                 out[column].to_numpy(bool), step[column].to_numpy(bool), err_msg=column
             )
+
+
+def test_r6_stage0_record_takeup_taxes_and_keys_equal_the_build(flag_builds) -> None:
+    """B2: P5's and P7's premise on a real flag-on build at test size, by the
+    tool's own path: the record (ints exact, floats 1e-12), the take-up record
+    and the tax totals (1e-9), and section 9's receipt key lists."""
+
+    off, on = flag_builds
+    tool = _tool()
+    t5 = _t5_tool()
+    sources = tool.read_sources()
+    ctx = tool.make_context(42, off["table"], off["receipt"], sources)
+    ev = tool.evaluate(ctx, sources, LAMBDA, tool.SHARE, full=True)
+    bad: list[str] = []
+    tool._compare_records(
+        tool._jsonable(on["receipt"][KEY]), tool._jsonable(ev["record"]), KEY, bad
+    )
+    assert not bad, bad
+    bad = []
+    tool._compare_records(
+        tool._jsonable(on["receipt"][tool.TAKEUP]),
+        tool._jsonable(ev["take"]),
+        tool.TAKEUP,
+        bad,
+        tol=1e-9,
+    )
+    assert not bad, bad
+    assert not t5._tax_tie(t5._taxes(on["table"]), ev["taxes"], 1e-9)
+    p7 = tool.p7(off["receipt"], on["receipt"], on["table"], LAMBDA)
+    assert p7["holds"], p7
 
 
 # --- The report tool (R7, R8, exit codes, the no-figure rule, key lists) --------
@@ -1201,7 +1250,16 @@ def test_t_lines_read_the_doubles_bands_and_classify_the_outcome() -> None:
     assert t["passes"]
     t1_only = tool.t_lines(ref, _tax(4.0e9, 1_214_000, 1_048_000, 165_000, 106.5e9))
     assert not t1_only["T1"]["passes"] and t1_only["T2(a)"]["passes"]
-    assert tool.outcome({42: t, 43: t1_only}) == "fails (T1 only)"
+    # N1: section 12's row needs lambda* = 1 and every T1 miss above the band
+    assert tool.outcome({42: t, 43: t1_only}, 1.0) == "fails (T1 only)"
+    assert tool.t1_unexpected({42: t, 43: t1_only}, 1.0) == []
+    assert tool.outcome({42: t, 43: t1_only}, 0.8) == "fails"
+    assert tool.t1_unexpected({42: t, 43: t1_only}, 0.8)
+    assert tool.outcome({42: t, 43: t1_only}) == "fails"
+    low = tool.t_lines(ref, _tax(2.5e9, 1_214_000, 1_048_000, 165_000, 106.5e9))
+    assert not low["T1"]["passes"]
+    assert tool.outcome({42: low}, 1.0) == "fails"
+    assert tool.t1_unexpected({42: low}, 1.0)
     # Zero-liability drawn claimants: the doubles' 1-9 band falls by 3%.
     t2 = tool.t_lines(ref, _tax(3.3e9, 1_190_000, 1_016_000, 165_000, 106.5e9))
     assert not t2["T2(b) 1-9"]["passes"]

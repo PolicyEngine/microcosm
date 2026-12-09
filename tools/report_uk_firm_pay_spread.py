@@ -1181,6 +1181,9 @@ def reproduce(
         a, b = ident[c].to_numpy(), table[c].to_numpy()
         if c in (SD_FLAG, CLAIMS):
             same[c] = bool(np.array_equal(a.astype(bool), b.astype(bool)))
+        elif c == PAYBILL:
+            # N2: lambda 0 returns the same array, so the paybill matches exactly.
+            same[c] = bool(np.array_equal(a.astype(np.float64), b.astype(np.float64)))
         else:
             a, b = a.astype(np.float64), b.astype(np.float64)
             same[c] = bool(np.all(np.abs(a - b) <= TIGHT * np.maximum(np.abs(b), 1.0)))
@@ -1277,8 +1280,17 @@ def t_lines(tax_ref: dict, tax_step: dict, *, arm_d: bool = False) -> dict[str, 
     return lines
 
 
-def outcome(t_by_seed: dict[Any, dict]) -> str:
-    """ "passes", "fails (T1 only)" or "fails" over every seed."""
+def _t1_misses(t_by_seed: dict[Any, dict]) -> list[dict]:
+    return [t["T1"] for t in t_by_seed.values() if "T1" in t and not t["T1"]["passes"]]
+
+
+def outcome(t_by_seed: dict[Any, dict], lam: float | None = None) -> str:
+    """ "passes", "fails (T1 only)" or "fails" over every seed.
+
+    "fails (T1 only)" is section 12's row only: lambda* = 1, every T1 miss
+    above the band, and T2 and T3 hold (N1). Any other T1 miss is "fails",
+    and ``t1_unexpected`` lists it.
+    """
 
     failed = {
         name
@@ -1288,7 +1300,20 @@ def outcome(t_by_seed: dict[Any, dict]) -> str:
     }
     if not failed:
         return "passes"
-    return "fails (T1 only)" if failed == {"T1"} else "fails"
+    if failed == {"T1"} and lam == 1.0:
+        if all(line["step"] > T1_RANGE[1] for line in _t1_misses(t_by_seed)):
+            return "fails (T1 only)"
+    return "fails"
+
+
+def t1_unexpected(t_by_seed: dict[Any, dict], lam: float | None) -> list[str]:
+    """N1: a T1 miss with lambda* < 1 or below the band is not a section 12
+    row (section 1 decision 4 says it should be impossible)."""
+
+    misses = _t1_misses(t_by_seed)
+    if misses and (lam != 1.0 or any(line["step"] < T1_RANGE[0] for line in misses)):
+        return ["T1 fails with lambda* < 1 or below the band"]
+    return []
 
 
 def arm_d_permitted(expected: dict) -> bool:
@@ -1743,14 +1768,16 @@ def stage0(
     for seed, ctx in contexts.items():
         for lam in GRID:
             t0 = time.time()
-            spread = spread_stage(ctx, sources, float(lam))
-            for name, share in shares.items():
-                try:
+            try:
+                spread = spread_stage(ctx, sources, float(lam))
+                for name, share in shares.items():
                     ev = draw_stage(ctx, sources, spread, share)
-                except ValueError as error:
-                    code = "S4" if str(error).startswith("S4") else "S6"
-                    raise StopError(code, f"grid point {float(lam)}: {error}") from None
-                grid[name].setdefault(lam, {})[seed] = ev["summary"]
+                    grid[name].setdefault(lam, {})[seed] = ev["summary"]
+            except StopError:
+                raise
+            except Exception as error:  # N8: every grid error is labelled
+                code = "S4" if str(error).startswith("S4") else "S6"
+                raise StopError(code, f"grid point {float(lam)}: {error}") from None
             progress(
                 f"grid seed {seed} lambda {float(lam):.2f}: {time.time() - t0:.1f} s"
             )
@@ -1880,7 +1907,7 @@ def stage0(
 
     t_main = {s: v[SEALED]["T"] for s, v in per_seed.items()}
     t_arm = {s: v[ARM_D]["T"] for s, v in per_seed.items()}
-    result = outcome(t_main)
+    result = outcome(t_main, lam_star)
     out = {
         "kind": "t5b_stage0_expected",
         "base": BASE_LABEL,
@@ -1905,7 +1932,7 @@ def stage0(
         "seconds": round(time.time() - started, 1),
     }
     out["arm D permitted"] = arm_d_permitted(out)
-    out["unexpected"] = stage0_unexpected(out)
+    out["unexpected"] = stage0_unexpected(out) + t1_unexpected(t_main, lam_star)
     out["_frames"] = frames
     return out
 
@@ -3105,7 +3132,10 @@ def run_builds(args: argparse.Namespace) -> int:
         values = {seed: t[line]["passes"] for seed, t in out["T"].items()}
         if len(set(values.values())) > 1:
             out["unexpected"].append(f"seeds disagree on {line}: {values}")
-    result = outcome(out["T"])
+    result = outcome(out["T"], None if arm_d else lam_star)
+    for item in t1_unexpected(out["T"], None if arm_d else lam_star):
+        if item not in out["unexpected"]:
+            out["unexpected"].append(item)
     out["outcome"] = result
     out["status"] = status_text(result, arm_d=arm_d, lam=lam_star)
     if set(args.seeds) != set(SEEDS):

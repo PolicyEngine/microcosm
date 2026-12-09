@@ -41,6 +41,9 @@ Record count fields (read by key; never subtract one from another):
   ``m_employees``: their weighted employees; ``paybill_before`` and
   ``paybill_after``: their weighted paybill; ``residual``: after / before - 1;
 - ``changed_rows``: M rows whose new paybill differs from the old;
+- ``m_min`` / ``m_max`` / ``factor_min`` / ``factor_max`` (factor = m x c_g)
+  and their ``*_firm_id``: extreme-row ids, the smallest ``firm_id`` among
+  exact ties;
 - ``m_rows``: all M rows; ``u_rows``: status 5-6 rows (untouched);
 - ``single_director.candidate_rows`` / ``candidate_weight``: rows flagged by the
   rule before the draw; ``drawn_rows`` / ``drawn_weight``: candidates that
@@ -424,18 +427,25 @@ def uk_firm_pay_spread_factors(
         )
     factor = m * c
     micro_ids = ids[micro]
+    fac = factor[micro]
+    # Ties are certain at a curve's flat top: each extreme's id is the smallest
+    # firm_id among exact ties, so the record does not depend on row order.
+    i_mmin = int(np.lexsort((micro_ids, m_micro))[0])
+    i_mmax = int(np.lexsort((micro_ids, -m_micro))[0])
+    i_fmin = int(np.lexsort((micro_ids, fac))[0])
+    i_fmax = int(np.lexsort((micro_ids, -fac))[0])
     record.update(
         spread="applied",
         groups=group_record,
         changed_rows=int((new[micro] != paybill[micro]).sum()),
         m_min=float(m_micro.min()),
-        m_min_firm_id=int(micro_ids[np.argmin(m_micro)]),
+        m_min_firm_id=int(micro_ids[i_mmin]),
         m_max=float(m_micro.max()),
-        m_max_firm_id=int(micro_ids[np.argmax(m_micro)]),
-        factor_min=float(factor[micro].min()),
-        factor_min_firm_id=int(micro_ids[np.argmin(factor[micro])]),
-        factor_max=float(factor[micro].max()),
-        factor_max_firm_id=int(micro_ids[np.argmax(factor[micro])]),
+        m_max_firm_id=int(micro_ids[i_mmax]),
+        factor_min=float(fac.min()),
+        factor_min_firm_id=int(micro_ids[i_fmin]),
+        factor_max=float(fac.max()),
+        factor_max_firm_id=int(micro_ids[i_fmax]),
     )
     return new, record
 
