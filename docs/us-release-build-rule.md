@@ -659,13 +659,20 @@ process, as before.
     Cores and the budget are post-export scoring's: the usable cores, at
     most `--max-cores` (`MICROCOSM_MAX_CORES`), and `--memory-budget`
     (`MICROCOSM_MEMORY_BUDGET`), 0.75 of memory by default.
+  - New units and worker starts wait while the machine's free memory, less
+    what busy workers may still grow by to reach W, is below W, as in
+    post-export scoring (below; tracker task 2.6 · 3, Anthony's answer of
+    9 December). The build prints one line naming target compilation when
+    a hold starts and one when it ends.
 - The build prints the plan and sends it to telemetry as the
   `target_compilation` stage's details (the export audit's as
   `post_export_audit`'s). `calibration_diagnostics.json` records it under
   `build.target_compilation.target_compilation_workers`, with the units and
   what the pool did: worker starts, units completed, failed attempts, the
-  most live workers, the peak worker memory and the workers stopped over
-  their cap. The build record (`manifest.dropped`) and the build manifest
+  most live workers, the peak worker memory, the workers stopped over
+  their cap, and the holds for free memory, the seconds held, the lowest
+  free-memory reading and the units sent while held. The build record
+  (`manifest.dropped`) and the build manifest
   (`gates.target_compilation`) hold copies of the same record;
   `tools/compare_us_sample_builds.py` ignores the block in all three as run
   metadata.
@@ -729,6 +736,12 @@ them) run the batches in their own process, as before.
     else stops the build as it starts.
   - Each worker is capped at max(W, room ÷ workers) of memory footprint,
     with the same cores and budget as compilation.
+  - New batches and worker starts wait while the machine's free memory,
+    less what busy workers may still grow by to reach W, is below W, as in
+    compilation and post-export scoring. The build prints one line naming
+    the run when a hold starts and one when it ends, and the run's `"pool"`
+    record adds the holds, the seconds held, the lowest free-memory reading
+    and the units sent while held.
 - The build prints each run's plan and sends it to telemetry in the run's
   stage (`ssi_take_up`, `source_inputs`, `medicaid_take_up`,
   `snap_state_take_up`, `other_health_insurance_inputs`, and

@@ -490,7 +490,17 @@ def test_a_run_held_for_free_memory_gives_this_process_s_bytes(
         for name in ("holds", "units_sent_while_held", "lowest_free_memory_bytes")
     } == {"holds": 1, "units_sent_while_held": 3, "lowest_free_memory_bytes": GIB}
     assert pool.get("held_seconds", 0) > 0
-    held_lines = [line for line in printed.splitlines() if "free memory" in line]
+    # The printed plan also names free memory; these are the hold's lines.
+    held_lines = [
+        line
+        for line in printed.splitlines()
+        if line.startswith(
+            (
+                "The SNAP eligibility run holds ",
+                "The SNAP eligibility run stopped holding ",
+            )
+        )
+    ]
     assert len(held_lines) == 2, printed
     assert held_lines[0] == (
         "The SNAP eligibility run holds new units and worker starts: 1.00 GiB "

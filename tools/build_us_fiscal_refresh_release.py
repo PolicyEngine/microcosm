@@ -5729,6 +5729,7 @@ def _run_input_batches_in_pool(
                 dict(arguments),
             ),
             describe_unit=_describe_input_run_unit,
+            report_hold=partial(_print_pool_hold, f"The {INPUT_RUN_LABELS[run]} run"),
         ) as pool:
             # Each result is taken with next() and every reference to it is
             # dropped before the pool is asked again, as target compilation
@@ -9444,7 +9445,7 @@ class _PooledPostExportScorer(_HouseholdBatchedPostExportScorer):
                 pooling.reform_builder,
             ),
             describe_unit=_describe_post_export_unit,
-            report_hold=_print_post_export_hold,
+            report_hold=partial(_print_pool_hold, "Post-export scoring"),
         )
 
     def _start_pool(self) -> None:
@@ -9863,16 +9864,17 @@ class _PooledPostExportScorer(_HouseholdBatchedPostExportScorer):
             super().close()
 
 
-def _print_post_export_hold(hold: MemoryHold) -> None:
-    """One line when the pool starts holding new units for lack of free
-    memory, and one when it stops."""
+def _print_pool_hold(work: str, hold: MemoryHold) -> None:
+    """One line, naming ``work``, when a pool starts holding new units for
+    lack of free memory, and one when it stops: post-export scoring's, target
+    compilation's and each input run's pool (``report_hold``)."""
 
     def gibibytes(count: int) -> str:
         return f"{count / 1024**3:.2f} GiB"
 
     if hold.holding:
         print(
-            "Post-export scoring holds new units and worker starts: "
+            f"{work} holds new units and worker starts: "
             f"{gibibytes(hold.free_memory_bytes)} free memory, less "
             f"{gibibytes(hold.growth_bytes)} that busy workers may still grow "
             "by, is below one worker's planned peak of "
@@ -9886,7 +9888,7 @@ def _print_post_export_hold(hold: MemoryHold) -> None:
         else f"{gibibytes(hold.free_memory_bytes)} free memory leaves room"
     )
     print(
-        "Post-export scoring stopped holding for free memory after "
+        f"{work} stopped holding for free memory after "
         f"{hold.held_seconds:.1f} s: {reason}.",
         flush=True,
     )
@@ -11639,6 +11641,7 @@ def _compile_targets_in_pool(
                 tuple(target_specs),
             ),
             describe_unit=_describe_target_compilation_unit,
+            report_hold=partial(_print_pool_hold, "Target compilation"),
         ) as pool:
             # Each result is taken with next(), not zip: zip keeps the tuple
             # it last returned, and so the previous result, until the next
