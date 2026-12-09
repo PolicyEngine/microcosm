@@ -968,6 +968,54 @@ Receipts:
   group and each leg with its control, its old and new totals and its
   factor). No stage reads the file, and it is not in the run identity.
 
+## A target's adjustments, as typed data
+
+In the compile, each target holds its source value and its rescales, in
+order (`microcosm.build.target_adjustments`, step 3 of the review of
+microcosm#1791). A rescale (`Rescale`) has:
+
+- its rule: the bridge, partition, uprating index or aging model that gave
+  the factor;
+- its factor;
+- its control: the row that it rescaled the target to, or the series of an
+  aging factor;
+- its denominator, where the rule has one: `PublishedTotal` for the own
+  total of a national leg, `SumOfRows` for the rows of a block or of a
+  partition cell;
+- the period at which it leaves the value, or none.
+
+The rules:
+
+- **One control, then aging.** A target takes at most one control and then
+  at most one aging. "A row takes one control" is one check of the typed
+  record (`adjust`, `with_period`). The plan of a national pair and the
+  period steps of the bands and of the district and county rows no longer
+  check it themselves.
+- **The record.** A pass gives each rescale the metadata that records it:
+  the keys of the table above, the `uprating_*` keys and the aging keys.
+  `adjust`, `made` and `with_period` write it when the pass applies the
+  rescale, so every registry and receipt keeps its bytes. At the end of the
+  compile, `saved` gives the plain targets that a registry saves.
+- **The period of a value.** Aging, the period contract, the period steps
+  and the restamps read it from the typed control
+  (`target_aging.rebased_period`). A restamp corrects the control's period
+  with `with_period(..., correct=True)`. A plain target, from a saved
+  registry or one that a test writes, has only its keys, and these readers
+  read its `uprating_*` keys.
+- **New rows.** A county, population or ACS households row and a derived
+  CHIP or APTC row hold their own source value. A row made from another
+  target (`replace(parent, ...)`) takes none of that target's record. The
+  FSA plan's values are the sources of its rows.
+
+The keys are written when a pass applies the rescale, not only when a
+registry is saved: readers outside the compile read them from targets in
+memory (the loss weights, the monetary binding, the local surface tools),
+and tests read them from the output of one pass.
+
+On the pinned feed, the registries and the nesting receipts of four
+compiles keep their bytes: national, unaged with the waiver, with the FSA
+student loan targets, and local with the county facts and the ladder.
+
 ## What differs from the code before
 
 This section is about the move to the operator (Stage A, steps 1 and 2),

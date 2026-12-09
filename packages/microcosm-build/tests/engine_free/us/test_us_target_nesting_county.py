@@ -131,10 +131,16 @@ _POPULATION_KEYS = ("county_population", "state_population")
 
 
 def _plain_image(spec, prefix: str) -> tuple:
-    """Everything a spec holds but its nesting keys, with its value."""
+    """Everything a saved spec holds but its nesting keys, with its value.
+
+    The fields are a plain target's: a row of the one call also holds its
+    source value and its rescales, which the saved registry does not
+    (:func:`microcosm.build.target_adjustments.saved`).
+    """
 
     fields = {
-        field.name: getattr(spec, field.name) for field in dataclasses.fields(spec)
+        field.name: getattr(spec, field.name)
+        for field in dataclasses.fields(TargetSpec)
     }
     return (
         float(spec.value),

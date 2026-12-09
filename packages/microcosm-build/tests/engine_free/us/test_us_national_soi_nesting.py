@@ -36,6 +36,7 @@ from microcosm.build.cross_grain import (
     PARENT_KEY,
     VALUE_BEFORE_KEY,
 )
+from microcosm.build.target_adjustments import Rescale, adjust
 from microcosm.build.us_runtime import fiscal_targets, target_nesting
 from microcosm.build.us_runtime.cross_grain_declarations import (
     DISTRICT_SOI,
@@ -1469,9 +1470,18 @@ def test_a_national_leg_that_is_not_the_state_rows_of_its_concept_is_refused(
             _registry(state_06=_state("06", 50.0, period=2021)),
             "are of 2 periods",
         ),
+        # A row that another rule rebased takes no second control: the one
+        # check of the typed record (review of microcosm#1791, step 3).
         (
-            _registry(state_06=_state("06", 50.0, uprating_factor="2.0")),
-            "already rebased by another rule",
+            _registry(
+                state_06=adjust(
+                    _state("06", 50.0),
+                    Rescale("another_rule", 2.0, "another_control", to_period="2023"),
+                    record={"uprating_factor": "2.0"},
+                    value=50.0,
+                )
+            ),
+            "takes the control .* after 'another_rule'; a row takes one control",
         ),
         (
             _registry(state_06=_state("06", 50.0, variable="pension_contributions")),

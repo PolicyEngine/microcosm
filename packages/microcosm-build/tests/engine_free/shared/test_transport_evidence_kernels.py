@@ -240,6 +240,10 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         "microcosm.build.ladder_population_targets",
         "microcosm.build.target_holdouts",
         "microcosm.build.us_runtime.local_target_construction",
+        # Review of microcosm#1791, step 3: us_runtime.fiscal_targets,
+        # target_nesting, target_aging and source_vintage hold each target's
+        # source value and rescales as typed data (target_adjustments).
+        "microcosm.build.target_adjustments",
     ]
 )
 BATTERY = "toy.gates.terminal"

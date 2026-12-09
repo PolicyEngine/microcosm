@@ -53,6 +53,14 @@ from microcosm.build.cross_grain import (
     expand_bridge_selectors,
 )
 from microcosm.build.cross_grain_controls import SurfaceRow
+from microcosm.build.target_adjustments import (
+    PublishedTotal,
+    Rescale,
+    SumOfRows,
+    adjust,
+    made,
+    with_period,
+)
 from microcosm.build.us_runtime.congressional_district_vintage import (
     CURRENT_CONGRESSIONAL_DISTRICT_VINTAGE,
     congressional_district_crosswalk_source_plan,
@@ -72,6 +80,7 @@ from microcosm.build.us_runtime.cross_grain_declarations import (
     us_pass_grains,
     us_population_nesting,
 )
+from microcosm.build.us_runtime.target_aging import rebased
 
 #: The file a materialize stage writes the operator's receipts to.
 NESTING_RECEIPTS_FILENAME = "target_nesting.json"
@@ -1250,9 +1259,17 @@ def nest_soi_levels(
         )
 
     def take(
-        positions: Sequence[int], parent: str, what: str, control: str | None = None
+        positions: Sequence[int],
+        parent: str,
+        what: str,
+        control: str | None = None,
+        denominator: PublishedTotal | None = None,
     ) -> list[controls.RowOutcome]:
-        """Give each spec of ``positions`` the value the operator gave its row."""
+        """Give each spec of ``positions`` the value the operator gave its row.
+
+        The row's rescale divides by ``denominator`` (a national leg's own
+        total) or else by the rows of its leg or partition cell.
+        """
 
         block = [outcomes[position] for position in positions]
         left = [
@@ -1269,18 +1286,16 @@ def nest_soi_levels(
         for position, outcome in zip(positions, block, strict=True):
             index = spec_of_row[position]
             spec = specs[index]
-            out[index] = replace(
+            out[index] = adjust(
                 spec,
+                _operator_rescale(outcome, parent, denominator),
+                record=cross_grain_metadata(
+                    value_before=spec.value,
+                    factor=outcome.factor,
+                    control=outcome.control,
+                    parent=parent,
+                ),
                 value=outcome.value,
-                metadata={
-                    **dict(spec.metadata),
-                    **cross_grain_metadata(
-                        value_before=spec.value,
-                        factor=outcome.factor,
-                        control=outcome.control,
-                        parent=parent,
-                    ),
-                },
             )
         return block
 
@@ -1305,7 +1320,12 @@ def nest_soi_levels(
         national_block(
             leg,
             control,
-            take(positions, leg.control_name, f"the national leg {leg.concept!r}"),
+            take(
+                positions,
+                leg.control_name,
+                f"the national leg {leg.concept!r}",
+                denominator=PublishedTotal(leg.total_name, leg.total_value),
+            ),
         )
         for leg, _lower_id, control, positions in national
     ]
@@ -1319,6 +1339,7 @@ def nest_soi_levels(
                     leg.control_name,
                     f"the national part {leg.concept!r}",
                     control=partition_id,
+                    denominator=PublishedTotal(leg.total_name, leg.total_value),
                 ),
             ),
             "partition": partition_id,
@@ -1377,19 +1398,17 @@ def nest_soi_levels(
         factors_by_measure[identity[0]].append(block[0].factor)
         for child, outcome in zip(children, block, strict=True):
             spec = specs[child]
-            out[child] = replace(
+            out[child] = adjust(
                 spec,
+                _operator_rescale(outcome, specs[parent].name),
+                record=cross_grain_metadata(
+                    value_before=spec.value,
+                    factor=outcome.factor,
+                    control=outcome.control,
+                    parent=specs[parent].name,
+                ),
                 value=outcome.value,
                 signed=outcome.value < 0.0,
-                metadata={
-                    **dict(spec.metadata),
-                    **cross_grain_metadata(
-                        value_before=spec.value,
-                        factor=outcome.factor,
-                        control=outcome.control,
-                        parent=specs[parent].name,
-                    ),
-                },
             )
 
     added: list = []
@@ -1611,14 +1630,16 @@ def children_take_parent_periods(specs: Sequence, *, level: str) -> list:
     value at the control's period (``uprating_to_period``), and target aging
     ages it from there. A child divided from that parent holds a share of the
     same value, so it sits at the same period and takes the same aging
-    factor: it takes the parent's period keys, and records its own factor
+    factor: its control takes the parent's period (``with_period``), its
+    record takes the parent's period keys, and it records its own factor
     from its source value (``cross_grain_factor``) as ``uprating_factor``. A
     child of a parent that no rule rebased keeps its keys.
 
     Raises:
         ValueError: If a child names a parent that is not among ``specs``, if
-            a child is already rebased, or if a child's source period is not
-            its parent's own data year.
+            a child's control already left its value at a period (a row takes
+            one control), or if a child's source period is not its parent's
+            own data year.
     """
 
     by_name = {spec.name: spec for spec in specs}
@@ -1634,15 +1655,10 @@ def children_take_parent_periods(specs: Sequence, *, level: str) -> list:
             raise ValueError(
                 f"{spec.name} is nested in {parent_name}, which is not a target."
             )
-        if "uprating_factor" in metadata:
-            raise ValueError(
-                f"{spec.name} is nested in {parent_name} and another rule "
-                "rebased it too; a row takes one control."
-            )
         parent_metadata = parent.metadata
-        rebased = "uprating_factor" in parent_metadata
+        parent_rebased = rebased(parent)
         own_period = parent_metadata.get(
-            "uprating_from_period" if rebased else "source_period"
+            "uprating_from_period" if parent_rebased else "source_period"
         )
         if metadata.get("source_period") != own_period:
             raise ValueError(
@@ -1650,26 +1666,58 @@ def children_take_parent_periods(specs: Sequence, *, level: str) -> list:
                 f"its parent {parent_name} is of {own_period!r}; a child holds a "
                 "share of its parent's period."
             )
-        if not rebased:
+        if not parent_rebased:
             out.append(spec)
             continue
-        out.append(
-            replace(
-                spec,
-                metadata={
-                    **dict(metadata),
-                    **{
-                        key: parent_metadata[key]
-                        for key in _PARENT_PERIOD_KEYS
-                        if key in parent_metadata
-                    },
-                    "uprating_from_period": metadata.get("source_period", ""),
-                    "uprating_factor": metadata[FACTOR_KEY],
-                    "stale_distribution_rebased_to_active_total": "true",
-                },
-            )
-        )
+        out.append(_take_parent_period(spec, parent))
     return out
+
+
+def _take_parent_period(spec, parent, keys: Mapping[str, str] | None = None):
+    """Leave a nested row's value at the period of its parent's value.
+
+    The row's control takes the period, and its record takes ``keys`` (by
+    default the parent's period keys), the row's own data year and its own
+    factor (``cross_grain_factor``) as ``uprating_factor``.
+    """
+
+    if keys is None:
+        keys = {
+            key: parent.metadata[key]
+            for key in _PARENT_PERIOD_KEYS
+            if key in parent.metadata
+        }
+    return with_period(
+        spec,
+        keys.get("uprating_to_period", ""),
+        record={
+            **keys,
+            "uprating_from_period": spec.metadata.get("source_period", ""),
+            "uprating_factor": spec.metadata[FACTOR_KEY],
+            "stale_distribution_rebased_to_active_total": "true",
+        },
+    )
+
+
+def _operator_rescale(
+    outcome: controls.RowOutcome,
+    parent: str,
+    denominator: PublishedTotal | None = None,
+) -> Rescale:
+    """The rescale of a row that the shared operator reconciled.
+
+    Its rule is the bridge or partition that gave the factor, and it divides
+    by ``denominator`` or else by the rows of its leg or partition cell.
+    """
+
+    if denominator is None and outcome.lower_total is not None:
+        denominator = SumOfRows(source=str(outcome.control), value=outcome.lower_total)
+    return Rescale(
+        rule=str(outcome.control),
+        factor=outcome.factor,
+        control=parent,
+        denominator=denominator,
+    )
 
 
 #: The keys that say at which period a rebased row's value sits and which
@@ -1700,7 +1748,8 @@ def members_take_parent_periods(
 
     Raises:
         ValueError: If a member names a parent that is not among ``specs``,
-            or if another rule rebased a member too.
+            or if a member's control already left its value at a period (a
+            row takes one control).
     """
 
     ids = frozenset(partition_ids)
@@ -1719,13 +1768,8 @@ def members_take_parent_periods(
                 f"{spec.name} is a member of partition {partition_id!r} under "
                 f"{parent_name}, which is not a target."
             )
-        if "uprating_factor" in metadata:
-            raise ValueError(
-                f"{spec.name} is a member of partition {partition_id!r} and "
-                "another rule rebased it too; a row takes one control."
-            )
         parent_metadata = parent.metadata
-        if "uprating_factor" in parent_metadata:
+        if rebased(parent):
             keys = {
                 key: parent_metadata[key]
                 for key in _PARENT_PERIOD_KEYS
@@ -1741,18 +1785,7 @@ def members_take_parent_periods(
                     "ledger_source_record_id", parent.name
                 ),
             }
-        out.append(
-            replace(
-                spec,
-                metadata={
-                    **dict(metadata),
-                    **keys,
-                    "uprating_from_period": metadata.get("source_period", ""),
-                    "uprating_factor": metadata[FACTOR_KEY],
-                    "stale_distribution_rebased_to_active_total": "true",
-                },
-            )
-        )
+        out.append(_take_parent_period(spec, parent, keys))
     return out
 
 
@@ -2380,20 +2413,23 @@ def _population_specs(
         )
         parent = shared[0]
         specs.append(
-            replace(
-                parent,
-                source=(
-                    "US Census Bureau Vintage 2024 population estimates (PEP), "
-                    "state: the sum of its age rows"
+            made(
+                replace(
+                    parent,
+                    source=(
+                        "US Census Bureau Vintage 2024 population estimates (PEP), "
+                        "state: the sum of its age rows"
+                    ),
+                    metadata={
+                        **dict(parent.metadata),
+                        "state_fips": state,
+                        "target_role": POPULATION_TOTAL_ROLE,
+                        "source_period": block.total.source_period,
+                        "pep_age_rows": str(block.total.age_rows),
+                        "new_state_target": "true",
+                    },
                 ),
-                metadata={
-                    **dict(parent.metadata),
-                    "state_fips": state,
-                    "target_role": POPULATION_TOTAL_ROLE,
-                    "source_period": block.total.source_period,
-                    "pep_age_rows": str(block.total.age_rows),
-                    "new_state_target": "true",
-                },
+                source_value=block.total.total,
             )
         )
         for code, spec, position in zip(
@@ -2401,18 +2437,24 @@ def _population_specs(
         ):
             outcome = outcomes[position]
             specs.append(
-                replace(
-                    spec,
-                    source=(
-                        "US Census Bureau 2020 PUMA ladder district share of the "
-                        "state's Vintage 2024 population estimate"
+                made(
+                    replace(
+                        spec,
+                        source=(
+                            "US Census Bureau 2020 PUMA ladder district share of "
+                            "the state's Vintage 2024 population estimate"
+                        ),
+                        metadata={
+                            **dict(spec.metadata),
+                            "state_fips": state,
+                            "congressional_district_geoid": f"{code:04d}",
+                            **share_keys(
+                                tier.ladder.districts[code], outcome, parent.name
+                            ),
+                        },
                     ),
-                    metadata={
-                        **dict(spec.metadata),
-                        "state_fips": state,
-                        "congressional_district_geoid": f"{code:04d}",
-                        **share_keys(tier.ladder.districts[code], outcome, parent.name),
-                    },
+                    source_value=tier.ladder.districts[code],
+                    adjustments=(_operator_rescale(outcome, parent.name),),
                 )
             )
         county_sum = None
@@ -2421,24 +2463,30 @@ def _population_specs(
             outcome = outcome_of(position, name, parent.name)
             county = f"{code:05d}"
             specs.append(
-                TargetSpec(
-                    name=name,
-                    measure=name,
-                    entity=declaration.entity,
-                    value=outcome.value,
-                    period=block.total.period,
-                    source=(
-                        "US Census Bureau 2020 PUMA ladder county share of the "
-                        "state's Vintage 2024 population estimate"
+                made(
+                    TargetSpec(
+                        name=name,
+                        measure=name,
+                        entity=declaration.entity,
+                        value=outcome.value,
+                        period=block.total.period,
+                        source=(
+                            "US Census Bureau 2020 PUMA ladder county share of the "
+                            "state's Vintage 2024 population estimate"
+                        ),
+                        family=POPULATION_FAMILY,
+                        metadata={
+                            "geography_level": county_level,
+                            "county_fips": county,
+                            "state_fips": state,
+                            **share_keys(
+                                tier.ladder.counties[code], outcome, parent.name
+                            ),
+                        },
+                        hierarchy=county_hierarchy(name, county),
                     ),
-                    family=POPULATION_FAMILY,
-                    metadata={
-                        "geography_level": county_level,
-                        "county_fips": county,
-                        "state_fips": state,
-                        **share_keys(tier.ladder.counties[code], outcome, parent.name),
-                    },
-                    hierarchy=county_hierarchy(name, county),
+                    source_value=tier.ladder.counties[code],
+                    adjustments=(_operator_rescale(outcome, parent.name),),
                 )
             )
         if block.counties:
@@ -3023,18 +3071,22 @@ def _county_soi_specs(
                 ),
             }
             out.append(
-                replace(
-                    parent,
-                    name=name,
-                    measure=name,
-                    value=outcome.value,
-                    se=None,
-                    metadata=metadata,
-                    hierarchy=county_hierarchy(name, county, parent=parent),
-                    source=(
-                        f"{parent.source}; IRS SOI county {block.period} "
-                        "within-state shares"
+                made(
+                    replace(
+                        parent,
+                        name=name,
+                        measure=name,
+                        value=outcome.value,
+                        se=None,
+                        metadata=metadata,
+                        hierarchy=county_hierarchy(name, county, parent=parent),
+                        source=(
+                            f"{parent.source}; IRS SOI county {block.period} "
+                            "within-state shares"
+                        ),
                     ),
+                    source_value=raw,
+                    adjustments=(_operator_rescale(outcome, parent.name),),
                 )
             )
         receipts.append(
@@ -3098,23 +3150,26 @@ def _county_household_specs(
     for block in tier.households:
         block_outcomes = [outcomes[position] for position in block.positions]
         specs.append(
-            TargetSpec(
-                name=block.parent_name,
-                entity="household",
-                measure=block.parent_name,
-                value=block.total,
-                period=tier.period,
-                source=source,
-                family=ACS_HOUSEHOLDS_FAMILY,
-                metadata={
-                    "geography_level": "state",
-                    "state_fips": f"{block.state:02d}",
-                    "source_measure_id": measure,
-                    "acs_state_parent_basis": "sum of county estimates",
-                    "household_universe": ACS_HOUSEHOLD_UNIVERSE,
-                    "new_state_target": "true",
-                },
-                hierarchy=block.parent_hierarchy,
+            made(
+                TargetSpec(
+                    name=block.parent_name,
+                    entity="household",
+                    measure=block.parent_name,
+                    value=block.total,
+                    period=tier.period,
+                    source=source,
+                    family=ACS_HOUSEHOLDS_FAMILY,
+                    metadata={
+                        "geography_level": "state",
+                        "state_fips": f"{block.state:02d}",
+                        "source_measure_id": measure,
+                        "acs_state_parent_basis": "sum of county estimates",
+                        "household_universe": ACS_HOUSEHOLD_UNIVERSE,
+                        "new_state_target": "true",
+                    },
+                    hierarchy=block.parent_hierarchy,
+                ),
+                source_value=block.total,
             )
         )
         for code, outcome in zip(block.codes, block_outcomes, strict=True):
@@ -3144,17 +3199,21 @@ def _county_household_specs(
             if moe is not None:
                 metadata["acs_margin_of_error"] = str(moe)
             specs.append(
-                TargetSpec(
-                    name=name,
-                    entity="household",
-                    measure=name,
-                    value=outcome.value,
-                    period=tier.period,
-                    source=f"US Census Bureau {ACS_TABLES} {measure} "
-                    "(households), county share of the state sum",
-                    family=ACS_HOUSEHOLDS_FAMILY,
-                    metadata=metadata,
-                    hierarchy=_acs_hierarchy(name, ACS_SOURCE_NAME, county=county),
+                made(
+                    TargetSpec(
+                        name=name,
+                        entity="household",
+                        measure=name,
+                        value=outcome.value,
+                        period=tier.period,
+                        source=f"US Census Bureau {ACS_TABLES} {measure} "
+                        "(households), county share of the state sum",
+                        family=ACS_HOUSEHOLDS_FAMILY,
+                        metadata=metadata,
+                        hierarchy=_acs_hierarchy(name, ACS_SOURCE_NAME, county=county),
+                    ),
+                    source_value=estimate,
+                    adjustments=(_operator_rescale(outcome, block.parent_name),),
                 )
             )
         receipts.append(

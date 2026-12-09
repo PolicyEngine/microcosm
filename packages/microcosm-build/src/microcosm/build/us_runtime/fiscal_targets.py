@@ -37,6 +37,15 @@ from microcosm.build.ledger_targets import (
     constraint_bound_shadowing_dimensions,
     hierarchy_seed_from_catalog,
 )
+from microcosm.build.target_adjustments import (
+    PublishedTotal,
+    Rescale,
+    SumOfRows,
+    adjust,
+    as_adjusted,
+    saved,
+    with_period,
+)
 from microcosm.build.us_runtime.congressional_district_vintage import (
     congressional_district_plan_prefix_of_id,
     prepare_congressional_district_vintage_crosswalk,
@@ -511,6 +520,11 @@ def compile_us_fiscal_target_registry(
         registry = apply_fsa_student_loan_plan(
             registry, student_loan_plan, target_period=target_period
         )
+    # From here to the end of the compile each target holds its source value
+    # and its rescales (review of microcosm#1791, step 3): a pass changes a
+    # value only by a typed rescale, and a row takes one control. The FSA
+    # plan's values are the sources of its rows.
+    registry = _with_typed_adjustments(registry)
     registry = _uprate_cross_period_eitc_decompositions(registry)
     registry = _with_derived_chip_enrollment_targets(registry)
     registry = _without_m_chip_state_chip_enrollment_targets(registry)
@@ -519,6 +533,9 @@ def compile_us_fiscal_target_registry(
         materialized_facts,
         target_period=target_period,
     )
+    # The derived CHIP and APTC rows are new targets: their values are their
+    # sources.
+    registry = _with_typed_adjustments(registry)
     if supersede_stale_soi_ptc_with_cms_aca:
         registry = _without_stale_soi_ptc_targets_superseded_by_cms_aca(registry)
     # One call reconciles the SOI country, state and district rows, and the
@@ -575,7 +592,17 @@ def compile_us_fiscal_target_registry(
     # aging), and so does a block of the population tier.
     _require_soi_blocks_close(specs)
     _require_population_blocks_close(specs)
-    return TargetRegistry(specs, country=registry.country)
+    # The saved targets: the metadata that records each rescale is already in
+    # place, so the saved registry has the bytes it had before the types.
+    return TargetRegistry([saved(spec) for spec in specs], country=registry.country)
+
+
+def _with_typed_adjustments(registry: TargetRegistry) -> TargetRegistry:
+    """Give each plain target a typed record, with its value as its source."""
+
+    return TargetRegistry(
+        [as_adjusted(spec) for spec in registry.specs], country=registry.country
+    )
 
 
 def _require_soi_blocks_close(specs: Sequence[TargetSpec]) -> None:
@@ -1991,10 +2018,11 @@ def _uprate_cross_period_eitc_decompositions(
 
     target_totals = _eitc_active_totals(registry)
     target_agi_totals = _eitc_active_agi_totals(registry)
-    source_totals = _eitc_source_decomposition_totals(registry)
+    decomposition_totals = _eitc_source_decomposition_totals(registry)
+    fallback_totals = _eitc_source_total_fallbacks(registry)
     source_totals = {
-        **_eitc_source_total_fallbacks(registry),
-        **source_totals,
+        **{key: total.value for key, total in fallback_totals.items()},
+        **decomposition_totals,
     }
     specs: list[TargetSpec] = []
     for spec in registry.specs:
@@ -2017,8 +2045,7 @@ def _uprate_cross_period_eitc_decompositions(
             )
             if source_total not in (None, 0):
                 factor = agi_uprating_group.value / source_total
-                metadata = {
-                    **dict(spec.metadata),
+                record = {
                     "uprating_index": _eitc_agi_uprating_index(kind),
                     "uprating_from_period": source_period,
                     "uprating_to_period": str(spec.period),
@@ -2030,18 +2057,31 @@ def _uprate_cross_period_eitc_decompositions(
                     "uprating_factor": _format_float(factor),
                 }
                 if len(agi_uprating_group.source_record_ids) == 1:
-                    metadata["uprating_index_source_record_id"] = (
+                    record["uprating_index_source_record_id"] = (
                         agi_uprating_group.source_record_ids[0]
                     )
                 else:
-                    metadata["uprating_index_source_record_ids"] = ",".join(
+                    record["uprating_index_source_record_ids"] = ",".join(
                         agi_uprating_group.source_record_ids
                     )
                 specs.append(
-                    replace(
+                    adjust(
                         spec,
-                        value=spec.value * factor,
-                        metadata=metadata,
+                        Rescale(
+                            rule=record["uprating_index"],
+                            factor=factor,
+                            control=",".join(agi_uprating_group.source_record_ids),
+                            denominator=SumOfRows(
+                                source=(
+                                    f"{kind} decomposition {source_period} AGI "
+                                    f"[{_format_bound(agi_uprating_group.lower)}, "
+                                    f"{_format_bound(agi_uprating_group.upper)})"
+                                ),
+                                value=source_total,
+                            ),
+                            to_period=record["uprating_to_period"],
+                        ),
+                        record=record,
                     )
                 )
                 continue
@@ -2051,15 +2091,28 @@ def _uprate_cross_period_eitc_decompositions(
         if target_total is None or source_total in (None, 0):
             continue
         factor = target_total.value / source_total
+        fallback = fallback_totals.get((kind, source_period))
         specs.append(
-            replace(
+            adjust(
                 spec,
-                value=spec.value * factor,
-                metadata={
-                    **dict(spec.metadata),
+                Rescale(
+                    rule=_eitc_uprating_index(kind),
+                    factor=factor,
+                    control=target_total.source_record_id,
+                    denominator=(
+                        SumOfRows(
+                            source=f"{kind} decomposition {source_period}",
+                            value=source_total,
+                        )
+                        if (kind, source_period) in decomposition_totals
+                        else PublishedTotal(fallback.name, fallback.value)
+                    ),
+                    # Value lands at the CONTROL's period; aging owns the rest.
+                    to_period=target_total.source_period,
+                ),
+                record={
                     "uprating_index": _eitc_uprating_index(kind),
                     "uprating_from_period": source_period,
-                    # Value lands at the CONTROL's period; aging owns the rest.
                     "uprating_to_period": target_total.source_period,
                     "uprating_index_source_period": target_total.source_period,
                     "uprating_index_source_record_id": target_total.source_record_id,
@@ -2466,19 +2519,14 @@ def _nest_soi_levels(
         control_spec, own_spec = specs[plan.control], specs[plan.own_total]
         for index in (*plan.states, *plan.parts):
             spec = nested[index]
-            nested[index] = replace(
+            keys = _national_rebase_keys(
+                plan,
                 spec,
-                metadata={
-                    **dict(spec.metadata),
-                    **_national_rebase_keys(
-                        plan,
-                        spec,
-                        float(spec.metadata[FACTOR_KEY]),
-                        control_spec,
-                        own_spec,
-                    ),
-                },
+                float(spec.metadata[FACTOR_KEY]),
+                control_spec,
+                own_spec,
             )
+            nested[index] = with_period(spec, keys["uprating_to_period"], record=keys)
         if not plan.states and not plan.parts:
             # With no other row of the own file, the pair's factor is the same
             # ratio, the control over the own total.
@@ -2704,17 +2752,6 @@ def _plan_national_soi_pair(
             "another."
         )
     own_spec = specs[own[0]]
-    rebased = [
-        specs[index].name
-        for index in lower
-        if "uprating_factor" in specs[index].metadata
-    ]
-    if rebased:
-        raise ValueError(
-            f"{len(rebased)} row(s) of SOI measure {measure!r} "
-            f"are already rebased by another rule, e.g. {rebased[0]}; a row "
-            "takes one control."
-        )
     sides = [specs[index] for index in (*lower, own[0], control[0])]
     quantities = {_soi_pair_quantity(side) for side in sides}
     if len(quantities) != 1:
@@ -3315,8 +3352,10 @@ def _eitc_source_decomposition_totals(
 
 def _eitc_source_total_fallbacks(
     registry: TargetRegistry,
-) -> dict[tuple[str, str], float]:
-    totals: dict[tuple[str, str], float] = {}
+) -> dict[tuple[str, str], TargetSpec]:
+    """The published all-return EITC total of each kind and source period."""
+
+    totals: dict[tuple[str, str], TargetSpec] = {}
     for spec in registry.specs:
         kind = _eitc_total_kind(spec)
         if kind is None:
@@ -3324,7 +3363,7 @@ def _eitc_source_total_fallbacks(
         if spec.metadata.get("target_role") not in _eitc_total_roles(kind):
             continue
         source_period = spec.metadata.get("source_period", "")
-        totals[(kind, source_period)] = spec.value
+        totals[(kind, source_period)] = spec
     return totals
 
 
