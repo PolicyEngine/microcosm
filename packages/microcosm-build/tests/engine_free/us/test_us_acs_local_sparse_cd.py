@@ -3,7 +3,8 @@
 The central test is a differential: the fake-engine fixture is materialized
 once the old way (every target a dense float32 household column, compiled by
 the calibrate kernel from frame columns) and once through the sparse path
-(chunked carrier split -> CSR checkpoint -> callable rows). Both must give
+(chunked engine pass, district rows split from their state parents -> CSR
+checkpoint -> callable rows). Both must give
 the kernel the identical constraint matrix and the identical calibrated
 weights. The dense construction lives only here.
 """
@@ -13,7 +14,7 @@ from __future__ import annotations
 import dataclasses
 import importlib.util
 import json
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -22,6 +23,7 @@ import pandas as pd
 import pytest
 from scipy import sparse
 
+from microcosm.build.cross_grain import PARENT_KEY
 from microcosm.calibrate import TargetRegistry, TargetSpec
 from microcosm.calibrate.matrix import build_constraint_matrix
 from microcosm.calibrate.target import TargetSet
@@ -112,67 +114,86 @@ def _cd_soi(fixtures, name, variable, state, district, **metadata):
     )
 
 
-def _cd_surface_specs(fixtures) -> tuple:
+#: The districts of the fixture households, with their states.
+_FIXTURE_DISTRICTS = (
+    ("06", "0601"),
+    ("06", "0602"),
+    ("36", "3601"),
+    ("36", "3602"),
+    ("24", "2401"),
+)
+#: The concepts of the district rows: an amount, a count, an AGI band, a
+#: filing-status slice, an itemizer slice and the positive-EITC domain, so
+#: every mask the SOI slice builds is exercised.
+_DISTRICT_CONCEPTS = (
+    ("agi", "adjusted_gross_income", {}),
+    ("returns", "count", {}),
+    (
+        "agi_band_count",
+        "count",
+        {"agi_lower_bound": "-100", "agi_upper_bound": "900"},
+    ),
+    (
+        "joint_wages",
+        "employment_income",
+        {"filing_status": "Married Filing Jointly/Surviving Spouse"},
+    ),
+    ("itemized", "itemized_taxable_income_deductions", {"itemized_only": "true"}),
+    (
+        "eitc_returns",
+        "count",
+        {"ledger_domain": ("individual_income_tax_returns_with_earned_income_credit")},
+    ),
+)
+#: District rows of the surface: every concept in each fixture district,
+#: and the AGI row of Texas district 4801, where no household lives.
+_DISTRICT_ROWS = 5 * len(_DISTRICT_CONCEPTS) + 1
+#: Their state parents: every concept in each fixture state, and Texas AGI.
+_PARENTS = 3 * len(_DISTRICT_CONCEPTS) + 1
+
+
+def _district_surface(fixtures, *, parented: bool) -> tuple:
     """The fixture's targets plus district SOI rows of several concepts.
 
     The fixture households sit in districts 0601 and 0602 (CA), 3601 and
-    3602 (NY) and 2401 (MD). The concepts cover an amount, a count, an AGI
-    band, a filing-status slice, an itemizer slice and the positive-EITC
-    domain, so every mask the SOI slice builds is exercised.
+    3602 (NY) and 2401 (MD). District 4801 (TX) has no household, so its row
+    is an empty CSR row. With ``parented``, each district row names a state
+    row of its concept (``cross_grain_parent``), which is a target too, as the
+    compile nests every district row (microcosm#1760). Without, the district
+    rows name no parent.
     """
 
     rows = []
-    for state, district in (
-        ("06", "0601"),
-        ("06", "0602"),
-        ("36", "3601"),
-        ("36", "3602"),
-        ("24", "2401"),
-    ):
-        rows += [
-            _cd_soi(
-                fixtures, f"cd_{district}_agi", "adjusted_gross_income", state, district
-            ),
-            _cd_soi(fixtures, f"cd_{district}_returns", "count", state, district),
-            _cd_soi(
-                fixtures,
-                f"cd_{district}_agi_band_count",
-                "count",
-                state,
-                district,
-                agi_lower_bound="-100",
-                agi_upper_bound="900",
-            ),
-            _cd_soi(
-                fixtures,
-                f"cd_{district}_joint_wages",
-                "employment_income",
-                state,
-                district,
-                filing_status="Married Filing Jointly/Surviving Spouse",
-            ),
-            _cd_soi(
-                fixtures,
-                f"cd_{district}_itemized",
-                "itemized_taxable_income_deductions",
-                state,
-                district,
-                itemized_only="true",
-            ),
-            _cd_soi(
-                fixtures,
-                f"cd_{district}_eitc_returns",
-                "count",
-                state,
-                district,
-                ledger_domain=(
-                    "individual_income_tax_returns_with_earned_income_credit"
-                ),
-            ),
-        ]
-    # A district row of a state no household lives in: an empty CSR row.
-    rows.append(_cd_soi(fixtures, "cd_4801_agi", "adjusted_gross_income", "48", "4801"))
-    return tuple(fixtures._TARGETS) + tuple(rows)
+    parents = {}
+    for state, district in (*_FIXTURE_DISTRICTS, ("48", "4801")):
+        concepts = _DISTRICT_CONCEPTS[:1] if state == "48" else _DISTRICT_CONCEPTS
+        for suffix, variable, metadata in concepts:
+            parent = f"state_{state}_{suffix}"
+            parents.setdefault(
+                parent, fixtures._soi(parent, variable, state_fips=state, **metadata)
+            )
+            rows.append(
+                _cd_soi(
+                    fixtures,
+                    f"cd_{district}_{suffix}",
+                    variable,
+                    state,
+                    district,
+                    **metadata,
+                    **({PARENT_KEY: parent} if parented else {}),
+                )
+            )
+    return (*fixtures._TARGETS, *rows, *(parents.values() if parented else ()))
+
+
+def _cd_surface_specs(fixtures) -> tuple:
+    """The production shape: every district row under a declared state parent.
+
+    The fixture's own ``cd_0601_wages`` names no parent and no state, so it
+    is materialized directly.
+    """
+
+    return _district_surface(fixtures, parented=True)
 
 
 def _identity(digests: dict, *, households: int) -> dict:
@@ -261,6 +282,25 @@ def _sparse_records(module, materialized, fraction=0.0):
     return records
 
 
+def _assert_equals_the_dense_columns(materialized, fixtures, release, specs) -> None:
+    """The materialized CSR rows are the dense float32 columns, zeros removed."""
+
+    dense_frame, _dense_targets, dense_specs = _dense_reference(
+        fixtures, release, specs
+    )
+    assert [spec.name for spec in materialized.compiled_specs] == [
+        spec.name for spec in dense_specs
+    ]
+    assert materialized.matrix.data.dtype == np.float32
+    dense_matrix = np.column_stack(
+        [
+            dense_frame.table("household")[f"m{index:04d}"].to_numpy()
+            for index in range(len(dense_specs))
+        ]
+    ).T
+    np.testing.assert_array_equal(materialized.matrix.toarray(), dense_matrix)
+
+
 def _assert_same_problem(dense_problem, sparse_problem) -> None:
     assert dense_problem.names == sparse_problem.names
     assert dense_problem.matrix.shape == sparse_problem.matrix.shape
@@ -288,24 +328,15 @@ def test_sparse_materialization_equals_the_dense_columns_row_for_row(
     materialized = _materialize(
         module, fixtures, release, monkeypatch, tmp_path, specs, hh_chunk
     )
-    dense_frame, dense_targets, dense_specs = _dense_reference(fixtures, release, specs)
-    assert [spec.name for spec in materialized.compiled_specs] == [
-        spec.name for spec in dense_specs
-    ]
-    assert materialized.matrix.data.dtype == np.float32
-    dense_matrix = np.column_stack(
-        [
-            dense_frame.table("household")[f"m{index:04d}"].to_numpy()
-            for index in range(len(dense_specs))
-        ]
-    ).T
-    np.testing.assert_array_equal(materialized.matrix.toarray(), dense_matrix)
-    # The district rows came from carriers, and the first chunk proved one
-    # per carrier equal to its direct materialization.
-    check = materialized.carrier_check
-    assert check["district_rows"] == 32
+    _assert_equals_the_dense_columns(materialized, fixtures, release, specs)
+    # The district rows were split from their parents, and the first chunk
+    # proved one row of each concept equal to its direct materialization.
+    check = materialized.district_split_check
+    assert check["district_rows"] == check["district_rows_split"] == _DISTRICT_ROWS
+    assert check["parents"] == _PARENTS
+    assert check["district_rows_materialized_directly"] == 1
     assert check["all_equal"] is True
-    assert check["checked_district_rows"] == check["carriers"] >= 6
+    assert check["checked_district_rows"] == len(_DISTRICT_CONCEPTS)
 
 
 @requires_pytables
@@ -315,8 +346,9 @@ def test_dense_and_sparse_paths_give_identical_problems_and_weights(
     """The differential test of the sparse rewrite, end to end.
 
     Dense: float32 household columns compiled by the kernel from frame
-    columns (the pre-sparse checkpoint). Sparse: the carrier-split CSR,
-    written to and read back from the checkpoint, compiled by the kernel
+    columns (the pre-sparse checkpoint). Sparse: the CSR whose district rows
+    are split from their state parents, written to and read back from the
+    checkpoint, compiled by the kernel
     from callable rows. Same constraint values, same calibrated weights.
     """
 
@@ -378,45 +410,77 @@ def test_dense_and_sparse_paths_give_identical_problems_and_weights(
     _assert_same_problem(dense_result.problem, sparse_result.problem)
 
 
-def test_carriers_drop_the_district_hierarchy() -> None:
-    """A carrier is renamed, so it cannot keep a hierarchy naming its row."""
+def test_district_rows_under_a_parent_need_no_engine_column() -> None:
+    """A district row that names a declared state parent is that parent's row
+    on its district's households; a district row that names none is
+    materialized as any other target."""
 
     module = _load_tool_module()
     fixtures = _load_fixtures()
-    plan = module.cd_surface.plan_carriers(_cd_surface_specs(fixtures))
-    carriers = [
-        spec
-        for spec in plan.engine_specs
-        if spec.name.startswith(module.cd_surface.CARRIER_PREFIX)
+    specs = _cd_surface_specs(fixtures)
+    plan = module.cd_surface.plan_district_split(specs)
+    split = {
+        plan.declared[index].name: (plan.declared[parent].name, district)
+        for index, parent, district in plan.children
+    }
+    engine = {spec.name for spec in plan.engine_specs}
+    assert len(split) == _DISTRICT_ROWS
+    assert split["cd_0602_itemized"] == ("state_06_itemized", 602)
+    assert split["cd_4801_agi"] == ("state_48_agi", 4801)
+    assert not set(split) & engine
+    assert {"state_06_itemized", "state_48_agi", "cd_0601_wages"} <= engine
+    assert len(engine) + len(split) == len(specs)
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({PARENT_KEY: "state_06_unbound"}, "not a target of this run"),
+        ({PARENT_KEY: "cd_0602_agi"}, "which is not a state row"),
+        (
+            {"congressional_district_geoid": "3601"},
+            r"\(district 3601\) is not in the state of its parent state_06_agi",
+        ),
+    ],
+    ids=[
+        "parent-not-a-target",
+        "parent-is-a-district-row",
+        "district-outside-the-parents-state",
+    ],
+)
+def test_a_district_row_the_split_cannot_serve_is_refused_before_the_engine(
+    change, message
+) -> None:
+    module = _load_tool_module()
+    fixtures = _load_fixtures()
+    specs = [
+        dataclasses.replace(spec, metadata={**spec.metadata, **change})
+        if spec.name == "cd_0601_agi"
+        else spec
+        for spec in _cd_surface_specs(fixtures)
     ]
-    assert len(carriers) == len(set(plan.carrier_of.values())) >= 6
-    assert all(carrier.hierarchy is None for carrier in carriers)
-    assert all(
-        spec.hierarchy is not None
-        for spec in plan.declared
-        if module.cd_surface.is_cd_soi_spec(spec) and spec.name != "cd_0601_wages"
-    )
+    with pytest.raises(ValueError, match=message):
+        module.cd_surface.plan_district_split(specs)
 
 
-def test_a_stored_district_row_that_disagrees_with_its_direct_row_is_refused(
+def test_a_split_district_row_that_disagrees_with_its_direct_row_is_refused(
     monkeypatch, tmp_path
 ) -> None:
-    """The first-chunk check compares the rows the assembler stored."""
+    """The first-chunk check compares the rows split from the parents."""
 
     module = _load_tool_module()
     import build_us_fiscal_refresh_release as release
 
     fixtures = _load_fixtures()
-    assembler = module.cd_surface.SparseTargetAssembler
-    real_add_masked = assembler.add_masked
+    real_split = module.cd_surface.split_district_rows
 
-    def corrupting_add_masked(self, row, low, carrier, positions, *, name):
-        corrupted = np.asarray(carrier, dtype=np.float64).copy()
-        corrupted[positions] += 1.0
-        return real_add_masked(self, row, low, corrupted, positions, name=name)
+    def corrupting_split(*args, **kwargs):
+        rows = real_split(*args, **kwargs)
+        rows.data = rows.data + np.float32(1.0)
+        return rows
 
-    monkeypatch.setattr(assembler, "add_masked", corrupting_add_masked)
-    with pytest.raises(RuntimeError, match="carrier split is not exact"):
+    monkeypatch.setattr(module.cd_surface, "split_district_rows", corrupting_split)
+    with pytest.raises(RuntimeError, match="the split is not exact"):
         _materialize(
             module,
             fixtures,
@@ -428,34 +492,12 @@ def test_a_stored_district_row_that_disagrees_with_its_direct_row_is_refused(
         )
 
 
-def _parented_surface_specs(fixtures) -> tuple:
-    """The district surface with each state's AGI block under a state row."""
-
-    parents = {
-        state: fixtures._soi(
-            f"state_{state}_agi", "adjusted_gross_income", state_fips=state
-        )
-        for state in ("06", "36", "24")
-    }
-    specs = []
-    for spec in _cd_surface_specs(fixtures):
-        state = spec.metadata.get("state_fips")
-        if spec.name.endswith("_agi") and state in parents:
-            spec = dataclasses.replace(
-                spec,
-                metadata={
-                    **spec.metadata,
-                    "cross_grain_parent": parents[state].name,
-                },
-            )
-        specs.append(spec)
-    return (*specs, *parents.values())
-
-
-def test_every_chunk_rebuilds_each_state_parent_from_its_district_rows(
-    monkeypatch, tmp_path
+@pytest.mark.parametrize("hh_chunk", [1, 2, 5])
+def test_the_district_rows_of_each_parent_rebuild_it_bit_for_bit(
+    monkeypatch, tmp_path, hh_chunk
 ) -> None:
-    """The per-chunk check runs on every chunk and covers real households."""
+    """Laid side by side, a parent's district rows are its stored row: each of
+    its households in exactly one of them, with the parent's float32 value."""
 
     module = _load_tool_module()
     import build_us_fiscal_refresh_release as release
@@ -467,104 +509,65 @@ def test_every_chunk_rebuilds_each_state_parent_from_its_district_rows(
         release,
         monkeypatch,
         tmp_path,
-        _parented_surface_specs(fixtures),
-        hh_chunk=2,
+        _cd_surface_specs(fixtures),
+        hh_chunk,
     )
-    # Three chunks, three state parents each; every household carries AGI.
-    assert materialized.carrier_check["parent_blocks_checked"] == 9
-    assert materialized.carrier_check["parent_block_nonzero_households"] >= 4
+    row_of = {spec.name: row for row, spec in enumerate(materialized.compiled_specs)}
+    blocks = defaultdict(list)
+    for spec in materialized.compiled_specs:
+        if PARENT_KEY in spec.metadata:
+            blocks[spec.metadata[PARENT_KEY]].append(row_of[spec.name])
+    assert len(blocks) == _PARENTS
+    matrix = materialized.matrix.toarray()
+    nonzero = 0
+    for parent, rows in blocks.items():
+        stacked = matrix[rows]
+        assert ((stacked != 0).sum(axis=0) <= 1).all(), parent
+        np.testing.assert_array_equal(
+            stacked.sum(axis=0, dtype=np.float32), matrix[row_of[parent]]
+        )
+        nonzero += int(np.count_nonzero(matrix[row_of[parent]]))
+    assert nonzero >= 4
 
 
-def test_households_outside_their_states_block_are_named(monkeypatch, tmp_path) -> None:
-    """A household whose district is in no row of its state's block."""
+@pytest.mark.parametrize("hh_chunk", [5, 2])
+def test_households_outside_their_states_block_are_named(
+    monkeypatch, tmp_path, hh_chunk
+) -> None:
+    """A household whose district is in no row of its state's block, in the
+    first chunk or in a later one (in chunks of two, household 3 is in the
+    second)."""
 
     module = _load_tool_module()
     import build_us_fiscal_refresh_release as release
 
     fixtures = _load_fixtures()
-    specs = [
-        spec for spec in _parented_surface_specs(fixtures) if spec.name != "cd_0602_agi"
-    ]
+    specs = [spec for spec in _cd_surface_specs(fixtures) if spec.name != "cd_0602_agi"]
     # Household 3 is the CA household in district 0602, whose row is missing.
     with pytest.raises(RuntimeError, match=r"household_id \[3\]\) carry state_06_agi"):
         _materialize(
-            module, fixtures, release, monkeypatch, tmp_path, specs, hh_chunk=5
+            module, fixtures, release, monkeypatch, tmp_path, specs, hh_chunk=hh_chunk
         )
 
 
-def test_a_later_chunk_that_breaks_a_parent_is_refused(monkeypatch, tmp_path) -> None:
-    """Corruption past the first chunk escapes the row check, not this one."""
-
-    module = _load_tool_module()
-    import build_us_fiscal_refresh_release as release
-
-    fixtures = _load_fixtures()
-    assembler = module.cd_surface.SparseTargetAssembler
-    real_add_masked = assembler.add_masked
-
-    def corrupting_later_chunks(self, row, low, carrier, positions, *, name):
-        corrupted = np.asarray(carrier, dtype=np.float64).copy()
-        if low > 0:
-            corrupted[positions] += 1.0
-        return real_add_masked(self, row, low, corrupted, positions, name=name)
-
-    monkeypatch.setattr(assembler, "add_masked", corrupting_later_chunks)
-    with pytest.raises(RuntimeError, match="do not rebuild its directly"):
-        _materialize(
-            module,
-            fixtures,
-            release,
-            monkeypatch,
-            tmp_path,
-            _parented_surface_specs(fixtures),
-            hh_chunk=2,
-        )
-
-
-def _unparented_surface_specs(fixtures) -> tuple:
-    """Another mode's shape: district rows name no parent, and state rows of
-    the same concept sit beside them (as the district file's totals do)."""
-
-    states = tuple(
-        fixtures._soi(f"state_{state}_agi", "adjusted_gross_income", state_fips=state)
-        for state in ("06", "36")
-    )
-    return (*_cd_surface_specs(fixtures), *states)
-
-
-def test_other_modes_check_each_district_row_against_a_same_concept_state_row(
+def test_district_rows_that_name_no_parent_are_materialized_directly(
     monkeypatch, tmp_path
 ) -> None:
     module = _load_tool_module()
     import build_us_fiscal_refresh_release as release
 
     fixtures = _load_fixtures()
-    specs = _unparented_surface_specs(fixtures)
+    specs = _district_surface(fixtures, parented=False)
     materialized = _materialize(
         module, fixtures, release, monkeypatch, tmp_path, specs, hh_chunk=2
     )
-    check = materialized.carrier_check
-    # The four CA and NY AGI district rows, in each of three chunks.
-    assert check["fallback_rows_checked"] == 4 * 3
-    assert check["fallback_row_nonzero_households"] >= 4
-    assert check["parent_blocks_checked"] == 0
-    # Every other district row has no same-concept state row to check against.
-    assert check["rows_without_parent_check"] == check["district_rows"] - 4
-
-    assembler = module.cd_surface.SparseTargetAssembler
-    real_add_masked = assembler.add_masked
-
-    def corrupting_later_chunks(self, row, low, carrier, positions, *, name):
-        corrupted = np.asarray(carrier, dtype=np.float64).copy()
-        if low > 0:
-            corrupted[positions] += 1.0
-        return real_add_masked(self, row, low, corrupted, positions, name=name)
-
-    monkeypatch.setattr(assembler, "add_masked", corrupting_later_chunks)
-    with pytest.raises(RuntimeError, match="differs from its same-concept state"):
-        _materialize(
-            module, fixtures, release, monkeypatch, tmp_path, specs, hh_chunk=2
-        )
+    _assert_equals_the_dense_columns(materialized, fixtures, release, specs)
+    assert materialized.district_split_check == {
+        "district_rows": 0,
+        "district_rows_materialized_directly": _DISTRICT_ROWS + 1,
+        "district_rows_split": 0,
+        "parents": 0,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -581,7 +584,12 @@ _COPIED_HOUSEHOLDS = 5 * _COPIES
 _MOVED_HOUSEHOLD_ID = _ID_STRIDE * 4 + 1
 #: Declared rows that hold no value in the reference: no household lives in
 #: Texas, and no Maryland tax unit of the fixture files jointly with wages.
-_EMPTY_ROWS = {"cd_4801_agi", "cd_2401_joint_wages"}
+_EMPTY_ROWS = {
+    "cd_4801_agi",
+    "state_48_agi",
+    "cd_2401_joint_wages",
+    "state_24_joint_wages",
+}
 #: A target whose engine variable the fake engine does not define, so it does
 #: not compile and ``materialize_chunked`` drops its row (``sparse_rows``).
 _UNCOMPILED_TARGET = "unmodelled_benefit_total"
@@ -600,9 +608,8 @@ def _copied_frame(fixtures) -> Frame:
       are not adjacent rows.
     - One copied Maryland household moves to New York district 3601. 3601 then
       has the most households, so chunk 0's direct check of one district row
-      per carrier picks 3601 rows in a one-chunk run (except for the
-      ``cd_0601_wages`` carrier, which has only a 0601 row), but 0601 rows
-      for every carrier in a chunk 0 of at most ten households.
+      of each concept picks 3601 rows in a one-chunk run, but 0601 rows in a
+      chunk 0 of at most ten households.
     """
 
     base = fixtures._nested_frame()
@@ -679,7 +686,7 @@ def _materialize_layout(
 
     ledger = _install_fake_materialization(module, fixtures, release, monkeypatch)
     specs = (
-        *_parented_surface_specs(fixtures),
+        *_cd_surface_specs(fixtures),
         fixtures._variable(_UNCOMPILED_TARGET, base_variable="unmodelled_benefit"),
     )
     materialized = module.materialize_chunked(
@@ -725,10 +732,11 @@ def _compiled_names(materialized) -> list[str]:
 
 
 def _directly_checked_districts(materialized) -> set[str]:
-    """Districts of the rows chunk 0 materialized directly, one per carrier."""
+    """Districts of the rows chunk 0 materialized directly, one per concept."""
 
     return {
-        entry["target"].split("_")[1] for entry in materialized.carrier_check["checked"]
+        entry["target"].split("_")[1]
+        for entry in materialized.district_split_check["checked"]
     }
 
 
@@ -761,11 +769,11 @@ def test_every_chunk_and_batch_size_gives_the_one_chunk_target_matrix(
     type, shape, and the dtype and bytes of ``data``, ``indices`` and
     ``indptr``, so also the same bytes from ``save_target_matrix``.
 
-    The surface holds district SOI rows split from geography-free carriers
-    under state parents, one district row with no state (the split that does
-    not mask by state), and a target that does not compile. Chunk 0 also
-    materializes one district row per carrier directly, and in a layout of
-    several chunks it picks other rows than the reference does.
+    The surface holds district SOI rows split from their state parents, one
+    district row that names no parent and no state (materialized directly),
+    and a target that does not compile. Chunk 0 also materializes one district
+    row of each concept directly, and in a layout of several chunks it picks
+    other rows than the reference does.
 
     This shows that the assembly does not depend on the chunk or batch size.
     The fake engine computes each value from its own record, so it cannot
@@ -812,8 +820,8 @@ def test_every_chunk_and_batch_size_gives_the_one_chunk_target_matrix(
     assert "3601" in _directly_checked_districts(reference)
     if len(chunk_sizes) > 1:
         assert _directly_checked_districts(materialized) == {"0601"}
-    assert materialized.carrier_check["all_equal"] is True
-    assert materialized.carrier_check["parent_blocks_checked"] == 3 * len(chunk_sizes)
+    assert materialized.district_split_check["all_equal"] is True
+    assert materialized.district_split_check["district_rows_split"] == _DISTRICT_ROWS
 
     # No part of the comparison is empty: every household holds a value, every
     # declared row but the two of _EMPTY_ROWS holds one, the uncompiled target
@@ -886,24 +894,6 @@ def test_the_chunk_comparison_reports_a_value_read_from_other_households(
         ),
     ):
         assert_same_surface(reference, chunked, label="three chunks")
-
-
-def test_a_state_cd_row_without_a_compiled_parent_is_refused() -> None:
-    """Otherwise its per-chunk check would silently check nothing."""
-
-    module = _load_tool_module()
-    fixtures = _load_fixtures()
-    # Each district row of the fixture names its parent (``cross_grain_parent``).
-    specs = list(_parented_surface_specs(fixtures))
-    plan = module.cd_surface.plan_carriers(specs)
-    compiled = {spec.name for spec in plan.engine_specs}
-    parents, _unchecked = module.cd_surface.district_row_parents(plan, compiled)
-    index = next(
-        i for i, spec in enumerate(plan.declared) if spec.name == "cd_0601_agi"
-    )
-    assert parents[index] == ("state_06_agi", True)
-    with pytest.raises(ValueError, match="no compiled state parent"):
-        module.cd_surface.district_row_parents(plan, compiled - {"state_06_agi"})
 
 
 def test_district_rows_without_baseline_populations_are_refused() -> None:

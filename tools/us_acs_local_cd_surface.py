@@ -14,11 +14,13 @@ that makes a district-level SOI surface affordable and checkable:
   checks the blocks of a finished surface.
 - **The sparse target matrix** (:class:`SparseTargetAssembler`): one CSR row
   per target over the household weight vector, assembled chunk by chunk.
-  District SOI rows never exist as dense columns: each distinct SOI concept
-  is materialized once without geography (a *carrier* column) and every
-  district row is that carrier restricted to the district's households,
-  which is exactly what the materializer's district mask computes, because a
-  tax unit's geography is its household's.
+  District SOI rows are never materialized: each is its state parent's
+  stored row restricted to the district's households
+  (:func:`split_district_rows`, on the shared
+  ``target_matrix.split_parent_rows``, microcosm#1760). That is exactly what
+  the materializer's district mask computes, because the compile gives a
+  block's rows and their parent one materialization and a tax unit's
+  geography is its household's.
 - **The CD holdout** (:func:`assign_target_roles`): hash-assigned blocks of
   district targets that never reach the calibrator, scored against a naive
   pro-rata baseline (:func:`score_cd_holdout`).
@@ -33,9 +35,9 @@ from __future__ import annotations
 
 import hashlib
 import math
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -46,6 +48,7 @@ from microcosm.build import ladder_population_targets, target_holdouts
 
 # The shared role names; the county module and tests read them from here.
 from microcosm.build.target_holdouts import ROLE_HOLDOUT, ROLE_TRAIN  # noqa: F401
+from microcosm.build.target_matrix import split_parent_rows
 from microcosm.build.us_runtime.local_target_construction import (
     DISTRICT_HOLDOUT,
     us_holdout_pass,
@@ -266,116 +269,111 @@ def is_cd_soi_spec(spec) -> bool:
     )
 
 
-def _without_geography(metadata: Mapping[str, str]) -> dict[str, str]:
-    return {
-        key: value
-        for key, value in metadata.items()
-        if key not in ("state_fips", "congressional_district_geoid")
-    }
+def district_code(spec) -> int:
+    """The code of the district a district row covers, as households carry it."""
+
+    return int(spec.metadata["congressional_district_geoid"])
 
 
 @dataclass(frozen=True)
-class CarrierPlan:
+class DistrictSplitPlan:
     """How declared specs map onto what the engine pass materializes.
 
-    ``engine_specs`` are handed to the materializer: every declared spec
-    that is not a district SOI row, then one carrier per distinct district
-    SOI concept. ``split`` lists, per district SOI row, its declared row
-    index, state (``NO_STATE_MASK`` when the spec carries no ``state_fips``,
-    which the materializer then does not mask on), district and carrier
-    measure.
+    ``engine_specs`` go to the materializer: every declared spec except the
+    district SOI rows that name a state parent (``cross_grain_parent``). Each
+    of those rows is its parent's stored row on the district's households
+    (:func:`split_district_rows`), so it needs no engine column. ``children``
+    lists, for each such row, its declared row index, its parent's declared
+    row index and its district code. A district row that names no parent is
+    an ordinary target, materialized directly (``direct_rows``).
     """
 
     declared: tuple
     engine_specs: tuple
     direct_rows: tuple[tuple[int, str], ...]
-    split: tuple[tuple[int, int, int, str], ...]
-    carrier_of: Mapping[str, str]
+    children: tuple[tuple[int, int, int], ...]
 
     @property
     def n_rows(self) -> int:
         return len(self.declared)
 
 
-CARRIER_PREFIX = "__state_cd_carrier__"
-#: ``split`` state value of a district row whose spec has no ``state_fips``.
-NO_STATE_MASK = -1
+def plan_district_split(specs: Sequence) -> DistrictSplitPlan:
+    """Give each district SOI row that names a state parent its parent's row.
 
-
-def plan_carriers(specs: Sequence) -> CarrierPlan:
-    """Factor district SOI rows into per-concept carriers.
-
-    Each carrier is the first district row of its concept with the state and
-    district keys removed, so it materializes the concept for every
-    household; a district row is the carrier masked to the district's
-    households (``SparseTargetAssembler`` applies the mask).
+    The compile nests every district row in a state parent, and it refuses a
+    block whose parent materializes differently from the block's rows
+    (:func:`microcosm.build.us_runtime.target_nesting.nest_soi_levels`,
+    microcosm#1760). So a district row is its parent's row on the district's
+    households. Refused here, before any engine work: a parent that is not a
+    target of the run, a parent that is not a state row, and a district
+    outside its parent's state.
     """
 
     declared = tuple(specs)
     names = [spec.name for spec in declared]
     if len(set(names)) != len(names):
         raise ValueError("Declared target specs must have unique names.")
+    index_of = {name: index for index, name in enumerate(names)}
     direct_rows: list[tuple[int, str]] = []
-    split: list[tuple[int, int, int, str]] = []
-    carriers: dict[tuple, object] = {}
-    carrier_of: dict[str, str] = {}
+    children: list[tuple[int, int, int]] = []
     for index, spec in enumerate(declared):
-        if not is_cd_soi_spec(spec):
+        if not is_cd_soi_spec(spec) or PARENT_KEY not in spec.metadata:
             direct_rows.append((index, spec.measure))
             continue
-        semantics = soi_materializer_semantics(spec)
-        carrier = carriers.get(semantics)
-        if carrier is None:
-            carrier_name = f"{CARRIER_PREFIX}{len(carriers):05d}"
-            # A carrier is an engine-pass column, never a calibration target:
-            # it drops the hierarchy, whose target id names the district row.
-            carrier = replace(
-                spec,
-                name=carrier_name,
-                measure=carrier_name,
-                metadata=_without_geography(spec.metadata),
-                hierarchy=None,
+        parent_name = spec.metadata[PARENT_KEY]
+        parent_index = index_of.get(parent_name)
+        if parent_index is None:
+            raise ValueError(
+                f"District row {spec.name} names the state parent "
+                f"{parent_name!r}, which is not a target of this run; its "
+                "matrix row is its parent's row on the district's households."
             )
-            carriers[semantics] = carrier
-        district = str(spec.metadata["congressional_district_geoid"])
-        state = spec.metadata.get("state_fips")
-        split.append(
-            (
-                index,
-                NO_STATE_MASK if state is None else int(state),
-                int(district),
-                carrier.measure,
+        parent = declared[parent_index]
+        state = parent.metadata.get("state_fips")
+        if is_cd_soi_spec(parent) or not state:
+            raise ValueError(
+                f"District row {spec.name} names {parent_name!r}, which is not "
+                "a state row."
             )
-        )
-        carrier_of[spec.name] = carrier.measure
-    engine_specs = tuple(spec for spec in declared if not is_cd_soi_spec(spec)) + tuple(
-        carriers.values()
-    )
-    return CarrierPlan(
+        district = district_code(spec)
+        if district // 100 != int(state):
+            raise ValueError(
+                f"District row {spec.name} (district {district}) is not in the "
+                f"state of its parent {parent_name}."
+            )
+        children.append((index, parent_index, district))
+    split = {index for index, _parent, _district in children}
+    return DistrictSplitPlan(
         declared=declared,
-        engine_specs=engine_specs,
+        engine_specs=tuple(
+            spec for index, spec in enumerate(declared) if index not in split
+        ),
         direct_rows=tuple(direct_rows),
-        split=tuple(split),
-        carrier_of=carrier_of,
+        children=tuple(children),
     )
 
 
-def carrier_check_specs(plan: CarrierPlan, district_codes: np.ndarray) -> tuple:
+def district_check_specs(plan: DistrictSplitPlan, district_codes: np.ndarray) -> tuple:
     """District rows the first chunk also materializes directly, as a check.
 
-    One per carrier: the row whose district has the most households in the
-    chunk (ties to the lower row). ``materialize_chunked`` compares each
-    directly materialized row with the row the assembler stored for it and
-    refuses any difference.
+    One for each concept the district rows measure
+    (:func:`soi_materializer_semantics`): the row whose district has the most
+    households in the chunk (ties to the lower row). ``materialize_chunked``
+    compares each with the row split from its parent and refuses any
+    difference. That is the evidence that the engine's district mask is the
+    households' district code, and that the parent measures what its district
+    rows measure.
     """
 
     counts = Counter(int(code) for code in district_codes)
-    best: dict[str, tuple[int, int]] = {}
-    for index, _state, district, carrier in plan.split:
+    best: dict[tuple, tuple[int, int]] = {}
+    for index, _parent, district in plan.children:
+        concept = soi_materializer_semantics(plan.declared[index])
         score = counts.get(district, 0)
-        current = best.get(carrier)
+        current = best.get(concept)
         if current is None or score > current[0]:
-            best[carrier] = (score, index)
+            best[concept] = (score, index)
     return tuple(plan.declared[index] for _score, index in best.values())
 
 
@@ -394,8 +392,13 @@ class SparseTargetAssembler:
         self._cols: list[np.ndarray] = []
         self._data: list[np.ndarray] = []
 
-    def add_column(self, row: int, low: int, values: np.ndarray, *, name: str) -> None:
-        """Add one target's values for households ``low .. low+len(values)``."""
+    def add_column(
+        self, row: int, low: int, values: np.ndarray, *, name: str
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Add one target's values for households ``low .. low+len(values)``.
+
+        Returns the chunk positions and float32 values stored.
+        """
 
         values32 = np.asarray(values, dtype=np.float32)
         if not np.isfinite(values32).all():
@@ -405,39 +408,25 @@ class SparseTargetAssembler:
                 "value(s); refusing to assemble the target matrix."
             )
         nonzero = np.flatnonzero(values32)
-        if not len(nonzero):
-            return
-        self._rows.append(np.full(len(nonzero), row, dtype=np.int32))
-        self._cols.append((nonzero + low).astype(np.int32))
-        self._data.append(values32[nonzero])
-
-    def add_masked(
-        self,
-        row: int,
-        low: int,
-        carrier: np.ndarray,
-        positions: np.ndarray,
-        *,
-        name: str,
-    ) -> tuple[np.ndarray, np.ndarray]:
-        """Add a carrier restricted to chunk ``positions`` (the district's).
-
-        Returns the chunk positions and float32 values actually stored.
-        """
-
-        values32 = np.asarray(carrier[positions], dtype=np.float32)
-        if not np.isfinite(values32).all():
-            raise ValueError(
-                f"Target {name!r} derives non-finite values from its carrier."
-            )
-        keep = values32 != 0
-        stored = (positions[keep], values32[keep])
-        if not keep.any():
-            return stored
-        self._rows.append(np.full(int(keep.sum()), row, dtype=np.int32))
-        self._cols.append((positions[keep] + low).astype(np.int32))
-        self._data.append(values32[keep])
+        stored = (nonzero, values32[nonzero])
+        if len(nonzero):
+            self._rows.append(np.full(len(nonzero), row, dtype=np.int32))
+            self._cols.append((nonzero + low).astype(np.int32))
+            self._data.append(stored[1])
         return stored
+
+    def add_rows(self, rows: sparse.csr_array, at: Sequence[int], low: int) -> None:
+        """Add chunk rows: row ``k`` of ``rows`` is target ``at[k]`` on the
+        households ``low .. low + rows.shape[1]``."""
+
+        if len(at) != rows.shape[0]:
+            raise ValueError(f"{rows.shape[0]} row(s) for {len(at)} target index(es).")
+        coo = sparse.coo_array(rows)
+        if coo.data.dtype != np.float32:
+            raise TypeError("target matrix data must stay float32.")
+        self._rows.append(np.asarray(at, dtype=np.int32)[coo.row])
+        self._cols.append((coo.col + low).astype(np.int32))
+        self._data.append(coo.data)
 
     def extend(self, other_rows: sparse.csr_array, row_offset: int) -> None:
         """Append already-assembled CSR rows at ``row_offset``."""
@@ -474,117 +463,75 @@ class SparseTargetAssembler:
         return matrix
 
 
-def district_positions(district_codes: np.ndarray) -> dict[int, np.ndarray]:
-    """Chunk positions of each district's households, in household order."""
+def stored_rows(
+    stored: Sequence[tuple[np.ndarray, np.ndarray]], n_households: int
+) -> sparse.csr_array:
+    """The CSR rows of what :meth:`SparseTargetAssembler.add_column` stored.
+
+    ``stored`` holds, for each row, the chunk positions and float32 values
+    that ``add_column`` returned.
+    """
+
+    indptr = np.zeros(len(stored) + 1, dtype=np.int64)
+    np.cumsum([len(positions) for positions, _values in stored], out=indptr[1:])
+    indices = np.concatenate(
+        [np.empty(0, dtype=np.int64)]
+        + [np.asarray(positions, dtype=np.int64) for positions, _values in stored]
+    )
+    data = np.concatenate(
+        [np.empty(0, dtype=np.float32)]
+        + [np.asarray(values, dtype=np.float32) for _positions, values in stored]
+    )
+    return sparse.csr_array(
+        (data, indices, indptr), shape=(len(stored), int(n_households))
+    )
+
+
+def split_district_rows(
+    parents: Sequence,
+    stored: sparse.csr_array,
+    children: Sequence,
+    district_codes: np.ndarray,
+    *,
+    household_ids: np.ndarray,
+) -> sparse.csr_array:
+    """Each district row: its parent's stored row on the district's households.
+
+    ``parents`` are the specs of the rows of ``stored``, ``children`` the
+    district rows (each names one of ``parents``), and ``district_codes`` the
+    district of each household (each column of ``stored``). The split is the
+    shared :func:`microcosm.build.target_matrix.split_parent_rows`, as for the
+    county rows. A stored household of a parent whose district has no row in
+    the parent's block is refused first, by its household id.
+    """
 
     codes = np.asarray(district_codes, dtype=np.int64)
-    order = np.argsort(codes, kind="stable")
-    sorted_codes = codes[order]
-    boundaries = np.flatnonzero(np.diff(sorted_codes)) + 1
-    starts = np.concatenate(([0], boundaries))
-    stops = np.concatenate((boundaries, [len(codes)]))
-    return {
-        int(sorted_codes[start]): order[start:stop]
-        for start, stop in zip(starts, stops, strict=True)
-        if stop > start
-    }
-
-
-def split_carriers_into(
-    assembler: SparseTargetAssembler,
-    plan: CarrierPlan,
-    carrier_columns: Mapping[str, np.ndarray],
-    *,
-    low: int,
-    state_codes: np.ndarray,
-    district_codes: np.ndarray,
-    capture: set[int] | frozenset[int] = frozenset(),
-) -> dict[int, tuple[np.ndarray, np.ndarray]]:
-    """Add every district SOI row of one chunk from its carrier column.
-
-    Returns, for each declared row index in ``capture``, the chunk positions
-    and float32 values the assembler stored for it.
-    """
-
-    positions_by_district = district_positions(district_codes)
-    states = np.asarray(state_codes, dtype=np.int64)
-    empty = np.empty(0, dtype=np.int64)
-    captured: dict[int, tuple[np.ndarray, np.ndarray]] = {}
-    for index, state, district, carrier in plan.split:
-        positions = positions_by_district.get(district, empty)
-        if len(positions) and state != NO_STATE_MASK:
-            positions = positions[states[positions] == state]
-        stored = assembler.add_masked(
-            index,
-            low,
-            carrier_columns[carrier],
-            positions,
-            name=plan.declared[index].name,
-        )
-        if index in capture:
-            captured[index] = stored
-    return captured
-
-
-def district_row_parents(
-    plan: CarrierPlan, compiled_names: Iterable[str]
-) -> tuple[dict[int, tuple[str, bool]], list[int]]:
-    """Each district row's directly materialized state parent, for the check.
-
-    Returns ``{row index: (parent name, strict)}`` and the rows with no parent,
-    over the rows whose carrier compiled.
-
-    - A ``state_cd`` row names its parent (``cross_grain_parent``),
-      and its block partitions that parent's state, so the check is strict:
-      the stored district rows, laid side by side, must equal the parent's
-      column on every household. A ``state_cd`` row without a compiled parent
-      is refused, since the check would silently skip it.
-    - Any other district row falls back to a compiled state row of the same
-      materializer semantics in the same state (in ``full``, the district
-      file's own state total). Its block need not cover the state, so the
-      check compares the row's stored values with that column on the row's
-      own households only.
-    """
-
-    compiled = set(compiled_names)
-    same_concept_state_row: dict[tuple, str] = {}
-    for index, _measure in plan.direct_rows:
-        spec = plan.declared[index]
-        metadata = spec.metadata
-        if (
-            spec.family == "irs_soi"
-            and spec.name in compiled
-            and metadata.get("state_fips")
-            and not metadata.get("congressional_district_geoid")
-        ):
-            same_concept_state_row.setdefault(
-                (soi_materializer_semantics(spec), str(metadata["state_fips"])),
-                spec.name,
+    row_of = {spec.name: row for row, spec in enumerate(parents)}
+    parent_rows = [row_of[spec.metadata[PARENT_KEY]] for spec in children]
+    members = [{district_code(spec)} for spec in children]
+    districts_of: dict[int, set[int]] = defaultdict(set)
+    for row, member in zip(parent_rows, members, strict=True):
+        districts_of[row] |= member
+    for row, districts in districts_of.items():
+        start, end = stored.indptr[row], stored.indptr[row + 1]
+        positions = stored.indices[start:end]
+        outside = positions[~np.isin(codes[positions], sorted(districts))]
+        if len(outside):
+            raise RuntimeError(
+                f"{len(outside)} household(s) (household_id "
+                f"{np.asarray(household_ids)[outside[:5]].tolist()}) carry "
+                f"{parents[row].name} but sit in no district of its block: "
+                "their congressional district is not one of their state's "
+                "current-plan districts, or the block is missing that "
+                "district's row."
             )
-    parents: dict[int, tuple[str, bool]] = {}
-    unchecked: list[int] = []
-    for index, _state, _district, carrier in plan.split:
-        if carrier not in compiled:
-            continue  # the row is not materialized, so not on the surface
-        spec = plan.declared[index]
-        metadata = spec.metadata
-        named = metadata.get(PARENT_KEY)
-        if PARENT_KEY in metadata and named not in compiled:
-            raise ValueError(
-                f"state_cd district row {spec.name} has no compiled state "
-                f"parent ({named!r}); its per-chunk check would be vacuous."
-            )
-        if named in compiled:
-            parents[index] = (named, True)
-            continue
-        fallback = same_concept_state_row.get(
-            (soi_materializer_semantics(spec), str(metadata.get("state_fips")))
-        )
-        if fallback is None:
-            unchecked.append(index)
-        else:
-            parents[index] = (fallback, False)
-    return parents, unchecked
+    return split_parent_rows(
+        stored,
+        parent_rows,
+        members,
+        codes,
+        parent_names=[spec.name for spec in parents],
+    )
 
 
 #: Digits of a ladder population target's geography code, by ladder geography.

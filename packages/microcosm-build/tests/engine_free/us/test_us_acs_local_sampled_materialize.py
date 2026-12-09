@@ -469,7 +469,7 @@ def _run_materialize(
             compiled_specs=list(specs),
             matrix=sparse.csr_array(np.asarray(rows, dtype=np.float32)),
             chunk_stats=[],
-            carrier_check={},
+            district_split_check={},
         )
 
     monkeypatch.setattr(module, "materialize_chunked", materialize_chunked)

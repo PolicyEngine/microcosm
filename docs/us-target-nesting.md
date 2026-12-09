@@ -414,6 +414,18 @@ each measure; Montana has two districts there, and they nest), and 34 rows
 of states whose factor is outside the band (the capital-gains amount of
 Arkansas and Iowa 8, New York's rental and royalty income 26).
 
+**The matrix rows of the district rows.** The local tool does not
+materialize a district row. After the engine pass, a district row's matrix
+row is its state parent's stored row, restricted to the district's
+households, as for a county SOI row (`cd_surface.split_district_rows`, on
+the shared `target_matrix.split_parent_rows`). The compile refuses a block
+whose parent materializes differently from its district rows, so the split
+equals the direct materialization; the first chunk of every run checks one
+district row of each concept against it. The geography-free carrier columns
+of the code before are gone. See
+[the local SOI surface page](us-acs-local-soi-target-surface.md), "Target
+matrix storage".
+
 **The filer count at every level** (ruled 7 December 2026). The district
 file's `tax_filer_individual_count` is the number of individuals on returns
 (IRS column N2: filers, spouses and dependents). The first district targets

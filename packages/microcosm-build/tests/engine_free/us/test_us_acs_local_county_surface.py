@@ -1069,7 +1069,7 @@ def _materialize_county_fixture(
             )
         ),
         chunk_stats=[],
-        carrier_check={},
+        district_split_check={},
     )
     seen = []
     materialized_frames = []

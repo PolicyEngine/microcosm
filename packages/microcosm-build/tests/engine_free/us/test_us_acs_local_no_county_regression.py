@@ -375,7 +375,7 @@ def test_no_county_materialization_matches_pre_county_surface(
             compiled_specs=specs,
             matrix=sparse.csr_array(np.asarray(values)),
             chunk_stats=[],
-            carrier_check={},
+            district_split_check={},
         )
 
     monkeypatch.setattr(module, "materialize_chunked", materialize)

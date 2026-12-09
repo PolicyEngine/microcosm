@@ -158,7 +158,6 @@ import shutil
 import subprocess
 import threading
 import time
-from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -1664,92 +1663,20 @@ def _finish_reviewed_null_fills(
 class MaterializedSurface:
     """The sparse admin surface one engine pass produced."""
 
-    def __init__(self, matrix, compiled_specs, chunk_stats, carrier_check) -> None:
+    def __init__(
+        self, matrix, compiled_specs, chunk_stats, district_split_check
+    ) -> None:
         #: (compiled specs x households) CSR, float32 data, declared order.
         self.matrix = matrix
         self.compiled_specs = compiled_specs
         self.chunk_stats = chunk_stats
-        #: Direct-vs-carrier evidence from the first chunk (district rows).
-        self.carrier_check = carrier_check
+        #: The district rows split from their state parents, and the first
+        #: chunk's direct check of one district row of each concept.
+        self.district_split_check = district_split_check
 
     @property
     def names(self) -> list[str]:
         return [spec.measure for spec in self.compiled_specs]
-
-
-def _check_district_rows_against_parents(
-    parents, captured, target_households, measure_of, *, n_chunk: int, tally: dict
-) -> None:
-    """Every chunk: each stored district row against its state parent's column.
-
-    ``parents`` comes from ``cd_surface.district_row_parents``. A strict
-    (``state_cd``) block's district rows partition the parent's state, so the
-    float32 values stored for them, laid side by side, must equal the parent's
-    directly materialized column on every household of the chunk, bit for bit.
-    A fallback parent (another mode's same-concept state row) is compared on
-    the row's own households. Unlike the first-chunk row check, this covers
-    every household each concept touches, so it cannot be vacuous.
-    """
-
-    strict_blocks: dict[str, list[int]] = defaultdict(list)
-    fallback_rows = fallback_nonzero = 0
-    for index in sorted(captured):
-        if index not in parents:
-            continue
-        parent_name, strict = parents[index]
-        if strict:
-            strict_blocks[parent_name].append(index)
-            continue
-        positions, values = captured[index]
-        direct = target_households[measure_of[parent_name]].to_numpy(dtype=np.float32)
-        if not np.array_equal(values, direct[positions]):
-            differing = int((values != direct[positions]).sum())
-            raise RuntimeError(
-                f"A stored district row differs from its same-concept state "
-                f"row {parent_name} on {differing} of its household(s); the "
-                "carrier split is not exact for this surface."
-            )
-        fallback_rows += 1
-        fallback_nonzero += int(np.count_nonzero(values))
-    checked = nonzero = 0
-    for parent_name, rows in strict_blocks.items():
-        rebuilt = np.zeros(n_chunk, dtype=np.float32)
-        written = np.zeros(n_chunk, dtype=bool)
-        for index in rows:
-            positions, values = captured[index]
-            if written[positions].any():
-                raise RuntimeError(
-                    f"District rows of {parent_name} overlap on a household."
-                )
-            written[positions] = True
-            rebuilt[positions] = values
-        direct = target_households[measure_of[parent_name]].to_numpy(dtype=np.float32)
-        if not np.array_equal(rebuilt, direct):
-            outside = np.flatnonzero(~written & (direct != 0))
-            if len(outside):
-                household_ids = target_households["household_id"].to_numpy()
-                raise RuntimeError(
-                    f"{len(outside)} household(s) (household_id "
-                    f"{household_ids[outside[:5]].tolist()}) carry {parent_name} "
-                    "but sit in no district of its block: their congressional "
-                    "district is not one of their state's current-plan "
-                    "districts, or the block is missing that district's row."
-                )
-            differing = int((rebuilt != direct).sum())
-            raise RuntimeError(
-                f"The stored district rows of {parent_name} do not rebuild its "
-                f"directly materialized column ({differing} household(s)); the "
-                "carrier split is not exact for this surface."
-            )
-        checked += 1
-        nonzero += int(np.count_nonzero(direct))
-    for key, value in (
-        ("parent_blocks_checked", checked),
-        ("parent_block_nonzero_households", nonzero),
-        ("fallback_rows_checked", fallback_rows),
-        ("fallback_row_nonzero_households", fallback_nonzero),
-    ):
-        tally[key] = tally.get(key, 0) + value
 
 
 def _household_codes(release_tool, households, column: str) -> np.ndarray:
@@ -1864,6 +1791,61 @@ def _household_agi(
     return agi
 
 
+def _check_split_district_rows(
+    check_specs, compiled, plan, children, split, target_households, *, index_of
+) -> dict:
+    """The first chunk: each district row it materialized directly against
+    the row split from its parent, bit for bit.
+
+    A district row and its parent have one materialization (the compile
+    refuses a block otherwise), so they compile together or not at all.
+    """
+
+    row_of = {index: row for row, (index, _parent, _district) in enumerate(children)}
+    parent_of = {index: parent for index, parent, _district in plan.children}
+    n_chunk = split.shape[1]
+    checked = []
+    for spec in check_specs:
+        index = index_of[spec.name]
+        parent = plan.declared[parent_of[index]]
+        if (spec.name in compiled) != (index in row_of):
+            raise RuntimeError(
+                f"District row {spec.name} and its parent {parent.name} do not "
+                "both materialize; the compile gives them one materialization."
+            )
+        if index not in row_of:
+            continue
+        direct = target_households[spec.measure].to_numpy(dtype=np.float64)
+        direct32 = direct.astype(np.float32)
+        start, end = split.indptr[row_of[index]], split.indptr[row_of[index] + 1]
+        stored = np.zeros(n_chunk, dtype=np.float32)
+        stored[split.indices[start:end]] = split.data[start:end]
+        if not np.array_equal(stored, direct32):
+            differing = int((stored != direct32).sum())
+            raise RuntimeError(
+                f"District row {spec.name} materialized directly differs from "
+                f"its parent {parent.name} on the district's households "
+                f"({differing} household(s)); the split is not exact for this "
+                "surface."
+            )
+        checked.append(
+            {
+                "target": spec.name,
+                "parent": parent.name,
+                "nonzero_households": int(np.count_nonzero(direct)),
+            }
+        )
+    return {
+        "checked_district_rows": len(checked),
+        "checked_nonzero_households": sum(
+            entry["nonzero_households"] for entry in checked
+        ),
+        "compared": "split CSR row vs direct materialization",
+        "all_equal": True,
+        "checked": checked,
+    }
+
+
 def materialize_chunked(
     base_frame,
     specs,
@@ -1885,13 +1867,14 @@ def materialize_chunked(
     matrix with float32 values (``SparseTargetAssembler``): no dense
     households x targets matrix exists at any point.
 
-    District SOI rows are not materialized one column each. The engine pass
-    materializes one geography-free carrier per distinct SOI concept, and
-    each district row is its carrier restricted to the district's households
-    (``us_acs_local_cd_surface.plan_carriers``). That equals the direct
-    materialization because the SOI slice masks a tax unit by its household's
-    state and district. The first chunk also materializes one district row
-    per carrier directly and refuses any difference.
+    District SOI rows that name a state parent are not materialized: each is
+    its parent's stored row restricted to the district's households
+    (``us_acs_local_cd_surface.split_district_rows``, on the shared
+    ``target_matrix.split_parent_rows``, microcosm#1760). That equals the
+    direct materialization, because the compile gives a block's rows and
+    their parent one materialization and the SOI slice masks a tax unit by its
+    household's state and district. The first chunk also materializes one
+    district row of each concept directly and refuses any difference.
     """
 
     import build_us_fiscal_refresh_release as release_tool
@@ -1935,12 +1918,22 @@ def materialize_chunked(
             "table; frame is invalid."
         )
 
-    plan = cd_surface.plan_carriers(specs)
+    plan = cd_surface.plan_district_split(specs)
     by_name = {spec.name: spec for spec in plan.declared}
+    index_of = {spec.name: index for index, spec in enumerate(plan.declared)}
     assembler = cd_surface.SparseTargetAssembler(plan.n_rows, n_households)
     compiled_names: set[str] | None = None
-    carrier_check: dict[str, object] = {"district_rows": len(plan.split)}
-    parents: dict[int, tuple[str, bool]] | None = None
+    # The district rows whose parent compiled, and their parents' rows.
+    children: tuple[tuple[int, int, int], ...] = ()
+    parents: list[int] = []
+    district_split_check: dict[str, object] = {
+        "district_rows": len(plan.children),
+        "district_rows_materialized_directly": sum(
+            1
+            for index, _measure in plan.direct_rows
+            if cd_surface.is_cd_soi_spec(plan.declared[index])
+        ),
+    }
     chunk_stats = []
     n_chunks = (n_households + hh_chunk - 1) // hh_chunk
     if n_chunks > 1:
@@ -1954,15 +1947,14 @@ def materialize_chunked(
         mask = (person_position >= low) & (person_position < high)
         sub_frame = projected.select(mask)
         chunk_households = sub_frame.table("household")
-        state_codes = district_codes = None
-        if plan.split:
-            state_codes = _household_codes(release_tool, chunk_households, "state_fips")
+        district_codes = None
+        if plan.children:
             district_codes = _household_codes(
                 release_tool, chunk_households, "congressional_district_geoid"
             )
         check_specs = (
-            cd_surface.carrier_check_specs(plan, district_codes)
-            if chunk_index == 0 and plan.split
+            cd_surface.district_check_specs(plan, district_codes)
+            if chunk_index == 0 and plan.children
             else ()
         )
         target_frame, compiled_registry, _ = release_tool._materialize_target_frame(
@@ -1975,6 +1967,13 @@ def materialize_chunked(
         engine_compiled = compiled - {spec.name for spec in check_specs}
         if compiled_names is None:
             compiled_names = engine_compiled
+            # A district row is on the surface when its parent compiled.
+            children = tuple(
+                child
+                for child in plan.children
+                if plan.declared[child[1]].name in compiled_names
+            )
+            parents = sorted({parent for _index, parent, _district in children})
         elif engine_compiled != compiled_names:
             raise RuntimeError(
                 f"chunk {chunk_index} compiled a different measure set "
@@ -1990,89 +1989,42 @@ def materialize_chunked(
                 f"chunk {chunk_index} household order/id mismatch; refusing "
                 "to assemble."
             )
+        parent_rows = set(parents)
+        stored_parents = {}
         for index, measure in plan.direct_rows:
             if plan.declared[index].name in compiled_names:
-                assembler.add_column(
+                stored = assembler.add_column(
                     index,
                     low,
                     target_households[measure].to_numpy(dtype=np.float64),
                     name=plan.declared[index].name,
                 )
-        if plan.split:
-            carriers = {
-                carrier: target_households[carrier].to_numpy(dtype=np.float64)
-                for carrier in sorted(set(plan.carrier_of.values()))
-                if carrier in compiled_names
-            }
-            split = tuple(row for row in plan.split if row[3] in carriers)
-            index_of = {spec.name: index for index, spec in enumerate(plan.declared)}
-            captured = cd_surface.split_carriers_into(
-                assembler,
-                cd_surface.CarrierPlan(
-                    declared=plan.declared,
-                    engine_specs=plan.engine_specs,
-                    direct_rows=plan.direct_rows,
-                    split=split,
-                    carrier_of=plan.carrier_of,
+                if index in parent_rows:
+                    stored_parents[index] = stored
+        if children:
+            split = cd_surface.split_district_rows(
+                [plan.declared[parent] for parent in parents],
+                cd_surface.stored_rows(
+                    [stored_parents[parent] for parent in parents], high - low
                 ),
-                carriers,
-                low=low,
-                state_codes=state_codes,
-                district_codes=district_codes,
-                capture=frozenset(index for index, *_rest in split),
+                [plan.declared[index] for index, _parent, _district in children],
+                district_codes,
+                household_ids=household_ids[low:high],
             )
-            if parents is None:
-                parents, unchecked = cd_surface.district_row_parents(
-                    plan, compiled_names
-                )
-                carrier_check["rows_without_parent_check"] = len(unchecked)
-            _check_district_rows_against_parents(
-                parents,
-                captured,
-                target_households,
-                {name: by_name[name].measure for name, _strict in parents.values()},
-                n_chunk=high - low,
-                tally=carrier_check,
+            assembler.add_rows(
+                split, [index for index, _parent, _district in children], low
             )
             if check_specs:
-                checked = []
-                for spec in check_specs:
-                    carrier = plan.carrier_of[spec.name]
-                    if spec.name not in compiled or carrier not in carriers:
-                        raise RuntimeError(
-                            f"carrier check spec {spec.name} or its carrier "
-                            f"{carrier} did not materialize."
-                        )
-                    direct = target_households[spec.measure].to_numpy(dtype=np.float64)
-                    positions, values = captured[index_of[spec.name]]
-                    stored = np.zeros(high - low, dtype=np.float32)
-                    stored[positions] = values
-                    if not np.array_equal(stored, direct.astype(np.float32)):
-                        differing = int((stored != direct.astype(np.float32)).sum())
-                        raise RuntimeError(
-                            f"District row {spec.name} materialized directly "
-                            "differs from the row stored from its carrier "
-                            f"({differing} household(s)); the carrier split is "
-                            "not exact for this surface."
-                        )
-                    checked.append(
-                        {
-                            "target": spec.name,
-                            "carrier": carrier,
-                            "nonzero_households": int(np.count_nonzero(direct)),
-                        }
+                district_split_check.update(
+                    _check_split_district_rows(
+                        check_specs,
+                        compiled,
+                        plan,
+                        children,
+                        split,
+                        target_households,
+                        index_of=index_of,
                     )
-                carrier_check.update(
-                    {
-                        "carriers": len(carriers),
-                        "checked_district_rows": len(checked),
-                        "checked_nonzero_households": sum(
-                            entry["nonzero_households"] for entry in checked
-                        ),
-                        "compared": "stored CSR row vs direct materialization",
-                        "all_equal": True,
-                        "checked": checked,
-                    }
                 )
         del target_frame, compiled_registry, target_households, sub_frame, got_ids
         gc.collect()
@@ -2088,16 +2040,21 @@ def materialize_chunked(
     del projected
     gc.collect()
     matrix = assembler.to_csr()
+    split_rows = {index for index, _parent, _district in children}
+    district_split_check.update(
+        {"district_rows_split": len(split_rows), "parents": len(parents)}
+    )
     keep = [
         index
         for index, spec in enumerate(plan.declared)
-        if spec.name in compiled_names
-        or plan.carrier_of.get(spec.name) in (compiled_names or set())
+        if spec.name in (compiled_names or set()) or index in split_rows
     ]
     compiled_specs = [by_name[plan.declared[index].name] for index in keep]
     if len(keep) != plan.n_rows:
         matrix = sparse_rows(matrix, keep)
-    return MaterializedSurface(matrix, compiled_specs, chunk_stats, carrier_check)
+    return MaterializedSurface(
+        matrix, compiled_specs, chunk_stats, district_split_check
+    )
 
 
 def sparse_rows(matrix, rows):
@@ -3643,7 +3600,7 @@ def do_materialize(args) -> None:
                 "hh_chunk": args.hh_chunk,
                 "chunk_stats": chunk_stats,
                 "target_matrix": {"shape": matrix_shape, "nnz": matrix_nnz},
-                "carrier_check": materialized.carrier_check,
+                "district_split_check": materialized.district_split_check,
                 "soi_surface": surface.soi_receipt,
                 "target_levels_left_out": surface.levels_left_out,
                 "cd_holdout": holdout,

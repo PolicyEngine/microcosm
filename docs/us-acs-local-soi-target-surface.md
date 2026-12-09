@@ -545,45 +545,51 @@ The materialize stage writes four files:
   and pro-rata populations.
 
 No dense households x targets matrix exists at any point. Each engine chunk's
-columns go straight into the CSR. District SOI rows are not materialized one
-column each: the engine pass materializes one geography-free **carrier**
-column per distinct SOI concept, and each district row is its carrier
-restricted to the district's households. That equals the direct
-materialization, because the SOI slice masks a tax unit by its household's
-state and district; the first chunk of every run also materializes one
-district row per carrier directly and compares it with the row the assembler
-actually stored for it, refusing any difference. That check covers one row
-per carrier in one chunk, which could miss the households a concept touches,
-so every chunk also checks the stored district rows against a state row
-materialized directly in the same pass (`cd_surface.district_row_parents`):
+columns go straight into the CSR. District SOI rows are not materialized: the
+compile nests every district row in a state parent (microcosm#1760), and each
+district row is its parent's stored row restricted to the district's
+households (`cd_surface.split_district_rows`, on the shared
+`target_matrix.split_parent_rows` that also splits the county rows). The
+engine pass therefore materializes no column for a district row. On the
+pinned feed, the `state_cd` and `full` modes split 20,987 district rows from
+2,153 state parents.
 
-- In `state_cd`, each district row names its state parent, and a block's
-  rows partition the parent's state. Laid side by side, they must equal the
-  parent's column on every household of the chunk, bit for bit, and every
-  block is checked in every chunk. A `state_cd` row without a compiled parent
-  is refused, so the check cannot silently skip it.
-- In the other modes, a district row is checked against a state row of the
-  same materializer semantics in the same state (in `full`, the district
-  file's own state total), on the row's own households, since those blocks
-  need not cover the state. A row with no such state row is counted as
-  unchecked. This check and the carriers share one key
-  (`soi_materializer_semantics`), so a field the materializer reads that the
-  key omitted would slip past both; the `state_cd` check compares against a
-  named parent and does not share that blind spot.
+The split equals the direct materialization for two reasons:
 
-`materialize_rss.json` → `carrier_check` records the blocks and rows checked,
-the nonzero households they covered, and the unchecked rows. The calibrate
-stage builds
-each training target from its registry spec (value, metadata, hierarchy)
-with a callable measure that reads its CSR row, so the calibrate kernel's own
-`build_constraint_matrix` compiles them one row at a time, unchanged, and the
-schema-8 `calibration_diagnostics.json` names each measure by its matrix row
-(`target_matrix_row[i]`).
+- The compile refuses a block whose parent materializes differently from its
+  district rows (`soi_materializer_semantics`).
+- The SOI slice masks a tax unit by its household's state and district.
+
+The split refuses a stored household of a parent whose district has no row
+in the parent's block, and names it: its congressional district is not one of
+its state's current-plan districts, or the block is missing that district's
+row. Before any engine work, the plan refuses a district row whose parent is
+not a target of the run, is not a state row, or is in another state. A
+district row that names no parent is materialized directly, as any other
+target.
+
+The first chunk of every run also materializes one district row of each
+concept directly and compares it, bit for bit, with the row split from its
+parent. That is the evidence that the engine's district mask is the
+households' district code, and that the parent measures what its district
+rows measure. The concept key (`soi_materializer_semantics`) chooses these
+rows, so a field the materializer reads that the key omits would be checked
+for one row of the merged concepts only.
+
+`materialize_rss.json` → `district_split_check` records the district rows
+split, their parents, the district rows materialized directly, and the rows
+the first chunk checked with the nonzero households they covered.
+
+The calibrate stage builds each training target from its registry spec
+(value, metadata, hierarchy) with a callable measure that reads its CSR row,
+so the calibrate kernel's own `build_constraint_matrix` compiles them one row
+at a time, unchanged, and the schema-8 `calibration_diagnostics.json` names
+each measure by its matrix row (`target_matrix_row[i]`).
 
 A differential test materializes the fixture both ways: dense float32
-columns compiled by the kernel from frame columns, and the carrier-split CSR
-through the checkpoint. It requires the identical constraint matrix and the
-identical calibrated weights.
+columns compiled by the kernel from frame columns, and the CSR whose district
+rows are split from their parents, through the checkpoint. It requires the
+identical constraint matrix and the identical calibrated weights.
 
 ## Where the chosen mode is recorded
 
