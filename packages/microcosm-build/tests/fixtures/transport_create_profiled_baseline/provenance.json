@@ -71,7 +71,7 @@
       "create2_profile3_fill.json": "1a8403e809aacd8726afe885f04e1f874d3f3d3e7370f596be42bf0ad1070c96",
       "create2_profile3_keep_zero.json": "f450dd14cff40d667734d55089c76be78d3d9dac13ab6ef6652d2937777af857"
     },
-    "module_commit": "5a5461ebdc4c636b7315565caf89268e57f01e90",
+    "module_commit": "387863b961be8ae72c66fd8f845cd4222696e888",
     "pairs": {
       "create1_profile3_fill.json": {
         "donor_profile_version": 3,

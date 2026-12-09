@@ -92,7 +92,7 @@ PROFILED_BASELINE = (
 PROFILED_BASE_COMMIT = "c32b2aae16ebf1c54651f22b2089788736b7dcb0"
 #: The commit that added donor-profile version 3 to the frame package's
 #: transport module; the version 3 files were captured with that module.
-PAYER_ZERO_MODULE_COMMIT = "5a5461ebdc4c636b7315565caf89268e57f01e90"
+PAYER_ZERO_MODULE_COMMIT = "387863b961be8ae72c66fd8f845cd4222696e888"
 CHOICES = {
     "assisted_renter_tenure": "rented_public_authority",
     "blank_full_time_study": "read_false",
