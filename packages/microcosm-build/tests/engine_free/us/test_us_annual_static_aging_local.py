@@ -1034,6 +1034,69 @@ def test_a_vintage_file_changed_during_the_build_fails_it(tmp_path, monkeypatch)
     assert not (kwargs["output_dir"] / "annual_manifest.json").exists()
 
 
+def test_the_pinned_files_are_parsed_from_the_bytes_their_digests_were_checked_on(
+    tmp_path, monkeypatch
+):
+    """r2 verifier: a file swapped after its digest check and restored before
+    the end-of-build recheck passed both checks, yet the build parsed the
+    swapped file. The SSA and vintage CBO files are now each read once,
+    checked and parsed from those bytes, so the swap reaches nothing: the
+    receipts carry the pinned files' populations and growth."""
+    install_engine_stand_ins(monkeypatch)
+    kwargs = local_build_kwargs(tmp_path)
+    ssa = Path(kwargs["ssa_csv"])
+    cbo = write_cbo_csv(tmp_path / "ss_area_population_2026-01.csv")
+    monkeypatch.setattr(annual, "CBO_JANUARY_2026_SHA256", sha256(cbo))
+    pinned = {path: path.read_bytes() for path in (ssa, cbo)}
+    expected_ssa = ssa_population_projection(
+        ssa,
+        age_top=annual._SSA_AGE_TOP,
+        age_bands=dict(annual._SSA_AGE_BANDS),
+        age_column=annual._AGE_CELL_COLUMN,
+    )
+    # The swapped files double every population after the base year.
+    swapped_ssa = pd.read_csv(ssa)
+    swapped_ssa.loc[swapped_ssa["Year"] > 2024, ["M Tot", "F Tot"]] *= 2.0
+    swapped_cbo = pd.read_csv(cbo, dtype={"age": str})
+    swapped_cbo.loc[swapped_cbo["year"] > 2024, "number_of_people"] *= 2.0
+    events: list[str] = []
+    real_runtime = annual._runtime_provenance
+    real_static_aging = annual.static_aging
+
+    def swapping():
+        # First called just after the pins are read, before any parse.
+        if not events:
+            swapped_ssa.to_csv(ssa, index=False)
+            swapped_cbo.to_csv(cbo, index=False)
+            assert ssa.read_bytes() != pinned[ssa]
+            assert cbo.read_bytes() != pinned[cbo]
+            events.append("swapped")
+        return real_runtime()
+
+    def restoring(frame, **options):
+        if events == ["swapped"]:
+            for path, data in pinned.items():
+                path.write_bytes(data)
+            events.append("restored")
+        return real_static_aging(frame, **options)
+
+    monkeypatch.setattr(annual, "_runtime_provenance", swapping)
+    monkeypatch.setattr(annual, "static_aging", restoring)
+    annual.build_annual_static_aging(**kwargs, years=[2026, 2027], vintage_cbo_csv=cbo)
+    assert events == ["swapped", "restored"]
+    for year in (2026, 2027):
+        receipt = json.loads(
+            (kwargs["output_dir"] / f"projection_{year}.json").read_text()
+        )
+        vintages = receipt["vintages"]
+        assert vintages["demographic"]["population"] == pytest.approx(
+            expected_ssa.total(year), rel=1e-12
+        )
+        factor = vintages["factor_demographics"]
+        assert factor["compared"] is True
+        assert factor["growth"] == pytest.approx(CBO_GROWTH ** (year - 2024))
+
+
 def test_a_cbo_build_takes_its_cells_and_marital_split_from_cbo(tmp_path, monkeypatch):
     """The CBO file behind the weights also serves the vintage comparison
     when it is the January 2026 file (here a stand-in taking over its

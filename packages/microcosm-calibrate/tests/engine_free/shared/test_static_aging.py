@@ -9,13 +9,17 @@ predictions the projected frame makes and are never fed back.
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import gc
 import importlib
+import io
 import json
 import math
+import pickle
 import re
 import types
+import warnings
 import weakref
 from fractions import Fraction
 
@@ -38,6 +42,7 @@ from microcosm.calibrate import (
     CellPooling,
     DemographicProjection,
     NestedMargin,
+    PersonDistance,
     RakingInfeasibleError,
     SeriesProjection,
     Target,
@@ -1642,8 +1647,10 @@ def _record_pooling_steps(monkeypatch) -> list[tuple[int, int]]:
 
     ``released`` counts the pooled arrays of the same year's earlier steps,
     every one of which must be unreachable by the time the step is built.
-    Step 0 starts a year: the previous year's kept step stays reachable
-    through its result. Every array a step targets must be read-only, since
+    Step 0 starts a year: the previous year's kept step's pooled counts stay
+    reachable through its result, whose targets measure them (its masks do
+    not; see the next year's test below). Every array a step targets must be
+    read-only, since
     steps and years share the unpooled cells' arrays.
     """
     module = _static_aging_module()
@@ -1706,6 +1713,65 @@ def test_the_ladder_builds_each_pooling_step_after_releasing_the_last(
     assert year.bounds.rung == 5
     assert year.bounds.attempts[-1]["pooling_step"] == 2
     assert built == [(0, 0), (1, 0), (2, 4)]
+
+
+def test_a_years_kept_pooled_step_is_released_before_the_next_years_ladder(
+    monkeypatch,
+) -> None:
+    """Both years keep pooling step 2 (2025 takes 2026's counts, so each
+    needs the pooled cells). Once 2025 is recorded, static aging drops its
+    own references to the kept step, so its pooled person masks are
+    unreachable when 2026's ladder builds step 0. Before, the loop's
+    ``kept`` held 2025's kept step through 2026's ladder. The pooled count
+    vectors stay reachable through 2025's result, whose targets measure
+    them, so only the masks are counted."""
+    frame, projection = _banded()
+    _infeasible_bounds(monkeypatch)
+    counts = projection.counts
+    late = counts[counts["year"] == 2026]
+    both_late = DemographicProjection(
+        counts=pd.concat(
+            [counts[counts["year"] == BASE_YEAR], late.assign(year=2025), late]
+        ),
+        cells=projection.cells,
+        source=projection.source,
+    )
+    module = _static_aging_module()
+    original = module._pooled_cells
+    masks_by_year: list[list[weakref.ref]] = []
+    live_at_next_year: list[int] = []
+
+    def recording(cells, columns, pooling, level, *args):
+        if level == 0:
+            if masks_by_year:
+                gc.collect()
+                live = [ref for ref in masks_by_year[-1] if ref() is not None]
+                live_at_next_year.append(len(live))
+            masks_by_year.append([])
+        result = original(cells, columns, pooling, level, *args)
+        for members, mask in zip(result.members, result.masks, strict=True):
+            if len(members) > 1:
+                masks_by_year[-1].append(weakref.ref(mask))
+        return result
+
+    monkeypatch.setattr(module, "_pooled_cells", recording)
+    result = static_aging(
+        frame,
+        base_year=BASE_YEAR,
+        years=(2025, 2026),
+        demographics=both_late,
+        method=RAKING,
+        max_weight_ratio=None,
+        ratio_bounds=BOUNDS_LADDER,
+        pooling=_LADDER_POOLING,
+    )
+    for year in (2025, 2026):
+        bounds = result.year(year).bounds
+        assert (bounds.rung, bounds.attempts[-1]["pooling_step"]) == (5, 2)
+    # 2025 pooled 2 cells at step 1 and 4 at step 2 (the kept step); none of
+    # their masks was reachable when 2026 began.
+    assert [len(masks) for masks in masks_by_year] == [6, 6]
+    assert live_at_next_year == [0]
 
 
 def test_pooling_steps_share_the_unpooled_cells_arrays() -> None:
@@ -2152,6 +2218,87 @@ def test_a_non_finite_person_bound_is_unavailable_not_an_error(monkeypatch) -> N
     assert record["unavailable_bounds"] == dict(distance.unavailable_bounds)
 
 
+@pytest.mark.parametrize("kind", ["kl", "chi_square"])
+def test_a_target_the_bounds_rescaling_overflows_leaves_the_bound_unavailable(
+    kind,
+) -> None:
+    """r2 verifier: the bounds rescale base weights and targets by ``2 **
+    -E``, ``E`` the exponent of ``sum(d)``. A target ``1e308`` over a base of
+    ``1e-10`` (``2 ** 33`` times it) overflows that rescale. The ldexp ran
+    outside the overflow guard, so it warned and the bound was computed from
+    an infinite target; it is now ``None``, with no warning."""
+    module = _static_aging_module()
+    distance = {"kl": module._KL, "chi_square": module._CHI_SQUARE}[kind]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        for multiplier in (0.0, 1.0, -1.0):
+            bound = module._dual_bound(
+                sparse.csr_matrix(np.ones((1, 1))),
+                np.array([multiplier]),
+                np.array([1e308]),
+                np.array([1e-10]),
+                distance=distance,
+                tolerance=1e-9,
+            )
+            assert bound is None
+
+
+def test_a_target_the_bounds_rescaling_overflows_is_recorded_for_the_year(
+    monkeypatch,
+) -> None:
+    """The same target through the year's receipt: the KL bound is ``None``
+    and the reason names the year, with no warning raised."""
+    module = _static_aging_module()
+    monkeypatch.setattr(
+        module,
+        "bounded_raking",
+        lambda *args, **options: types.SimpleNamespace(multipliers=np.array([0.0])),
+    )
+    problem = _year_problem(
+        [np.ones(1, dtype=bool)], np.array([1e308]), np.zeros(1, int)
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        distance = module._person_distance(
+            problem, np.array([1e-10]), np.array([1e-10]), tolerance=1e-9, year=2031
+        )
+    assert distance.kl_lower_bound is None
+    assert distance.unavailable_bounds["kl_lower_bound"].startswith(
+        "2031: the bound is not finite"
+    )
+    assert distance.chi_square_lower_bound is None
+
+
+def test_person_distance_holds_its_unavailable_bounds_read_only() -> None:
+    """A frozen record holds no mutable state: the reasons are a read-only
+    copy of the mapping given, written as a plain dict, and the record still
+    pickles and copies."""
+    reasons = {"kl_lower_bound": "a cell's target is zero"}
+    distance = PersonDistance(
+        kl_distance=0.5,
+        chi_square_distance=1.0,
+        kl_lower_bound=None,
+        chi_square_lower_bound=0.25,
+        bound_tolerance=1e-9,
+        unavailable_bounds=reasons,
+    )
+    with pytest.raises(TypeError):
+        distance.unavailable_bounds["chi_square_lower_bound"] = "changed"
+    reasons["chi_square_lower_bound"] = "changed"
+    assert dict(distance.unavailable_bounds) == {
+        "kl_lower_bound": "a cell's target is zero"
+    }
+    record = distance.to_dict()
+    assert type(record["unavailable_bounds"]) is dict
+    assert record["unavailable_bounds"] == {"kl_lower_bound": "a cell's target is zero"}
+    for copied in (pickle.loads(pickle.dumps(distance)), copy.deepcopy(distance)):
+        assert copied == distance
+        assert dict(copied.unavailable_bounds) == dict(distance.unavailable_bounds)
+        with pytest.raises(TypeError):
+            copied.unavailable_bounds["kl_lower_bound"] = "changed"
+    assert PersonDistance(0.0, 0.0, 0.0, 0.0, 1e-9).unavailable_bounds == {}
+
+
 def _without_old_women(frame: Frame) -> Frame:
     keep = ~((frame.person["age_group"] == 75) & frame.person["is_female"])
     return frame.select(keep.to_numpy())
@@ -2503,6 +2650,82 @@ def test_frame_anchor_refuses_nested_growth_from_a_zero_source_count(method) -> 
             demographics=projection,
             nested=(source,),
             method=method,
+        )
+
+
+@pytest.mark.parametrize("method", [ADAM, RAKING])
+def test_a_parent_groups_raw_total_that_overflows_is_refused(method) -> None:
+    """r2 verifier: two married and widowed women 65 to 74 whose tiny,
+    normal base-year source counts give each a finite target near 1e308.
+    Their group's sum overflows, so every cell's share of it was 0 and the
+    group's positive target became zero targets without failing. Now the
+    year raises, naming the parent group."""
+    frame, projection = _banded()
+    frame = _with_marital(frame)
+    margin = _marital_margin(frame)
+    table = margin.projection.counts
+    counts = margin.projection
+    for status in ("married", "widowed"):
+        cell = {"age_group": 65, "is_female": True, "marital_status": status}
+        rows = np.logical_and.reduce([table[c].eq(v) for c, v in cell.items()])
+        base = float(table.loc[rows & table["year"].eq(BASE_YEAR), "count"].item())
+        later = float(table.loc[rows & table["year"].eq(2025), "count"].item())
+        assert base > 0.0
+        # The frame's count times growth later / tiny is about 1e308.
+        counts = _source_counts(counts, cell, {BASE_YEAR: base * later / 1e308})
+    source = NestedMargin(projection=counts, within=margin.within)
+    with pytest.raises(
+        ValueError,
+        match=r"^2025: the nested\[0\] cells of parent groups "
+        r"age_group=65,is_female=True have targets.*sum past float64's largest",
+    ):
+        static_aging(
+            frame,
+            base_year=BASE_YEAR,
+            years=(2025,),
+            demographics=projection,
+            nested=(source,),
+            method=method,
+        )
+
+
+@pytest.mark.parametrize("method", [ADAM, RAKING])
+def test_a_parent_groups_target_per_base_person_that_overflows_is_refused(
+    method,
+) -> None:
+    """r2 verifier: subnormal frame weights make each demographic cell's
+    base count subnormal, so under ``anchor="projection"`` its target per
+    base person overflows, and with it every parent group's total. Each
+    nested target was then infinite or NaN. Now the year raises, naming the
+    parent groups."""
+    from microcosm.frame import MassChange
+
+    frame, projection = _banded()
+    frame = _with_marital(frame)
+    margin = _marital_margin(frame)
+    tiny = frame.with_weights(
+        "household",
+        Weights(
+            frame.weights_for("household").values * 2.0**-1060,
+            WeightKind.CALIBRATED,
+        ),
+        mass=MassChange(factor=None, reason="test subnormal weights"),
+    )
+    weights = tiny.weights_for("household").values
+    assert (weights > 0.0).all() and (weights < np.finfo(np.float64).tiny).all()
+    with pytest.raises(
+        ValueError,
+        match=r"^2025: nested\[0\]'s parent groups take their targets from .*"
+        r"not finite in float64 for age_group=",
+    ):
+        static_aging(
+            tiny,
+            base_year=BASE_YEAR,
+            years=(2025,),
+            demographics=projection,
+            nested=(margin,),
+            method=method,
+            anchor="projection",
         )
 
 
@@ -2867,7 +3090,11 @@ def test_cbo_marital_projection_maps_single_to_never_married(tmp_path) -> None:
         (lambda t: t.drop(columns=["marital"]), r"missing columns \['marital'\]"),
         (lambda t: t.assign(marital="separated"), "unknown marital codes"),
         (lambda t: t.assign(sex="other"), "unknown sex codes"),
-        (lambda t: t.assign(age="old"), "unreadable ages"),
+        (
+            lambda t: t.assign(age="old"),
+            r"ages \['old'\] that are not whole numbers written in digits; the "
+            r"first is on data row 1\.",
+        ),
         (lambda t: t.assign(number_of_people=-1.0), "negative or non-finite"),
         # A repeated row would add its persons to the cell twice. Row 10 is
         # 2024, age 1, female, married.
@@ -2881,14 +3108,44 @@ def test_cbo_marital_projection_maps_single_to_never_married(tmp_path) -> None:
             lambda t: pd.concat([t, t.iloc[[10]].assign(age="1.0")]),
             r"\[\(2024, '1', 'female', 'married'\)\]",
         ),
-        # 15.5 must not truncate into age 15.
+        # 15.5 must not truncate into age 15. Each age has eight rows (four
+        # marital codes, two sexes), so 2024's age-15 rows start at row 121.
         (
             lambda t: t.assign(age=t["age"].replace("15", "15.5")),
-            r"non-integer ages \['15.5'\]",
+            r"ages \['15.5'\] that are not whole numbers written in digits; the "
+            r"first is on data row 121\.",
         ),
         (
             lambda t: t.assign(year=np.where(t.index == 0, 2024.5, t["year"])),
-            r"non-integer years \['2024.5'\]",
+            r"years \['2024.5'\] that are not whole numbers written in digits; "
+            r"the first is on data row 1\.",
+        ),
+        # A float parse reads these as whole numbers (15, 2024, 10 and 0), so
+        # the reader used to accept each as that number, putting its persons
+        # in a cell the file never names. Only digits are read now. "1e1"
+        # fails the old reader on every platform: unlike "1e19" below, it
+        # parses to an in-range age, with no integer cast involved.
+        (
+            lambda t: t.assign(age=t["age"].replace("15", "15.00000000000000001")),
+            r"ages \['15.00000000000000001'\] that are not whole numbers written "
+            r"in digits; the first is on data row 121\.",
+        ),
+        (
+            lambda t: t.assign(
+                year=t["year"].astype(str).replace("2024", "2024.0000000000000001")
+            ),
+            r"years \['2024.0000000000000001'\] that are not whole numbers "
+            r"written in digits; the first is on data row 1\.",
+        ),
+        (
+            lambda t: t.assign(age=t["age"].replace("10", "1e1")),
+            r"ages \['1e1'\] that are not whole numbers written in digits; the "
+            r"first is on data row 81\.",
+        ),
+        (
+            lambda t: t.assign(age=t["age"].replace("0", "-0")),
+            r"ages \['-0'\] that are not whole numbers written in digits; the "
+            r"first is on data row 1\.",
         ),
         # The open 100+ already holds everyone 100 and over.
         (
@@ -2927,20 +3184,31 @@ def test_cbo_marital_projection_maps_single_to_never_married(tmp_path) -> None:
             r"no row for \(year, age, sex, marital\) "
             r"\(2025, '15', 'female', 'married'\).* \(1 of 1616 rows missing\)",
         ),
-        # Ranges are checked before the integer cast, which would wrap these
-        # into negative ages (and the marital reader would drop them).
+        # Ranges are checked before the integer cast, which would wrap this
+        # into a negative age (and the marital reader would drop it).
         (
             lambda t: t.assign(age=t["age"].replace("1", "10000000000000000000")),
             r"numeric ages \['10000000000000000000'\] at or above its open top "
             r"age '100\+'",
         ),
+        # "1e19" casts to int64's least value on x86-64 but saturates to its
+        # largest on arm64, where a reader that cast before its range checks
+        # still refused it as at or above the open age: this case bit only on
+        # x86-64. It is now refused as a label, before any parse or cast, on
+        # every platform, and "1e1" above fails the old reader everywhere.
         (
             lambda t: t.assign(age=t["age"].replace("1", "1e19")),
-            r"numeric ages \['1e19'\] at or above its open top age '100\+'",
+            r"ages \['1e19'\] that are not whole numbers written in digits; the "
+            r"first is on data row 9\.",
         ),
         (
             lambda t: t.assign(age=t["age"].replace("100+", "1e19+")),
-            r"open top age \['1e19\+'\], above 150",
+            r"ages \['1e19\+'\] that are not whole numbers written in digits; "
+            r"the first is on data row 801\.",
+        ),
+        (
+            lambda t: t.assign(age=t["age"].replace("100+", "200+")),
+            r"open top age \['200\+'\], above 150",
         ),
         (
             lambda t: t.assign(year=np.where(t.index == 0, 2400, t["year"])),
@@ -2948,7 +3216,8 @@ def test_cbo_marital_projection_maps_single_to_never_married(tmp_path) -> None:
         ),
         (
             lambda t: t.assign(year=np.where(t.index == 0, 1e19, t["year"])),
-            r"years outside 1900 to 2300 \['1e\+19'\]",
+            r"years \['1e\+19'\] that are not whole numbers written in digits; "
+            r"the first is on data row 1\.",
         ),
     ],
 )
@@ -2970,6 +3239,39 @@ def test_cbo_reader_accepts_whole_number_keys_written_as_decimals(tmp_path) -> N
         age=table["age"].replace("15", "15.0"),
     ).to_csv(path, index=False)
     pd.testing.assert_frame_equal(cbo_population_projection(path).counts, expected)
+
+
+@pytest.mark.parametrize(
+    "reader, write, name",
+    [
+        (cbo_population_projection, _cbo_csv, "ss_area_population_2026-01.csv"),
+        (cbo_marital_projection, _cbo_csv, "ss_area_population_2026-01.csv"),
+        (ssa_population_projection, _ssa_marital_csv, "SSPopJul_TR2024.csv"),
+        (ssa_marital_projection, _ssa_marital_csv, "SSPopJul_TR2024.csv"),
+    ],
+)
+def test_readers_parse_a_buffer_of_the_files_bytes_under_its_label(
+    tmp_path, reader, write, name
+) -> None:
+    """A caller that checked a file's bytes against a pinned digest parses
+    those same bytes, never the path again; ``label`` names the file in the
+    source. A buffer has no name of its own, so it needs one."""
+    path = tmp_path / name
+    write(path)
+    data = path.read_bytes()
+
+    def projection(result):
+        return getattr(result, "projection", result)
+
+    from_path = projection(reader(path))
+    from_bytes = projection(reader(io.BytesIO(data), label=name))
+    pd.testing.assert_frame_equal(from_bytes.counts, from_path.counts)
+    assert from_bytes.source == from_path.source
+    assert name in from_bytes.source
+    renamed = projection(reader(path, label="pinned.csv"))
+    assert "pinned.csv" in renamed.source and name not in renamed.source
+    with pytest.raises(ValueError, match="needs label="):
+        reader(io.BytesIO(data))
 
 
 def test_readers_refuse_an_age_cut_above_the_files_open_top_age(tmp_path) -> None:

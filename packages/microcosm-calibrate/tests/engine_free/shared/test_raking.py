@@ -392,6 +392,78 @@ def test_a_scale_the_scaled_problem_cannot_hold_is_refused(entry, base, scale) -
     assert type(caught.value) is RakingError
 
 
+@pytest.mark.parametrize("scale", [None, 1.0, 1e-300, 5e-324])
+def test_a_start_that_meets_every_margin_is_returned_before_any_scale_check(
+    scale,
+) -> None:
+    """Round 2's verifier case: ``X = [[1]]``, ``d = 0.01``, ``T = 0.01``.
+
+    The start meets the margin, so no step is needed. Scales of ``1e-300``
+    and ``5e-324`` leave a scaled problem float64 cannot hold (``(x / c) **
+    2`` or ``x / c`` overflows), and the solver refused the start for it,
+    though it never needed the scaled problem. The start is now checked on
+    the original matrix first and returned unchanged.
+    """
+    result = bounded_raking(
+        np.array([[1.0]]),
+        np.array([0.01]),
+        np.array([0.01]),
+        distance_scale=None if scale is None else np.array([scale]),
+    )
+    assert result.weights.tolist() == [0.01]
+    assert result.iterations == 0
+    assert result.multipliers.tolist() == [0.0]
+    assert result.estimates.tolist() == [0.01]
+    assert result.max_relative_error == 0.0
+    assert result.error_trajectory.tolist() == [0.0]
+
+
+def test_a_start_within_tolerance_is_returned_whatever_its_scale() -> None:
+    """Margins met to within the tolerance, not exactly, on the original
+    matrix, with ratio bounds: the start comes back unchanged, though the
+    scale ``1e-300`` overflows every scaled row's square. A start that
+    misses a margin by more than the tolerance still meets the scale check.
+    """
+    matrix, _, base = _overlapping_problem(6)
+    targets = (matrix.T @ base) * (1.0 + 5e-10)
+    tiny = np.full(len(base), 1e-300)
+    result = bounded_raking(
+        matrix, targets, base, lower=0.5, upper=2.0, distance_scale=tiny
+    )
+    assert np.array_equal(result.weights, base)
+    assert result.iterations == 0
+    assert 0.0 < result.max_relative_error <= 1e-9
+    with pytest.raises(RakingError, match="distance_scale"):
+        bounded_raking(
+            matrix, targets * 1.1, base, lower=0.5, upper=2.0, distance_scale=tiny
+        )
+
+
+@pytest.mark.parametrize("scale", [None, 1.0])
+def test_a_damping_sum_that_overflows_is_refused_before_the_solve(scale) -> None:
+    """Round 2's verifier case: ``X = [[1e154]]``, ``d = 2``, ``T = 4e154``.
+
+    The square ``1e308`` is finite, so the scale checks pass, but the
+    damping sums it times the starting weight: ``2e308`` overflows. The
+    margin's step was then zero, the line search found no descent, and the
+    solve stalled and ended in an error that hid the cause (here a false
+    ``RakingInfeasibleError``: the margin is feasible). It is now refused
+    before the first step, as a plain ``RakingError`` naming the
+    margin.
+    """
+    with pytest.raises(
+        RakingError, match=r"damping.*not finite in float64 for cell"
+    ) as caught:
+        bounded_raking(
+            np.array([[1e154]]),
+            np.array([4e154]),
+            np.array([2.0]),
+            names=["cell"],
+            distance_scale=None if scale is None else np.array([scale]),
+        )
+    assert type(caught.value) is RakingError
+
+
 def test_a_scale_that_loses_precision_is_caught_on_the_original_matrix() -> None:
     """A finite, positive scaled entry can still hold too few bits.
 

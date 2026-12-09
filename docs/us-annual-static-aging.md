@@ -79,7 +79,10 @@ marital split: `ssa` (default, `--ssa-csv`) or `cbo`, CBO's Social Security
 area population projection (`--cbo-csv` with `--cbo-sha256`; its `single`
 status is never married). `--cbo-csv` is only the weights' file under the
 CBO source; with the SSA source it is refused. The build checks the CBO
-file's SHA-256 at the start and the end, like SSA's.
+file's SHA-256 at the start and the end, like SSA's. At the start it reads
+each of the SSA and CBO files once, checks the digest of those bytes and
+parses the same bytes, never the path again, so a file swapped after the
+check (and restored before the end) cannot reach the weights.
 
 `--vintage-cbo-csv` names the file each receipt compares the weights' growth
 with: CBO's January 2026 Social Security area projection
@@ -88,9 +91,10 @@ baseline whose totals the factors follow. Its bytes must hash to
 `CBO_JANUARY_2026_SHA256` in `microcosm.build.us_annual_static_aging`
 (`9f0d8b90...3dfe0`, the bytes
 [PolicyEngine/chronicle#471](https://github.com/PolicyEngine/chronicle/pull/471)
-pins), whatever `--cbo-sha256` says. The build checks this before it reads
-the file and again at the end; any other file stops the build before it
-writes anything. Under the CBO source, `--cbo-csv` serves for the comparison
+pins), whatever `--cbo-sha256` says. The build reads the file once, checks
+those bytes before it parses them and parses the same bytes, and checks the
+path again at the end; any other file stops the build before it writes
+anything. Under the CBO source, `--cbo-csv` serves for the comparison
 when its `--cbo-sha256` is that digest. Without such a file, each receipt
 records the comparison as not made, with the reason.
 

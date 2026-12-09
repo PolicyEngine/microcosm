@@ -106,17 +106,26 @@ truncate `40.5` to 40 or wrap a huge value into a plausible one.
   shrinking its cell, and a negative count could cancel another row's in a
   pooled cell. The first blank, non-numeric, non-finite or negative count is
   refused, naming its (`Year`, `Age`, column) and value.
-- CBO (`cbo_population_projection`, `cbo_marital_projection`): years must be
-  whole numbers from 1900 to 2300; ages must be non-negative whole numbers,
-  with exactly one open top label `N+` (`N` at most 150) and no numeric age
-  at or above `N`; sex and marital codes must be CBO's; each (year, age,
-  sex, marital) key may appear once; counts must be finite and
-  non-negative. The panel must be complete: every year holds every age from
+- CBO (`cbo_population_projection`, `cbo_marital_projection`): every year
+  and numeric age label must be a whole number written in digits (`15`, or
+  `15.0`), and the open top label digits and `+`. A float parse would read
+  `15.00000000000000001`, `2024.0000000000000001`, `1e1` and `-0` as the
+  whole numbers 15, 2024, 10 and 0, so each is refused, naming the first
+  bad row (counted from 1 after the header). Years must run from 1900 to
+  2300; there must be exactly one open top label `N+` (`N` at most 150)
+  and no numeric age at or above `N`; sex and marital codes must be CBO's;
+  each (year, age, sex, marital) key may appear once; counts must be finite
+  and non-negative. The panel must be complete: every year holds every age from
   0 to the open top age, for both sexes and all four marital codes. A
   missing row is refused, naming the first missing (year, age, sex,
   marital) and the number of rows missing.
 - `DemographicProjection` refuses years that are not whole numbers from 1900
   to 2300 (`2025.5` is refused, never truncated to 2025).
+
+Each of the four readers takes a path or an open binary buffer of the
+file's bytes. A buffer needs `label`, the file name the projection's
+`source` gives, so a caller can parse the very bytes it checked against a
+pinned digest.
 
 The US annual builder compares each year's weight growth with CBO's January
 2026 file, pinned by its SHA-256; see
@@ -183,11 +192,22 @@ cell (see [Bounds](#bounds)).
 
 The solver does not trust its own arithmetic for the answer:
 
+- A start that already meets every cell within the tolerance, checked on
+  the original matrix with every ratio 1 inside the bounds, is returned
+  unchanged, with no iteration, before any scaled problem is formed: no
+  `distance_scale` can refuse a start that needs no step.
 - It refuses, with a `RakingError` naming the records, a `distance_scale`
   whose scaled rows `x / c`, their squares (which its damping sums) or
   scaled starting weights `c d` are not finite in float64, that makes a
   `c d` zero, or that turns a positive entry of `x / c` into zero. Static
   aging's mean form uses scales of at least 1.
+- Each cell's damping sums its records' squared entries times their
+  starting weights, which can overflow though each square is finite
+  (`x = 1e154`, `d = 2`). Such a cell's multiplier could not move, and the
+  solve would stall and end in an error naming the wrong cause (on this
+  case, an infeasibility the margin does not have); it is refused before
+  the first step with a `RakingError` naming the cells, with or without a
+  scale.
 - It stops on any non-finite iterate, and its tolerance tests are written so
   that a `NaN` error never counts as within tolerance.
 - Before returning, it recomputes every cell's total from the original
@@ -244,10 +264,13 @@ box, the growth range, the pooled cells and every attempt with its outcome.
 At rung 5 the pooled cells are met; the single cells inside them are not
 targeted, and `demographic_fit` shows how far each one landed.
 
-The ladder builds a pooling step only when it reaches it: once every rung
-of the step before has failed, it releases that step, and any unbounded
+The ladder builds a pooling step only when it reaches it: once the step
+before has failed (every rung failed, or its unbounded solve was infeasible,
+which skips its bounded rungs), it releases that step, and any unbounded
 solve it rejected for leaving the box, before building the next. Within a
-year's ladder, then, one step's pooled arrays are alive at a time. An
+year's ladder, then, one step's pooled arrays are alive at a time, and once
+a year is recorded static aging releases its kept step before the next
+year's ladder begins. An
 unpooled cell reuses the year's own count and person-mask arrays, which are
 read-only (a write raises instead of changing every step and year); only a
 pooled cell gets new arrays. Step 0 copies nothing. On the standard 164-cell
@@ -255,7 +278,8 @@ US ladder (steps 0 to 16), building every step up front held 1,700 copied
 count and mask pairs, about 1.7 GB at 100,000 households and 200,000
 persons; built on demand, the largest step adds 32 pooled pairs to the 164
 shared ones. A year kept at a pooled step keeps that step's pooled count
-vectors in its result. Weights, rungs and receipts are the same either way.
+vectors in its result (its targets measure them), but not its pooled
+person masks. Weights, rungs and receipts are the same either way.
 
 ### Receipts
 
@@ -316,10 +340,12 @@ and it keeps the sums away from overflow and from the subnormals, where
 rounding stops being relative. A bound is `None` when it is unavailable:
 the year targets no cell; a cell's target is zero (KL only, since KL
 weights stay positive); person-level raking fails (KL); the
-linear-calibration normal equations have no solution (chi-square); or the
-bound is not finite in float64 even after the rescaling.
-`unavailable_bounds` gives the reason for each `None` bound, keyed by its
-field name. A bound never refuses a year. The receipt's `person_distance`
+linear-calibration normal equations have no solution (chi-square); the
+rescaling itself overflows, as for a target more than about `2 ** 1023`
+times the base weights' sum; or the bound is not finite in float64 even
+after the rescaling. `unavailable_bounds` gives the reason for each `None`
+bound, keyed by its field name; it is a read-only mapping, written to the
+receipt as a plain object. A bound never refuses a year. The receipt's `person_distance`
 holds `kl_distance`, `chi_square_distance`, `kl_lower_bound`,
 `chi_square_lower_bound`, `bound_tolerance` and `unavailable_bounds`.
 
@@ -353,6 +379,16 @@ group, its 0.4 share of the group, the group's target and the cells that
 carry it, so the changed split is on the receipt. Under `anchor="frame"` a
 nested cell's growth follows the same zero-count rules as a demographic
 cell's.
+
+Each parent group's target is the sum, over its persons, of their
+demographic cell's target per base-year person, and its cells' shares come
+from their targets before that scaling. Static aging raises, naming the
+year and the parent groups, when either is not finite in float64, rather
+than scaling the group into infinite or zero targets: a cell's target per
+base person overflows when its base-year weighted count is tiny (as with
+subnormal frame weights), and a group's unscaled cell targets, each finite,
+can still sum past float64's largest value when a tiny base-year
+projection count gives a cell a huge growth.
 
 `anchor="projection"` would impose the projection's split on the frame's
 level, which is only right once the frame's own split is calibrated. Both

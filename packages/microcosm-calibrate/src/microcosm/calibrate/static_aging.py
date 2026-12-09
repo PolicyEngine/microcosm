@@ -61,9 +61,11 @@ attempts per year: the unbounded solve, kept if every ratio lies in a box
 around the year's cell growth range; the box itself; the envelope of the box
 and ``[1/3, 3]``; then cells pooled in a declared order (:class:`CellPooling`),
 each step retried with the same three bounds. The ladder builds a pooling
-step only when every rung of the step before has failed, and releases that
-step first. The year fails if every rung fails. :class:`BoundsRung` records
-the rung each year used and every attempt before it.
+step only when the step before has failed (every rung failed, or its
+unbounded solve was infeasible, which skips its bounded rungs), and releases
+that step first; once a year is recorded, its kept step is released too. The
+year fails if every rung fails. :class:`BoundsRung` records the rung each
+year used and every attempt before it.
 
 A cell is supported when a person with a positive base weight holds it,
 decided before any pooling or rescaling: zero-weight records cannot carry a
@@ -88,11 +90,19 @@ A :class:`NestedMargin` adds cells that refine the demographic cells
 (marital status within age band and sex, say); its targets are scaled to
 sum, within each parent group, to the demographic cells' targets, carried by
 the group's supported cells. Every person in a parent group must fall in a
-demographic cell and a nested cell, so the two sets never conflict.
+demographic cell and a nested cell, so the two sets never conflict. A parent
+group whose target, or whose cells' targets before that scaling, are not
+finite in float64 raises, naming the year and the group, rather than
+scaling to zero or infinite targets.
 
 The SSA and CBO readers check every row's years and ages on the parsed
 values, before any integer cast or sum, and refuse repeated keys and
-missing rows. They also refuse, before any sum, a count that is blank,
+missing rows. CBO's year and age labels must be whole numbers written in
+digits (its open top age's label digits and ``+``), since a float parse
+reads ``"15.00000000000000001"``, ``"1e1"`` or ``"-0"`` as a whole number.
+Each reader takes a path or an open binary buffer of the file's bytes (with
+``label`` naming the file), so a caller can parse the bytes it checked
+against a pinned digest. They also refuse, before any sum, a count that is blank,
 non-numeric, not finite or negative in any column they sum (SSA's ``M Tot``
 and ``F Tot`` or its eight marital columns, CBO's ``number_of_people``): a
 sum would skip a blank count and let a negative one cancel another row's.
@@ -102,10 +112,13 @@ So a malformed file raises instead of changing a cell's count unnoticed.
 from __future__ import annotations
 
 import math
+import os
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from itertools import product
 from pathlib import Path
+from types import MappingProxyType
+from typing import IO
 
 import numpy as np
 import pandas as pd
@@ -639,7 +652,9 @@ class PersonDistance:
         bound_tolerance: ``tau``, the relative cell error the bounds allow.
         unavailable_bounds: Why each ``None`` bound is unavailable, keyed by
             its attribute name (``"kl_lower_bound"`` or
-            ``"chi_square_lower_bound"``).
+            ``"chi_square_lower_bound"``). Held as a read-only copy of the
+            mapping given, so the frozen record holds no mutable state;
+            :meth:`to_dict` writes it as a plain ``dict``.
     """
 
     kl_distance: float
@@ -647,7 +662,29 @@ class PersonDistance:
     kl_lower_bound: float | None
     chi_square_lower_bound: float | None
     bound_tolerance: float
-    unavailable_bounds: Mapping[str, str] = field(default_factory=dict)
+    unavailable_bounds: Mapping[str, str] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
+
+    def __post_init__(self) -> None:
+        # A copy, so a caller's later change to its own dict cannot reach in.
+        object.__setattr__(
+            self, "unavailable_bounds", MappingProxyType(dict(self.unavailable_bounds))
+        )
+
+    def __reduce__(self) -> tuple[object, tuple[object, ...]]:
+        # A mappingproxy cannot be pickled or deep-copied; rebuild from a dict.
+        return (
+            type(self),
+            (
+                self.kl_distance,
+                self.chi_square_distance,
+                self.kl_lower_bound,
+                self.chi_square_lower_bound,
+                self.bound_tolerance,
+                dict(self.unavailable_bounds),
+            ),
+        )
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -1183,8 +1220,8 @@ def static_aging(
             target_counts: np.ndarray = target_counts,
             nested_targets: list = nested_targets,
         ) -> _YearProblem:
-            # Built on demand: the ladder builds a pooling step only once every
-            # rung of the step before it has failed, and drops that step first.
+            # Built on demand: the ladder builds a pooling step only once the
+            # step before it has failed, and drops that step first.
             return _year_problem(
                 _pooled_cells(
                     base_cell_frame,
@@ -1308,6 +1345,10 @@ def static_aging(
                 zero_source_cells=zero_source_cells,
             )
         )
+        # Drop this year's kept step before the next year's ladder: it holds
+        # the step's pooled person masks, which nothing recorded keeps. (The
+        # year's CalibrationResult keeps the targets, and so their counts.)
+        del kept, result
     return StaticAgingResult(
         base_year=base_year, weight_entity=weight_entity, years=tuple(projections)
     )
@@ -1681,9 +1722,10 @@ def _ladder(
     """Run the bounds ladder for one year (see :class:`BoundsRung`).
 
     ``problem(level)`` builds a pooling step's targets. A step is built only
-    once every rung of the step before it has failed, and that step, with
-    any solve it rejected, is released first, so one step's pooled arrays
-    are alive at a time.
+    once the step before it has failed: every rung failed, or its unbounded
+    solve was infeasible, which skips that step's bounded rungs, since no
+    bounds can help. The failed step, with any solve it rejected, is released
+    first, so one step's pooled arrays are alive at a time.
     """
     low, high = growth_range
     box = (
@@ -1796,7 +1838,8 @@ def _person_distance(
     unavailable: dict[str, str] = {}
     overflow = (
         f"{year}: the bound is not finite in float64 at its multipliers, even "
-        "with the base weights and targets rescaled"
+        "with the base weights and targets rescaled (or a target overflows "
+        "when rescaled)"
     )
     rows = np.concatenate([np.flatnonzero(mask) for mask in problem.person_masks])
     cols = np.concatenate(
@@ -1935,7 +1978,9 @@ def _dual_bound(
 
     Returns:
         The bound, or ``None`` when it is not finite in float64 even after
-        the rescaling (a multiplier large enough to overflow ``exp``, say).
+        the rescaling (a multiplier large enough to overflow ``exp``, say),
+        or when the rescaling itself overflows: a target above about
+        ``2 ** 1023`` times ``sum(d)`` has no scaled value in float64.
     """
     nu = np.asarray(multipliers, dtype=np.float64)
     positive = base_weights > 0.0
@@ -1943,9 +1988,13 @@ def _dual_bound(
     # The scaling goes through ldexp: 2 ** -E itself overflows when sum(d) is
     # subnormal.
     exponent = -math.frexp(float(base_weights.sum()))[1]
-    base = np.ldexp(base_weights[positive], exponent)
-    scaled = np.ldexp(np.asarray(targets, dtype=np.float64), exponent)
     with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+        base = np.ldexp(base_weights[positive], exponent)
+        scaled = np.ldexp(np.asarray(targets, dtype=np.float64), exponent)
+        # A target too large for its scaled value overflows here; the bound
+        # is then unavailable, never computed from an infinite target.
+        if not (np.isfinite(base).all() and np.isfinite(scaled).all()):
+            return None
         s = rows @ nu
         if distance == _KL:
             conjugate, slope = np.expm1(s), np.exp(s)
@@ -2263,25 +2312,60 @@ class _NestedPart:
         else:
             anchored = projected.astype(float)
         raw = np.where(self.supported, anchored, 0.0)
-        # Each person carries their demographic cell's target per base person;
-        # a parent group's total is the sum over its persons.
-        per_base = np.divide(
-            main_targets,
-            main_base,
-            out=np.zeros_like(main_targets, dtype=float),
-            where=main_base > 0,
-        )
-        person_ratio = np.where(
-            self.person_main >= 0, per_base[np.maximum(self.person_main, 0)], 0.0
-        )
         in_parent = self.person_parent >= 0
         n_parents = int(self.cell_parent.max()) + 1
-        parent_total = np.bincount(
-            self.person_parent[in_parent],
-            weights=(self.base_weights * person_ratio)[in_parent],
-            minlength=n_parents,
-        )
-        parent_raw = np.bincount(self.cell_parent, weights=raw, minlength=n_parents)
+        # Overflow is checked below, naming the year and the parent groups.
+        with np.errstate(over="ignore", invalid="ignore"):
+            # Each person carries their demographic cell's target per base
+            # person; a parent group's total is the sum over its persons.
+            per_base = np.divide(
+                main_targets,
+                main_base,
+                out=np.zeros_like(main_targets, dtype=float),
+                where=main_base > 0,
+            )
+            person_ratio = np.where(
+                self.person_main >= 0, per_base[np.maximum(self.person_main, 0)], 0.0
+            )
+            parent_total = np.bincount(
+                self.person_parent[in_parent],
+                weights=(self.base_weights * person_ratio)[in_parent],
+                minlength=n_parents,
+            )
+            parent_raw = np.bincount(self.cell_parent, weights=raw, minlength=n_parents)
+        # A demographic cell's target per base person overflows when its
+        # base count is tiny (subnormal frame weights, say); the parent
+        # group's total is then infinite or NaN and every share of it is too.
+        undefined = np.zeros(n_parents, dtype=bool)
+        undefined[self.person_parent[in_parent & ~np.isfinite(person_ratio)]] = True
+        undefined |= ~np.isfinite(parent_total)
+        if undefined.any():
+            named = ", ".join(
+                self.parent_labels[i] for i in np.flatnonzero(undefined)[:10]
+            )
+            raise ValueError(
+                f"{year}: {self.name}'s parent groups take their targets from "
+                "their demographic cells' targets per base-year person, which "
+                f"are not finite in float64 for {named}: a cell's base-year "
+                "weighted count is too small to divide its target by (as with "
+                "subnormal frame weights). Check the frame's weights, or pool "
+                "the cells."
+            )
+        # Each supported cell's raw target is finite (see _anchored_counts),
+        # but a parent group's sum of them can still overflow: every share
+        # would then be 0, and the group's positive target would become zero
+        # targets without failing.
+        overflowed = np.flatnonzero(~np.isfinite(parent_raw))
+        if overflowed.size:
+            named = ", ".join(self.parent_labels[i] for i in overflowed[:10])
+            raise ValueError(
+                f"{year}: the {self.name} cells of parent groups {named} have "
+                "targets, before their scaling to the group's target, that sum "
+                "past float64's largest value, so no cell's share of its "
+                "group can be taken. A tiny base-year projection count gives "
+                "its cell a huge, finite growth; check the projection's "
+                "base-year counts, or pool the cells."
+            )
         stranded = np.flatnonzero((parent_raw <= 0.0) & (parent_total > 0.0))
         if stranded.size:
             raise ValueError(
@@ -2514,13 +2598,30 @@ def score_predictions(
     return pd.DataFrame(rows, columns=["name", YEAR, "predicted", "external", "ratio"])
 
 
+def _file_name(path: object, label: str | None) -> str:
+    """The file name a reader's ``source`` gives: ``label``, or the path's.
+
+    A reader given an open binary buffer (the bytes a caller checked against
+    a pinned digest, say) has no path to name, so it needs ``label``.
+    """
+    if label is not None:
+        return label
+    if isinstance(path, (str, os.PathLike)):
+        return Path(path).name
+    raise ValueError(
+        "A population file read from a buffer needs label=, the file name its "
+        "projection's source names."
+    )
+
+
 def ssa_population_projection(
-    path: str | Path,
+    path: str | Path | IO[bytes],
     *,
     age_top: int = 85,
     age_bands: Mapping[int, int] | None = None,
     sex_column: str = "is_female",
     age_column: str = "age",
+    label: str | None = None,
 ) -> DemographicProjection:
     """Read SSA's single-year-of-age population projection into cells.
 
@@ -2533,7 +2634,13 @@ def ssa_population_projection(
     Years and ages (:func:`_checked_ssa_keys`) and the ``M Tot`` and ``F Tot``
     counts (:func:`_checked_ssa_counts`) are checked on every row before any
     cells are summed.
+
+    ``path`` may be an open binary buffer of the file's bytes, so a caller
+    can parse the very bytes it checked against a pinned digest; ``label``
+    then gives the file name the projection's ``source`` names (by default,
+    the path's name).
     """
+    name = _file_name(path, label)
     bands = _checked_age_bands(age_bands, age_top)
     table = pd.read_csv(path)
     required = {"Year", "Age", "M Tot", "F Tot"}
@@ -2563,7 +2670,7 @@ def ssa_population_projection(
     return DemographicProjection(
         counts=counts,
         cells=(age_column, sex_column),
-        source=f"SSA Trustees Report population projection ({Path(path).name})",
+        source=f"SSA Trustees Report population projection ({name})",
     )
 
 
@@ -2730,8 +2837,34 @@ _CBO_MARITAL = {
 }
 _CBO_SEX = {"female": True, "male": False}
 
+#: A numeric year or age label in CBO's file: a whole number in digits,
+#: written plainly (``"15"``) or with a zero fraction (``"15.0"``).
+_WHOLE_LABEL = r"[0-9]+(?:\.0+)?"
+#: CBO's open top age label: a whole number in digits and ``"+"``.
+_OPEN_AGE_LABEL = r"[0-9]+\+"
 
-def _read_cbo_ss_area(path: str | Path) -> tuple[pd.DataFrame, int]:
+
+def _check_labels(labels: pd.Series, valid: pd.Series, what: str, name: str) -> None:
+    """Refuse every label ``valid`` marks false, naming the first one's row.
+
+    Parsing a label as a float accepts what no whole number is written as:
+    ``"15.00000000000000001"`` and ``"2024.0000000000000001"`` round to the
+    whole numbers 15 and 2024, ``"1e1"`` is 10, and ``"-0"`` is 0. Each would
+    put its persons in a cell the file never names, so only the label forms
+    ``valid`` names are read. The first bad row is counted from 1 after the
+    header.
+    """
+    invalid = ~valid.to_numpy(dtype=bool)
+    if invalid.any():
+        bad = sorted({str(label) for label in labels[invalid]})[:10]
+        row = int(np.flatnonzero(invalid)[0]) + 1
+        raise ValueError(
+            f"{name} has {what} {bad} that are not whole numbers written in "
+            f"digits; the first is on data row {row}."
+        )
+
+
+def _read_cbo_ss_area(path: str | Path | IO[bytes]) -> tuple[pd.DataFrame, int]:
     """CBO's Social Security area population file in long form.
 
     The file (``ss_area_population_<vintage>.csv`` in US-CBO/cbo-data) has
@@ -2739,20 +2872,24 @@ def _read_cbo_ss_area(path: str | Path) -> tuple[pd.DataFrame, int]:
     ``sex`` and ``number_of_people`` (persons). Returns ``year``, ``age``
     (100 for ``"100+"``), ``female``, ``marital`` (a
     :data:`MARITAL_STATUSES` value) and ``count``, with the open top age (the
-    number of the one age label ending in ``"+"``).
+    number of the one age label ending in ``"+"``). ``path`` may be an open
+    binary buffer of the file's bytes.
 
     Every row is checked before any caller sums rows into cells, since a bad
-    row would change a cell's count without failing: years must be whole
-    numbers from 1900 to 2300 and ages whole numbers (``15.5`` is refused,
-    never truncated to 15), the file must have one open top age, no older
-    than 150, and no numeric age at or above it, sex and marital codes must
-    be CBO's, and each (year, age, sex, marital) key must appear once. Every
-    range check runs on the parsed floats before the integer cast, which
-    would wrap an age such as ``"10000000000000000000"`` into a negative one
-    (and the marital reader would drop it from every band). The panel must
-    be complete: every year holds every age from 0 to the open top age, for
-    both sexes and all four marital codes, so a missing row cannot shrink a
-    cell's count unnoticed.
+    row would change a cell's count without failing. Each year and numeric
+    age label must be a whole number written in digits (``"15"``, or
+    ``"15.0"``), and the open top age's label digits and ``"+"``: ``"15.5"``,
+    ``"15.00000000000000001"``, ``"1e1"`` and ``"-0"`` are refused, naming the
+    first bad row, never read as the whole number a float parse rounds them
+    to. Years must run from 1900 to 2300, the file must have one open top
+    age, no older than 150, and no numeric age at or above it, sex and
+    marital codes must be CBO's, and each (year, age, sex, marital) key must
+    appear once. Every range check runs on the parsed floats before the
+    integer cast, which would wrap an age such as ``"10000000000000000000"``
+    into a negative one (and the marital reader would drop it from every
+    band). The panel must be complete: every year holds every age from 0 to
+    the open top age, for both sexes and all four marital codes, so a missing
+    row cannot shrink a cell's count unnoticed.
     """
     name = "CBO SS-area population file"
     table = pd.read_csv(
@@ -2763,18 +2900,18 @@ def _read_cbo_ss_area(path: str | Path) -> tuple[pd.DataFrame, int]:
     if missing:
         raise ValueError(f"{name} is missing columns {missing}.")
     labels = table["age"].str.strip()
-    top = labels.str.endswith("+", na=False)
+    top = labels.str.fullmatch(_OPEN_AGE_LABEL, na=False)
+    _check_labels(
+        labels, top | labels.str.fullmatch(_WHOLE_LABEL, na=False), "ages", name
+    )
     numbers = pd.to_numeric(labels.mask(top, labels.str[:-1]), errors="coerce").astype(
         np.float64
     )
-    unreadable = ~np.isfinite(numbers) | (numbers < 0)
+    # Digits alone can still overflow float64 (a label hundreds of digits long).
+    unreadable = ~np.isfinite(numbers)
     if unreadable.any():
         bad = sorted({str(label) for label in labels[unreadable]})[:10]
         raise ValueError(f"{name} has unreadable ages {bad}.")
-    fractional = numbers != np.floor(numbers)
-    if fractional.any():
-        bad = sorted(set(labels[fractional]))[:10]
-        raise ValueError(f"{name} has non-integer ages {bad}.")
     # Python ints are exact at any size, so the open age is named before
     # its range is checked.
     open_ages = sorted({int(age) for age in numbers[top]})
@@ -2798,7 +2935,11 @@ def _read_cbo_ss_area(path: str | Path) -> tuple[pd.DataFrame, int]:
             f"'{open_age}+', which holds everyone that age and over."
         )
     ages = numbers.astype(np.int64)
-    years = _whole_numbers(table["year"].str.strip(), "years", name, *_YEAR_RANGE)
+    year_labels = table["year"].str.strip()
+    _check_labels(
+        year_labels, year_labels.str.fullmatch(_WHOLE_LABEL, na=False), "years", name
+    )
+    years = _whole_numbers(year_labels, "years", name, *_YEAR_RANGE)
     for column, codes in (("marital", _CBO_MARITAL), ("sex", _CBO_SEX)):
         unknown = sorted({str(code) for code in set(table[column]) - set(codes)})
         if unknown:
@@ -2864,12 +3005,13 @@ def _read_cbo_ss_area(path: str | Path) -> tuple[pd.DataFrame, int]:
 
 
 def cbo_population_projection(
-    path: str | Path,
+    path: str | Path | IO[bytes],
     *,
     age_top: int = 85,
     age_bands: Mapping[int, int] | None = None,
     sex_column: str = "is_female",
     age_column: str = "age",
+    label: str | None = None,
 ) -> DemographicProjection:
     """Read CBO's Social Security area population projection into cells.
 
@@ -2878,7 +3020,11 @@ def cbo_population_projection(
     baseline; see :func:`_read_cbo_ss_area`). Marital status is summed out.
     ``age_top`` and ``age_bands`` pool ages as in
     :func:`ssa_population_projection`, so the cells match the SSA reader's.
+    ``path`` and ``label`` are as in :func:`ssa_population_projection`: a
+    buffer of the file's bytes needs ``label``, the file name ``source``
+    gives.
     """
+    name = _file_name(path, label)
     bands = _checked_age_bands(age_bands, age_top)
     table, open_age = _read_cbo_ss_area(path)
     _check_within_file_ages(age_top, open_age, "age_top", "the CBO SS-area file")
@@ -2894,23 +3040,26 @@ def cbo_population_projection(
     return DemographicProjection(
         counts=counts,
         cells=(age_column, sex_column),
-        source=f"CBO Social Security area population projection ({Path(path).name})",
+        source=f"CBO Social Security area population projection ({name})",
     )
 
 
 def cbo_marital_projection(
-    path: str | Path,
+    path: str | Path | IO[bytes],
     *,
     age_bands: Sequence[int] = MARITAL_AGE_BANDS,
     sex_column: str = "is_female",
     band_column: str = "marital_age_band",
     marital_column: str = "marital_status",
+    label: str | None = None,
 ) -> NestedMargin:
     """Read CBO's SS-area projection by age band, sex and marital status.
 
     The same nested margin as :func:`ssa_marital_projection`, from CBO's file
-    (:func:`_read_cbo_ss_area`); CBO's ``single`` is never married.
+    (:func:`_read_cbo_ss_area`); CBO's ``single`` is never married. ``path``
+    and ``label`` are as in :func:`ssa_population_projection`.
     """
+    name = _file_name(path, label)
     edges = _checked_band_edges(age_bands)
     table, open_age = _read_cbo_ss_area(path)
     _check_within_file_ages(
@@ -2936,7 +3085,7 @@ def cbo_marital_projection(
             cells=(band_column, sex_column, marital_column),
             source=(
                 "CBO Social Security area population projection by marital "
-                f"status ({Path(path).name})"
+                f"status ({name})"
             ),
         ),
         within=(band_column, sex_column),
@@ -2971,12 +3120,13 @@ def _checked_band_edges(lowers: Sequence[int]) -> np.ndarray:
 
 
 def ssa_marital_projection(
-    path: str | Path,
+    path: str | Path | IO[bytes],
     *,
     age_bands: Sequence[int] = MARITAL_AGE_BANDS,
     sex_column: str = "is_female",
     band_column: str = "marital_age_band",
     marital_column: str = "marital_status",
+    label: str | None = None,
 ) -> NestedMargin:
     """Read SSA's projection of persons by age band, sex and marital status.
 
@@ -2993,8 +3143,10 @@ def ssa_marital_projection(
 
     A frame aged with it needs person columns ``band_column`` (the band's
     lower edge, from :func:`age_band` on the frame's own ages), ``sex_column``
-    and ``marital_column`` (one of :data:`MARITAL_STATUSES`).
+    and ``marital_column`` (one of :data:`MARITAL_STATUSES`). ``path`` and
+    ``label`` are as in :func:`ssa_population_projection`.
     """
+    name = _file_name(path, label)
     edges = _checked_band_edges(age_bands)
     table = pd.read_csv(path)
     columns = [
@@ -3042,8 +3194,7 @@ def ssa_marital_projection(
             counts=counts,
             cells=(band_column, sex_column, marital_column),
             source=(
-                "SSA Trustees Report population projection by marital status "
-                f"({Path(path).name})"
+                f"SSA Trustees Report population projection by marital status ({name})"
             ),
         ),
         within=(band_column, sex_column),

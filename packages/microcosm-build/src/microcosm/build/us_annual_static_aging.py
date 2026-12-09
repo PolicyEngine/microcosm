@@ -84,6 +84,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import importlib.metadata
+import io
 import json
 import re
 import shutil
@@ -325,6 +326,21 @@ def _json(path: Path, value: Any) -> None:
 def _check_pin(path: Path, expected: str) -> None:
     if len(expected) != 64 or _sha256(path) != expected:
         raise ValueError(f"SHA256 mismatch for {path}")
+
+
+def _pinned_bytes(path: Path, expected: str) -> bytes:
+    """``path``'s bytes, read once and checked against ``expected``.
+
+    The caller parses these bytes, never the path again, so a file changed
+    between the check and the read cannot reach the build. The end-of-build
+    recheck (:func:`_check_pin`) then confirms the path still holds them.
+    """
+    if len(expected) != 64:
+        raise ValueError(f"SHA256 mismatch for {path}")
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != expected:
+        raise ValueError(f"SHA256 mismatch for {path}")
+    return data
 
 
 @dataclass(frozen=True)
@@ -1175,11 +1191,11 @@ def _factor_record(factors: Mapping[str, Any]) -> dict:
 class _VintageComparison:
     """The file each receipt compares the weights' growth with, or why none.
 
-    ``path`` and ``projection`` are set together, from a file whose bytes
-    were checked against ``required_sha256`` (the value of
-    :data:`CBO_JANUARY_2026_SHA256` when the build started) before it was
-    read; otherwise both are ``None`` and ``reason`` says why the comparison
-    is not made.
+    ``path`` and ``projection`` are set together: the projection is parsed
+    from the same bytes, read once, that were checked against
+    ``required_sha256`` (the value of :data:`CBO_JANUARY_2026_SHA256` when
+    the build started); otherwise both are ``None`` and ``reason`` says why
+    the comparison is not made.
     """
 
     required_sha256: str
@@ -1213,15 +1229,18 @@ def _vintage_comparison(
     cbo: Path | None,
     cbo_sha256: str | None,
     vintage: Path | None,
-) -> tuple[_VintageComparison, Path | None]:
-    """The file the receipts compare the weights' growth with, unread.
+) -> tuple[_VintageComparison, Path | None, bytes | None]:
+    """The file the receipts compare the weights' growth with, and its bytes.
 
     It is ``vintage`` (``vintage_cbo_csv``) when given, or else, under the
     CBO source, the weights' own file when its pinned digest is the January
-    2026 one. Either way its bytes must hash to
+    2026 one. Either way its bytes, read once, must hash to
     :data:`CBO_JANUARY_2026_SHA256`, whatever ``cbo_sha256`` says, or the
-    build stops before reading it. Returns the comparison, without its
-    projection, and the path to read (``None`` when no comparison is made).
+    build stops before parsing them. Returns the comparison, without its
+    projection, the file's path and the checked bytes to parse (both
+    ``None`` when no comparison is made). The caller parses those bytes,
+    never the path again, so a file changed after the check cannot reach
+    the receipts.
     """
     required = CBO_JANUARY_2026_SHA256
     if vintage is None and demographic_source == CBO_SOURCE and cbo_sha256 == required:
@@ -1240,8 +1259,9 @@ def _vintage_comparison(
                 "compared with CBO's January 2026 Social Security area "
                 "projection, the demographic vintage behind the factor series"
             )
-        return _VintageComparison(required_sha256=required, reason=reason), None
-    digest = _sha256(vintage)
+        return _VintageComparison(required_sha256=required, reason=reason), None, None
+    data = vintage.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
     if digest != required:
         raise ValueError(
             f"the vintage comparison file {vintage} has SHA-256 {digest}, not "
@@ -1249,7 +1269,7 @@ def _vintage_comparison(
             "projection (ss_area_population_2026-01.csv); the receipts compare "
             "the weights' growth with that file only"
         )
-    return _VintageComparison(required_sha256=required), vintage
+    return _VintageComparison(required_sha256=required), vintage, data
 
 
 def _vintage_record(
@@ -1276,9 +1296,9 @@ def _vintage_record(
       come from. ``compared`` says whether it was made; ``required_sha256``
       is the digest the file must have (:data:`CBO_JANUARY_2026_SHA256`).
       When it was made the record names the file (``path`` and ``sha256``,
-      checked before the file was read), its ``source``, its population in
-      the year and its growth since the base year; when it was not,
-      ``reason`` says why.
+      checked on the bytes the comparison was parsed from), its ``source``,
+      its population in the year and its growth since the base year; when
+      it was not, ``reason`` says why.
     * ``aggregate``: PolicyEngine-US's population series, which grows its own
       weights and divides totals for per-capita uprating, with the uprating
       chain and cited sources of each total. Its metadata cites an earlier
@@ -1396,8 +1416,12 @@ def build_annual_static_aging(
     That file is ``vintage_cbo_csv``, or, under the CBO source, ``cbo_csv``
     when ``cbo_sha256`` is the January 2026 digest. Its bytes must hash to
     :data:`CBO_JANUARY_2026_SHA256`, whatever ``cbo_sha256`` says: any other
-    file is refused before it is read. Without such a file the receipts
-    record the comparison as not made, with the reason.
+    file is refused before it is parsed. Without such a file the receipts
+    record the comparison as not made, with the reason. The SSA, CBO and
+    comparison files are each read once, their bytes checked against their
+    digests and parsed from those same bytes, so a file changed after the
+    check cannot reach the weights or the receipts; each path is checked
+    again at the end of the build.
 
     Each year's receipt records the weight shift from the base weights, the
     distance over persons beside its lower bound, the skipped cells, the
@@ -1550,10 +1574,11 @@ def build_annual_static_aging(
     ssa = Path(ssa_csv).expanduser().absolute()
     cbo = None if cbo_csv is None else Path(cbo_csv).expanduser().absolute()
     _check_pin(base, base_sha256)
-    _check_pin(ssa, ssa_sha256)
-    if cbo is not None:
-        _check_pin(cbo, cbo_sha256)
-    comparison, comparison_path = _vintage_comparison(
+    # The SSA and CBO files are read once here and parsed from these checked
+    # bytes, never from their paths again.
+    ssa_bytes = _pinned_bytes(ssa, ssa_sha256)
+    cbo_bytes = None if cbo is None else _pinned_bytes(cbo, cbo_sha256)
+    comparison, comparison_path, comparison_bytes = _vintage_comparison(
         demographic_source=demographic_source,
         cbo=cbo,
         cbo_sha256=cbo_sha256,
@@ -1614,17 +1639,23 @@ def build_annual_static_aging(
         "age_column": age_column,
     }
     if demographic_source == CBO_SOURCE:
-        demographics = cbo_population_projection(cbo, **cell_options)
+        demographics = cbo_population_projection(
+            io.BytesIO(cbo_bytes), label=cbo.name, **cell_options
+        )
         demographic_input = {"path": str(cbo), "sha256": cbo_sha256}
     else:
-        demographics = ssa_population_projection(ssa, **cell_options)
+        demographics = ssa_population_projection(
+            io.BytesIO(ssa_bytes), label=ssa.name, **cell_options
+        )
         demographic_input = {"path": str(ssa), "sha256": ssa_sha256}
     if comparison_path is not None:
-        # Its bytes were checked against the January 2026 digest above.
+        # The bytes checked against the January 2026 digest above.
         comparison = replace(
             comparison,
             path=comparison_path,
-            projection=cbo_population_projection(comparison_path, **cell_options),
+            projection=cbo_population_projection(
+                io.BytesIO(comparison_bytes), label=comparison_path.name, **cell_options
+            ),
         )
     for year in range(base_year, end_year + 1):
         demographics.for_year(year)
@@ -1676,8 +1707,12 @@ def build_annual_static_aging(
             if demographic_source == CBO_SOURCE
             else ssa_marital_projection
         )
+        source_path, source_bytes = (
+            (cbo, cbo_bytes) if demographic_source == CBO_SOURCE else (ssa, ssa_bytes)
+        )
         marital = read_marital(
-            cbo if demographic_source == CBO_SOURCE else ssa,
+            io.BytesIO(source_bytes),
+            label=source_path.name,
             band_column=_MARITAL_BAND_COLUMN,
             marital_column=_MARITAL_COLUMN,
         )
