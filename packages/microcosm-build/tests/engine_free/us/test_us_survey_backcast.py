@@ -169,6 +169,10 @@ def test_inputs_and_actuals_carry_one_survey_series(frames):
         sb.survey_backcast_inputs(target, base)
 
 
+#: The four Social Security benefit types the survey splits.
+BENEFIT_TYPES = ("ssa_retirement", "ssa_disability", "ssa_survivors", "ssa_dependents")
+
+
 def test_the_known_wrong_method_fails_where_static_aging_does_not(frames):
     base, target = frames
     inputs = sb.survey_backcast_inputs(base, target)
@@ -188,15 +192,20 @@ def test_the_known_wrong_method_fails_where_static_aging_does_not(frames):
     def row(method, quantity, metric):
         return rows.loc[(method, quantity, metric)]
 
-    # Recipients by type are held out under both methods: they are the test.
+    # Recipients by type, and all beneficiaries, are held out under both
+    # methods: they are the test.
     for method in (sb.KNOWN_WRONG_METHOD, "static_aging"):
-        for metric in (COUNT, AVERAGE):
-            assert row(method, "ssa_retirement", metric)["role"] == HELD_OUT
+        for name in BENEFIT_TYPES:
+            for metric in (COUNT, AMOUNT, AVERAGE):
+                role = row(method, name, metric)["role"]
+                assert role == HELD_OUT, (method, name, metric)
+        assert row(method, "ssa_beneficiaries", COUNT)["role"] == HELD_OUT
         # Both fit the later year's Social Security total by construction.
         assert row(method, "ssa_oasdi_benefit_payments", AMOUNT)["role"] == TARGETED
     # Static aging fits the later year's cells. The population total and
-    # each age-by-sex group span several cells, so each is held out with its
-    # constituents fitted. The cells' inputs are measured on the same two
+    # each age-by-sex group select several cells of the grid (in this
+    # fixture each under-18 group has persons in only one of them), so each
+    # is held out with its constituents fitted. The cells' inputs are measured on the same two
     # frames as the actuals, so each cell's target is the later frame's own
     # count: each error is the calibration's residual (up to 1.28e-4 here),
     # not evidence. Uniform growth fits only the total; here it misses five
@@ -224,6 +233,26 @@ def test_the_known_wrong_method_fails_where_static_aging_does_not(frames):
         abs(row(sb.KNOWN_WRONG_METHOD, "ssa_retirement", AVERAGE)["log_growth_error"])
         > 0.05
     )
+
+
+def test_cell_counts_refuse_a_missing_or_coded_sex(frames):
+    """Each person's cell was read with ``astype(bool)``, so a missing sex,
+    or a sex coded 2, counted as female; each is refused by name."""
+    survey, _ = frames
+    person = survey.frame.person
+    first = np.arange(len(person)) == 0
+    female = person["is_female"].to_numpy()
+    sb._cell_counts(survey.frame, BASE)
+    missing = survey.frame.with_columns(
+        "person", is_female=np.where(first, np.nan, female.astype(float))
+    )
+    with pytest.raises(BackcastInputError, match="1 persons with no age cell or sex"):
+        sb._cell_counts(missing, BASE)
+    coded = survey.frame.with_columns(
+        "person", is_female=np.where(first, 2, female.astype(int))
+    )
+    with pytest.raises(BackcastInputError, match="is_female holds a value other"):
+        sb._cell_counts(coded, BASE)
 
 
 def test_registered_pairs_and_quantities_are_named():

@@ -200,6 +200,18 @@ def _cell_counts(frame: Frame, year: int) -> pd.DataFrame:
             f"The survey frame lacks {missing}; read it with read_asec_year_frame."
         )
     weights = frame.resolve_weights(frame.schema.person_entity).values
+    # astype(bool) would read a missing sex, or a sex coded 2, as female.
+    missing = int(person[list(_CELLS)].isna().any(axis=1).sum())
+    if missing:
+        raise BackcastInputError(
+            f"The survey frame has {missing} persons with no age cell or sex; "
+            "a cell count would misplace them."
+        )
+    sex = person["is_female"]
+    if sex.dtype != bool and not sex.isin([0, 1]).all():
+        raise BackcastInputError(
+            "The survey frame's is_female holds a value other than 0 or 1."
+        )
     table = pd.DataFrame(
         {
             AGE_CELL_COLUMN: person[AGE_CELL_COLUMN].to_numpy(),
