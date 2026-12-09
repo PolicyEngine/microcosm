@@ -333,8 +333,12 @@ def _decode_scf_business_farm_rental_income(values: pd.Series) -> np.ndarray:
     """Decode ``bussefarminc`` codes in 2022 dollars.
 
     A "nothing" code becomes 0 and a masked loss becomes
-    ``SCF_MASKED_BUSINESS_LOSS``. A code added to a reported amount shifts it
-    by at most $19 and is left as is.
+    ``SCF_MASKED_BUSINESS_LOSS``. Two limits come from decoding the aggregate
+    rather than X5704 and X5714 separately. A code beside a reported amount
+    stays in the sum, shifting it by at most $19 (the pinned extract has 172
+    such rows, at most $9.73 in 2022 dollars). A genuine reported sum of
+    exactly -1, -2, -9, -10 or -18 survey dollars would decode as a code; the
+    pinned extract has none.
     """
 
     dollars = (
@@ -1288,8 +1292,9 @@ _RECIPIENT_SS_PENSION_COLUMNS = (
 #: to sit on one Schedule C leaf and none on farm operations, so farm income is
 #: counted once on either spine. ASEC rows carry only Schedule C, F and rent:
 #: partnership, S-corp, SSTB, estate and farm-rent leaves come from PUF
-#: records, and ASEC survivor payments from trusts (``SUR_VAL``) are not
-#: carried at all.
+#: records, and ASEC survivor payments from estates and trusts (``SUR_SC1`` or
+#: ``SUR_SC2`` == 8, amounts ``SUR_VAL1`` and ``SUR_VAL2``) are not carried at
+#: all.
 _RECIPIENT_BUSINESS_FARM_RENTAL_COLUMNS = (
     "self_employment_income_before_lsr",
     "sstb_self_employment_income_before_lsr",

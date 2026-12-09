@@ -143,15 +143,24 @@ def test_load_donor_carries_business_and_market_income(tmp_path) -> None:
     )
 
 
+def test_business_income_decode_constants_match_their_sources() -> None:
+    # Fed bulletin.macro.txt, 2022 CPILAG = 4315/3992; the masked loss keeps
+    # its sign at the smallest size.
+    assert SCF_2022_INCOME_LAG_FACTOR == 4315 / 3992
+    assert SCF_MASKED_BUSINESS_LOSS == -1.0
+
+
 def test_business_income_codes_decode_and_reported_losses_stay() -> None:
-    lag = SCF_2022_INCOME_LAG_FACTOR
+    # Literal source values, not the production constants, so a changed
+    # factor or masked value fails here.
+    lag = 4315 / 3992
     survey = {
         # code-only sums: "nothing" (-1 per item) and masked losses (-9 per item)
         "nothing": (-1.0, 0.0),
         "nothing_twice": (-2.0, 0.0),
-        "masked": (-9.0, SCF_MASKED_BUSINESS_LOSS),
-        "masked_and_nothing": (-10.0, SCF_MASKED_BUSINESS_LOSS),
-        "masked_twice": (-18.0, SCF_MASKED_BUSINESS_LOSS),
+        "masked": (-9.0, -1.0),
+        "masked_and_nothing": (-10.0, -1.0),
+        "masked_twice": (-18.0, -1.0),
         # reported amounts, with or without a code added, stay as they are
         "reported_loss": (-50_000.0, -50_000.0 * lag),
         "reported_small_loss": (-11.0, -11.0 * lag),
@@ -166,16 +175,15 @@ def test_business_income_codes_decode_and_reported_losses_stay() -> None:
 
 def test_load_donor_decodes_business_income_codes(tmp_path) -> None:
     raw = _raw_scf_summary()
-    lag = SCF_2022_INCOME_LAG_FACTOR
-    raw.loc[0, "bussefarminc"] = -1.0 * lag
-    raw.loc[1, "bussefarminc"] = -18.0 * lag
+    raw.loc[0, "bussefarminc"] = -1.0 * 4315 / 3992
+    raw.loc[1, "bussefarminc"] = -18.0 * 4315 / 3992
     raw.loc[2, "bussefarminc"] = -40_000.0
     path = tmp_path / "rscfp2022.dta"
     raw.to_stata(path, write_index=False)
     donor = load_scf_2022_financial_asset_donor(path)
     np.testing.assert_allclose(
         donor.loc[:2, "business_farm_rental_income"],
-        [0.0, SCF_MASKED_BUSINESS_LOSS, -40_000.0],
+        [0.0, -1.0, -40_000.0],
         rtol=1e-6,
     )
     np.testing.assert_allclose(
