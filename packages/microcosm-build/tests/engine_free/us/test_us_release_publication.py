@@ -156,6 +156,24 @@ def _prepared(release_dir):
     )
 
 
+def _recording_hand_over(handed_over: list):
+    """A stand-in for the hand-over to the emitter: it records the change and
+    returns the outcome of a publication that landed, which the command then
+    adds its simulation and its check of the Hub's copies to."""
+
+    def hand_over(change, **_kwargs):
+        handed_over.append(change)
+        return release_publication.ReleasePublication(
+            repository=change.repository,
+            release=change.release,
+            build=change.build,
+            wanted_current=False,
+            receipt={"status": "published"},
+        )
+
+    return hand_over
+
+
 def test_the_command_passes_the_parent_h5_and_wheels(tmp_path, monkeypatch) -> None:
     release_dir = tmp_path / "microcosm-us-2024-national"
     release_dir.mkdir()
@@ -383,6 +401,7 @@ def test_publication_says_the_builds_claim_records_on_stderr(
         as_json=lambda: {"published": True},
         explanation=lambda: "published",
         succeeded=True,
+        simulation=None,
     )
     monkeypatch.setattr(
         release_publication,
@@ -597,9 +616,7 @@ def test_an_annual_build_is_handed_over_only_once_its_base_build_is_published(
     )
     monkeypatch.setattr(release_publication, "_hub_api", lambda: hub)
     monkeypatch.setattr(
-        release_publication,
-        "_hand_over",
-        lambda change, **_kwargs: handed_over.append(change) or "handed over",
+        release_publication, "_hand_over", _recording_hand_over(handed_over)
     )
 
     def publish():
@@ -608,7 +625,7 @@ def test_an_annual_build_is_handed_over_only_once_its_base_build_is_published(
         )
 
     if refusal is None:
-        assert publish() == "handed over"
+        assert publish().succeeded
         assert len(handed_over) == 1
     else:
         with pytest.raises((ValueError, RuntimeError), match=refusal):
@@ -845,9 +862,7 @@ def test_a_local_annual_build_is_handed_over_only_once_its_local_base_is_publish
     )
     monkeypatch.setattr(release_publication, "_hub_api", lambda: hub)
     monkeypatch.setattr(
-        release_publication,
-        "_hand_over",
-        lambda change, **_kwargs: handed_over.append(change) or "handed over",
+        release_publication, "_hand_over", _recording_hand_over(handed_over)
     )
 
     def publish():
@@ -864,7 +879,7 @@ def test_a_local_annual_build_is_handed_over_only_once_its_local_base_is_publish
         )
 
     if published_sha256 is None:
-        assert publish() == "handed over"
+        assert publish().succeeded
         assert len(handed_over) == 1
         assert hub.requests == [
             request("release_manifest.json"),

@@ -327,6 +327,21 @@ HDF_WRITE_EXCLUSIONS = (
             "accepts no Frame or table collection."
         ),
     ),
+    HdfWriteExclusion(
+        exclusion_id="release_simulation_household_sample",
+        writer=HdfWriteSite(
+            "packages/microcosm-build/src/microcosm/build/release_simulation_script.py",
+            "write_sample",
+        ),
+        reason=(
+            "Writes a seeded household sample of a published dataset file, in "
+            "the throwaway environment that simulates it before an upload or a "
+            "promotion: the tables pandas reads from that file, in their stored "
+            "formats, with weight columns scaled, and its root attributes and "
+            "other nodes copied; only the country model's loader reads it, and "
+            "it is never published. Accepts no Frame (microcosm#1976)."
+        ),
+    ),
 )
 
 
