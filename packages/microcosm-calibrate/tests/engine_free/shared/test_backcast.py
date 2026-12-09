@@ -47,6 +47,7 @@ from microcosm.calibrate.backcast import (
     ProjectionMethod,
     Quantity,
     Source,
+    _shows_fit,
     actuals_from_frame,
     backcast,
     backcast_markdown,
@@ -2129,6 +2130,60 @@ def test_refuses_a_non_positive_actual():
         _run(frame, inputs, zero)
 
 
+#: The unfiltered person count: targeted under uniform growth.
+PEOPLE = Quantity(name="people", family="synthetic", entity="person", metrics=(COUNT,))
+
+
+@pytest.mark.parametrize(
+    ("base", "target"), [(1e200, 1e-200), (1e-200, 1e200)], ids=["under", "over"]
+)
+def test_refuses_an_actual_whose_growth_is_not_a_finite_positive_number(base, target):
+    """Positive actuals can grow by a factor that underflows to zero or
+    overflows. Neither can be scored. With a population input that grows
+    the same way, uniform growth would target the count and predict the same
+    growth, and the row would be targeted and unscorable; the run is refused
+    before any method runs."""
+    frame, inputs, _ = _small_case()
+    inputs = replace(inputs, population={BASE: base, TARGET: target})
+    actuals = ActualSet(
+        Actual(
+            PEOPLE.name,
+            year,
+            "calendar_year",
+            {COUNT: value},
+            SOURCE,
+            series=SYNTHETIC,
+            kind=OUTTURN,
+        )
+        for year, value in ((BASE, base), (TARGET, target))
+    )
+    with pytest.raises(BackcastInputError, match="not a finite positive number"):
+        _run(frame, inputs, actuals, quantities=(PEOPLE,))
+
+
+def test_a_prediction_matches_its_input_only_when_both_grow_positively():
+    """A growth that underflows to zero matches another zero exactly, but
+    no zero or infinite growth is a fit: a targeted row is always scorable."""
+    assert _shows_fit(1.04, 1.04)
+    assert not _shows_fit(0.0, 0.0)
+    assert not _shows_fit(-1.0, -1.0)
+    assert not _shows_fit(math.inf, math.inf)
+    assert not _shows_fit(None, 1.04)
+
+
+def test_refuses_an_average_that_overflows():
+    with pytest.raises(BackcastInputError, match="amount per count"):
+        Actual(
+            "q",
+            BASE,
+            "calendar_year",
+            {COUNT: 1e-300, AMOUNT: 1e300},
+            SOURCE,
+            series=SYNTHETIC,
+            kind=OUTTURN,
+        )
+
+
 def test_a_zero_prediction_leaves_the_summary_incomplete():
     """A method that predicts no 65+ people has an undefined growth error
     for that row. Its mean must not fall back to its other rows."""
@@ -3907,6 +3962,12 @@ def test_a_collection_is_read_without_hiding_the_callers_error():
         Quantity("q", "synthetic", "person", (AMOUNT,), broken())
     with pytest.raises(ValueError, match="is a sequence, not a _NotIterable"):
         Quantity("q", "synthetic", "person", (AMOUNT,), _NotIterable())
+    # An invalid value inside the collection is named on its own, by its
+    # type when its repr fails.
+    with pytest.raises(ValueError, match="not a column name: a _NotIterable"):
+        Quantity("q", "synthetic", "person", (AMOUNT,), ["benefit", _NotIterable()])
+    with pytest.raises(ValueError, match="not a column name: 3, ''"):
+        Quantity("q", "synthetic", "person", (AMOUNT,), ["benefit", 3, ""])
 
 
 def test_method_declarations_are_checked_as_sets_and_types():

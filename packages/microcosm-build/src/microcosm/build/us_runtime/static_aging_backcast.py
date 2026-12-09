@@ -45,8 +45,9 @@ for a type's count × average. CBO's December counts and averages stand in
 only where SSA has no December outturn.
 
 policyengine-us ``calibration/gov/cbo/social_security.yaml`` holds SSA's
-calendar-year value for 2023 and a different, lower value for 2024, so a
-growth rate read across 2023 to 2024 from it is about 1.2% low (see
+calendar-year value for 2023 and a different, lower value for 2024, so
+growth read across 2023 to 2024 from it is about 1.2% low as a factor, or
+1.23 percentage points as an annual rate (see
 ``docs/static-aging-backcast.md``); :func:`main` refuses engine series across
 that break.
 

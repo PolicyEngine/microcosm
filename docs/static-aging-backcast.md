@@ -94,20 +94,25 @@ such as bounded raking or added margins, plug in the same way.
   structurally matched row whose input and actual are of one kind is
   checked before the prediction is: if they grow apart, the run is refused
   (below). A targeted row therefore scores an error within rounding of
-  zero: its prediction grows as its input, which grows as its actual.
+  zero: its prediction grows as its input, which grows as its actual. An
+  actual whose growth between the two years is not a finite positive
+  number (positive values whose ratio underflows to zero or overflows) is
+  refused, and a prediction is matched to its input only when both grow by
+  a finite positive factor, so a targeted row is always scorable.
 
-  A count of cells the method fits, one or several, is held out. When
-  every person it counts, in both frames, is in a selected cell and the
-  cells are of the actual's series and kind, its row is marked
-  `constituents_fitted`. Static aging fits each cell to the frame's base
-  count times the cell's published growth, so a sum of cells grows by the
-  frame's base composition, while the published total grows by the
-  published one, and the two differ when the compositions do. A count of
-  one cell grows as the cell's fit only if the method keeps each person,
-  their cell values and the weights the fit set, which the frames cannot
-  show: a method that also moves persons between cells, such as an
-  uprating factor on a cell column, fits the count of one set of persons
-  and predicts another's. Either way the error is evidence, though not
+  A count of cells the method fits, one or several, is held out. When the
+  method fits each cell's growth (`fits_cell_growth`), every person it
+  counts, in both frames, is in a selected cell and the cells are of the
+  actual's series and kind, its row is marked `constituents_fitted`; a
+  method that fits target-year levels instead marks none. Static aging
+  fits each cell to the frame's base count times the cell's published
+  growth, so a sum of cells grows by the frame's base composition, while
+  the published total grows by the published one, and the two can differ
+  when the compositions do. A count of one cell grows as the cell's fit
+  only if the method keeps each person, their cell values and the weights
+  the fit set, which the frames cannot show: a method that also moves
+  persons between cells, such as an uprating factor on a cell column, can
+  fit the count of one set of persons and predict another's. Either way the error is evidence, though not
   independent of the fit: each summary counts such rows in
   `n_constituents_fitted`, and the mark never moves a row out of a
   summary. Every US count of persons by age and sex sums many Census
