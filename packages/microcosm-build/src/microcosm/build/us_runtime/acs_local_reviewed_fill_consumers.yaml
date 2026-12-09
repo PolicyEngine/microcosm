@@ -150,7 +150,12 @@ entries:
         note: >-
           Reached only through the filer flag, which a change in tax liability cannot
           flip: only a unit already required to file has tax liability for these
-          deductions and credits to change (see the Medicaid note).
+          deductions and credits to change (see the Medicaid note), and through county
+          general assistance and relief, which SNAP counts as unearned income from
+          policyengine-us 2.180.7 (gov.usda.snap.income.sources.unearned_spm_unit) and
+          which barely moves, because its applicants owe almost no income tax (see the
+          Medicaid note). Head Start and school meals read SNAP receipt, which therefore
+          does not change.
       - programs: [eitc, housing_assistance, tanf]
         verdict: harmless
         note: >-
@@ -214,10 +219,15 @@ entries:
         note: >-
           School meals no longer count educational assistance
           (gov.usda.school_meals.income.sources leaves it out, citing 20 U.S.C. 1087uu).
-          The only remaining static path runs from WIC receipt through California CARE's
+          Two static paths remain. One runs from WIC receipt through California CARE's
           electricity discount into Illinois AABD's utility allowance, which no
           household can take: CARE is defined for California and the AABD utility
-          allowance for Illinois.
+          allowance for Illinois. The other, from policyengine-us 2.180.7, runs through
+          Orange County and San Bernardino County general relief, which SNAP counts as
+          unearned income (gov.usda.snap.income.sources.unearned_spm_unit), into SNAP
+          receipt, which confers categorical eligibility; the slightly larger relief
+          grant lowers the allotment but does not take a relief recipient off SNAP, so
+          categorical eligibility does not change.
       - programs: [general_assistance]
         verdict: known_bias
         direction: overstates
@@ -228,12 +238,36 @@ entries:
         verdict: harmless
         note: >-
           Its only state-benefit routes are California's CVRP, whose income test counts
-          it (ca_cvrp_countable_income), and California CARE, through WIC receipt. Both
-          pay nothing on these files: CVRP's rebate needs a purchased-vehicle amount
-          (ca_cvrp_vehicle_rebate_amount) and CARE's discounts an electricity or gas
-          expense, which no stage writes.
-      - programs: [aca_ptc, chip, ctc, eitc, head_start, housing_assistance, lifeline,
-          medicaid, snap, ssi, tanf]
+          it (ca_cvrp_countable_income), and California CARE, through WIC receipt and,
+          from policyengine-us 2.180.7, SNAP receipt (Orange and San Bernardino relief
+          is SNAP income). Both pay nothing on these files: CVRP's rebate needs a
+          purchased-vehicle amount (ca_cvrp_vehicle_rebate_amount) and CARE's discounts
+          an electricity or gas expense, which no stage writes.
+      - programs: [snap]
+        verdict: known_bias
+        direction: understates
+        via: [general_assistance]
+        note: >-
+          From policyengine-us 2.180.7 SNAP counts county general relief as unearned
+          income (gov.usda.snap.income.sources.unearned_spm_unit). At 0, Orange County
+          and San Bernardino County general relief pay a student with aid slightly too
+          much (see the general assistance note), so the unit's SNAP countable income is
+          slightly too high and its allotment slightly too low. SNAP itself does not
+          count educational assistance.
+      - programs: [aca_ptc, chip, head_start, lifeline, medicaid]
+        verdict: harmless
+        note: >-
+          Reached through SNAP receipt, which confers Head Start and Lifeline
+          categorical eligibility and, from 2027, Medicaid's community-engagement
+          pass-through (gov.hhs.medicaid.eligibility.work_requirements.applies), which
+          the PTC and CHIP see through Medicaid eligibility; the relief-driven SNAP
+          change in the SNAP note lowers an allotment slightly without taking it away
+          from a relief recipient, so receipt does not change. Otherwise reached only
+          through the behavioral responses (labor_supply_behavioral_response and
+          capital_gains_behavioral_response, which read household_net_income, and the
+          labor-supply elasticities they gate), which return 0 before reading anything
+          in an engine pass without a reform, as every release pass is; inert.
+      - programs: [ctc, eitc, housing_assistance, ssi, tanf]
         verdict: harmless
         note: >-
           Reached only through the behavioral responses
@@ -326,8 +360,8 @@ entries:
           state_benefits, wic]
         verdict: harmless
         note: >-
-          A below-the-line deduction leaves AGI and MAGI unchanged. Reached only through
-          the tax-liability chain: nonrefundable credits ahead of the CTC, then
+          A below-the-line deduction leaves AGI and MAGI unchanged. Reached through the
+          tax-liability chain: nonrefundable credits ahead of the CTC, then
           refundable_ctc, eligible_for_refundable_credits and tax_unit_is_filer, which
           Medicaid's non-filer rules and the PTC's filing condition read, and programs
           that read Medicaid enrollment. A change in tax liability moves the refundable
@@ -335,22 +369,36 @@ entries:
           required to file, so the filer flag and everything past it do not change.
           County general assistance subtracts income tax or payroll withholding from
           earnings (Santa Clara, Marin, Los Angeles), but its applicants owe almost
-          none.
+          none. From policyengine-us 2.180.7 the column also reaches every program
+          through employment_income, which adds
+          employer_payroll_tax_fixed_employer_cost_change; that wage change reads the
+          overtime premium (through payroll_tax_exempt_income, for a reform that exempts
+          it from payroll tax) but returns 0 before reading anything in an engine pass
+          without a reform, as every release pass is; inert.
       - programs: [head_start, school_meals, snap]
         verdict: harmless
         note: >-
           Reached only through the filer flag, which a change in tax liability cannot
           flip: only a unit already required to file has tax liability for these
-          deductions and credits to change (see the Medicaid note).
+          deductions and credits to change (see the Medicaid note); through county
+          general assistance and relief, which SNAP counts as unearned income from
+          policyengine-us 2.180.7 (gov.usda.snap.income.sources.unearned_spm_unit) and
+          which barely moves, because its applicants owe almost no income tax (see the
+          Medicaid note); and through employer_payroll_tax_fixed_employer_cost_change,
+          which is inert (see the Medicaid note). Head Start and school meals read SNAP
+          receipt, which therefore does not change.
       - programs: [eitc, housing_assistance, tanf]
         verdict: harmless
         note: >-
           Reached only through the 2020-only charitable deduction for non-itemizers
           (charitable_contributions_ald), which is 0 before it reads anything in any
-          other year, and the behavioral responses (labor_supply_behavioral_response and
+          other year; the behavioral responses (labor_supply_behavioral_response and
           capital_gains_behavioral_response, which read household_net_income, and the
-          labor-supply elasticities they gate), which return 0 before reading anything
-          in an engine pass without a reform; inert.
+          labor-supply elasticities they gate); and, from policyengine-us 2.180.7,
+          employer_payroll_tax_fixed_employer_cost_change, which employment_income adds
+          and which reads this column through payroll_tax_exempt_income. The behavioral
+          responses and that wage change return 0 before reading anything in an engine
+          pass without a reform; inert.
       - programs: [ssi]
         verdict: harmless
         note: >-
@@ -358,11 +406,14 @@ entries:
           (charitable_contributions_ald), which is 0 before it reads anything in any
           other year, and/or the contributed COLA means test
           (social_security_cola_means_test_withheld), which is False unless
-          gov.contrib.ssa.benefit_levers.cola.means_test.enabled, and the behavioral
+          gov.contrib.ssa.benefit_levers.cola.means_test.enabled; the behavioral
           responses (labor_supply_behavioral_response and
           capital_gains_behavioral_response, which read household_net_income, and the
-          labor-supply elasticities they gate), which return 0 before reading anything
-          in an engine pass without a reform; inert.
+          labor-supply elasticities they gate); and, from policyengine-us 2.180.7,
+          employer_payroll_tax_fixed_employer_cost_change, which employment_income adds
+          and which reads this column through payroll_tax_exempt_income. The behavioral
+          responses and that wage change return 0 before reading anything in an engine
+          pass without a reform; inert.
   - entity: person
     column: has_american_opportunity_credit_1098_t_or_exception
     fill_value: "False"
@@ -402,7 +453,12 @@ entries:
         note: >-
           Reached only through the filer flag, which a change in tax liability cannot
           flip: only a unit already required to file has tax liability for these
-          deductions and credits to change (see the Medicaid note).
+          deductions and credits to change (see the Medicaid note), and through county
+          general assistance and relief, which SNAP counts as unearned income from
+          policyengine-us 2.180.7 (gov.usda.snap.income.sources.unearned_spm_unit) and
+          which barely moves, because its applicants owe almost no income tax (see the
+          Medicaid note). Head Start and school meals read SNAP receipt, which therefore
+          does not change.
       - programs: [eitc, housing_assistance, tanf]
         verdict: harmless
         note: >-
@@ -463,7 +519,12 @@ entries:
         note: >-
           Reached only through the filer flag, which a change in tax liability cannot
           flip: only a unit already required to file has tax liability for these
-          deductions and credits to change (see the Medicaid note).
+          deductions and credits to change (see the Medicaid note), and through county
+          general assistance and relief, which SNAP counts as unearned income from
+          policyengine-us 2.180.7 (gov.usda.snap.income.sources.unearned_spm_unit) and
+          which barely moves, because its applicants owe almost no income tax (see the
+          Medicaid note). Head Start and school meals read SNAP receipt, which therefore
+          does not change.
       - programs: [eitc, housing_assistance, tanf]
         verdict: harmless
         note: >-
@@ -507,8 +568,11 @@ entries:
       transferred health_insurance_premiums_without_medicare_part_b plus the modeled
       Part B premium instead, and so does
       medicaid_eligibility_health_insurance_premiums, which Medicaid's spend-down tests
-      read. The self-employed health insurance deduction, Missouri's child care subsidy,
-      Orange County general relief and a few state income taxes read it directly.
+      read. The self-employed health insurance deduction, Missouri's child care subsidy
+      and Orange County general relief, which SNAP counts as unearned income from
+      policyengine-us 2.180.7, read it directly; Michigan's household resources and
+      Missouri's premium deduction, both state income tax rules, stopped reading it in
+      2.180.7.
     consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
       housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
       tanf, wic]
@@ -544,19 +608,35 @@ entries:
           Missouri's child care subsidy deducts only these premiums from gross income
           (mo_ccs_adjusted_income) and Orange County general relief deducts them from
           countable income, so at 0 both see slightly too much income.
-      - programs: [ctc, head_start, housing_assistance, school_meals, snap, tanf]
+      - programs: [snap]
+        verdict: known_bias
+        direction: overstates
+        via: [general_assistance]
+        note: >-
+          From policyengine-us 2.180.7 SNAP counts Orange County general relief as
+          unearned income (gov.usda.snap.income.sources.unearned_spm_unit). At 0 that
+          relief sees slightly too much income for a recipient who pays these premiums
+          (see the general assistance note), so the unit's SNAP countable income is
+          slightly too low and its allotment slightly too high; relief applicants rarely
+          pay premiums. SNAP's excess medical deduction reads the medical-expense
+          aggregate, where 0 means not supplied, and so reads the transferred premiums.
+          Missouri's smaller child care subsidy (a larger SNAP child-care deduction) and
+          the SSI state supplements SNAP counts (Colorado OAP and AND-CS through a
+          spouse's Medicaid enrollment, and from 2.180.7 Illinois AABD through Illinois
+          income tax withholding on AGI) are second-order.
+      - programs: [ctc, head_start, housing_assistance, school_meals, tanf]
         verdict: harmless
         note: >-
-          SNAP's excess medical deduction and HUD's medical expenses read the
-          medical-expense aggregate, where 0 means not supplied, and so read the
-          transferred premiums. The remaining paths are second-order and negligible:
-          Missouri's smaller child care subsidy leaves slightly larger out-of-pocket
-          child care for the SNAP, HUD and Missouri TANF child-care deductions and the
-          CDCC ahead of the CTC; the CTC phases out only above $200,000 of AGI; Head
-          Start follows SNAP and TANF receipt; school meals also count SSI state
-          supplements, which this column moves only through a spouse's Medicaid
-          enrollment (Colorado OAP and AND-CS) and Illinois income tax withholding on
-          AGI (Illinois AABD).
+          HUD's medical expenses read the medical-expense aggregate, where 0 means not
+          supplied, and so read the transferred premiums. The remaining paths are
+          second-order and negligible: Missouri's smaller child care subsidy leaves
+          slightly larger out-of-pocket child care for the HUD and Missouri TANF
+          child-care deductions and the CDCC ahead of the CTC; the CTC phases out only
+          above $200,000 of AGI; Head Start follows SNAP and TANF receipt, and the SNAP
+          change in the SNAP note raises an allotment that a relief recipient already
+          receives; school meals also count SSI state supplements, which this column
+          moves only through a spouse's Medicaid enrollment (Colorado OAP and AND-CS)
+          and Illinois income tax withholding on AGI (Illinois AABD).
       - programs: [ssi]
         verdict: harmless
         note: >-
@@ -625,7 +705,12 @@ entries:
         note: >-
           Reached only through the filer flag, which a change in tax liability cannot
           flip: only a unit already required to file has tax liability for these
-          deductions and credits to change (see the Medicaid note).
+          deductions and credits to change (see the Medicaid note), and through county
+          general assistance and relief, which SNAP counts as unearned income from
+          policyengine-us 2.180.7 (gov.usda.snap.income.sources.unearned_spm_unit) and
+          which barely moves, because its applicants owe almost no income tax (see the
+          Medicaid note). Head Start and school meals read SNAP receipt, which therefore
+          does not change.
       - programs: [eitc, housing_assistance, tanf]
         verdict: harmless
         note: >-
@@ -719,50 +804,120 @@ entries:
       - programs: [lifeline]
         verdict: known_bias
         direction: understates
-        via: [snap]
+        via: [medicaid, snap]
         note: >-
-          Only through SNAP receipt, which only a unit whose members are all inside the
-          bar loses, and only where it is the unit's only route: Lifeline's own income
-          test is 135% of FPG (150% in Texas).
+          Through SNAP receipt, which only a unit whose members are all inside the bar
+          loses, and only where it is the unit's only route: Lifeline's own income test
+          is 135% of FPG (150% in Texas). From policyengine-us 2.180.7 also through
+          Medicaid enrollment (gov.fcc.lifeline.categorical_eligibility), which the
+          Medicaid note below understates for the same people; both routes lower
+          Lifeline.
       - programs: [state_benefits]
         verdict: harmless
         note: >-
-          California CARE (categorical through CalFresh), Los Angeles EZ-SAVE and
-          Missouri SSP pay nothing on these files: CARE and EZ-SAVE need an electricity
-          expense, and Missouri SSP a living arrangement, which no stage writes. Its
-          other state-benefit routes run only through Medicaid enrollment, which the
-          Medicaid note below rules nil.
-      - programs: [head_start, school_meals, wic]
+          California CARE (categorical through CalFresh or Medi-Cal), Los Angeles
+          EZ-SAVE and Missouri SSP pay nothing on these files: CARE and EZ-SAVE need an
+          electricity expense, and Missouri SSP a living arrangement, which no stage
+          writes. The remaining routes run through modeled Medicaid enrollment, which
+          the Medicaid note below now moves for military-connected qualified noncitizens
+          inside the five-year bar, into Colorado OAP's and AND-CS's deeming exemption
+          for a client whose spouse or parent enrolls
+          (co_adult_financial_medicaid_enrolled), and, through the Medicare Savings
+          Programs, which use the same status test (msp_part_b_premium_coverage), into
+          the medical expenses that Pennsylvania's child care subsidy and North Dakota's
+          renters refund deduct, for a Medicare enrollee inside the bar. They reach only
+          an aged or disabled Colorado client with such a spouse or parent, or such a
+          Medicare enrollee; negligible.
+      - programs: [head_start, school_meals]
         verdict: harmless
         note: >-
           A unit with a child keeps SNAP receipt through the child, whom the five-year
           bar exempts under 18, so Head Start and school-meal categorical eligibility do
-          not change; WIC's 185% income test passes for any SNAP-income-eligible unit.
-          Missouri SSP's immigrant waiver needs a living arrangement no stage produces.
-      - programs: [aca_ptc, chip, medicaid]
-        verdict: harmless
+          not change. Neither reads Medicaid enrollment, which the Medicaid note below
+          now moves; school meals see it only second-order, through the Colorado state
+          supplements they count. Missouri SSP's immigrant waiver needs a living
+          arrangement no stage produces.
+      - programs: [wic]
+        verdict: known_bias
+        direction: understates
+        via: [medicaid]
         note: >-
-          Only through SNAP's community-engagement pass-through, which applies from 2027
-          (gov.hhs.medicaid.eligibility.work_requirements.applies), and the 2020-2021
-          recovery rebate credits, whose maximums are 0 from 2022. The SNAP change
-          removes receipt only from a unit whose members are all inside the five-year
-          bar, and Medicaid's own five-year bar already excludes them (no military
-          exemption is modeled). CHIP reads Medicaid eligibility only for children and
-          pregnant people, whom the work requirement exempts; the PTC follows Medicaid.
+          WIC's 185% income test passes for any unit under SNAP's federal 130% gross
+          income limit. The SNAP change can move WIC only above that limit (broad-based
+          categorical eligibility, or a unit with an elderly or disabled member, which
+          has no gross test), and only for a pregnant member of a childless unit wholly
+          inside the bar; negligible. Medicaid enrollment confers WIC eligibility
+          (meets_wic_categorical_eligibility: the enrollee, and a family with a pregnant
+          or infant enrollee), and from policyengine-us 2.180.7 the Medicaid note below
+          understates Medicaid for military-connected qualified noncitizens inside the
+          five-year bar, so WIC is understated where such a pregnant member, infant or
+          child is above 185% of FPG but within Medicaid's limit.
+      - programs: [medicaid]
+        verdict: known_bias
+        direction: understates
+        note: >-
+          From policyengine-us 2.180.7 federally funded Medicaid exempts
+          military-connected qualified noncitizens from the five-year bar
+          (is_federal_medicaid_immigration_status_eligible reads
+          is_snap_alien_military_connected; 8 U.S.C. 1613(b)(2)). At False, ACS
+          active-duty members inside the bar, and their spouses and dependent children,
+          lose the exemption and fail the federal status test unless the state's
+          lawfully residing option (42 U.S.C. 1396b(v)(4)) covers them as children or
+          pregnant people or state-funded coverage does. SNAP's community-engagement
+          pass-through, from 2027
+          (gov.hhs.medicaid.eligibility.work_requirements.applies), moves the same way
+          for a unit whose members are all inside the bar.
+      - programs: [aca_ptc]
+        verdict: known_bias
+        direction: overstates
+        via: [medicaid]
+        note: >-
+          Medicaid eligibility bars the PTC (is_aca_marketplace_enrollee), so the people
+          the Medicaid note leaves without Medicaid can claim the PTC as lawfully
+          present noncitizens, unless they are eligible for coverage that
+          gov.aca.ineligible_coverage lists, such as the Basic Health Program. The
+          2020-2021 recovery rebate credits, which read the column through their
+          armed-forces exception, have maximums of 0 from 2022.
+      - programs: [chip]
+        verdict: known_bias
+        direction: overstates
+        via: [medicaid]
+        note: >-
+          CHIP's federal status test (is_federal_chip_immigration_status_eligible) has
+          no military exemption, so a military-connected child inside the bar gets
+          neither Medicaid nor CHIP either way, unless the state's lawfully residing
+          option covers both. A pregnant member or spouse inside the bar who loses
+          Medicaid can gain CHIP from-conception coverage, which tests no immigration
+          status but is barred by Medicaid eligibility (is_chip_fcep_eligible_person),
+          in states that offer it and absent disqualifying coverage. The SNAP
+          pass-through from 2027 reaches CHIP only for children and pregnant people,
+          whom the work requirement exempts.
       - programs: [ctc, general_assistance]
         verdict: harmless
         note: >-
-          Only through the armed-forces exception of the 2020 and 2021 recovery rebate
-          credits, whose maximums are 0 from 2022.
+          Through the armed-forces exception of the 2020 and 2021 recovery rebate
+          credits, whose maximums are 0 from 2022. From policyengine-us 2.180.7 also
+          through the Medicare Savings Programs, which share Medicaid's federal status
+          test (msp_part_b_premium_coverage): a Medicare enrollee inside the five-year
+          bar who loses the exemption pays the Part B premium, which enters the
+          medical-expense deduction behind tax liability and Santa Clara's income-tax
+          deduction; such enrollees are a handful.
       - programs: [eitc, housing_assistance, tanf]
         verdict: harmless
         note: >-
-          Reached only through the 2020-only charitable deduction for non-itemizers
+          Reached through the 2020-only charitable deduction for non-itemizers
           (charitable_contributions_ald), which is 0 before it reads anything in any
           other year, and the behavioral responses (labor_supply_behavioral_response and
           capital_gains_behavioral_response, which read household_net_income, and the
           labor-supply elasticities they gate), which return 0 before reading anything
-          in an engine pass without a reform; inert.
+          in an engine pass without a reform; inert. From policyengine-us 2.180.7
+          housing assistance is also reached through the Medicare Savings Programs,
+          which share Medicaid's federal status test (msp_part_b_premium_coverage): a
+          Medicare enrollee inside the five-year bar who loses the exemption pays the
+          Part B premium, which HUD's medical expenses read (hud_medical_expenses); such
+          enrollees are a handful. TANF is reached that way only statically, through the
+          child care subsidies in childcare_expenses (Pennsylvania's deducts medical
+          expenses), which Pennsylvania TANF does not read.
       - programs: [ssi]
         verdict: harmless
         note: >-
@@ -838,7 +993,12 @@ entries:
         note: >-
           Reached only through the filer flag, which a change in tax liability cannot
           flip: only a unit already required to file has tax liability for these
-          deductions and credits to change (see the Medicaid note).
+          deductions and credits to change (see the Medicaid note), and through county
+          general assistance and relief, which SNAP counts as unearned income from
+          policyengine-us 2.180.7 (gov.usda.snap.income.sources.unearned_spm_unit) and
+          which barely moves, because its applicants owe almost no income tax (see the
+          Medicaid note). Head Start and school meals read SNAP receipt, which therefore
+          does not change.
       - programs: [eitc, housing_assistance, tanf]
         verdict: harmless
         note: >-
@@ -915,10 +1075,11 @@ entries:
           in 2024, far above their limits), the 2020-only unemployment exclusion
           (taxable_uc_agi) and South Carolina TANF's count of taxable Social Security;
           the CTC phases out only above $200,000 of AGI. All negligible. School meals
-          also count SSI state supplements: Illinois AABD deducts Illinois income tax
-          withholding, which reads AGI, and Colorado OAP and AND-CS read a spouse's
-          Medicaid enrollment, which the MAGI above moves; DC TANF reads filing status,
-          which a dependent's gross income can move. All second-order.
+          and SNAP also count SSI state supplements (SNAP counts Illinois AABD from
+          policyengine-us 2.180.7, il_aabd_countable_for_snap): Illinois AABD deducts
+          Illinois income tax withholding, which reads AGI, and Colorado OAP and AND-CS
+          read a spouse's Medicaid enrollment, which the MAGI above moves; DC TANF reads
+          filing status, which a dependent's gross income can move. All second-order.
       - programs: [ssi]
         verdict: harmless
         note: >-
@@ -1050,16 +1211,25 @@ entries:
     notes:
       - programs: [snap]
         verdict: known_bias
-        direction: understates
+        direction: mixed
         note: >-
           Conditional on paid shelter: a resident of noninstitutional group quarters who
           pays for their shelter loses SNAP's excess shelter deduction at 0 (7 CFR
-          273.9(d)(6)), so SNAP is understated for them. Most institutional
+          273.9(d)(6)), so SNAP is understated for most of them. Most institutional
           group-quarters residents are ineligible for SNAP anyway (7 CFR 273.1(e)), and
           residents who pay nothing are right at 0. In Arizona, Florida, New York and
           Vermont the smaller TANF shelter allowance below also reaches SNAP (TANF cash
           is SNAP income, and TANF receipt confers categorical eligibility), which only
-          partly offsets.
+          partly offsets. The direction reverses for a recipient of an income SNAP
+          counts whose shelter allowance reads rent: Riverside County general relief
+          (counted from policyengine-us 2.180.7,
+          gov.usda.snap.income.sources.unearned_spm_unit), Illinois AABD (counted from
+          2.180.7) and the Connecticut SSP and Nebraska AABD payments. At 0 their
+          allowance is missing, which lowers SNAP net income by the allowance and half
+          of it again through the shelter deduction's half-of-income offset, more than
+          the missing rent raises it, so where the rent is within the allowance SNAP is
+          overstated. Los Angeles General Relief does not move (see the general
+          assistance note).
       - programs: [tanf]
         verdict: known_bias
         direction: understates
@@ -1071,10 +1241,13 @@ entries:
         verdict: known_bias
         direction: understates
         note: >-
-          Conditional on paid shelter: Los Angeles and Riverside general relief,
-          Nebraska AABD's standard of need and Connecticut SSP's shelter allowance read
-          housing costs or rent, so they are too low for a group-quarters resident who
-          pays for shelter.
+          Conditional on paid shelter: Riverside general relief's housing allowance
+          (ca_riv_general_relief_needs_standards, through housing_cost), Nebraska AABD's
+          standard of need and Connecticut SSP's shelter allowance read housing costs or
+          rent, so they are too low for a group-quarters resident who pays for shelter.
+          Los Angeles General Relief reads rent only for its housing subsidy, which
+          needs la_general_relief_housing_subsidy_program_eligible, an input no stage
+          writes, so its cash grant does not move.
       - programs: [head_start, lifeline, wic]
         verdict: known_bias
         direction: understates
@@ -1323,9 +1496,11 @@ entries:
         direction: mixed
         via: [tanf]
         note: >-
-          SNAP does not count S corporation income; only through South Carolina TANF
-          (sc_tanf): more TANF cash is SNAP unearned income, and TANF receipt confers
-          SNAP categorical eligibility.
+          SNAP does not count S corporation income; it moves SNAP through South Carolina
+          TANF (sc_tanf): more TANF cash is SNAP unearned income, and TANF receipt
+          confers SNAP categorical eligibility. From policyengine-us 2.180.7 SNAP also
+          counts county general assistance and relief as unearned income, whose static
+          paths from this column (see the general assistance note) are negligible.
       - programs: [head_start]
         verdict: known_bias
         direction: overstates
@@ -1438,8 +1613,13 @@ entries:
       - programs: [ssi]
         verdict: harmless
         note: >-
-          Reached only through the contributed COLA means test
-          (social_security_cola_means_test_withheld), which is False unless
+          From policyengine-us 2.180.7 SSI counts strike benefits as unearned income
+          (gov.ssa.ssi.income.sources.unearned). 0 is the value the donor gives every
+          person: no pinned ASEC respondent reports strike benefits, so a QRF transfer
+          from the donor would also draw 0 on these rows, and the fill differs from the
+          true value only for ACS respondents whose OIP includes strike pay, which no
+          pinned ASEC year observes. Otherwise reached only through the contributed COLA
+          means test (social_security_cola_means_test_withheld), which is False unless
           gov.contrib.ssa.benefit_levers.cola.means_test.enabled, and the behavioral
           responses (labor_supply_behavioral_response and
           capital_gains_behavioral_response, which read household_net_income, and the
@@ -1472,7 +1652,7 @@ entries:
         note: >-
           Florida School Readiness counts employment_income and tip_income, and ACS WAGP
           already includes tips, so 0 avoids counting them twice. The tip deduction is
-          below the line, so AGI and MAGI are unchanged. Reached only through the
+          below the line, so AGI and MAGI are unchanged. Otherwise reached through the
           tax-liability chain: nonrefundable credits ahead of the CTC, then
           refundable_ctc, eligible_for_refundable_credits and tax_unit_is_filer, which
           Medicaid's non-filer rules and the PTC's filing condition read, and programs
@@ -1481,16 +1661,25 @@ entries:
           required to file, so the filer flag and everything past it do not change.
           County general assistance subtracts income tax or payroll withholding from
           earnings (Santa Clara, Marin, Los Angeles), but its applicants owe almost
-          none.
+          none, so SNAP, which counts that assistance as unearned income from
+          policyengine-us 2.180.7, barely moves either. From 2.180.7 the column also
+          reaches every program through employment_income, which adds
+          employer_payroll_tax_fixed_employer_cost_change; that wage change reads tips
+          (through payroll_tax_exempt_income, for a reform that exempts them from
+          payroll tax) but returns 0 before reading anything in an engine pass without a
+          reform, as every release pass is; inert.
       - programs: [eitc]
         verdict: harmless
         note: >-
           Reached only through the 2020-only charitable deduction for non-itemizers
           (charitable_contributions_ald), which is 0 before it reads anything in any
-          other year, and the behavioral responses (labor_supply_behavioral_response and
+          other year; the behavioral responses (labor_supply_behavioral_response and
           capital_gains_behavioral_response, which read household_net_income, and the
-          labor-supply elasticities they gate), which return 0 before reading anything
-          in an engine pass without a reform; inert.
+          labor-supply elasticities they gate); and, from policyengine-us 2.180.7,
+          employer_payroll_tax_fixed_employer_cost_change, which employment_income adds
+          and which reads this column through payroll_tax_exempt_income. The behavioral
+          responses and that wage change return 0 before reading anything in an engine
+          pass without a reform; inert.
       - programs: [ssi]
         verdict: harmless
         note: >-
@@ -1498,11 +1687,14 @@ entries:
           (charitable_contributions_ald), which is 0 before it reads anything in any
           other year, and/or the contributed COLA means test
           (social_security_cola_means_test_withheld), which is False unless
-          gov.contrib.ssa.benefit_levers.cola.means_test.enabled, and the behavioral
+          gov.contrib.ssa.benefit_levers.cola.means_test.enabled; the behavioral
           responses (labor_supply_behavioral_response and
           capital_gains_behavioral_response, which read household_net_income, and the
-          labor-supply elasticities they gate), which return 0 before reading anything
-          in an engine pass without a reform; inert.
+          labor-supply elasticities they gate); and, from policyengine-us 2.180.7,
+          employer_payroll_tax_fixed_employer_cost_change, which employment_income adds
+          and which reads this column through payroll_tax_exempt_income. The behavioral
+          responses and that wage change return 0 before reading anything in an engine
+          pass without a reform; inert.
   - entity: person
     column: traditional_401k_contributions_desired
     fill_value: "0"
@@ -1552,13 +1744,15 @@ entries:
           They count wages gross of deferrals (employment_income). The AGI paths reach
           them only through Medicare IRMAA (above $103,000 of MAGI for a single filer in
           2024), the 2020-only unemployment exclusion and South Carolina TANF's count of
-          taxable Social Security; Los Angeles General Relief reads
-          irs_employment_income, but its applicants rarely defer wages. All negligible.
-          School meals also count SSI state supplements: Illinois AABD deducts Illinois
-          income tax withholding, which reads AGI, and Colorado OAP and AND-CS read a
-          spouse's Medicaid enrollment, which Medicaid's filing test on
-          irs_employment_income moves; DC TANF reads filing status, which a dependent's
-          gross income can move. All second-order.
+          taxable Social Security; Los Angeles General Relief, which SNAP counts as
+          unearned income from policyengine-us 2.180.7, reads irs_employment_income, but
+          its applicants rarely defer wages. All negligible. School meals and SNAP also
+          count SSI state supplements (SNAP counts Illinois AABD from 2.180.7,
+          il_aabd_countable_for_snap): Illinois AABD deducts Illinois income tax
+          withholding, which reads AGI, and Colorado OAP and AND-CS read a spouse's
+          Medicaid enrollment, which Medicaid's filing test on irs_employment_income
+          moves; DC TANF reads filing status, which a dependent's gross income can move.
+          All second-order.
       - programs: [ssi]
         verdict: harmless
         note: >-
@@ -1764,11 +1958,14 @@ entries:
           county and place). Block and place are blank on ACS rows, so
           combined_sales_tax_rate is the county's population-weighted rate, and outside
           New York, Virginia and the Streamlined Sales Tax states with local taxes the
-          local rate is 0 whatever the place. The tax reaches these programs only
-          through the itemized SALT deduction and the tax-liability chain into
-          tax_unit_is_filer; a change in itemized deductions moves tax only for a unit
-          already required to file, so the filer flag and everything past it do not
-          change.
+          local rate is 0 whatever the place. The tax reaches these programs through the
+          itemized SALT deduction and the tax-liability chain into tax_unit_is_filer; a
+          change in itemized deductions moves tax only for a unit already required to
+          file, so the filer flag and everything past it do not change. From
+          policyengine-us 2.180.7 it also reaches SNAP through the county relief SNAP
+          counts as unearned income (Marin, Santa Clara and Los Angeles read income tax
+          or withholding), but policyengine-us has no official California locality rates
+          (see the general assistance note), so that path does not move.
       - programs: [ctc]
         verdict: harmless
         note: >-
@@ -1843,17 +2040,33 @@ entries:
           exemption, both applied to the zero value. Contra Costa, Marin, San
           Bernardino, Santa Clara and San Mateo use the count only to average or exempt
           the zero value.
+      - programs: [snap]
+        verdict: known_bias
+        direction: understates
+        via: [general_assistance]
+        note: >-
+          Texas's broad-based categorical eligibility asset test
+          (meets_tanf_non_cash_asset_test) uses the count only to scale the per-vehicle
+          exclusions applied to vehicle value, so with household_vehicles_value 0 on the
+          same rows it does not move. From policyengine-us 2.180.7 SNAP counts San
+          Francisco CAAP and Los Angeles General Relief as unearned income
+          (gov.usda.snap.income.sources.unearned_spm_unit), so a household the general
+          assistance note wrongly passes gets relief cash that SNAP counts, and its
+          allotment is too low; the grants are small enough that the allotment stays
+          positive.
       - programs: [aca_ptc, chip, ctc, head_start, housing_assistance, lifeline,
-          medicaid, school_meals, snap, state_benefits, tanf, wic]
+          medicaid, school_meals, state_benefits, tanf, wic]
         verdict: harmless
         note: >-
-          Texas's broad-based categorical eligibility asset test for SNAP
-          (meets_tanf_non_cash_asset_test) uses the count only to scale the per-vehicle
-          exclusions applied to vehicle value, and Montana and Washington TANF
-          (Washington RCA through it) and Illinois AABD (its own asset test and its
-          Medicaid buy-in) use it only to average value across vehicles; with
-          household_vehicles_value 0 on the same rows none of them moves. The other
-          programs are reached only through those results.
+          Montana and Washington TANF (Washington RCA through it) and Illinois AABD (its
+          own asset test and its Medicaid buy-in) use the count only to average value
+          across vehicles, and Texas's SNAP asset test only to scale the per-vehicle
+          exclusions; with household_vehicles_value 0 on the same rows none of them
+          moves. The SNAP change in the SNAP note lowers an allotment without taking it
+          away, so SNAP receipt, which confers Head Start, school-meal, Lifeline and WIC
+          categorical eligibility and, from 2027, Medicaid's community-engagement
+          pass-through, does not change. The other programs are reached only through
+          those results.
       - programs: [eitc]
         verdict: harmless
         note: >-
@@ -1895,20 +2108,26 @@ entries:
           Overstates eligibility in Texas, whose broad-based categorical eligibility
           asset test (meets_tanf_non_cash_asset_test) counts vehicle value above $22,500
           for the first vehicle and $8,700 for each other against a $5,000 limit.
-          Elsewhere it acts only through TANF: more TANF cash (SNAP unearned income) and
-          CalWORKs child care (a smaller dependent-care deduction) slightly lower SNAP.
+          Elsewhere it acts only through cash or child care that SNAP counts, all of
+          which slightly lowers SNAP: more TANF cash and CalWORKs child care (a smaller
+          dependent-care deduction), and, from policyengine-us 2.180.7
+          (gov.usda.snap.income.sources), the California county general assistance and
+          relief programs other than Alameda's, Washington SFA (through the TANF
+          resource test), California CAPI and Illinois AABD, whose vehicle tests the
+          zero value passes.
       - programs: [general_assistance, medicaid, state_benefits, tanf]
         verdict: known_bias
         direction: overstates
         note: >-
           Zero vehicle equity passes the vehicle resource tests of TANF in Texas,
           Washington, Montana, Tennessee, California and Wisconsin, California CAPI,
-          Washington RCA (through the TANF resource test), the California county general
-          assistance and relief programs (Contra Costa, Marin, Orange, Riverside, San
-          Bernardino, Santa Clara, San Francisco CAAP, San Mateo, Los Angeles), and the
-          asset test of Illinois's Medicaid buy-in for workers with disabilities (HBWD:
-          il_aabd_countable_vehicle_value in il_hbwd_countable_assets, against a
-          $25,000 limit), so Medicaid eligibility is overstated there.
+          Washington RCA and Washington SFA (both through the TANF resource test), the
+          California county general assistance and relief programs (Contra Costa, Marin,
+          Orange, Riverside, San Bernardino, Santa Clara, San Francisco CAAP, San Mateo,
+          Los Angeles), and the asset test of Illinois's Medicaid buy-in for workers
+          with disabilities (HBWD: il_aabd_countable_vehicle_value in
+          il_hbwd_countable_assets, against a $25,000 limit), so Medicaid eligibility is
+          overstated there.
       - programs: [aca_ptc]
         verdict: known_bias
         direction: understates
@@ -2011,11 +2230,14 @@ entries:
           county and place). Block and place are blank on ACS rows, so
           combined_sales_tax_rate is the county's population-weighted rate, and outside
           New York, Virginia and the Streamlined Sales Tax states with local taxes the
-          local rate is 0 whatever the place. The tax reaches these programs only
-          through the itemized SALT deduction and the tax-liability chain into
-          tax_unit_is_filer; a change in itemized deductions moves tax only for a unit
-          already required to file, so the filer flag and everything past it do not
-          change.
+          local rate is 0 whatever the place. The tax reaches these programs through the
+          itemized SALT deduction and the tax-liability chain into tax_unit_is_filer; a
+          change in itemized deductions moves tax only for a unit already required to
+          file, so the filer flag and everything past it do not change. From
+          policyengine-us 2.180.7 it also reaches SNAP through the county relief SNAP
+          counts as unearned income (Marin, Santa Clara and Los Angeles read income tax
+          or withholding), but policyengine-us has no official California locality rates
+          (see the general assistance note), so that path does not move.
       - programs: [ctc]
         verdict: harmless
         note: >-
@@ -2089,7 +2311,12 @@ entries:
         note: >-
           Reached only through the filer flag, which a change in tax liability cannot
           flip: only a unit already required to file has tax liability for these
-          deductions and credits to change (see the Medicaid note).
+          deductions and credits to change (see the Medicaid note), and through county
+          general assistance and relief, which SNAP counts as unearned income from
+          policyengine-us 2.180.7 (gov.usda.snap.income.sources.unearned_spm_unit) and
+          which barely moves, because its applicants owe almost no income tax (see the
+          Medicaid note). Head Start and school meals read SNAP receipt, which therefore
+          does not change.
       - programs: [eitc, housing_assistance, tanf]
         verdict: harmless
         note: >-
@@ -2139,7 +2366,9 @@ entries:
     summary: >-
       Native ACS TEN for housing units; group quarters have none. Read only by
       Colorado's in-kind support and maintenance exemption for clients who own their
-      home (_ism_exempt); other programs read spm_unit_tenure_type.
+      home (_ism_exempt) and, from policyengine-us 2.180.7, Hawaii LIHEAP's flat rate
+      (hi_liheap_flat_rate), which feeds only the LIHEAP total; other programs read
+      spm_unit_tenure_type.
     consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
       housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
       tanf, wic]
@@ -2148,13 +2377,18 @@ entries:
           state_benefits, wic]
         verdict: harmless
         note: >-
-          Read only by Colorado's in-kind support and maintenance exemption for a client
-          who owns their home (_ism_exempt in co_ssa_in_kind_support_and_maintenance),
-          which Colorado OAP and AND-CS count; SNAP and school meals count those grants,
-          and the other programs follow SNAP and Medicaid. NONE gives the same answer as
-          RENTED, and group-quarters residents do not own their quarters, so NONE is the
-          true value here. Colorado counts this ISM only for a client who receives
-          shelter from others (ssi_receives_shelter_from_others_in_household,
+          Among the programs here it is read only by Colorado's in-kind support and
+          maintenance exemption for a client who owns their home (_ism_exempt in
+          co_ssa_in_kind_support_and_maintenance), which Colorado OAP and AND-CS count;
+          SNAP and school meals count those grants, and the other programs follow SNAP
+          and Medicaid. From policyengine-us 2.180.7 Hawaii LIHEAP's flat rate
+          (hi_liheap_flat_rate) also reads it, but hi_liheap feeds only the LIHEAP total
+          (liheap, through gov.hhs.liheap.regular_payments), which no program here reads
+          (the liheap program's root is the spm_unit_energy_subsidy input). NONE gives
+          the same answer as RENTED, and group-quarters residents do not own their
+          quarters, so NONE is the true value here. Colorado counts this ISM only for a
+          client who receives shelter from others
+          (ssi_receives_shelter_from_others_in_household,
           ssi_receives_outside_shelter_support), inputs no stage produces, and SSI
           recipients are charged SSA's ISM, which reads no tenure.
       - programs: [ctc, eitc, general_assistance, housing_assistance, ssi, tanf]
@@ -2431,17 +2665,48 @@ entries:
     notes:
       - programs: [aca_ptc]
         verdict: known_bias
-        direction: overstates
+        direction: mixed
         note: >-
           Universal take-up: assigned_aca_ptc (through effective_takes_up_aca) is the
           full credit for every eligible ACS unit, and every ACS unit with a positive
           credit counts as filing to claim it (files_return_for_aca_ptc), while donor
-          rows carry the calibrated flag and their Option E1 draws (microcosm#1985).
+          rows carry the calibrated flag and their Option E1 draws (microcosm#1985). It
+          also lets a parent pass the Medicaid adult group's child-coverage condition
+          (see the Medicaid note), and Medicaid eligibility bars the PTC
+          (is_aca_marketplace_enrollee), so those parents lose the credit.
+      - programs: [medicaid]
+        verdict: known_bias
+        direction: overstates
+        note: >-
+          From policyengine-us 2.180.7 a parent or caretaker relative living with a
+          child under the state's age limit (19; 21 in New Jersey) is in the adult group
+          only if each such child has coverage
+          (meets_medicaid_adult_group_child_coverage_requirement; 42 CFR 435.119(c)),
+          and Marketplace enrollment counts as coverage only where the child's tax unit
+          takes up the PTC (has_child_coverage_for_medicaid_adult_group reads
+          is_aca_marketplace_enrollee and takes_up_aca_if_eligible). At True every ACS
+          child who is a Marketplace enrollee counts as covered, so adult-group
+          eligibility is overstated for a parent whose child has no other listed
+          coverage and would not take up: chiefly a lawfully present child barred from
+          Medicaid and CHIP whose parent is not.
+      - programs: [lifeline, wic]
+        verdict: known_bias
+        direction: overstates
+        via: [medicaid]
+        note: >-
+          Only through Medicaid enrollment, which confers Lifeline eligibility
+          (gov.fcc.lifeline.categorical_eligibility) and WIC adjunctive eligibility
+          (meets_wic_categorical_eligibility), for the parents the Medicaid note makes
+          eligible.
       - programs: [chip, ctc, eitc, general_assistance, head_start, housing_assistance,
-          lifeline, medicaid, school_meals, snap, ssi, state_benefits, tanf, wic]
+          school_meals, snap, ssi, state_benefits, tanf]
         verdict: harmless
         note: >-
-          Reached only through the behavioral responses
+          CHIP reads Medicaid eligibility only for children and pregnant people, whose
+          groups the child-coverage condition does not touch, and the other programs
+          read no Medicaid result except the Colorado OAP and AND-CS deeming exemption
+          for a client whose spouse or parent enrolls, which school meals and SNAP
+          count; negligible. Otherwise reached only through the behavioral responses
           (labor_supply_behavioral_response and capital_gains_behavioral_response, which
           read household_net_income, and the labor-supply elasticities they gate), which
           return 0 before reading anything in an engine pass without a reform, as every
@@ -2525,17 +2790,20 @@ entries:
         note: >-
           The CTC reads the EITC only in the additional CTC's alternative phase-in for
           three or more children; county general assistance reads only income tax
-          withholding. Negligible.
+          withholding and, in Santa Clara, income tax before credits. Negligible.
       - programs: [head_start, school_meals, snap]
         verdict: harmless
         note: >-
-          Second-order and negligible: only through the Medicaid enrollment of a
-          Colorado OAP or AND-CS client's spouse (or, for AND-CS, parent), which can lift
-          the deeming and
-          so change the grant that SNAP counts as unearned income and school meals count
-          as income (Head Start follows SNAP receipt); the other state supplements that
-          read Medicaid enrollment need facility or certification inputs no stage
-          produces, and the California CARE route into Illinois AABD crosses states.
+          Second-order and negligible: through the Medicaid enrollment of a Colorado OAP
+          or AND-CS client's spouse (or, for AND-CS, parent), which can lift the deeming
+          and so change the grant that SNAP counts as unearned income and school meals
+          count as income (Head Start follows SNAP receipt), and through county general
+          assistance and relief, which SNAP counts as unearned income from
+          policyengine-us 2.180.7 and which reads only income tax withholding and, in
+          Santa Clara, income tax before credits (see the CTC and general assistance
+          note). The other state supplements that read Medicaid enrollment need facility
+          or certification inputs no stage produces, and the California CARE route into
+          Illinois AABD crosses states.
       - programs: [housing_assistance, tanf]
         verdict: harmless
         note: >-
