@@ -11407,10 +11407,13 @@ def _plan_target_compilation(
     *,
     target_specs: tuple[TargetSpec, ...],
     n_households: int,
+    jct_reforms: int,
     maximum_microsim_batch_size: int | None,
 ) -> PooledStagePlan:
     """The worker plan for this compilation, from the pooled-stage planner
-    and this process's memory footprint now; printed and reported (as
+    and this process's memory footprint now, with the household
+    ``income_tax`` of the ``jct_reforms`` requested JCT reforms this process
+    keeps until compilation ends; printed and reported (as
     ``{"plan": ...}``) before any unit runs."""
     try:
         plan = plan_target_compilation_workers(
@@ -11418,6 +11421,7 @@ def _plan_target_compilation(
             footprint_bytes=process_memory_bytes(os.getpid()),
             targets=len(target_specs),
             households=n_households,
+            jct_reforms=jct_reforms,
             maximum_batch_size=maximum_microsim_batch_size,
             total_memory_bytes=pooling.total_memory_bytes,
             usable_cores=pooling.usable_cores,
@@ -11945,6 +11949,7 @@ def _materialize_target_frame(
             target_compilation_workers,
             target_specs=target_specs,
             n_households=n_households,
+            jct_reforms=len(requested_reforms),
             maximum_microsim_batch_size=maximum_microsim_batch_size,
         )
     )

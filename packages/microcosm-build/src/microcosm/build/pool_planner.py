@@ -450,7 +450,7 @@ class ParentAtStart:
             (``process_memory_bytes``); ``None`` where it cannot be read.
         reserved: What the parent adds to its footprint while the workers
             run, as ``(what it is for, bytes)`` pairs, such as target
-            compilation's base target columns.
+            compilation's target rows.
     """
 
     footprint_bytes: int | None
@@ -493,8 +493,7 @@ class ParentAtStart:
 
     def describe(self) -> str:
         """The parts, for a sentence: ``this process's footprint 20.00 GiB,
-        16.05 GiB for the base target columns and 1.00 GiB for results
-        waiting``."""
+        1.00 GiB for the target rows and 1.00 GiB for results waiting``."""
         assert self.footprint_bytes is not None
         parts = [f"this process's footprint {_gib(self.footprint_bytes)}"]
         parts += [f"{_gib(size)} for {label}" for label, size in self.reserved]

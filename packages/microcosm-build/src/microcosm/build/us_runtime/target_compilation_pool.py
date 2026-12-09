@@ -60,6 +60,7 @@ from microcosm.build.worker_pool import WorkerPoolReport
 __all__ = [
     "REFORM_UNIT_BATCHES",
     "RESULTS_WAITING_BYTES",
+    "TARGET_ROWS_BYTES",
     "TargetCompilationUnit",
     "TargetCompilationUnitResult",
     "WorkerFailure",
@@ -87,6 +88,16 @@ REFORM_UNIT_BATCHES = 8
 #: batches, so the pool keeps at most this many bytes' worth of units running
 #: or waiting (``max_units_ahead``).
 RESULTS_WAITING_BYTES = _GIB
+
+#: The memory the build process sets aside for the target rows it assembles
+#: from the base units' columns while the workers run (Anthony, 10 December
+#: 2026). The rows keep only nonzero values, 8 bytes each plus a 4-byte
+#: household index, so their size is known only once compilation ends; on a
+#: 1,035-household sample of the 27 November 2026 national build they took
+#: 0.9 MB where the dense columns would have taken 232 MB. A build whose
+#: rows outgrow this relies on the pool's wait for free memory (tracker task
+#: 2.6 · 3).
+TARGET_ROWS_BYTES = _GIB
 
 
 # ---------------------------------------------------------------------------
@@ -402,20 +413,32 @@ def units_within_results(
     return max(1, RESULTS_WAITING_BYTES // max(1, int(targets) * largest_batch * 8))
 
 
-TARGET_ROWS_BYTES = 0  # Interface stub (tracker task 2.6 · 5, #1964).
-
-
 def target_compilation_parent(
-    footprint_bytes: int | None, *, targets: int, households: int
+    footprint_bytes: int | None, *, households: int, jct_reforms: int
 ) -> ParentAtStart:
-    """The build process's figure while compilation's workers run: its
-    footprint when compilation starts, the base target columns it fills (one
-    float64 per target and household) and :data:`RESULTS_WAITING_BYTES` for
-    results waiting."""
+    """The build process's figure while compilation's workers run
+    (Anthony, 10 December 2026): its footprint when compilation starts, and
+    what it holds until compilation ends beside it: the base household
+    ``income_tax`` column and the ``income_tax`` column of each of the
+    ``jct_reforms`` requested JCT reforms (one float64 per household each),
+    :data:`TARGET_ROWS_BYTES` for the target rows and
+    :data:`RESULTS_WAITING_BYTES` for results waiting.
+
+    Raises:
+        ValueError: If ``jct_reforms`` is not a whole number at least 0.
+    """
+    if isinstance(jct_reforms, bool) or not isinstance(jct_reforms, int):
+        raise ValueError(f"The JCT reforms are a whole number, got {jct_reforms!r}.")
+    if jct_reforms < 0:
+        raise ValueError(f"The JCT reforms are at least 0, got {jct_reforms:,}.")
     return ParentAtStart(
         footprint_bytes=None if footprint_bytes is None else int(footprint_bytes),
         reserved=(
-            ("the base target columns", int(targets) * int(households) * 8),
+            (
+                "the base and JCT reform income_tax columns",
+                (1 + jct_reforms) * int(households) * 8,
+            ),
+            ("the target rows", TARGET_ROWS_BYTES),
             ("results waiting", RESULTS_WAITING_BYTES),
         ),
     )
@@ -427,7 +450,7 @@ def plan_target_compilation_workers(
     footprint_bytes: int | None,
     targets: int,
     households: int,
-    jct_reforms: int = 0,  # Interface stub (tracker task 2.6 · 5, #1964).
+    jct_reforms: int,
     maximum_batch_size: int | None,
     total_memory_bytes: int | None = None,
     usable_cores: int | None = None,
@@ -446,8 +469,10 @@ def plan_target_compilation_workers(
 
     - Room: the memory budget less the build process's figure
       (:func:`target_compilation_parent`): its footprint now
-      (``footprint_bytes``), the base target columns it fills and
-      :data:`RESULTS_WAITING_BYTES` for results waiting.
+      (``footprint_bytes``), the base and ``jct_reforms`` reform household
+      ``income_tax`` columns it keeps, :data:`TARGET_ROWS_BYTES` for the
+      target rows and :data:`RESULTS_WAITING_BYTES` for results waiting.
+      ``targets`` sets only the units at once.
     - At most :func:`units_within_results` units, and at most twice the
       workers, run or wait with a result at once, so the results waiting
       stay within what the room sets aside.
@@ -476,12 +501,13 @@ def plan_target_compilation_workers(
     Raises:
         PoolPlanError: For a value that is not a setting, a budget the
             machine cannot give, or a cost model that cannot be read or used.
+        ValueError: If ``jct_reforms`` is not a whole number at least 0.
     """
     return plan_pooled_stage_at_start_from_environment(
         TARGET_COMPILATION,
         environment,
         parent=target_compilation_parent(
-            footprint_bytes, targets=targets, households=households
+            footprint_bytes, households=households, jct_reforms=jct_reforms
         ),
         total_memory_bytes=total_memory_bytes,
         usable_cores=usable_cores,

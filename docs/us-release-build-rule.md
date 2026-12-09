@@ -637,9 +637,14 @@ process, as before.
   variable sizes the input runs' pools (next section), each also planned by
   the planner when it starts:
   - Unset, blank or `auto`: when compilation starts, room is the memory
-    budget less the build process's memory footprint, the base target
-    columns it fills (targets × households × 8 bytes) and 1 GiB for results
-    waiting. Workers are min(cores − 1, ⌊room ÷ W⌋, the units whose results
+    budget less the build process's memory footprint and what it keeps
+    until compilation ends (Anthony, 10 December 2026): the base household
+    `income_tax` column and one per requested JCT reform (households × 8
+    bytes each, about 34 MB for a national build's 11 reforms), 1 GiB for
+    the target rows and 1 GiB for results waiting. The target rows keep only
+    nonzero values, so their size is known only when compilation ends; a
+    build whose rows outgrow the 1 GiB relies on the pool's wait for free
+    memory below. Workers are min(cores − 1, ⌊room ÷ W⌋, the units whose results
     fit in that 1 GiB), at least one, with W the largest worker peak the
     cost model holds for the stage at the run's batch size plus 25% (a
     sample build reads its own fraction's entry first, then the full-size
