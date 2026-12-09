@@ -18369,10 +18369,10 @@ def _release_dry_run_checks(
             )
         register = dict(in_force.reasons)
         # The release reads the list after the solve, on this day or a later
-        # one: only an expired entry is certain to fail it.
-        receipt_lines, receipt_at_risks = qrf_tail_receipt_outlook(
-            exception_list, in_force
-        )
+        # one: an expired entry is certain to fail it; the check decides an
+        # entry not yet in force by its column.
+        outlook = qrf_tail_receipt_outlook(exception_list, in_force)
+        receipt_lines = list(outlook.certain)
         gate, surface = _qrf_tail_concentration_gate(
             base_frame, reviewed_exclusions=register
         )
@@ -18416,7 +18416,8 @@ def _release_dry_run_checks(
                 "receipt_risk_horizon_days": US_QRF_TAIL_RECEIPT_RISK_HORIZON_DAYS,
             },
             receipt_failures=receipt_lines,
-            receipt_at_risks=receipt_at_risks,
+            receipt_at_risks=outlook.expiring,
+            receipt_not_yet_in_force=outlook.not_yet_in_force,
             evidence_owner=tail_owner if args.evidence_release else None,
         )
         if not sample_build:
@@ -18425,7 +18426,9 @@ def _release_dry_run_checks(
         # as information, and its dry run keeps every line of them, as for
         # any recorded check. A receipt's dates do not change with the
         # household count, so its lines fail the sample as they fail a full
-        # build.
+        # build. An entry not yet in force fails the sample only if the
+        # release reads the list before its approved_on: at risk.
+        receipt_at_risks = [*outlook.not_yet_in_force.values(), *outlook.expiring]
         not_set_aside.add("qrf_tail_register")
         set_aside = _sample_dry_run_set_aside(
             check, recorded_groups["qrf_tail_register"]
@@ -19568,7 +19571,9 @@ def _certify_parser() -> argparse.ArgumentParser:
             "release manifest's known_failures block; at least one must "
             "exist, since a build that passes every gate belongs on the "
             "certified tier. A QRF tail-concentration register mismatch is "
-            "never owned, and an --exact-k build is a build of the national "
+            "never owned, nor is an entry of the committed QRF "
+            "tail-concentration exception list that has expired or is not yet "
+            "in force, and an --exact-k build is a build of the national "
             "release, never evidence. Without this flag the build is "
             f"certified into the national release {US_NATIONAL_RELEASE_ID}, "
             "which refuses any failure."

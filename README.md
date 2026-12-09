@@ -369,8 +369,11 @@ never as a release refusal. The checks:
   `thin`, `dense`, `absent`, `non_numeric` or `not_qrf_output`), the verdict
   that class gives (`used`, `stale`, `unused`, `unwaived`, `waived` or, under
   `--evidence-release`, `owned`), and every verdict the solve could still
-  reach. An entry out of force, and a list that does not load, are certain
-  failures here: the release reads the list only at its terminal gates. Under `--evidence-release` it
+  reach. An expired entry, and a list that does not load, are certain
+  failures here: the release reads the list only at its terminal gates. The
+  release reads it on the dry run's day or later, so an entry not yet in force
+  is graded both before and after its approval date (certain only when both
+  fail), and an entry that expires within 7 days is at risk. Under `--evidence-release` it
   is AT-RISK when an owner matches the build's degraded-mode line, because
   with other terminal failures on record an evidence certification ships it.
 - **`export_input_mass`** runs the export input-mass gate with the staged

@@ -1348,7 +1348,11 @@ It differs from a full build in these ways:
   code reflects only the checks that fail a sample build. Six groups
   (`qrf_tail_register`, `export_input_mass`, `degenerate_input_register`,
   `ecps_parity_register`, `input_coverage_register` and
-  `zero_support_preview`) hold only recorded checks. The recorded
+  `zero_support_preview`) hold only recorded checks, except that the QRF
+  tail-concentration exception list's receipt lines in `qrf_tail_register`
+  count on a sample as on a full build: its status is then FAIL or AT-RISK,
+  and `details.sample_build` names those lines (`enforced_failures`,
+  `enforced_at_risks`). The recorded
   reported-coverage vintage and input-mass reference results leave
   `pre_solve_battery` for `pre_solve_battery_recorded_on_sample`, and the
   export re-grade of the reported-coverage vintage leaves

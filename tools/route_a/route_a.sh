@@ -1055,6 +1055,26 @@ EOF
 }
 
 stage_done() { [ -f "$RUN/$1-sup/ACCEPTED" ]; }
+# 0 when the release-gate dry run read the QRF tail-concentration exception
+# list today (UTC). Its at-risk lines cover receipts that expire within 7 days
+# of that day, so a dry run from an earlier day can miss an entry that has
+# expired since.
+dry_run_read_list_today() {
+  "$PY" - "$RUN/release-dry-run.json" <<'EOF'
+import json
+import sys
+from datetime import UTC, datetime
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as report:
+        checks = json.load(report)["checks"]
+    [tail] = [check for check in checks if check["name"] == "qrf_tail_register"]
+    read_on = tail["details"]["register"]["evaluated_on"]
+except (OSError, ValueError, KeyError, TypeError):
+    sys.exit(1)
+sys.exit(0 if read_on == datetime.now(UTC).date().isoformat() else 1)
+EOF
+}
 result_accepted() {  # $1 dir, $2 accepted return codes ("0" or "0 2")
   local rc
   [ -f "$1/RESULT.json" ] || return 1
@@ -1343,7 +1363,9 @@ fi
 # register at base weights, in about 35 minutes where the release takes
 # hours. 0 (clean) and 2 (AT-RISK only) let the release start; 1, a certain
 # failure, stops the run (stop point S1). A dry run holds for the release
-# settings it checked: a restart with other settings dry-runs them again. ---
+# settings it checked and for the day it read the QRF tail-concentration
+# exception list: a restart with other settings, or on a later day,
+# dry-runs them again. ---
 if [ "$RELEASE_PENDING" = 1 ] && [ "$ROUTE_A_DRY_RUN" = 1 ]; then
   wait_prior_supervisor release-dry-run
   DRY_KEY=$(release_settings_key "$RID" "${RELEASE_ARGV[@]}" "inputs=$INPUTS_KEY") || fail "cannot digest the release settings"
@@ -1355,6 +1377,11 @@ if [ "$RELEASE_PENDING" = 1 ] && [ "$ROUTE_A_DRY_RUN" = 1 ]; then
       && [ "$(cat "$RUN/release-dry-run.key" 2>/dev/null)" != "$DRY_KEY" ]; then
     mv "$RUN/release-dry-run-sup" "$RUN/release-dry-run-sup.stale-$(date +%s)"
     log "release-dry-run: the release settings changed since it ran; dry-running them again"
+  fi
+  if { stage_done release-dry-run || result_accepted "$RUN/release-dry-run-sup" "0 2" >/dev/null; } \
+      && ! dry_run_read_list_today; then
+    mv "$RUN/release-dry-run-sup" "$RUN/release-dry-run-sup.stale-$(date +%s)"
+    log "release-dry-run: it read the QRF tail-concentration exception list before today (UTC); dry-running again"
   fi
   if ! stage_done release-dry-run; then
     dry_run_command

@@ -197,24 +197,37 @@ def _decision(receipt: ReviewedExclusion) -> str:
     return f"approved_by {receipt.approved_by}, {receipt.adjudication}"
 
 
+@dataclass(frozen=True)
+class QRFTailReceiptOutlook:
+    """What a dry run can say about the release's receipt failures.
+
+    ``certain`` holds the release's failure line for the expired entries, if
+    any. ``not_yet_in_force`` holds one line per entry not yet in force, by
+    column: before its ``approved_on`` the release fails on the receipt, and
+    from then on the entry is in force and its column is graded as a list
+    entry, so the dry run's check decides whether the release fails either
+    way. ``expiring`` holds one at-risk line per entry in force that expires
+    within the horizon.
+    """
+
+    certain: tuple[str, ...]
+    not_yet_in_force: Mapping[str, str]
+    expiring: tuple[str, ...]
+
+
 def qrf_tail_receipt_outlook(
     exception_list: QRFTailExceptionList,
     in_force: QRFTailExceptionsInForce,
     *,
     horizon_days: int = US_QRF_TAIL_RECEIPT_RISK_HORIZON_DAYS,
-) -> tuple[list[str], list[str]]:
-    """The receipt failures a dry run is certain of, and those at risk.
+) -> QRFTailReceiptOutlook:
+    """The receipt failures a dry run is certain of, and those it is not.
 
     ``in_force`` is the list as the dry run reads it. The release reads the
     list after its solve, on that day or a later one. An expired entry stays
     expired, so the release's line for it is certain. An entry not yet in
     force may come into force before the release reads the list, and an entry
-    in force that expires within ``horizon_days`` may expire first; each gets
-    an at-risk line.
-
-    Returns ``(certain, at_risk)``: the release's failure line for the expired
-    entries, if any, and one line per entry at risk, entries not yet in force
-    first.
+    in force that expires within ``horizon_days`` may expire first.
     """
 
     certain = qrf_tail_receipt_failures(
@@ -222,15 +235,17 @@ def qrf_tail_receipt_outlook(
     )
     evaluated_on = in_force.evaluated_on.isoformat()
     latest = in_force.evaluated_on + timedelta(days=horizon_days)
-    at_risk = [
-        f"{column}: exception receipt in force from {receipt.approved_on} "
-        f"({_decision(receipt)}); read on {evaluated_on}, it is not yet in "
-        f"force, and the release fails if it reads {exception_list.label} "
-        "before then."
+    not_yet_in_force = {
+        column: (
+            f"{column}: exception receipt in force from {receipt.approved_on} "
+            f"({_decision(receipt)}); read on {evaluated_on}, it is not yet in "
+            f"force, and the release fails on it if it reads "
+            f"{exception_list.label} before then."
+        )
         for column in in_force.not_yet_in_force
         for receipt in (exception_list.receipts[column],)
-    ]
-    at_risk.extend(
+    }
+    expiring = tuple(
         f"{column}: exception receipt expires on {receipt.expires_on} "
         f"({_decision(receipt)}), within {horizon_days} days of {evaluated_on}; "
         f"the release fails if it reads {exception_list.label} after that day."
@@ -238,4 +253,8 @@ def qrf_tail_receipt_outlook(
         for receipt in (exception_list.receipts[column],)
         if date.fromisoformat(receipt.expires_on) < latest
     )
-    return certain, at_risk
+    return QRFTailReceiptOutlook(
+        certain=tuple(certain),
+        not_yet_in_force=MappingProxyType(not_yet_in_force),
+        expiring=expiring,
+    )

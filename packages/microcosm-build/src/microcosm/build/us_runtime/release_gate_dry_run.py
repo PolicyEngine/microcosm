@@ -57,6 +57,14 @@ change it. The solve can move three kinds of thing:
 * **Nothing else.** The staged frame fixes which columns exist, their dtypes,
   whether a column is a QRF output, and every value of every record.
 
+One input does not depend on the solve: the day the release reads the QRF
+tail-concentration exception list, which is after the solve, on the dry run's
+day or later. An expired entry stays expired, so its failure is certain. An
+entry not yet in force is graded both ways, before and after its approval
+date, and is certain only when both fail. An entry in force that expires
+within ``US_QRF_TAIL_RECEIPT_RISK_HORIZON_DAYS`` days of the dry run
+(:mod:`microcosm.build.us_runtime.qrf_tail_exception_list`) is at risk.
+
 For each graded item the dry run lists the release classes the margins allow
 and maps each class to the release's verdict. If every class gives one
 verdict, that verdict is certain (FAIL if it fails). If the classes give
@@ -95,6 +103,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import Any, Literal, get_args
 
 from microcosm.build.us_runtime.release_gate_preflight import PreflightReport
@@ -743,6 +752,7 @@ def qrf_tail_register_check(
     register_source: Mapping[str, Any],
     receipt_failures: Sequence[str] = (),
     receipt_at_risks: Sequence[str] = (),
+    receipt_not_yet_in_force: Mapping[str, str] | None = None,
     evidence_owner: Callable[[str], str | None] | None = None,
 ) -> CheckResult:
     """The QRF tail exception list against the staged frame at base weights.
@@ -750,7 +760,8 @@ def qrf_tail_register_check(
     Every QRF output and every register entry is graded. Rows carry the base
     class, the classes and verdicts the margins allow, and the measured
     numbers. Failure lines are the certain refusals and at-risk lines the
-    solve-dependent ones. ``release_lines_at_base_weights`` holds the release's
+    ones that depend on the solve or on the day the release reads the list.
+    ``release_lines_at_base_weights`` holds the release's
     own failure lines at base weights, for the record.
 
     Args:
@@ -771,9 +782,14 @@ def qrf_tail_register_check(
         register_source: The list's name, sha256 and entry count.
         receipt_failures: The release's line for expired entries, a
             certain refusal whatever the solve does.
-        receipt_at_risks: One line per entry the release may find out of
-            force though the dry run found it otherwise: not yet in force, or
-            expiring soon (``qrf_tail_receipt_outlook``).
+        receipt_at_risks: One line per entry in force that may expire
+            before the release reads the list (``qrf_tail_receipt_outlook``).
+        receipt_not_yet_in_force: One line per entry not yet in force, by
+            column. Before its ``approved_on`` the release fails on the
+            receipt; from then on the entry is in force and the column is
+            graded as a list entry. The line is a certain refusal when that
+            grade fails as well, and at risk otherwise; it replaces the
+            column's own line.
         evidence_owner: Under ``--evidence-release``, the owner (or ``None``) of
             a column's ``QRF tail concentration failed:`` line; ``None`` outside
             the evidence tier. The register-mismatch line is never ownable.
@@ -785,9 +801,10 @@ def qrf_tail_register_check(
         "min_nonzero_records": gate_details["min_nonzero_records"],
         "sparse_nonzero_share_max": surface["sparse_nonzero_share_max"],
     }
+    pending = dict(receipt_not_yet_in_force or {})
     classes = base_tail_classes(
         qrf_outputs=qrf_outputs,
-        register=register,
+        register=[*register, *pending],
         surface=surface,
         gate_details=gate_details,
     )
@@ -810,6 +827,8 @@ def qrf_tail_register_check(
 
     rows: list[TailColumnDryRun] = []
     owners: dict[str, str] = {}
+    # The grade of each column whose entry is not yet in force, once it is.
+    in_force_later: dict[str, TailColumnDryRun] = {}
     for column, base_class in classes.items():
         carriers = carrier_counts.get(
             column, thin_counts.get(column, nonzero_records.get(column))
@@ -818,33 +837,53 @@ def qrf_tail_register_check(
         if owner is not None:
             owners[column] = owner
         measured = dict(single_record.get(column, {}))
+        grade = partial(
+            classify_tail_column,
+            column,
+            base_class=base_class,
+            allow_concentration=allow_concentration,
+            top_share=top_share.get(column),
+            nonzero_share=nonzero_shares.get(column),
+            carriers=carriers,
+            support_fixed=support_fixed,
+            margins=margins,
+            max_top_share=float(gate["max_top_share"]),
+            sparse_nonzero_share_max=float(gate["sparse_nonzero_share_max"]),
+            min_nonzero_records=int(gate["min_nonzero_records"]),
+            evidence_owned=owner is not None,
+        )
         rows.append(
             replace(
-                classify_tail_column(
-                    column,
-                    base_class=base_class,
-                    in_register=column in register,
-                    allow_concentration=allow_concentration,
-                    top_share=top_share.get(column),
-                    nonzero_share=nonzero_shares.get(column),
-                    carriers=carriers,
-                    support_fixed=support_fixed,
-                    margins=margins,
-                    max_top_share=float(gate["max_top_share"]),
-                    sparse_nonzero_share_max=float(gate["sparse_nonzero_share_max"]),
-                    min_nonzero_records=int(gate["min_nonzero_records"]),
-                    evidence_owned=owner is not None,
-                ),
+                grade(in_register=column in register),
                 top_1_share=measured.get("top_1_share"),
                 top_1_weight=measured.get("top_1_weight"),
             )
+        )
+        if column in pending:
+            in_force_later[column] = grade(in_register=True)
+
+    def pending_line(column: str) -> str:
+        later = in_force_later[column]
+        if later.status == "FAIL":
+            return (
+                f"{pending[column]} From then on the entry is in force and the "
+                f"column grades {later.base_verdict}, which fails as well."
+            )
+        return (
+            f"{pending[column]} From then on the entry is in force and the "
+            f"column grades {later.base_verdict}."
         )
 
     failures = (
         *(
             _tail_line(row, gate, margins, support_fixed=support_fixed)
             for row in rows
-            if row.status == "FAIL"
+            if row.status == "FAIL" and row.column not in pending
+        ),
+        *(
+            pending_line(column)
+            for column in sorted(pending)
+            if in_force_later[column].status == "FAIL"
         ),
         *receipt_failures,
     )
@@ -852,7 +891,12 @@ def qrf_tail_register_check(
         *(
             _tail_line(row, gate, margins, support_fixed=support_fixed)
             for row in rows
-            if row.status == "AT_RISK"
+            if row.status == "AT_RISK" and row.column not in pending
+        ),
+        *(
+            pending_line(column)
+            for column in sorted(pending)
+            if in_force_later[column].status != "FAIL"
         ),
         *receipt_at_risks,
     )
@@ -870,7 +914,7 @@ def qrf_tail_register_check(
             )
             or "nothing to report"
         )
-        + f"; {len(failures)} certain refusal(s), {len(at_risks)} solve-dependent"
+        + f"; {len(failures)} certain refusal(s), {len(at_risks)} at risk"
     )
     return CheckResult(
         name="qrf_tail_register",
@@ -889,6 +933,10 @@ def qrf_tail_register_check(
             "sparse_nonzero_share_max": float(gate["sparse_nonzero_share_max"]),
             "margins": margins.to_dict(),
             "release_lines_at_base_weights": list(release_lines_at_base_weights),
+            "receipts_not_yet_in_force": {
+                column: in_force_later[column].base_verdict
+                for column in sorted(pending)
+            },
             **(
                 {"evidence_owners": dict(sorted(owners.items()))}
                 if evidence_owner is not None
