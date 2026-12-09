@@ -138,6 +138,11 @@
       "schema_id": "legacy_json"
     },
     {
+      "path": "qrf_tail_concentration_reviewed_exclusions.json",
+      "kind": "legacy_json",
+      "schema_id": "legacy_json"
+    },
+    {
       "path": "release_input_coverage_manifest.json",
       "kind": "legacy_json",
       "schema_id": "legacy_json"

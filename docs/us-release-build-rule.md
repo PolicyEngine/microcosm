@@ -169,8 +169,9 @@ A US national build and its certification are two steps (microcosm#1585 item
     pattern matches anywhere in the line. The digest certification records
     for each owners file is of the bytes it decided ownership from. At
     least one failure
-    must exist, a QRF tail-concentration register mismatch is never owned, and
-    an `--exact-k` build, a build of the national release, is never evidence.
+    must exist, a QRF tail-concentration register mismatch is never owned,
+    nor is an entry of the committed QRF tail-concentration exception list
+    that has expired or is not yet in force, and an `--exact-k` build, a build of the national release, is never evidence.
     The recorded failures are owner-checked before any scoring, so an unowned
     one is refused in seconds.
   - Copying keeps the record as it was: its digest and its paths, relative to

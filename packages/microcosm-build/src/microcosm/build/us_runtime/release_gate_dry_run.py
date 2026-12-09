@@ -742,6 +742,7 @@ def qrf_tail_register_check(
     allow_concentration: bool,
     register_source: Mapping[str, Any],
     receipt_failures: Sequence[str] = (),
+    receipt_at_risks: Sequence[str] = (),
     evidence_owner: Callable[[str], str | None] | None = None,
 ) -> CheckResult:
     """The QRF tail exception list against the staged frame at base weights.
@@ -768,9 +769,11 @@ def qrf_tail_register_check(
         margins: The stated bounds.
         allow_concentration: ``--allow-qrf-tail-concentration``.
         register_source: The list's name, sha256 and entry count.
-        receipt_failures: The release's lines for entries out of force
-            (expired or not yet approved); each is a certain refusal, whatever
-            the solve does.
+        receipt_failures: The release's line for expired entries, a
+            certain refusal whatever the solve does.
+        receipt_at_risks: One line per entry the release may find out of
+            force though the dry run found it otherwise: not yet in force, or
+            expiring soon (``qrf_tail_receipt_outlook``).
         evidence_owner: Under ``--evidence-release``, the owner (or ``None``) of
             a column's ``QRF tail concentration failed:`` line; ``None`` outside
             the evidence tier. The register-mismatch line is never ownable.
@@ -845,10 +848,13 @@ def qrf_tail_register_check(
         ),
         *receipt_failures,
     )
-    at_risks = tuple(
-        _tail_line(row, gate, margins, support_fixed=support_fixed)
-        for row in rows
-        if row.status == "AT_RISK"
+    at_risks = (
+        *(
+            _tail_line(row, gate, margins, support_fixed=support_fixed)
+            for row in rows
+            if row.status == "AT_RISK"
+        ),
+        *receipt_at_risks,
     )
     status: PreflightStatus = "FAIL" if failures else "AT_RISK" if at_risks else "PASS"
     base_counts: dict[str, int] = {}
@@ -947,7 +953,7 @@ def qrf_tail_register_unloadable_check(
             f"{register_source.get('path')}: {type(error).__name__}: {error}. The "
             "release loads this register at its terminal gates, after target "
             "materialization and the solve, and refuses the run there: fix the "
-            "file (a JSON object of column -> non-empty reason).",
+            "list (schema 2: one complete approval receipt per column).",
         ),
         details={"register": dict(register_source)},
     )

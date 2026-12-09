@@ -164,6 +164,8 @@ LEGACY_RESOURCE_PATHS = (
     "local_target_construction.json",
     "obbba_reforms.json",
     "puf_aggregate_record_disaggregation.json",
+    # The QRF tail-concentration exception list (tracker task 7b · 11).
+    "qrf_tail_concentration_reviewed_exclusions.json",
     "release_input_coverage_manifest.json",
     "soca_capital_gain_distribution_shares.json",
     "soi_baseline_levels.json",

@@ -504,6 +504,9 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         "puma_county_vintage.py",
         "puma_ladder.py",
         "puma_ladder_sources.py",
+        # Reads the committed QRF tail-concentration exception list (tracker
+        # task 7b · 11); reads no frame.
+        "qrf_tail_exception_list.py",
         "reform_coverage_smoke.py",
         "reform_validation.py",
         "register_consistency.py",

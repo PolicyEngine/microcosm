@@ -521,10 +521,12 @@ from microcosm.build.us_runtime.puf_capital_gains_tail import (
 from microcosm.build.us_runtime.qrf_tail_exception_list import (
     US_QRF_TAIL_EXCEPTION_LIST_LABEL,
     US_QRF_TAIL_RECEIPT_PREFIX,
+    US_QRF_TAIL_RECEIPT_RISK_HORIZON_DAYS,
     QRFTailExceptionList,
     load_qrf_tail_exception_list,
     qrf_tail_exceptions_in_force,
     qrf_tail_receipt_failures,
+    qrf_tail_receipt_outlook,
 )
 from microcosm.build.us_runtime.reform_validation import (
     US_RELEASE_SPM_SELECTION,
@@ -13542,9 +13544,11 @@ def _record_qrf_tail_concentration_gate(
     Returns the register-mismatch and receipt failure lines (empty when the
     list matches); an evidence-tier certification refuses them by their
     prefixes.
-    A sample build (``sample_checks``) records both kinds of line as
-    information instead: on a sample, columns drop below the check's minimum
-    record count and the register written for full builds names them.
+    A sample build (``sample_checks``) records the register-mismatch lines
+    as information instead: on a sample, columns drop below the check's
+    minimum record count and the register written for full builds names them.
+    A receipt's dates do not change with the household count, so its lines
+    fail a sample build as they fail a full one.
     """
     register_loaded = False
     try:
@@ -13605,7 +13609,6 @@ def _record_qrf_tail_concentration_gate(
     gate_failures, register_failures = _qrf_tail_gate_lines(
         gate, mismatch, allow_concentration=allow_concentration
     )
-    register_failures = [*register_failures, *receipt_failures]
     informational = sample_checks is not None and sample_checks.is_informational(
         "us_national_qrf_tail_concentration"
     )
@@ -13618,6 +13621,7 @@ def _record_qrf_tail_concentration_gate(
         register_failures = sample_checks.enforced(
             "us_national_qrf_tail_concentration.register_mismatch", register_failures
         )
+    register_failures = [*register_failures, *receipt_failures]
     terminal_gate_failures.extend(gate_failures)
     terminal_gate_failures.extend(register_failures)
     qrf_tail_path = release_dir / "qrf_tail_concentration.json"
@@ -18364,7 +18368,11 @@ def _release_dry_run_checks(
                 ),
             )
         register = dict(in_force.reasons)
-        receipt_lines = qrf_tail_receipt_failures(exception_list, in_force)
+        # The release reads the list after the solve, on this day or a later
+        # one: only an expired entry is certain to fail it.
+        receipt_lines, receipt_at_risks = qrf_tail_receipt_outlook(
+            exception_list, in_force
+        )
         gate, surface = _qrf_tail_concentration_gate(
             base_frame, reviewed_exclusions=register
         )
@@ -18387,7 +18395,7 @@ def _release_dry_run_checks(
         # weights (17 Nov 2026), which is the frame graded here, on both
         # calibration paths: neither the solve nor an L0 selection can move
         # its verdict, so no tail-share shift applies.
-        return qrf_tail_register_check(
+        check = qrf_tail_register_check(
             qrf_outputs=sorted(_qrf_imputed_source_outputs()),
             register=register,
             surface=surface,
@@ -18402,9 +18410,44 @@ def _release_dry_run_checks(
                 margins, tail_share_rise=0.0, tail_share_fall=0.0
             ),
             allow_concentration=args.allow_qrf_tail_concentration,
-            register_source=_dry_run_qrf_tail_list_source(),
+            register_source={
+                **_dry_run_qrf_tail_list_source(),
+                "evaluated_on": in_force.evaluated_on.isoformat(),
+                "receipt_risk_horizon_days": US_QRF_TAIL_RECEIPT_RISK_HORIZON_DAYS,
+            },
             receipt_failures=receipt_lines,
+            receipt_at_risks=receipt_at_risks,
             evidence_owner=tail_owner if args.evidence_release else None,
+        )
+        if not sample_build:
+            return check
+        # A sample build records the concentration and the register mismatch
+        # as information, and its dry run keeps every line of them, as for
+        # any recorded check. A receipt's dates do not change with the
+        # household count, so its lines fail the sample as they fail a full
+        # build.
+        not_set_aside.add("qrf_tail_register")
+        set_aside = _sample_dry_run_set_aside(
+            check, recorded_groups["qrf_tail_register"]
+        )
+        if not (receipt_lines or receipt_at_risks):
+            return set_aside
+        return dataclasses.replace(
+            set_aside,
+            status="FAIL" if receipt_lines else "AT_RISK",
+            summary=(
+                f"{set_aside.summary}; the exception receipts' "
+                f"{len(receipt_lines)} certain refusal(s) and "
+                f"{len(receipt_at_risks)} at-risk line(s) count on a sample build"
+            ),
+            details={
+                **dict(set_aside.details),
+                "sample_build": {
+                    **dict(set_aside.details["sample_build"]),
+                    "enforced_failures": list(receipt_lines),
+                    "enforced_at_risks": list(receipt_at_risks),
+                },
+            },
         )
 
     def export_input_mass() -> CheckResult:

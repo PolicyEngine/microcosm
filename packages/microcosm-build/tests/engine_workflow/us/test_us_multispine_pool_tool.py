@@ -388,7 +388,9 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # other_health_insurance moves it again through the seed protocol.
             # Calibration from stored target rows (target_rows on the
             # calibrate kernel's entries) moves it again.
-            "spec_sha256": '924235b989ce23ca35460893c8556da2fdb1a9b3d4260b844e3c45f3a379dd7f',
+            # Declaring the QRF tail-concentration exception list as a US
+            # package resource (tracker task 7b · 11) moves it again.
+            "spec_sha256": "be47823d8baeb7364ffcf9eed5082a1b0e69b931f8b8a14169ffe3f09fcb9d4d",
         },
     }
 
