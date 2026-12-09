@@ -2,7 +2,7 @@
 
 ``tests/fixtures/us_soi_eitc_table_2_5_feed_rows.jsonl`` holds, verbatim and in
 source-record-id order, the 274 rows of the pinned Chronicle feed
-(``consumer_facts_us_13294b9.jsonl``, sha256 2e880fd3...) that the EITC
+(``consumer_facts_us_13294b9.jsonl``, sha256 9a5b1f96...) that the EITC
 decomposition uprating reads. They were refreshed at the re-pin from
 ``41b2fb2`` (microcosm#1760): no value changed; the rows are on the v5 row
 contract, 32 carry a new Chronicle record-set spec hash and two a package

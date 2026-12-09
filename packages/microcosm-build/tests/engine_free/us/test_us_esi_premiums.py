@@ -1100,31 +1100,57 @@ class TestOperatorBoundary:
             assert_operator_free_source_frame(_run(_realistic_rows(40)), label="raw")
 
 
-#: Committed reports of the re-pins after microcosm#454 that kept every row of
-#: the feed before them, oldest first, each with the rows it adds. Together
-#: they carry the three banked B4923C facts from the #454 feed to the pinned
-#: one. A re-pin that keeps the rows adds its report here, with ``None`` when it
-#: adds no row, or else the committed listing of its added rows
+#: Committed reports of the re-pins after microcosm#454, oldest first, in one
+#: ordered list: a re-pin that keeps the feed's rows can follow one that
+#: changes them. Together they carry the three banked B4923C facts from the
+#: #454 feed to the pinned one. Each entry is the kind of re-pin, its report
+#: and, for a re-pin that adds rows, what it adds.
+#:
+#: ``"keeps"``: the re-pin kept every row of the feed before it. Its report is
+#: a row-by-row comparison
+#: (``experiments/us-feed-agi-age-labels/compare_feeds.py``), with ``None``
+#: when it adds no row, or else the committed listing of its added rows
 #: (``experiments/us-feed-ed-fsa/list_added_rows.py``), the one source they
 #: must all come from and the record-set namespace they must all sit in. The
 #: namespace is declared rather than read from the source, because a source's
 #: record sets need not sit in a namespace of its name (``bea`` rows sit in
-#: ``bea_nipa.`` and ``bea_regional.``). One that drops or changes rows needs
-#: its own check.
-_LATER_ROW_KEEPING_REPIN_REPORTS: tuple[
-    tuple[str, tuple[str, str, str] | None], ...
-] = (
+#: ``bea_nipa.`` and ``bea_regional.``).
+#:
+#: ``"changes"``: the re-pin dropped or changed rows of the feed before it, so
+#: it cannot be followed row by row. Its report lists the B4923C rows of the
+#: feed before it and of the feed after it
+#: (``experiments/us-feed-13294b93/list_anchor_rows.py``), and
+#: ``_follow_row_changing_repin_report`` holds both lists to the banked rows.
+_KEEPS_ROWS = "keeps"
+_CHANGES_ROWS = "changes"
+_LATER_REPIN_REPORTS: tuple[tuple[str, str, tuple[str, str, str] | None], ...] = (
     # microcosm#1343: three dimension values relabelled, nothing else.
-    ("experiments/us-feed-agi-age-labels/compare.json", None),
+    (_KEEPS_ROWS, "experiments/us-feed-agi-age-labels/compare.json", None),
     # microcosm#1074: Federal Student Aid's loan portfolio tables added, 461
     # rows from the six packages/ed_fsa packages; nothing else.
     (
+        _KEEPS_ROWS,
         "experiments/us-feed-ed-fsa/compare.json",
         ("experiments/us-feed-ed-fsa/added_rows.json", "ed_fsa", "ed_fsa."),
     ),
+    # microcosm#1760: the re-pin to Chronicle 13294b93 (chronicle#451 and the
+    # vintage review of chronicle#449) drops, restates and adds rows.
+    (_CHANGES_ROWS, "experiments/us-feed-13294b93/anchor_rows.json", None),
+    # microcosm#1528: Census Vintage 2025 state population by age group
+    # added at the same Chronicle commit, 816 rows from the one census_pep
+    # package; nothing else.
+    (
+        _KEEPS_ROWS,
+        "experiments/us-feed-census-age-bands/compare.json",
+        (
+            "experiments/us-feed-census-age-bands/added_rows.json",
+            "census_pep",
+            "census_pep.v2025.cy2024.state_resident_population_age_bands.",
+        ),
+    ),
 )
-#: The row fields those re-pins may change: labels, and the record-set hash
-#: that covers the labels.
+#: The row fields a re-pin that keeps rows may change: labels, and the
+#: record-set hash that covers the labels.
 _LABEL_AND_HASH_FIELDS = (
     "dimension_value_labels/",
     "layout/groupby_value_label",
@@ -1211,19 +1237,7 @@ def _follow_later_repin_report(
     return later["feeds"]["new"]["sha256"], rows["new_rows"]
 
 
-#: Committed reports of the re-pins, after those above, that drop or change
-#: rows of the feed before them, oldest first. Such a re-pin cannot be followed
-#: row by row, so its report lists the B4923C rows of the feed before it and of
-#: the feed after it (``experiments/us-feed-13294b93/list_anchor_rows.py``),
-#: and ``_follow_row_changing_repin_report`` holds both lists to the banked
-#: rows. A row-keeping re-pin after one of these needs the two lists merged
-#: into one ordered list.
-_LATER_ROW_CHANGING_REPIN_REPORTS: tuple[str, ...] = (
-    # microcosm#1760: the re-pin to Chronicle 13294b93 (chronicle#451 and the
-    # vintage review of chronicle#449) drops, restates and adds rows.
-    "experiments/us-feed-13294b93/anchor_rows.json",
-)
-#: The fields of a B4923C row that such a re-pin must keep.
+#: The fields of a B4923C row that a re-pin which changes rows must keep.
 _ANCHOR_ROW_FIELDS = ("period", "value", "source_sha256")
 
 
@@ -1389,14 +1403,16 @@ class TestAnchorFeedCheck:
 
         The feed itself is too large for the repository, so this reads the
         committed row-by-row report of the re-pin that added them, then the
-        committed report of every later re-pin that kept the feed's rows
-        (``_LATER_ROW_KEEPING_REPIN_REPORTS``). Each later report must start
-        from the feed before it, keep every key, change no value, leave the
-        three B4923C record sets alone and add rows only from its declared
-        source (``_follow_later_repin_report``). A re-pin after those that
-        drops or changes rows has a committed report of the three B4923C rows
-        before and after it (``_LATER_ROW_CHANGING_REPIN_REPORTS``): both
-        sides must be the banked rows. The last report must end at the pin.
+        committed report of every later re-pin, in order
+        (``_LATER_REPIN_REPORTS``). Each report must start from the feed
+        before it. The report of a re-pin that kept the feed's rows must keep
+        every key, change no value, leave the three B4923C record sets alone
+        and add rows only from its declared source
+        (``_follow_later_repin_report``). A re-pin that drops or changes rows
+        has a committed report of the three B4923C rows before and after it:
+        both sides must be the banked rows
+        (``_follow_row_changing_repin_report``). The last report must end at
+        the pin.
         Changing the anchor without re-pinning the feed, or the reverse, fails
         here and not only at a release preflight.
         """
@@ -1424,8 +1440,23 @@ class TestAnchorFeedCheck:
 
         feed_sha256 = report["new"]["sha256"]
         feed_rows = report["new"]["rows"]
-        for report_path, additions in _LATER_ROW_KEEPING_REPIN_REPORTS:
+        banked_rows = {
+            row["record_set_id"]: {field: row[field] for field in _ANCHOR_ROW_FIELDS}
+            for row in added
+        }
+        for kind, report_path, additions in _LATER_REPIN_REPORTS:
             later = json.loads((_REPOSITORY_ROOT / report_path).read_text())
+            if kind == _CHANGES_ROWS:
+                assert additions is None, report_path
+                feed_sha256, feed_rows = _follow_row_changing_repin_report(
+                    later,
+                    feed_sha256=feed_sha256,
+                    feed_rows=feed_rows,
+                    banked_rows=banked_rows,
+                    label=report_path,
+                )
+                continue
+            assert kind == _KEEPS_ROWS, (report_path, kind)
             later_added, declared_source, declared_namespace = None, None, None
             if additions is not None:
                 added_path, declared_source, declared_namespace = additions
@@ -1438,18 +1469,6 @@ class TestAnchorFeedCheck:
                 added=later_added,
                 declared_source=declared_source,
                 declared_namespace=declared_namespace,
-                label=report_path,
-            )
-        banked_rows = {
-            row["record_set_id"]: {field: row[field] for field in _ANCHOR_ROW_FIELDS}
-            for row in added
-        }
-        for report_path in _LATER_ROW_CHANGING_REPIN_REPORTS:
-            feed_sha256, feed_rows = _follow_row_changing_repin_report(
-                json.loads((_REPOSITORY_ROOT / report_path).read_text()),
-                feed_sha256=feed_sha256,
-                feed_rows=feed_rows,
-                banked_rows=banked_rows,
                 label=report_path,
             )
         assert feed_sha256 == pin["facts_sha256"]
