@@ -391,6 +391,24 @@ def test_serial_compiles_in_the_build_process(builder, monkeypatch, tmp_path) ->
     assert _batch_directories(tmp_path, builder) == []
 
 
+def test_the_build_s_sample_fraction_reaches_compilation_s_plan(
+    builder, monkeypatch, tmp_path
+) -> None:
+    """A sample build plans its compilation from its fraction's cost model
+    entry (review round 2); a receipt of the whole base is no sample, as the
+    build's resource plan records it."""
+    assert builder._planning_sample_fraction(None) == 1.0
+    assert builder._planning_sample_fraction({"fraction": 0.05}) == 0.05
+    assert builder._planning_sample_fraction({"fraction": 1.0}) == 1.0
+    compiled = _compile(
+        builder,
+        monkeypatch,
+        pooling=_pooling(builder, tmp_path, "serial", sample_fraction=0.05),
+    )
+    plan = compiled[2]["target_compilation_workers"]["plan"]
+    assert plan["figures"]["sample_fraction"] == 0.05
+
+
 def test_no_room_for_a_worker_compiles_in_the_build_process_and_says_why(
     builder, monkeypatch, tmp_path, capsys
 ) -> None:

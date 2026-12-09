@@ -334,6 +334,19 @@ def test_serial_runs_in_this_process(builder, monkeypatch, tmp_path) -> None:
     assert _batch_directories(tmp_path, builder) == []
 
 
+def test_the_build_s_sample_fraction_reaches_each_run_s_plan(
+    builder, monkeypatch, tmp_path
+) -> None:
+    """A sample build plans each run, and its rerun after calibration, from
+    its fraction's cost model entry (review round 2)."""
+    monkeypatch.setattr(builder, "WorkerPool", _no_pool)
+    request = _pooling(builder, tmp_path, "serial", sample_fraction=0.05)
+    _run(builder, ACA_SOURCE_INPUT_RUN, input_run_workers=request)
+    plan = request.records[ACA_SOURCE_INPUT_RUN]["plan"]
+    assert plan["figures"]["sample_fraction"] == 0.05
+    assert request.after_calibration().sample_fraction == 0.05
+
+
 def test_one_household_batch_runs_in_this_process_and_says_why(
     builder, monkeypatch, tmp_path, capsys
 ) -> None:

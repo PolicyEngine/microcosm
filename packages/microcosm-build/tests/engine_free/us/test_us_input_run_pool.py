@@ -77,6 +77,7 @@ def _plan(
     batches=NATIONAL_BATCHES,
     batch=2_000,
     model=EMPTY_MODEL,
+    sample_fraction=1.0,
 ):
     return pool_module.plan_input_run_workers(
         run,
@@ -87,12 +88,14 @@ def _plan(
         total_memory_bytes=int(memory),
         usable_cores=cores,
         model=model,
+        sample_fraction=sample_fraction,
     )
 
 
-def _measured_model(run: str, worker_bytes: int):
-    """A cost model whose only entry is ``run``'s pool for batches of up to
-    2,000 households, which measured ``worker_bytes`` in one worker."""
+def _measured_model(run: str, worker_bytes: int, sample_fraction: float = 1.0):
+    """A cost model whose only entry is ``run``'s pool at
+    ``sample_fraction`` for batches of up to 2,000 households, which measured
+    ``worker_bytes`` in one worker."""
     reading = {
         "run_id": "run-a",
         "run_started_at": "2026-12-10T10:00:00+00:00",
@@ -128,7 +131,7 @@ def _measured_model(run: str, worker_bytes: int):
                     "pipeline": "us_fiscal_refresh",
                     "run_kind": "release",
                     "stage": run,
-                    "sample_fraction": 1.0,
+                    "sample_fraction": sample_fraction,
                     "batch_band": stage_cost_model.SMALL_BATCHES,
                     "pooled": True,
                     "unmeasured": None,
@@ -158,6 +161,25 @@ def test_a_run_s_measured_worker_peak_is_planned_a_quarter_above_it() -> None:
     )
     larger = _plan(run=pool_module.MEDICAID_ELIGIBILITY_RUN, model=model, batch=5_000)
     assert (larger.worker_peak.bytes, larger.worker_peak.source) == (8 * GIB, INTERIM)
+
+
+def test_a_sample_build_plans_a_run_from_its_fraction_s_entry() -> None:
+    """A sample build's pool readings are kept under its fraction, so a
+    sample build plans each run from its fraction's entry (review round
+    2)."""
+    run = pool_module.SNAP_ELIGIBILITY_RUN
+    model = _measured_model(run, 4 * GIB, sample_fraction=0.05)
+    sample = _plan(run=run, model=model, sample_fraction=0.05)
+    assert (sample.worker_peak.bytes, sample.worker_peak.source) == (
+        5 * GIB,
+        MEASURED,
+    )
+    assert sample.record()["figures"]["sample_fraction"] == 0.05
+    full_size = _plan(run=run, model=model)
+    assert (full_size.worker_peak.bytes, full_size.worker_peak.source) == (
+        6 * GIB,
+        INTERIM,
+    )
 
 
 def test_each_run_is_a_stage_the_planner_plans_when_it_starts() -> None:

@@ -5471,6 +5471,11 @@ def _build_engine_pooling_settings(
         raise SystemExit(str(error)) from None
 
 
+def _planning_sample_fraction(sample: Mapping[str, object] | None) -> float:
+    """Interface stub (review round 2)."""
+    return 1.0
+
+
 def _input_run_batch_file_label(run: str) -> str:
     """How a run names itself in a refused batch file's message."""
     return f"The {INPUT_RUN_LABELS[run]} run"
@@ -5514,8 +5519,10 @@ class _InputRunPooling:
         records: dict[str, dict[str, object]] | None = None,
         record_suffix: str = "",
         model: StageCostModel | None = None,
+        sample_fraction: float = 1.0,
     ) -> None:
         self.model = _build_engine_pooling_settings(environment, model)
+        self.sample_fraction = 1.0  # Interface stub (review round 2).
         self.batch_parent = Path(batch_parent)
         self.environment = environment
         self.worker_setup = worker_setup
@@ -11327,8 +11334,10 @@ class _TargetCompilationPooling:
         total_memory_bytes: int | None = None,
         usable_cores: int | None = None,
         model: StageCostModel | None = None,
+        sample_fraction: float = 1.0,
     ) -> None:
         self.model = _build_engine_pooling_settings(environment, model)
+        self.sample_fraction = 1.0  # Interface stub (review round 2).
         self.batch_parent = Path(batch_parent)
         self.environment = environment
         self.worker_setup = worker_setup

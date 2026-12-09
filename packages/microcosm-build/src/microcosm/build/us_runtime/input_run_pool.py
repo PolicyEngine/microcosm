@@ -175,6 +175,7 @@ def plan_input_run_workers(
     total_memory_bytes: int | None = None,
     usable_cores: int | None = None,
     model: StageCostModel | None = None,
+    sample_fraction: float = 1.0,  # Interface stub (review round 2).
 ) -> PooledStagePlan:
     """Plan one input run's pool workers and limits for this machine, when
     the run starts, with the pooled-stage planner

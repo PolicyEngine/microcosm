@@ -64,11 +64,12 @@ def pool_module():
     return module
 
 
-def _model(worker_bytes: int | None = None):
-    """A cost model whose pooled target compilation entries are unmeasured,
-    or whose entry for batches of up to 2,000 households measured
-    ``worker_bytes`` in one worker; so these tests do not change when a
-    refresh records a pooled build in the packaged model."""
+def _model(worker_bytes: int | None = None, sample_fraction: float = 1.0):
+    """A cost model whose pooled target compilation entries, at
+    ``sample_fraction``, are unmeasured, or whose entry for batches of up to
+    2,000 households measured ``worker_bytes`` in one worker; so these tests
+    do not change when a refresh records a pooled build in the packaged
+    model."""
     entries = []
     for band in BATCH_BANDS:
         measured = worker_bytes is not None and band == SMALL_BATCHES
@@ -82,7 +83,7 @@ def _model(worker_bytes: int | None = None):
                 "pipeline": "us_fiscal_refresh",
                 "run_kind": "release",
                 "stage": "pooled_target_compilation",
-                "sample_fraction": 1.0,
+                "sample_fraction": sample_fraction,
                 "batch_band": band,
                 "pooled": True,
                 "unmeasured": None if measured else "No pooled build has reported.",
@@ -134,6 +135,7 @@ def _plan(
     households=NATIONAL_HOUSEHOLDS,
     batch=2_000,
     model=None,
+    sample_fraction=1.0,
 ):
     return pool_module.plan_target_compilation_workers(
         environment or {},
@@ -144,6 +146,7 @@ def _plan(
         total_memory_bytes=int(memory),
         usable_cores=cores,
         model=_model() if model is None else model,
+        sample_fraction=sample_fraction,
     )
 
 
@@ -198,6 +201,28 @@ def test_a_measured_worker_peak_is_planned_a_quarter_above_it(pool_module) -> No
     assert (plan.worker_peak.bytes, plan.worker_peak.source) == (5 * GIB, MEASURED)
     assert plan.parent_peak.source == SUPPLIED
     assert plan.workers == min(15, _room(plan) // (5 * GIB), 10)
+
+
+def test_a_sample_build_plans_from_its_fraction_s_entry(pool_module) -> None:
+    """A sample build's pool readings are kept under its fraction (the
+    reader keys them by the resource plan's sample), so a sample build plans
+    from its fraction's entry, and from the full-size entry where that has
+    none (review round 2)."""
+    model = _model(worker_bytes=3 * GIB, sample_fraction=0.05)
+    sample = _plan(pool_module, model=model, sample_fraction=0.05)
+    assert (sample.worker_peak.bytes, sample.worker_peak.source) == (
+        int(3.75 * GIB),
+        MEASURED,
+    )
+    assert sample.record()["figures"]["sample_fraction"] == 0.05
+    full_size = _plan(pool_module, model=model)
+    assert (full_size.worker_peak.bytes, full_size.worker_peak.source) == (
+        6 * GIB,
+        INTERIM,
+    )
+    unmeasured_sample = _plan(pool_module, sample_fraction=0.05)
+    assert unmeasured_sample.worker_peak.bytes == 6 * GIB
+    assert unmeasured_sample.sample_fraction == 0.05
 
 
 def test_results_waiting_limit_the_units_at_once_and_the_planner_s_workers(

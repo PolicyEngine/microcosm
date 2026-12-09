@@ -428,6 +428,7 @@ def plan_target_compilation_workers(
     total_memory_bytes: int | None = None,
     usable_cores: int | None = None,
     model: StageCostModel | None = None,
+    sample_fraction: float = 1.0,  # Interface stub (review round 2).
 ) -> PooledStagePlan:
     """Plan target compilation's pool workers and limits for this machine,
     when compilation starts, with the pooled-stage planner
