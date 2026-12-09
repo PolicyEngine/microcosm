@@ -1317,8 +1317,9 @@ The other options are the full build's.
   files stay whole.
 - **Unit.** The Census household (`H_SEQ`), which enters with every one of
   its persons.
-- **Households kept whatever the draw.** Within each year, the release
-  sampler's two rules, at its defaults, keep households by seven
+- **Households kept whatever the draw.** Within each year, the export
+  sampler's two rules (`tools/sample_us_export_households.py`, which the base
+  sampler also applies), at its defaults, keep households by seven
   Census-reported amounts: wages (`WSAL_VAL`), self-employment (`SEMP_VAL`),
   interest (`INT_VAL`), dividends (`DIV_VAL`), capital gains (`CAP_VAL`),
   rent (`RNT_VAL`) and farm income (`FRSE_VAL`). When fewer than 30 of an
@@ -1365,9 +1366,14 @@ The other options are the full build's.
   `strata`, the Census households in the sample (`selection.source_households`,
   split into `certainty_source_households` and `drawn_source_households`) and
   their persons, the base households in the H5 (`selection.households`), and
-  the H5 (path, SHA-256, size). A full build
-  into the same `--out` removes a receipt of this kind naming its H5, and
-  leaves any other.
+  the H5 (path, SHA-256, size). A full build into the same `--out` removes a
+  receipt of this kind naming its H5 once its own H5 and summary are written
+  (before then the earlier sampled H5 may still be there), and leaves any
+  other.
+- **Row positions.** Each kept or drawn person keeps `source_row_id`, its row
+  in the year's whole person file, as a full build numbers it, since the SPM
+  role step compares it with the person's row in the full Census person
+  file.
 
 A build without `--asec-sample-fraction` writes the same files as before:
 the options add no key to its pool metadata, source receipt, run config or
@@ -1377,7 +1383,7 @@ The national release refuses, without `--sample-receipt`, a `--base-h5` with
 either sample receipt naming it beside it, so a base built on a sample never
 runs as a full build. `--sample-receipt` reads only the base sampler's
 receipt for now, so a base built on a sample does not yet run through the
-release.
+release, and the refusal says so.
 
 ## Running the release on a base sample
 

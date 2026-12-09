@@ -162,6 +162,7 @@ def pool_asec_sources(
             household=household,
             household_offset=household_offset,
             weight_scale=weight_scale * scale,
+            source_rows=prepared["source_rows"],
         )
         weighted_population = float(pooled[ASEC_PERSON_WEIGHT_COLUMN].sum())
         pieces.append(pooled)
@@ -302,8 +303,11 @@ def _prepare_year_input(source: AsecSource, *, weight_scale: float) -> dict[str,
         household = household[household["H_SEQ"].isin(keep)].copy()
         person = person[person["PH_SEQ"].isin(keep)].copy()
     sample: dict[str, Any] | None = None
+    # Each sampled person's row in the whole person table; None numbers the
+    # persons 0..n-1, as every full build and the first-N limit do.
+    source_rows: np.ndarray | None = None
     if source.sample is not None:
-        household, person, sample = draw_asec_households(
+        household, person, source_rows, sample = draw_asec_households(
             household,
             person,
             year=source.year,
@@ -325,6 +329,7 @@ def _prepare_year_input(source: AsecSource, *, weight_scale: float) -> dict[str,
         "relationship_recode_source": relationship_source,
         "census_person_columns": census_person_columns,
         "sample": sample,
+        "source_rows": source_rows,
     }
 
 
@@ -335,6 +340,7 @@ def _remap_source_year(
     household: pd.DataFrame,
     household_offset: int,
     weight_scale: float,
+    source_rows: np.ndarray | None = None,
 ) -> tuple[pd.DataFrame, int]:
     raw_households = pd.Series(household["H_SEQ"]).drop_duplicates().sort_values()
     household_map = {
@@ -348,7 +354,17 @@ def _remap_source_year(
     result["source_year"] = int(source.year)
     result["source_household_id"] = result["PH_SEQ"].to_numpy()
     result["source_person_id"] = _source_person_id(result)
-    result["source_row_id"] = np.arange(len(result), dtype=np.int64)
+    if source_rows is None:
+        result["source_row_id"] = np.arange(len(result), dtype=np.int64)
+    else:
+        # A household sample keeps each person's row in the whole file, which
+        # the SPM role step compares with the full Census person file.
+        if len(source_rows) != len(result):
+            raise ValueError(
+                f"ASEC {source.year} has {len(result)} sampled persons but "
+                f"{len(source_rows)} source rows."
+            )
+        result["source_row_id"] = np.asarray(source_rows, dtype=np.int64)
     if "GESTFIPS" in household:
         state_by_household = (
             household[["H_SEQ", "GESTFIPS"]]

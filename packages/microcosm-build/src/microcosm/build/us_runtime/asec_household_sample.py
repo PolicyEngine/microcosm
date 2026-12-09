@@ -16,7 +16,7 @@ with :func:`draw_asec_households`:
 - **Unit.** The Census household (``H_SEQ``): a household in the sample
   enters with every one of its persons.
 - **Households kept whatever the draw** (tracker task 2.7 · 1's decision,
-  question 1, answer (b)). The release sampler's two rules
+  question 1, answer (b)). The export sampler's two rules, which the base sampler also applies
   (``tools/sample_us_export_households.py``, at its defaults), applied within
   the year to each Census-reported amount of
   :data:`ASEC_HOUSEHOLD_SAMPLE_AMOUNT_COLUMNS`: :data:`CERTAINTY_RULE` keeps
@@ -26,7 +26,7 @@ with :func:`draw_asec_households`:
   weight. The base build later ranks tax units by these amounts to give
   them PUF tax detail, so the largest Census-reported amounts are the ones a
   draw must not miss.
-- **Count.** :data:`NONCERTAINTY_COUNT_RULE`, the release samplers' rule,
+- **Count.** :data:`NONCERTAINTY_COUNT_RULE`, the base and export samplers' rule,
   applied to the year's other households.
 - **Draw.** :data:`DRAW_RULE`: one ``numpy.random.default_rng((seed, year))``
   stream per year over the sorted IDs of the year's other households, so a
@@ -45,8 +45,8 @@ The base build records the draw in the pool metadata (each year's
 sampled build's checkpoints never resume as a full build's) and the receipt
 it writes beside the base H5 as :data:`ASEC_HOUSEHOLD_SAMPLE_RECEIPT_FILENAME`
 (:func:`asec_household_sample_receipt`). The receipt has its own ``kind``,
-since it names the raw inputs where the release sampler's receipt names a
-full base, and keeps the release sampler's paths for the fields the release
+since it names the raw inputs where the base sampler's receipt names a
+full base, and keeps the base sampler's paths for the fields the release
 reads: ``design.fraction``, ``design.seed``, ``selection.households`` (base
 households in the H5), ``selection.source_households`` (Census households in
 the sample, kept and drawn), ``output.path`` and ``output.sha256``. Where the
@@ -91,7 +91,7 @@ ASEC_HOUSEHOLD_SAMPLE_RECEIPT_KIND = "us_base_build_asec_household_sample"
 #: Raise with any change to the draw, the weights or the receipt layout.
 ASEC_HOUSEHOLD_SAMPLE_RECEIPT_SCHEMA_VERSION = 1
 #: The release looks for a base sample's receipt under this name beside the
-#: base H5 (``_base_sample_receipt_beside``), as for the release sampler's.
+#: base H5 (``_base_sample_receipt_beside``), as for the base sampler's.
 ASEC_HOUSEHOLD_SAMPLE_RECEIPT_FILENAME = "sample_receipt.json"
 ASEC_HOUSEHOLD_SAMPLE_TOOL = "tools/build_us_puf_support_base.py"
 #: The Census-reported amounts the keep rules read, by the raw ASEC person
@@ -107,7 +107,7 @@ ASEC_HOUSEHOLD_SAMPLE_AMOUNT_COLUMNS: dict[str, str] = {
     "rent": "RNT_VAL",
     "farm": "FRSE_VAL",
 }
-#: The release sampler's defaults (``DEFAULT_CERTAINTY_THRESHOLD`` and
+#: The export sampler's defaults (``DEFAULT_CERTAINTY_THRESHOLD`` and
 #: ``DEFAULT_SIZE_CERTAINTY_MULTIPLIER`` in tools/sample_us_export_households.py).
 ASEC_HOUSEHOLD_SAMPLE_CERTAINTY_THRESHOLD = 30.0
 ASEC_HOUSEHOLD_SAMPLE_SIZE_CERTAINTY_MULTIPLIER = 2.0
@@ -154,7 +154,7 @@ WEIGHT_RULE = (
 
 
 def _ids_sha256(ids: Iterable[int]) -> str:
-    """The release sampler's digest of a list of IDs."""
+    """The base sampler's digest of a list of IDs."""
 
     return hashlib.sha256(
         json.dumps([int(value) for value in ids], separators=(",", ":")).encode()
@@ -259,7 +259,7 @@ def _certainty_households(
         raise ValueError(
             f"ASEC {year}'s person table lacks the Census-reported amount "
             f"column(s) {missing}: a household sample keeps every household the "
-            "release sampler's rules keep on those amounts, and could not see "
+            "export sampler's rules keep on those amounts, and could not see "
             "their carriers."
         )
     certain = np.zeros(len(weights), dtype=bool)
@@ -299,16 +299,18 @@ def draw_asec_households(
     year: int,
     sample: AsecHouseholdSample,
     weight_scale: float,
-) -> tuple[pd.DataFrame, pd.DataFrame, dict[str, Any]]:
+) -> tuple[pd.DataFrame, pd.DataFrame, np.ndarray, dict[str, Any]]:
     """One ASEC year's sampled households, their persons, and the record.
 
     ``household`` and ``person`` are the year's whole tables, after the
     Census person columns are restored. Returns the certainty households at
     their own ``HSUP_WGT`` and the drawn households with ``HSUP_WGT`` scaled
-    by :data:`WEIGHT_RULE`'s factor, in file order, their persons in file
-    order, and the record the pool metadata keeps for the year. Weighted
-    person counts in the record are in the pool's units (``HSUP_WGT`` times
-    ``weight_scale``).
+    by :data:`WEIGHT_RULE`'s factor, in file order; their persons in file
+    order; each of those persons' row position in the whole person table,
+    which the pool keeps as ``source_row_id`` (the SPM role step compares it
+    with the person's row in the full Census person file); and the record
+    the pool metadata keeps for the year. Weighted person counts in the
+    record are in the pool's units (``HSUP_WGT`` times ``weight_scale``).
 
     Refuses a household table that repeats an ``H_SEQ``, a person whose
     household is not in it, a person table without an amount column, and a
@@ -378,7 +380,8 @@ def draw_asec_households(
         weights.to_numpy()[sampled] * factor,
         weights.to_numpy()[sampled],
     )
-    sampled_person = person.loc[certain_persons | drawn_persons].copy()
+    sampled_persons = certain_persons | drawn_persons
+    sampled_person = person.loc[sampled_persons].copy()
     record: dict[str, Any] = {
         **sample.record(),
         "households": int(len(sorted_ids)),
@@ -397,7 +400,8 @@ def draw_asec_households(
         "drawn_household_ids_sha256": _ids_sha256(drawn_ids),
         "amounts": amounts,
     }
-    return sampled_household, sampled_person, record
+    person_rows = np.flatnonzero(sampled_persons).astype(np.int64)
+    return sampled_household, sampled_person, person_rows, record
 
 
 def _design(sample: AsecHouseholdSample) -> dict[str, object]:

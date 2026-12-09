@@ -3478,6 +3478,27 @@ US_BASE_SAMPLE_RECEIPT_KINDS = (
 )
 
 
+def _base_sample_refusal(base_h5: Path, receipt: Path) -> str:
+    """Why a build without --sample-receipt refuses ``base_h5``."""
+
+    try:
+        kind = json.loads(Path(receipt).read_bytes()).get("kind")
+    except (OSError, ValueError, AttributeError):
+        kind = None
+    if kind == ASEC_HOUSEHOLD_SAMPLE_RECEIPT_KIND:
+        return (
+            f"--base-h5 {base_h5} was built on a household sample: the base "
+            f"build's sample receipt {receipt} describes it. The release runs "
+            "a sample only as a sample build, and --sample-receipt does not "
+            "read the base build's receipt yet, so this base cannot run here."
+        )
+    return (
+        f"--base-h5 {base_h5} is a base sample: the base sampler's receipt "
+        f"{receipt} describes it. Run it with --sample-receipt {receipt}, "
+        "which records the build as a sample build that certification refuses."
+    )
+
+
 def _base_sample_receipt_beside(base_h5: Path) -> Path | None:
     """The receipt that says ``base_h5`` is a sample, when it sits beside it.
 
@@ -3816,12 +3837,7 @@ def _configure_sample_build(
         if args.base_h5 is not None:
             receipt = _base_sample_receipt_beside(args.base_h5)
             if receipt is not None:
-                parser.error(
-                    f"--base-h5 {args.base_h5} is a base sample: the sample "
-                    f"receipt {receipt} describes it. Run it with "
-                    f"--sample-receipt {receipt}, which records the build as a "
-                    "sample build that certification refuses."
-                )
+                parser.error(_base_sample_refusal(args.base_h5, receipt))
         if args.target_surface is None:
             args.target_surface = TARGET_SURFACE_FULL
         if args.maximum_microsim_batch_size is None:

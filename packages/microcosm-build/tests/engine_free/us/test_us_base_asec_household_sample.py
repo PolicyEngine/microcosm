@@ -4,7 +4,7 @@
 [--asec-sample-seed S]`` keeps, in each pooled ASEC year, a seeded random draw
 of whole households after the Census person columns are restored from the
 year's complete Census person file, and keeps whole, at their own weight,
-the households the release sampler's two rules keep on seven Census-reported
+the households the export sampler's two rules keep on seven Census-reported
 amounts (tracker task 2.7 · 1's decision). The drawn households' weights are
 scaled so the year's weighted person count equals the whole file's. The run
 records the sample in its plan and its run config, and writes a sample
@@ -942,7 +942,7 @@ def test_a_sampled_build_writes_its_receipt_beside_the_base_h5(
     assert receipt["kind"] != _RELEASE_SAMPLER_KIND
     assert receipt["schema_version"] == ASEC_HOUSEHOLD_SAMPLE_RECEIPT_SCHEMA_VERSION
     assert receipt["tool"] == "tools/build_us_puf_support_base.py"
-    # The fields the release reads, at the release sampler's paths.
+    # The fields the release reads, at the base sampler's paths.
     assert receipt["design"]["fraction"] == 0.05
     assert receipt["design"]["seed"] == 0
     assert receipt["selection"]["households"] == 12
@@ -950,7 +950,7 @@ def test_a_sampled_build_writes_its_receipt_beside_the_base_h5(
     assert receipt["selection"]["certainty_source_households"] == 1
     assert receipt["selection"]["drawn_source_households"] == 5
     assert receipt["selection"]["persons"] == 14
-    # The keep rules, as the release sampler declares its own.
+    # The keep rules, as the base sampler declares its own.
     design = receipt["design"]
     assert design["certainty_threshold"] == 30.0
     assert design["size_certainty_multiplier"] == 2.0
@@ -968,7 +968,7 @@ def test_a_sampled_build_writes_its_receipt_beside_the_base_h5(
         "sha256": hashlib.sha256(b"sampled base").hexdigest(),
         "size_bytes": len(b"sampled base"),
     }
-    # Where the release sampler names a full base, the raw inputs.
+    # Where the base sampler names a full base, the raw inputs.
     assert receipt["source"]["asec"] == [
         {
             "year": 2023,

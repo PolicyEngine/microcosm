@@ -538,7 +538,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "Build the base on a seeded sample of each --asec-h5 year's "
             "households (tracker task 2.7 · 3): after the year's Census "
             "person columns are restored from its whole Census person file, "
-            "keep at their own weight the households the release sampler's "
+            "keep at their own weight the households the export sampler's "
             "rules keep on seven Census-reported amounts, draw this fraction "
             "of the rest, each household with every person, and scale the "
             "drawn households' weights so the year's weighted person count "
@@ -4013,8 +4013,9 @@ def _repair_completed_final_stage(
                     "stage metadata; refusing to bless a non-reproducible resume."
                 )
     else:
-        # The H5 and summary stand; write the sample receipt again from the
-        # summary, in case it was removed since (the same bytes otherwise).
+        # The H5 and summary stand; write a sampled build's receipt again from
+        # the summary, in case it was removed since (the same bytes
+        # otherwise), or remove a sample receipt naming a full build's H5.
         _write_asec_household_sample_receipt(args, json.loads(summary_path.read_text()))
     _link_all_stage_checkpoint(args.checkpoint_dir, loaded.path)
 
@@ -5617,14 +5618,14 @@ def _asec_household_sample(args: object) -> AsecHouseholdSample | None:
 
 
 def _reset_asec_household_sample_receipt(args: object, output_h5: Path) -> None:
-    """Before the base H5 is written: mark it or clear an old mark.
+    """Before the base H5 is written: mark a sampled build's H5 as a sample.
 
-    A sampled build writes a pending receipt naming the H5, so a build
-    stopped before its receipt is complete still leaves a base the release
-    refuses to run as a full build. A full build removes a sample receipt
-    this command wrote for an earlier sampled build into the same --out,
-    which would otherwise call the new full base a sample. Another tool's
-    receipt there is left alone.
+    A sampled build writes a pending receipt naming the H5, replacing any
+    receipt there, so a build stopped before its receipt is complete still
+    leaves a base the release refuses to run as a full build. A full build
+    does nothing here: an earlier sampled build's receipt stays until the new
+    H5 has replaced the sampled one (:func:`_write_asec_household_sample_receipt`),
+    since the dataset writer may refuse before replacing it.
     """
 
     sample = _asec_household_sample(args)
@@ -5633,25 +5634,28 @@ def _reset_asec_household_sample_receipt(args: object, output_h5: Path) -> None:
             pending_asec_household_sample_receipt(sample, output_h5=output_h5),
             output_h5=output_h5,
         )
-        return
-    stale = read_asec_household_sample_receipt_beside(output_h5)
-    if stale is not None:
-        stale.unlink()
 
 
 def _write_asec_household_sample_receipt(
     args: object, summary: Mapping[str, object]
 ) -> Path | None:
-    """Write a sampled build's receipt beside its base H5, from its summary.
+    """After the base H5 and its summary: write or clear its sample receipt.
 
-    Nothing for a full build. The receipt holds only what the build
-    determines, so a resumed export writes the same bytes.
+    A sampled build writes its complete receipt beside the H5, from its
+    summary; the receipt holds only what the build determines, so a resumed
+    export writes the same bytes. A full build writes none, and removes a
+    receipt this command wrote for an earlier sampled build that names the
+    same H5, which would otherwise call the new full base a sample. Another
+    tool's receipt there, or one naming another H5, is left alone.
     """
 
+    output_h5 = Path(str(summary["output_h5"]))
     sample = _asec_household_sample(args)
     if sample is None:
+        stale = read_asec_household_sample_receipt_beside(output_h5)
+        if stale is not None:
+            stale.unlink()
         return None
-    output_h5 = Path(str(summary["output_h5"]))
     inputs = {
         "puf_h5": ("puf_h5", "puf_sha256"),
         "puf_source_year_csv": ("puf_source_year_csv", "puf_source_year_csv_sha256"),
