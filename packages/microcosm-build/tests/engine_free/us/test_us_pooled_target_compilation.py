@@ -36,7 +36,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from microcosm.build import stage_cost_readings
+from microcosm.build import stage_cost_model, stage_cost_readings
+from microcosm.build.stage_cost_model import read_stage_cost_model_document
 from microcosm.build.worker_pool import WorkerPoolReport, WorkerPoolSettings
 from test_support.microcosm_build.us_batched_target_materialization import (
     _AGGREGATE_PROBE_TARGETS,
@@ -63,6 +64,17 @@ VARIABLE = "MICROCOSM_BUILD_ENGINE_WORKERS"
 BATCH_SIZE = 1  # five batches of the five fixture households
 GIB = 2**30
 PLENTY_OF_FREE_MEMORY = 1024 * GIB
+#: A stage cost model with no entries: the planner plans these pools with
+#: their interim figures, so these tests do not change when a refresh records
+#: a pooled build in the packaged model.
+UNMEASURED_MODEL = read_stage_cost_model_document(
+    {
+        "kind": stage_cost_model.MODEL_KIND,
+        "schema_version": stage_cost_model.SCHEMA_VERSION,
+        "runs_kept": stage_cost_model.RUNS_KEPT,
+        "entries": [],
+    }
+)
 
 
 @pytest.fixture(scope="module")
@@ -86,6 +98,7 @@ def _clean_fake_environment(monkeypatch):
 
 
 def _pooling(builder, out: Path, setting: str, **overrides):
+    overrides.setdefault("model", UNMEASURED_MODEL)
     return builder._TargetCompilationPooling(
         out / builder.US_TARGET_COMPILATION_BATCH_DIRECTORY,
         environment={VARIABLE: setting, **overrides.pop("environment", {})},

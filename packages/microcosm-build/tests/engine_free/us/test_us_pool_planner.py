@@ -1237,16 +1237,19 @@ def test_the_environment_supplies_the_budget_and_the_model_at_stage_start() -> N
         usable_cores=16,
         maximum_batch_size=2_000,
     )
-    # 64 GiB less 37.05 GiB: four 6 GiB workers, from the packaged model.
-    assert (plan.workers, plan.budget_bytes) == (4, 64 * GIB)
-    assert plan.worker_peak.source == INTERIM
-    entry = load_stage_cost_model().find(
-        "us_fiscal_refresh",
-        "pooled_target_compilation",
-        run_kind="release",
-        maximum_batch_size=2_000,
+    # The plan of the same budget from the packaged model, whatever it holds
+    # (64 GiB less 37.05 GiB leaves four 6 GiB workers while it is unmeasured).
+    assert plan.budget_bytes == 64 * GIB
+    assert (
+        plan.record()
+        == plan_pooled_stage_at_start(
+            TARGET_COMPILATION,
+            parent=_national_parent(),
+            budget=plan.budget,
+            model=load_stage_cost_model(),
+            maximum_batch_size=2_000,
+        ).record()
     )
-    assert plan.worker_peak.reason == entry.unmeasured
     for value in ("lots", "0", " 2"):
         with pytest.raises(
             PoolPlanError,

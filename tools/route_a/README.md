@@ -479,8 +479,9 @@ starts, 1 GiB for the run's results and the workers' caps. The budget is
 75% of the machine's memory by default (96 GiB on the 128 GiB build Mac);
 on a machine over about 147 GiB, `MICROCOSM_MEMORY_BUDGET=100GiB` keeps
 that within the limit, as for certification below. A count set in the
-variable is not held to the budget, with each worker capped at 6 GiB or
-more, so it can plan past it. Target compilation starts no more workers
+variable is not held to the budget, with each worker capped at W (one
+worker's planned peak: 6 GiB, or the cost model's measured figure plus 25%)
+or more, so it can plan past it. Target compilation starts no more workers
 than units may run at once (10 at 2,000-household batches), whatever the
 count; an input run starts as many workers as the count, up to its number
 of household batches, so a count above what the budget fits can take an

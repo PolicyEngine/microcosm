@@ -223,6 +223,14 @@ def test_a_sample_build_plans_from_its_fraction_s_entry(pool_module) -> None:
     unmeasured_sample = _plan(pool_module, sample_fraction=0.05)
     assert unmeasured_sample.worker_peak.bytes == 6 * GIB
     assert unmeasured_sample.sample_fraction == 0.05
+    # With no entry at its fraction, a sample build reads the full-size one.
+    full_size_measured = _plan(
+        pool_module, model=_model(worker_bytes=4 * GIB), sample_fraction=0.05
+    )
+    assert (
+        full_size_measured.worker_peak.bytes,
+        full_size_measured.worker_peak.source,
+    ) == (5 * GIB, MEASURED)
 
 
 def test_results_waiting_limit_the_units_at_once_and_the_planner_s_workers(

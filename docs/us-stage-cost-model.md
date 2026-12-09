@@ -80,15 +80,17 @@ first of these that the run sent:
    - CPU time is each heartbeat's cores in use, multiplied by the part of its
      interval that overlaps the stage.
 4. `stage_events`: the stage's start and end events.
-5. `pool_report`: a worker pool's own report of the largest footprint it read
-   from any worker (`peak_worker_memory_bytes`), for the worker peak of the
-   release build's target compilation and input-run pools (below).
    - The peak is the larger of the tree's resident memory at the two events.
      It is used for a stage that was not open when any heartbeat was taken,
      however much of a heartbeat's interval it filled (Anthony's decision of
      5 December 2026).
    - CPU time is the difference between the two events' CPU totals. It is
      left out when negative.
+
+One more source is not one of these fallbacks: `pool_report`, a worker
+pool's own report of the largest footprint it read from any worker
+(`peak_worker_memory_bytes`). It is the only source of the worker peak of
+the release build's target compilation and input-run pools (below).
 
 The tree holds the build's own process, so when the two peaks have the same
 measure the tree's peak is at least the process's. This matters for a base
@@ -163,8 +165,11 @@ telemetry and whose telemetry stage completed, the reading takes:
   hold other work besides the pool, so these peaks cover all of it;
 - no CPU or wall seconds, for the same reason.
 
-The batch band comes from the plan's `maximum_batch_size`. Target
-compilation's two pools in one build, and an input run and its rerun, give
+The batch band comes from the plan's `maximum_batch_size`, and the sample
+fraction from the build's resource plan, so a sample build's pools have
+entries of their own, which the planner reads before the full-size ones
+when it plans a sample build at the same fraction. Target compilation's two
+pools in one build, and an input run and its rerun, give
 one reading per band. A plan that ran in the build process, a pool that
 reported no worker peak, a stage that failed or did not end, and a
 certification run give none. A pool's report travels in one telemetry event,

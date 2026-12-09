@@ -38,7 +38,8 @@ import numpy as np
 import pytest
 
 import microcosm.build.us_runtime.other_health_insurance as other_health_insurance
-from microcosm.build import stage_cost_readings
+from microcosm.build import stage_cost_model, stage_cost_readings
+from microcosm.build.stage_cost_model import read_stage_cost_model_document
 from microcosm.build.us_runtime.input_run_pool import (
     ACA_SOURCE_INPUT_RUN,
     DECEMBER_SSI_RUN,
@@ -75,6 +76,17 @@ VARIABLE = "MICROCOSM_BUILD_ENGINE_WORKERS"
 BATCH_SIZE = 2
 GIB = 2**30
 PLENTY_OF_FREE_MEMORY = 1024 * GIB
+#: A stage cost model with no entries: the planner plans these pools with
+#: their interim figures, so these tests do not change when a refresh records
+#: a pooled build in the packaged model.
+UNMEASURED_MODEL = read_stage_cost_model_document(
+    {
+        "kind": stage_cost_model.MODEL_KIND,
+        "schema_version": stage_cost_model.SCHEMA_VERSION,
+        "runs_kept": stage_cost_model.RUNS_KEPT,
+        "entries": [],
+    }
+)
 RUN_NAMES = (
     DECEMBER_SSI_RUN,
     ACA_SOURCE_INPUT_RUN,
@@ -109,6 +121,7 @@ def _stand_ins(builder, monkeypatch):
 
 
 def _pooling(builder, out: Path, setting: str, **overrides):
+    overrides.setdefault("model", UNMEASURED_MODEL)
     return builder._InputRunPooling(
         out / builder.US_INPUT_RUN_BATCH_DIRECTORY,
         environment={VARIABLE: setting, **overrides.pop("environment", {})},

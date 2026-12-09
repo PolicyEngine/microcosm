@@ -641,9 +641,11 @@ process, as before.
     columns it fills (targets × households × 8 bytes) and 1 GiB for results
     waiting. Workers are min(cores − 1, ⌊room ÷ W⌋, the units whose results
     fit in that 1 GiB), at least one, with W the largest worker peak the
-    cost model holds for the stage at the run's batch size plus 25%, or,
-    until a pooled build has reported one, post-export scoring's figure:
-    6 GiB for batches of up to 2,000 households and 8 GiB for larger ones.
+    cost model holds for the stage at the run's batch size plus 25% (a
+    sample build reads its own fraction's entry first, then the full-size
+    one), or, until a pooled build has reported one, post-export scoring's
+    figure: 6 GiB for batches of up to 2,000 households and 8 GiB for larger
+    ones.
     A base unit's result is targets × the batch's households × 8 bytes,
     about 98 MB for 6,102 targets at 2,000 households, so at most 10 units
     run or wait with a result at once at that batch size (4 at 5,000), and
