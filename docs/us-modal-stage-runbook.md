@@ -567,14 +567,15 @@ lists, which do not include these two.
   2.6 · 2) sizes the post-export scoring pool within it. The target
   compilation pool (`plan_target_compilation_workers`) and the input runs'
   pools (`plan_input_run_workers`) are sized within it by their own formulas
-  until task 2.6 · 5 moves them onto the planner, and so are the ACS
-  local-area release's materialize pool (`plan_local_materialize_workers`)
-  and its SSI and Medicaid take-up runs (`plan_local_take_up_workers`).
+  until task 2.6 · 5 moves them onto the planner. The ACS local-area
+  release's materialize pool and its SSI and Medicaid take-up runs are sized
+  within it by their own formulas (`plan_local_materialize_workers`,
+  `plan_local_take_up_workers`).
 - `--max-cores N`: the most threads any library may use, and the most cores the
-  pooled-stage planner, the target compilation and input-run pools' formulas,
-  and the formulas of the ACS local-area release's materialize chunks and SSI
-  and Medicaid take-up runs plan for (N − 1 workers at most, and at least one;
-  a count set in `MICROCOSM_POST_EXPORT_WORKERS`,
+  pooled-stage planner, the target compilation, input-run and local-area
+  materialize pools' formulas and the local-area SSI and Medicaid take-up
+  runs' formula plan for (N − 1 workers at most, and at least one; a count
+  set in `MICROCOSM_POST_EXPORT_WORKERS`,
   `MICROCOSM_BUILD_ENGINE_WORKERS`, `MICROCOSM_LOCAL_MATERIALIZE_WORKERS`,
   `POPULACE_FIT_N_JOBS` or `POPULACE_FIT_PREDICT_WORKERS` is not lowered to
   N). The thread count becomes

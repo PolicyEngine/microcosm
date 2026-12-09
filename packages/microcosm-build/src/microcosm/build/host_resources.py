@@ -121,8 +121,8 @@ MEMORY_BUDGET_OPTION: Final = "--memory-budget"
 #: Decision 1.1 · 2: a build plans with 75% of memory unless told otherwise.
 DEFAULT_MEMORY_BUDGET: Final = "0.75"
 #: The most cores a build may use: the highest thread count of any library,
-#: and the most cores the pooled-stage planner and the target compilation,
-#: input-run and local-area materialize pools' formulas plan workers for.
+#: and the most cores the pooled-stage planner and the local-area materialize
+#: pool's formula plan workers for.
 MAX_CORES_VARIABLE: Final = "MICROCOSM_MAX_CORES"
 MAX_CORES_OPTION: Final = "--max-cores"
 
@@ -915,10 +915,9 @@ def add_resource_arguments(parser: Any) -> None:
         metavar="N",
         help=(
             "The most cores this build may use: no library thread count is "
-            "above N, and the pooled-stage planner and the target compilation, "
-            "input-run and local-area materialize pools' formulas plan at most "
-            "N - 1 workers per pool, and at least one (default: the usable "
-            "cores). Below the "
+            "above N, and the pooled-stage planner and the local-area "
+            "materialize pool's formula plan at most N - 1 workers per pooled "
+            "stage, and at least one (default: the usable cores). Below the "
             "thread count used "
             "otherwise, it can change output bytes on Linux. Also "
             f"{MAX_CORES_VARIABLE}, which child processes inherit."
