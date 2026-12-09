@@ -87,8 +87,8 @@ such as bounded raking or added margins, plug in the same way.
   The frames show a total's identity only approximately: weights that nest
   to a relative 1e-9 or scale by one factor within 1e-9 in log (ratios are
   read as differences of logs, never divided, and the greatest and least
-  must lie within 1e-9 of each other, so distinct ratios a float cannot hold
-  never pass for one),
+  must lie within 1e-9 of each other, so ratios more than 1e-9 apart in log
+  never pass for one merely because dividing would round them alike),
   amounts of both signs that cancel, a column
   the method creates, a column whose own total is zero. The population's
   rests on the method's `targets_population` declaration, which no frame
@@ -227,12 +227,15 @@ type or series that changes between the two years, a frame for the wrong
 year, inputs that do not cover both years, leave a total's series unnamed
 or map a column to a total or index that grows by a factor that is not a
 finite positive number in a float's normal range (uniform growth refuses
-such a population growth, and weights it would scale past a float's range
-or below its normal range; static aging, which does not read the
+such a population growth, and weights and amounts it would scale past a
+float's range or below its normal range; static aging, which does not read the
 population, runs), an input and an actual of one statistic and kind that
 grow apart, a series value, population or actual value that is not a real
-number a float can hold, a column value a float does not hold exactly, a
-quantity whose column the frame lacks, a filter
+number a float holds to one part in 2**53 (a decimal 3e-324, which a float
+holds only as 5e-324, say), a series value that is not finite, a column of
+dates, durations or strings, a column value a float does not hold exactly, a
+filter bound a float does not hold exactly, a quantity whose column the
+frame lacks, a filter
 column with missing values, a count margin that does not decide its count,
 and a person a reweighting method cannot place in a cell with a positive
 base-year count.

@@ -1703,7 +1703,10 @@ def test_a_forecast_series_file_names_every_total_projected(monkeypatch, tmp_pat
 
 def test_quantities_the_base_frame_measures_at_zero_are_skipped(tmp_path):
     """A zero base has no growth to score; the default run skips it with its
-    reason instead of failing every other quantity."""
+    reason instead of failing every other quantity. So does a base whose
+    amount the harness cannot measure at full precision (benefits of 1e-323,
+    whose weighted products round below a float's normal range), with the
+    average, which reads that amount, named beside it."""
     years = (BASE, TARGET)
     actuals = us.us_actuals(years)
     quantity = us.us_quantity("fns_snap_households")
@@ -1714,6 +1717,11 @@ def test_quantities_the_base_frame_measures_at_zero_are_skipped(tmp_path):
     empty = us.read_us_base_frame(tmp_path / "empty.h5", BASE)
     assert us._skip_reason(empty, quantity, actuals, years) == (
         "the base frame has no positive count, amount, average"
+    )
+    _write_base(tmp_path / "tiny.h5", snap=1e-323)
+    tiny = us.read_us_base_frame(tmp_path / "tiny.h5", BASE)
+    assert us._skip_reason(tiny, quantity, actuals, years) == (
+        "the base frame's amount is not measured to 1e-12 (for amount, average)"
     )
 
 

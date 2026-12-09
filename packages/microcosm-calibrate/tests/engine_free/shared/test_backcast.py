@@ -2218,7 +2218,7 @@ def test_refuses_an_input_whose_growth_is_not_a_finite_positive_factor(base, tar
         inputs,
         series=SeriesProjection(totals={"benefit_total": {BASE: base, TARGET: target}}),
     )
-    with pytest.raises(BackcastInputError, match="no method can apply it"):
+    with pytest.raises(BackcastInputError, match="the harness refuses it"):
         total.require_years(BASE, TARGET)
     with pytest.raises(BackcastInputError, match="Input 'benefit_total' grows"):
         _run(
@@ -2256,7 +2256,7 @@ def test_refuses_an_input_whose_growth_is_not_a_finite_positive_factor(base, tar
                 totals={"benefit_total": dict(zip((BASE, TARGET), levels, strict=True))}
             ),
         )
-        with pytest.raises(BackcastInputError, match="no method can apply it"):
+        with pytest.raises(BackcastInputError, match="the harness refuses it"):
             sign.require_years(BASE, TARGET)
 
 
@@ -2418,9 +2418,9 @@ def test_growth_compares_in_logs_on_both_targeting_branches(branch, scale, sprea
     tolerance from its input is held out and scores its exact error; a
     targeted row scores at most twice the tolerance. On the amount branch, a
     total that grows by a factor below a float's normal range (the 5e-224
-    scale) is refused before any method runs, since no method can apply it
-    in full (round 13); the population, which this method does not read,
-    is not."""
+    scale) is refused before any method runs, since a float holds that
+    factor with fewer than 53 bits (round 13); the population, which this
+    method does not read, is not."""
     base = 1e100
     levels = tuple(scale * m for m in _SPREADS[spread])
     frame, inputs, actuals, method, quantity, metric = _branch_case(
@@ -2541,17 +2541,25 @@ def test_refuses_a_number_a_float_cannot_hold():
         (np.complex128(2.0), r"np\.complex128"),
         (broken, "a _NotIterable"),
     ):
-        for series in (
-            SeriesProjection(totals={"benefit_total": {BASE: 1.0, TARGET: value}}),
-            SeriesProjection(
-                totals={"benefit_total": {BASE: 1.0, TARGET: 1.1}},
-                indices={"idx": {BASE: 1.0, TARGET: value}},
+        indexed = SeriesProjection(
+            totals={"benefit_total": {BASE: 1.0, TARGET: 1.1}},
+            indices={"idx": {BASE: 1.0, TARGET: value}},
+        )
+        for series, column_series in (
+            (
+                SeriesProjection(totals={"benefit_total": {BASE: 1.0, TARGET: value}}),
+                inputs.column_series,
             ),
-            SeriesProjection(
-                totals={
-                    "benefit_total": {BASE: 1.0, TARGET: 1.1},
-                    "unmapped": {BASE: 1.0, TARGET: value},
-                }
+            (indexed, inputs.column_series),
+            (indexed, {**inputs.column_series, "rent": "idx"}),
+            (
+                SeriesProjection(
+                    totals={
+                        "benefit_total": {BASE: 1.0, TARGET: 1.1},
+                        "unmapped": {BASE: 1.0, TARGET: value},
+                    }
+                ),
+                inputs.column_series,
             ),
         ):
             name = next(
@@ -2568,6 +2576,7 @@ def test_refuses_a_number_a_float_cannot_hold():
                 replace(
                     inputs,
                     series=series,
+                    column_series=column_series,
                     series_ids={name: SYNTHETIC for name in series.totals},
                 ).require_years(BASE, TARGET)
     # A decimal series value is read.
@@ -2951,7 +2960,10 @@ def test_a_column_a_float_does_not_hold_is_refused():
         (np.array([10**20 + 1], dtype=object), "holds 100000000000000000001, "),
         (np.array([Decimal("0.1")], dtype=object), r"holds Decimal\('0.1'\), "),
         (np.array(["1.5"], dtype=object), "holds '1.5', "),
-        (np.array(["1.5"]), "holds '1.5', "),
+        (
+            np.array(["1.5"]),
+            "holds a value that is not a real number a float can hold: its values are <U3",
+        ),
         (
             np.array([10**400], dtype=object),
             "holds a value that is not a real number a",
@@ -3109,6 +3121,217 @@ def test_aggregation_logs_agree_in_any_order():
     assert _within_tolerance(np.array([0.0, 9e-10]))
     assert _within_tolerance(np.zeros(0))
     assert not _within_tolerance(np.array([0.0, math.inf]))
+
+
+def test_boxed_numpy_integers_and_temporal_columns_are_refused():
+    """The round-14 review's cases. An object column holding NumPy integers
+    2**53 + 1, -2**53 and 1 was compared with floats as NumPy compares them,
+    after rounding the integer to a float, so the doubling of the earlier
+    review's case was targeted with no error; each value is now read as a
+    Python integer, and the column is refused by name. A column of dates or
+    durations, which NumPy stores as integers, was read as those integers;
+    it is refused whole, and so is a duration inside an object column."""
+    _, inputs, _ = _small_case()
+    inputs = replace(
+        inputs,
+        series=SeriesProjection(totals={"benefit_total": {BASE: 1.0, TARGET: 1.0}}),
+    )
+    # The signed case cancels as the review's did; NumPy's unsigned integers
+    # cannot, so their case only rounds 2**53 + 1.
+    for box, second in ((np.int64, -(2**53)), (np.uint64, 1)):
+        base_values = [box(2**53), box(second), box(1)]
+        later_values = [box(2**53 + 1), box(second), box(1)]
+        base = _households_frame([1.0] * 3, base_values, [0, 1, 2], dtype=object)
+        later = _households_frame(
+            [1.0] * 3,
+            later_values,
+            [0, 1, 2],
+            {"projection_year": TARGET},
+            dtype=object,
+        )
+        column = later.person["benefit"]
+        assert column.dtype == object
+        assert type(column.to_numpy()[0]) is box
+        with pytest.raises(
+            BackcastInputError,
+            match=r"holds np\.u?int64\(9007199254740993\), which a float holds "
+            r"only as 9007199254740992\.0",
+        ):
+            _run(
+                base,
+                inputs,
+                _people_actuals(BENEFITS, AMOUNT, (1.0, 1.0)),
+                methods=(_returns("fits", later, preserves_series_totals=True),),
+                quantities=(BENEFITS,),
+            )
+    from microcosm.calibrate.backcast import _exact, _float_values
+
+    for values in (
+        np.array([1], dtype="datetime64[ns]"),
+        np.array([1], dtype="timedelta64[ns]"),
+    ):
+        with pytest.raises(BackcastInputError, match="its values are (date|time)"):
+            _float_values(values, "c")
+    with pytest.raises(BackcastInputError, match="not a real number a float"):
+        _float_values(np.array([np.timedelta64(1, "ns")], dtype=object), "c")
+    held = _float_values(
+        np.array([np.int64(3), np.uint64(2**53), 0.5], dtype=object), "c"
+    )
+    assert held.tolist() == [3.0, 2.0**53, 0.5]
+    assert _exact(np.int64(2**53 + 1)) == 2**53 + 1
+    assert _exact(np.float32(0.1)) == Fraction(float(np.float32(0.1)))
+    assert (_exact(np.timedelta64(1, "ns")), _exact(math.nan), _exact("1")) == (
+        None,
+        None,
+        None,
+    )
+
+
+def test_a_scalar_a_float_rounds_below_its_normal_range_is_refused():
+    """The round-14 review's case: decimals 3e-324 and 7e-324 both read as
+    5e-324, the smallest subnormal, so their growth of 7/3 read as 1, and a
+    row whose actual, population or mapped total grew so was targeted with
+    no error. Below a float's normal range rounding is not relative, so a
+    value there passes only when the float holds it exactly; a finite value
+    past a float's range is refused too. A series value that is not finite
+    is refused by name whether or not a column maps to it."""
+    from decimal import Decimal
+
+    from microcosm.calibrate.backcast import _is_number
+
+    for value, accepted in (
+        (Decimal("3e-324"), False),
+        (Decimal("5e-324"), False),
+        (Decimal("1e-400"), False),
+        (Decimal("1e400"), False),
+        (Fraction(1, 2**1074), True),
+        (Fraction(3, 2**1075), False),
+        (Decimal("0"), True),
+        (Decimal("0.1"), True),
+        (Decimal("2.5e-308"), True),
+        (5e-324, True),
+        (np.float32(1e-40), True),
+        (math.nan, True),
+    ):
+        assert _is_number(value) is accepted, value
+    frame, inputs, _ = _small_case()
+    low, high = Decimal("3e-324"), Decimal("7e-324")
+    with pytest.raises(BackcastInputError, match="a value that is not a real number"):
+        _people_actuals(PEOPLE, COUNT, (low, high))
+    with pytest.raises(BackcastInputError, match="rounded below its normal range"):
+        replace(inputs, population={BASE: low, TARGET: high})
+    mapped = replace(
+        inputs,
+        series=SeriesProjection(totals={"benefit_total": {BASE: low, TARGET: high}}),
+    )
+    with pytest.raises(BackcastInputError, match=r"Series 'benefit_total' in 2023 is"):
+        mapped.require_years(BASE, TARGET)
+    for kind, table in (("totals", "unmapped"), ("indices", "unused")):
+        for year, value in ((BASE, math.nan), (TARGET, math.inf)):
+            levels = {BASE: 1.0, TARGET: 1.0, year: value}
+            added = {table: levels}
+            series = SeriesProjection(
+                totals={**inputs.series.totals, **(added if kind == "totals" else {})},
+                indices={
+                    **inputs.series.indices,
+                    **(added if kind == "indices" else {}),
+                },
+            )
+            ids = dict(inputs.series_ids)
+            if kind == "totals":
+                ids[table] = SYNTHETIC
+            unmapped = replace(inputs, series=series, series_ids=ids)
+            with pytest.raises(
+                BackcastInputError, match=rf"Series '{table}' in {year} is .*not finite"
+            ):
+                unmapped.require_years(BASE, TARGET)
+
+
+def test_filter_bounds_compare_exactly_and_uniform_amounts_stay_normal():
+    """The round-14 verify pass's roles lens. A filter bound of 2**53 + 1
+    was compared with a float column as the float 2**53, so a unit of
+    2**53 passed a bound it is below; a bound must be a number a float
+    holds exactly, and an integer column is compared with the bound's
+    integer edge in its own type. An allowed value 2**53.0 matched an int64
+    2**53 + 1; an integer column now matches whole numbers only, exactly. Uniform growth refused weights it would
+    scale below a float's normal range but not amounts: an amount of
+    1e-300 grown by 1e-10 became a subnormal whose rounding the method
+    carried into its prediction; it is refused, as is one scaled past a
+    float's range."""
+    from decimal import Decimal
+
+    with pytest.raises(ValueError, match="low 9007199254740993, not a finite"):
+        Filter("n", low=2**53 + 1)
+    for bound in (math.inf, math.nan, "1", True, Decimal("0.1"), 10**400):
+        with pytest.raises(ValueError, match="not a finite number a float holds"):
+            Filter("n", high=bound)
+    integers = np.array([2**53 - 1, 2**53, 2**53 + 1], dtype="int64")
+    assert Filter("n", low=2**53).mask(integers).tolist() == [False, True, True]
+    assert Filter("n", high=2**53).mask(integers).tolist() == [True, True, False]
+    assert Filter("n", low=2.0**64).mask(integers).tolist() == [False] * 3
+    assert Filter("n", high=-(2.0**64)).mask(integers).tolist() == [False] * 3
+    assert Filter("n", low=-(2.0**64)).mask(integers).tolist() == [True] * 3
+    small = np.array([0, 1, 255], dtype="uint8")
+    assert Filter("n", low=0.5, high=254.5).mask(small).tolist() == [False, True, False]
+    assert Filter("x", low=0.5).mask(np.array([0.25, 0.5])).tolist() == [False, True]
+    floats = np.array([2.0**53, 0.1, 3.0])
+    assert Filter("x", values=(np.int64(2**53 + 1), 2**53 + 1, 3)).mask(
+        floats
+    ).tolist() == [False, False, True]
+    # An object column of NumPy integers is compared exactly too: NumPy
+    # rounds np.int64(2**53 + 1) to 2**53.0 before comparing it with a float.
+    boxed = np.array([np.int64(2**53), np.int64(2**53 + 1), 2.5, "x"], dtype=object)
+    numbers_only = boxed[:3]
+    # 2.5 is at most 2**53; np.int64(2**53 + 1) is not, though NumPy rounds it to 2**53.0.
+    assert Filter("n", high=2.0**53).mask(numbers_only).tolist() == [True, False, True]
+    assert Filter("n", low=2.0**53 + 2).mask(numbers_only).tolist() == [False] * 3
+    assert Filter("n", low=2.5).mask(numbers_only).tolist() == [True, True, True]
+    assert Filter("n", values=(2.0**53, "x")).mask(boxed).tolist() == [
+        True,
+        False,
+        False,
+        True,
+    ]
+    assert Filter("n", low=Decimal("2.5")).low == 2.5
+    # Allowed values: an integer column matches only whole numbers, read as
+    # integers in its own type (the verify pass's 2**53 + 1 against 2**53.0).
+    late = np.array([2**53, 2**53 + 1, 3], dtype="int64")
+    assert Filter("n", values=(float(2**53),)).mask(late).tolist() == [
+        True,
+        False,
+        False,
+    ]
+    assert Filter("n", values=(2**53 + 1, 3.0, 3.5, 2**70, "3")).mask(
+        late
+    ).tolist() == [False, True, True]
+    assert Filter("n", values=(np.uint64(3), True)).mask(
+        np.array([3, 1], dtype="uint8")
+    ).tolist() == [True, True]
+    assert Filter("s", values=("a",)).mask(
+        np.array(["a", "b"], dtype=object)
+    ).tolist() == [True, False]
+    _, inputs, _ = _small_case()
+    for benefit, level in ((1e-300, 1e-10), (1e300, 1e10)):
+        moved = replace(
+            inputs,
+            series=SeriesProjection(
+                totals={"benefit_total": {BASE: 1.0, TARGET: level}}
+            ),
+        )
+        with pytest.raises(BackcastInputError, match="taking a value past a float"):
+            uniform_growth(per_capita=False).project(
+                _one_person(1.0, benefit=benefit), BASE, TARGET, moved
+            )
+    exact = replace(
+        inputs,
+        series=SeriesProjection(
+            totals={"benefit_total": {BASE: 1.0, TARGET: 2.0**-10}}
+        ),
+    )
+    output = uniform_growth(per_capita=False).project(
+        _one_person(1.0, benefit=2.0**-1060), BASE, TARGET, exact
+    )
+    assert output.frame.person["benefit"].tolist() == [2.0**-1070]
 
 
 def test_a_filtered_amount_sums_only_the_rows_the_filter_keeps():
@@ -3495,10 +3718,75 @@ def test_a_scalar_the_harness_names_never_hides_the_callers_error():
         (lambda: source(sha256=_BadReprStr("0")), "sha256 '0' is not 64"),
         (lambda: source(locator=_BadReprStr("")), "Source 'https://x' has no loc"),
         (lambda: source(archive_url=_BadReprStr("http://y")), "URL 'http://y' is not"),
+        # The round-14 review's case: a validated name given as such a
+        # string is kept as a plain string too, so a later refusal shows it.
+        (
+            lambda: Actual(
+                _BadReprStr("q"),
+                BASE,
+                "calendar_year",
+                {COUNT: 1.0},
+                SOURCE,
+                series=SYNTHETIC,
+                kind="neither",
+            ),
+            "Actual for 'q' has kind 'neither'",
+        ),
+        (
+            lambda: Actual(
+                "q",
+                BASE,
+                "calendar_year",
+                {COUNT: 1.0},
+                SOURCE,
+                series=SYNTHETIC,
+                kind=_BadReprStr("neither"),
+            ),
+            "Actual for 'q' has kind",
+        ),
+        (
+            lambda: Quantity(_BadReprStr("q"), "s", "person", "count"),
+            "Quantity 'q' metrics is a sequence, not one string",
+        ),
+        (
+            lambda: ProjectionMethod(
+                name=_BadReprStr("m"), project=lambda *_: None, targets_population="yes"
+            ),
+            "Method 'm' declares",
+        ),
     ):
         with pytest.raises(ValueError, match=match):
             build()
     assert type(source(url=_BadReprStr("https://x")).url) is str
+    actual = Actual(
+        _BadReprStr("q"),
+        BASE,
+        "calendar_year",
+        {COUNT: 1.0},
+        SOURCE,
+        series=_BadReprStr(SYNTHETIC),
+        kind=OUTTURN,
+    )
+    assert (type(actual.quantity), type(actual.series)) == (str, str)
+    quantity = Quantity(
+        "q",
+        _BadReprStr("s"),
+        _BadReprStr("person"),
+        (_BadReprStr(COUNT), _BadReprStr(AMOUNT)),
+        amount_columns=(_BadReprStr("benefit"),),
+        filters=(Filter(_BadReprStr("age"), values=(_BadReprStr("x"),)),),
+    )
+    held = (
+        quantity.family,
+        quantity.entity,
+        *quantity.metrics,
+        *quantity.amount_columns,
+        quantity.filters[0].column,
+        *quantity.filters[0].values,
+    )
+    assert {type(value) for value in held} == {str}
+    with pytest.raises(ValueError, match=r"unknown metrics \['size'\]"):
+        Quantity("q", "s", "person", (_BadReprStr("size"),))
 
 
 def test_a_zero_prediction_leaves_the_summary_incomplete():
