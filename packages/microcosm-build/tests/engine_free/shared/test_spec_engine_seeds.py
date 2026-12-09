@@ -505,9 +505,10 @@ def test_legacy_v1_1_retires_only_source_joint_count_calibration_while_v1_stays_
     assert {site.id for site in LEGACY_V1_PROTOCOL.sites} - {
         site.id for site in LEGACY_V1_1_PROTOCOL.sites
     } == {"source_joint_count_calibration"}
+    # microcosm#1911's zcta and school_district arrays in geography_ladder move it.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == "819e230f4f73f31569fc54080a2fd73c28915b222ec85983386730e4f0b1c2fe"
+        == "33a121fa2cdf487f76eedc97636517779f60d8caa3b617697777043ec8f24366"
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256
