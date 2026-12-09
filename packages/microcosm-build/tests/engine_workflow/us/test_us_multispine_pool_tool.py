@@ -381,6 +381,8 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # Merging the policyengine-us 2.145.3 engine refresh (#1676) moves it again.
             # microcosm#1728's three declared US resources (target sets, local
             # target construction and compile registers) move it again.
+            # microcosm#1720's staged inputs move it again through the seed
+            # protocol (weeks_unemployed and retirement_contributions).
             # microcosm#1883's two exact-k target-set inputs move it again.
             # microcosm#1943's per-batch premium function in
             # other_health_insurance moves it again through the seed protocol.
@@ -389,7 +391,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # microcosm#1893's lock move to scikit-learn 1.9.1 moves it again
             # through the seed protocol: each QRF seed site's rng_version names
             # the installed scikit-learn.
-            "spec_sha256": "36b8106a2e3dac05e7627fabb330836fcdf49f81241547dd9cc12f7abf6e8347",
+            "spec_sha256": "81cfb19bc5489532e473cedb3330cb4a235c2f6b35e566e3682025f4b3202a5b",
         },
     }
 

@@ -1348,6 +1348,18 @@ def test_route_a_sources_contain_no_machine_paths_or_credentials() -> None:
         assert not credential.search(source), path.name
 
 
+def test_route_a_gives_the_publisher_preflight_uv_for_its_simulation() -> None:
+    """The preflight simulates the build in a throwaway uv environment
+    (tracker 7b · 7), and the stage's PATH holds only the worktree's
+    environment and the system folders, so the stage names the driver's uv."""
+    source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
+    stage = source[source.index("if ! stage_done publisher-preflight; then") :]
+    stage = stage[: stage.index("run_stage publisher-preflight")]
+
+    assert '"UV=$UV"' in stage
+    assert "--preflight-only" in stage
+
+
 def test_route_a_preflights_the_build_in_its_release_directory() -> None:
     """Certification places the build in its tier's release directory, the
     national release's or the evidence release's (microcosm#1585 item 11), and

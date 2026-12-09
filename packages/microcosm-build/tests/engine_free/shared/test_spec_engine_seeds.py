@@ -509,7 +509,7 @@ def test_legacy_v1_1_retires_only_source_joint_count_calibration_while_v1_stays_
     # QRF seed site's rng_version names the installed scikit-learn.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == "fe26e6b6837e5e570de6189f82f80a8d1e84ccb6efacf16322fde5d9a931b47a"
+        == "591fdff5ba7a0651cd2ff8d948d064c46e3e714a5f40d4f3cc742f57c7d5e21f"
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256

@@ -434,6 +434,11 @@ EXPECTED_HASHES = {
     # move both again; stable_identity_uniforms, the one function the US
     # keyed draws call, is unchanged, so no draw changes.
     # Merging the policyengine-us 2.145.3 engine refresh (#1676) moves both again.
+    # microcosm#1720 moves both again: the ACS local lane's weeks and
+    # deferrals pass makes the donor's weeks-unemployed and
+    # retirement-contribution post-processing two shared functions, which the
+    # PUF-half stages call with the same clip, rounding and zero rules; no
+    # draw changes.
     # Pinning the SCF 2022 reissue and caching SCF members by digest move both
     # again: scf_wealth's and scf_auto_loans' attested bytes change; no draw
     # does.
@@ -445,8 +450,8 @@ EXPECTED_HASHES = {
     # microcosm#1893's lock move to scikit-learn 1.9.1 moves both again: each
     # QRF seed site's rng_version names the installed scikit-learn. 1.9 bins
     # the sign classifier's inputs at new edges, so some imputed values change.
-    "seed_map": "b6ca8174eff99160d0c4b0901fe531249e9c7310d5fba9a723497b03895e13e5",
-    "seed_protocol": "4ef8b1b80099348fd59f35dd133f4c147d609c30275dc36f17c09cff6f4c34e3",
+    "seed_map": "5d1210dec06420a3c155f4832e80b898a5f4f31ee98545611042cac8a75923dd",
+    "seed_protocol": "9b9df60ea68e9814b73ce2bf27873d09007d34a47dfa69f385a75d24cb095ce6",
     "source_manifest": "e37a05791d20a03a337f55a967da9ffbe85b283ee4da282b1f010f4c7f553b47",
     "take_up": "ca44532ca9e93e169e07acfd35d57efbacc1297b07006c4e546e05802efc420c",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
