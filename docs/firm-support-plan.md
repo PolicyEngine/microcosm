@@ -478,6 +478,30 @@ more small-firm employment than ASHE's 2015 jobs shares. The ratios are
 double-counts the gradient that industry mix already carries; public
 corporations take a private gradient. All figures are post hoc and in-sample.
 
+Private 250+ headcount (opt-in; fails). Tier 2 step T6 (`headcount_250_plus`)
+sets the headcount of private firms with 250 or more employees from BPE 2025, by
+the employee-total form (route c). Step 5's remap fills the 1000+ and 500-999
+bands unchanged, and the remaining private 250+ firms share BPE's 1,487,000
+employees in the 250-499 band through a truncated geometric, whose shape is
+assumed. The text in `firm_headcount_coverage.py` still describes step 5's own
+rule. The base includes a post hoc step (T5-ph). T6 fails its paybill line: on
+thinned builds of seeds 42, 43 and 44, whole-frame paybill is 1.2505, 1.2633 and
+1.2274 of ASHE jobs times mean pay, against a limit of 1.25, so it fails on seeds
+42 and 43. Every other line passes and the rule doubles match policyengine-uk.
+Nothing was re-routed or re-based, so T7 and T8 start from T5-ph's step and T10
+stays blocked. Private employees reach 1.02 of BPE's total and the levy 0.92-0.96
+of its cash total, but employer NIC after the Employment Allowance overshoots, at
+1.09-1.14. A post hoc diagnosis found that ASHE's jobs count includes public jobs
+but leaves out jobs held for a year or less; against HMRC's payroll total the
+paybill is still 4-7% too high. Named residuals: ten rows carry 45-50% of the
+paybill of private 1000+ firms, and the industries they fall in set most of the
+spread between seeds, so per-employer figures there are not a credible employer
+structure, and their paybill far exceeds their turnover; the frame has 16-19%
+more private firms at 250-499 than BPE. BPE counts, means and the 250-499
+employee total are inputs; bands are in-sample by construction; the under-250
+bands were seen before the lines were set; the guard was projected before the
+lines were set; EA cost is a check, not in-sample.
+
 The other policyengine-uk firm inputs (capital expenditure, the other
 pay-distribution inputs and several flags) wait for sources.
 
