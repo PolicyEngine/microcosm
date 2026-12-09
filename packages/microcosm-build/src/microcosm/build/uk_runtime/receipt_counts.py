@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -59,6 +60,9 @@ UK_DISCLOSURE_FLOOR = 3
 UK_WITHHELD = f"<{UK_DISCLOSURE_FLOOR}"
 #: The band a banded count prints from the floor up to ten.
 UK_BELOW_TEN_BAND = f"{UK_DISCLOSURE_FLOOR}-9"
+#: How a receipt says its counts are of geographic clone 0's rows
+#: (``counted_among``; :func:`record_clone_zero_rows`).
+UK_COUNTED_AMONG_CLONE_ZERO = "clone_0"
 
 
 def source_household_ids(household: Any, *, stage: str) -> np.ndarray:
@@ -110,20 +114,18 @@ def record_source_households(
         ) from error
 
 
-def record_clone_zero_rows(
+def record_clone_indices(
     tables: Mapping[str, pd.DataFrame] | Any, entity: str
-) -> np.ndarray:
-    """Whether each ``entity`` row belongs to geographic clone 0 (microcosm#931).
+) -> np.ndarray | None:
+    """Each ``entity`` row's geographic clone, or ``None`` (microcosm#931).
 
     ``tables`` is a frame or its tables by entity, as for
     :func:`record_source_households`. A row's clone is its household's
     ``household_clone_index``: a person's household's, or that of the
     household a benefit unit's members share. A frame without the index is
-    one clone, so every row is clone 0's. Each clone draws its own flags and
-    its own support copies, so a receipt counts a drawn or copied group in
-    distinct source households among clone 0's rows: the count does not grow
-    with the clone count, and it is the count a one-clone spine gives. A
-    person whose household is absent, or a unit without members, is refused.
+    one clone and gives ``None``. A stage that takes a statistic within each
+    clone reads its strata here (``clone_strata``, microcosm#1815). A person
+    whose household is absent, or a unit without members, is refused.
     """
 
     if not isinstance(tables, Mapping):
@@ -131,12 +133,12 @@ def record_clone_zero_rows(
     household = tables[UK_COPY_LINEAGE.entity]
     column = ladder_clone_index_column(UK_COPY_LINEAGE.entity)
     if column not in household.columns:
-        return np.ones(len(tables[entity]), dtype=bool)
-    clone_zero = household[column].to_numpy(dtype=np.int64) == 0
+        return None
+    clones = household[column].to_numpy(dtype=np.int64)
     if entity == UK_COPY_LINEAGE.entity:
-        return clone_zero
+        return clones
     by_household = pd.Series(
-        clone_zero,
+        clones,
         index=household[UK_NATIONAL_SCHEMA.id_column(UK_COPY_LINEAGE.entity)],
     )
     person = tables[UK_NATIONAL_SCHEMA.person_entity]
@@ -145,7 +147,7 @@ def record_clone_zero_rows(
         raise ValueError(
             "Every person needs a household on the frame to read its geographic clone."
         )
-    on_person = members.map(by_household).to_numpy(dtype=bool)
+    on_person = members.map(by_household).to_numpy(dtype=np.int64)
     if entity == UK_NATIONAL_SCHEMA.person_entity:
         return on_person
     by_unit = (
@@ -159,7 +161,96 @@ def record_clone_zero_rows(
     units = tables[entity][UK_NATIONAL_SCHEMA.id_column(entity)]
     if not units.isin(by_unit.index).all():
         raise ValueError(f"A {entity} without members has no geographic clone to read.")
-    return units.map(by_unit).to_numpy(dtype=bool)
+    return units.map(by_unit).to_numpy(dtype=np.int64)
+
+
+def record_clone_zero_rows(
+    tables: Mapping[str, pd.DataFrame] | Any, entity: str
+) -> np.ndarray:
+    """Whether each ``entity`` row belongs to geographic clone 0 (microcosm#931).
+
+    ``tables`` is a frame or its tables by entity, as for
+    :func:`record_source_households`. A row's clone is its household's
+    ``household_clone_index`` (:func:`record_clone_indices`): a person's
+    household's, or that of the household a benefit unit's members share. A
+    frame without the index is one clone, so every row is clone 0's. Each
+    clone draws its own flags and its own support copies, so a receipt counts
+    a drawn or copied group in distinct source households among clone 0's
+    rows: the count does not grow with the clone count, and it is the count
+    a one-clone spine gives. A person whose household is absent, or a unit
+    without members, is refused.
+    """
+
+    if not isinstance(tables, Mapping):
+        tables = {name: tables.table(name) for name in UK_NATIONAL_SCHEMA.entities}
+    clones = record_clone_indices(tables, entity)
+    if clones is None:
+        return np.ones(len(tables[entity]), dtype=bool)
+    return clones == 0
+
+
+@dataclass(frozen=True)
+class ReceiptCells:
+    """One entity's rows as a stage receipt after the clones prints them
+    (microcosm#931, microcosm#1815).
+
+    ``sources`` is each row's true source household, ``counted`` whether the
+    row is geographic clone 0's, and ``weights`` each row's weight. A stage
+    builds one with :meth:`of` and prints every cell of its receipt through
+    it, so the receipt has one rule:
+
+    - :meth:`count` prints how many distinct source households a cell holds
+      among clone 0's rows, as :func:`rounded_count` prints a count. It does
+      not grow with the clone count, and it is the count a one-clone spine
+      gives.
+    - :meth:`weighted` prints a weighted figure of a cell, or "<3" where one
+      or two source households carry it (:func:`small_cell_share`), counted
+      over every clone on the rows of positive weight.
+    """
+
+    sources: np.ndarray
+    counted: np.ndarray
+    weights: np.ndarray
+
+    def __post_init__(self) -> None:
+        if not len(self.sources) == len(self.counted) == len(self.weights):
+            raise ValueError(
+                "a receipt's sources, clone 0 rows and weights must align."
+            )
+
+    @classmethod
+    def of(
+        cls,
+        tables: Mapping[str, pd.DataFrame] | Any,
+        entity: str,
+        weights: np.ndarray,
+        *,
+        stage: str,
+    ) -> ReceiptCells:
+        """The ``entity`` rows of a frame, or of its tables by entity, with
+        each row's weight."""
+
+        return cls(
+            sources=record_source_households(tables, entity, stage=stage),
+            counted=record_clone_zero_rows(tables, entity),
+            weights=np.asarray(weights, dtype=np.float64),
+        )
+
+    def support(self, mask: np.ndarray) -> int:
+        """The distinct source households that carry a cell's weighted figure."""
+
+        return distinct_count(self.sources, mask, self.weights)
+
+    def count(self, mask: np.ndarray) -> int | str:
+        """A cell's distinct source households among clone 0's rows, printed."""
+
+        selected = np.asarray(mask, dtype=bool) & self.counted
+        return rounded_count(distinct_count(self.sources, selected))
+
+    def weighted(self, value: float, mask: np.ndarray) -> float | str:
+        """``value``, a weighted figure of the cell ``mask``, or "<3"."""
+
+        return small_cell_share(value, self.support(mask))
 
 
 def own_source_households(person: pd.DataFrame) -> np.ndarray:

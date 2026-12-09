@@ -19,7 +19,7 @@ certified (see "Sample mode").
 
 `route_a.sh --certify` (or `ROUTE_A_CERTIFY=1`) on the same `RUN_ROOT` skips
 the accepted stages and certifies that build with
-`tools/certify_us_national_build.py`, which runs the release's post-export
+`tools/certify_build.py`, which runs the release's post-export
 checks on the written H5 and writes the manifests publication requires.
 `ROUTE_A_CERTIFY_TIER` chooses the tier: `certified` (the default) certifies
 the build into `microcosm-us-2024-national`; `evidence` certifies it into
@@ -41,7 +41,7 @@ A build whose release gates fail still writes its H5 and its record and exits
 `--certify` ends with `ROUTE_A_BUILT.json` (`release_gates_failed: true`) and
 exit 3, and a run with `--certify` certifies it only at the evidence tier,
 refusing at the certified tier before the certify stage starts. Certifying at
-a later commit, which `tools/certify_us_national_build.py` allows when that
+a later commit, which `tools/certify_build.py` allows when that
 commit changes only tests and their helpers (the root `conftest.py`
 included), docs (`docs/`, `LICENSE`, and Markdown or reStructuredText outside
 the packages' sources), changelog fragments and the standing register, is
@@ -451,7 +451,7 @@ overnight chain is alive, unless `EARLY_START_AFTER_HEAVY=1` and its log records
 | `preflight-base` | Runs `preflight_us_release_gates.py` on that H5 and the pinned feed, with the configured new-lineage mode and optional export-mass reference. Accepts 0 (clean) or 2 (AT-RISK); `RELEASE_DESPITE_PREFLIGHT_FAIL=1` also accepts 1 here. |
 | `release-dry-run` | With `ROUTE_A_DRY_RUN=1`, the default, and before the release starts: runs `tools/dry_run_us_release_gates.py --release-config <run>/release-config.json`, which replays the release's base load, input stages and pre-solve gates and grades every data-dependent register at base weights, with the release stage's launcher. Accepts 0 (clean) or 2 (AT-RISK only); 1, a certain failure, stops the run before the release. It holds for the release settings it checked: `<run>/release-dry-run.key` is their digest without the build ID, recorded as the dry run starts, and other settings dry-run again, also when the dry run was finished by the supervisor of an earlier, stopped driver. |
 | `release` | Runs `build_us_fiscal_refresh_release.py --base-h5` with the feed, SSI basis, SCF extract and configured release arguments; its `--release-id` is the build ID. Accepts exit 0, or 3 for a build that failed its release gates once its H5 and record were written, and requires `<release-out>/build_record.json`. Staging telemetry is enabled for this stage. Without `--certify` the run ends here with `ROUTE_A_BUILT.json`. |
-| `certify` | With `--certify` only: runs `tools/certify_us_national_build.py <release-out>`, with `--evidence-release` (and `--evidence-failure-owners`) when `ROUTE_A_CERTIFY_TIER=evidence`; the commit check, before any stage and on every run, since each build is certified at its commit later, requires `tools/certify_us_national_build.py` and the certification parser at the build commit, declaring them. Certification stages where its build staged, in a run of its own, so with `ROUTE_A_STAGING=1` it gets the release stage's staging credential; with `ROUTE_A_STAGING=0` it runs as the release stage does, online without the HF credential variables, and with `--no-staging`. Requires exit 0 and `<release-out>/releases/<release>/release_manifest.json`, `<release>` being `microcosm-us-2024-national` or, at the evidence tier, `microcosm-us-2024-evidence`. |
+| `certify` | With `--certify` only: runs `tools/certify_build.py <release-out>`, with `--evidence-release` (and `--evidence-failure-owners`) when `ROUTE_A_CERTIFY_TIER=evidence`; the commit check, before any stage and on every run, since each build is certified at its commit later, requires `tools/certify_build.py` and the certification parser at the build commit, declaring them. A commit from before `tools/certify_build.py` existed is refused. Certification stages where its build staged, in a run of its own, so with `ROUTE_A_STAGING=1` it gets the release stage's staging credential; with `ROUTE_A_STAGING=0` it runs as the release stage does, online without the HF credential variables, and with `--no-staging`. Requires exit 0 and `<release-out>/releases/<release>/release_manifest.json`, `<release>` being `microcosm-us-2024-national` or, at the evidence tier, `microcosm-us-2024-evidence`. |
 | `probe-sample`, `probe` | With `--probe` only, on an accepted build: `tools/sample_us_export_households.py` draws a 5% household sample of the written H5 into `<run>/probe/subsample`, and `tools/probe_us_post_export.py` runs certification's post-export checks on it into `<run>/probe/report`, without the QRF tail and stored-input stages. A build that passed its gates is the probe's reference (its build directory). A failed build is none, nor is one whose certification found gates failing (`certification_failures.json`, counting only attempts on its own record), so their fit and target surface come from the record. Both require exit 0, and the run then stops. |
 | `preflight-release` | Repeats the release-gate preflight with the candidate's release manifest. Accepts 0 or 2. |
 | `publisher-preflight` | Runs `microcosm-publish-release-build --preflight-only` against the release directory certification placed the build in, `<release-out>/releases/<release>`, and the artifacts. Requires exit 0. The command checks the build with its release contract (the evidence contract for the evidence release), prints what it would publish, and starts no emitter. It takes no `--extra-file`: the command publishes every artifact the release manifest lists, including the two SCF education-debt fit tables of a release run with `--scf-education-debt` in `RELEASE_EXTRA_ARGS`. |
@@ -463,6 +463,28 @@ variables and Slack webhook variables, set `POPULACE_RELEASE_ENV=/dev/null` and
 both gate preflights as `BLOCKED`, permits the build, and ends with exit 4:
 after a run without `--certify`, with `ROUTE_A_BUILT.json`; after
 certification, with `ROUTE_A_BLOCKED.json` instead of `ROUTE_A_DONE.json`.
+
+The release stage compiles its targets in a pool of worker processes sized
+when compilation starts (see [the release build
+rule](../../docs/us-release-build-rule.md#target-compilation-in-the-worker-pool)),
+and runs each of its five population-wide input runs in a pool sized when
+the run starts ([the same rule](../../docs/us-release-build-rule.md#input-runs-in-the-worker-pool));
+`MICROCOSM_BUILD_ENGINE_WORKERS` in `route_a.env` (a number of workers, or
+`serial`) overrides both, and the driver exports it. The stage's
+110 GiB RSS cap counts the workers too. The formula keeps the release
+process's footprint when compilation starts, the base target columns it
+fills, 1 GiB for results waiting and the workers' caps within the memory
+budget, and for an input run the release process's footprint when the run
+starts, 1 GiB for the run's results and the workers' caps. The budget is
+75% of the machine's memory by default (96 GiB on the 128 GiB build Mac);
+on a machine over about 147 GiB, `MICROCOSM_MEMORY_BUDGET=100GiB` keeps
+that within the limit, as for certification below. A count set in the
+variable is not held to the budget, with each worker capped at 6 GiB or
+more, so it can plan past it. Target compilation starts no more workers
+than units may run at once (10 at 2,000-household batches), whatever the
+count; an input run starts as many workers as the count, up to its number
+of household batches, so a count above what the budget fits can take an
+input run past the stage's 110 GiB cap.
 
 Every stage runs through the supervisor's admission check and limits:
 

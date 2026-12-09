@@ -11160,6 +11160,7 @@
       "brma",
       "rfdr",
       "council_tax",
+      "home_value",
       "rewrites"
      ],
      "properties": {
@@ -11381,6 +11382,54 @@
         }
        }
       },
+      "home_value": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "constituency_column",
+        "knots",
+        "knots_level",
+        "regional_reference",
+        "slice_point_column",
+        "factor_denominator",
+        "rewritten_columns",
+        "rule",
+        "kept"
+       ],
+       "properties": {
+        "constituency_column": {
+         "type": "string"
+        },
+        "knots": {
+         "type": "string"
+        },
+        "knots_level": {
+         "type": "string"
+        },
+        "regional_reference": {
+         "type": "string"
+        },
+        "slice_point_column": {
+         "type": "string"
+        },
+        "factor_denominator": {
+         "type": "string"
+        },
+        "rewritten_columns": {
+         "type": "array",
+         "minItems": 1,
+         "items": {
+          "type": "string"
+         }
+        },
+        "rule": {
+         "type": "string"
+        },
+        "kept": {
+         "type": "string"
+        }
+       }
+      },
       "rewrites": {
        "type": "array",
        "minItems": 1,
@@ -11495,6 +11544,7 @@
       "factor",
       "region_map",
       "rank_basis_column",
+      "slice_point_column",
       "kept",
       "method"
      ],
@@ -11552,6 +11602,9 @@
        }
       },
       "rank_basis_column": {
+       "type": "string"
+      },
+      "slice_point_column": {
        "type": "string"
       },
       "kept": {

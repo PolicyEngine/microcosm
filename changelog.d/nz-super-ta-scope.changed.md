@@ -1,0 +1,1 @@
+Anchor NZ Super receipt assignment and calibration to the 901,923 recipients in MSD’s 66 named territorial authorities for June 2026. Disclose the all-age proxy’s geographic scope and pin the Chronicle facts and member provenance that support it.

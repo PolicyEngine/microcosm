@@ -108,8 +108,8 @@ UK_NATIONAL_GATE_SCOPE = (
     "uk_release_family_build_stages",
     "uk_ledger_compile_parity_incumbent_2025",
     # The local-surface compile gates live with the same owner as the national
-    # parity gate: the release-cut certification producer
-    # (tools/certify_uk_release_cut.py) compiles and supplies both registry
+    # parity gate: the UK release certification
+    # (uk_runtime.release_cut_certifier) compiles and supplies both registry
     # artifacts — never the seam.
     "uk_ledger_compile_parity_local_incumbent_2025",
     "uk_target_surface_local_default_2025",

@@ -309,6 +309,9 @@ class _SourceVariableDefinition:
 @dataclass(frozen=True)
 class _PolicyEngineUSSourceIndex:
     definitions: Mapping[str, _SourceVariableDefinition]
+    #: Each variable's reference sites. A read inside a module-level helper
+    #: function in ``variables/`` is recorded under the helper's name, which
+    #: no variable's dependency graph follows.
     consumers: Mapping[str, tuple[ConsumerReceipt, ...]]
     #: Qualified names of the package helpers the formulas call, each
     #: answered from its review.

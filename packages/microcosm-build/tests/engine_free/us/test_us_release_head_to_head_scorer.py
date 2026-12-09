@@ -1,15 +1,23 @@
 """Tests split from packages/microcosm-build/tests/test_us_release_head_to_head_scorer.py."""
 
 # ruff: noqa: F403, F405
+import gc
+import hashlib
 import json
 import multiprocessing
 import re
 import signal
+import sys
 import time
+import weakref
 
 from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 
+from microcosm.build.us_runtime.household_batch_files import (
+    HouseholdBatchFileError,
+    HouseholdBatchFiles,
+)
 from microcosm.build.worker_pool import (
     WorkerPool,
     WorkerPoolError,
@@ -31,9 +39,511 @@ def test_head_to_head_signature_has_no_target_membership_switches() -> None:
         "maximum_microsim_batch_size",
         "workers",
         "worker_max_slices",
+        "worker_memory_cap_bytes",
+        "slice_batch_parent",
         "candidate_manifest_sha256",
         "candidate_worker_identity_attestation",
     }
+
+
+def test_each_slice_worker_runs_under_the_memory_cap_it_is_given(
+    monkeypatch,
+) -> None:
+    """US certification scores on its own pool settings, so the cap it plans
+    for each post-export worker reaches the scoring tool's pool too."""
+
+    from test_support.microcosm_build.us_release_head_to_head_worker_death import (
+        OneHouseholdFrame,
+    )
+
+    module = _load_head_to_head_module()
+    chosen: list[object] = []
+
+    class _PoolStartedError(Exception):
+        pass
+
+    def record_settings(settings, **pool_options):
+        chosen.append(settings)
+        raise _PoolStartedError
+
+    monkeypatch.setattr(module, "WorkerPool", record_settings)
+    with pytest.raises(_PoolStartedError):
+        next(
+            module._score_chunks_parallel(
+                OneHouseholdFrame(),
+                (SimpleNamespace(measure="first"),),
+                loss_weights=(1.0,),
+                artifact_name="fixture",
+                maximum_microsim_batch_size=None,
+                workers=3,
+                worker_max_slices=4,
+                worker_memory_cap_bytes=6 * 2**30,
+            )
+        )
+
+    [settings] = chosen
+    assert (
+        settings.workers,
+        settings.max_units_per_worker,
+        settings.memory_cap_bytes,
+    ) == (3, 4, 6 * 2**30)
+
+
+def test_each_slice_worker_reuses_this_processs_engine_lock_check(
+    monkeypatch,
+) -> None:
+    """A worker that checked policyengine-us's lock file itself would build
+    two tax-benefit systems as it starts, and the engine keeps their variable
+    modules for the worker's life; the post-export workers are handed the
+    parent's check instead (``_post_export_worker_settings``), and so are the
+    scoring tool's (microcosm#1889)."""
+
+    from test_support.microcosm_build.us_release_head_to_head_worker_death import (
+        OneHouseholdFrame,
+    )
+
+    module = _load_head_to_head_module()
+    lock_check_record = {"MICROCOSM_FIXTURE_LOCK_CHECK": "passed"}
+
+    class _PoolStartedError(Exception):
+        pass
+
+    for parent_record, expected_environment in (
+        (lock_check_record, lock_check_record),
+        # No attested check ran here: each worker checks the lock file itself.
+        ({}, None),
+    ):
+        chosen: list[object] = []
+
+        def record_settings(settings, chosen=chosen, **pool_options):
+            chosen.append(settings)
+            raise _PoolStartedError
+
+        def parent_lock_check(record=parent_record) -> dict[str, str]:
+            return dict(record)
+
+        monkeypatch.setattr(module, "WorkerPool", record_settings)
+        monkeypatch.setattr(
+            module, "us_engine_abi_lock_check_environment", parent_lock_check
+        )
+        with pytest.raises(_PoolStartedError):
+            next(
+                module._score_chunks_parallel(
+                    OneHouseholdFrame(),
+                    (SimpleNamespace(measure="first"),),
+                    loss_weights=(1.0,),
+                    artifact_name="fixture",
+                    maximum_microsim_batch_size=None,
+                    workers=2,
+                )
+            )
+
+        [settings] = chosen
+        assert settings.worker_environment == expected_environment
+
+
+def test_the_memory_check_reads_this_processs_own_peak_where_linux_reports_it(
+    monkeypatch, tmp_path
+) -> None:
+    """On Linux a child started with vfork or posix_spawn, as Python's
+    subprocess normally starts one there, receives its parent's peak in
+    ``ru_maxrss`` when it starts its program, so certification's serial
+    scoring process would begin at certification's own peak. ``VmHWM`` is the
+    process's own peak since then (microcosm#1889)."""
+
+    module = _load_head_to_head_module()
+    status = tmp_path / "status"
+    status.write_text(
+        "Name:\tpython\nVmPeak:\t99999999 kB\nVmHWM:\t 1048576 kB\nVmRSS:\t 524288 kB\n"
+    )
+    monkeypatch.setattr(module, "_PROCESS_STATUS_FILE", status)
+    inherited_peak = 64 * 2**30
+
+    def inherited_rusage(who):
+        return SimpleNamespace(ru_maxrss=inherited_peak)
+
+    monkeypatch.setattr(module.resource, "getrusage", inherited_rusage)
+
+    assert module._peak_rss_bytes() == 2**30
+    module._assert_rss_below_limit("fixture")
+
+    status.write_text("VmHWM:\t20971520 kB\n")
+    with pytest.raises(MemoryError, match="reached the 20 GiB scoring limit"):
+        module._assert_rss_below_limit("fixture")
+
+
+def test_the_memory_check_reads_ru_maxrss_where_there_is_no_process_status(
+    monkeypatch, tmp_path
+) -> None:
+    """macOS has no /proc and starts a new process's ``ru_maxrss`` near zero."""
+
+    module = _load_head_to_head_module()
+    monkeypatch.setattr(module, "_PROCESS_STATUS_FILE", tmp_path / "missing")
+
+    def lifetime_rusage(who):
+        return SimpleNamespace(ru_maxrss=4096)
+
+    monkeypatch.setattr(module.resource, "getrusage", lifetime_rusage)
+
+    # Darwin reports bytes; Linux and the other supported hosts report KiB.
+    assert module._peak_rss_bytes() == (
+        4096 if sys.platform == "darwin" else 4096 * 1024
+    )
+
+
+def test_a_chunk_holds_the_targets_of_at_most_one_reform(monkeypatch) -> None:
+    """Materializing a chunk builds one reformed tax-benefit system for each
+    tax-expenditure reform among its targets, about 0.45 GB each that the
+    engine keeps registered until the slice is scored, so one chunk holding
+    all 11 would not fit a worker's 6 GiB (microcosm#1889). A chunk still ends
+    at ``MATERIALIZE_SCORE_CHUNK_SPECS`` targets."""
+
+    module = _load_head_to_head_module()
+    monkeypatch.setattr(module, "MATERIALIZE_SCORE_CHUNK_SPECS", 3)
+    first, second, third = (
+        reform.measure for reform in module.release.US_JCT_TAX_EXPENDITURE_REFORMS[:3]
+    )
+
+    def specs_measuring(*measures):
+        return tuple(SimpleNamespace(measure=measure) for measure in measures)
+
+    assert module._spec_chunk_ranges(
+        specs_measuring("a", "b", first, first, "c", second, third, "d", "e", "f", "g")
+    ) == ((0, 3), (3, 5), (5, 6), (6, 9), (9, 11))
+    # Without a reform, chunks are the fixed-size ones.
+    assert module._spec_chunk_ranges(specs_measuring(*"abcdefg")) == (
+        (0, 3),
+        (3, 6),
+        (6, 7),
+    )
+    assert module._spec_chunk_ranges(()) == ((0, 0),)
+
+
+def test_each_reform_is_scored_in_a_chunk_of_its_own_on_both_paths(
+    monkeypatch,
+) -> None:
+    module = _load_head_to_head_module()
+    _patch_release_seams(module, monkeypatch)
+    # The fixture's two targets stand for two reforms.
+    monkeypatch.setattr(
+        module.release,
+        "US_JCT_TAX_EXPENDITURE_REFORMS",
+        (SimpleNamespace(measure="m_income"), SimpleNamespace(measure="n_flagged")),
+    )
+    materialized_measures: list[list[str]] = []
+    materialize = module.release._materialize_target_frame
+
+    def record_materialize(frame, specs, **options):
+        materialized_measures.append([spec.measure for spec in specs])
+        return materialize(frame, specs, **options)
+
+    monkeypatch.setattr(module.release, "_materialize_target_frame", record_materialize)
+    monkeypatch.setattr(module, "WorkerPool", _in_process_pool())
+    artifact = _three_household_fixture_artifact(
+        module, sha256="a" * 64, measure_values=(100.0, 300.0)
+    )
+    monkeypatch.setattr(module, "load_artifact", lambda path, **_: artifact)
+    monkeypatch.setattr(
+        module, "compile_yardstick", lambda **_: _fixture_yardstick(module)
+    )
+
+    weighted_losses = []
+    for workers in (1, 2):
+        materialized_measures.clear()
+        scorecard = module.score_head_to_head(
+            incumbent=artifact.h5_path,
+            candidate=None,
+            ledger_facts=Path("/fixture/facts.jsonl"),
+            congressional_district_vintage_crosswalk=Path("/fixture/crosswalk.parquet"),
+            maximum_microsim_batch_size=2,
+            workers=workers,
+        )
+        incumbent = scorecard["artifacts"]["incumbent"]
+        chunking = incumbent["normalization_receipts"]["materialize_score_chunking"]
+        assert [chunk["spec_range"] for chunk in chunking["chunks"]] == [
+            [0, 1],
+            [1, 2],
+        ], workers
+        assert chunking["chunk_count"] == 2, workers
+        # Each chunk over the slices [1, 2] and [3].
+        assert materialized_measures == [
+            ["m_income"],
+            ["m_income"],
+            ["n_flagged"],
+            ["n_flagged"],
+        ], workers
+        weighted_losses.append(incumbent["fiscal"]["weighted_loss"])
+    assert weighted_losses[0] == weighted_losses[1]
+
+
+def test_the_slice_files_are_removed_when_scoring_fails_or_stops_early(
+    monkeypatch, tmp_path
+) -> None:
+    module = _load_head_to_head_module()
+    _patch_release_seams(module, monkeypatch)
+    monkeypatch.setattr(module, "MATERIALIZE_SCORE_CHUNK_SPECS", 1)
+    monkeypatch.setattr(module, "WorkerPool", _in_process_pool())
+    frame = _three_household_fixture_artifact(
+        module, sha256="a" * 64, measure_values=(100.0, 300.0)
+    ).frame
+    yardstick = _fixture_yardstick(module)
+    slice_parent = tmp_path / "slices"
+
+    def scored_chunks():
+        return module._score_chunks_parallel(
+            frame,
+            yardstick.registry.specs,
+            loss_weights=yardstick.loss_weights,
+            artifact_name="fixture",
+            maximum_microsim_batch_size=2,
+            workers=2,
+            slice_batch_parent=slice_parent,
+        )
+
+    # The caller reads the first chunk and closes the rest.
+    chunks = scored_chunks()
+    next(chunks)
+    assert len(list(slice_parent.glob("post-export-batches-*"))) == 1
+    chunks.close()
+    assert not slice_parent.exists()
+
+    # A slice whose scoring fails.
+    monkeypatch.setattr(
+        module.release, "_materialize_target_frame", _failing_fixture_materialize
+    )
+    with pytest.raises(RuntimeError, match="fixture materialization failed"):
+        list(scored_chunks())
+    assert not slice_parent.exists()
+
+
+class _TrackedFrame(Frame):
+    """A frame a test can hold a weak reference to; ``Frame`` has slots."""
+
+
+def test_the_parent_holds_no_build_frame_while_its_workers_score(monkeypatch) -> None:
+    """US certification plans 6 GiB for the certifying process while workers
+    score, so it keeps no national build's frame once the workers can read
+    the build's slices from their files (microcosm#1889)."""
+
+    module = _load_head_to_head_module()
+    _patch_release_seams(module, monkeypatch)
+    frame_references: list[weakref.ref] = []
+    frame_alive_as_workers_start: list[bool] = []
+
+    def load_tracked_artifact(path, **_):
+        fixture = _three_household_fixture_artifact(
+            module, sha256="a" * 64, measure_values=(100.0, 300.0)
+        )
+        tracked = _TrackedFrame(
+            {entity: fixture.frame.table(entity) for entity in fixture.frame.entities},
+            US_SCHEMA,
+            {"household": fixture.frame.weights_for("household")},
+        )
+        frame_references.append(weakref.ref(tracked))
+        return replace(fixture, frame=tracked)
+
+    class CheckingPool(_in_process_pool()):
+        def __init__(self, *arguments, **options) -> None:
+            gc.collect()
+            frame_alive_as_workers_start.append(frame_references[-1]() is not None)
+            super().__init__(*arguments, **options)
+
+    monkeypatch.setattr(module, "WorkerPool", CheckingPool)
+    monkeypatch.setattr(module, "load_artifact", load_tracked_artifact)
+    monkeypatch.setattr(
+        module, "compile_yardstick", lambda **_: _fixture_yardstick(module)
+    )
+
+    scorecard = module.score_head_to_head(
+        incumbent=Path("/fixture/incumbent.h5"),
+        candidate=None,
+        ledger_facts=Path("/fixture/facts.jsonl"),
+        congressional_district_vintage_crosswalk=Path("/fixture/crosswalk.parquet"),
+        maximum_microsim_batch_size=2,
+        workers=2,
+    )
+
+    assert frame_alive_as_workers_start == [False]
+    # What the payload reads from the build was read before it was released.
+    incumbent = scorecard["artifacts"]["incumbent"]
+    assert incumbent["identity"]["sha256"] == "a" * 64
+    assert incumbent["fiscal"]["household_count"] == 3
+
+
+def _slice_files(module, directory: Path, frames) -> tuple[tuple[str, str], ...]:
+    """The paths and digests of ``frames`` written as the scoring tool writes
+    its household slices."""
+    return HouseholdBatchFiles(
+        directory,
+        frames,
+        label=module._SLICE_FILE_LABEL,
+        writer=module._SLICE_FILE_WRITER,
+    ).files
+
+
+def test_a_changed_slice_file_is_refused_naming_the_scoring_tool(tmp_path) -> None:
+    module = _load_head_to_head_module()
+    frame = _three_household_fixture_artifact(
+        module, sha256="a" * 64, measure_values=(100.0, 300.0)
+    ).frame
+    [(slice_path, sha256)] = _slice_files(module, tmp_path, [frame])
+    Path(slice_path).write_bytes(b"changed")
+    state = module._initialize_slice_worker(
+        [(slice_path, sha256)], (), np.array([]), "fixture", ((0, 0),), None
+    )
+
+    with pytest.raises(HouseholdBatchFileError) as refused:
+        state.slices[0]
+
+    assert str(refused.value) == (
+        f"Head-to-head batch file {slice_path} has SHA-256 "
+        f"{hashlib.sha256(b'changed').hexdigest()}, not the {sha256} the scoring "
+        "tool wrote; the batch is refused."
+    )
+
+
+def _in_process_pool(start_up_arguments: list[tuple] | None = None) -> type:
+    """The shared worker pool's interface, running each unit in this process,
+    so a test sees what a worker is given when it starts and for each unit.
+    Each pool's start-up arguments are added to ``start_up_arguments``."""
+
+    class InProcessPool:
+        def __init__(
+            self, settings, *, initializer, initargs, unit_function, describe_unit
+        ) -> None:
+            if start_up_arguments is not None:
+                start_up_arguments.append(initargs)
+            self.state = initializer(*initargs)
+            self.unit_function = unit_function
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exception) -> bool:
+            return False
+
+        def map(self, units):
+            return (self.unit_function(self.state, unit) for unit in list(units))
+
+        def report(self):
+            return SimpleNamespace(failed_attempts=())
+
+    return InProcessPool
+
+
+def test_the_memory_cap_and_slice_directory_reach_each_builds_scoring(
+    monkeypatch, tmp_path
+) -> None:
+    module = _load_head_to_head_module()
+    scored: list[dict] = []
+    monkeypatch.setattr(module, "load_artifact", lambda path, **_: SimpleNamespace())
+    monkeypatch.setattr(
+        module,
+        "compile_yardstick",
+        lambda **_kwargs: SimpleNamespace(identity={}, loss_basis={}),
+    )
+
+    def score(**options):
+        scored.append(options)
+        return {"name": options["artifact_name"]}, (("fixture",),)
+
+    monkeypatch.setattr(module, "score_loaded_artifact", score)
+    monkeypatch.setattr(module, "_assert_identical_scored_contracts", lambda _: None)
+    monkeypatch.setattr(module, "_comparison_payload", lambda *_: {})
+    monkeypatch.setattr(module, "_canonical_battery_contract", lambda: {})
+    monkeypatch.setattr(module, "_assert_rss_below_limit", lambda _: None)
+
+    module.score_head_to_head(
+        incumbent=tmp_path / "incumbent.h5",
+        candidate=tmp_path / "candidate.h5",
+        ledger_facts=tmp_path / "facts.jsonl",
+        workers=2,
+        worker_memory_cap_bytes=8 * 2**30,
+        slice_batch_parent=tmp_path / "batches",
+    )
+
+    assert [
+        (
+            options["artifact_name"],
+            options.get("worker_memory_cap_bytes"),
+            options.get("slice_batch_parent"),
+        )
+        for options in scored
+    ] == [
+        ("incumbent", 8 * 2**30, tmp_path / "batches"),
+        ("candidate", 8 * 2**30, tmp_path / "batches"),
+    ]
+
+
+def test_each_slice_worker_reads_only_its_own_households_from_a_checked_file(
+    monkeypatch,
+) -> None:
+    """A worker holds one household slice at a time, never the whole build, so
+    what it holds does not grow with the build under the per-worker memory
+    cap US certification plans for its post-export workers (microcosm#1889).
+    Each slice is read from a file the parent wrote and recorded the SHA-256
+    of, and the files are removed once the build is scored."""
+
+    module = _load_head_to_head_module()
+    _patch_release_seams(module, monkeypatch)
+    monkeypatch.setattr(module, "MATERIALIZE_SCORE_CHUNK_SPECS", 1)
+    frame = _three_household_fixture_artifact(
+        module, sha256="a" * 64, measure_values=(100.0, 300.0)
+    ).frame
+    yardstick = _fixture_yardstick(module)
+    specs = yardstick.registry.specs
+    start_up_arguments: list[tuple] = []
+    scored_households: list[list[int]] = []
+    score_slice = module._score_household_slice
+
+    def record_slice(slice_frame, chunk_specs, positions, **options):
+        scored_households.append(
+            slice_frame.table("household")["household_id"].tolist()
+        )
+        return score_slice(slice_frame, chunk_specs, positions, **options)
+
+    monkeypatch.setattr(module, "WorkerPool", _in_process_pool(start_up_arguments))
+    monkeypatch.setattr(module, "_score_household_slice", record_slice)
+
+    parallel = list(
+        module._score_chunks_parallel(
+            frame,
+            specs,
+            loss_weights=yardstick.loss_weights,
+            artifact_name="fixture",
+            maximum_microsim_batch_size=2,
+            workers=2,
+            worker_max_slices=2,
+            worker_memory_cap_bytes=6 * 2**30,
+        )
+    )
+
+    [arguments] = start_up_arguments
+    assert not any(isinstance(argument, Frame) for argument in arguments)
+    # Two chunks of one spec, each over the slices [1, 2] and [3].
+    assert scored_households == [[1, 2], [3], [1, 2], [3]]
+    slice_files = arguments[0]
+    assert [Path(path).name for path, _ in slice_files] == [
+        "batch-00000.pickle",
+        "batch-00001.pickle",
+    ]
+    assert not any(Path(path).exists() for path, _ in slice_files)
+    for chunk_index, chunk in enumerate(parallel):
+        sequential = module._score_chunk_household_sliced(
+            frame,
+            specs[chunk_index : chunk_index + 1],
+            chunk_loss_weights=yardstick.loss_weights[chunk_index : chunk_index + 1],
+            artifact_name="fixture",
+            chunk_label=f"chunk {chunk_index + 1}/2",
+            maximum_microsim_batch_size=2,
+        )
+        for field in ("estimates", "targets", "scales"):
+            assert np.array_equal(
+                getattr(chunk, field).view(np.uint64),
+                getattr(sequential, field).view(np.uint64),
+            )
+        for field in ("diagnostic_names", "scored_contract", "compilation"):
+            assert getattr(chunk, field) == getattr(sequential, field)
 
 
 def test_parallel_scoring_runs_on_the_shared_worker_pool() -> None:
@@ -268,7 +778,10 @@ def test_abrupt_worker_death_is_labelled_and_leaves_no_children(
             list(
                 module._score_chunks_parallel(
                     OneHouseholdFrame(),
-                    ("first", "second"),
+                    (
+                        SimpleNamespace(measure="first"),
+                        SimpleNamespace(measure="second"),
+                    ),
                     loss_weights=(1.0, 1.0),
                     artifact_name="fixture",
                     maximum_microsim_batch_size=None,
@@ -348,7 +861,7 @@ def test_worker_max_slices_must_be_positive(worker_max_slices) -> None:
         )
 
 
-def test_worker_full_household_slice_matches_sequential(monkeypatch) -> None:
+def test_worker_full_household_slice_matches_sequential(monkeypatch, tmp_path) -> None:
     module = _load_head_to_head_module()
     _patch_release_seams(module, monkeypatch)
     frame = _tiny_frame(measure_values=(100.0, 300.0))
@@ -364,8 +877,15 @@ def test_worker_full_household_slice_matches_sequential(monkeypatch) -> None:
     monkeypatch.setattr(
         module.release, "_materialize_target_frame", assert_full_slice_guard
     )
+    # A worker reads its slice from the file the parent wrote for it.
+    slice_files = _slice_files(module, tmp_path, [frame])
     state = module._initialize_slice_worker(
-        frame, yardstick.registry.specs, yardstick.loss_weights, "fixture", 2, None
+        slice_files,
+        yardstick.registry.specs,
+        yardstick.loss_weights,
+        "fixture",
+        module._spec_chunk_ranges(yardstick.registry.specs),
+        None,
     )
     worker_result = module._score_slice_worker(state, (0, 0))
     parallel = module._reduce_scored_slices(

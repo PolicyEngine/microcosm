@@ -6,7 +6,8 @@ amounts, SNAP eligibility and the other-health-insurance modeled premiums.
 Each must write exactly what main wrote, refuse a batch engine that computed a
 population-aggregate variable (as target compilation does), refuse a frame
 that household batches would split, and release every batch engine before the
-next one is built, also when a batch fails.
+next one is built, also when a batch fails. Run in the shared worker pool
+(tracker task 2.3 · 2), each must still write exactly what main wrote.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from test_support.microcosm_build.us_input_batch_loops import (
     input_loop_identity_frame,
     load_builder_module,
     medicaid_claim_outside_household_frame,
+    pooled_run_options,
     real_engine_frame,
     spm_unit_spanning_households_frame,
 )
@@ -284,6 +286,40 @@ def test_aca_source_candidate_support_is_invariant_to_prior_take_up_for_nonfiler
 
 
 @pytest.mark.parametrize("loop", LOOP_PARAMETERS)
+def test_input_loop_in_the_pool_writes_the_build_process_bytes(
+    builder, loop, tmp_path
+) -> None:
+    """Batches of two households on two pool workers, each of which loads the
+    release tool and policyengine-us itself: the same arrays, dtypes and
+    column order as the run in the build process, and no batch file left
+    behind. The run in the build process gives main's loop's bytes
+    (``test_input_loop_writes_mains_bytes_and_releases_each_batch_engine``;
+    for the ACA run on main's loop's columns, since the ACA run now also
+    fills ``aca_magi_fraction``)."""
+
+    frame = input_loop_identity_frame()
+    expected = loop.run(builder, frame, maximum_microsim_batch_size=2)
+    batch_parent = tmp_path / "input_run_batches"
+    pooling = builder._InputRunPooling(
+        batch_parent, environment={"MICROCOSM_BUILD_ENGINE_WORKERS": "2"}
+    )
+    actual = loop.run(
+        builder,
+        frame,
+        maximum_microsim_batch_size=2,
+        **pooled_run_options(builder, loop, pooling),
+    )
+
+    assert_same_bytes(actual, expected, label=f"{loop.name} on two pool workers")
+    record = pooling.records[loop.name]
+    assert record["plan"]["mode"] == "pooled"
+    assert record["plan"]["workers"] == 2
+    assert record["pool"]["units_completed"] == 3
+    assert record["pool"]["failed_attempts"] == []
+    assert list(batch_parent.glob("*")) == []
+
+
+@pytest.mark.parametrize("loop", LOOP_PARAMETERS)
 @pytest.mark.parametrize(
     ("probe", "batch_size", "refuse_population_aggregates", "batch_label"),
     [
@@ -449,9 +485,13 @@ def test_other_health_insurance_stage_writes_mains_tables(builder, monkeypatch) 
             maximum_microsim_batch_size=5,
         )
 
-    def main_premium_loop(frame, *, refuse_population_aggregates, **options):
-        # Main's loop has no refusal; the stage passes its default through.
+    def main_premium_loop(
+        frame, *, refuse_population_aggregates, run_batches, **options
+    ):
+        # Main's loop has no refusal and no batch runner; the stage passes its
+        # defaults through.
         assert refuse_population_aggregates is None
+        assert run_batches is None
         return main_baseline.main_materialize_modeled_premiums(frame, **options)
 
     actual = run_stage()

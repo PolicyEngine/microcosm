@@ -22,7 +22,10 @@ from microcosm.build.uk_runtime.frs_brma import (
 )
 from microcosm.build.uk_runtime.frs_household_draws import (
     FRS_HOUSEHOLD_DRAW_OUTPUT_COLUMNS,
+    FRS_HOUSEHOLD_FLAG_OUTPUT_COLUMNS,
+    WARM_HOME_DISCOUNT_DRAW_COLUMN,
     UKFRSHouseholdDrawsStageTransform,
+    derive_frs_household_draws,
 )
 from microcosm.build.uk_runtime.frs_person_draws import (
     FRS_PERSON_DRAW_OUTPUT_COLUMNS,

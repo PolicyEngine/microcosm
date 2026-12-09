@@ -73,3 +73,26 @@ its declared aliases are code, in
 derive an engine key through `local_authority_engine_key` rather than
 re-implementing the rule, and resolve codes through
 `resolve_local_authority_engine_keys`, which fails closed (microcosm#953).
+
+## UK spine names
+
+Three modules of `microcosm.build.uk_runtime` hold names that several stages
+and gates read. Each holds names and numbers alone, nothing that computes, so
+a reader keys on the definition without keying on a stage's module
+(microcosm#1815):
+
+- `support_channel_names`: the SPI support channel's copy-id field and
+  ordinals, the two copy kinds, the band donor stage's columns and its seating
+  forms (`SPI_INCOME_BAND_SEATINGS`).
+- `weekly_annualisation`: `WEEKS_IN_YEAR`, the factor every weekly FRS amount
+  is annualised by.
+- `float_tolerance`: `UK_FLOAT_RELATIVE_TOLERANCE`, the relative tolerance an
+  exact float identity is held to.
+
+The source household column is `SOURCE_HOUSEHOLD_ID_COLUMN` of
+`microcosm.frame.concepts`, and the geographic copy field is
+`geographic_clones.GEOGRAPHIC_COPY_ID_FIELD`. Import these; do not spell the
+value again in a stage or a gate. A module added to this list must be bound in
+the hash of each stage and gate that reads it (`graph_kernels`,
+`gate_phase_codes`, `battery_bindings.UK_GATE_REGISTRY_MODULES`); the rule's
+tests in `test_uk_graph.py` name a missing binding.
