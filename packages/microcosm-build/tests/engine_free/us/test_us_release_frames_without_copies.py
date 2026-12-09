@@ -20,6 +20,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from microcosm.build.us_runtime.target_rows import (
+    target_rows_from_household_columns,
+)
 from microcosm.calibrate import TargetSpec
 from microcosm.frame import (
     US_SCHEMA,
@@ -59,8 +62,11 @@ _CAPITAL_GAIN_DISTRIBUTION_REPAIR_SHA256 = (
 _ACA_SOURCE_OUTPUTS_SHA256 = (
     "ffe8466a8fcc00c659b24a28b0387f3439643cae8ee433313ea37ea6f98f0e3f"
 )
+# The target cache load's, recorded with main at 4df774256 (merge of #1942),
+# whose cache file holds target rows and builds the hit's frame from the
+# staged frame with the Frame constructor.
 _TARGET_CACHE_LOAD_SHA256 = (
-    "fbf5d8b8ace28dec4bbe53030e4b5a41d597cfc3b37fc8703c4b9aefefc3d49c"
+    "5a68f2e762fc823eba0d9c2556562fccf33b5f0bca116ef10e6f2e8dd441b42f"
 )
 _LOADED_BASE_SHA256 = "dc578f8f54763f7182bd526e97341cb0f8140f4ba9d68f8df5b1ed31ff62c88e"
 
@@ -258,14 +264,6 @@ def _assert_target_frame_shares_the_base_tables(
     assert dict(target_frame.metadata) == {}
 
 
-def _target_cache_frame() -> Frame:
-    nested = _nested_frame()
-    tables = {entity: nested.table(entity).copy() for entity in nested.entities}
-    tables["household"]["mock_measure"] = np.asarray([1.5, 2.5, 0.0, 4.0, 3.0])
-    tables["household"]["mock_filter"] = np.asarray([1, 0, 1, 1, 0], dtype=np.int64)
-    return Frame(tables, US_SCHEMA, {"household": nested.weights_for("household")})
-
-
 def _target_cache_identity(builder) -> dict[str, object]:
     return builder._target_frame_checkpoint_identity(
         base_dataset_sha256="base-sha",
@@ -281,28 +279,36 @@ def _target_cache_identity(builder) -> dict[str, object]:
     )
 
 
+# A hit refuses a target whose filter is a stored row, so this one has none.
 _MOCK_TARGET = TargetSpec(
     name="mock.measure",
     entity="household",
     measure="mock_measure",
-    filter="mock_filter",
     value=1500.0,
     source="Mock source",
 )
 
 
-def _load_target_cache(builder, tmp_path: Path) -> Frame:
+def _load_target_cache(builder, tmp_path: Path, staged_frame: Frame) -> Frame:
+    """Write a target cache file for ``staged_frame`` and read it back (a hit)."""
+
     identity = _target_cache_identity(builder)
     path = tmp_path / "target_frame_checkpoint.h5"
+    household_with_target_column = staged_frame.table("household").copy()
+    household_with_target_column["mock_measure"] = np.asarray([1.5, 2.5, 0.0, 4.0, 3.0])
     builder._write_target_frame_checkpoint(
         path,
-        frame=_target_cache_frame(),
+        rows=target_rows_from_household_columns(
+            household_with_target_column, ("mock_measure",)
+        ),
+        household_weights=staged_frame.weights_for("household"),
         identity=identity,
         compilation={"declared_targets": 1},
         build_commit="fixture-commit",
     )
     loaded = builder._read_target_frame_checkpoint(
         path,
+        base_frame=staged_frame,
         identity=identity,
         target_specs=(_MOCK_TARGET,),
     )
@@ -310,32 +316,36 @@ def _load_target_cache(builder, tmp_path: Path) -> Frame:
     return loaded[0]
 
 
-def test_target_cache_load_keeps_the_tables_it_reads(
-    builder, monkeypatch, tmp_path
-) -> None:
-    read_tables: list[pd.DataFrame] = []
-    real_read_checkpoint_dataframe = builder._read_checkpoint_dataframe
+def test_target_cache_load_shares_the_staged_tables(builder, tmp_path) -> None:
+    staged_frame = _frame_with_receipts()
+    staged_before = {
+        entity: staged_frame.table(entity).copy(deep=True)
+        for entity in staged_frame.entities
+    }
 
-    def recording_read_checkpoint_dataframe(group) -> pd.DataFrame:
-        table = real_read_checkpoint_dataframe(group)
-        read_tables.append(table)
-        return table
+    loaded_frame = _load_target_cache(builder, tmp_path, staged_frame)
 
-    monkeypatch.setattr(
-        builder, "_read_checkpoint_dataframe", recording_read_checkpoint_dataframe
-    )
-
-    loaded_frame = _load_target_cache(builder, tmp_path)
-
-    tables_by_entity = dict(zip(US_SCHEMA.entities, read_tables, strict=True))
     assert {
-        entity: _columns_in_other_memory(loaded_frame.table(entity), table)
-        for entity, table in tables_by_entity.items()
-    } == {entity: [] for entity in tables_by_entity}
+        entity: _columns_in_other_memory(
+            loaded_frame.table(entity), staged_frame.table(entity)
+        )
+        for entity in staged_frame.entities
+    } == {entity: [] for entity in staged_frame.entities}
+    # Each frame holds its own DataFrame objects, so a pandas write to one
+    # does not reach the other, and the staged frame is left as it was.
+    for entity in staged_frame.entities:
+        assert loaded_frame.table(entity) is not staged_frame.table(entity)
+        pd.testing.assert_frame_equal(staged_frame.table(entity), staged_before[entity])
+    # As before: the household weights and the strata, no mass log and no
+    # metadata.
+    assert loaded_frame.weighted_entities == ("household",)
+    pd.testing.assert_series_equal(loaded_frame.strata, staged_frame.strata)
+    assert loaded_frame.mass_log == ()
+    assert dict(loaded_frame.metadata) == {}
 
 
 def test_target_cache_load_gives_the_frame_main_gave(builder, tmp_path) -> None:
-    loaded_frame = _load_target_cache(builder, tmp_path)
+    loaded_frame = _load_target_cache(builder, tmp_path, _frame_with_receipts())
 
     assert _frame_content_sha256(loaded_frame) == _TARGET_CACHE_LOAD_SHA256
 
