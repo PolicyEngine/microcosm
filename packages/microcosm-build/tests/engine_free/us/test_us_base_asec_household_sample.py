@@ -259,6 +259,27 @@ def test_the_draw_depends_only_on_the_seed_the_year_and_the_file(
     assert _households_by_year(shuffled.person)[2024] == drawn[2024]
 
 
+def test_a_sampled_person_keeps_its_row_in_the_census_file(two_years) -> None:
+    """The SPM role step requires each person's ``source_row_id`` to equal the
+    person's row in the year's full Census person file, as a full build
+    numbers it; a sample must not renumber the persons it keeps."""
+
+    full = pool_asec_sources(two_years, anchor_year=2024)
+    sampled = pool_asec_sources(_sampled(two_years, 0.25, seed=3), anchor_year=2024)
+
+    keys = ["source_year", "source_person_id"]
+    joined = sampled.person[[*keys, "source_row_id"]].merge(
+        full.person[[*keys, "source_row_id"]],
+        on=keys,
+        how="left",
+        suffixes=("_sampled", "_full"),
+        validate="one_to_one",
+    )
+    assert len(joined) < len(full.person)
+    assert joined["source_row_id_full"].notna().all()
+    assert (joined["source_row_id_sampled"] == joined["source_row_id_full"]).all()
+
+
 def test_the_census_person_columns_are_restored_from_the_whole_file(
     two_years, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -1027,10 +1048,13 @@ def test_a_full_build_removes_an_earlier_sampled_builds_receipt(
         asec_sample_seed=None,
     )
 
+    # Before its H5 is written, a full build leaves the earlier receipt: the
+    # earlier sampled H5 is still there until the new one replaces it.
     builder._reset_asec_household_sample_receipt(full_args, output_h5)
+    assert receipt_path.is_file()
 
-    assert not receipt_path.exists()
-    # A full build writes no receipt.
+    # Once its H5 and summary are written, the receipt goes, and a full
+    # build writes none.
     builder._write_asec_household_sample_receipt(full_args, summary)
     assert not receipt_path.exists()
     # Another tool's receipt, or one naming another H5, is left alone.
@@ -1042,8 +1066,86 @@ def test_a_full_build_removes_an_earlier_sampled_builds_receipt(
         },
     ):
         receipt_path.write_text(json.dumps(kept))
-        builder._reset_asec_household_sample_receipt(full_args, output_h5)
+        builder._write_asec_household_sample_receipt(full_args, summary)
         assert json.loads(receipt_path.read_text()) == kept
+
+
+def _full_args(tmp_path: Path) -> SimpleNamespace:
+    return SimpleNamespace(
+        out=tmp_path / "out",
+        target_year=2024,
+        checkpoint_dir=tmp_path / "checkpoints",
+        asec_sample_fraction=None,
+        asec_sample_seed=None,
+    )
+
+
+def test_a_full_export_that_fails_to_write_keeps_the_earlier_receipt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The dataset writer can refuse before it replaces the old H5; the
+    earlier sampled H5 must then still be marked as a sample."""
+
+    builder = _tool("build_us_puf_support_base.py")
+    summary = _sampled_summary(tmp_path, b"sampled base")
+    builder._write_asec_household_sample_receipt(_sampled_args(tmp_path), summary)
+    output_h5 = Path(str(summary["output_h5"]))
+    receipt_path = output_h5.parent / ASEC_HOUSEHOLD_SAMPLE_RECEIPT_FILENAME
+    before = receipt_path.read_bytes()
+
+    def refuse(args, frame, path):
+        raise RuntimeError("Export contract violated; nothing was written.")
+
+    monkeypatch.setattr(builder, "_ensure_capital_gains_tail_manifest", lambda _: None)
+    monkeypatch.setattr(builder, "_write_policyengine_dataset", refuse)
+
+    with pytest.raises(RuntimeError, match="nothing was written"):
+        builder._export_staged_result(
+            _full_args(tmp_path),
+            None,
+            {builder.PUF_CAPITAL_GAINS_TAIL_STAGE_NAME: {}},
+        )
+
+    assert receipt_path.is_file()
+    assert receipt_path.read_bytes() == before
+
+
+def test_resuming_a_completed_full_export_removes_a_sample_receipt_naming_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A sampled build that stopped before replacing a full H5 leaves its
+    pending receipt naming that H5; re-running the completed full build
+    removes it, so the release no longer refuses the full base."""
+
+    builder = _tool("build_us_puf_support_base.py")
+    out = tmp_path / "out"
+    out.mkdir()
+    output_h5 = out / "base_populace_us_2024_puf_support.h5"
+    output_h5.write_bytes(b"full base")
+    summary_path = out / "base_populace_us_2024_puf_support_summary.json"
+    summary_path.write_text(json.dumps({"output_h5": str(output_h5)}))
+    builder._reset_asec_household_sample_receipt(_sampled_args(tmp_path), output_h5)
+    receipt_path = out / ASEC_HOUSEHOLD_SAMPLE_RECEIPT_FILENAME
+    assert receipt_path.is_file()
+    runtime = SimpleNamespace(
+        metadata={
+            builder.PUF_CAPITAL_GAINS_TAIL_STAGE_NAME: {},
+            "final_export": {
+                "output_h5": str(output_h5),
+                "summary_path": str(summary_path),
+                "output_sha256": builder._sha256(output_h5),
+                "summary_sha256": builder._sha256(summary_path),
+            },
+        },
+        load=lambda stage: SimpleNamespace(path=tmp_path / "checkpoint.h5", frame=None),
+    )
+    monkeypatch.setattr(builder, "_ensure_capital_gains_tail_manifest", lambda _: None)
+    monkeypatch.setattr(builder, "_link_all_stage_checkpoint", lambda *_: None)
+
+    builder._repair_completed_final_stage(_full_args(tmp_path), runtime)
+
+    assert not receipt_path.exists()
+    assert output_h5.read_bytes() == b"full base"
 
 
 # ---------------------------------------------------------------------------
@@ -1080,6 +1182,10 @@ def test_the_release_runs_a_base_built_on_a_sample_only_as_a_sample_build(
     )
     assert "--sample-receipt" in refusal
     assert str(receipt_path) in refusal
+    # --sample-receipt reads only the base sampler's receipt for now, so the
+    # refusal names the base build's receipt and does not offer it.
+    assert "base build" in refusal
+    assert f"Run it with --sample-receipt {receipt_path}" not in refusal
     # A pending receipt, from a build that stopped before writing the H5's
     # digest, names the H5 too.
     builder._reset_asec_household_sample_receipt(_sampled_args(tmp_path), output_h5)
