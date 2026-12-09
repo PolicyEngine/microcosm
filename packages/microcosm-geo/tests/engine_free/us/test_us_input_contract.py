@@ -1,0 +1,125 @@
+"""The US resolver's input contract: exact blocks, keys, bytes, unknown codes and the default."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from microcosm.geo import GeographyConflictError, lookup, resolve
+from microcosm.geo.countries.us import USGeographyResolver, load_us_spine
+
+#: A 2020 Census block whose whole run in the spine has no populated block.
+UNPOPULATED_BLOCK = "010010201001007"
+
+
+def test_an_exact_block_in_an_unpopulated_run_resolves_to_itself():
+    spine = load_us_spine()
+    row = spine.find_anchor_index(UNPOPULATED_BLOCK)
+    assert row is not None
+    assert not spine.populated_mask[row]
+
+    res = resolve("us", {"block_geoid": UNPOPULATED_BLOCK})
+    assert res.anchor == UNPOPULATED_BLOCK
+    assert res.attributes["block_geoid"] == UNPOPULATED_BLOCK
+    assert lookup("us", [UNPOPULATED_BLOCK]).matched.tolist() == [True]
+
+
+@pytest.mark.parametrize("other", [{}, {"state_code": "CA"}])
+def test_an_unknown_key_raises_even_when_its_value_is_none(other):
+    with pytest.raises(GeographyConflictError) as caught:
+        resolve("us", {"made_up": None, **other})
+    assert caught.value.fields == ("made_up",)
+    assert str(caught.value) == "Unknown US geography constraint 'made_up'."
+
+
+def test_a_known_key_whose_value_is_none_is_still_skipped():
+    assert resolve("us", {"state_code": None}).anchor == resolve("us", {}).anchor
+
+
+@pytest.mark.parametrize(
+    "key", ["block_geoid", "county", "in_nyc", "state_code", "zip_code"]
+)
+def test_bytes_that_are_not_utf8_name_their_input(key):
+    with pytest.raises(GeographyConflictError) as caught:
+        resolve("us", {key: b"\xff"})
+    assert caught.value.fields == (key,)
+    assert isinstance(caught.value.__cause__, UnicodeDecodeError)
+    assert str(caught.value).startswith(f"Invalid {key}=b'\\xff': ")
+
+
+def test_utf8_bytes_are_still_read_as_text():
+    assert resolve("us", {"zip_code": b"75201"}).attributes["zcta"] == "75201"
+
+
+@pytest.mark.parametrize(
+    ("bad", "fields"),
+    [
+        # A ZCTA that is not a 2020 ZCTA.
+        ({"state_code": "CA", "zcta": "99999"}, ("zcta",)),
+        # A 2020 ZCTA whose blocks are all unpopulated, with its own state.
+        ({"state_code": "FL", "zcta": "32899"}, ("zcta",)),
+        # A tract that does not exist, on the 3-digit ZIP prefix path.
+        (
+            {"three_digit_zip_code": "840", "tract_geoid": "49999999999"},
+            ("tract_geoid",),
+        ),
+    ],
+)
+def test_a_code_that_matches_no_populated_block_names_only_its_input(bad, fields):
+    with pytest.raises(GeographyConflictError) as caught:
+        resolve("us", bad)
+    assert caught.value.fields == fields
+
+
+def test_an_unknown_code_leaves_the_message_unchanged():
+    with pytest.raises(GeographyConflictError) as caught:
+        resolve("us", {"state_code": "CA", "zcta": "99999"})
+    assert str(caught.value) == (
+        "Incompatible or unknown geographic inputs {'state_code': 'CA', "
+        "'zcta': '99999'}: No populated block_geoid matches constraints: "
+        "[state_fips=6, zcta=99999]."
+    )
+
+
+def _spine_with_no_populated_california_block(tmp_path: Path) -> Path:
+    """Write a two-run spine: one unpopulated California block, one populated New York block."""
+    path = tmp_path / "toy_us_block_spine.npz"
+    starts = np.array([60014001001000, 360610001001000], dtype=np.int64)
+    zeros = np.zeros(len(starts), dtype=np.int32)
+    np.savez(
+        path,
+        start_block_deltas=np.diff(starts, prepend=0),
+        block_span=np.zeros(len(starts), dtype=np.int64),
+        first_populated_offset=np.array([-1, 0], dtype=np.int64),
+        place_fips=zeros,
+        cbsa_code=zeros,
+        zcta=zeros,
+        congressional_district_geoid=zeros.astype(np.int16),
+        sldu_id=zeros.astype(np.int16),
+        sldl_id=zeros.astype(np.int16),
+        sld_vocab=np.array([""], dtype="U3"),
+        puma=zeros,
+        school_district=zeros,
+    )
+    return path
+
+
+def test_the_no_input_default_names_no_field(tmp_path: Path):
+    resolver = USGeographyResolver(
+        spine_path=_spine_with_no_populated_california_block(tmp_path)
+    )
+    # The caller who supplies the default's own input is named.
+    with pytest.raises(GeographyConflictError) as given:
+        resolver.resolve({"state_fips": 6})
+    assert given.value.fields == ("state_fips",)
+
+    # With no argument and no input, nothing the caller gave is named.
+    with pytest.raises(GeographyConflictError) as caught:
+        resolver.default_anchor()
+    assert caught.value.fields == ()
+    assert str(caught.value) == str(given.value)
+    with pytest.raises(GeographyConflictError) as empty:
+        resolver.resolve({})
+    assert empty.value.fields == ()

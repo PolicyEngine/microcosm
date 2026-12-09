@@ -1,8 +1,10 @@
 """Properties of the US and UK resolvers, checked on fixed samples of the shipped spines.
 
 The samples come from a seeded NumPy generator, so every run checks the same
-blocks and Output Areas. Each property is a statement about every anchor; the
-samples are evidence for it, not a proof.
+blocks and Output Areas. Each sample also holds a row a random draw can miss:
+the first populated Puerto Rico block, or a Northern Ireland Data Zone. Each
+property is a statement about every anchor; the samples are evidence for it,
+not a proof.
 """
 
 from __future__ import annotations
@@ -21,9 +23,49 @@ UK_CODES = ("lsoa_code", "msoa_code", "local_authority_code", "local_authority")
 UK_CODES += ("ward_code", "constituency_code", "region_code", "region", "country")
 UK_CODES += ("itl3_code", "itl2_code", "itl1_code", "brma")
 SAMPLES = 24
+#: A Northern Ireland Data Zone (Belfast).
+NI_DATA_ZONE = "N20000795"
+#: A 2020 Census block whose whole run in the spine has no populated block.
+US_UNPOPULATED_BLOCK = "010010201001007"
 
 
-def _own_codes(country: str, anchor_name: str, anchor: str) -> dict[str, object]:
+def _digits(value: int, width: int) -> str:
+    return f"{value:0{width}d}" if value > 0 else ""
+
+
+def _own_codes(country: str, anchor: str) -> dict[str, object]:
+    """The anchor's coarser codes, read from its spine row, with blank codes left out."""
+    if country == "us":
+        spine = us_module.load_us_spine()
+        row = spine.find_anchor_index(anchor)
+        assert row is not None, anchor
+
+        def value(column: str):
+            return spine.get_value_at(row, column)
+
+        codes = {
+            "state_code": us_module.STATE_FIPS_TO_CODE[value("state_fips")],
+            "county_fips": _digits(value("county_fips"), 5),
+            "tract_geoid": _digits(value("tract_geoid"), 11),
+            "zcta": _digits(value("zcta"), 5),
+            "cbsa_code": _digits(value("cbsa_code"), 5),
+            "congressional_district_geoid": value("congressional_district_geoid"),
+            "place_fips": _digits(value("place_fips"), 5),
+            "sldu": value("sldu"),
+            "sldl": value("sldl"),
+            "puma": _digits(value("puma"), 7),
+            "school_district": _digits(value("school_district"), 7),
+        }
+    else:
+        spine = uk_module.load_uk_spine()
+        row = spine.find_anchor_index(anchor)
+        assert row is not None, anchor
+        codes = {k: spine.get_value_at(row, k) for k in UK_CODES}
+    return {k: v for k, v in codes.items() if v not in ("", 0)}
+
+
+def _materialized_codes(country: str, anchor_name: str, anchor: str) -> dict:
+    """The same codes as ``resolve`` reports them for the exact anchor."""
     attrs = resolve(country, {anchor_name: anchor}).attributes
     if country == "us":
         attrs = {**attrs, "puma": attrs["puma_geoid"]}
@@ -35,7 +77,12 @@ def _sample(country: str) -> list[str]:
     spine = (us_module.load_us_spine if country == "us" else uk_module.load_uk_spine)()
     rows = np.flatnonzero(spine.populated_mask)
     picked = np.random.default_rng(1911).choice(rows, SAMPLES, replace=False)
-    return sorted(spine.format_anchor_at(int(i)) for i in picked)
+    if country == "us":
+        puerto_rico = spine.populated_mask & (spine.int_columns["state_fips"] == 72)
+        fixed = [int(np.flatnonzero(puerto_rico)[0])]
+    else:
+        fixed = [spine.find_anchor_index(NI_DATA_ZONE)]
+    return sorted({spine.format_anchor_at(int(i)) for i in [*picked, *fixed]})
 
 
 def _minimum_anchor(country: str, codes: dict[str, object]) -> str:
@@ -71,20 +118,26 @@ def test_an_anchors_own_coarser_codes_select_a_set_that_contains_it(
     country, anchor_name
 ):
     for anchor in _sample(country):
-        codes = _own_codes(country, anchor_name, anchor)
+        codes = _own_codes(country, anchor)
+        assert _materialized_codes(country, anchor_name, anchor) == codes
         coarse = resolve(country, codes)
         assert coarse.anchor <= anchor
-        found = _own_codes(country, anchor_name, coarse.anchor)
+        found = _own_codes(country, coarse.anchor)
         assert {k: found.get(k) for k in codes} == codes
         assert resolve(country, {**codes, anchor_name: anchor}).anchor == anchor
 
 
-@pytest.mark.parametrize(
-    ("country", "anchor_name"), [("us", "block_geoid"), ("uk", "oa_code")]
-)
-def test_resolution_ignores_key_order_and_returns_the_minimum_anchor(
-    country, anchor_name
-):
+def test_an_unpopulated_blocks_own_codes_resolve_exactly_to_it():
+    # An exact block is returned as given, populated or not. Its own coarser
+    # codes alone need not resolve to it: coarse input selects populated blocks.
+    codes = _own_codes("us", US_UNPOPULATED_BLOCK)
+    assert _materialized_codes("us", "block_geoid", US_UNPOPULATED_BLOCK) == codes
+    exact = resolve("us", {**codes, "block_geoid": US_UNPOPULATED_BLOCK})
+    assert exact.anchor == US_UNPOPULATED_BLOCK
+
+
+@pytest.mark.parametrize("country", ["us", "uk"])
+def test_resolution_ignores_key_order_and_returns_the_minimum_anchor(country):
     rng = np.random.default_rng(2026)
     cached = (
         us_module._resolve_us_canonical_cached
@@ -92,7 +145,7 @@ def test_resolution_ignores_key_order_and_returns_the_minimum_anchor(
         else uk_module._resolve_uk_canonical_cached
     )
     for anchor in _sample(country):
-        own = _own_codes(country, anchor_name, anchor)
+        own = _own_codes(country, anchor)
         picked = rng.choice(sorted(own), size=min(3, len(own)), replace=False)
         keys = sorted(str(k) for k in picked)
         orders = [keys, keys[::-1], [str(k) for k in rng.permutation(keys)]]
@@ -111,8 +164,8 @@ def test_us_codes_from_two_states_conflict_and_name_both_inputs():
     # Pair each block with the next sampled block, cyclically, in another state.
     for i, first in enumerate(blocks):
         second = next(b for b in blocks[i + 1 :] + blocks[:i] if b[:2] != first[:2])
-        one = _own_codes("us", "block_geoid", first)
-        two = _own_codes("us", "block_geoid", second)
+        one = _own_codes("us", first)
+        two = _own_codes("us", second)
         for left, right in (
             ("state_code", "county_fips"),
             ("county_fips", "tract_geoid"),
@@ -139,8 +192,8 @@ def test_uk_codes_from_two_countries_conflict_and_name_both_inputs():
         list(by_country.values())[1:] + [by_country["ENGLAND"]],
         strict=True,
     ):
-        one = _own_codes("uk", "oa_code", first)
-        two = _own_codes("uk", "oa_code", second)
+        one = _own_codes("uk", first)
+        two = _own_codes("uk", second)
         for left, right in (
             ("country", "local_authority_code"),
             ("region_code", "lsoa_code"),
