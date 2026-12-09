@@ -246,15 +246,15 @@ def _rewrite_spine_part(inputs, mutate):
     )
 
 
-def _blocking_check_at(payload, phase: str) -> str:
-    """A release-blocking check the part ran at ``phase``."""
+def _check_at(payload, phase: str, criticality: str = "release_blocking") -> str:
+    """A check of ``criticality`` the part ran at ``phase``."""
 
     entries = {entry.id: entry for entry in load_country_spec("uk").gates.gates}
     return next(
         check_id
         for check_id in sorted(payload["gates"])
         if entries[check_id].phase == phase
-        and entries[check_id].criticality == "release_blocking"
+        and entries[check_id].criticality == criticality
     )
 
 
@@ -264,9 +264,7 @@ def test_a_blocked_part_fails_the_build_group(green_certification_inputs):
 
     def block(payload):
         payload["blocked_at_phase"] = "transferred"
-        payload["gates"][_blocking_check_at(payload, "transferred")]["status"] = (
-            "failed"
-        )
+        payload["gates"][_check_at(payload, "transferred")]["status"] = "failed"
 
     _rewrite_spine_part(green_certification_inputs, block)
     report = compose_uk_verification_report(**green_certification_inputs)
@@ -287,7 +285,29 @@ def test_a_part_that_blocked_with_every_check_passed_is_refused(
     _rewrite_spine_part(green_certification_inputs, block_without_a_failure)
     with pytest.raises(
         UKReleaseCertificationError,
-        match="blocked at phase 'transferred'.*every check it records passed",
+        match="blocked at phase 'transferred'.*no blocking check",
+    ):
+        compose_uk_verification_report(**green_certification_inputs)
+
+
+def test_a_part_that_blocked_on_a_diagnostic_check_alone_is_refused(
+    green_certification_inputs,
+):
+    """A runner never blocks on a diagnostic check, so a part that says it
+    blocked while only a diagnostic check failed contradicts itself; read as
+    it stands, it would give the build group a pass (review round 2 of
+    tracker task 7b · 10)."""
+
+    def block_on_a_diagnostic_check(payload):
+        payload["blocked_at_phase"] = "transferred"
+        payload["gates"][_check_at(payload, "transferred", "diagnostic")]["status"] = (
+            "failed"
+        )
+
+    _rewrite_spine_part(green_certification_inputs, block_on_a_diagnostic_check)
+    with pytest.raises(
+        UKReleaseCertificationError,
+        match="blocked at phase 'transferred'.*no blocking check",
     ):
         compose_uk_verification_report(**green_certification_inputs)
 
