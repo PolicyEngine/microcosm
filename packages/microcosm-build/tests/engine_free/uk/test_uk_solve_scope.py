@@ -80,6 +80,8 @@ _GATE_ONLY_READERS = frozenset(
         "UK_TARGET_FIT_EXCLUSION_REGISTER_RESOURCE",
         "UK_LOCAL_TARGET_FIT_EXCLUSION_REGISTER_RESOURCE",
         "UK_INPUT_MASS_EXCLUSION_REGISTER_RESOURCE",
+        "UK_LOCAL_AREA_SUPPORT_EXCLUSION_REGISTER_RESOURCE",
+        "UK_SUPPORT_FLOOR_BOUND_FAMILIES_RESOURCE",
     }
 )
 
@@ -322,18 +324,17 @@ def _with_target_sets(text: str, tmp_path: Path) -> country_spec.ResolvedCountry
 def test_the_gate_only_set_is_the_gate_registers_in_lockstep():
     spec = country_spec.load_country_spec("uk")
     assert UK_GATE_ONLY_RESOURCES <= set(spec.resources)
-    area_support = (
-        inspect.signature(
-            weighted_integrity.load_uk_local_area_support_exclusion_register
-        )
-        .parameters["resource"]
-        .default
-    )
+    area_support_parameters = inspect.signature(
+        weighted_integrity.load_uk_local_area_support_exclusion_register
+    ).parameters
+    area_support = area_support_parameters["resource"].default
+    bound_families = area_support_parameters["bound_families_resource"].default
     assert UK_GATE_ONLY_RESOURCES == {
         weighted_integrity.UK_TARGET_FIT_EXCLUSION_REGISTER_RESOURCE,
         weighted_integrity.UK_LOCAL_TARGET_FIT_EXCLUSION_REGISTER_RESOURCE,
         weighted_integrity.UK_INPUT_MASS_EXCLUSION_REGISTER_RESOURCE,
         area_support,
+        bound_families,
     }
     named = {}
     for entry in spec.gates.gates:
@@ -347,8 +348,12 @@ def test_the_gate_only_set_is_the_gate_registers_in_lockstep():
     assert set(named) - UK_GATE_ONLY_RESOURCES == {
         "degenerate_reviewed_exclusions.json"
     }
-    assert UK_GATE_ONLY_RESOURCES <= set(named)
-    for resource in UK_GATE_ONLY_RESOURCES:
+    # The bound families' list is no entry's own parameter: the area-support
+    # loader reads it with the area list the area-support entry names
+    # (tracker task 7b · 10).
+    assert UK_GATE_ONLY_RESOURCES - {bound_families} <= set(named)
+    assert bound_families not in named
+    for resource in UK_GATE_ONLY_RESOURCES - {bound_families}:
         assert named[resource] == {"terminal"}, resource
 
 
