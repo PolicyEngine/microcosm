@@ -42,7 +42,7 @@ toward the pass rule. `survey_backcast.REGISTERED_PAIRS` holds these pairs.
 
 | Quantity | Metrics | Role |
 | --- | --- | --- |
-| Population total and six age-by-sex groups | count | the total is fitted under uniform growth. Under static aging each sums several fitted cells, so it is held out with `constituents_fitted` set: its error measures how the base frame's composition differs from the later year's. Whether these rows enter the score is for the registration review |
+| Population total and six age-by-sex groups | count | the total is fitted under uniform growth. Under static aging each sums several fitted cells, so it is held out with `constituents_fitted` set. Here each cell's input is measured on the same two survey frames as the actuals, so static aging's target for each cell is the later survey's own count: the group's error is the calibration's residual (static aging fits weights by gradient descent), not evidence of composition. In the synthetic test it is 7.1e-5 in log growth. Whether these rows enter the score is for the registration review |
 | Social Security payments, all types | amount | fitted by any method that factors Social Security to the later total; not evidence |
 | Retirement, disability, survivors and dependents | count, amount, average | **held out under every method: the test** |
 | Beneficiaries, all types | count | held out |

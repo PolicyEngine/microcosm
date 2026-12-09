@@ -21,7 +21,10 @@ module supplies the pieces the run needs:
 
 A method that reweights to the later year's cells fits each cell, but every
 registered age-by-sex group spans several cells, so its row is held out with
-``constituents_fitted`` set; the population total is targeted under uniform
+``constituents_fitted`` set. The cells' inputs are measured on the same two
+frames as the actuals, so static aging's target for each cell is the later
+frame's own count: the group's error is the calibration's residual, not
+evidence of composition. The population total is targeted under uniform
 growth. A method that factors Social Security to the later year's total fits
 that total, and the harness tags it ``targeted``. The Social Security rows by
 type are held out under every method: they are the test. Every type column
