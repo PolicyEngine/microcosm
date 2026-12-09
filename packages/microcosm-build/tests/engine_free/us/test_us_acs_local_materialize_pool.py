@@ -505,10 +505,11 @@ def test_a_run_held_for_free_memory_gives_the_serial_target_matrix(
 ) -> None:
     """With less free memory than one worker's planned peak (6 GiB for these
     three-household batches), the pool holds new chunks and worker starts
-    while a chunk runs, so the four chunks run one at a time. The target
-    matrix is still the serial run's, the pool's record holds the hold's
-    figures, and a line naming the engine pass is printed when the hold starts
-    and one when it ends."""
+    while a chunk runs, so the four chunks run one at a time: the first worker
+    runs chunks 1 and 2, and its replacement chunks 3 and 4. The target matrix
+    is still the serial run's, the pool's record holds the hold's figures, and
+    a line naming the engine pass is printed when the hold starts and one when
+    it ends."""
 
     from microcosm.build import worker_pool as worker_pool_module
 
@@ -525,7 +526,13 @@ def test_a_run_held_for_free_memory_gives_the_serial_target_matrix(
     )
     pool = held.workers["pool"]
     assert pool["units_completed"] == len(_CHUNK_SIZES)
-    assert pool["max_live_workers"] == 1
+    # The first worker may still be exiting after its second chunk when its
+    # replacement starts, so two processes can be alive at once, but neither
+    # runs a chunk while the other does.
+    assert pool["worker_starts"] == 2
+    assert pool["max_live_workers"] <= 2
+    worker_pids = [stat["worker_pid"] for stat in held.chunk_stats]
+    assert worker_pids[0] == worker_pids[1] != worker_pids[2] == worker_pids[3]
     assert {
         name: pool[name]
         for name in ("holds", "units_sent_while_held", "lowest_free_memory_bytes")

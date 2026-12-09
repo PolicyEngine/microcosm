@@ -12,7 +12,10 @@ worker processes of the shared pool (:mod:`microcosm.build.worker_pool`):
   state parents, and returns the chunk's nonzero matrix entries and check
   counts (:class:`LocalMaterializeChunkResult`);
 - the tool adds the results in chunk order, as a serial run adds its chunks,
-  so the target matrix is the serial run's, byte for byte.
+  so the target matrix is the serial run's, byte for byte;
+- new chunks and worker starts wait while the machine's free memory, less
+  what busy workers may still grow by to reach one worker's planned peak, is
+  below that peak (tracker task 2.6 · 3), as in the build's other pools.
 
 The types and the worker entry points live here, in an importable package, so
 a spawned worker can unpickle them and find them however the tool was loaded;
@@ -154,7 +157,10 @@ class LocalMaterializeWorkerPlan:
         so it does not check the lock file again when it imports the release
         tools; without one (no check ran here) each worker checks it itself.
         Workers inherit this process's environment, thread variables included,
-        so each engine runs with the thread counts a serial run uses.
+        so each engine runs with the thread counts a serial run uses. New chunks
+        and worker starts wait while this machine's free memory, less what busy
+        workers may still grow by to reach one worker's planned peak each, is
+        below that peak (``planned_worker_peak_bytes``).
 
         Raises:
             ValueError: When the plan is serial or ``chunks`` is below one.
@@ -173,6 +179,10 @@ class LocalMaterializeWorkerPlan:
             memory_cap_bytes=self.memory_cap_bytes,
             max_units_per_worker=self.max_units_per_worker,
             worker_environment=environment or None,
+            # New chunks and worker starts wait while free memory, less what
+            # busy workers may still grow by, is below one worker's planned
+            # peak (tracker task 2.6 · 3, Anthony's answer of 10 December).
+            planned_worker_peak_bytes=self.worker_peak_bytes,
         )
 
     def record(self) -> dict[str, object]:
@@ -216,7 +226,10 @@ class LocalMaterializeWorkerPlan:
             f"{against} the budget of {_gib(budget.memory_budget_bytes)} "
             f"({budget.memory_budget.describe()}). Each worker is capped at "
             f"{_gib(self.memory_cap_bytes)} and replaced after "
-            f"{self.max_units_per_worker} chunks."
+            f"{self.max_units_per_worker} chunks. New chunks and worker starts "
+            "wait while this machine's free memory, less what busy workers may "
+            f"still grow by to reach {_gib(self.worker_peak_bytes)} each, is "
+            f"below {_gib(self.worker_peak_bytes)}."
         )
 
 
@@ -264,6 +277,9 @@ def plan_local_materialize_workers(
     - Each worker is capped at ``max(W, (budget - 6 GiB) / workers)`` of
       memory footprint and replaced after two chunks; it inherits this
       process's thread variables.
+    - New chunks and worker starts wait while this machine's free memory,
+      less what busy workers may still grow by to reach W each, is below W
+      (the pool's ``planned_worker_peak_bytes``, tracker task 2.6 · 3).
 
     ``total_memory_bytes`` and ``usable_cores`` replace the machine's readings,
     for tests.
