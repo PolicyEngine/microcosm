@@ -84,7 +84,11 @@ Adam year's can miss the cells by more and sit below them); every
 unsupported cell (:attr:`YearProjection.skipped_cells`); and its
 zero-source cells. The KL bound comes from unbounded person-level raking
 under either method, so :mod:`microcosm.calibrate.raking` runs on the Adam
-path too, without changing its weights.
+path too, without changing its weights. The distances, effective sample
+sizes and bounds are computed with the weights scaled by a power of two,
+which changes none of them in exact arithmetic; a value float64 still cannot
+hold is ``None`` with its reason, not a 0, ``inf`` or ``NaN`` that over- or
+underflow made.
 
 A :class:`NestedMargin` adds cells that refine the demographic cells
 (marital status within age band and sex, say); its targets are scaled to
@@ -159,7 +163,7 @@ from __future__ import annotations
 import math
 import os
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from itertools import product
 from pathlib import Path
 from types import MappingProxyType
@@ -167,7 +171,7 @@ from typing import IO
 
 import numpy as np
 import pandas as pd
-from scipy import sparse
+from scipy import sparse, special
 
 from microcosm.calibrate.raking import (
     DEFAULT_MARGIN_TOLERANCE,
@@ -175,7 +179,6 @@ from microcosm.calibrate.raking import (
     RakingError,
     RakingInfeasibleError,
     bounded_raking,
-    kl_distance,
 )
 from microcosm.calibrate.solve import (
     _DEFAULT_TARGET_LOSS_CAP,
@@ -520,9 +523,19 @@ class WeightShift:
     Every statistic compares the year's weights with the base-year weights
     over records whose base weight is positive.
 
+    The distances and effective sample sizes are computed with the weights
+    scaled by a power of two (:func:`_distances`,
+    :func:`_effective_sample_size`), which changes none of them in exact
+    arithmetic and keeps their squares and sums in float64's range. A value
+    float64 still cannot hold is ``None``, with the reason in
+    :attr:`unavailable`, not a 0, ``inf`` or ``NaN`` that over- or underflow
+    made.
+
     Attributes:
         kl_distance: ``sum(w log(w / d) - w + d) / sum(d)``, the distance
-            raking minimizes (:func:`~microcosm.calibrate.raking.kl_distance`).
+            raking minimizes (:func:`~microcosm.calibrate.raking.kl_distance`),
+            with the terms near ratio one summed by a series (see
+            :func:`_kl`).
         chi_square_distance: ``sum((w - d) ** 2 / d) / sum(d)``
             (:func:`~microcosm.calibrate.chi_square_distance`).
         min_ratio, max_ratio: The smallest and largest ``w / d``.
@@ -536,26 +549,47 @@ class WeightShift:
         max_margin_error: The largest ``|achieved - target| / target`` over
             the fitted cells with a positive base-year weighted count and a
             positive target, or ``None`` when no fit was given.
+        unavailable: Why each ``None`` distance or effective sample size is
+            withheld, keyed by its name (``effective_sample_size_ratio``
+            included). Held as a read-only copy of the mapping given;
+            :meth:`to_dict` writes it as a plain ``dict``, and
+            ``dataclasses.asdict`` cannot convert the record (use
+            :meth:`to_dict`).
     """
 
-    kl_distance: float
-    chi_square_distance: float
+    kl_distance: float | None
+    chi_square_distance: float | None
     min_ratio: float
     max_ratio: float
-    effective_sample_size: float
-    base_effective_sample_size: float
+    effective_sample_size: float | None
+    base_effective_sample_size: float | None
     share_changed: float
     max_margin_error: float | None
     p1_ratio: float
     median_ratio: float
     p99_ratio: float
+    unavailable: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+
+    def __post_init__(self) -> None:
+        # A copy, so a caller's later change to its own dict cannot reach in.
+        object.__setattr__(
+            self, "unavailable", MappingProxyType(dict(self.unavailable))
+        )
+
+    def __reduce__(self) -> tuple[object, tuple[object, ...]]:
+        # A mappingproxy cannot be pickled or deep-copied; rebuild from a dict.
+        values = [getattr(self, item.name) for item in fields(self)]
+        return (type(self), (*values[:-1], dict(self.unavailable)))
 
     @property
-    def effective_sample_size_ratio(self) -> float:
-        """The year's Kish effective sample size over the base year's."""
+    def effective_sample_size_ratio(self) -> float | None:
+        """The year's Kish effective sample size over the base year's, or
+        ``None`` when either is withheld or the base year's is 0."""
+        if self.effective_sample_size is None or not self.base_effective_sample_size:
+            return None
         return self.effective_sample_size / self.base_effective_sample_size
 
-    def to_dict(self) -> dict[str, float | None]:
+    def to_dict(self) -> dict[str, object]:
         return {
             "kl_distance": self.kl_distance,
             "chi_square_distance": self.chi_square_distance,
@@ -569,6 +603,7 @@ class WeightShift:
             "effective_sample_size_ratio": self.effective_sample_size_ratio,
             "share_changed": self.share_changed,
             "max_margin_error": self.max_margin_error,
+            "unavailable": dict(self.unavailable),
         }
 
 
@@ -585,6 +620,10 @@ def weight_shift(
         fits: Cell fits with ``base``, ``target`` and ``achieved`` columns
             (:attr:`YearProjection.demographic_fit` and
             :attr:`YearProjection.nested_fit`), for the margin error.
+
+    Raises:
+        ValueError: If the weights are misaligned, any weight is negative or
+            not finite, no base weight is positive, or a fit lacks a column.
     """
     base = np.asarray(base_weights, dtype=np.float64)
     year = np.asarray(weights, dtype=np.float64)
@@ -592,6 +631,9 @@ def weight_shift(
         raise ValueError(
             f"weights shape {year.shape} must match base shape {base.shape}."
         )
+    for label, values in (("base_weights", base), ("weights", year)):
+        if not np.isfinite(values).all() or (values < 0.0).any():
+            raise ValueError(f"weight_shift requires finite, non-negative {label}.")
     supported = base > 0.0
     if not supported.any():
         raise ValueError("weight_shift needs a positive base weight.")
@@ -606,19 +648,227 @@ def weight_shift(
             target = fit.loc[rows, "target"].to_numpy(dtype=np.float64)
             achieved = fit.loc[rows, "achieved"].to_numpy(dtype=np.float64)
             errors.append(float(np.max(np.abs(achieved - target) / target)))
+    kl, chi, unavailable = _distances(year, base)
+    year_ess, year_reason = _effective_sample_size(year)
+    base_ess, base_reason = _effective_sample_size(base)
+    for name, reason in (
+        ("effective_sample_size", year_reason),
+        ("base_effective_sample_size", base_reason),
+    ):
+        if reason is not None:
+            unavailable[name] = reason
+    if year_ess is None or not base_ess:
+        unavailable["effective_sample_size_ratio"] = (
+            "an effective sample size it divides is withheld"
+        )
     return WeightShift(
-        kl_distance=kl_distance(year, base),
-        chi_square_distance=chi_square_distance(year, base),
+        kl_distance=kl,
+        chi_square_distance=chi,
         min_ratio=float(ratio.min()),
         max_ratio=float(ratio.max()),
-        effective_sample_size=effective_sample_size(year),
-        base_effective_sample_size=effective_sample_size(base),
+        effective_sample_size=year_ess,
+        base_effective_sample_size=base_ess,
         share_changed=float(np.mean(np.abs(ratio - 1.0) > CHANGED_RATIO)),
         max_margin_error=max(errors) if errors else None,
         p1_ratio=float(np.quantile(ratio, 0.01)),
         median_ratio=float(np.quantile(ratio, 0.5)),
         p99_ratio=float(np.quantile(ratio, 0.99)),
+        unavailable=unavailable,
     )
+
+
+def _sum_exponent(values: np.ndarray) -> int:
+    """``E`` with ``sum(ldexp(values, E))`` in ``[0.5, 1)``.
+
+    For finite, non-negative ``values`` with a positive sum. ``E`` is found
+    from the largest value first, so a sum that overflows float64 still
+    scales. When scaling by the largest value's power of two is exact, as it
+    is for any weights a frame holds, ``E`` is ``-frexp(sum(values))[1]``:
+    the sum of the exactly scaled values is the scaled sum.
+    """
+    first = -math.frexp(float(np.max(values)))[1]
+    with np.errstate(under="ignore"):
+        total = float(np.ldexp(values, first).sum())
+    return first - math.frexp(total)[1]
+
+
+def _distances(
+    weights: np.ndarray, anchor: np.ndarray
+) -> tuple[float | None, float | None, dict[str, str]]:
+    """The KL and chi-square distances of ``weights`` from ``anchor``.
+
+    ``weights`` and ``anchor`` are aligned, finite and non-negative, and
+    ``anchor`` has a positive sum. Both distances are ``sum_i d_i G(w_i /
+    d_i) / sum(d)``, unchanged when ``w`` and ``d`` are scaled by one factor,
+    so both are first scaled by the power of two that brings ``sum(d)`` into
+    ``[0.5, 1)`` (:func:`_sum_exponent`, as :func:`_dual_bound` scales). That
+    scaling is exact unless a value overflows or falls below float64's
+    normal range, so on any weights a frame holds the chi-square distance is
+    the one :func:`~microcosm.calibrate.chi_square_distance` gives unscaled,
+    bit for bit, and it keeps every square and sum away from overflow and
+    from the subnormals (base weights of a few times ``2 ** -1074``, or near
+    ``1e308``). The KL distance is :func:`_kl`'s.
+
+    A distance is ``None``, with the reason keyed by its name in the
+    returned mapping, when: a record with a zero base weight has a positive
+    weight (the distance is infinite by definition); a scaled weight
+    overflows (a weight above about ``2 ** 1023`` times ``sum(d)``, which
+    puts both distances above float64's range too); a weight falls below
+    float64's normal range when scaled (the weights span more than one power
+    of two can hold, so the scaling would round); a weight differs from its
+    base weight by less than ``2 ** -511`` once scaled, so the difference's
+    square falls below the normal range (chi-square, and KL when that weight
+    is positive: a zero weight's KL term is its base weight exactly); or the
+    computation is still not finite.
+
+    Raises:
+        ValueError: If the vectors are misaligned, any value is negative or
+            not finite, or ``anchor`` has no positive value.
+    """
+    if weights.shape != anchor.shape:
+        raise ValueError(
+            f"weights shape {weights.shape} must match anchor shape {anchor.shape}."
+        )
+    for label, values in (("weights", weights), ("anchor", anchor)):
+        if not np.isfinite(values).all() or (values < 0.0).any():
+            raise ValueError(f"The distances require finite, non-negative {label}.")
+    if not (anchor > 0.0).any():
+        raise ValueError("The distances require a positive anchor weight.")
+    names = ("kl_distance", "chi_square_distance")
+    if (weights[anchor <= 0.0] > 0.0).any():
+        reason = (
+            "infinite: a record with a zero base weight has a positive weight, "
+            "which no rescaling of a zero reaches"
+        )
+        return None, None, dict.fromkeys(names, reason)
+    exponent = _sum_exponent(anchor)
+    with np.errstate(over="ignore", under="ignore"):
+        scaled_anchor = np.ldexp(anchor, exponent)
+        scaled = np.ldexp(weights, exponent)
+        if not np.isfinite(scaled).all():
+            reason = (
+                "not finite in float64: a weight is more than about 2 ** 1023 "
+                "times the base weights' total, so the distance is too"
+            )
+            return None, None, dict.fromkeys(names, reason)
+        exact = np.array_equal(np.ldexp(scaled, -exponent), weights) and np.array_equal(
+            np.ldexp(scaled_anchor, -exponent), anchor
+        )
+        if not exact:
+            reason = (
+                "withheld: scaled so the base weights sum to about 1, a weight "
+                "falls below float64's normal range and would round (the "
+                "weights span more than one power of two can hold)"
+            )
+            return None, None, dict.fromkeys(names, reason)
+        # Scaled exactly, a nonzero w - d below 2 ** -511 still squares below
+        # the normal range (to 0 below 2 ** -537), so chi-square's term
+        # (w - d) ** 2 / d loses its digits, however large it is once divided
+        # by a small d; a positive w's KL term, built from the same small
+        # numbers, can too. Both need w and d under about 2 ** -458.
+        residual = scaled - scaled_anchor
+        lost = (residual != 0.0) & (np.abs(residual) < _SQUARE_FLOOR)
+        values = {
+            "kl_distance": _kl(scaled, scaled_anchor),
+            "chi_square_distance": chi_square_distance(scaled, scaled_anchor),
+        }
+    unavailable: dict[str, str] = {}
+    lost_reason = (
+        "withheld: scaled so the base weights sum to about 1, a {weight} "
+        "differs from its base weight by less than 2 ** -511, so {term} falls "
+        "below float64's normal range and loses its digits (the weights span "
+        "more than float64's squares can hold)"
+    )
+    if lost.any():
+        values["chi_square_distance"] = None
+        unavailable["chi_square_distance"] = lost_reason.format(
+            weight="weight", term="that difference's square"
+        )
+    # A zero weight's KL term is its base weight, exactly: nothing is lost.
+    if (lost & (scaled > 0.0)).any():
+        values["kl_distance"] = None
+        unavailable["kl_distance"] = lost_reason.format(
+            weight="positive weight", term="the KL term's product"
+        )
+    for name in names:
+        if values[name] is not None and not math.isfinite(values[name]):
+            values[name] = None
+            unavailable[name] = (
+                "not finite in float64: the computation overflows even with "
+                "the weights rescaled"
+            )
+    return values["kl_distance"], values["chi_square_distance"], unavailable
+
+
+#: The Taylor coefficients of ``h(u) / u ** 2`` at ``u = 0``, where ``h(u) =
+#: (1 + u) log(1 + u) - u`` is the KL term per unit of base weight at ratio
+#: ``1 + u``: ``(-1) ** j / ((j + 1) (j + 2))``. 48 terms leave a truncation
+#: below ``2 ** -57`` of ``h / u ** 2`` for ``|u| <= 1 / 2`` (at ``u = -1 / 2``,
+#: where every term has one sign: ``2 ** -47 / 2450`` against ``0.61``).
+_KL_SERIES = tuple((-1.0) ** j / ((j + 1) * (j + 2)) for j in range(48))
+#: Terms with ``|w / d - 1|`` at most this take :data:`_KL_SERIES`.
+_KL_SERIES_RADIUS = 0.5
+#: The smallest value whose square is a normal float64, ``sqrt(2 ** -1022)``:
+#: a smaller nonzero difference ``w - d`` squares into the subnormals, where
+#: rounding is absolute, not relative (:func:`_distances`).
+_SQUARE_FLOOR = 2.0**-511
+
+
+def _kl(weights: np.ndarray, anchor: np.ndarray) -> float:
+    """``sum(w log(w / d) - w + d) / sum(d)`` over records with ``d > 0``.
+
+    The direct form, :func:`~microcosm.calibrate.raking.kl_distance`'s,
+    cancels near ratio one: ``w log(w / d)`` and ``w - d`` both come to
+    about ``d u`` (``u = w / d - 1``), and their difference, ``d u ** 2 /
+    2``, keeps an absolute rounding error of about ``eps d``: a relative
+    error near ``2 eps / u ** 2``, so a year whose weights barely moved can
+    come out negative or below its person-level bound. A term with ``|u| <=
+    1 / 2`` is computed instead as ``(w - d) u P(u)``, ``P`` the series
+    :data:`_KL_SERIES` by Horner's rule: there ``w - d`` is exact (Sterbenz)
+    and ``u = (w - d) / d`` rounds once, so the term is good to a few units
+    in the last place. Other terms keep the direct form, whose relative
+    error there is under about ``15 eps`` (largest near ``u = 1 / 2``), and
+    are the direct form's bit for bit. Callers check the inputs (finite,
+    non-negative, aligned, a positive ``sum(d)``, no positive ``w`` where
+    ``d`` is 0) and rescale them.
+    """
+    supported = anchor > 0.0
+    w, d = weights[supported], anchor[supported]
+    terms = special.xlogy(w, w / d) - w + d
+    residual = w - d
+    ratio = residual / d
+    near = np.abs(ratio) <= _KL_SERIES_RADIUS
+    if near.any():
+        u = ratio[near]
+        series = np.full_like(u, _KL_SERIES[-1])
+        for coefficient in reversed(_KL_SERIES[:-1]):
+            series = series * u + coefficient
+        terms[near] = residual[near] * u * series
+    return float(np.sum(terms) / float(anchor.sum()))
+
+
+def _effective_sample_size(values: np.ndarray) -> tuple[float | None, str | None]:
+    """Kish's effective sample size of ``values``, or ``None`` and why.
+
+    The effective sample size depends on one vector and is unchanged when it
+    is scaled, so ``values`` take their own power of two
+    (:func:`_sum_exponent`): their sum comes into ``[0.5, 1)``, so neither
+    the squared sum nor the sum of squares overflows, and the sum of squares
+    is at least the largest value's square, which stays normal. The scaling
+    is exact on any weights a frame holds, so the value is
+    :func:`~microcosm.calibrate.effective_sample_size`'s unscaled one, bit
+    for bit. An all-zero vector has size 0, as there.
+    """
+    if not (values > 0.0).any():
+        return effective_sample_size(values), None
+    with np.errstate(under="ignore"):
+        size = effective_sample_size(np.ldexp(values, _sum_exponent(values)))
+    if not (math.isfinite(size) and size > 0.0):
+        return None, (
+            f"not finite and positive in float64 ({size!r}) even with the "
+            "weights rescaled"
+        )
+    return size, None
 
 
 @dataclass(frozen=True)
@@ -687,11 +937,16 @@ class PersonDistance:
     multipliers from linear calibration (see :func:`_dual_bound`).
 
     Attributes:
-        kl_distance, chi_square_distance: The year's weights.
+        kl_distance, chi_square_distance: The year's weights, computed as
+            :class:`WeightShift`'s are (scaled by a power of two), or
+            ``None`` when float64 cannot hold them.
         kl_lower_bound, chi_square_lower_bound: The bounds, or ``None`` when
             unavailable: the year targets no cell, person-level raking fails
-            (KL; infeasible or stopped short), the linear-calibration normal
-            equations have no solution (chi-square), the bound is not finite
+            (KL; infeasible or stopped short), a cell with a positive target
+            is held only by persons with a zero base weight (chi-square;
+            proven infeasible, since no weights at a finite distance meet
+            it), no finite linear-calibration multiplier is found
+            (chi-square; numerically unavailable), the bound is not finite
             in float64, or (KL only) a cell's target is zero, since KL
             weights stay positive.
         bound_tolerance: ``tau``, the relative cell error the bounds allow.
@@ -700,6 +955,8 @@ class PersonDistance:
             ``"chi_square_lower_bound"``). Held as a read-only copy of the
             mapping given, so the frozen record holds no mutable state;
             :meth:`to_dict` writes it as a plain ``dict``.
+        unavailable_distances: Why each ``None`` distance is withheld, keyed
+            by its attribute name, held and written the same way.
 
     ``dataclasses.asdict`` cannot convert a ``PersonDistance``, or a
     :class:`YearProjection` holding one: it deep-copies
@@ -708,20 +965,22 @@ class PersonDistance:
     ``copy.deepcopy`` of the record itself work.
     """
 
-    kl_distance: float
-    chi_square_distance: float
+    kl_distance: float | None
+    chi_square_distance: float | None
     kl_lower_bound: float | None
     chi_square_lower_bound: float | None
     bound_tolerance: float
     unavailable_bounds: Mapping[str, str] = field(
         default_factory=lambda: MappingProxyType({})
     )
+    unavailable_distances: Mapping[str, str] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
 
     def __post_init__(self) -> None:
-        # A copy, so a caller's later change to its own dict cannot reach in.
-        object.__setattr__(
-            self, "unavailable_bounds", MappingProxyType(dict(self.unavailable_bounds))
-        )
+        # Copies, so a caller's later change to its own dict cannot reach in.
+        for name in ("unavailable_bounds", "unavailable_distances"):
+            object.__setattr__(self, name, MappingProxyType(dict(getattr(self, name))))
 
     def __reduce__(self) -> tuple[object, tuple[object, ...]]:
         # A mappingproxy cannot be pickled or deep-copied; rebuild from a dict.
@@ -734,6 +993,7 @@ class PersonDistance:
                 self.chi_square_lower_bound,
                 self.bound_tolerance,
                 dict(self.unavailable_bounds),
+                dict(self.unavailable_distances),
             ),
         )
 
@@ -745,6 +1005,7 @@ class PersonDistance:
             "chi_square_lower_bound": self.chi_square_lower_bound,
             "bound_tolerance": self.bound_tolerance,
             "unavailable_bounds": dict(self.unavailable_bounds),
+            "unavailable_distances": dict(self.unavailable_distances),
         }
 
 
@@ -1874,14 +2135,17 @@ def _person_distance(
 
     ``tolerance`` is the relative cell error the bounds allow (see
     :func:`_dual_bound`). A bound that cannot be had is ``None``, with the
-    reason in :attr:`PersonDistance.unavailable_bounds`: the bounds are a
-    receipt, so they never refuse a year that met its cells.
+    reason in :attr:`PersonDistance.unavailable_bounds`, and a distance
+    float64 cannot hold is ``None``, with the reason in
+    :attr:`PersonDistance.unavailable_distances`: they are a receipt, so they
+    never refuse a year that met its cells.
     """
+    kl, chi, unavailable_distances = _distances(weights, base_weights)
     values = np.array([target.value for target in problem.targets], dtype=np.float64)
     if values.size == 0:
         return PersonDistance(
-            kl_distance=kl_distance(weights, base_weights),
-            chi_square_distance=chi_square_distance(weights, base_weights),
+            kl_distance=kl,
+            chi_square_distance=chi,
             kl_lower_bound=None,
             chi_square_lower_bound=None,
             bound_tolerance=tolerance,
@@ -1889,6 +2153,7 @@ def _person_distance(
                 "kl_lower_bound": "the year targets no cell",
                 "chi_square_lower_bound": "the year targets no cell",
             },
+            unavailable_distances=unavailable_distances,
         )
     unavailable: dict[str, str] = {}
     overflow = (
@@ -1932,37 +2197,131 @@ def _person_distance(
             )
             if kl_bound is None:
                 unavailable["kl_lower_bound"] = overflow
-    # Linear calibration: r = 1 + x' mu minimizes sum d (r - 1)^2 subject to
-    # X'(d r) = T, so (X' D X) mu = T - X' d; lstsq handles nested redundancy.
-    # The chi-square dual's multipliers are nu = 2 mu (see _dual_bound).
-    gram = (matrix.T @ matrix.multiply(base_weights[:, None])).toarray()
-    gap = values - matrix.T @ base_weights
-    mu, *_ = np.linalg.lstsq(gram, gap, rcond=None)
     chi_bound: float | None = None
-    if not np.allclose(gram @ mu, gap, rtol=1e-8, atol=1e-8 * np.abs(values).max()):
+    # A cell with a positive target that only zero-base persons hold: any
+    # weights within tau < 1 of it give one of them a positive weight, at an
+    # infinite distance, so no weights at a finite distance meet the cells.
+    held = matrix.T @ (base_weights > 0.0).astype(np.float64)
+    unheld = np.flatnonzero((held == 0.0) & (values > 0.0))
+    if unheld.size and tolerance < 1.0:
+        named = ", ".join(problem.targets[index].name for index in unheld[:10])
         unavailable["chi_square_lower_bound"] = (
-            "the linear-calibration normal equations have no solution: no "
-            "person-level weights meet the cells"
+            f"{year}: proven infeasible: only persons with a zero base weight "
+            f"hold {named}, whose target is positive, so no weights at a "
+            "finite distance from the base meet the cells"
         )
     else:
-        chi_bound = _dual_bound(
-            matrix,
-            2.0 * mu,
-            values,
-            base_weights,
-            distance=_CHI_SQUARE,
-            tolerance=tolerance,
-        )
-        if chi_bound is None:
+        # Linear calibration: r = 1 + x' mu minimizes sum d (r - 1)^2
+        # subject to X'(d r) = T, so (X' D X) mu = T - X' d; lstsq handles
+        # nested redundancy. The chi-square dual's multipliers are nu = 2 mu
+        # (see _dual_bound). mu is unchanged when d and T are scaled by one
+        # factor, so both are scaled first, by _dual_bound's power of two:
+        # each Gram entry, a sum of base weights over persons in two cells,
+        # is then under 1, never infinite. On weights a frame holds the
+        # scaling is exact, so the scaled system is the unscaled one times
+        # 2 ** E, entry for entry.
+        exponent = _sum_exponent(base_weights)
+        with np.errstate(over="ignore", under="ignore"):
+            scaled_base = np.ldexp(base_weights, exponent)
+            scaled_values = np.ldexp(values, exponent)
+        if not np.isfinite(scaled_values).all():
             unavailable["chi_square_lower_bound"] = overflow
+        else:
+            gram = (matrix.T @ matrix.multiply(scaled_base[:, None])).toarray()
+            gap = scaled_values - matrix.T @ scaled_base
+            candidates = _chi_square_multipliers(
+                gram, gap, atol=1e-8 * np.abs(scaled_values).max()
+            )
+            # Every finite multiplier gives a valid bound (weak duality); one
+            # that misses the normal equations gives a weaker one.
+            bounds = [
+                bound
+                for mu in candidates
+                if (
+                    bound := _dual_bound(
+                        matrix,
+                        2.0 * mu,
+                        values,
+                        base_weights,
+                        distance=_CHI_SQUARE,
+                        tolerance=tolerance,
+                    )
+                )
+                is not None
+            ]
+            if bounds:
+                chi_bound = max(bounds)
+            elif candidates:
+                unavailable["chi_square_lower_bound"] = overflow
+            else:
+                unavailable["chi_square_lower_bound"] = (
+                    f"{year}: numerically unavailable: no finite "
+                    "linear-calibration multiplier was found in float64 (this "
+                    "does not show that no weights meet the cells)"
+                )
     return PersonDistance(
-        kl_distance=kl_distance(weights, base_weights),
-        chi_square_distance=chi_square_distance(weights, base_weights),
+        kl_distance=kl,
+        chi_square_distance=chi,
         kl_lower_bound=kl_bound,
         chi_square_lower_bound=chi_bound,
         bound_tolerance=tolerance,
         unavailable_bounds=unavailable,
+        unavailable_distances=unavailable_distances,
     )
+
+
+def _chi_square_multipliers(
+    gram: np.ndarray, gap: np.ndarray, *, atol: float
+) -> list[np.ndarray]:
+    """Linear-calibration multipliers ``mu`` for ``gram mu = gap``.
+
+    The plain least-squares solve truncates the singular values below
+    ``eps`` times the largest, so a cell whose base total is that much
+    smaller than another's can lose its multiplier: with a Gram matrix
+    ``diag(1e12, 1e-6)`` and gap ``(0, 1e6)`` it returns ``(0, 0)``, not
+    ``(0, 1e12)``. When the plain solve misses the normal equations
+    (relative ``1e-8``, absolute ``atol``), the system is solved again with
+    the Gram matrix scaled to a unit diagonal (Jacobi), which measures each
+    cell against its own base total.
+
+    Returns the plain solution alone when it meets the normal equations, as
+    the bound always took it; otherwise the scaled solution alone when it
+    does; otherwise every finite candidate, each of which still gives a valid
+    (weaker) dual bound. A system that is not finite (never handed to
+    LAPACK, which reports one on stderr), a solve that raises and a
+    non-finite multiplier each yield no candidate, so the list can be empty;
+    nothing here raises or warns.
+    """
+
+    def solve(matrix: np.ndarray, rhs: np.ndarray) -> np.ndarray | None:
+        if not (np.isfinite(matrix).all() and np.isfinite(rhs).all()):
+            return None
+        try:
+            with np.errstate(all="ignore"):
+                solution, *_ = np.linalg.lstsq(matrix, rhs, rcond=None)
+        except (np.linalg.LinAlgError, ValueError):
+            return None
+        return solution if np.isfinite(solution).all() else None
+
+    def meets(mu: np.ndarray) -> bool:
+        with np.errstate(all="ignore"):
+            return bool(np.allclose(gram @ mu, gap, rtol=1e-8, atol=atol))
+
+    plain = solve(gram, gap)
+    if plain is not None and meets(plain):
+        return [plain]
+    diagonal = np.diag(gram).copy()
+    scale = np.ones_like(diagonal)
+    positive = np.isfinite(diagonal) & (diagonal > 0.0)
+    scale[positive] = 1.0 / np.sqrt(diagonal[positive])
+    with np.errstate(all="ignore"):
+        unit = solve(gram * scale[:, None] * scale[None, :], gap * scale)
+        jacobi = None if unit is None else scale * unit
+    if jacobi is not None and not np.isfinite(jacobi).all():
+        jacobi = None
+    if jacobi is not None and meets(jacobi):
+        return [jacobi]
+    return [mu for mu in (plain, jacobi) if mu is not None]
 
 
 #: The person-level distances :func:`_dual_bound` bounds.
@@ -2016,11 +2375,14 @@ def _dual_bound(
     ``g`` and ``sum(d)`` are both 1-homogeneous in ``(d, t)`` jointly, so the
     bound ``g / sum(d)`` is unchanged when ``d`` and ``t`` are scaled by one
     factor. Both are first scaled by the power of two ``2 ** -E`` that brings
-    ``sum(d)`` into ``[0.5, 1)`` (within a factor of two of ``1 / sum(d)``),
+    ``sum(d)`` into ``[0.5, 1)`` (within a factor of two of ``1 / sum(d)``;
+    :func:`_sum_exponent`, which also scales a ``sum(d)`` that overflows),
     through ``ldexp``, which is exact for every scaled value in float64's
     normal range. That keeps the sums away from overflow (a base near
     ``1e308`` with a larger target) and from the subnormals (a base of a few
     times ``2 ** -1074``), where rounding is no longer relative.
+    :func:`_person_distance` scales the chi-square normal equations by the
+    same power of two.
 
     Computing ``g`` in float64 rounds. The value returned is ``g`` less twice
     a bound on that rounding error, divided by the scaled ``sum(d)`` as both
@@ -2043,8 +2405,9 @@ def _dual_bound(
     positive = base_weights > 0.0
     rows = matrix[positive]
     # The scaling goes through ldexp: 2 ** -E itself overflows when sum(d) is
-    # subnormal.
-    exponent = -math.frexp(float(base_weights.sum()))[1]
+    # subnormal. E comes from the largest d first, so a sum(d) that
+    # overflows to inf still scales.
+    exponent = _sum_exponent(base_weights)
     with np.errstate(over="ignore", under="ignore", invalid="ignore"):
         base = np.ldexp(base_weights[positive], exponent)
         scaled = np.ldexp(np.asarray(targets, dtype=np.float64), exponent)

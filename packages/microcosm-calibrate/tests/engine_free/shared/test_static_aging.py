@@ -64,6 +64,12 @@ from microcosm.frame import EntitySchema, Frame, WeightKind, Weights
 BASE_YEAR = 2024
 SCHEMA = EntitySchema(group_entities=("household",))
 AGE_TOP = 85
+#: How far the receipts' KL distance may sit from raking's direct form
+#: (:func:`kl_distance`): the direct form's terms near ratio one keep an
+#: absolute rounding error of a few eps per unit of weight, which the
+#: receipts' series removes; 45 eps leaves room for weights summing to ten
+#: times the base.
+_KL_ROUNDING = 1e-14
 
 
 def _frame(n_households: int = 240, seed: int = 7) -> Frame:
@@ -878,7 +884,12 @@ def test_each_year_starts_from_the_base_weights(method) -> None:
     assert np.array_equal(weights, alone.year(2026).weights.values)
     base = frame.weights_for("household").values
     shift = both.year(2026).shift
-    assert shift.kl_distance == pytest.approx(kl_distance(weights, base), rel=1e-12)
+    # The receipt sums terms near ratio one by a series; raking's direct form
+    # differs from it there by its own rounding, about eps per unit of base
+    # weight (_KL_ROUNDING).
+    assert shift.kl_distance == pytest.approx(
+        kl_distance(weights, base), rel=1e-12, abs=_KL_ROUNDING
+    )
     assert shift.max_ratio == pytest.approx((weights / base).max(), rel=1e-12)
 
 
@@ -1025,7 +1036,10 @@ def test_weight_shift_statistics() -> None:
         "effective_sample_size_ratio",
         "share_changed",
         "max_margin_error",
+        "unavailable",
     }
+    assert shift.unavailable == {}
+    assert shift.to_dict()["unavailable"] == {}
     assert weight_shift(base, weights).max_margin_error is None
     with pytest.raises(ValueError, match="shape"):
         weight_shift(base, weights[:2])
@@ -1033,6 +1047,238 @@ def test_weight_shift_statistics() -> None:
         weight_shift(base, weights, [fit.drop(columns=["base"])])
     with pytest.raises(ValueError, match="positive base weight"):
         weight_shift(np.zeros(2), np.ones(2))
+    for bad in (np.nan, np.inf, -1.0):
+        with pytest.raises(ValueError, match="finite, non-negative weights"):
+            weight_shift(base, np.array([1.0, bad, 2.0, 0.0]))
+        with pytest.raises(ValueError, match="finite, non-negative base_weights"):
+            weight_shift(np.array([1.0, bad, 4.0, 0.0]), weights)
+
+
+def _exact_shift(base: list[float], year: list[float]) -> dict[str, float]:
+    """The weight shift's distances and sizes, from the floats' exact values.
+
+    Each ``d_i / sum(d)``, ``w_i / d_i`` and Kish ratio is formed in exact
+    rational arithmetic and rounded once, so the reference holds at any
+    float64 scale; only the KL term's logarithm is a float64 one."""
+    d, w = [Fraction(x) for x in base], [Fraction(x) for x in year]
+    total = sum(d)
+    chi = sum((wi - di) ** 2 / di for wi, di in zip(w, d, strict=True)) / total
+    kl = 0.0
+    for wi, di in zip(w, d, strict=True):
+        g = wi / di
+        kl += float(di / total) * (
+            float(g) * math.log(g) - float(g) + 1.0 if g else 1.0
+        )
+    return {
+        "kl_distance": kl,
+        "chi_square_distance": float(chi),
+        "effective_sample_size": float(sum(w) ** 2 / sum(x * x for x in w)),
+        "base_effective_sample_size": float(total**2 / sum(x * x for x in d)),
+    }
+
+
+@pytest.mark.parametrize(
+    "base, year",
+    [
+        # One record, the r2 review's cases: unscaled, the chi-square square
+        # underflowed to 0 (subnormal) or overflowed to inf (near 1e308), and
+        # Kish's sizes came out 0 or NaN, not 1.
+        ([3 * 2.0**-1074], [7 * 2.0**-1074]),
+        ([5e307], [1e308]),
+        # Several records whose weights differ; near 1e308 the base total and
+        # the year's total overflow float64 unscaled.
+        (
+            [3 * 2.0**-1074, 5 * 2.0**-1074, 2.0**-1070],
+            [7 * 2.0**-1074, 2.0**-1073, 0.0],
+        ),
+        ([1e308, 1.5e308, 4e307], [1.7e308, 9e307, 1e308]),
+        ([2.0**-1000, 3 * 2.0**-1001], [2.0**-999, 2.0**-1001]),
+    ],
+)
+def test_weight_shift_holds_at_the_ends_of_float64(base, year) -> None:
+    """r2 review finding 3: the distances and Kish's effective sample sizes
+    are computed with the weights scaled by a power of two, so at float64's
+    ends they match their exact values, not 0, ``inf`` or ``NaN``."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        shift = weight_shift(np.array(base), np.array(year))
+    exact = _exact_shift(base, year)
+    for name, value in exact.items():
+        assert getattr(shift, name) == pytest.approx(value, rel=1e-12), name
+    assert shift.effective_sample_size_ratio == pytest.approx(
+        exact["effective_sample_size"] / exact["base_effective_sample_size"],
+        rel=1e-12,
+    )
+    assert shift.unavailable == {}
+    record = json.loads(json.dumps(shift.to_dict(), allow_nan=False))
+    assert record["unavailable"] == {}
+
+
+def test_weight_shift_withholds_what_float64_cannot_hold() -> None:
+    """Each withheld distance is ``None`` with its reason, never 0, ``inf``
+    or ``NaN``, and the scaling warns of nothing."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        # A record with no base weight but a positive weight: infinite.
+        infinite = weight_shift(np.array([1.0, 0.0]), np.array([1.0, 2.0]))
+        # A base weight below 2 ** -1022 of the base total: scaled, it would
+        # round (3 * 2 ** -1074 halves to 1.5 * 2 ** -1074).
+        spread = weight_shift(
+            np.array([1.0, 3 * 2.0**-1074]), np.array([1.0, 3 * 2.0**-1074])
+        )
+    # A year weight 2 ** 1030 times the base total: both distances are above
+    # float64's range. (So is the weight ratio, outside this test's scope.)
+    with np.errstate(over="ignore", invalid="ignore"):
+        huge = weight_shift(np.array([1e-300]), np.array([1e10]))
+    for shift, start in (
+        (infinite, "infinite"),
+        (huge, "not finite in float64"),
+        (spread, "withheld"),
+    ):
+        assert shift.kl_distance is None and shift.chi_square_distance is None
+        assert set(shift.unavailable) == {"kl_distance", "chi_square_distance"}
+        assert shift.unavailable["kl_distance"].startswith(start)
+        # Kish's sizes need no shared scale, so they stay available.
+        assert shift.effective_sample_size_ratio is not None
+        record = json.loads(json.dumps(shift.to_dict()))
+        assert record["kl_distance"] is None
+        assert record["unavailable"] == dict(shift.unavailable)
+    assert spread.effective_sample_size == pytest.approx(1.0)
+    assert spread.base_effective_sample_size == pytest.approx(1.0)
+
+
+def test_a_difference_whose_square_underflows_withholds_the_distance() -> None:
+    """A record whose weight and base weight sit near ``2 ** -600`` of the
+    base total: scaled exactly, their difference still squares below
+    float64's normal range, to 0 here, so chi-square would drop the record's
+    term. Unscaled, ``chi_square_distance`` gave 0 for a true distance near
+    ``2 ** -600``. Chi-square is withheld with its reason; KL stays when the
+    weight is 0, since that term is the base weight exactly, and is withheld
+    too when the weight is positive."""
+    base = np.array([1.0, 2.0**-600])
+    dropped_weights = np.array([1.0, 0.0])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        dropped = weight_shift(base, dropped_weights)
+        nudged = weight_shift(base, np.array([1.0, 2.0**-600 * (1.0 + 2.0**-52)]))
+    assert chi_square_distance(dropped_weights, base) == 0.0
+    assert dropped.chi_square_distance is None
+    assert set(dropped.unavailable) == {"chi_square_distance"}
+    reason = dropped.unavailable["chi_square_distance"]
+    assert reason.startswith("withheld") and "2 ** -511" in reason
+    assert dropped.kl_distance == 2.0**-600
+    assert nudged.kl_distance is None and nudged.chi_square_distance is None
+    assert set(nudged.unavailable) == {"kl_distance", "chi_square_distance"}
+    for shift in (dropped, nudged):
+        assert shift.effective_sample_size_ratio is not None
+        json.dumps(shift.to_dict(), allow_nan=False)
+
+
+def test_weight_shift_withholds_a_non_finite_effective_sample_size(
+    monkeypatch,
+) -> None:
+    """A Kish size float64 cannot give is ``None`` with its reason, and the
+    ratio is ``None`` rather than a division by it."""
+    module = _static_aging_module()
+    monkeypatch.setattr(module, "effective_sample_size", lambda values: math.nan)
+    shift = weight_shift(np.array([1.0, 2.0]), np.array([2.0, 1.0]))
+    assert shift.effective_sample_size is None
+    assert shift.base_effective_sample_size is None
+    assert shift.effective_sample_size_ratio is None
+    assert set(shift.unavailable) == {
+        "effective_sample_size",
+        "base_effective_sample_size",
+        "effective_sample_size_ratio",
+    }
+    assert shift.kl_distance is not None
+
+
+def test_weight_shift_record_is_read_only_and_never_divides_by_zero() -> None:
+    reasons = {"kl_distance": "a reason"}
+    shift = _static_aging_module().WeightShift(
+        kl_distance=None,
+        chi_square_distance=1.0,
+        min_ratio=1.0,
+        max_ratio=1.0,
+        effective_sample_size=1.0,
+        base_effective_sample_size=0.0,
+        share_changed=0.0,
+        max_margin_error=None,
+        p1_ratio=1.0,
+        median_ratio=1.0,
+        p99_ratio=1.0,
+        unavailable=reasons,
+    )
+    # A zero base size gives no ratio, not a ZeroDivisionError.
+    assert shift.effective_sample_size_ratio is None
+    reasons["kl_distance"] = "changed"
+    assert dict(shift.unavailable) == {"kl_distance": "a reason"}
+    with pytest.raises(TypeError):
+        shift.unavailable["kl_distance"] = "changed"
+    for copied in (pickle.loads(pickle.dumps(shift)), copy.deepcopy(shift)):
+        assert copied == shift
+        assert dict(copied.unavailable) == {"kl_distance": "a reason"}
+        with pytest.raises(TypeError):
+            copied.unavailable["kl_distance"] = "changed"
+    assert type(shift.to_dict()["unavailable"]) is dict
+    assert shift.to_dict()["effective_sample_size_ratio"] is None
+
+
+def _exact_kl_near_one(base: float, year: float) -> Fraction:
+    """``d h(u)``, ``h(u) = (1 + u) log(1 + u) - u``, from its series in exact
+    arithmetic at the floats' exact ``u``; for ``|u| < 1e-2`` the 30 terms
+    leave under ``1e-60`` of it."""
+    d, u = Fraction(base), (Fraction(year) - Fraction(base)) / Fraction(base)
+    return d * sum((-1) ** j * u ** (j + 2) / ((j + 1) * (j + 2)) for j in range(30))
+
+
+@pytest.mark.parametrize("delta", [1e-12, 1e-9, 2.0**-30, 1e-6, -1e-6, 1e-3, -4e-3])
+def test_the_kl_distance_holds_near_ratio_one(delta) -> None:
+    """r2 review finding 3: near ratio one the direct KL form cancels, so a
+    year whose weights barely moved came out with no correct digit (0 or a
+    multiple of ``2 ** -52``, possibly negative). The receipt's KL sums those
+    terms by a series and matches the exact value."""
+    base = np.array([1.0, 3.0, 0.5, 2.0])
+    year = base * (1.0 + delta)
+    exact = sum(
+        (_exact_kl_near_one(d, w) for d, w in zip(base, year, strict=True)),
+        Fraction(0),
+    ) / Fraction(float(base.sum()))
+    shift = weight_shift(base, year)
+    assert shift.kl_distance > 0.0
+    assert shift.kl_distance == pytest.approx(float(exact), rel=1e-13)
+    if abs(delta) <= 1e-9:
+        # The direct form, raking.kl_distance's, keeps an error near eps per
+        # unit of weight against a true value near delta ** 2 / 2: it misses
+        # by more than half.
+        assert abs(kl_distance(year, base) - float(exact)) > 0.5 * float(exact)
+
+
+@pytest.mark.parametrize("power", [10, 15, 20, 25])
+def test_a_one_person_distance_near_ratio_one_sits_on_or_above_its_bounds(
+    power,
+) -> None:
+    """One person, base 1, targeted at ``1 + 2 ** -power`` and weighted to
+    it: the distances are the exact minima, and the bounds sit at or below
+    them, at ``tau = 0`` too. With the direct KL form's error near
+    ``2 eps / u ** 2``, the distance could fall below its bound."""
+    module = _static_aging_module()
+    target = 1.0 + 2.0**-power
+    problem = _year_problem(
+        [np.ones(1, dtype=bool)], np.array([target]), np.zeros(1, int)
+    )
+    for tolerance in (0.0, 1e-9):
+        distance = module._person_distance(
+            problem, np.ones(1), np.array([target]), tolerance=tolerance, year=2025
+        )
+        assert distance.unavailable_bounds == {}
+        assert distance.unavailable_distances == {}
+        assert distance.kl_distance == pytest.approx(
+            float(_exact_kl_near_one(1.0, target)), rel=1e-13
+        )
+        assert distance.chi_square_distance == (target - 1.0) ** 2
+        assert distance.kl_distance >= distance.kl_lower_bound
+        assert distance.chi_square_distance >= distance.chi_square_lower_bound
 
 
 def _with_marital(frame: Frame, seed: int = 5) -> Frame:
@@ -1884,7 +2130,7 @@ def test_person_distance_sits_on_or_above_the_person_level_bounds(raked) -> None
         assert distance.chi_square_lower_bound == pytest.approx(chi_bound, rel=1e-6)
         weights = result.frame_for(frame, year.year).resolve_weights("person").values
         assert distance.kl_distance == pytest.approx(
-            kl_distance(weights, person_base), rel=1e-12
+            kl_distance(weights, person_base), rel=1e-12, abs=_KL_ROUNDING
         )
         assert distance.chi_square_distance == pytest.approx(
             chi_square_distance(weights, person_base), rel=1e-12
@@ -1900,6 +2146,7 @@ def test_person_distance_sits_on_or_above_the_person_level_bounds(raked) -> None
             "chi_square_lower_bound": distance.chi_square_lower_bound,
             "bound_tolerance": 1e-9,
             "unavailable_bounds": {},
+            "unavailable_distances": {},
         }
         json.dumps(distance.to_dict())
 
@@ -2067,6 +2314,27 @@ def test_one_person_cell_bounds_hold_at_the_ends_of_float64(
     )
     assert distance.kl_lower_bound <= kl_minimum
     assert distance.kl_lower_bound == pytest.approx(kl_minimum, rel=1e-6)
+    # r2 review finding 3: the year's own distances, with the person weighted
+    # to the target, are the exact minima too, not the 0 or inf the unscaled
+    # squares gave, and they sit on or above the bounds.
+    year_weights = np.array([target])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        moved = module._person_distance(
+            problem, base_weights, year_weights, tolerance=tolerance, year=2025
+        )
+        shift = weight_shift(base_weights, year_weights)
+    assert moved.unavailable_distances == {}
+    assert moved.chi_square_distance == pytest.approx(float(chi_minimum), rel=1e-12)
+    assert moved.kl_distance == pytest.approx(kl_minimum, rel=1e-12)
+    assert moved.chi_square_distance >= moved.chi_square_lower_bound
+    assert moved.kl_distance >= moved.kl_lower_bound
+    assert shift.chi_square_distance == moved.chi_square_distance
+    assert shift.kl_distance == moved.kl_distance
+    assert shift.effective_sample_size == 1.0
+    assert shift.base_effective_sample_size == 1.0
+    assert shift.effective_sample_size_ratio == 1.0
+    assert shift.unavailable == {}
 
 
 def _random_person_problem(seed: int, *, overlapping: bool):
@@ -2321,6 +2589,247 @@ def test_a_target_the_bounds_rescaling_overflows_is_recorded_for_the_year(
     assert distance.chi_square_lower_bound is None
 
 
+def _fixed_kl_multipliers(monkeypatch, module, multipliers: list[float]) -> None:
+    """Stands in for person-level raking, so a test reads the chi-square
+    bound alone."""
+    monkeypatch.setattr(
+        module,
+        "bounded_raking",
+        lambda *args, **options: types.SimpleNamespace(
+            multipliers=np.asarray(multipliers, dtype=np.float64)
+        ),
+    )
+
+
+def _person_matrix(problem) -> sparse.csr_matrix:
+    """The person-by-cell matrix, built as ``_person_distance`` builds it."""
+    rows = np.concatenate([np.flatnonzero(mask) for mask in problem.person_masks])
+    cols = np.concatenate(
+        [
+            np.full(int(mask.sum()), index, dtype=np.int64)
+            for index, mask in enumerate(problem.person_masks)
+        ]
+    )
+    return sparse.csr_matrix(
+        (np.ones(rows.size), (rows, cols)),
+        shape=(problem.person_masks[0].size, len(problem.person_masks)),
+    )
+
+
+def test_a_cell_the_linear_solve_truncates_keeps_its_chi_square_bound(
+    monkeypatch,
+) -> None:
+    """r2 review finding 4: lstsq drops singular values below ``eps`` times
+    the largest. Two persons in disjoint cells with base weights ``1e12`` and
+    ``1e-6`` give the Gram matrix ``diag(1e12, 1e-6)``; targeted at ``1e12``
+    and ``1e6``, the gap is ``(0, 1e6 - 1e-6)``, solved by ``(0, about
+    1e12)``. lstsq returned ``(0, 0)``, so the receipt said no person-level
+    weights met the cells, though the target weights meet them exactly. The
+    bound now comes from the solve scaled to a unit diagonal: at or below the
+    exact minimum and within 1e-6 of it."""
+    module = _static_aging_module()
+    base = np.array([1e12, 1e-6])
+    targets = np.array([1e12, 1e6])
+    problem = _year_problem(
+        [np.array([True, False]), np.array([False, True])], targets, np.arange(2)
+    )
+    # The reproduction: lstsq's least-norm answer misses the normal equations.
+    gram = np.diag(base)
+    gap = targets - base
+    plain, *_ = np.linalg.lstsq(gram, gap, rcond=None)
+    assert abs(plain[1]) < 1.0
+    assert not np.allclose(gram @ plain, gap, rtol=1e-8, atol=1e-8 * targets.max())
+    _fixed_kl_multipliers(monkeypatch, module, [0.0, math.log(1e12)])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        distance = module._person_distance(
+            problem, base, targets, tolerance=1e-9, year=2025
+        )
+    d = [Fraction(x) for x in base]
+    growth = Fraction(targets[1]) / d[1]
+    minimum = float(d[1] * (growth - 1) ** 2 / (d[0] + d[1]))
+    assert "chi_square_lower_bound" not in distance.unavailable_bounds
+    assert distance.chi_square_lower_bound <= minimum
+    assert distance.chi_square_lower_bound == pytest.approx(minimum, rel=1e-6)
+    assert distance.chi_square_distance == pytest.approx(minimum, rel=1e-12)
+    assert distance.chi_square_distance >= distance.chi_square_lower_bound
+
+
+def test_a_gram_matrix_that_overflows_unscaled_keeps_its_chi_square_bound(
+    monkeypatch,
+) -> None:
+    """r2 review finding 4: two persons with base weights ``1e308`` in one
+    cell. Unscaled, the Gram matrix's one entry, ``2e308``, is infinite, and
+    lstsq's LinAlgError escaped the receipt. Scaled first, the bounds are the
+    exact minima for the weights ``5e307`` each, which meet the target
+    ``1e308``: ``1 / 4`` (chi-square) and ``1 / 2 - log(2) / 2`` (KL). A
+    solve on an infinite or NaN Gram matrix gives no multiplier and raises
+    nothing."""
+    module = _static_aging_module()
+    base = np.array([1e308, 1e308])
+    year_weights = base * 0.5
+    problem = _year_problem(
+        [np.ones(2, dtype=bool)], np.array([1e308]), np.zeros(2, int)
+    )
+    _fixed_kl_multipliers(monkeypatch, module, [-math.log(2.0)])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        distance = module._person_distance(
+            problem, base, year_weights, tolerance=1e-9, year=2025
+        )
+        shift = weight_shift(base, year_weights)
+        for broken in (np.inf, np.nan):
+            assert (
+                module._chi_square_multipliers(
+                    np.array([[broken]]), np.array([1.0]), atol=1e-8
+                )
+                == []
+            )
+    kl_minimum = 0.5 - math.log(2.0) / 2
+    assert distance.unavailable_bounds == {}
+    assert distance.unavailable_distances == {}
+    assert distance.chi_square_lower_bound <= 0.25
+    assert distance.chi_square_lower_bound == pytest.approx(0.25, rel=1e-6)
+    assert distance.kl_lower_bound <= kl_minimum
+    assert distance.kl_lower_bound == pytest.approx(kl_minimum, rel=1e-6)
+    assert distance.chi_square_distance == pytest.approx(0.25, rel=1e-15)
+    assert distance.kl_distance == pytest.approx(kl_minimum, rel=1e-14)
+    assert shift.chi_square_distance == distance.chi_square_distance
+    assert shift.effective_sample_size == pytest.approx(2.0, rel=1e-15)
+    assert shift.base_effective_sample_size == pytest.approx(2.0, rel=1e-15)
+    assert shift.unavailable == {}
+
+
+@pytest.mark.parametrize("failure", ["raises", "nan"])
+def test_a_linear_solve_that_fails_is_numerically_unavailable_not_infeasible(
+    monkeypatch, failure
+) -> None:
+    """A solve that raises or returns no finite multiplier says nothing
+    about the cells: the chi-square bound is ``None``, numerically
+    unavailable, not proven infeasible, and the KL bound stands."""
+    module = _static_aging_module()
+    _fixed_kl_multipliers(monkeypatch, module, [math.log(2.0)])
+
+    def broken(*args, **options):
+        if failure == "raises":
+            raise np.linalg.LinAlgError("SVD did not converge")
+        return (np.array([np.nan]), np.zeros(0), 0, np.zeros(1))
+
+    monkeypatch.setattr(np.linalg, "lstsq", broken)
+    problem = _year_problem([np.ones(1, dtype=bool)], np.array([2.0]), np.zeros(1, int))
+    distance = module._person_distance(
+        problem, np.ones(1), np.full(1, 2.0), tolerance=1e-9, year=2031
+    )
+    assert distance.chi_square_lower_bound is None
+    reason = distance.unavailable_bounds["chi_square_lower_bound"]
+    assert reason.startswith("2031: numerically unavailable")
+    assert "infeasible" not in reason
+    assert set(distance.unavailable_bounds) == {"chi_square_lower_bound"}
+    assert distance.kl_lower_bound == pytest.approx(2 * math.log(2.0) - 1, rel=1e-6)
+    assert distance.chi_square_distance == 1.0
+
+
+@pytest.mark.parametrize("year_weights", [[1.0, 0.0], [1.0, 2.0]])
+def test_a_cell_only_zero_base_persons_hold_is_proven_infeasible(year_weights) -> None:
+    """A cell with a positive target that only zero-base persons hold: any
+    weights within ``tau < 1`` of it weight one of them, at an infinite
+    distance, so the chi-square bound is ``None``, proven infeasible, and
+    the reason names the cell. Weights that give such a person a positive
+    weight are at an infinite distance themselves, withheld as ``None``."""
+    module = _static_aging_module()
+    problem = _year_problem(
+        [np.array([True, False]), np.array([False, True])],
+        np.array([1.0, 2.0]),
+        np.arange(2),
+    )
+    distance = module._person_distance(
+        problem,
+        np.array([1.0, 0.0]),
+        np.array(year_weights),
+        tolerance=1e-9,
+        year=2025,
+    )
+    assert distance.chi_square_lower_bound is None
+    reason = distance.unavailable_bounds["chi_square_lower_bound"]
+    assert reason.startswith("2025: proven infeasible")
+    assert "population[1]" in reason and "population[0]" not in reason
+    if year_weights[1] > 0.0:
+        assert distance.kl_distance is None and distance.chi_square_distance is None
+        assert distance.unavailable_distances["chi_square_distance"].startswith(
+            "infinite"
+        )
+    else:
+        assert distance.unavailable_distances == {}
+        assert distance.chi_square_distance == 0.0
+        assert distance.kl_distance == 0.0
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2, 3])
+def test_an_approximate_multiplier_still_gives_a_valid_chi_square_bound(
+    monkeypatch, seed
+) -> None:
+    """When neither solve meets the normal equations, each finite candidate
+    still gives a valid, weaker bound (weak duality), and the receipt takes
+    the largest. With lstsq patched to return half its solution, the dual at
+    half the linear-calibration multipliers is ``3 / 4`` of the exact
+    minimum (``g(t nu*) = (2 t - t ** 2) min``), and the bound sits there: at
+    or below the minimum, the exact optimum on a partition and on one
+    person."""
+    module = _static_aging_module()
+    real = np.linalg.lstsq
+
+    def halved(a, b, rcond=None):
+        solution, *rest = real(a, b, rcond=rcond)
+        return (0.5 * solution, *rest)
+
+    problem, targets, base, *_, minima = _random_person_problem(seed, overlapping=False)
+    one = _year_problem([np.ones(1, dtype=bool)], np.array([2.0]), np.zeros(1, int))
+    monkeypatch.setattr(np.linalg, "lstsq", halved)
+    for year_problem, year_base, minimum in (
+        (problem, base, minima[1]),
+        (one, np.ones(1), 1.0),
+    ):
+        distance = module._person_distance(
+            year_problem, year_base, year_base, tolerance=1e-9, year=2025
+        )
+        assert "chi_square_lower_bound" not in distance.unavailable_bounds
+        assert 0.0 < distance.chi_square_lower_bound <= minimum
+        assert distance.chi_square_lower_bound == pytest.approx(
+            0.75 * minimum, rel=1e-6
+        )
+
+
+@pytest.mark.parametrize("tolerance", [1e-9, 1e-3])
+@pytest.mark.parametrize("overlapping", [False, True])
+@pytest.mark.parametrize("seed", [0, 1, 2, 3])
+def test_the_scaled_chi_square_bound_is_the_unscaled_one_bit_for_bit(
+    seed, overlapping, tolerance
+) -> None:
+    """On ordinary weights the power-of-two scaling is exact, so the
+    normal equations are the unscaled ones times ``2 ** E`` and the bound is
+    the one the unscaled solve gave, bit for bit."""
+    module = _static_aging_module()
+    problem, targets, base, *_ = _random_person_problem(seed, overlapping=overlapping)
+    matrix = _person_matrix(problem)
+    gram = (matrix.T @ matrix.multiply(base[:, None])).toarray()
+    gap = targets - matrix.T @ base
+    mu, *_ = np.linalg.lstsq(gram, gap, rcond=None)
+    assert np.allclose(gram @ mu, gap, rtol=1e-8, atol=1e-8 * np.abs(targets).max())
+    unscaled = module._dual_bound(
+        matrix,
+        2.0 * mu,
+        targets,
+        base,
+        distance=module._CHI_SQUARE,
+        tolerance=tolerance,
+    )
+    distance = module._person_distance(
+        problem, base, base, tolerance=tolerance, year=2025
+    )
+    assert unscaled is not None
+    assert distance.chi_square_lower_bound == unscaled
+
+
 def test_person_distance_holds_its_unavailable_bounds_read_only() -> None:
     """A frozen record holds no mutable state: the reasons are a read-only
     copy of the mapping given, written as a plain dict, and the record still
@@ -2349,6 +2858,20 @@ def test_person_distance_holds_its_unavailable_bounds_read_only() -> None:
         with pytest.raises(TypeError):
             copied.unavailable_bounds["kl_lower_bound"] = "changed"
     assert PersonDistance(0.0, 0.0, 0.0, 0.0, 1e-9).unavailable_bounds == {}
+    assert PersonDistance(0.0, 0.0, 0.0, 0.0, 1e-9).unavailable_distances == {}
+    # The withheld distances' reasons are held and written the same way.
+    withheld = {"kl_distance": "infinite", "chi_square_distance": "infinite"}
+    unmoved = PersonDistance(None, None, None, None, 1e-9, {}, withheld)
+    withheld["kl_distance"] = "changed"
+    assert unmoved.unavailable_distances["kl_distance"] == "infinite"
+    with pytest.raises(TypeError):
+        unmoved.unavailable_distances["kl_distance"] = "changed"
+    assert type(unmoved.to_dict()["unavailable_distances"]) is dict
+    for copied in (pickle.loads(pickle.dumps(unmoved)), copy.deepcopy(unmoved)):
+        assert copied == unmoved
+        with pytest.raises(TypeError):
+            copied.unavailable_distances["kl_distance"] = "changed"
+    assert json.loads(json.dumps(unmoved.to_dict()))["kl_distance"] is None
     # As its docstring says: dataclasses.asdict deep-copies the read-only
     # mapping, which cannot be copied; to_dict gives the plain form.
     with pytest.raises(TypeError):

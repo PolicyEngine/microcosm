@@ -151,13 +151,17 @@ It contains:
   parameter series, demographic targets and achievements, calibration fit, and
   the weight shift from the base weights (KL and chi-square distance, weight
   ratio range, effective sample size, share of households changed and largest
-  cell error); with `--marital-margin`, the marital cells' fit. Each receipt
-  also carries:
+  cell error, with `unavailable` giving the reason for any null distance or
+  effective sample size); with `--marital-margin`, the marital cells' fit.
+  Each receipt also carries:
   - `person_distance`: the KL and chi-square distance of the person-level
     weights from the base, beside Lagrange-dual lower bounds over weights
     that meet each cell to within `bound_tolerance`, with
-    `unavailable_bounds` giving the reason for any null bound
-    ([person-level bounds](static-aging.md#person-level-bounds)). A raking
+    `unavailable_bounds` giving the reason for any null bound ("proven
+    infeasible" only when a positive-target cell is held only by persons
+    with a zero base weight) and `unavailable_distances` the reason for any
+    null distance ([person-level bounds](static-aging.md#person-level-bounds),
+    [distances in float64](static-aging.md#distances-in-float64)). A raking
     year's distances sit at or above its bounds; an Adam year's can sit
     below them.
   - `skipped_cells`: every cell no record with positive weight holds,

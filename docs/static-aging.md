@@ -328,7 +328,9 @@ Under either method, each year reports:
 - `shift` (`WeightShift`): the KL and chi-square distances over records; the
   minimum, 1st percentile, median, 99th percentile and maximum weight ratio;
   Kish's effective sample size before and after and their ratio; the share
-  of records whose weight changed; and the largest cell error.
+  of records whose weight changed; the largest cell error; and
+  `unavailable`, the reason for each distance or effective sample size
+  withheld as `None` (see [Distances in float64](#distances-in-float64)).
 - `person_distance` (`PersonDistance`): the KL and chi-square distances over
   persons, each person carrying their record's weight, beside a lower bound
   on each. See [Person-level bounds](#person-level-bounds).
@@ -356,6 +358,47 @@ Under either method, each year reports:
   both years, under `anchor="frame"` (see [Anchoring](#anchoring)).
 - Under the ladder, `bounds`.
 
+### Distances in float64
+
+The KL and chi-square distances in both receipts are computed with the
+year's weights and the base weights scaled by the one power of two that
+brings the base weights' sum into `[0.5, 1)`, and each Kish effective sample
+size with its own weights scaled the same way. Both distances are unchanged
+when the two weight vectors are scaled by one factor, and an effective
+sample size when its vector is, so the scaling changes nothing in exact
+arithmetic. It is exact in float64 unless a scaled weight overflows or falls
+below the normal range, so on any weights a frame holds the chi-square
+distance and the effective sample sizes are the unscaled values bit for
+bit. Unscaled, their squares underflowed to 0 for base weights of a few
+times `2 ** -1074` and overflowed to `inf` near `1e308`.
+
+The KL distance sums a term with `|w / d - 1| <= 1 / 2` by its Taylor
+series, `(w - d) u P(u)` with `u = w / d - 1`, rather than the direct form
+`w log(w / d) - w + d`. Near ratio one the direct form subtracts two numbers
+of about `d u` to get about `d u ** 2 / 2`, keeping an absolute rounding
+error of a few eps per unit of base weight: a year whose weights barely
+moved could come out negative, or below its person-level bound. The series
+is good to a few units in the last place of each term. Other terms keep the
+direct form, bit for bit. The KL distance therefore differs from
+`raking.kl_distance` by that function's own rounding, under about `1e-15`
+when the year's weights sum to about the base's.
+
+A distance or effective sample size float64 cannot hold is `None`, with its
+reason in `WeightShift.unavailable` or `PersonDistance.unavailable_distances`,
+keyed by its field name, never 0, `inf` or `NaN`. The reasons are: a record
+with a zero base weight has a positive weight, so the distance is infinite
+by definition; a weight above about `2 ** 1023` times the base weights' sum,
+so the distance is above float64's range too; a weight that would fall below
+the normal range when scaled, because the weights span more than one power
+of two can hold, so the scaling would round; a weight that differs from its
+base weight by less than `2 ** -511` once scaled, whose difference squares
+below the normal range and loses its digits (chi-square, and KL when that
+weight is positive, since a zero weight's KL term is its base weight
+exactly); or a computation still not finite. An effective sample size ratio
+is `None` when either size is withheld or the base year's is 0. The mappings
+are read-only and written to the receipt as plain objects; on ordinary
+weights they are empty.
+
 ### Person-level bounds
 
 Each bound is the Lagrange dual of the person-level problem (each person
@@ -378,23 +421,53 @@ than the bound, however inexactly the multipliers were solved for.
   bounds.
 
 The bound is computed with the base weights and targets scaled by the power
-of two that brings their sum into `[0.5, 1)`. That changes nothing in exact
-arithmetic, since the bound is unchanged when both are scaled by one factor,
-and it keeps the sums away from overflow and from the subnormals, where
-rounding stops being relative. A bound is `None` when it is unavailable:
-the year targets no cell; a cell's target is zero (KL only, since KL
-weights stay positive); person-level raking fails (KL); the
-linear-calibration normal equations have no solution (chi-square); the
-rescaling itself overflows, as for a target more than about `2 ** 1023`
-times the base weights' sum; or the bound is not finite in float64 even
-after the rescaling. `unavailable_bounds` gives the reason for each `None`
-bound, keyed by its field name; it is a read-only mapping, written to the
-receipt as a plain object. Because it is read-only, `dataclasses.asdict`
-raises `TypeError` on a `PersonDistance` or a `YearProjection` holding one
-(it deep-copies the mapping); `PersonDistance.to_dict()` gives the plain
-form. A bound never refuses a year. The receipt's `person_distance`
-holds `kl_distance`, `chi_square_distance`, `kl_lower_bound`,
-`chi_square_lower_bound`, `bound_tolerance` and `unavailable_bounds`.
+of two that brings the base weights' sum into `[0.5, 1)` (found from the
+largest base weight first, so a sum that overflows still scales). That
+changes nothing in exact arithmetic, since the bound is unchanged when both
+are scaled by one factor, and it keeps the sums away from overflow and from
+the subnormals, where rounding stops being relative.
+
+The chi-square bound's linear-calibration normal equations,
+`(X' D X) mu = T - X' d`, are formed from the same scaled base weights and
+targets, so no Gram entry overflows (unscaled, two base weights near `1e308`
+in one cell made it infinite); on ordinary weights the scaled system is the
+unscaled one times a power of two, entry for entry. They are solved by least
+squares. That solve drops singular values below `eps` times the largest, so
+a cell whose base total is that much smaller than another's can lose its
+multiplier: for the Gram matrix `diag(1e12, 1e-6)` it returned no solution.
+When the solve misses the normal equations, they are solved again with the
+Gram matrix scaled to a unit diagonal, which measures each cell against its
+own base total. When neither solve meets them, each finite multiplier found
+still gives a valid, weaker bound by weak duality, and the bound is the
+largest of those. A solve that raises or gives a non-finite multiplier
+gives none.
+
+A bound is `None` when it is unavailable:
+
+- the year targets no cell;
+- a cell's target is zero (KL only, since KL weights stay positive);
+- person-level raking fails (KL);
+- a cell with a positive target is held only by persons with a zero base
+  weight, and `tau < 1` (chi-square): the reason says "proven infeasible",
+  since any weights meeting that cell weight one of those persons, at an
+  infinite distance from the base;
+- no finite linear-calibration multiplier is found (chi-square): the reason
+  says "numerically unavailable", which shows nothing about whether weights
+  meet the cells;
+- the rescaling itself overflows, as for a target more than about
+  `2 ** 1023` times the base weights' sum; or
+- the bound is not finite in float64 even after the rescaling.
+
+`unavailable_bounds` gives the reason for each `None` bound, keyed by its
+field name, and `unavailable_distances` the reason for each `None` distance
+(see [Distances in float64](#distances-in-float64)); both are read-only
+mappings, written to the receipt as plain objects. Because they are
+read-only, `dataclasses.asdict` raises `TypeError` on a `PersonDistance` or a
+`YearProjection` holding one (it deep-copies the mappings);
+`PersonDistance.to_dict()` gives the plain form. A bound never refuses a
+year. The receipt's `person_distance` holds `kl_distance`,
+`chi_square_distance`, `kl_lower_bound`, `chi_square_lower_bound`,
+`bound_tolerance`, `unavailable_bounds` and `unavailable_distances`.
 
 ## Nested margins
 
